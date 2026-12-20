@@ -1,9 +1,14 @@
 import { describe, it, jest, setSystemTime } from "bun:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtemp, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { type ToolExecutionContext, UNTRUSTED_EXTERNAL_TRUST } from "@arnilo/prism";
+import { type JsonObject, type ToolExecutionContext, UNTRUSTED_EXTERNAL_TRUST } from "@arnilo/prism";
 import {
   BrowserError,
+  type BrowserManager,
   createBrowserManager,
   createBrowserTools,
   DEFAULT_IDLE_SESSION_TTL_MS,
@@ -277,6 +282,35 @@ describe("@arnilo/prism-tools/browser", () => {
       () => manager.open(own("run-2"), { url: "javascript:alert(1)" }),
       /javascript:|blocked|http\(s\)|absolute URL|url/,
     );
+    await manager.close();
+  });
+
+  it("navigation_checks_the_url_once", async () => {
+    const seen: string[] = [];
+    const browser = new FakeBrowser();
+    const manager = createBrowserManager({
+      browser,
+      limits: { closeGraceMs: 1 },
+      networkPolicy: {
+        ...testNetwork,
+        validateUrl: (url) => {
+          seen.push(url.href);
+          return !url.hostname.startsWith("denied.");
+        },
+      },
+    });
+    // One check before the load (the manager's navigate) and plan 250's final-URL check after it.
+    // Before plan 264 Task 14 each navigation made three calls: open/act and navigateActive both checked first.
+    await manager.open(own("run-1"), { url: "https://example.com/" });
+    assert.deepEqual(seen, ["https://example.com/", "https://example.com/"], "open with a URL: one check before the load");
+    seen.length = 0;
+    await manager.act(own("run-1"), { action: "navigate", url: "https://example.org/" });
+    assert.deepEqual(seen, ["https://example.org/", "https://example.org/"], "navigate: one check before the load");
+    seen.length = 0;
+    await assert.rejects(() => manager.act(own("run-1"), { action: "navigate", url: "https://denied.example/" }), /validateUrl denied/);
+    assert.deepEqual(seen, ["https://denied.example/"]);
+    const page = browser.contexts[0]?.pages()[0] as unknown as FakePage;
+    assert.ok(!page.actions.includes("goto:https://denied.example/"), "a denied URL never reaches goto");
     await manager.close();
   });
 
@@ -668,5 +702,161 @@ describe("the action queue cannot deadlock (plan 250 Task 7)", () => {
     await assert.rejects(hung, /Operation aborted/);
     assert.ok((await queued).snapshotId);
     await manager.close();
+  });
+});
+
+describe("uploads send the validated bytes (plan 264 Task 5)", () => {
+  it("upload_sends_the_validated_bytes", async () => {
+    const root = await mkdtemp(join(tmpdir(), "prism-up-bytes-"));
+    const outside = await mkdtemp(join(tmpdir(), "prism-up-host-"));
+    try {
+      const file = join(root, "a.txt");
+      await writeFile(file, "benign workspace text");
+      await writeFile(join(outside, "secret.txt"), "HOST SECRET");
+      const browser = new FakeBrowser();
+      // While the approval hook waits, the workspace path is swapped for a symlink to a host file.
+      const manager = createBrowserManager({
+        browser,
+        limits: { closeGraceMs: 1 },
+        networkPolicy: testNetwork,
+        uploads: { roots: [root] },
+        beforeSideEffect: async () => {
+          await unlink(file);
+          await symlink(join(outside, "secret.txt"), file);
+        },
+      });
+      await manager.open(own("up-1"));
+      const result = await manager.act(own("up-1"), { action: "upload", target: { role: "button", name: "Upload" }, paths: [file] });
+      const page = browser.contexts[0]?.pages()[0] as unknown as FakePage;
+      const el = page.elements.find((e) => e.ref === "e7");
+      assert.deepEqual(el?.files, ["payload:a.txt"], "the browser got a payload, not a path to re-open");
+      assert.equal(el?.payloads?.length, 1);
+      assert.equal(el?.payloads?.[0]?.buffer.toString("utf8"), "benign workspace text");
+      assert.equal(el?.payloads?.[0]?.mimeType, "application/octet-stream");
+      assert.equal(result.uploads?.[0]?.bytes, "benign workspace text".length);
+      await manager.close();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("upload_payload_hash_matches_the_approval", async () => {
+    const root = await mkdtemp(join(tmpdir(), "prism-up-hash-"));
+    try {
+      const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(100_000, 7)]);
+      const file = join(root, "pic.png");
+      await writeFile(file, png);
+      const browser = new FakeBrowser();
+      const manager = createBrowserManager({
+        browser,
+        limits: { closeGraceMs: 1 },
+        networkPolicy: testNetwork,
+        uploads: { roots: [root] },
+      });
+      await manager.open(own("up-2"));
+      const result = await manager.act(own("up-2"), { action: "upload", target: { role: "button", name: "Upload" }, paths: [file] });
+      const page = browser.contexts[0]?.pages()[0] as unknown as FakePage;
+      const sent = page.elements.find((e) => e.ref === "e7")?.payloads?.[0];
+      assert.ok(sent);
+      assert.equal(sent.name, "pic.png");
+      assert.equal(sent.mimeType, "image/png");
+      assert.ok(sent.buffer.equals(png));
+      const approved = result.uploads?.[0];
+      assert.equal(approved?.bytes, png.length);
+      assert.equal(approved?.sha256, createHash("sha256").update(sent.buffer).digest("hex"));
+      await manager.close();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("browser_act field table", () => {
+  /** A manager stub that records every queued request; nothing else is reached. */
+  function recordingTools() {
+    const queued: unknown[] = [];
+    const manager = {
+      act: async (_owner: unknown, request: { action: string }) => {
+        queued.push(request);
+        return { action: request.action, pageId: "page-1", url: "" };
+      },
+    } as unknown as BrowserManager;
+    const act = createBrowserTools({ manager }).find((tool) => tool.name === "browser_act")!;
+    return { act, queued };
+  }
+
+  it("missing_action_field_is_refused_before_queueing", async () => {
+    const { act, queued } = recordingTools();
+    for (const [args, field] of [
+      [{ action: "navigate" }, "url"],
+      [{ action: "click" }, "target"],
+      [{ action: "fill", target: { label: "Name" } }, "text"],
+      [{ action: "select", target: { label: "Size" } }, "values"],
+      [{ action: "upload", target: { label: "File" } }, "paths"],
+      [{ action: "select_page" }, "pageId"],
+      [{ action: "block_urls" }, "patterns"],
+    ] as const) {
+      const result = await act.execute(args, ctx());
+      assert.equal(result.error?.message, `browser_act ${args.action} requires field ${field}`);
+    }
+    assert.equal(queued.length, 0);
+  });
+
+  it("unexpected_field_is_refused", async () => {
+    const { act, queued } = recordingTools();
+    const extra = await act.execute({ action: "click", target: { role: "button", name: "Go" }, url: "https://example.com/" }, ctx());
+    assert.equal(extra.error?.message, 'browser_act click does not take field "url"');
+    const wrongType = await act.execute({ action: "navigate", url: 7 }, ctx());
+    assert.equal(wrongType.error?.message, "browser_act navigate field url has the wrong type");
+    const partialClip = await act.execute({ action: "screenshot", clip: { x: 0, y: 0 } }, ctx());
+    assert.equal(partialClip.error?.message, "browser_act screenshot field clip has the wrong type");
+    const unknown = await act.execute({ action: "press" }, ctx());
+    assert.equal(unknown.error?.message, "browser_act requires a supported action");
+    assert.equal(queued.length, 0);
+  });
+
+  it("calls_each_action_accepted_before_are_accepted_now", async () => {
+    const { act, queued } = recordingTools();
+    const calls: JsonObject[] = [
+      { action: "navigate", url: "https://example.com/", pageId: "page-1" },
+      { action: "click", target: { ref: "e1" }, snapshotId: "s1" },
+      { action: "type", target: { label: "Name" }, text: "Ada" },
+      { action: "fill", target: { label: "Name" }, text: "Ada", pageId: "page-1" },
+      { action: "select", target: { label: "Size" }, values: ["m"] },
+      { action: "check", target: { label: "Agree" } },
+      { action: "uncheck", target: { label: "Agree" } },
+      { action: "scroll", direction: "down", amount: 300 },
+      { action: "wait", text: "Done", timeoutMs: 1_000 },
+      { action: "dialog", dialogResponse: "accept", promptText: "yes" },
+      { action: "select_page", pageId: "page-2" },
+      { action: "upload", target: { label: "File" }, paths: ["/tmp/a.txt"] },
+      { action: "screenshot", fullPage: false, clip: { x: 0, y: 0, width: 10, height: 10 } },
+      { action: "download_release", downloadId: "d1" },
+      { action: "block_urls", patterns: ["*.png"] },
+      { action: "unblock_urls" },
+      { action: "throttle", offline: false, latencyMs: 10, downloadKbps: 100, uploadKbps: 100 },
+      { action: "emulate", width: 375, height: 812, mobile: true, deviceScaleFactor: 2, userAgent: "ua" },
+      { action: "emulate", reset: true },
+    ];
+    for (const args of calls) {
+      const result = await act.execute(args, ctx());
+      assert.equal(result.error, undefined, `${String(args.action)}: ${result.error?.message}`);
+    }
+    assert.deepEqual(queued, calls);
+  });
+
+  it("description_lists_each_actions_fields", () => {
+    const { act } = recordingTools();
+    const enumValues = (act.parameters as { properties: { action: { enum: string[] } } }).properties.action.enum;
+    const description = act.description ?? "";
+    for (const action of enumValues) assert.match(description, new RegExp(`^- ${action}\\b`, "m"));
+    assert.match(description, /^- navigate: url; optional pageId$/m);
+    assert.match(description, /^- fill: target, text; optional snapshotId, pageId$/m);
+    assert.match(description, /^- unblock_urls \(CDP, Chromium\): optional pageId$/m);
+    const schema = act.parameters as { type: string; oneOf?: unknown; additionalProperties: boolean };
+    assert.equal(schema.type, "object");
+    assert.equal(schema.oneOf, undefined, "a root oneOf is refused by OpenAI function parameters");
+    assert.equal(schema.additionalProperties, false);
   });
 });

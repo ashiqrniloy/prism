@@ -10,9 +10,9 @@ import {
   type PendingDecision,
   type Principal,
   type ResolvedRunLimits,
-  resolveRunLimits,
   type RunLimits,
   type RunOptions,
+  resolveRunLimits,
   type SessionListQuery,
   type SessionParentLink,
   type SteerOptions,
@@ -44,10 +44,28 @@ export function str(params: JsonObject, key: string): string {
   return value;
 }
 
+/** The kernel's input media kinds; thinking, tool calls and tool results come only from the model and tools. */
+const USER_BLOCK_TYPES: ReadonlySet<string> = new Set(["text", "image", "audio", "file", "document", "video"]);
+
+function parseUserMessage(value: unknown, path: string): Message {
+  if (!isObject(value)) throw invalid(`${path} must be a message object`);
+  // History comes from the session store: a client may not forge system, assistant or tool turns (HP-S7).
+  if (value.role !== "user") throw invalid(`${path}.role must be "user"`);
+  const content = value.content;
+  if (!Array.isArray(content)) throw invalid(`${path}.content must be an array`);
+  content.forEach((block, index) => {
+    if (!isObject(block) || typeof block.type !== "string" || !USER_BLOCK_TYPES.has(block.type)) {
+      throw invalid(`${path}.content[${index}].type must be one of ${[...USER_BLOCK_TYPES].join(", ")}`);
+    }
+  });
+  return value as unknown as Message;
+}
+
+/** Run input: a string, or user messages whose blocks are input media (text, image, audio, file, document, video). */
 export function parseInput(value: unknown): string | Message | readonly Message[] {
-  if (typeof value === "string" || isObject(value) || Array.isArray(value)) {
-    return value as string | Message | readonly Message[];
-  }
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return value.map((message, index) => parseUserMessage(message, `input[${index}]`));
+  if (isObject(value)) return parseUserMessage(value, "input");
   throw invalid("input must be a string, a message, or a message list");
 }
 

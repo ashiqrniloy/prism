@@ -20,6 +20,7 @@ import type {
   ToolResult,
 } from "./contracts.js";
 import { createId } from "./ids.js";
+import { isRunControlError } from "./loop/dispatch.js";
 import { errorToErrorInfo, redactRunLedgerRecord, redactSecrets, type SecretRedactor } from "./redaction.js";
 import { assertCanRegister, type DuplicateRegistrationOptions } from "./registry-options.js";
 import type { RunLimitTracker } from "./run-limits.js";
@@ -124,7 +125,7 @@ export interface DispatchToolCallOptions {
 export interface ToolRegistryOptions extends DuplicateRegistrationOptions {}
 
 /** Every capability kind, used as the fail-closed default for a tool that declares no `effects`. */
-const ALL_TOOL_CAPABILITY_KINDS: readonly ToolCapabilityKind[] = Object.freeze([
+export const ALL_TOOL_CAPABILITY_KINDS: readonly ToolCapabilityKind[] = Object.freeze([
   "read",
   "write",
   "execute",
@@ -340,6 +341,8 @@ function effectiveToolTimeoutMs(tool: ToolDefinition, options: DispatchToolCallO
   return run === undefined ? own : Math.min(own, run);
 }
 
+type BindToolCaller = (context: ToolExecutionContext, signal: AbortSignal) => () => void;
+
 /**
  * Run `execute` and settle with the first of: its outcome, the call's signal aborting, or the timeout.
  * The tool's promise is detached when it loses: a late result is dropped and a late rejection swallowed.
@@ -351,20 +354,25 @@ function executeInterruptibly(
   context: ToolExecutionContext,
   scope: ToolCallScope,
   timeoutMs: number | undefined,
+  bindCaller?: BindToolCaller,
 ): Promise<ToolResult> {
   const signal = scope.signal;
   if (signal.aborted) return Promise.reject(new ToolInterruptedError("tool_aborted", "Tool call aborted"));
   return new Promise<ToolResult>((resolve, reject) => {
-    let running: Promise<ToolResult> | ToolResult;
+    let revoke = bindCaller?.(context, signal);
+    let running: Promise<ToolResult>;
     try {
-      running = tool.execute(call.arguments, context);
+      const result = tool.execute(call.arguments, context);
+      // A synchronous result wins even if the tool aborted the run on its way out.
+      if (typeof (result as { then?: unknown } | null)?.then !== "function") {
+        revoke?.();
+        resolve(result as ToolResult);
+        return;
+      }
+      running = Promise.resolve(result);
     } catch (error) {
+      revoke?.();
       reject(error);
-      return;
-    }
-    // A result already in hand (a synchronous tool) is the call's outcome, even if the tool aborted the run on its way out.
-    if (typeof (running as { then?: unknown } | null)?.then !== "function") {
-      resolve(running as ToolResult);
       return;
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -372,6 +380,8 @@ function executeInterruptibly(
     const finish = (settle: () => void): void => {
       if (timer !== undefined) clearTimeout(timer);
       signal.removeEventListener("abort", onAbort);
+      revoke?.();
+      revoke = undefined;
       settle();
     };
     // Handlers go on first: a promise that loses the race must still have its late rejection handled.
@@ -392,27 +402,152 @@ function executeInterruptibly(
 }
 
 export async function dispatchToolCall(options: DispatchToolCallOptions): Promise<ToolResult> {
+  return dispatchToolCallWithCaller(options);
+}
+
+/** Kernel dispatch can bind credential identity to the final context at execution. */
+export async function dispatchToolCallWithCaller(options: DispatchToolCallOptions, bindCaller?: BindToolCaller): Promise<ToolResult> {
   const scope = new ToolCallScope(options.context.signal);
   try {
-    return await dispatchToolCallInScope(options, scope);
+    return await dispatchToolCallInScope(options, scope, bindCaller);
   } finally {
     scope.close();
   }
 }
 
-async function dispatchToolCallInScope(options: DispatchToolCallOptions, scope: ToolCallScope): Promise<ToolResult> {
-  const secrets = options.secrets ?? [];
+async function dispatchToolCallInScope(
+  options: DispatchToolCallOptions,
+  scope: ToolCallScope,
+  bindCaller?: BindToolCaller,
+): Promise<ToolResult> {
   const startedAt = new Date().toISOString();
   options.limitTracker?.charge("maxToolCalls");
-  const mediatedCall = options.call;
-  const tool = options.registry.get(mediatedCall.name);
-  const postcheck = await checkCall(mediatedCall, options, startedAt);
-  if (postcheck) return postcheck;
+  const outcome = await resolveToolCall(options, scope, startedAt, bindCaller);
+  // A completed durable effect replays its stored result: the call settled when it first ran.
+  if ("replayed" in outcome) return outcome.replayed;
+  return settleToolCall(options, startedAt, outcome);
+}
 
+/**
+ * How a dispatched call settles (plan 255 Task 13). Every exit builds one of these, after its effect-store
+ * transition, and `settleToolCall` records it, so no exit emits or appends on its own.
+ */
+interface ToolCallSettlement {
+  readonly status: Exclude<ToolCallStatus, "started">;
+  readonly result: ToolResult;
+  /** Why a `blocked` call never ran. */
+  readonly reason?: string;
+  /**
+   * The call's outcome is already decided (the tool ran, or its effect is ambiguous): an `emit` or ledger
+   * failure cannot change it, so it is swallowed and the result returned.
+   */
+  readonly bestEffort?: boolean;
+}
+
+type ToolCallOutcome = ToolCallSettlement | { readonly replayed: ToolResult };
+
+/** The one place a dispatched call settles: one `tool.completed` event, then one ledger row. */
+async function settleToolCall(
+  options: DispatchToolCallOptions,
+  startedAt: string,
+  { status, result, reason, bestEffort }: ToolCallSettlement,
+): Promise<ToolResult> {
+  const call = options.call;
+  const metadata = toolExecutionMetadata(startedAt, status);
+  const finishedAt = new Date().toISOString();
+  const error = status === "finished" ? undefined : result.error;
+  const record = async (): Promise<void> => {
+    await options.emit?.({
+      type: "tool.completed",
+      sessionId: options.context.sessionId,
+      runId: options.context.runId,
+      toolCallId: call.id,
+      name: call.name,
+      result,
+      metadata,
+      status,
+      ...(reason === undefined ? {} : { reason }),
+      ...(error === undefined ? {} : { error }),
+    });
+    await appendToolCallRecord(options, status, call, startedAt, { ...(reason === undefined ? {} : { reason }), finishedAt, result });
+  };
+  if (!bestEffort) {
+    await record();
+    return result;
+  }
+  try {
+    await record();
+  } catch {
+    // The outcome is already decided; exposure/ledger failures cannot change it.
+  }
+  return result;
+}
+
+function blockedSettlement(call: ToolCallContent, reason: string, error: ErrorInfo): ToolCallSettlement {
+  return { status: "blocked", reason, result: { toolCallId: call.id, name: call.name, error } };
+}
+
+/** Every check before the side effect, then the execution: the call's outcome, not yet recorded. */
+async function resolveToolCall(
+  options: DispatchToolCallOptions,
+  scope: ToolCallScope,
+  startedAt: string,
+  bindCaller: BindToolCaller | undefined,
+): Promise<ToolCallOutcome> {
+  const secrets = options.secrets ?? [];
+  const call = options.call;
+  const tool = options.registry.get(call.name);
+  if (!tool) return blockedSettlement(call, "unknown_tool", { message: `Unknown tool: ${call.name}` });
+  const refusal = checkCall(tool, call, options);
+  if (refusal) return refusal;
+
+  let context = toolCallContext(options, scope, startedAt);
+  try {
+    await assertTrusted(options.trust, {
+      kind: "tool",
+      target: call.name,
+      capability: "execute",
+      metadata: options.context.metadata,
+    });
+  } catch (error) {
+    return blockedSettlement(call, "permission_denied", errorToErrorInfo(error, secrets));
+  }
+
+  if (options.validation !== "off") {
+    const invalid = checkToolArguments(tool, call.arguments);
+    if (invalid) return blockedSettlement(call, "invalid_arguments", { code: "invalid_arguments", message: invalid });
+  }
+  const validation = await options.validate?.(tool, call.arguments, context);
+  if (validation) return blockedSettlement(call, "validation_failed", toErrorInfo(validation, secrets));
+
+  let effect: ClaimedToolEffect | undefined;
+  try {
+    const prepared = await prepareToolEffect(tool, call, context, options);
+    if (prepared.result) return { replayed: prepared.result };
+    context = prepared.context;
+    effect = prepared.effect;
+  } catch (error) {
+    return blockedSettlement(call, "execution_denied", errorToErrorInfo(error, secrets));
+  }
+
+  try {
+    await options.beforeExecute?.(call, tool, context);
+  } catch (error) {
+    await failBeforeEffect(effect, isSuspended(error) ? "failed_retryable" : "failed_terminal");
+    // Loop-state contract errors (snapshot capture) are terminal run errors, not tool errors.
+    if (isRunControlError(error)) throw error;
+    return blockedSettlement(call, "execution_denied", errorToErrorInfo(error, secrets));
+  }
+  return executeToolCall(tool, context, effect, options, scope, startedAt, bindCaller);
+}
+
+/** The context a tool runs with: the call's own signal, and progress that a closed scope drops. */
+function toolCallContext(options: DispatchToolCallOptions, scope: ToolCallScope, startedAt: string): ToolExecutionContext {
+  const call = options.call;
   const { idempotencyKey: _untrustedKey, ...baseContext } = options.context;
-  let context: ToolExecutionContext = {
+  return {
     ...baseContext,
-    toolCallId: mediatedCall.id,
+    toolCallId: call.id,
     signal: scope.signal,
     principal: options.principal ?? options.context.principal,
     progress: async (progress, metadata) => {
@@ -422,62 +557,35 @@ async function dispatchToolCallInScope(options: DispatchToolCallOptions, scope: 
         type: "tool.progress",
         sessionId: options.context.sessionId,
         runId: options.context.runId,
-        toolCallId: mediatedCall.id,
-        name: mediatedCall.name,
+        toolCallId: call.id,
+        name: call.name,
         progress,
         metadata,
       });
-      await appendToolCallRecord(options, "started", mediatedCall, startedAt, {
+      await appendToolCallRecord(options, "started", call, startedAt, {
         progress,
         progressMetadata: metadata,
         progressAt: new Date().toISOString(),
       });
     },
   };
+}
 
-  try {
-    await assertTrusted(options.trust, {
-      kind: "tool",
-      target: mediatedCall.name,
-      capability: "execute",
-      metadata: options.context.metadata,
-    });
-  } catch (error) {
-    return blocked(mediatedCall, context, "permission_denied", errorToErrorInfo(error, secrets), options, startedAt);
-  }
-
-  if (options.validation !== "off") {
-    const invalid = checkToolArguments(tool!, mediatedCall.arguments);
-    if (invalid)
-      return blocked(mediatedCall, context, "invalid_arguments", { code: "invalid_arguments", message: invalid }, options, startedAt);
-  }
-  const validation = await options.validate?.(tool!, mediatedCall.arguments, context);
-  if (validation) return blocked(mediatedCall, context, "validation_failed", toErrorInfo(validation, secrets), options, startedAt);
-
-  let effect: ClaimedToolEffect | undefined;
-  try {
-    const prepared = await prepareToolEffect(tool!, mediatedCall, context, options);
-    if (prepared.result) return prepared.result;
-    context = prepared.context;
-    effect = prepared.effect;
-  } catch (error) {
-    return blocked(mediatedCall, context, "execution_denied", errorToErrorInfo(error, secrets), options, startedAt);
-  }
-
-  try {
-    await options.beforeExecute?.(mediatedCall, tool!, context);
-  } catch (error) {
-    await failBeforeEffect(effect, isSuspended(error) ? "failed_retryable" : "failed_terminal");
-    // Loop-state contract errors (snapshot capture) are terminal run errors, not tool errors.
-    if (isSuspended(error) || isLoopStateError(error) || isDelegationSuspended(error)) throw error;
-    return blocked(mediatedCall, context, "execution_denied", errorToErrorInfo(error, secrets), options, startedAt);
-  }
-
-  let completedResult: ToolResult | undefined;
+/** Run the tool and finish its effect record; every effect transition happens here, before the settle. */
+async function executeToolCall(
+  tool: ToolDefinition,
+  context: ToolExecutionContext,
+  effect: ClaimedToolEffect | undefined,
+  options: DispatchToolCallOptions,
+  scope: ToolCallScope,
+  startedAt: string,
+  bindCaller: BindToolCaller | undefined,
+): Promise<ToolCallSettlement> {
+  const call = options.call;
   let dispatchAttempted = false;
   try {
-    await options.emit?.({ type: "tool.started", sessionId: context.sessionId, runId: context.runId, call: mediatedCall });
-    await appendToolCallRecord(options, "started", mediatedCall, startedAt, {});
+    await options.emit?.({ type: "tool.started", sessionId: context.sessionId, runId: context.runId, call });
+    await appendToolCallRecord(options, "started", call, startedAt, {});
     // An already-aborted call never reaches the effect store's `dispatched` mark, so it stays retryable.
     if (scope.signal.aborted) throw new ToolInterruptedError("tool_aborted", "Tool call aborted");
     if (effect) {
@@ -486,77 +594,59 @@ async function dispatchToolCallInScope(options: DispatchToolCallOptions, scope: 
       effect.expectedVersion = record.version;
       effect.dispatched = true;
     }
-    const raw = await executeInterruptibly(tool!, mediatedCall, context, scope, effectiveToolTimeoutMs(tool!, options));
-    const mediatedResult = raw;
-    if (effect && mediatedResult.error) return finishUnknownEffect(effect, mediatedCall, context, options, startedAt);
-    const redacted = options.redactor?.redact(mediatedResult) ?? mediatedResult;
+    const raw = await executeInterruptibly(tool, call, context, scope, effectiveToolTimeoutMs(tool, options), bindCaller);
+    if (effect && raw.error) return await unknownEffectSettlement(effect, call);
+    const redacted = options.redactor?.redact(raw) ?? raw;
+    if (!effect) return { status: "finished", result: redacted, bestEffort: true };
     // A durable result carries the call's own id and name: the effect store keys it by them.
-    const result = effect ? { ...redacted, toolCallId: mediatedCall.id, name: mediatedCall.name } : redacted;
-    if (effect) {
-      let record: ToolEffectRecord;
-      try {
-        record = await effect.store.complete({ ...transition(effect), result });
-      } catch (error) {
-        // A store that refuses the result for size (or serializability) wrote nothing and kept the claim:
-        // the tool succeeded, so complete without a replayable result and return the real one.
-        if (!(error instanceof ToolEffectError && error.code === "ERR_PRISM_TOOL_EFFECT_LIMIT"))
-          return finishUnknownEffect(effect, mediatedCall, context, options, startedAt);
-        try {
-          record = await effect.store.complete(transition(effect));
-        } catch {
-          return finishUnknownEffect(effect, mediatedCall, context, options, startedAt);
-        }
-      }
-      effect.expectedVersion = record.version;
-      effect.completed = true;
-      completedResult = record.result ?? result;
-    }
-    completedResult ??= result;
-    const finishedAt = new Date().toISOString();
-    const metadata = toolExecutionMetadata(startedAt, "finished");
-    await options.emit?.({
-      type: "tool.completed",
-      sessionId: context.sessionId,
-      runId: context.runId,
-      toolCallId: mediatedCall.id,
-      name: mediatedCall.name,
-      result: completedResult,
-      metadata,
-      status: "finished",
-    });
-    await appendToolCallRecord(options, "finished", mediatedCall, startedAt, { finishedAt, result: completedResult });
-    return completedResult;
+    return await completeEffect(effect, call, { ...redacted, toolCallId: call.id, name: call.name });
   } catch (error) {
-    if (completedResult) return completedResult;
-    // Nested-run suspensions must propagate to the run loop, never become tool errors.
-    if (isDelegationSuspended(error)) {
-      if (effect && (effect.dispatched || dispatchAttempted)) await unknownEffectResult(effect, mediatedCall);
-      else await failBeforeEffect(effect, "failed_retryable");
-      throw error;
-    }
-    if (effect && (effect.dispatched || dispatchAttempted)) return finishUnknownEffect(effect, mediatedCall, context, options, startedAt);
-    await failBeforeEffect(effect, error instanceof ToolInterruptedError ? "failed_retryable" : "failed_terminal");
-    const info: ErrorInfo =
-      error instanceof ToolInterruptedError
-        ? { name: error.name, code: error.code, message: error.message }
-        : errorToErrorInfo(error, secrets);
-    const result = { toolCallId: mediatedCall.id, name: mediatedCall.name, error: info };
-    const finishedAt = new Date().toISOString();
-    const metadata = toolExecutionMetadata(startedAt, "error");
-    await options.emit?.({
-      type: "tool.completed",
-      sessionId: context.sessionId,
-      runId: context.runId,
-      toolCallId: mediatedCall.id,
-      name: mediatedCall.name,
-      result,
-      metadata,
-      status: "error",
-      error: info,
-    });
-    await appendToolCallRecord(options, "error", mediatedCall, startedAt, { finishedAt, result });
-    return result;
+    return failedSettlement(error, effect, dispatchAttempted, call, options.secrets ?? []);
   }
+}
+
+/** Record a durable result. Plan 243 Task 5: a store that refuses it for size completes without one. */
+async function completeEffect(effect: ClaimedToolEffect, call: ToolCallContent, result: ToolResult): Promise<ToolCallSettlement> {
+  let record: ToolEffectRecord;
+  try {
+    record = await effect.store.complete({ ...transition(effect), result });
+  } catch (error) {
+    // A store that refuses the result for size (or serializability) wrote nothing and kept the claim:
+    // the tool succeeded, so complete without a replayable result and return the real one.
+    if (!(error instanceof ToolEffectError && error.code === "ERR_PRISM_TOOL_EFFECT_LIMIT")) return unknownEffectSettlement(effect, call);
+    try {
+      record = await effect.store.complete(transition(effect));
+    } catch {
+      return unknownEffectSettlement(effect, call);
+    }
+  }
+  effect.expectedVersion = record.version;
+  effect.completed = true;
+  return { status: "finished", result: record.result ?? result, bestEffort: true };
+}
+
+/** A call that threw: settle the effect record first, then report the error (or rethrow a suspension). */
+async function failedSettlement(
+  error: unknown,
+  effect: ClaimedToolEffect | undefined,
+  dispatchAttempted: boolean,
+  call: ToolCallContent,
+  secrets: readonly (string | undefined)[],
+): Promise<ToolCallSettlement> {
+  const dispatched = effect !== undefined && (effect.dispatched || dispatchAttempted);
+  // Nested-run suspensions must propagate to the run loop, never become tool errors.
+  if (isDelegationSuspended(error)) {
+    if (effect && dispatched) await unknownEffectResult(effect, call);
+    else await failBeforeEffect(effect, "failed_retryable");
+    throw error;
+  }
+  if (effect && dispatched) return unknownEffectSettlement(effect, call);
+  await failBeforeEffect(effect, error instanceof ToolInterruptedError ? "failed_retryable" : "failed_terminal");
+  const info: ErrorInfo =
+    error instanceof ToolInterruptedError
+      ? { name: error.name, code: error.code, message: error.message }
+      : errorToErrorInfo(error, secrets);
+  return { status: "error", result: { toolCallId: call.id, name: call.name, error: info } };
 }
 
 interface ClaimedToolEffect {
@@ -698,34 +788,9 @@ async function unknownEffectResult(effect: ClaimedToolEffect, call: ToolCallCont
   return effectErrorResult(call, "ERR_PRISM_TOOL_EFFECT_UNKNOWN", "tool effect outcome requires reconciliation");
 }
 
-async function finishUnknownEffect(
-  effect: ClaimedToolEffect,
-  call: ToolCallContent,
-  context: ToolExecutionContext,
-  options: DispatchToolCallOptions,
-  startedAt: string,
-): Promise<ToolResult> {
-  const result = await unknownEffectResult(effect, call);
-  const error = result.error!;
-  const finishedAt = new Date().toISOString();
-  const metadata = toolExecutionMetadata(startedAt, "error");
-  try {
-    await options.emit?.({
-      type: "tool.completed",
-      sessionId: context.sessionId,
-      runId: context.runId,
-      toolCallId: call.id,
-      name: call.name,
-      result,
-      metadata,
-      status: "error",
-      error,
-    });
-    await appendToolCallRecord(options, "error", call, startedAt, { finishedAt, result });
-  } catch {
-    // The effect is already ambiguous; exposure/ledger failures cannot make it safe to retry.
-  }
-  return result;
+/** Mark an ambiguous effect `unknown`; the call settles as an error that is never retried or replayed. */
+async function unknownEffectSettlement(effect: ClaimedToolEffect, call: ToolCallContent): Promise<ToolCallSettlement> {
+  return { status: "error", result: await unknownEffectResult(effect, call), bestEffort: true };
 }
 
 function effectErrorResult(call: ToolCallContent, code: import("./tool-effects.js").ToolEffectErrorCode, message: string): ToolResult {
@@ -737,58 +802,17 @@ function isSuspended(error: unknown): boolean {
   return (error as { code?: unknown })?.code === "ERR_PRISM_AGENT_RUN_SUSPENDED";
 }
 
-function isLoopStateError(error: unknown): boolean {
-  return typeof (error as { code?: unknown })?.code === "string" && (error as { code: string }).code.startsWith("ERR_PRISM_LOOP_");
-}
-
 function isDelegationSuspended(error: unknown): boolean {
   return (error as { code?: unknown } | null)?.code === "ERR_PRISM_DELEGATION_SUSPENDED";
 }
 
-async function checkCall(call: ToolCallContent, options: DispatchToolCallOptions, startedAt: string): Promise<ToolResult | undefined> {
-  const context = options.context;
-  const tool = options.registry.get(call.name);
-  if (!tool) return blocked(call, context, "unknown_tool", { message: `Unknown tool: ${call.name}` }, options, startedAt);
+function checkCall(tool: ToolDefinition, call: ToolCallContent, options: DispatchToolCallOptions): ToolCallSettlement | undefined {
   if (filterTools([tool], options.filter).length === 0)
-    return blocked(call, context, "tool_denied", { message: `Tool denied: ${call.name}` }, options, startedAt);
-  if (call.argumentsError) return blocked(call, context, "invalid_arguments", call.argumentsError, options, startedAt);
+    return blockedSettlement(call, "tool_denied", { message: `Tool denied: ${call.name}` });
+  if (call.argumentsError) return blockedSettlement(call, "invalid_arguments", call.argumentsError);
   if (!isJsonObject(call.arguments))
-    return blocked(
-      call,
-      context,
-      "invalid_arguments",
-      { code: "invalid_arguments", message: "Tool arguments must be a JSON object" },
-      options,
-      startedAt,
-    );
+    return blockedSettlement(call, "invalid_arguments", { code: "invalid_arguments", message: "Tool arguments must be a JSON object" });
   return undefined;
-}
-
-async function blocked(
-  call: ToolCallContent,
-  context: ToolExecutionContext,
-  reason: string,
-  error: ErrorInfo,
-  options: DispatchToolCallOptions,
-  startedAt: string,
-): Promise<ToolResult> {
-  const metadata = toolExecutionMetadata(startedAt, "blocked");
-  const finishedAt = new Date().toISOString();
-  const result = { toolCallId: call.id, name: call.name, error };
-  await options.emit?.({
-    type: "tool.completed",
-    sessionId: context.sessionId,
-    runId: context.runId,
-    toolCallId: call.id,
-    name: call.name,
-    result,
-    metadata,
-    status: "blocked",
-    reason,
-    error,
-  });
-  await appendToolCallRecord(options, "blocked", call, startedAt, { reason, finishedAt, result });
-  return result;
 }
 
 function toErrorInfo(value: string | ErrorInfo, secrets: readonly (string | undefined)[]): ErrorInfo {

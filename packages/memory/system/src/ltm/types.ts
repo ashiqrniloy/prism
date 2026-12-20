@@ -1,4 +1,4 @@
-import type { JsonObject, SessionEntry, ToolDefinition } from "@arnilo/prism";
+import type { JsonObject, ModelClient, SessionEntry, ToolDefinition } from "@arnilo/prism";
 import type {
   Memory,
   MemoryConsent,
@@ -11,6 +11,9 @@ import type {
 import { MemoryValidationError } from "@arnilo/prism-memory-system/core";
 import type { RecallBranchPageResult, RecallPageDetail, RecallPageDirection } from "../session/recall.js";
 import { isMemoryId } from "../session/types.js";
+import type { SleepJobName } from "../sleep/jobs.js";
+import type { SleepLeaseStore } from "../sleep/lease.js";
+import type { SleepOptions, SleepReport } from "../sleep/runner.js";
 import type { MemoryNoteCoReadEvent, MemoryNoteUseEvent } from "./lifecycle/events.js";
 import { readCoReadEvents, readUseEvents } from "./lifecycle/events.js";
 import type { MemoryNoteStatus } from "./lifecycle/status.js";
@@ -18,6 +21,7 @@ import { isMemoryNoteStatus } from "./lifecycle/status.js";
 import { type MemoryProcedure, type MemoryProcedureWhen, parseProcedureField } from "./procedures.js";
 import type { ConfidenceReading } from "./retrieval/confidence.js";
 import type { AppliedTimeCue, QueryTimeCue } from "./retrieval/cues.js";
+import type { SkillGraduation } from "./skills.js";
 import { type MemoryTrigger, type MemoryTriggerInput, parseTriggerField } from "./triggers.js";
 
 /**
@@ -385,7 +389,7 @@ export function cueText(cues: MemoryNoteCues | undefined): string {
 }
 
 /** Who wrote a note. `human` is an external edit found by reconcile; the rest are programmatic writes. */
-export type MemoryNoteActor = "agent" | "promotion" | "human" | "import" | "host" | "consolidation" | "rehearsal";
+export type MemoryNoteActor = "agent" | "promotion" | "human" | "import" | "host" | "consolidation" | "rehearsal" | "sleep";
 
 /**
  * Write provenance, stored top-level in record metadata as `generated` (OKF v0.2 `generated` field).
@@ -528,6 +532,8 @@ export interface MemoryNoteHit extends MemoryNote {
    * floors read it (recall's `minSimilarity`, injection, probation): it does not move with the store's size.
    */
   readonly termShare?: number;
+  /** Whether the note holds the query's most distinctive (highest-IDF) term; set in lexical mode. */
+  readonly distinctive?: boolean;
   /** Pre-fusion vector cosine, absent for lexical-only hits and expanded links. */
   readonly similarity?: number;
   readonly recency?: number;
@@ -630,7 +636,14 @@ export interface MemoryFabricWriteOptions {
    */
   readonly status?: "candidate";
   /** Overrides the inferred provenance actor (`agent` when a sessionId is present, else `host`). */
-  readonly generatedBy?: "agent" | "host" | "import" | "promotion" | "human" | "rehearsal";
+  readonly generatedBy?: "agent" | "host" | "import" | "promotion" | "human" | "rehearsal" | "sleep";
+  /**
+   * The trust scan's class of a source this write comes from (plan 221 Task 7 follow-up 3): a refused user turn, tool
+   * output, or a cited note flagged `untrusted-source`. The note is written as a new `candidate` flagged
+   * `untrusted-source`, never as an update or a supersede of another note, so no channel delivers it and it retires
+   * nothing.
+   */
+  readonly untrustedSource?: string;
 }
 
 export interface MemoryFabricRecallOptions {
@@ -758,14 +771,14 @@ export interface CreateMemoryFabricOptions {
   readonly inject?: false | import("./config.js").MemoryFabricInjectConfig;
   readonly memory: Memory;
   /**
-   * The store behind `memory`, when the caller has it. `maintain()` needs `scanMetadata`; without a
-   * store, or with one that cannot scan, it fails closed and leaves recall and writes alone.
+   * The store behind `memory`, when the caller has it. `sleep()` needs it (its `forget` job needs `scanMetadata`);
+   * without a store, or with one that cannot scan, it fails closed and leaves recall and writes alone.
    */
   readonly vectorStore?: import("@arnilo/prism-memory-system/core").VectorStore;
   /** One memory per active storage level; `memory` is the default when omitted. */
   readonly scopes?: readonly MemoryFabricScopeBinding[];
   /**
-   * Levels that are recalled alongside `scopes` but never written or maintained — the team
+   * Levels that are recalled alongside `scopes` but never written or slept — the team
    * store (plan 188.5 Task 3). They take part in fusion, key shadowing, and the recall priors.
    */
   readonly readOnlyScopes?: readonly MemoryFabricScopeBinding[];
@@ -796,6 +809,36 @@ export interface CreateMemoryFabricOptions {
    * budget). The package definition routes it to `prism.status.note("warn", ...)`.
    */
   readonly notify?: (message: string) => void;
+  /**
+   * Sleep's settings (plan 221 Task 2): the enabled jobs, the run caps, and the session store's `leases` service when
+   * the agent has one. Absent runs every job under the default caps with an in-process lease.
+   */
+  readonly sleep?: {
+    readonly jobs?: readonly SleepJobName[];
+    readonly maxModelCalls?: number;
+    readonly maxMillis?: number;
+    readonly leases?: () => SleepLeaseStore | undefined;
+    readonly now?: () => number;
+    /** `sleep.model`'s client (else the agent's model), for the jobs that call a model; resolved on first use. */
+    readonly client?: () => ModelClient;
+    /** The project root Rehearsal's derivable gate reads for the `semanticize` job's writes. Absent: that gate is off. */
+    readonly root?: string;
+    /** `sleep.semanticize`: episodes a claim must recur in (default 3), and clusters per scope in one sleep (default 8). */
+    readonly semanticize?: { readonly minEpisodes?: number; readonly maxClustersPerRun?: number };
+    /** `sleep.procedures` (plan 221 Task 5): episodes a procedure must repeat in (default 3), clusters per scope (default 8). */
+    readonly procedures?: { readonly minEpisodes?: number; readonly maxClustersPerRun?: number };
+    /**
+     * `sleep.triggers` (plan 221 Task 5): sessions a failure must follow the same call in (default 2); `ltm.triggers`,
+     * read per run (`false`: the job does nothing); and a callback after a trigger was written or extinguished.
+     */
+    readonly triggers?: {
+      readonly minPairings?: number;
+      readonly enabled?: () => false | { readonly extinctAfter: number };
+      readonly onChanged?: () => void;
+    };
+    /** The `skills` job (plan 221 Task 5): plan 220 Task 3's graduation, once the package built it. */
+    readonly skills?: { readonly graduation: () => SkillGraduation | undefined };
+  };
   /** Worker caps, resolved by the observational-memory `resolveMemoryWorkerLimits` helper. */
   readonly workerLimits?: MemoryWorkerLimitOptions;
   /** `episodes.maxExcerptBytes`: verbatim evidence one episode may keep. Default {@link DEFAULT_EPISODE_MAX_EXCERPT_BYTES}. */
@@ -885,30 +928,20 @@ export interface MemoryFabric {
     options?: import("./lifecycle/index.js").RecordUsesOptions,
   ) => Promise<readonly string[]>;
   /**
-   * One maintenance pass over the configured scopes: archive, capacity, merge. A store without
-   * `scanMetadata` refuses instead of scanning nothing, and recall and writes are unaffected.
+   * Retired (plan 221 Task 2): always rejects with `maintain_retired`. The forgetting pass is Sleep's `forget` job:
+   * `sleep({ jobs: ["forget"] })`, or `memory:sleep { jobs: ["forget"] }`.
    */
-  readonly maintain: (options?: MemoryFabricMaintainOptions) => Promise<MemoryFabricMaintenanceReport>;
+  readonly maintain: (...args: readonly unknown[]) => Promise<never>;
+  /**
+   * One Sleep pass over the configured scopes (plan 221 Task 2): leased per scope, incremental from each job's
+   * cursor, and bounded by `maxModelCalls` and `maxMillis`. Rejects with `sleep_in_progress` when another run holds
+   * every requested scope. A long-term memory without a store refuses.
+   */
+  readonly sleep: (options?: SleepOptions) => Promise<SleepReport>;
   /** Fabric-filtered context: directory and rules prefix and opt-in semantic tail. */
   readonly registerContextBuild: (hooks: import("@arnilo/prism").HookRegistrar, options?: MemoryContextProviderOptions) => void;
   /** Fresh inert definitions each call; nothing is registered globally and nothing runs until the host adds them. */
   readonly tools: (options?: MemoryFabricToolsOptions) => readonly ToolDefinition[];
-}
-
-export interface MemoryFabricMaintainOptions {
-  /** One resource id; the pass runs for that scope only. */
-  readonly scope?: string;
-  readonly signal?: AbortSignal;
-}
-
-/** What one maintenance pass changed (plan 188.4 Tasks 4-5). */
-export interface MemoryFabricMaintenanceReport {
-  readonly archived: number;
-  /** Notes archived because a duplicate absorbed them. */
-  readonly merged: number;
-  readonly evicted: number;
-  /** Scope budgets still exceeded after the pass. */
-  readonly overBudget: readonly MemoryFabricScopeBudget[];
 }
 
 /** A scope budget that could not be met with the notes eligible for eviction. */
@@ -987,6 +1020,8 @@ export interface MemoryNoteMetadata {
   readonly consolidatedAt?: string;
   /** Set when capacity merging archived this note into another; the survivor's id. */
   readonly mergedInto?: string;
+  /** On a merge survivor: the ids of the notes merged into it, oldest first, at most {@link MAX_MERGED_FROM}. */
+  readonly mergedFrom?: readonly string[];
   /** Project ids whose project note contradicts this wider note; ids only, never text. */
   readonly contradictedIn?: readonly string[];
   /** Score and signals of the consolidation pass that wrote the note. */
@@ -1010,6 +1045,9 @@ export interface MemoryNoteMetadata {
    */
   readonly unknown?: JsonObject;
 }
+
+/** Most merged-away ids a survivor's `mergedFrom` keeps; the oldest drop first. */
+export const MAX_MERGED_FROM = 32;
 
 /** Every key {@link parseMemoryNoteMetadata} reads from the fabric object; anything else is carried as `unknown`. */
 export const MEMORY_NOTE_FABRIC_KEYS: ReadonlySet<string> = new Set([
@@ -1050,6 +1088,7 @@ export const MEMORY_NOTE_FABRIC_KEYS: ReadonlySet<string> = new Set([
   "overrides",
   "consolidatedAt",
   "mergedInto",
+  "mergedFrom",
   "contradictedIn",
   "promotion",
   "episode",
@@ -1100,7 +1139,7 @@ export function parseDates(value: unknown): readonly MemoryNoteDate[] | undefine
   return dates;
 }
 
-const NOTE_ACTORS: readonly MemoryNoteActor[] = ["agent", "promotion", "human", "import", "host", "consolidation", "rehearsal"];
+const NOTE_ACTORS: readonly MemoryNoteActor[] = ["agent", "promotion", "human", "import", "host", "consolidation", "rehearsal", "sleep"];
 
 /** Fail-closed parse of a `generated` stamp; a malformed one makes the whole note unparsable. */
 export function parseMemoryNoteProvenance(value: unknown): MemoryNoteProvenance | undefined {
@@ -1211,6 +1250,11 @@ export function parseMemoryNoteMetadata(metadata: JsonObject | undefined): Memor
   if (record.reconsolidate !== undefined && typeof record.reconsolidate !== "boolean") return undefined;
   if (record.overrides !== undefined && !isMemoryId(record.overrides)) return undefined;
   if (record.mergedInto !== undefined && !isMemoryId(record.mergedInto)) return undefined;
+  if (
+    record.mergedFrom !== undefined &&
+    (!isStringList(record.mergedFrom) || record.mergedFrom.length > MAX_MERGED_FROM || record.mergedFrom.some((id) => !isMemoryId(id)))
+  )
+    return undefined;
   if (record.contradictedIn !== undefined) {
     if (!isStringList(record.contradictedIn) || record.contradictedIn.some((id) => !PROJECT_ID_PATTERN.test(id))) return undefined;
   }
@@ -1284,6 +1328,7 @@ export function parseMemoryNoteMetadata(metadata: JsonObject | undefined): Memor
     ...(record.reconsolidate === true ? { reconsolidate: true } : {}),
     ...(record.overrides === undefined ? {} : { overrides: record.overrides as string }),
     ...(record.mergedInto === undefined ? {} : { mergedInto: record.mergedInto as string }),
+    ...(record.mergedFrom === undefined ? {} : { mergedFrom: record.mergedFrom as readonly string[] }),
     ...(record.contradictedIn === undefined ? {} : { contradictedIn: record.contradictedIn as readonly string[] }),
     ...(promotion === undefined ? {} : { promotion }),
     ...(episode === undefined ? {} : { episode }),

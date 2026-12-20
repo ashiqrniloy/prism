@@ -19,6 +19,8 @@ export interface ResourceState {
   threads: Record<string, ThreadState>;
   /** Per-resource counters (the scope clock); canonical here because files cannot derive them. */
   counters?: Record<string, number>;
+  /** Per-resource JSON marks as JSON text (plan 221 Task 2: Sleep's cursor); canonical here for the same reason. */
+  marks?: Record<string, string>;
 }
 
 export interface IndexedFile {

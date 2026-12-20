@@ -33,11 +33,11 @@ the functions, which are called per run.
 | `vendor` | no | A JSON Schema validating `ExternalAgentSpec.vendor`. Omit to accept no vendor options. |
 | `binary` | yes | `{ command, versionArgs?, version(stdout) }`. `command` is the argv prefix the driver spawns; a config `binary` override replaces `command[0]` and keeps the rest. |
 | `profile` | yes | `{ parseStatus({ exitCode, stdout }) }`, the only profile member that stays on the adapter. Home variable, protected paths and env, and the login and status commands live on `descriptor.auth.modes`. |
-| `configure(spec, ctx)` | yes | Returns a `LaunchPlan` `{ args?, env?, files?, overlays? }`. `ctx` carries the private `runDir`, the profile `home`, `cwd`, selected materialized `skills`, the optional MCP `endpoint`, the relay `hook: { argv, command }`, and the `resume` entries. |
+| `configure(spec, ctx)` | yes | Returns a `LaunchPlan` `{ args?, env?, secretEnv?, files?, overlays? }`. `secretEnv` names the `env` entries that are secrets: only their values (with the broker token and the auth modes' protected env) are redacted from activity, errors, stderr and stored state, and a name `env` does not set fails the launch with `profile_invalid`. For example, `{ env: { FOO: "1", API_KEY: key }, secretEnv: ["API_KEY"] }`. `ctx` carries the private `runDir`, the profile `home`, `cwd`, selected materialized `skills`, the optional MCP `endpoint`, the relay `hook: { argv, command }`, and the `resume` entries. |
 | `open?(ctx)` | no | Frames sent after spawn and before the first prompt. `ctx` is `{ sessionId?, turnId?, resume, tools }`. |
 | `encode.prompt/steer/continue` | `prompt` | Map a Prism input to an outbound frame. `steer` and `continue` are optional and must match `controls.steer` and `controls.continueOnStop`. |
 | `decode(frame)` | yes | Map one wire frame to `Decoded { activity, turnEnd?, sessionId?, turnId?, stop?, unmapped? }`. |
-| `hooks?` | no | `{ codec, failClosed, timeoutMs? }` for relay callbacks. See [the hook codec](#the-hook-codec-and-the-fail-closed-response). |
+| `hooks?` | no | `{ codec, failClosed, timeoutMs?, decisionTimeoutMs? }` for relay callbacks. See [the hook codec](#the-hook-codec-and-the-fail-closed-response). |
 | `permissionTool?` | no | The name of an MCP permission-prompt tool the driver exposes through `serveTools`. |
 | `requests?` | no | JSON-RPC server-request handlers, keyed by method. See [server-to-client requests](#server-to-client-requests). |
 | `session` | yes | `{ strategy, archive?, restore? }`. The strategy must equal `descriptor.controls.resume`. See [resume strategies](#resume-strategies). |
@@ -258,7 +258,10 @@ encode: (answer) => {
 ```
 
 A codec that throws, a callback that times out, a malformed answer, and a closed broker all answer `failClosed`.
-Set `timeoutMs` to bound a slow callback. **Never gate through an HTTP hook whose failure the vendor treats as
+`timeoutMs` (default 5,000 ms) bounds the transport: decode, observe, stop, encode. `decisionTimeoutMs` (default
+600,000 ms) bounds a pre-tool decision, including its wait in the turn queue, so an approval a person answers after
+minutes is still used; past it the hook answers `failClosed`. The relay waits for the larger bound plus `timeoutMs`, so
+set the vendor's own hook timeout at least that long. **Never gate through an HTTP hook whose failure the vendor treats as
 non-blocking**: a gate that continues when Prism is unreachable is not a gate. Route gating through the relay
 command, and use HTTP hooks only for observation.
 
@@ -555,7 +558,8 @@ Google's written confirmation, and a Gemini API key works in every deployment.
   one `agent.raw` event per unmapped frame, increasing event and storage cost; the default `capture: "mapped"` counts
   them and emits one notice. A `store` adapter writes an archive per completed turn; `none` avoids that write.
 - **Trust.** Adapters are trusted host code. Opaque transcript content carries no provenance, so a `store` adapter
-  must select conversation data without reading credential files. Configured secrets are redacted before persistence.
+  must select conversation data without reading credential files. Declared secrets (`secretEnv`, the protected env, the
+  broker token) are redacted before persistence; other `plan.env` values are not.
 - **Fail closed.** Gating runs through the relay, which blocks when Prism is unreachable. HTTP hooks are for
   observation only, because a vendor may treat their failure as non-blocking.
 - **Isolation.** Strict by default. A `workspace-files` adapter writes only into the bound worktree, and a strict run

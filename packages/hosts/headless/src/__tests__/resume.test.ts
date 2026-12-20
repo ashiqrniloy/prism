@@ -3,10 +3,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AgentEvent, createMemorySessionStore, type HostUi, type HostUiResponse, type Session } from "@arnilo/prism";
-import { createDispatcher, createMemoryTransportPair, pendingDecisionsOf as remotePending, serveAgent } from "@arnilo/prism-hosts/remote";
+import { pendingFromSuspension } from "@arnilo/prism-hosts/kit";
+import { createDispatcher, createMemoryTransportPair, serveAgent } from "@arnilo/prism-hosts/remote";
 import { createResumeAuthority, policyDefault, routeHostUi } from "../index.js";
-import { pendingDecisionsOf } from "../pending.js";
 import { build } from "./fixtures/agent.js";
+
+const pendingOf = (branch: Parameters<typeof pendingFromSuspension>[0]) => pendingFromSuspension(branch)?.pending ?? [];
 
 const ui = (value: HostUiResponse): HostUi => ({
   async request() {
@@ -102,7 +104,7 @@ test("elicitation_answer_validated_by_kernel", async () => {
   expect(kind).toBe("select");
   if (wrong.status !== "resumed") throw new Error(wrong.status);
   await expect(collect(wrong.events)).rejects.toMatchObject({ code: "ERR_PRISM_DECISION_INVALID" });
-  expect(pendingDecisionsOf(await session.entries())).toHaveLength(1);
+  expect(pendingOf(await session.entries())).toHaveLength(1);
   value = "a";
   const right = await router.resumeWhenAnswered(session);
   if (right.status !== "resumed") throw new Error(right.status);
@@ -176,7 +178,7 @@ test("abort_signal_stops_waiting_and_discards_late_answer", async () => {
   await Promise.resolve();
   await Promise.resolve();
   expect((await router.answers()).at(-1)?.status).toBe("late");
-  expect(pendingDecisionsOf(await session.entries())).toHaveLength(1);
+  expect(pendingOf(await session.entries())).toHaveLength(1);
   expect(executed()).toBe(0);
   await agent.dispose();
 });
@@ -197,22 +199,6 @@ test("invalid_route_values_fall_through_and_unavailable_keeps_suspension", async
   await collect(result.events);
   expect(executed()).toBe(1);
   expect((await router.answers()).map((row) => row.status)).toEqual(["unavailable", "answered"]);
-  await agent.dispose();
-});
-
-test("branch_tip_reader_matches_remote", async () => {
-  const { agent, session } = await suspended();
-  const entries = await session.entries();
-  const tip = entries.at(-1);
-  if (!tip) throw new Error("missing suspension");
-  for (const branch of [
-    entries,
-    [...entries, { ...tip, kind: "package_state" as const }],
-    [...entries, { ...tip, kind: "message" as const }],
-    [{ ...tip, data: {} }],
-  ]) {
-    expect(pendingDecisionsOf(branch)).toEqual(remotePending(branch));
-  }
   await agent.dispose();
 });
 
@@ -303,7 +289,7 @@ test("first_answer_wins_with_serve_agent", async () => {
     expect(attempts).toBe(2);
     expect(errors).toEqual(["resume_busy"]);
     expect(executed()).toBe(1);
-    expect(pendingDecisionsOf(await (await authority.session(session.id)).entries())).toEqual([]);
+    expect(pendingOf(await (await authority.session(session.id)).entries())).toEqual([]);
     await served.close();
     await agent.dispose();
   }

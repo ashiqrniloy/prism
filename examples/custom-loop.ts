@@ -5,7 +5,7 @@ import { providerPackage } from "@arnilo/prism/provider-kit";
  * Plan-then-act custom loop (roadmap §2.5): a host `LoopStrategy` supplied through `slots.loop` and a
  * host `tool.call` gate that denies a `network` tool. The loop can only reach tools through
  * `executeTools`, so the gate cannot be bypassed by replacing the loop. Network-free.
- * Run: npm run build:core && node examples/custom-loop.ts
+ * Run: bun examples/custom-loop.ts
  */
 
 const planThenAct: LoopStrategy = {

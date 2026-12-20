@@ -4,16 +4,17 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  createAgent,
   type HostUi,
   type HostUiRequest,
   type HostUiRequestKind,
   type HostUiResponse,
-  createAgent,
   providerDone,
   providerTextDelta,
   toolCallContent,
 } from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
+import toolsCoding from "../../index.js";
 import {
   ASK_USER_DECISION_CUSTOM_VALUE,
   ASK_USER_DECISION_TOOL_NAME,
@@ -24,8 +25,7 @@ import {
   resolveAskUserDecisionLimits,
   toAskUserDecisionSuspendData,
 } from "../ask-user-decision.js";
-import { createAllTools, createCodingTools, createReadOnlyTools } from "../index.js";
-import toolsCoding from "../../index.js";
+import { createCodingTools, createReadOnlyTools } from "../index.js";
 
 const validArgs = {
   question: "Which persistence backend should we ship first?",
@@ -217,7 +217,7 @@ test("elicitation schema carries the choice payload and defaults allowCustom to 
 
 test("default aggregators omit ask_user_decision (opt-in only)", () => {
   const cwd = process.cwd();
-  for (const tools of [createCodingTools(cwd), createAllTools(cwd), createReadOnlyTools(cwd)]) {
+  for (const tools of [createCodingTools(cwd), createReadOnlyTools(cwd)]) {
     assert.ok(!tools.some((t) => t.name === ASK_USER_DECISION_TOOL_NAME));
   }
 });

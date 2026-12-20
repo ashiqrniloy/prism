@@ -246,24 +246,126 @@ export function createCliRunner(options: {
 
   const execImpl = options.exec ?? defaultExec;
   const env = buildCliEnvironment(process.env, options.env, options.configDir);
+  // FIFO waiters for a process slot (plan 265 Task 8). A waiter is resolved with the slot already
+  // counted in `active`: `release` hands the slot over instead of freeing it.
+  const waiters: Array<() => void> = [];
+
+  const acquire = (signal: AbortSignal | undefined): Promise<void> => {
+    if (signal?.aborted) return Promise.reject(abortedWhileQueued());
+    if (limits.maxConcurrency < 1) {
+      return Promise.reject(new WorkToolError("ERR_PRISM_WORK_LIMIT", "CLI maxConcurrency is 0; no process may run"));
+    }
+    if (active < limits.maxConcurrency) {
+      active++;
+      return Promise.resolve();
+    }
+    if (waiters.length >= limits.maxQueuedCalls) {
+      return Promise.reject(new WorkToolError("ERR_PRISM_WORK_BUSY", `CLI call queue is full (maxQueuedCalls ${limits.maxQueuedCalls})`));
+    }
+    return new Promise<void>((resolve, reject) => {
+      const grant = () => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve();
+      };
+      const onAbort = () => {
+        const index = waiters.indexOf(grant);
+        if (index >= 0) waiters.splice(index, 1);
+        reject(abortedWhileQueued());
+      };
+      waiters.push(grant);
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+  };
+
+  const release = () => {
+    const next = waiters.shift();
+    if (next) next();
+    else active--;
+  };
 
   return {
     limits,
     async exec(argv, runOpts) {
       assertSafeArgv(argv);
-      if (active >= limits.maxConcurrency) throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "CLI concurrency exhausted");
-      active++;
+      await acquire(runOpts?.signal);
       try {
+        // The timeout clock starts at spawn, not while the call waits for a slot.
         const timeout = AbortSignal.timeout(limits.timeoutMs);
         const signal = runOpts?.signal ? AbortSignal.any([runOpts.signal, timeout]) : timeout;
         // Late-bound per-identity token env merges over the base env; never touches argv.
         const execEnv = mergeTokenEnv(env, runOpts?.env);
         return await execImpl(argv, { env: execEnv, signal, limits });
       } finally {
-        active--;
+        release();
       }
     },
   };
+}
+
+function abortedWhileQueued(): WorkToolError {
+  return new WorkToolError("ERR_PRISM_WORK_ABORTED", "CLI call aborted while waiting for a process slot");
+}
+
+/** A `major.minor.patch` version, with an optional pre-release tag; build metadata is ignored. */
+interface ParsedVersion {
+  readonly core: readonly [number, number, number];
+  readonly pre: readonly string[];
+}
+
+const VERSION_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+
+/**
+ * Parse a CLI version string (plan 265 Task 8). The last whitespace-separated token is read, so
+ * `gws 0.22.5` and `"v10.2.0"` both parse; a leading `v` is stripped. Anything else is
+ * `ERR_PRISM_WORK_VERSION` naming the value.
+ */
+function parseVersion(value: string): ParsedVersion {
+  const token = value.trim().split(/\s+/).at(-1) ?? "";
+  const match = VERSION_RE.exec(token);
+  if (!match) throw new WorkToolError("ERR_PRISM_WORK_VERSION", `Unparseable CLI version: ${JSON.stringify(value.slice(0, 64))}`);
+  return {
+    core: [Number(match[1]), Number(match[2]), Number(match[3])],
+    pre: match[4] ? match[4].split(".") : [],
+  };
+}
+
+/**
+ * Compare two versions numerically, segment by segment (plan 265 Task 8): `-1`, `0` or `1`.
+ * A pre-release sorts before its release; pre-release identifiers compare as in SemVer
+ * (numeric ones numerically and below alphanumeric ones).
+ */
+export function compareVersions(a: string, b: string): -1 | 0 | 1 {
+  const left = parseVersion(a);
+  const right = parseVersion(b);
+  for (let i = 0; i < 3; i++) {
+    if (left.core[i]! !== right.core[i]!) return left.core[i]! < right.core[i]! ? -1 : 1;
+  }
+  if (left.pre.length === 0 || right.pre.length === 0) {
+    if (left.pre.length === right.pre.length) return 0;
+    return left.pre.length === 0 ? 1 : -1;
+  }
+  const length = Math.max(left.pre.length, right.pre.length);
+  for (let i = 0; i < length; i++) {
+    const x = left.pre[i];
+    const y = right.pre[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    if (x === y) continue;
+    const xNum = /^\d+$/.test(x);
+    const yNum = /^\d+$/.test(y);
+    if (xNum && yNum) return Number(x) < Number(y) ? -1 : 1;
+    if (xNum !== yNum) return xNum ? -1 : 1;
+    return x < y ? -1 : 1;
+  }
+  return 0;
+}
+
+/** `ERR_PRISM_WORK_VERSION` when the CLI's `version` is below `minVersion` (both must parse). */
+export function assertMinVersion(version: string, minVersion: string | undefined): void {
+  if (!minVersion) return;
+  if (compareVersions(version, minVersion) < 0) {
+    throw new WorkToolError("ERR_PRISM_WORK_VERSION", `CLI version ${version} below required ${minVersion}`);
+  }
 }
 
 export function parseCliJson(stdout: string, limits: ResolvedWorkLimits): unknown {
@@ -284,9 +386,7 @@ export function parseCliJson(stdout: string, limits: ResolvedWorkLimits): unknow
  * Caps lines by maxPaginationPages; each line must be a single JSON value.
  */
 export function parseCliNdjson(stdout: string, limits: ResolvedWorkLimits): unknown[] {
-  const text = stdout.replace(/\r\n/g, "\n").trimEnd();
-  if (!text.trim()) return [];
-  const lines = text.split("\n");
+  const lines = ndjsonLines(stdout);
   if (lines.length > limits.maxPaginationPages) {
     throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "NDJSON page stream exceeds pagination page limit");
   }
@@ -294,19 +394,58 @@ export function parseCliNdjson(stdout: string, limits: ResolvedWorkLimits): unkn
   for (const line of lines) {
     const trimmed = line.trim();
     if (!trimmed) continue;
-    let value: unknown;
-    try {
-      value = JSON.parse(trimmed);
-    } catch {
-      throw new WorkToolError("ERR_PRISM_WORK_JSON", "CLI returned invalid NDJSON line");
-    }
-    assertBoundedJson(value, limits.maxJsonDepth, limits.maxJsonProperties, limits.maxResponseBytes);
-    out.push(value);
+    out.push(parseNdjsonLine(trimmed, limits));
     if (out.length > limits.maxAggregateItems) {
       throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "NDJSON aggregate exceeds item limit");
     }
   }
   return out;
+}
+
+/**
+ * NDJSON pages for a list (plan 265 Task 6): the lines past `maxPaginationPages` are dropped and the
+ * result says `truncated: true`, instead of failing a list whose first pages are already in hand.
+ * Each kept line is parsed and bounded as in `parseCliNdjson`.
+ */
+export function parseCliNdjsonPages(
+  stdout: string,
+  limits: ResolvedWorkLimits,
+): { readonly pages: unknown[]; readonly truncated: boolean } {
+  const lines = ndjsonLines(stdout).filter((line) => line.trim());
+  const kept = lines.slice(0, limits.maxPaginationPages);
+  return { pages: kept.map((line) => parseNdjsonLine(line.trim(), limits)), truncated: kept.length < lines.length };
+}
+
+function ndjsonLines(stdout: string): string[] {
+  const text = stdout.replace(/\r\n/g, "\n").trimEnd();
+  return text.trim() ? text.split("\n") : [];
+}
+
+function parseNdjsonLine(line: string, limits: ResolvedWorkLimits): unknown {
+  let value: unknown;
+  try {
+    value = JSON.parse(line);
+  } catch {
+    throw new WorkToolError("ERR_PRISM_WORK_JSON", "CLI returned invalid NDJSON line");
+  }
+  assertBoundedJson(value, limits.maxJsonDepth, limits.maxJsonProperties, limits.maxResponseBytes);
+  return value;
+}
+
+/**
+ * A CLI list result cut to `max` items (plan 265 Task 6): an array, or the first of `messages`,
+ * `value`, `items`, `files` that is an array, longer than `max` is cut and the result says
+ * `truncated: true`. Anything else is returned as is.
+ */
+export function capCliList(raw: unknown, max: number): unknown {
+  if (Array.isArray(raw)) return raw.length > max ? { value: raw.slice(0, max), truncated: true } : raw;
+  if (raw === null || typeof raw !== "object") return raw;
+  const rec = raw as Record<string, unknown>;
+  for (const key of ["messages", "value", "items", "files"]) {
+    const list = rec[key];
+    if (Array.isArray(list)) return list.length > max ? { ...rec, [key]: list.slice(0, max), truncated: true } : raw;
+  }
+  return raw;
 }
 
 export function assertBoundedJson(value: unknown, maxDepth: number, maxProperties: number, maxBytes: number): void {

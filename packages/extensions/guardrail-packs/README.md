@@ -28,7 +28,7 @@ const agent = await createAgent({
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `packs` | `(string \| { id, version?, options?, rules? })[]` | `[]` | Built-in pack ids and/or inline pack definitions. At most 8. |
+| `packs` | `(string \| { id, version?, options?, rules? })[]` | `[]` | Built-in pack ids and/or inline pack definitions. At most 8. Host or user scope only. |
 | `maxScanChars` | integer, 1,024–4,194,304 | `262144` | Characters a content rule scans per item (one run input, one assistant message, or one tool result), and characters a `tool_call` pattern rule scans across one call's arguments. Content past it is never passed unrecorded: see [Scan bound](#scan-bound). |
 
 An inline pack's `rules` are JSON-only: a `pattern` string (no `RegExp`, no `deny` predicate), a named `detector`, or a `judge` (content stages, see [Judge rules](#judge-rules)), an optional `stage`, a `tool`, an optional `argPath`, an `action`, and a `reason`. An unknown pack id, pack option, or detector, a duplicate rule id, an invalid pattern, or an action the stage does not allow fails `createAgent` with `GuardrailPackError` (`ERR_PRISM_GUARDRAIL_PACK`).
@@ -132,7 +132,7 @@ These are measured on the `@arnilo/prism-hosts/evals` injection suite with a scr
 
 ## What it changes
 
-Registers a `tool.call` decide handler when a tool-call rule is configured, a priority-0 `tool.result` observer when a pack has one (`validation-respect`), and one priority-10,000 transform on `run.input`, `model.response`, or `tool.result` per content stage in use, plus the `guardrail-packs.describe` service and the `guardrail-packs:describe` command. An `input` rule also observes `run.completed`, `run.failed`, and `run.suspended` to tell run-start input from a steer; a judge rule observes them to drop its per-run cache. A rule returns `{ deny }` (block, tripwire) or `{ ask }` (ask). An `ask` confirms through `host.ui` or suspends the run; the pack's state rides `state.session("packs")`, so an `ask` rule stays enforced after `session.resume`.
+Registers a `tool.call` decide handler when a tool-call rule is configured (its guardrails are built once per session and rebuilt only after the pack state changes; a `session.closed` observer drops them), a priority-0 `tool.result` observer when a pack has one (`validation-respect`), and one priority-10,000 transform on `run.input`, `model.response`, or `tool.result` per content stage in use, plus the `guardrail-packs.describe` service and the `guardrail-packs:describe` command. An `input` rule also observes `run.completed`, `run.failed`, and `run.suspended` to tell run-start input from a steer; a judge rule observes them to drop its per-run cache. A rule returns `{ deny }` (block, tripwire) or `{ ask }` (ask). An `ask` confirms through `host.ui` or suspends the run; the pack's state rides `state.session("packs")`, so an `ask` rule stays enforced after `session.resume`.
 
 A rule that throws is a deny. A deny is scoped to the call, not the run. Refusal text names the rule as `pack:<pack>/<rule>` and is capped.
 

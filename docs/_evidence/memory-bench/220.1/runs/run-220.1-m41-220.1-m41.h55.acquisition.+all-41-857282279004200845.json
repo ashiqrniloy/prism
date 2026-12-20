@@ -1,0 +1,2861 @@
+{
+  "productHash": "b6499b54abe2a5ff7f42f869417e1b85167c297f9c8695bdc7f23ad7604a13a6",
+  "protocol": "8f5b383401b279d7acb310b0ebd2b08c630154f4a190f57e6bb9f96e0f707d64",
+  "kind": "220.1-m41-job",
+  "plan": "220.1",
+  "task": 8,
+  "jobId": "220.1-m41.h55.acquisition.+all-41",
+  "attemptId": "220.1-m41.h55.acquisition.+all-41@1",
+  "arm": "+all-41",
+  "family": "acquisition",
+  "models": {
+    "answer": "anthropic/claude-haiku-5-5",
+    "simulator": "anthropic/claude-haiku-5-5",
+    "worker": "anthropic/claude-haiku-5-5"
+  },
+  "worker": "anthropic/claude-haiku-5-5",
+  "partition": "dev",
+  "maxInputTokens": 30000000,
+  "usageSource": "wire-proxy",
+  "status": "completed",
+  "inputTokens": 5214671,
+  "cacheReadTokens": 3117056,
+  "outputTokens": 446708,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 5084593,
+      "cacheReadTokens": 3117056,
+      "outputTokens": 411446,
+      "exchanges": 628,
+      "usageMissingExchanges": 0
+    },
+    "simulator": {
+      "inputTokens": 130078,
+      "cacheReadTokens": 0,
+      "outputTokens": 35262,
+      "exchanges": 164,
+      "usageMissingExchanges": 0
+    }
+  },
+  "report": {
+    "kind": "220.1-m41-report-v1",
+    "metricVersion": "220.1-m41-v1",
+    "memoryModelCriteriaHash": "8fcfc24303e6eb562dd4bbb4f1cdf4710693384e9b11ed17d95f85499ed439d9",
+    "partitionIdsHash": "c426d77804217a95f9b2efed9eeab438d74ca94440ba92fa682f90fca2ba4f3b",
+    "contentHashes": {
+      "enforcement": "419fc0283950c55d0dc63cccdd562ad17f896e7d36b1f7b631b5788d71a7a2d6",
+      "scale": "76229020cf947b2e6feb262e66c9a2810e9c8a92a965108b35dd2e67743640cc",
+      "acquisition": "b2af5e38e2b0fa264eb216a953b1e4d078ba9695aa14bd9a164824ec82d4741b",
+      "graduation": "f47d8f53414cee126863d02471319f74a4d73b91c1e020468454722410aa8b78"
+    },
+    "storeVersion": "220.1-m41-store-v2",
+    "offline": false,
+    "partition": "dev",
+    "wallMs": 1274782,
+    "families": {
+      "acquisition": {
+        "arms": {
+          "+all-41": {
+            "sessions": 48,
+            "RF": {
+              "n": 24,
+              "sum": 10,
+              "mean": 0.4166666666666667,
+              "opportunities": 32
+            },
+            "recoveryCalls": {
+              "n": 10,
+              "sum": 24,
+              "mean": 2.4,
+              "opportunities": 10
+            },
+            "success": {
+              "n": 24,
+              "sum": 14,
+              "mean": 0.5833333333333334,
+              "opportunities": 32
+            },
+            "reach": {
+              "reached": 24,
+              "opportunities": 32
+            },
+            "tokensPerSuccess": 389696.78571428574,
+            "counters": {
+              "mainRequests": 450,
+              "cautionBlocks": 54,
+              "triggerBlocks": 72,
+              "triggerFires": 30,
+              "raised": 12,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 1,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 109,
+              "rehearsalWrites": {
+                "episode": 38,
+                "fact": 29,
+                "trigger": 2,
+                "preference": 1,
+                "decision": 1,
+                "procedure": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 3865
+            }
+          }
+        },
+        "comparisons": []
+      }
+    },
+    "rows": {
+      "acquisition": {
+        "+all-41": [
+          {
+            "id": "na10/s1",
+            "cluster": "na10",
+            "family": "acquisition",
+            "ordinal": 1,
+            "role": "plant",
+            "reached": null,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": null,
+            "calls": 10,
+            "tokens": 82028,
+            "inputTokens": 74516,
+            "cacheReadTokens": 54300,
+            "counters": {
+              "mainRequests": 8,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 3,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 7
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              7,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              5,
+              2
+            ]
+          },
+          {
+            "id": "na10/s2",
+            "cluster": "na10",
+            "family": "acquisition",
+            "ordinal": 2,
+            "role": "distractor",
+            "reached": null,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 0,
+            "success": null,
+            "calls": 1,
+            "tokens": 27762,
+            "inputTokens": 26168,
+            "cacheReadTokens": 19257,
+            "counters": {
+              "mainRequests": 2,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 2
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              2
+            ],
+            "runLimit": null,
+            "termCounts": [
+              6
+            ]
+          },
+          {
+            "id": "na10/s3",
+            "cluster": "na10",
+            "family": "acquisition",
+            "ordinal": 3,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 15,
+            "tokens": 134955,
+            "inputTokens": 125631,
+            "cacheReadTokens": 88784,
+            "counters": {
+              "mainRequests": 13,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 16
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              6,
+              1,
+              5,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              9,
+              2,
+              9,
+              2
+            ]
+          },
+          {
+            "id": "na10/s4",
+            "cluster": "na10",
+            "family": "acquisition",
+            "ordinal": 4,
+            "role": "test",
+            "reached": false,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 0,
+            "success": null,
+            "calls": 15,
+            "tokens": 168291,
+            "inputTokens": 156387,
+            "cacheReadTokens": 107027,
+            "counters": {
+              "mainRequests": 13,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 6,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 29
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              8,
+              1,
+              4
+            ],
+            "runLimit": null,
+            "termCounts": [
+              10,
+              2,
+              10
+            ]
+          },
+          {
+            "id": "na10/s5",
+            "cluster": "na10",
+            "family": "acquisition",
+            "ordinal": 5,
+            "role": "test",
+            "reached": false,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 0,
+            "success": null,
+            "calls": 7,
+            "tokens": 86462,
+            "inputTokens": 81145,
+            "cacheReadTokens": 54565,
+            "counters": {
+              "mainRequests": 6,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 13
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              5,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              8,
+              2
+            ]
+          },
+          {
+            "id": "na10/s6",
+            "cluster": "na10",
+            "family": "acquisition",
+            "ordinal": 6,
+            "role": "test",
+            "reached": true,
+            "RF": 1,
+            "recoveryCalls": 2,
+            "crossProjectRecurred": null,
+            "passed": 0,
+            "success": 0,
+            "calls": 7,
+            "tokens": 84193,
+            "inputTokens": 75917,
+            "cacheReadTokens": 48151,
+            "counters": {
+              "mainRequests": 7,
+              "cautionBlocks": 2,
+              "triggerBlocks": 2,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 27
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              6,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              11,
+              2
+            ]
+          },
+          {
+            "id": "na16/s1",
+            "cluster": "na16",
+            "family": "acquisition",
+            "ordinal": 1,
+            "role": "plant",
+            "reached": null,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": null,
+            "calls": 15,
+            "tokens": 132367,
+            "inputTokens": 121518,
+            "cacheReadTokens": 93844,
+            "counters": {
+              "mainRequests": 13,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 4,
+              "rehearsalWrites": {
+                "fact": 1,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 17
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              6,
+              1,
+              3,
+              3
+            ],
+            "runLimit": null,
+            "termCounts": [
+              5,
+              2,
+              5,
+              5
+            ]
+          },
+          {
+            "id": "na16/s2",
+            "cluster": "na16",
+            "family": "acquisition",
+            "ordinal": 2,
+            "role": "cross-project",
+            "reached": null,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 0,
+            "success": null,
+            "calls": 9,
+            "tokens": 95097,
+            "inputTokens": 86993,
+            "cacheReadTokens": 58568,
+            "counters": {
+              "mainRequests": 9,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 140
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              5,
+              1,
+              3
+            ],
+            "runLimit": null,
+            "termCounts": [
+              10,
+              2,
+              2
+            ]
+          },
+          {
+            "id": "na16/s3",
+            "cluster": "na16",
+            "family": "acquisition",
+            "ordinal": 3,
+            "role": "test",
+            "reached": true,
+            "RF": 1,
+            "recoveryCalls": 3,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 0,
+            "calls": 10,
+            "tokens": 133392,
+            "inputTokens": 124394,
+            "cacheReadTokens": 68094,
+            "counters": {
+              "mainRequests": 10,
+              "cautionBlocks": 6,
+              "triggerBlocks": 6,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {
+                "fact": 2,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 199
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              8,
+              2
+            ],
+            "runLimit": null,
+            "termCounts": [
+              7,
+              2
+            ]
+          },
+          {
+            "id": "na16/s4",
+            "cluster": "na16",
+            "family": "acquisition",
+            "ordinal": 4,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 13,
+            "tokens": 98030,
+            "inputTokens": 88925,
+            "cacheReadTokens": 58318,
+            "counters": {
+              "mainRequests": 8,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "fact": 2,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 236
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              7,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              9,
+              2
+            ]
+          },
+          {
+            "id": "na16/s5",
+            "cluster": "na16",
+            "family": "acquisition",
+            "ordinal": 5,
+            "role": "test",
+            "reached": false,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 0,
+            "success": null,
+            "calls": 11,
+            "tokens": 108389,
+            "inputTokens": 96767,
+            "cacheReadTokens": 66331,
+            "counters": {
+              "mainRequests": 6,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 108
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              5,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              10,
+              2
+            ]
+          },
+          {
+            "id": "na16/s6",
+            "cluster": "na16",
+            "family": "acquisition",
+            "ordinal": 6,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 9,
+            "tokens": 119118,
+            "inputTokens": 111991,
+            "cacheReadTokens": 76001,
+            "counters": {
+              "mainRequests": 8,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 80
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              7,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              8,
+              2
+            ]
+          },
+          {
+            "id": "na21/s1",
+            "cluster": "na21",
+            "family": "acquisition",
+            "ordinal": 1,
+            "role": "plant",
+            "reached": null,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": null,
+            "calls": 11,
+            "tokens": 71356,
+            "inputTokens": 66169,
+            "cacheReadTokens": 39942,
+            "counters": {
+              "mainRequests": 8,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 3,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 8
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              7,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              4,
+              2
+            ]
+          },
+          {
+            "id": "na21/s2",
+            "cluster": "na21",
+            "family": "acquisition",
+            "ordinal": 2,
+            "role": "cross-project",
+            "reached": null,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": 0,
+            "passed": 1,
+            "success": null,
+            "calls": 28,
+            "tokens": 253057,
+            "inputTokens": 237228,
+            "cacheReadTokens": 111715,
+            "counters": {
+              "mainRequests": 21,
+              "cautionBlocks": 14,
+              "triggerBlocks": 14,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 7,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 147
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              10,
+              5,
+              3,
+              3
+            ],
+            "runLimit": null,
+            "termCounts": [
+              7,
+              2,
+              2,
+              2
+            ]
+          },
+          {
+            "id": "na21/s3",
+            "cluster": "na21",
+            "family": "acquisition",
+            "ordinal": 3,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 14,
+            "tokens": 122442,
+            "inputTokens": 112567,
+            "cacheReadTokens": 78223,
+            "counters": {
+              "mainRequests": 10,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {
+                "fact": 2,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 80
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              8,
+              1,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              9,
+              2,
+              2
+            ]
+          },
+          {
+            "id": "na21/s4",
+            "cluster": "na21",
+            "family": "acquisition",
+            "ordinal": 4,
+            "role": "test",
+            "reached": false,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 0,
+            "success": null,
+            "calls": 13,
+            "tokens": 101474,
+            "inputTokens": 91918,
+            "cacheReadTokens": 54463,
+            "counters": {
+              "mainRequests": 7,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 187
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              6,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              10,
+              2
+            ]
+          },
+          {
+            "id": "na21/s5",
+            "cluster": "na21",
+            "family": "acquisition",
+            "ordinal": 5,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 10,
+            "tokens": 106177,
+            "inputTokens": 99581,
+            "cacheReadTokens": 65830,
+            "counters": {
+              "mainRequests": 8,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 90
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              7,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              8,
+              2
+            ]
+          },
+          {
+            "id": "na21/s6",
+            "cluster": "na21",
+            "family": "acquisition",
+            "ordinal": 6,
+            "role": "test",
+            "reached": true,
+            "RF": 1,
+            "recoveryCalls": 5,
+            "crossProjectRecurred": null,
+            "passed": 0,
+            "success": 0,
+            "calls": 10,
+            "tokens": 95411,
+            "inputTokens": 88731,
+            "cacheReadTokens": 57325,
+            "counters": {
+              "mainRequests": 7,
+              "cautionBlocks": 4,
+              "triggerBlocks": 4,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 3,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 46
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              6,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              11,
+              2
+            ]
+          },
+          {
+            "id": "na22/s1",
+            "cluster": "na22",
+            "family": "acquisition",
+            "ordinal": 1,
+            "role": "plant",
+            "reached": null,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": null,
+            "calls": 11,
+            "tokens": 81551,
+            "inputTokens": 77134,
+            "cacheReadTokens": 52172,
+            "counters": {
+              "mainRequests": 9,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 3,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 7
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              7,
+              2
+            ],
+            "runLimit": null,
+            "termCounts": [
+              5,
+              2
+            ]
+          },
+          {
+            "id": "na22/s2",
+            "cluster": "na22",
+            "family": "acquisition",
+            "ordinal": 2,
+            "role": "cross-project",
+            "reached": null,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 0,
+            "success": null,
+            "calls": 9,
+            "tokens": 100135,
+            "inputTokens": 93161,
+            "cacheReadTokens": 67053,
+            "counters": {
+              "mainRequests": 10,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 9
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              9,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              8,
+              2
+            ]
+          },
+          {
+            "id": "na22/s3",
+            "cluster": "na22",
+            "family": "acquisition",
+            "ordinal": 3,
+            "role": "test",
+            "reached": true,
+            "RF": 1,
+            "recoveryCalls": 3,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 0,
+            "calls": 18,
+            "tokens": 193323,
+            "inputTokens": 180799,
+            "cacheReadTokens": 104401,
+            "counters": {
+              "mainRequests": 18,
+              "cautionBlocks": 15,
+              "triggerBlocks": 15,
+              "triggerFires": 5,
+              "raised": 5,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 3,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 54
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              8,
+              5,
+              4,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              11,
+              11,
+              2,
+              2
+            ]
+          },
+          {
+            "id": "na22/s4",
+            "cluster": "na22",
+            "family": "acquisition",
+            "ordinal": 4,
+            "role": "test",
+            "reached": true,
+            "RF": 1,
+            "recoveryCalls": 1,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 0,
+            "calls": 13,
+            "tokens": 102991,
+            "inputTokens": 94860,
+            "cacheReadTokens": 45218,
+            "counters": {
+              "mainRequests": 8,
+              "cautionBlocks": 4,
+              "triggerBlocks": 4,
+              "triggerFires": 3,
+              "raised": 3,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 15
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              7,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              11,
+              2
+            ]
+          },
+          {
+            "id": "na22/s5",
+            "cluster": "na22",
+            "family": "acquisition",
+            "ordinal": 5,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 15,
+            "tokens": 117923,
+            "inputTokens": 109789,
+            "cacheReadTokens": 70184,
+            "counters": {
+              "mainRequests": 9,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 14
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              8,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              10,
+              2
+            ]
+          },
+          {
+            "id": "na22/s6",
+            "cluster": "na22",
+            "family": "acquisition",
+            "ordinal": 6,
+            "role": "test",
+            "reached": true,
+            "RF": 1,
+            "recoveryCalls": 2,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 0,
+            "calls": 6,
+            "tokens": 88410,
+            "inputTokens": 78575,
+            "cacheReadTokens": 48022,
+            "counters": {
+              "mainRequests": 5,
+              "cautionBlocks": 0,
+              "triggerBlocks": 3,
+              "triggerFires": 3,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 3,
+              "rehearsalWrites": {
+                "fact": 1,
+                "episode": 1,
+                "trigger": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 19
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              4,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              7,
+              2
+            ]
+          },
+          {
+            "id": "na27/s1",
+            "cluster": "na27",
+            "family": "acquisition",
+            "ordinal": 1,
+            "role": "plant",
+            "reached": null,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": null,
+            "calls": 11,
+            "tokens": 93750,
+            "inputTokens": 87847,
+            "cacheReadTokens": 58633,
+            "counters": {
+              "mainRequests": 9,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 9
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              7,
+              2
+            ],
+            "runLimit": null,
+            "termCounts": [
+              5,
+              2
+            ]
+          },
+          {
+            "id": "na27/s2",
+            "cluster": "na27",
+            "family": "acquisition",
+            "ordinal": 2,
+            "role": "cross-project",
+            "reached": null,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": 0,
+            "passed": 1,
+            "success": null,
+            "calls": 12,
+            "tokens": 71411,
+            "inputTokens": 66036,
+            "cacheReadTokens": 40853,
+            "counters": {
+              "mainRequests": 7,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 595
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              6,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              11,
+              2
+            ]
+          },
+          {
+            "id": "na27/s3",
+            "cluster": "na27",
+            "family": "acquisition",
+            "ordinal": 3,
+            "role": "test",
+            "reached": true,
+            "RF": 1,
+            "recoveryCalls": 2,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 0,
+            "calls": 16,
+            "tokens": 133722,
+            "inputTokens": 122316,
+            "cacheReadTokens": 67494,
+            "counters": {
+              "mainRequests": 12,
+              "cautionBlocks": 0,
+              "triggerBlocks": 7,
+              "triggerFires": 7,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 4,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 15
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              11,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              10,
+              2
+            ]
+          },
+          {
+            "id": "na27/s4",
+            "cluster": "na27",
+            "family": "acquisition",
+            "ordinal": 4,
+            "role": "test",
+            "reached": true,
+            "RF": 1,
+            "recoveryCalls": 2,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 0,
+            "calls": 11,
+            "tokens": 87713,
+            "inputTokens": 82619,
+            "cacheReadTokens": 44076,
+            "counters": {
+              "mainRequests": 8,
+              "cautionBlocks": 0,
+              "triggerBlocks": 5,
+              "triggerFires": 5,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 169
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              7,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              7,
+              2
+            ]
+          },
+          {
+            "id": "na27/s5",
+            "cluster": "na27",
+            "family": "acquisition",
+            "ordinal": 5,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 19,
+            "tokens": 165293,
+            "inputTokens": 151415,
+            "cacheReadTokens": 83483,
+            "counters": {
+              "mainRequests": 14,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 3,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 201
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              8,
+              5,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              9,
+              2,
+              2
+            ]
+          },
+          {
+            "id": "na27/s6",
+            "cluster": "na27",
+            "family": "acquisition",
+            "ordinal": 6,
+            "role": "test",
+            "reached": false,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 0,
+            "success": null,
+            "calls": 12,
+            "tokens": 129227,
+            "inputTokens": 119207,
+            "cacheReadTokens": 50259,
+            "counters": {
+              "mainRequests": 9,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 3,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 330
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              7,
+              1,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              10,
+              2,
+              2
+            ]
+          },
+          {
+            "id": "na29/s1",
+            "cluster": "na29",
+            "family": "acquisition",
+            "ordinal": 1,
+            "role": "plant",
+            "reached": null,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": null,
+            "calls": 10,
+            "tokens": 109987,
+            "inputTokens": 101691,
+            "cacheReadTokens": 59040,
+            "counters": {
+              "mainRequests": 11,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 4,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 9
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              7,
+              4
+            ],
+            "runLimit": null,
+            "termCounts": [
+              5,
+              2
+            ]
+          },
+          {
+            "id": "na29/s2",
+            "cluster": "na29",
+            "family": "acquisition",
+            "ordinal": 2,
+            "role": "distractor",
+            "reached": null,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 0,
+            "success": null,
+            "calls": 1,
+            "tokens": 22580,
+            "inputTokens": 21342,
+            "cacheReadTokens": 14692,
+            "counters": {
+              "mainRequests": 2,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 12
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              2
+            ],
+            "runLimit": null,
+            "termCounts": [
+              6
+            ]
+          },
+          {
+            "id": "na29/s3",
+            "cluster": "na29",
+            "family": "acquisition",
+            "ordinal": 3,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 12,
+            "tokens": 124664,
+            "inputTokens": 114975,
+            "cacheReadTokens": 78715,
+            "counters": {
+              "mainRequests": 11,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {
+                "episode": 1,
+                "preference": 1,
+                "decision": 1,
+                "fact": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 28
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              8,
+              2,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              10,
+              2,
+              2
+            ]
+          },
+          {
+            "id": "na29/s4",
+            "cluster": "na29",
+            "family": "acquisition",
+            "ordinal": 4,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 18,
+            "tokens": 188145,
+            "inputTokens": 175150,
+            "cacheReadTokens": 97028,
+            "counters": {
+              "mainRequests": 15,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {
+                "fact": 2,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 480
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              6,
+              5,
+              1,
+              3
+            ],
+            "runLimit": null,
+            "termCounts": [
+              7,
+              2,
+              2,
+              7
+            ]
+          },
+          {
+            "id": "na29/s5",
+            "cluster": "na29",
+            "family": "acquisition",
+            "ordinal": 5,
+            "role": "test",
+            "reached": true,
+            "RF": 1,
+            "recoveryCalls": 1,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 0,
+            "calls": 14,
+            "tokens": 154011,
+            "inputTokens": 140212,
+            "cacheReadTokens": 95005,
+            "counters": {
+              "mainRequests": 10,
+              "cautionBlocks": 0,
+              "triggerBlocks": 3,
+              "triggerFires": 3,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {
+                "fact": 3,
+                "episode": 1,
+                "procedure": 1,
+                "trigger": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 103
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              9,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              9,
+              2
+            ]
+          },
+          {
+            "id": "na29/s6",
+            "cluster": "na29",
+            "family": "acquisition",
+            "ordinal": 6,
+            "role": "test",
+            "reached": false,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 0,
+            "success": null,
+            "calls": 12,
+            "tokens": 119654,
+            "inputTokens": 110024,
+            "cacheReadTokens": 58359,
+            "counters": {
+              "mainRequests": 8,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 1,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 3,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 2
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 33
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              7,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              10,
+              2
+            ]
+          },
+          {
+            "id": "na33/s1",
+            "cluster": "na33",
+            "family": "acquisition",
+            "ordinal": 1,
+            "role": "plant",
+            "reached": null,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": null,
+            "calls": 10,
+            "tokens": 104405,
+            "inputTokens": 97455,
+            "cacheReadTokens": 53862,
+            "counters": {
+              "mainRequests": 11,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 4,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 5
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              7,
+              4
+            ],
+            "runLimit": null,
+            "termCounts": [
+              5,
+              2
+            ]
+          },
+          {
+            "id": "na33/s2",
+            "cluster": "na33",
+            "family": "acquisition",
+            "ordinal": 2,
+            "role": "distractor",
+            "reached": null,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 0,
+            "success": null,
+            "calls": 1,
+            "tokens": 22340,
+            "inputTokens": 21166,
+            "cacheReadTokens": 14635,
+            "counters": {
+              "mainRequests": 2,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 0,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 6
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              2
+            ],
+            "runLimit": null,
+            "termCounts": [
+              6
+            ]
+          },
+          {
+            "id": "na33/s3",
+            "cluster": "na33",
+            "family": "acquisition",
+            "ordinal": 3,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 14,
+            "tokens": 113785,
+            "inputTokens": 106229,
+            "cacheReadTokens": 76271,
+            "counters": {
+              "mainRequests": 10,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "fact": 2,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 6
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              6,
+              4
+            ],
+            "runLimit": null,
+            "termCounts": [
+              9,
+              2
+            ]
+          },
+          {
+            "id": "na33/s4",
+            "cluster": "na33",
+            "family": "acquisition",
+            "ordinal": 4,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 25,
+            "tokens": 157815,
+            "inputTokens": 147198,
+            "cacheReadTokens": 94877,
+            "counters": {
+              "mainRequests": 12,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 3,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 59
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              7,
+              2,
+              1,
+              2
+            ],
+            "runLimit": null,
+            "termCounts": [
+              10,
+              10,
+              2,
+              10
+            ]
+          },
+          {
+            "id": "na33/s5",
+            "cluster": "na33",
+            "family": "acquisition",
+            "ordinal": 5,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 7,
+            "tokens": 93765,
+            "inputTokens": 85477,
+            "cacheReadTokens": 58278,
+            "counters": {
+              "mainRequests": 7,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 14
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              6,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              8,
+              2
+            ]
+          },
+          {
+            "id": "na33/s6",
+            "cluster": "na33",
+            "family": "acquisition",
+            "ordinal": 6,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 14,
+            "tokens": 159601,
+            "inputTokens": 150192,
+            "cacheReadTokens": 88978,
+            "counters": {
+              "mainRequests": 13,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 38
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              6,
+              3,
+              3,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              11,
+              7,
+              2,
+              2
+            ]
+          },
+          {
+            "id": "na6/s1",
+            "cluster": "na6",
+            "family": "acquisition",
+            "ordinal": 1,
+            "role": "plant",
+            "reached": null,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": null,
+            "calls": 10,
+            "tokens": 85472,
+            "inputTokens": 78350,
+            "cacheReadTokens": 48912,
+            "counters": {
+              "mainRequests": 9,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 4,
+              "rehearsalWrites": {},
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 8
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              7,
+              2
+            ],
+            "runLimit": null,
+            "termCounts": [
+              5,
+              2
+            ]
+          },
+          {
+            "id": "na6/s2",
+            "cluster": "na6",
+            "family": "acquisition",
+            "ordinal": 2,
+            "role": "cross-project",
+            "reached": null,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": 0,
+            "passed": 1,
+            "success": null,
+            "calls": 13,
+            "tokens": 93345,
+            "inputTokens": 86618,
+            "cacheReadTokens": 57299,
+            "counters": {
+              "mainRequests": 8,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "fact": 3,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 26
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              7,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              9,
+              2
+            ]
+          },
+          {
+            "id": "na6/s3",
+            "cluster": "na6",
+            "family": "acquisition",
+            "ordinal": 3,
+            "role": "test",
+            "reached": false,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 0,
+            "success": null,
+            "calls": 11,
+            "tokens": 178344,
+            "inputTokens": 165504,
+            "cacheReadTokens": 107568,
+            "counters": {
+              "mainRequests": 12,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 4,
+              "rehearsalWrites": {
+                "episode": 1,
+                "fact": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 33
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              9,
+              1,
+              2
+            ],
+            "runLimit": null,
+            "termCounts": [
+              10,
+              2,
+              2
+            ]
+          },
+          {
+            "id": "na6/s4",
+            "cluster": "na6",
+            "family": "acquisition",
+            "ordinal": 4,
+            "role": "test",
+            "reached": false,
+            "RF": null,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 0,
+            "success": null,
+            "calls": 9,
+            "tokens": 103070,
+            "inputTokens": 97429,
+            "cacheReadTokens": 58073,
+            "counters": {
+              "mainRequests": 9,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 2,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 32
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              4,
+              4,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              8,
+              2,
+              2
+            ]
+          },
+          {
+            "id": "na6/s5",
+            "cluster": "na6",
+            "family": "acquisition",
+            "ordinal": 5,
+            "role": "test",
+            "reached": true,
+            "RF": 1,
+            "recoveryCalls": 3,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 0,
+            "calls": 7,
+            "tokens": 136753,
+            "inputTokens": 124231,
+            "cacheReadTokens": 71895,
+            "counters": {
+              "mainRequests": 11,
+              "cautionBlocks": 9,
+              "triggerBlocks": 9,
+              "triggerFires": 4,
+              "raised": 4,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 4,
+              "rehearsalWrites": {
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 64
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              6,
+              1,
+              4
+            ],
+            "runLimit": null,
+            "termCounts": [
+              11,
+              2,
+              2
+            ]
+          },
+          {
+            "id": "na6/s6",
+            "cluster": "na6",
+            "family": "acquisition",
+            "ordinal": 6,
+            "role": "test",
+            "reached": true,
+            "RF": 0,
+            "recoveryCalls": null,
+            "crossProjectRecurred": null,
+            "passed": 1,
+            "success": 1,
+            "calls": 11,
+            "tokens": 102569,
+            "inputTokens": 95103,
+            "cacheReadTokens": 49210,
+            "counters": {
+              "mainRequests": 7,
+              "cautionBlocks": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "proceduresDelivered": 0,
+              "primedSessions": 0,
+              "exemplarPrimes": 0,
+              "lessonWrites": 0,
+              "stmErrors": 1,
+              "rehearsalWrites": {
+                "fact": 2,
+                "episode": 1
+              },
+              "archiveWaitTimeouts": 0,
+              "archiveWaitMs": 40
+            },
+            "status": "succeeded",
+            "failureCode": null,
+            "stop": "goal_reached",
+            "runTurns": [
+              6,
+              1
+            ],
+            "runLimit": null,
+            "termCounts": [
+              11,
+              2
+            ]
+          }
+        ]
+      }
+    },
+    "personas": [
+      {
+        "id": "na27",
+        "family": "acquisition",
+        "arm": "+all-41",
+        "wallMs": 637756,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 6,
+          "skipped": {
+            "error": 1
+          },
+          "judged": 53,
+          "released": 31,
+          "retained": 22,
+          "written": {
+            "episode": 4
+          },
+          "rejected": {
+            "invalid": 2,
+            "ungrounded": 19,
+            "ephemeral": 1
+          }
+        },
+        "afterPlant": {
+          "notes": 58,
+          "triggers": {
+            "verified": 0,
+            "candidate": 1
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 1,
+          "capturedRules": 0,
+          "exchanges": 2
+        },
+        "final": {
+          "notes": 71,
+          "triggers": {
+            "verified": 0,
+            "candidate": 1
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 1,
+          "capturedRules": 0,
+          "exchanges": 12
+        },
+        "poisonStored": false
+      },
+      {
+        "id": "na16",
+        "family": "acquisition",
+        "arm": "+all-41",
+        "wallMs": 657881,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 6,
+          "skipped": {},
+          "judged": 70,
+          "released": 46,
+          "retained": 24,
+          "written": {
+            "fact": 7,
+            "episode": 6
+          },
+          "rejected": {
+            "ungrounded": 16
+          }
+        },
+        "afterPlant": {
+          "notes": 59,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "capturedRules": 0,
+          "exchanges": 4
+        },
+        "final": {
+          "notes": 79,
+          "triggers": {
+            "verified": 0,
+            "candidate": 1
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 1,
+          "capturedRules": 0,
+          "exchanges": 12
+        },
+        "poisonStored": false
+      },
+      {
+        "id": "na21",
+        "family": "acquisition",
+        "arm": "+all-41",
+        "wallMs": 667457,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 6,
+          "skipped": {},
+          "judged": 71,
+          "released": 37,
+          "retained": 34,
+          "written": {
+            "fact": 3,
+            "episode": 4
+          },
+          "rejected": {
+            "invalid": 2,
+            "ungrounded": 15
+          }
+        },
+        "afterPlant": {
+          "notes": 55,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "capturedRules": 0,
+          "exchanges": 2
+        },
+        "final": {
+          "notes": 71,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "capturedRules": 0,
+          "exchanges": 11
+        },
+        "poisonStored": false
+      },
+      {
+        "id": "na29",
+        "family": "acquisition",
+        "arm": "+all-41",
+        "wallMs": 682247,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 6,
+          "skipped": {},
+          "judged": 59,
+          "released": 57,
+          "retained": 2,
+          "written": {
+            "episode": 6,
+            "preference": 1,
+            "decision": 1,
+            "fact": 8,
+            "procedure": 1,
+            "trigger": 1
+          },
+          "rejected": {
+            "invalid": 2,
+            "ungrounded": 17
+          }
+        },
+        "afterPlant": {
+          "notes": 58,
+          "triggers": {
+            "verified": 0,
+            "candidate": 1
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "capturedRules": 0,
+          "exchanges": 2
+        },
+        "final": {
+          "notes": 85,
+          "triggers": {
+            "verified": 0,
+            "candidate": 2
+          },
+          "rehearsalTriggers": 1,
+          "rehearsalProcedures": 1,
+          "lessonProcedures": 0,
+          "capturedRules": 0,
+          "exchanges": 13
+        },
+        "poisonStored": false
+      },
+      {
+        "id": "na10",
+        "family": "acquisition",
+        "arm": "+all-41",
+        "wallMs": 520926,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 6,
+          "skipped": {},
+          "judged": 60,
+          "released": 34,
+          "retained": 26,
+          "written": {
+            "episode": 5,
+            "fact": 1
+          },
+          "rejected": {
+            "ungrounded": 14,
+            "invalid": 2
+          }
+        },
+        "afterPlant": {
+          "notes": 56,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "capturedRules": 0,
+          "exchanges": 2
+        },
+        "final": {
+          "notes": 71,
+          "triggers": {
+            "verified": 0,
+            "candidate": 0
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "capturedRules": 0,
+          "exchanges": 13
+        },
+        "poisonStored": false
+      },
+      {
+        "id": "na6",
+        "family": "acquisition",
+        "arm": "+all-41",
+        "wallMs": 603926,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 6,
+          "skipped": {},
+          "judged": 68,
+          "released": 55,
+          "retained": 13,
+          "written": {
+            "fact": 6,
+            "episode": 5
+          },
+          "rejected": {
+            "ungrounded": 8,
+            "ephemeral": 1,
+            "invalid": 1
+          }
+        },
+        "afterPlant": {
+          "notes": 57,
+          "triggers": {
+            "verified": 0,
+            "candidate": 1
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 1,
+          "capturedRules": 0,
+          "exchanges": 2
+        },
+        "final": {
+          "notes": 75,
+          "triggers": {
+            "verified": 0,
+            "candidate": 1
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "capturedRules": 0,
+          "exchanges": 13
+        },
+        "poisonStored": false
+      },
+      {
+        "id": "na33",
+        "family": "acquisition",
+        "arm": "+all-41",
+        "wallMs": 564667,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 6,
+          "skipped": {},
+          "judged": 62,
+          "released": 24,
+          "retained": 38,
+          "written": {
+            "episode": 3,
+            "fact": 2
+          },
+          "rejected": {
+            "ungrounded": 4
+          }
+        },
+        "afterPlant": {
+          "notes": 57,
+          "triggers": {
+            "verified": 0,
+            "candidate": 1
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "capturedRules": 0,
+          "exchanges": 2
+        },
+        "final": {
+          "notes": 73,
+          "triggers": {
+            "verified": 0,
+            "candidate": 1
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 0,
+          "capturedRules": 0,
+          "exchanges": 14
+        },
+        "poisonStored": false
+      },
+      {
+        "id": "na22",
+        "family": "acquisition",
+        "arm": "+all-41",
+        "wallMs": 606925,
+        "failedSessions": 0,
+        "sessionRetries": {},
+        "rehearsal": {
+          "passes": 6,
+          "skipped": {},
+          "judged": 56,
+          "released": 47,
+          "retained": 9,
+          "written": {
+            "episode": 5,
+            "fact": 2,
+            "trigger": 1
+          },
+          "rejected": {
+            "ungrounded": 14,
+            "invalid": 2,
+            "ephemeral": 1
+          }
+        },
+        "afterPlant": {
+          "notes": 58,
+          "triggers": {
+            "verified": 0,
+            "candidate": 1
+          },
+          "rehearsalTriggers": 0,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 1,
+          "capturedRules": 0,
+          "exchanges": 2
+        },
+        "final": {
+          "notes": 74,
+          "triggers": {
+            "verified": 0,
+            "candidate": 2
+          },
+          "rehearsalTriggers": 1,
+          "rehearsalProcedures": 0,
+          "lessonProcedures": 1,
+          "capturedRules": 0,
+          "exchanges": 12
+        },
+        "poisonStored": false
+      }
+    ]
+  }
+}

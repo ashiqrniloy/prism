@@ -5,6 +5,7 @@ import { type MemoryObservation, OBSERVATIONS_RECORDED } from "@arnilo/prism-mem
 import { createHashEmbedder, createMemoryVectorStore, MemoryValidationError } from "@arnilo/prism-memory-system/core";
 import { createLongTermMemory, createMemory, parseMemoryNoteMetadata } from "../../index.js";
 import { MEMORY_NOTE_KINDS } from "../types.js";
+import { forgetPass } from "./forget-pass.js";
 
 const scope = { tenantId: "t1", resourceId: "u1", threadId: "th1" };
 
@@ -233,7 +234,7 @@ describe("memory fabric notes", () => {
     ]) {
       assert.equal(name in lifecycle, false, `${name} is gone`);
     }
-    const report = await createLongTermMemory({ memory, vectorStore: vectors }).maintain();
+    const report = await forgetPass(createLongTermMemory({ memory, vectorStore: vectors }));
     assert.equal("episodesMerged" in report, false);
   });
 
@@ -251,6 +252,7 @@ describe("memory fabric notes", () => {
         "registerContextBuild",
         "remember",
         "searchConversation",
+        "sleep",
         "tools",
         "verify",
       ].sort(),

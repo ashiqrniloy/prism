@@ -21,7 +21,9 @@ serveAcp(agent, { stream, authorize? });
 
 `authorize` returning false is a JSON-RPC error. No session is created. The default allows the peer.
 
-Each `session/new` or `session/load` holds one handle per session id. A `session/load` of an id that is already open aborts and closes the old handle. When the connection ends, from either side or through `close()`, every handle is aborted and closed.
+Each `session/new` or `session/load` holds one handle per session id. A `session/load` of an id that is already open aborts and closes the old handle. `session/close` aborts and closes one session's handle; a later prompt on that id is an `unknown session` error until it is loaded again. When the connection ends, from either side or through `close()`, every handle is aborted and closed.
+
+`initialize` advertises `resolveAcpAgentCapabilities` of what the server serves: `loadSession: true` and `sessionCapabilities: { close: {} }`. It advertises no method it has no handler for.
 
 `session/new` and `session/load` accept `mcpServers: []`. A non-empty list is a JSON-RPC error and creates no session. This library does not advertise `mcpCapabilities`.
 
@@ -81,7 +83,7 @@ await server.closed;
 
 Unknown session, rejected or cancelled permission, a client without elicitation, and `authorize: false` fail closed. Nothing is allowed by default. Package titles and elicitation text are sent as plain text. Events pass through the agent's redactor.
 
-No work per connection beyond the agent's own runs. Notification text is capped at 64 KiB (`maxTextBytes`). A prompt stops forwarding after 10,000 updates (`maxStreamEvents`). Load replays at most 100 message chunks (`maxReplayEvents`). Diffs are capped at 64 KiB, images at 256 KiB, and command lists at 32. These are the `ACP_LIMITS` defaults; `serveAcp(agent, { limits })` sets each, and the host's value is the cap.
+No work per connection beyond the agent's own runs. Notification text is capped at 64 KiB (`maxTextBytes`), cut at a UTF-8 byte boundary that never splits a character. A prompt forwards at most 10,000 updates (`maxStreamEvents`); past that it sends one `agent_message_chunk` "output truncated at <n> events" and drops the rest of the prompt's updates, so the client can tell its output is incomplete. The prompt still ends with its own stop reason. Load replays at most 100 message chunks (`maxReplayEvents`). Diffs are capped at 64 KiB, images at 256 KiB, and command lists at 32. These are the `ACP_LIMITS` defaults; `serveAcp(agent, { limits })` sets each, and the host's value is the cap.
 
 ## Related APIs
 

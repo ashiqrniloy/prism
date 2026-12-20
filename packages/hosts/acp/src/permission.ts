@@ -1,4 +1,4 @@
-import type { CreateElicitationRequest, ElicitationSchema, RequestPermissionResponse } from "@agentclientprotocol/sdk";
+import type { RequestPermissionResponse } from "@agentclientprotocol/sdk";
 import type { ApprovalOutcome, Decision, PendingDecision } from "@arnilo/prism";
 
 /** optionId is the SDK kind, so the response maps without a side table. */
@@ -20,18 +20,4 @@ const OUTCOMES: Readonly<Record<string, ApprovalOutcome>> = {
 export function decisionForPermission(pending: PendingDecision, response: RequestPermissionResponse | undefined): Decision {
   const selected = response?.outcome.outcome === "selected" ? response.outcome.optionId : undefined;
   return { approvalId: pending.approvalId, outcome: (selected && OUTCOMES[selected]) || "reject_once" };
-}
-
-export function elicitationRequest(
-  sessionId: string,
-  title: string,
-  detail: string | undefined,
-  schema: ElicitationSchema,
-): CreateElicitationRequest {
-  return {
-    mode: "form",
-    message: detail && detail.length > 0 ? `${title}\n${detail}` : title,
-    requestedSchema: schema,
-    sessionId,
-  };
 }

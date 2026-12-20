@@ -24,7 +24,7 @@
  * Exit codes: 0 completed, 1 failed or token ceiling, 5 provider usage limit (the campaign waits).
  */
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -33,13 +33,14 @@ import { memoryProductHash } from "../../acceptance.mjs";
 import { usageRows } from "../../ama-bench/run.mjs";
 import { requireAttemptReservation, stableHash } from "../../journal.mjs";
 import { QUOTA_EXIT_CODE, QUOTA_FAILURE, QuotaExhausted } from "../../quota.mjs";
-import { liveProviders, loadEnv, missingUsageCount, refOf } from "../../run.mjs";
-import { baselineArmConfigHash, withLoopbackOnlyNetwork } from "../../work-outcome/baseline-arms.mjs";
+import { estimatedUsage, liveProviders, loadEnv, missingUsageCount, refOf } from "../../run.mjs";
+import { baselineArmConfigHash, stopLiveMem0Embedder, withLoopbackOnlyNetwork } from "../../work-outcome/baseline-arms.mjs";
 import {
   createTrialHost,
   FRONTIERMEMORY_ARM_IDS,
   frontierMemoryArmConfig,
   frontierMemoryOfflineRoutes,
+  LEARN_LIMITS,
   learnFrontierMemory,
   oracleStageTool,
   runFrontierMemoryTrial,
@@ -77,6 +78,23 @@ const ADAPTER_DIR = new URL(".", import.meta.url).pathname;
 /** A cold image build can outrun a task's 600 s build timeout. */
 const BUILD_TIMEOUT_MULTIPLIER = 6;
 
+const LEARN_LIMIT_KEYS = Object.freeze(Object.keys(LEARN_LIMITS));
+function parseLearnLimits(text) {
+  let value;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new Error("FrontierMemoryArguments: --learn-limits must be a JSON object");
+  }
+  const keys = value && typeof value === "object" && !Array.isArray(value) ? Object.keys(value).sort() : [];
+  if (
+    JSON.stringify(keys) !== JSON.stringify([...LEARN_LIMIT_KEYS].sort()) ||
+    keys.some((key) => !Number.isSafeInteger(value[key]) || value[key] < 1)
+  )
+    throw new Error(`FrontierMemoryArguments: --learn-limits needs exactly ${LEARN_LIMIT_KEYS.join(", ")}, each a positive integer`);
+  return Object.freeze(Object.fromEntries(LEARN_LIMIT_KEYS.map((key) => [key, value[key]])));
+}
+
 export function parseFrontierMemoryArgs(argv) {
   const options = {
     arms: ["RT", "+all-41"],
@@ -106,6 +124,13 @@ export function parseFrontierMemoryArgs(argv) {
     else if (arg === "--worker") options.worker = next();
     else if (arg === "--max-input-tokens") options.maxInputTokens = Number(next());
     else if (arg === "--corpus-files") options.corpusFiles = Number(next());
+    // Plan 220.1 Task 12 (owner, 2026-12-11): a content-blind seeded draw in place of the first N files, from the files
+    // after the first `--corpus-skip` (so a new slice can be disjoint from an earlier prefix slice).
+    else if (arg === "--corpus-seed") options.corpusSeed = next();
+    else if (arg === "--corpus-skip") options.corpusSkip = Number(next());
+    // Plan 220.1 Task 12: the learning runs' caps, a JSON object of the five run limits (gate M-4.1 passes its own, owner
+    // 2026-12-10: no cap binds; Savant's trajectory 34 hit the 8-turn/400K learn cap at chunk 38). Absent: LEARN_LIMITS.
+    else if (arg === "--learn-limits") options.learnLimits = parseLearnLimits(next());
     else throw new Error(`FrontierMemoryArguments: unknown flag ${arg}`);
   }
   if (!options.offline) return parseLive(options, argv);
@@ -135,6 +160,12 @@ function parseLive(options, argv) {
     throw new Error("FrontierMemoryArguments: --max-input-tokens must be a positive integer");
   if (options.corpusFiles !== undefined && (!Number.isSafeInteger(options.corpusFiles) || options.corpusFiles < 1))
     throw new Error("FrontierMemoryArguments: --corpus-files must be a positive integer");
+  if ((options.corpusSeed !== undefined || options.corpusSkip !== undefined) && options.corpusFiles === undefined)
+    throw new Error("FrontierMemoryArguments: --corpus-seed and --corpus-skip need --corpus-files");
+  if (options.corpusSeed !== undefined && !options.corpusSeed.trim())
+    throw new Error("FrontierMemoryArguments: --corpus-seed must not be empty");
+  if (options.corpusSkip !== undefined && (!Number.isSafeInteger(options.corpusSkip) || options.corpusSkip < 0))
+    throw new Error("FrontierMemoryArguments: --corpus-skip must be a non-negative integer");
   if (named("--mode")) throw new Error("FrontierMemoryArguments: --mode is offline only");
   if (!named("--tasks")) options.tasks = [...FRONTIERMEMORY_LIVE_TASKS];
   for (const task of options.tasks)
@@ -279,8 +310,22 @@ export async function runFrontierMemoryOffline({ arms, tasks, mode = "oracle", a
       learn: learned.learn,
       learnMechanisms: learned.mechanisms,
       store: learned.store,
-      score: { passed: score.passed, valid: score.valid, invalid: score.invalid, tasks: score.tasks },
-      trials: score.trials.map(({ trial, task, reward, valid, passed, exception }) => ({ trial, task, reward, valid, passed, exception })),
+      score: { passed: score.passed, graded: score.graded, valid: score.valid, invalid: score.invalid, tasks: score.tasks },
+      trials: score.trials.map(
+        ({ trial, task, reward, valid, passed, partialCredit, graded, gradedSource, exception, providerFault, environmentFault }) => ({
+          trial,
+          task,
+          reward,
+          valid,
+          passed,
+          partialCredit,
+          graded,
+          gradedSource,
+          exception,
+          providerFault,
+          environmentFault,
+        }),
+      ),
       mechanisms: score.prism.mechanisms,
       seconds: Math.round((performance.now() - armStarted) / 1000),
     };
@@ -306,7 +351,33 @@ export async function runFrontierMemoryOffline({ arms, tasks, mode = "oracle", a
 }
 
 /** The job's protocol: what a resumed learn and the report are bound to. */
-export function frontierMemoryProtocol({ productHash, arm, model, worker, tasks, corpusDigest, corpusFiles, attempts }) {
+/**
+ * The corpus files a job learns. Without `seed`, the first `count` by name (the round-4 pilot's slice). With `seed`, a
+ * content-blind draw: the files after the first `skip` ordered by sha256(`<seed>\0<name>`), the first `count` taken, then
+ * learned in name order. Only names and the seed decide it, never what a file holds (picking by content would leak the
+ * tasks' answers into the slice).
+ */
+export function frontierMemorySlice(files, { count, seed, skip = 0 } = {}) {
+  if (!count) return [...files];
+  if (seed === undefined) return files.slice(0, count);
+  const key = (name) => createHash("sha256").update(`${seed}\0${name}`).digest("hex");
+  return files
+    .slice(skip)
+    .map((name) => [key(name), name])
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .slice(0, count)
+    .map(([, name]) => name)
+    .sort();
+}
+
+/** What a report and the protocol record of the slice: the rule and a hash of the names (ids only). */
+const corpusSliceOf = (files, options) => ({
+  rule: options.corpusSeed === undefined ? "prefix" : "seeded",
+  ...(options.corpusSeed === undefined ? {} : { seed: options.corpusSeed, skip: options.corpusSkip ?? 0 }),
+  hash: stableHash(files),
+});
+
+export function frontierMemoryProtocol({ productHash, arm, model, worker, tasks, corpusDigest, corpusFiles, corpusSlice, attempts }) {
   const definition = FRONTIERMEMORY_ARMS_DEFINITION(arm);
   const body = {
     productHash,
@@ -317,6 +388,7 @@ export function frontierMemoryProtocol({ productHash, arm, model, worker, tasks,
     tasks: [...tasks].sort(),
     corpusDigest,
     corpusFiles,
+    ...(corpusSlice === undefined ? {} : { corpusSlice }),
     attempts,
     sampling: FRONTIERMEMORY_SAMPLING,
   };
@@ -357,10 +429,13 @@ export async function runFrontierMemoryLive(options, { log } = {}) {
   let answer;
   const account = async () => {
     const rows = await usageRows(answer?.proxies ?? []);
-    usage.inputTokens = rows.reduce((n, row) => n + (row.inputTokens ?? 0), 0);
+    // An exchange that reported no usage but carries the proxy's estimate is charged at the estimate (plan 220.1 Task 12).
+    const estimated = estimatedUsage(rows);
+    usage.inputTokens = rows.reduce((n, row) => n + (row.inputTokens ?? 0), 0) + estimated.inputTokens;
     usage.cacheReadTokens = rows.reduce((n, row) => n + (row.cacheReadTokens ?? 0), 0);
-    usage.outputTokens = rows.reduce((n, row) => n + (row.outputTokens ?? 0), 0);
-    usage.usageMissingExchanges = missingUsageCount(rows);
+    usage.outputTokens = rows.reduce((n, row) => n + (row.outputTokens ?? 0), 0) + estimated.outputTokens;
+    usage.usageMissingExchanges = missingUsageCount(rows) - estimated.exchanges;
+    usage.usageEstimatedExchanges = estimated.exchanges;
     usage.usageComplete = usage.usageMissingExchanges === 0;
     if (usage.inputTokens >= options.maxInputTokens) throw new Error("FrontierMemoryTokenCeiling");
   };
@@ -374,7 +449,7 @@ export async function runFrontierMemoryLive(options, { log } = {}) {
     verifyFrontierMemoryTasks({ pin, dir: paths.tasks });
     if (!existsSync(join(paths.corpus, "SHA256SUMS"))) throw new Error("FrontierMemorySource: no corpus; run fetch.mjs --corpus first");
     const corpus = verifyFrontierMemoryCorpus({ dir: paths.corpus, digest: pin.corpus.digest });
-    const files = options.corpusFiles ? corpus.files.slice(0, options.corpusFiles) : corpus.files;
+    const files = frontierMemorySlice(corpus.files, { count: options.corpusFiles, seed: options.corpusSeed, skip: options.corpusSkip });
     protocol = frontierMemoryProtocol({
       productHash,
       arm: options.arm,
@@ -383,6 +458,7 @@ export async function runFrontierMemoryLive(options, { log } = {}) {
       tasks: options.tasks,
       corpusDigest: corpus.digest,
       corpusFiles: files.length,
+      corpusSlice: corpusSliceOf(files, options),
       attempts: options.attempts,
     });
     const wire = join(paths.root, "wire", basename(options.output, ".json"));
@@ -409,6 +485,7 @@ export async function runFrontierMemoryLive(options, { log } = {}) {
       dir: join(armDir, "learned"),
       quota,
       resume: true,
+      ...(options.learnLimits ? { limits: options.learnLimits } : {}),
       onProgress: ({ done, of }) => log?.(`learn ${done}/${of}\n`),
     });
     await account();
@@ -457,16 +534,36 @@ export async function runFrontierMemoryLive(options, { log } = {}) {
       productHash,
       pin: { commit: pin.code.commit, tasks: pin.tasks.dataset, corpus: pin.corpus.revision ?? "v1.2", corpusDigest: corpus.digest },
       corpusFiles: files.length,
+      corpusSlice: corpusSliceOf(files, options),
       tasks: options.tasks,
       attempts: options.attempts,
-      status: score.invalid === 0 && harbor.code === 0 ? "completed" : "failed",
+      // A provider-faulted trial (owner, 2026-12-12) or one whose environment never started (owner, 2026-12-13) is missing
+      // from the score, not a failed job: rerunning every task to replace one outage would cost the whole task phase again.
+      status:
+        score.trials.every((trial) => trial.valid || trial.providerFault || trial.environmentFault) && harbor.code === 0
+          ? "completed"
+          : "failed",
       ...(harbor.code === 0 ? {} : { failure: { name: "FrontierMemoryHarbor", message: `harbor exit ${harbor.code}` } }),
       ...usage,
       learn: learned.learn,
       learnMechanisms: learned.mechanisms,
       store: learned.store,
-      score: { passed: score.passed, valid: score.valid, invalid: score.invalid, tasks: score.tasks },
-      trials: score.trials.map(({ trial, task, reward, valid, passed, exception }) => ({ trial, task, reward, valid, passed, exception })),
+      score: { passed: score.passed, graded: score.graded, valid: score.valid, invalid: score.invalid, tasks: score.tasks },
+      trials: score.trials.map(
+        ({ trial, task, reward, valid, passed, partialCredit, graded, gradedSource, exception, providerFault, environmentFault }) => ({
+          trial,
+          task,
+          reward,
+          valid,
+          passed,
+          partialCredit,
+          graded,
+          gradedSource,
+          exception,
+          providerFault,
+          environmentFault,
+        }),
+      ),
       mechanisms: score.prism.mechanisms,
       seconds: Math.round((performance.now() - started) / 1000),
     };
@@ -500,6 +597,9 @@ if (import.meta.main && !process.argv.includes("--offline")) {
   } catch (error) {
     process.stderr.write(`${error.name}: ${error.message}\n`);
     process.exitCode = 2;
+  } finally {
+    // The mem0 arm's llama-server child would keep this process alive after the report (gate M-4.1, 2026-12-10).
+    await stopLiveMem0Embedder();
   }
 } else if (import.meta.main) {
   try {

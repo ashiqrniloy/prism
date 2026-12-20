@@ -1,7 +1,7 @@
-import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { createStateMatchScorer, scoreRun } from "../index.js";
+import assert from "node:assert/strict";
 import type { DatasetItem } from "../index.js";
+import { createStateMatchScorer, scoreRun } from "../index.js";
 
 const result = { sessionId: "s", runId: "r", status: "completed" as const, text: "ok", content: [], messages: [] };
 

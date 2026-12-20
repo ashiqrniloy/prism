@@ -6,6 +6,7 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { createMemoryVectorStore } from "@arnilo/prism-memory-system/core";
+import { forgetPass } from "../../__tests__/forget-pass.js";
 import { resolveLifecycleConfig } from "../../config.js";
 import { createLongTermMemory } from "../../create.js";
 import { createMemory } from "../../memory.js";
@@ -70,9 +71,25 @@ describe("capacity merging (plan 188.4 Task 5)", () => {
     );
     assert.ok(groups.some((group) => group.survivor.id === "cccccccccccc" && group.others[0]?.id === "dddddddddddd"));
     assert.equal(groups.flatMap((group) => [group.survivor.id, ...group.others.map((note) => note.id)]).includes(alone.id), false);
+    // Plan 221 Task 7: close in text but each names a subject the other lacks: no group, nothing archived.
+    assert.deepEqual(
+      duplicateGroups([
+        capacityNote("222222222222", {}, "Keep the melvanpex renderer windows small and review them before merge."),
+        capacityNote("333333333333", {}, "Keep the sulquomel renderer windows small and review them before merge."),
+      ]),
+      [],
+    );
     // A pinned note is never an input: a merge archives the loser.
     assert.deepEqual(
       duplicateGroups([capacityNote("ffffffffffff", { key: "k", pinned: true }, "x"), capacityNote("111111111111", { key: "k" }, "x")]),
+      [],
+    );
+    // Nor is a flagged note (plan 221 Task 7 follow-up 3): a note from a refused source must not retire a clean one.
+    assert.deepEqual(
+      duplicateGroups([
+        capacityNote("ffffffffffff", { key: "k", flags: ["untrusted-source"], uses: [{ s: 9, at: "2026-12-19" }] as never }, "x y"),
+        capacityNote("111111111111", { key: "k" }, "x"),
+      ]),
       [],
     );
   });
@@ -133,7 +150,7 @@ describe("capacity merging (plan 188.4 Task 5)", () => {
       clock: () => 0,
     });
 
-    const report = await fabric.maintain();
+    const report = await forgetPass(fabric);
     assert.equal("episodesMerged" in report, false);
     assert.equal(report.merged, 0, "an episode is never a duplicate");
     assert.equal(report.evicted, 3, "budget pressure falls back to eviction");

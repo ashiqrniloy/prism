@@ -1,5 +1,6 @@
 import type { JsonObject } from "@arnilo/prism";
 import type { McpAppResource, McpAppsBridge } from "@arnilo/prism-extensions/mcp";
+import { BodyReadError, hostOriginGate, readBoundedBody } from "@arnilo/prism-hosts/kit";
 import manifest from "../../package.json" with { type: "json" };
 import { AgUiError } from "./errors.js";
 import { assertBoundedJson } from "./input.js";
@@ -91,6 +92,8 @@ export function createAgUiMcpAppHandler<Authorization extends AgUiAuthorization 
     throw new AgUiError("ERR_PRISM_AG_UI_INPUT", "MCP Apps origins are invalid");
   if (!Number.isSafeInteger(maxRequestBytes) || maxRequestBytes < 1024 || maxRequestBytes > 1024 * 1024)
     throw new AgUiError("ERR_PRISM_AG_UI_LIMIT", "Invalid MCP Apps request limit");
+  // Browser-only: a request with no Origin is refused, and only the listed origins pass.
+  const gate = hostOriginGate({ allowedOrigins: options.allowedOrigins, requireOrigin: true });
   return async (request) => {
     const controller = new AbortController();
     const abort = () => controller.abort(request.signal.reason);
@@ -99,8 +102,7 @@ export function createAgUiMcpAppHandler<Authorization extends AgUiAuthorization 
       if (request.method !== "POST") return appError(405, undefined, -32600, "Method not allowed");
       if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json"))
         return appError(415, undefined, -32600, "Content-Type must be application/json");
-      const origin = request.headers.get("origin");
-      if (!origin || !options.allowedOrigins.includes(origin)) return appError(403, undefined, -32001, "Unavailable");
+      if (gate(request)) return appError(403, undefined, -32001, "Unavailable");
       const authorization = await options.authorize({ request, signal: controller.signal });
       if (!authorization) return appError(403, undefined, -32001, "Unavailable");
       const value = await readJson(request, maxRequestBytes, controller.signal);
@@ -210,29 +212,17 @@ function parseEnvelope(value: unknown, serverId: string): AppEnvelope {
 }
 
 async function readJson(request: Request, maxBytes: number, signal: AbortSignal): Promise<unknown> {
-  if (!request.body) throw new AgUiError("ERR_PRISM_AG_UI_INPUT", "Request body is required");
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let bytes = 0;
+  let bytes: Uint8Array;
   try {
-    while (true) {
-      signal.throwIfAborted();
-      const next = await reader.read();
-      if (next.done) break;
-      bytes += next.value.byteLength;
-      if (bytes > maxBytes) throw new AgUiError("ERR_PRISM_AG_UI_LIMIT", "MCP Apps request exceeds limit");
-      chunks.push(next.value);
-    }
-    const output = new Uint8Array(bytes);
-    let offset = 0;
-    for (const chunk of chunks) {
-      output.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(output));
-  } finally {
-    reader.releaseLock();
+    bytes = await readBoundedBody(request, maxBytes, signal);
+  } catch (error) {
+    if (error instanceof BodyReadError && error.reason === "too_large")
+      throw new AgUiError("ERR_PRISM_AG_UI_LIMIT", "MCP Apps request exceeds limit");
+    if (error instanceof BodyReadError && error.reason === "missing")
+      throw new AgUiError("ERR_PRISM_AG_UI_INPUT", "Request body is required");
+    throw error;
   }
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
 }
 
 function appError(status: number, id: string | number | undefined, code: number, message: string): Response {

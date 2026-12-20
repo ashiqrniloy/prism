@@ -96,7 +96,7 @@ describe("web search adapters", () => {
       limits: { maxResponseBytes: 100 },
       fetch: async () => json({ results: [{ url: `https://example.com/${"x".repeat(200)}` }] }),
     });
-    await assert.rejects(() => overflow.search("x"), /byte limit/i);
+    await assert.rejects(() => overflow.search("x"), /exceeds 100 bytes/u);
     const aborted = new AbortController();
     aborted.abort();
     await assert.rejects(

@@ -23,6 +23,184 @@ export interface InferAndTransformResult {
   readonly warnings: readonly InferenceWarning[];
 }
 
+type Cell = Exclude<CellValue, null>;
+interface Transformed {
+  readonly cell: CellValue;
+  readonly matched: boolean;
+}
+
+function isEmpty(cell: CellValue | undefined): cell is null | undefined | "" {
+  return cell === null || cell === undefined || cell === "";
+}
+
+function isFormula(cell: Cell): cell is Extract<Cell, { formula: string }> {
+  return typeof cell === "object" && "formula" in cell;
+}
+
+function hasValue(cell: Cell): cell is Extract<Cell, { value: string }> {
+  return typeof cell === "object" && "value" in cell;
+}
+
+function typedAs(cell: Cell, type: "decimal" | "date" | "datetime"): boolean {
+  return typeof cell === "object" && "type" in cell && cell.type === type;
+}
+
+function sampleOf(cell: Cell): string {
+  if (hasValue(cell)) return String(cell.value);
+  if (isFormula(cell)) return cell.formula;
+  return String(cell);
+}
+
+/** Detector for a string token; sets the currency and scientific flags as it goes. */
+function detectStringType(strVal: string, stat: ColumnStats): ColumnType {
+  if (isScientificNotation(strVal)) {
+    stat.hasScientific = true;
+    return "string";
+  }
+  if (isCurrencyString(strVal)) stat.hasCurrency = true;
+  const lower = strVal.toLowerCase();
+  if (lower === "true" || lower === "false") return "boolean";
+  if (ISO_DATE_REGEX.test(strVal)) return "date";
+  if (ISO_DATETIME_REGEX.test(strVal)) return "datetime";
+  const normalized = normalizeDecimal(strVal);
+  if (normalized === null) return "string";
+  if (normalized.isMoney) stat.hasCurrency = true;
+  return /^-?\d+$/.test(normalized.value) && !normalized.isMoney ? "integer" : "decimal";
+}
+
+/** The type one non-empty sampled cell votes for, or `undefined` for an explicit type that does not vote. */
+function detectCellType(cell: Cell, stat: ColumnStats): ColumnType | undefined {
+  if (isFormula(cell)) return "string";
+  if (typeof cell === "object") {
+    return cell.type === "decimal" || cell.type === "date" || cell.type === "datetime" ? cell.type : undefined;
+  }
+  if (typeof cell === "boolean") return "boolean";
+  if (typeof cell === "number") return Number.isInteger(cell) ? "integer" : "decimal";
+  return detectStringType(String(cell).trim(), stat);
+}
+
+function collectStats(rows: readonly (readonly CellValue[])[], colCount: number): ColumnStats[] {
+  const stats: ColumnStats[] = Array.from({ length: colCount }, () => ({
+    nullCount: 0,
+    totalCount: 0,
+    hasCurrency: false,
+    hasScientific: false,
+    hasMixedDecimalSeparator: false,
+    typeCounts: new Map<ColumnType, number>(),
+  }));
+  for (const row of rows) {
+    for (let c = 0; c < colCount; c++) {
+      const stat = stats[c];
+      stat.totalCount += 1;
+      const cell = row[c];
+      if (isEmpty(cell)) {
+        stat.nullCount += 1;
+        continue;
+      }
+      if (stat.sample === undefined) stat.sample = sampleOf(cell);
+      const type = detectCellType(cell, stat);
+      if (type !== undefined) stat.typeCounts.set(type, (stat.typeCounts.get(type) ?? 0) + 1);
+    }
+  }
+  return stats;
+}
+
+function dominantType(stat: ColumnStats): ColumnType {
+  let highestCount = 0;
+  let dominant: ColumnType = "string";
+  for (const [type, count] of stat.typeCounts.entries()) {
+    if (count > highestCount) {
+      highestCount = count;
+      dominant = type;
+    }
+  }
+  return dominant;
+}
+
+function deduceColumn(name: string, stat: ColumnStats, sampledRows: number): ColumnSchema {
+  const flags: string[] = [];
+  let type: ColumnType;
+  if (stat.hasScientific) {
+    type = "string";
+    flags.push("numeric-ambiguous");
+  } else {
+    const decimalCount = stat.typeCounts.get("decimal") ?? 0;
+    const numericCount = decimalCount + (stat.typeCounts.get("integer") ?? 0);
+    const dominant = dominantType(stat);
+    if ((stat.hasCurrency || MONEY_COLUMN_NAME_PATTERN.test(name)) && numericCount > 0) {
+      type = "decimal";
+    } else {
+      // Mixed integer and decimal in a non-money column -> decimal
+      type = dominant === "integer" && decimalCount > 0 ? "decimal" : dominant;
+    }
+  }
+  const nullRate = Number((stat.nullCount / Math.max(sampledRows, 1)).toFixed(4));
+  return { name, type, nullRate, sample: stat.sample, flags };
+}
+
+const MISMATCH = (cell: Cell): Transformed => ({ cell, matched: false });
+
+function toDecimal(cell: Cell): Transformed {
+  if (typedAs(cell, "decimal")) return { cell, matched: true };
+  if (typeof cell === "number") return { cell: { type: "decimal", value: String(cell) }, matched: true };
+  if (typeof cell === "string") {
+    const norm = normalizeDecimal(cell);
+    return norm !== null ? { cell: { type: "decimal", value: norm.value }, matched: true } : MISMATCH(cell);
+  }
+  return MISMATCH(cell);
+}
+
+function toInteger(cell: Cell): Transformed {
+  if (typeof cell === "number" && Number.isInteger(cell)) return { cell, matched: true };
+  if (typeof cell !== "string") return MISMATCH(cell);
+  const norm = normalizeDecimal(cell);
+  if (norm === null || !/^-?\d+$/.test(norm.value)) return MISMATCH(cell);
+  const num = Number(norm.value);
+  return { cell: Number.isSafeInteger(num) ? num : { type: "decimal", value: norm.value }, matched: true };
+}
+
+function toBoolean(cell: Cell): Transformed {
+  if (typeof cell === "boolean") return { cell, matched: true };
+  if (typeof cell !== "string") return MISMATCH(cell);
+  const lower = cell.trim().toLowerCase();
+  if (lower === "true" || lower === "1") return { cell: true, matched: true };
+  if (lower === "false" || lower === "0") return { cell: false, matched: true };
+  return MISMATCH(cell);
+}
+
+function toDateLike(type: "date" | "datetime", pattern: RegExp): (cell: Cell) => Transformed {
+  return (cell) => {
+    if (typedAs(cell, type)) return { cell, matched: true };
+    if (typeof cell === "string" && pattern.test(cell.trim())) return { cell: { type, value: cell.trim() }, matched: true };
+    return MISMATCH(cell);
+  };
+}
+
+function toText(numericAmbiguous: boolean): (cell: Cell) => Transformed {
+  return (cell) => {
+    if (hasValue(cell)) return { cell: String(cell.value), matched: true };
+    return { cell: numericAmbiguous ? String(cell) : cell, matched: true };
+  };
+}
+
+/** Per-type transform of a non-empty, non-formula cell to the column's inferred type. */
+function transformerFor(column: ColumnSchema): (cell: Cell) => Transformed {
+  switch (column.type) {
+    case "decimal":
+      return toDecimal;
+    case "integer":
+      return toInteger;
+    case "boolean":
+      return toBoolean;
+    case "date":
+      return toDateLike("date", ISO_DATE_REGEX);
+    case "datetime":
+      return toDateLike("datetime", ISO_DATETIME_REGEX);
+    default:
+      return toText(column.flags.includes("numeric-ambiguous"));
+  }
+}
+
 /**
  * Infers column types across a bounded sampling window and validates all rows against the inferred schema.
  *
@@ -40,7 +218,7 @@ export function inferAndTransformRows(rawRows: readonly (readonly CellValue[])[]
     return { schema: [], rows: [], warnings: [] };
   }
 
-  // 1. Check for header row
+  // 1. Header row: every cell of a full-width first row is non-blank text
   const hasHeaderRow =
     rawRows.length > 1 && rawRows[0].length === colCount && rawRows[0].every((cell) => typeof cell === "string" && cell.trim() !== "");
 
@@ -51,310 +229,44 @@ export function inferAndTransformRows(rawRows: readonly (readonly CellValue[])[]
   const dataRows = hasHeaderRow ? rawRows.slice(1) : rawRows;
   const sampleWindowRows = dataRows.slice(0, caps.inferenceWindowRows);
 
-  // 2. Collect statistics over the sampling window
-  const stats: ColumnStats[] = Array.from({ length: colCount }, () => ({
-    nullCount: 0,
-    totalCount: 0,
-    hasCurrency: false,
-    hasScientific: false,
-    hasMixedDecimalSeparator: false,
-    typeCounts: new Map<ColumnType, number>(),
-  }));
-
-  for (const row of sampleWindowRows) {
-    for (let c = 0; c < colCount; c++) {
-      const colStat = stats[c];
-      colStat.totalCount += 1;
-      const cell = row[c];
-
-      if (cell === null || cell === undefined || cell === "") {
-        colStat.nullCount += 1;
-        continue;
-      }
-
-      if (colStat.sample === undefined) {
-        if (typeof cell === "object" && cell !== null && "value" in cell) {
-          colStat.sample = String(cell.value);
-        } else if (typeof cell === "object" && cell !== null && "formula" in cell) {
-          colStat.sample = cell.formula;
-        } else {
-          colStat.sample = String(cell);
-        }
-      }
-
-      // Check formula cell
-      if (typeof cell === "object" && cell !== null && "formula" in cell) {
-        colStat.typeCounts.set("string", (colStat.typeCounts.get("string") ?? 0) + 1);
-        continue;
-      }
-
-      // Check existing explicit types
-      if (typeof cell === "object" && cell !== null && "type" in cell) {
-        if (cell.type === "decimal") {
-          colStat.typeCounts.set("decimal", (colStat.typeCounts.get("decimal") ?? 0) + 1);
-        } else if (cell.type === "date") {
-          colStat.typeCounts.set("date", (colStat.typeCounts.get("date") ?? 0) + 1);
-        } else if (cell.type === "datetime") {
-          colStat.typeCounts.set("datetime", (colStat.typeCounts.get("datetime") ?? 0) + 1);
-        }
-        continue;
-      }
-
-      if (typeof cell === "boolean") {
-        colStat.typeCounts.set("boolean", (colStat.typeCounts.get("boolean") ?? 0) + 1);
-        continue;
-      }
-
-      if (typeof cell === "number") {
-        if (Number.isInteger(cell)) {
-          colStat.typeCounts.set("integer", (colStat.typeCounts.get("integer") ?? 0) + 1);
-        } else {
-          colStat.typeCounts.set("decimal", (colStat.typeCounts.get("decimal") ?? 0) + 1);
-        }
-        continue;
-      }
-
-      // String token analysis
-      const strVal = String(cell).trim();
-
-      if (isScientificNotation(strVal)) {
-        colStat.hasScientific = true;
-        colStat.typeCounts.set("string", (colStat.typeCounts.get("string") ?? 0) + 1);
-        continue;
-      }
-
-      if (isCurrencyString(strVal)) {
-        colStat.hasCurrency = true;
-      }
-
-      if (strVal.toLowerCase() === "true" || strVal.toLowerCase() === "false") {
-        colStat.typeCounts.set("boolean", (colStat.typeCounts.get("boolean") ?? 0) + 1);
-        continue;
-      }
-
-      if (ISO_DATE_REGEX.test(strVal)) {
-        colStat.typeCounts.set("date", (colStat.typeCounts.get("date") ?? 0) + 1);
-        continue;
-      }
-
-      if (ISO_DATETIME_REGEX.test(strVal)) {
-        colStat.typeCounts.set("datetime", (colStat.typeCounts.get("datetime") ?? 0) + 1);
-        continue;
-      }
-
-      const normalized = normalizeDecimal(strVal);
-      if (normalized !== null) {
-        if (normalized.isMoney) {
-          colStat.hasCurrency = true;
-        }
-        if (/^-?\d+$/.test(normalized.value) && !normalized.isMoney) {
-          colStat.typeCounts.set("integer", (colStat.typeCounts.get("integer") ?? 0) + 1);
-        } else {
-          colStat.typeCounts.set("decimal", (colStat.typeCounts.get("decimal") ?? 0) + 1);
-        }
-      } else {
-        colStat.typeCounts.set("string", (colStat.typeCounts.get("string") ?? 0) + 1);
-      }
-    }
-  }
-
-  // 3. Deduce schemas per column
-  const schema: ColumnSchema[] = [];
-
-  for (let c = 0; c < colCount; c++) {
-    const colName = headerNames[c];
-    const colStat = stats[c];
-    const flags: string[] = [];
-    let inferredType: ColumnType = "string";
-
-    if (colStat.hasScientific) {
-      inferredType = "string";
-      flags.push("numeric-ambiguous");
-    } else {
-      const isMoneyNamed = MONEY_COLUMN_NAME_PATTERN.test(colName);
-      const decimalCount = colStat.typeCounts.get("decimal") ?? 0;
-      const integerCount = colStat.typeCounts.get("integer") ?? 0;
-      const numericCount = decimalCount + integerCount;
-
-      if ((colStat.hasCurrency || isMoneyNamed) && numericCount > 0) {
-        inferredType = "decimal";
-      } else {
-        // Find dominant type
-        let highestCount = 0;
-        let dominantType: ColumnType = "string";
-
-        for (const [t, count] of colStat.typeCounts.entries()) {
-          if (count > highestCount) {
-            highestCount = count;
-            dominantType = t;
-          }
-        }
-
-        if (dominantType === "integer" && decimalCount > 0) {
-          // Mixed integer and decimal in non-money column -> decimal
-          inferredType = "decimal";
-        } else {
-          inferredType = dominantType;
-        }
-      }
-    }
-
-    const nullRate = Number((colStat.nullCount / Math.max(sampleWindowRows.length, 1)).toFixed(4));
-
-    schema.push({
-      name: colName,
-      type: inferredType,
-      nullRate,
-      sample: colStat.sample,
-      flags,
-    });
-  }
+  // 2–3. Statistics over the sampling window, then one schema per column
+  const stats = collectStats(sampleWindowRows, colCount);
+  const schema = stats.map((stat, c) => deduceColumn(headerNames[c], stat, sampleWindowRows.length));
+  const transformers = schema.map(transformerFor);
 
   // 4. Validate all data rows and transform cell values to match the inferred schema
-  const warnings: InferenceWarning[] = [];
   const mismatchCounts = new Map<number, number>();
   const mismatchSamples = new Map<number, string[]>();
 
-  const transformedDataRows: CellValue[][] = [];
-
-  for (let r = 0; r < dataRows.length; r++) {
-    const rawRow = dataRows[r];
+  const transformedDataRows: CellValue[][] = dataRows.map((rawRow) => {
     const transformedRow: CellValue[] = [];
-
     for (let c = 0; c < colCount; c++) {
-      const colSchema = schema[c];
       const cell = rawRow[c];
-
-      if (cell === null || cell === undefined || cell === "") {
+      if (isEmpty(cell)) {
         transformedRow.push(null);
         continue;
       }
-
       // Preserve formula cells intact
-      if (typeof cell === "object" && cell !== null && "formula" in cell) {
+      if (isFormula(cell)) {
         transformedRow.push(cell);
         continue;
       }
-
-      let transformedCell: CellValue = cell;
-      let matched = true;
-
-      switch (colSchema.type) {
-        case "decimal": {
-          if (typeof cell === "object" && cell !== null && "type" in cell && cell.type === "decimal") {
-            transformedCell = cell;
-          } else if (typeof cell === "number") {
-            transformedCell = { type: "decimal", value: String(cell) };
-          } else if (typeof cell === "string") {
-            const norm = normalizeDecimal(cell);
-            if (norm !== null) {
-              transformedCell = { type: "decimal", value: norm.value };
-            } else {
-              matched = false;
-              transformedCell = cell;
-            }
-          } else {
-            matched = false;
-          }
-          break;
-        }
-
-        case "integer": {
-          if (typeof cell === "number" && Number.isInteger(cell)) {
-            transformedCell = cell;
-          } else if (typeof cell === "string") {
-            const norm = normalizeDecimal(cell);
-            if (norm !== null && /^-?\d+$/.test(norm.value)) {
-              const num = Number(norm.value);
-              if (Number.isSafeInteger(num)) {
-                transformedCell = num;
-              } else {
-                transformedCell = { type: "decimal", value: norm.value };
-              }
-            } else {
-              matched = false;
-              transformedCell = cell;
-            }
-          } else {
-            matched = false;
-          }
-          break;
-        }
-
-        case "boolean": {
-          if (typeof cell === "boolean") {
-            transformedCell = cell;
-          } else if (typeof cell === "string") {
-            const lower = cell.trim().toLowerCase();
-            if (lower === "true" || lower === "1") {
-              transformedCell = true;
-            } else if (lower === "false" || lower === "0") {
-              transformedCell = false;
-            } else {
-              matched = false;
-              transformedCell = cell;
-            }
-          } else {
-            matched = false;
-          }
-          break;
-        }
-
-        case "date": {
-          if (typeof cell === "object" && cell !== null && "type" in cell && cell.type === "date") {
-            transformedCell = cell;
-          } else if (typeof cell === "string" && ISO_DATE_REGEX.test(cell.trim())) {
-            transformedCell = { type: "date", value: cell.trim() };
-          } else {
-            matched = false;
-            transformedCell = cell;
-          }
-          break;
-        }
-
-        case "datetime": {
-          if (typeof cell === "object" && cell !== null && "type" in cell && cell.type === "datetime") {
-            transformedCell = cell;
-          } else if (typeof cell === "string" && ISO_DATETIME_REGEX.test(cell.trim())) {
-            transformedCell = { type: "datetime", value: cell.trim() };
-          } else {
-            matched = false;
-            transformedCell = cell;
-          }
-          break;
-        }
-
-        default: {
-          if (colSchema.flags.includes("numeric-ambiguous")) {
-            if (typeof cell === "object" && cell !== null && "value" in cell) {
-              transformedCell = String(cell.value);
-            } else {
-              transformedCell = String(cell);
-            }
-          } else {
-            transformedCell = typeof cell === "object" && cell !== null && "value" in cell ? String(cell.value) : cell;
-          }
-          break;
+      const result = transformers[c](cell);
+      if (!result.matched) {
+        mismatchCounts.set(c, (mismatchCounts.get(c) ?? 0) + 1);
+        const samples = mismatchSamples.get(c) ?? [];
+        if (samples.length < 20) {
+          samples.push(String(hasValue(cell) ? cell.value : cell));
+          mismatchSamples.set(c, samples);
         }
       }
-
-      if (!matched) {
-        const curCount = mismatchCounts.get(c) ?? 0;
-        mismatchCounts.set(c, curCount + 1);
-        const curSamples = mismatchSamples.get(c) ?? [];
-        if (curSamples.length < 20) {
-          curSamples.push(String(typeof cell === "object" && cell !== null && "value" in cell ? cell.value : cell));
-          mismatchSamples.set(c, curSamples);
-        }
-      }
-
-      transformedRow.push(transformedCell);
+      transformedRow.push(result.cell);
     }
+    return transformedRow;
+  });
 
-    transformedDataRows.push(transformedRow);
-  }
-
-  // 5. Construct warning reports for column type mismatches
+  // 5. Warning reports for column type mismatches
+  const warnings: InferenceWarning[] = [];
   for (let c = 0; c < colCount; c++) {
     const count = mismatchCounts.get(c) ?? 0;
     if (count > 0 && warnings.length < caps.maxWarnings) {

@@ -23,13 +23,8 @@ import type {
   AttentionTriggerFunction,
   AttentionTriggerState,
 } from "./attention-types.js";
-import {
-  capToolResultSummary,
-  foldedToolResultHeader,
-  inferToolResultTurns,
-  type ResolvedToolResultFoldOptions,
-  toolResultFoldText,
-} from "./fold.js";
+import { capToolResultSummary, foldedToolResultHeader, inferToolResultTurns, type ResolvedToolResultFoldOptions } from "./fold.js";
+import { eligibleFoldRow, foldRow } from "./fold-row.js";
 
 export const ATTENTION_BUDGET_ERROR_CODE = "attention_budget_exceeded" as const;
 
@@ -564,7 +559,8 @@ function toolResultTargets(options: {
     const fold = options.fold;
     if (!fold) return true;
     if (options.turn - target.rowTurn < fold.minAgeTurns) return false;
-    return estimateTextBytes(toolResultFoldText(block.result, block.error, message.content, message.metadata)) >= fold.minBytes;
+    if (message.metadata?.prismFolded || fold.excludeTools.includes(block.name)) return false;
+    return eligibleFoldRow(message, block, fold) !== undefined;
   });
 }
 
@@ -578,7 +574,7 @@ async function foldedBody(
   const cached = options.attentionFold?.bodies.get(target.toolCallId);
   if (cached !== undefined) return { body: cached, cached: true };
   const { block, message } = target;
-  const text = toolResultFoldText(block.result, block.error, message.content, message.metadata);
+  const { text } = foldRow(message, block, options.fold?.rowCache);
   const fold = options.fold;
   const body = fold
     ? capToolResultSummary(

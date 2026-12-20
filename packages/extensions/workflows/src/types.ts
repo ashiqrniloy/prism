@@ -315,9 +315,19 @@ export interface WorkflowLimits {
    */
   readonly maxSupersteps?: number | null;
   readonly maxNodeOutputBytes?: number;
+  /**
+   * Maximum serialized checkpoint payload size in bytes (default 8 MiB, `DEFAULT_MAX_CHECKPOINT_BYTES`).
+   * Checked against the projected checkpoint before a node is recorded as succeeded; exceeding it fails the node
+   * with `ERR_PRISM_WORKFLOW_CHECKPOINT_BOUNDS`.
+   */
   readonly maxCheckpointBytes?: number;
   readonly maxNestedDepth?: number;
   readonly maxStateBytes?: number;
+  /**
+   * State versions kept: version 0 (the run's initial state) and the newest `maxStateHistory` versions. An update
+   * past the window drops the oldest kept version (never version 0); replay from a dropped version fails with
+   * `ERR_PRISM_WORKFLOW_STATE_EVICTED`. Default 32.
+   */
   readonly maxStateHistory?: number;
   readonly maxReplayDepth?: number;
   /**
@@ -348,6 +358,8 @@ export interface WorkflowLoopIterationRecord {
   readonly output?: unknown;
   /** State version captured before this iteration executed. */
   readonly stateVersionBefore?: number;
+  /** Kept worktree from a failed `agentNode` attempt whose session is not reused on retry. */
+  readonly worktree?: AgentNodeWorktreeOutput;
 }
 
 export interface WorkflowNodeCheckpoint {
@@ -364,6 +376,8 @@ export interface WorkflowNodeCheckpoint {
   readonly worktree?: { readonly path: string; readonly branch: string };
   /** Number of completed loop body iterations (zero-based context starts at this value). */
   readonly iteration?: number;
+  /** Iteration index where the current visit of a `loop` node began (defaults to 0 when omitted). */
+  readonly visitStart?: number;
   /** Bounded last body output retained while a loop is running or failed. */
   readonly lastOutput?: unknown;
   /** Additive durable ledger of completed loop body iterations. */

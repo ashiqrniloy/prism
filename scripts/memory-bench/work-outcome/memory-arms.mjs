@@ -31,6 +31,21 @@ export function sessionScopeText(session) {
     .trim();
 }
 
+/**
+ * Plan 220.1 Task 12.2: scope pre-activation went off by default after gate M-4.1 (row N5). Every arm was defined and
+ * measured with it on unless the arm turned it off, so an arm that does not name it keeps it on explicitly and resolves
+ * to the config it ran with.
+ */
+export function withMeasuredScopePriming(config) {
+  const ltm = config.ltm;
+  if (ltm === undefined || ltm === false || ltm === null) return config;
+  const priming = ltm.delivery?.priming;
+  if (priming === false || (priming !== undefined && priming.scope !== undefined)) return config;
+  return { ...config, ltm: { ...ltm, delivery: { ...ltm.delivery, priming: { ...priming, scope: true } } } };
+}
+/** Every arm of a table through {@link withMeasuredScopePriming}. */
+const measured = (arms) => Object.fromEntries(Object.entries(arms).map(([id, arm]) => [id, withMeasuredScopePriming(arm)]));
+
 const ltmBase = Object.freeze({ preset: "conversational", exchanges: { steps: true } });
 const fullR = Object.freeze({
   enabled: true,
@@ -102,18 +117,20 @@ const withAllDelivery = (priming) => ({
   ...plusAllLtm,
   delivery: { ...plusAllLtm.delivery, priming: { ...plusAllLtm.delivery.priming, ...priming } },
 });
-export const M4_WORK_ARMS = Object.freeze({
-  "RT-scoped": { ...fullR, scope: { text: SESSION_SCOPE }, ltm: { ...ltmBase, delivery: { priming: { scope: false } } } },
-  "+procedural": { ...fullR, ltm: { ...ltmBase, delivery: { procedures: true } } },
-  "+triggers": { ...fullR, ltm: { ...ltmBase, triggers: true } },
-  "+triggers-nosens": { ...fullR, ltm: { ...ltmBase, triggers: true, sensitization: false } },
-  "+priming": { ...fullR, scope: { text: SESSION_SCOPE }, ltm: { ...ltmBase, delivery: { priming: { exemplar: true } } } },
-  "+all": plusAll,
-  "+all-tail": { ...plusAll, ltm: withAllDelivery({ inject: false }) },
-  "+all-rules": { ...plusAll, ltm: withAllDelivery({ rules: false }) },
-  "+all+capture": { ...plusAll, ltm: withAllDelivery({ rules: { capture: "confirm" } }) },
-  "+all+lessons": { ...plusAll, ltm: { ...plusAllLtm, lessons: { nudge: true } } },
-});
+export const M4_WORK_ARMS = Object.freeze(
+  measured({
+    "RT-scoped": { ...fullR, scope: { text: SESSION_SCOPE }, ltm: { ...ltmBase, delivery: { priming: { scope: false } } } },
+    "+procedural": { ...fullR, ltm: { ...ltmBase, delivery: { procedures: true } } },
+    "+triggers": { ...fullR, ltm: { ...ltmBase, triggers: true } },
+    "+triggers-nosens": { ...fullR, ltm: { ...ltmBase, triggers: true, sensitization: false } },
+    "+priming": { ...fullR, scope: { text: SESSION_SCOPE }, ltm: { ...ltmBase, delivery: { priming: { exemplar: true } } } },
+    "+all": plusAll,
+    "+all-tail": { ...plusAll, ltm: withAllDelivery({ inject: false }) },
+    "+all-rules": { ...plusAll, ltm: withAllDelivery({ rules: false }) },
+    "+all+capture": { ...plusAll, ltm: withAllDelivery({ rules: { capture: "confirm" } }) },
+    "+all+lessons": { ...plusAll, ltm: { ...plusAllLtm, lessons: { nudge: true } } },
+  }),
+);
 export const M4_WORK_ARM_IDS = Object.freeze(Object.keys(M4_WORK_ARMS));
 
 /**
@@ -127,6 +144,12 @@ export const M4_WORK_ARM_IDS = Object.freeze(Object.keys(M4_WORK_ARMS));
  *   test config `skills { minSuccesses 3, minSessions 3 }` (the host proposes after each session);
  * - `+all-41`: procedures, triggers, capture, the lesson nudge and scope priming together; exemplar priming off.
  * `+procedural` is gate M-4's arm, reused.
+ * Criteria amendment 34 (owner, 2026-12-13: "split them into single-mechanism arms"): the gate runs one mechanism per arm.
+ * - `+triggers` / `+triggers-nosens`: triggers alone (plant statements captured as triggers after a yes; Rehearsal's
+ *   repeated-failure triggers delivered), sensitization at its default (on) or off;
+ * - `+capture`: rule capture `confirm` alone (standing rules into the rules block, no triggers).
+ * `+lessons` keeps cue-delivered procedures (a lesson is a procedure note, unseen without them), so the nudge reads as
+ * `+lessons` against `+procedural`. `+enforce` / `+enforce-nosens` / `+acquire` stay defined for the pilot's records.
  */
 // Rule capture lives under `delivery.priming.rules` (plan 220 Task 5 moved the standing rules there).
 const enforceLtm = Object.freeze({ ...ltmBase, triggers: true, delivery: { priming: { rules: { capture: "confirm" } } } });
@@ -134,37 +157,57 @@ const lessonsLtm = Object.freeze({ ...ltmBase, lessons: { nudge: true }, deliver
 /** `+all-41`'s rules block, in tokens (criteria amendment 28). */
 export const M41_ALL_RULES_TOKENS = 600;
 export const M41_GRADUATION_SKILLS = Object.freeze({ minSuccesses: 3, minSessions: 3 });
-export const M41_WORK_ARMS = Object.freeze({
-  "+scope": { ...fullR, scope: { text: SESSION_SCOPE }, ltm: { ...ltmBase, delivery: { priming: { exemplar: false } } } },
-  "+enforce": { ...fullR, ltm: enforceLtm },
-  "+enforce-nosens": { ...fullR, ltm: { ...enforceLtm, sensitization: false } },
-  "+acquire": { ...fullR, ltm: { ...ltmBase, triggers: true, delivery: { procedures: true } } },
-  "+lessons": { ...fullR, ltm: lessonsLtm },
-  "+graduate": { ...fullR, ltm: { ...lessonsLtm, skills: { ...M41_GRADUATION_SKILLS } } },
-  "+all-41": {
-    ...fullR,
-    scope: { text: SESSION_SCOPE },
-    ltm: {
-      ...ltmBase,
-      triggers: true,
-      lessons: { nudge: true },
-      // The rules block is capped at 600 tokens (plan 220.1 Task 9.1, criteria amendment 28; pilot finding F2: the
-      // default 2,000-token block held every seeded item, so scale read through it and not through the lanes).
-      delivery: { procedures: true, priming: { exemplar: false, rules: { capture: "confirm", maxTokens: M41_ALL_RULES_TOKENS } } },
+export const M41_WORK_ARMS = Object.freeze(
+  measured({
+    "+scope": { ...fullR, scope: { text: SESSION_SCOPE }, ltm: { ...ltmBase, delivery: { priming: { exemplar: false } } } },
+    "+enforce": { ...fullR, ltm: enforceLtm },
+    "+enforce-nosens": { ...fullR, ltm: { ...enforceLtm, sensitization: false } },
+    "+acquire": { ...fullR, ltm: { ...ltmBase, triggers: true, delivery: { procedures: true } } },
+    "+triggers": { ...fullR, ltm: { ...ltmBase, triggers: true } },
+    "+triggers-nosens": { ...fullR, ltm: { ...ltmBase, triggers: true, sensitization: false } },
+    "+capture": { ...fullR, ltm: { ...ltmBase, delivery: { priming: { rules: { capture: "confirm" } } } } },
+    "+lessons": { ...fullR, ltm: lessonsLtm },
+    "+graduate": { ...fullR, ltm: { ...lessonsLtm, skills: { ...M41_GRADUATION_SKILLS } } },
+    "+all-41": {
+      ...fullR,
+      scope: { text: SESSION_SCOPE },
+      ltm: {
+        ...ltmBase,
+        triggers: true,
+        lessons: { nudge: true },
+        // The rules block is capped at 600 tokens (plan 220.1 Task 9.1, criteria amendment 28; pilot finding F2: the
+        // default 2,000-token block held every seeded item, so scale read through it and not through the lanes).
+        delivery: { procedures: true, priming: { exemplar: false, rules: { capture: "confirm", maxTokens: M41_ALL_RULES_TOKENS } } },
+      },
     },
-  },
-});
+  }),
+);
 export const M41_WORK_ARM_IDS = Object.freeze(Object.keys(M41_WORK_ARMS));
 /**
  * The arms each gate M-4.1 family runs (`harness-design.md` §10), every one paired with `RT` on identical items; and
  * the pilot's (Task 9, design §10: `RT` and `+all-41` per family, plus `+enforce` on enforcement).
  */
 export const M41_FAMILY_ARMS = Object.freeze({
-  enforcement: Object.freeze(["RT", "+enforce", "+enforce-nosens", "+all-41"]),
+  enforcement: Object.freeze(["RT", "+triggers", "+triggers-nosens", "+capture", "+all-41"]),
   scale: Object.freeze(["RT", "RT-scoped", "+procedural", "+scope", "+all-41"]),
-  acquisition: Object.freeze(["RT", "+acquire", "+lessons", "+all-41"]),
+  acquisition: Object.freeze(["RT", "+triggers", "+procedural", "+lessons", "+all-41"]),
   graduation: Object.freeze(["+graduate"]),
 });
+/**
+ * Plan 221 Task 7 (gate M-5, owner 2026-12-19 `m5Harness`): Sleep against no Sleep on gate M-4.1's families.
+ * - `no-sleep`: `+all-41` exactly;
+ * - `full`: `+all-41` with the sleep component on (`sleep.model` on the job's worker route); the harness runs one
+ *   `memory:sleep` per persona project after every {@link M5_SLEEP_EVERY}th session (`sleep-cadence.mjs`).
+ */
+export const M5_SLEEP_EVERY = 3;
+export const M5_WORK_ARMS = Object.freeze({
+  "no-sleep": M41_WORK_ARMS["+all-41"],
+  full: Object.freeze({ ...M41_WORK_ARMS["+all-41"], sleep: { model: "$worker" } }),
+});
+export const M5_WORK_ARM_IDS = Object.freeze(Object.keys(M5_WORK_ARMS));
+/** Gate M-5's arms per suite: each family, the W1-W4 non-regression families and recurring-failure run both. */
+export const M5_ARMS = Object.freeze(["no-sleep", "full"]);
+
 export const M41_PILOT_ARMS = Object.freeze({
   enforcement: Object.freeze(["RT", "+enforce", "+all-41"]),
   scale: Object.freeze(["RT", "+procedural", "+scope", "+all-41"]),
@@ -172,23 +215,27 @@ export const M41_PILOT_ARMS = Object.freeze({
   graduation: Object.freeze(["+graduate"]),
 });
 
-export const M3_WORK_ARMS = Object.freeze({
-  "full-r": fullR,
-  session: { enabled: true, stm: { model: "$worker" }, rehearsal: false, ltm: { preset: "conversational", exchanges: false } },
-  "full-r-noprobation": { ...fullR, ltm: { ...ltmBase, delivery: { probation: false } } },
-  "full-r-nosteps": { ...fullR, ltm: { preset: "conversational", exchanges: {} } },
-  "full-r-tiered": { ...fullR, rehearsal: { ...fullR.rehearsal, model: "$rehearsal" } },
-  fold: { contextEngineering: { fold: { summarize: "truncate" } } },
-  "full-r-scoped": { ...fullR, scope: { text: SESSION_SCOPE }, ltm: { ...ltmBase, delivery: { priming: { scope: false } } } },
-  "full-r-primed": { ...fullR, scope: { text: SESSION_SCOPE }, ltm: ltmBase },
-  "full-r-exemplar": { ...fullR, scope: { text: SESSION_SCOPE }, ltm: { ...ltmBase, delivery: { priming: { exemplar: true } } } },
-  // Plan 219.1 Task 9: `full-r` on the plan 219.1 product, and its leave-one-outs (each an LTM overlay of `full-r`'s).
-  ...Object.fromEntries(RT_LIVE_ARM_IDS.map((arm) => [arm, { ...fullR, ltm: applyRtAblations(arm, ltmBase) }])),
-  // Plan 220 Task 8: gate M-4's arms (above).
-  ...M4_WORK_ARMS,
-  // Plan 220.1 Task 8: gate M-4.1's arms (above).
-  ...M41_WORK_ARMS,
-});
+export const M3_WORK_ARMS = Object.freeze(
+  measured({
+    "full-r": fullR,
+    session: { enabled: true, stm: { model: "$worker" }, rehearsal: false, ltm: { preset: "conversational", exchanges: false } },
+    "full-r-noprobation": { ...fullR, ltm: { ...ltmBase, delivery: { probation: false } } },
+    "full-r-nosteps": { ...fullR, ltm: { preset: "conversational", exchanges: {} } },
+    "full-r-tiered": { ...fullR, rehearsal: { ...fullR.rehearsal, model: "$rehearsal" } },
+    fold: { contextEngineering: { fold: { summarize: "truncate" } } },
+    "full-r-scoped": { ...fullR, scope: { text: SESSION_SCOPE }, ltm: { ...ltmBase, delivery: { priming: { scope: false } } } },
+    "full-r-primed": { ...fullR, scope: { text: SESSION_SCOPE }, ltm: ltmBase },
+    "full-r-exemplar": { ...fullR, scope: { text: SESSION_SCOPE }, ltm: { ...ltmBase, delivery: { priming: { exemplar: true } } } },
+    // Plan 219.1 Task 9: `full-r` on the plan 219.1 product, and its leave-one-outs (each an LTM overlay of `full-r`'s).
+    ...Object.fromEntries(RT_LIVE_ARM_IDS.map((arm) => [arm, { ...fullR, ltm: applyRtAblations(arm, ltmBase) }])),
+    // Plan 220 Task 8: gate M-4's arms (above).
+    ...M4_WORK_ARMS,
+    // Plan 220.1 Task 8: gate M-4.1's arms (above).
+    ...M41_WORK_ARMS,
+    // Plan 221 Task 7: gate M-5's arms (above).
+    ...M5_WORK_ARMS,
+  }),
+);
 export const M3_WORK_ARM_IDS = Object.freeze(Object.keys(M3_WORK_ARMS));
 export const isM3WorkArm = (arm) => Object.hasOwn(M3_WORK_ARMS, arm);
 
@@ -210,5 +257,6 @@ export function m3SystemConfig(arm, { worker, rehearsal } = {}) {
   };
   if (config.stm) config.stm.model = route(config.stm.model);
   if (config.rehearsal) config.rehearsal.model = route(config.rehearsal.model);
+  if (config.sleep) config.sleep.model = route(config.sleep.model);
   return config;
 }

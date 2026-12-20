@@ -1,4 +1,4 @@
-import { test, expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { benjaminiHochberg, compareExperiments, EvalError, type ExperimentReport } from "../index.js";
 
 function report(scores: Record<string, number[][]>): ExperimentReport {

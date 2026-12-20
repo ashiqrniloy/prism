@@ -9,18 +9,18 @@ import { clockFromEnv, createHostScheduler, SCHEDULE_OWNERSHIP } from "../host/s
 import { HostStartError, startAgent } from "../host/start.js";
 import { mockPackages } from "./agents.js";
 import type { ScheduleArgs } from "./args.js";
-import { exitLine, type LineIO, writeEvent } from "./jsonl.js";
-import { configFile, type RunDeps, readHostConfig } from "./run.js";
+import type { LineIO } from "./jsonl.js";
+import { type RunDeps, withAgent } from "./with-agent.js";
 
 export interface ScheduleDeps extends RunDeps {
-  /** Resolves when the process is told to stop. Default: SIGTERM or SIGINT. */
+  /** Resolves when the process is told to stop. Default: the first SIGTERM or SIGINT. */
   readonly stopped?: Promise<void>;
 }
 
-function signalled(): Promise<void> {
+function aborted(signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
-    process.once("SIGTERM", () => resolve());
-    process.once("SIGINT", () => resolve());
+    if (signal.aborted) resolve();
+    else signal.addEventListener("abort", () => resolve(), { once: true });
   });
 }
 
@@ -30,18 +30,18 @@ async function buildAgents(
   configPath: string,
   research: Agent,
   packages: readonly PackageInstance[],
-  opened: Agent[],
+  defer: (close: () => unknown) => void,
 ): Promise<Agent> {
   if (config.external === undefined) throw new HostStartError("prism-agent schedule.build needs an external block");
   const deps = { ownership: SCHEDULE_OWNERSHIP, packages };
   const coding = await startAgent(() => createCodingWorker(config, { packages }));
-  opened.push(coding);
+  defer(() => coding.dispose());
   const external = await startAgent(() => createExternalWorker(config, { packages }));
-  opened.push(external);
+  defer(() => external.dispose());
   const remote = await startAgent(() => connectRemoteWorker({ configPath }));
-  opened.push(remote);
+  defer(() => remote.dispose());
   const orchestrator = await startAgent(() => createOrchestrator(config, { ...deps, workers: { research, coding, external, remote } }));
-  opened.push(orchestrator);
+  defer(() => orchestrator.dispose());
   return orchestrator;
 }
 
@@ -50,38 +50,36 @@ async function buildAgents(
  * `PRISM_AGENT_CLOCK=file:<path>` swaps the clock for a shared fake one (scenarios only).
  */
 export async function scheduleCommand(args: ScheduleArgs, io: LineIO, deps: ScheduleDeps = {}): Promise<number> {
-  const opened: Agent[] = [];
-  try {
-    const path = configFile(args, deps.cwd ?? process.cwd());
-    const config = readHostConfig(path);
-    if (config.schedule?.brief === undefined && config.schedule?.build === undefined) {
-      throw new HostStartError("prism-agent config has no schedule.brief or schedule.build");
-    }
-    const packages = [...(deps.packages ?? []), ...(await mockPackages())];
-    const research = await startAgent(() =>
-      createResearchWorker(config, { ownership: SCHEDULE_OWNERSHIP, ...(packages.length === 0 ? {} : { packages }) }),
-    );
-    opened.push(research);
-    const orchestrator = config.schedule.build === undefined ? undefined : await buildAgents(config, path, research, packages, opened);
-    const clock = clockFromEnv(process.env.PRISM_AGENT_CLOCK);
-    const scheduler = await createHostScheduler(config, {
-      research,
-      ...(orchestrator === undefined ? {} : { orchestrator }),
-      ...(clock === undefined ? {} : { clock }),
-    });
-    const stopped = deps.stopped ?? signalled();
-    scheduler.start();
-    await stopped;
-    await scheduler.stop();
-    return 0;
-  } catch (error) {
-    if (error instanceof HostStartError) {
-      io.writeError(error.message);
-      writeEvent(io, exitLine(2));
-      return 2;
-    }
-    throw error;
-  } finally {
-    await Promise.all(opened.map((agent) => agent.dispose()));
-  }
+  const packages = async () => [...(deps.packages ?? []), ...(await mockPackages())];
+  return withAgent(
+    args,
+    io,
+    deps,
+    async ({ config }) => {
+      if (config.schedule?.brief === undefined && config.schedule?.build === undefined) {
+        throw new HostStartError("prism-agent config has no schedule.brief or schedule.build");
+      }
+      const listed = await packages();
+      return startAgent(() =>
+        createResearchWorker(config, { ownership: SCHEDULE_OWNERSHIP, ...(listed.length === 0 ? {} : { packages: listed }) }),
+      );
+    },
+    async ({ agent: research, config, configPath, signal, defer }) => {
+      const orchestrator =
+        config.schedule?.build === undefined ? undefined : await buildAgents(config, configPath, research, await packages(), defer);
+      const clock = clockFromEnv(process.env.PRISM_AGENT_CLOCK);
+      const scheduler = await createHostScheduler(config, {
+        research,
+        ...(orchestrator === undefined ? {} : { orchestrator }),
+        ...(clock === undefined ? {} : { clock }),
+        onUpdate: (note) => io.writeError(note),
+      });
+      defer(() => scheduler.close());
+      scheduler.start();
+      await (deps.stopped ?? aborted(signal));
+      await scheduler.stop();
+      return 0;
+    },
+    { onSignal: "stop" },
+  );
 }

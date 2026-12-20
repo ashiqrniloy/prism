@@ -42,8 +42,6 @@ import type {
   MemoryFabricForgetResult,
   MemoryFabricInjectConfig,
   MemoryFabricLifecycleConfig,
-  MemoryFabricMaintainOptions,
-  MemoryFabricMaintenanceReport,
   MemoryFabricMarkdownStoreConfig,
   MemoryFabricObservationSource,
   MemoryFabricPostgresStoreConfig,
@@ -126,8 +124,6 @@ type _StableTypes = [
   MemoryFabricForgetResult,
   MemoryFabricInjectConfig,
   MemoryFabricLifecycleConfig,
-  MemoryFabricMaintainOptions,
-  MemoryFabricMaintenanceReport,
   MemoryFabricMarkdownStoreConfig,
   MemoryFabricObservationSource,
   MemoryFabricPostgresStoreConfig,
@@ -175,6 +171,7 @@ export type StableTypeCount = _StableTypes["length"];
 
 /** What a host, a store author or an embedder author needs at API level 1. */
 const STABLE_VALUES = [
+  "AGENT_PRESET_REVISION",
   "CODING_PRESET_REVISION",
   "CONVERSATIONAL_PRESET_REVISION",
   "MAX_LTM_PAGE",

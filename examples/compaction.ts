@@ -24,8 +24,8 @@ export async function demo() {
   };
 }
 
-// Runnable end-to-end demo: `node examples/compaction.ts` (Node 24 strips
-// types natively). Mock summarizer — no network, no real credentials.
+// Runnable end-to-end demo: `bun examples/compaction.ts` (Bun runs the
+// TypeScript source). Mock summarizer — no network, no real credentials.
 export async function main() {
   const result = await demo();
   console.log(JSON.stringify(result));

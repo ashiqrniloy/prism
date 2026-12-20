@@ -25,41 +25,41 @@ import { pathToFileURL } from "node:url";
 import {
   type AgentEvent,
   type AgentInput,
+  createAgent,
+  createMemorySessionStore,
+  createSessionIndex,
   type JsonObject,
   type JsonValue,
   type Message,
   type Skill,
   type ToolDefinition,
-  createAgent,
-  createMemorySessionStore,
-  createSessionIndex,
 } from "@arnilo/prism";
 import {
-  type CallbackBroker,
-  type DriverRunContext,
-  type HookCodec,
-  type ToolBridge,
-  buildChildEnv,
   bridgeTools,
+  buildChildEnv,
+  type CallbackBroker,
   createCallbackBroker,
   createProfiles,
   createRunDirectory,
+  type DriverRunContext,
   defineDriver,
   driverPackage,
   effectsTable,
+  type HookCodec,
   materializeSkills,
   relayCommand,
-  signalLadder,
+  signalProcessGroupLadder,
+  type ToolBridge,
 } from "@arnilo/prism/driver-kit";
 import {
-  type ScriptStep,
-  type ScriptedCli,
-  type ScriptedDialect,
   createScriptedCli,
   createScriptedHostUi,
   driverConformance,
-  jsonRpcDialect,
   jsonlStreamDialect,
+  jsonRpcDialect,
+  type ScriptedCli,
+  type ScriptedDialect,
+  type ScriptStep,
 } from "@arnilo/prism/testing";
 
 /** The profile env var the login and status commands read. Its value is a path, never a credential. */
@@ -251,6 +251,8 @@ async function converse(
   const hookCommand = [...relayCommand(), "relay", "hook", "--run", runDir];
   const child = spawn(binary.path, [...(config.args ?? []), "--hook-command", JSON.stringify(hookCommand)], {
     stdio: ["pipe", "pipe", "pipe"],
+    // Its own process group (POSIX), so the group ladder also stops the shell tools the vendor runs.
+    detached: process.platform !== "win32",
     env: buildChildEnv({ base: process.env, modes: driverDescriptor.auth.modes }),
   }) as ChildProcessWithoutNullStreams;
   child.stdin.on("error", () => undefined);
@@ -297,14 +299,14 @@ async function converse(
   void (async () => {
     for await (const message of run.steers()) write(dialect.encodeInput({ kind: "steer", text: messageText(message) }));
   })().catch(() => undefined);
-  run.signal.addEventListener("abort", () => void signalLadder(child, { graceMs: 200 }), { once: true });
+  run.signal.addEventListener("abort", () => void signalProcessGroupLadder(child, { graceMs: 200 }), { once: true });
 
   write(dialect.encodeInput({ kind: "user", text: inputText(run.input) }));
   const outcome = await Promise.race([turn, exited, aborted]);
   if (outcome === "exit" && !run.signal.aborted) throw new Error("the vendor process exited before turn.done");
   child.stdin.end();
   await Promise.race([exited, sleep(2000)]);
-  if (child.exitCode === null && child.signalCode === null) await signalLadder(child, { graceMs: 200 });
+  if (child.exitCode === null && child.signalCode === null) await signalProcessGroupLadder(child, { graceMs: 200 });
   await queue;
 }
 

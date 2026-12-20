@@ -137,6 +137,8 @@ const FROZEN_VALUE_EXPORTS: readonly string[] = [
   "SessionLimitsUnreadableError",
   "SessionBranchReadLimitError",
   "SESSION_BRANCH_READ_LIMIT_CODE",
+  "SESSION_CLOSED_CODE",
+  "SessionClosedError",
   "SessionNotFoundError",
   "OwnershipScopeError",
   "SessionSearchUnsupportedError",
@@ -188,6 +190,7 @@ const FROZEN_VALUE_EXPORTS: readonly string[] = [
   "createMemorySessionStore",
   "createMemoryToolEffectStore",
   "createModelRegistry",
+  "createContainedPathResolver",
   "createPathTrustPolicy",
   "createProviderRegistry",
   "createProviderResolver",
@@ -224,7 +227,10 @@ const FROZEN_VALUE_EXPORTS: readonly string[] = [
   "isJsonObject",
   "isKnownAgentEventType",
   "isPathInside",
-  "isPathInsideReal",
+  "PathContainmentError",
+  "requireContainedPath",
+  "resolveContainedPath",
+  "resolveContainedPathSync",
   "isSessionAppendConflict",
   "isSessionEntryKind",
   "isSessionMetadataConflict",
@@ -252,6 +258,7 @@ const FROZEN_VALUE_EXPORTS: readonly string[] = [
   "parseModelRef",
   "parseSkillFile",
   "parseSuspendedRunEntry",
+  "pendingSuspensionOf",
   "providerContentDelta",
   "providerContinuationRequired",
   "providerDone",
@@ -294,6 +301,10 @@ const FROZEN_VALUE_EXPORTS: readonly string[] = [
   "sessionLinksMatch",
   "sessionLinksOf",
   "selectTranscript",
+  // Plan 260 Task 1: the transcript kit beside selectTranscript.
+  "finalAssistantMessage",
+  "messageText",
+  "renderTranscript",
   "sessionLinksOfEntry",
   "sessionStoreCapabilities",
   "snapshotLoadedSkillBodies",
@@ -386,6 +397,19 @@ const REQUIRED_SDK_CONTRACT_TYPES: readonly string[] = [
 ];
 
 const FROZEN_TYPE_EXPORTS: readonly string[] = [
+  // Plan 253 Task 3: the contained-path resolver.
+  "ContainedPath",
+  "ContainedPathCallOptions",
+  "ContainedPathFs",
+  "ContainedPathFsSync",
+  "ContainedPathLinks",
+  "ContainedPathOk",
+  "ContainedPathOptions",
+  "ContainedPathReason",
+  "ContainedPathRefusal",
+  "ContainedPathResolver",
+  "ContainedPathStat",
+  "ContainedPathSyncOptions",
   "EvaluationRecord",
   "EvaluationStatus",
   "EvaluationQuery",
@@ -423,6 +447,7 @@ const FROZEN_TYPE_EXPORTS: readonly string[] = [
   "CreateLoadSkillToolOptions",
   "CreateMemorySessionStoreOptions",
   "CreateSessionEntryOptions",
+  "CredentialCaller",
   "CredentialRecord",
   "DecideHook",
   "DecideHookName",
@@ -611,6 +636,7 @@ const FROZEN_TYPE_EXPORTS: readonly string[] = [
   "ToolValidator",
   "TransformHook",
   "TransformHookName",
+  "MessageTextOptions",
   "TranscriptOptions",
   "TranscriptSlice",
   "TrustDecision",
@@ -696,10 +722,12 @@ const FROZEN_PROVIDER_KIT_EXPORTS: readonly string[] = [
   "cacheUsageReport",
   "canonicalizeJsonSchema",
   "classifyProviderFailure",
+  "cleanObject",
   "collectProviderEvents",
   "compileSystemOneQuestions",
   "compileSystemOneState",
   "createBoundedUploadCache",
+  "createProviderMediaCache",
   "createOpenAICompatibleProvider",
   "createRoutedProvider",
   "createToolNameMap",
@@ -712,11 +740,13 @@ const FROZEN_PROVIDER_KIT_EXPORTS: readonly string[] = [
   "isLoopbackHost",
   "isPdfMediaType",
   "isPlaintextRemote",
+  "isRecord",
   "isRetryableSystemOneStatus",
   "isSupportedThinkingLevel",
   "isSystemOneAnswer",
   "isSystemOneResponse",
   "isThinkingLevel",
+  "keyedCatalog",
   "mapCacheRetention",
   "mapOpenAIChatUsage",
   "mapOpenAIResponsesUsage",
@@ -726,6 +756,7 @@ const FROZEN_PROVIDER_KIT_EXPORTS: readonly string[] = [
   "modelEntrySchema",
   "modelSupportsStructuredOutput",
   "modelsProperty",
+  "nonEmptyString",
   "normalizeSystemOnePath",
   "normalizeThinkingLevel",
   "normalizeUsage",
@@ -745,6 +776,7 @@ const FROZEN_PROVIDER_KIT_EXPORTS: readonly string[] = [
   "productToolName",
   "providerConformance",
   "providerHttpError",
+  "providerHttpErrorMapper",
   "providerPackage",
   "providerPackageInstance",
   "providerUploadCacheKey",
@@ -755,6 +787,7 @@ const FROZEN_PROVIDER_KIT_EXPORTS: readonly string[] = [
   "reasoningEffort",
   "reasoningObject",
   "refSource",
+  "registerKeyedProvider",
   "rejectProviderMediaBlock",
   "renderSystemOneOutput",
   "replayFetch",
@@ -859,6 +892,8 @@ const FROZEN_DRIVER_KIT_EXPORTS: readonly string[] = [
   "resolveGitExclude",
   "resolveProtected",
   "signalLadder",
+  "signalProcessGroup",
+  "signalProcessGroupLadder",
   "subagentScopes",
   "writeExcludeBlock",
 ];
@@ -869,6 +904,7 @@ const FROZEN_MANIFEST_EXPORTS: readonly string[] = [
   "ManifestError",
   "assignSlot",
   "configure",
+  "createClosureHashContext",
   "hashPackageClosure",
   "hashPackageTree",
   "importDefinition",
@@ -882,6 +918,7 @@ const FROZEN_MANIFEST_EXPORTS: readonly string[] = [
   "parseManifest",
   "readManifest",
   "remove",
+  "resolvePackageExport",
   "resolveUserHome",
   "scopeDirs",
   "setEnabled",
@@ -895,6 +932,7 @@ const FROZEN_TESTING_EXPORTS: readonly string[] = [
   "DriverConformanceError",
   "DEFAULT_LIVE_CACHE_PREFIX",
   "LIVE_WEATHER_TOOL",
+  "PRINCIPAL_ISOLATION_OPERATIONS",
   "STORE_CONFORMANCE_STEPS",
   "assertAgentEventSourceConforms",
   "assertPersistenceSearchQueryParity",
@@ -919,6 +957,7 @@ const FROZEN_TESTING_EXPORTS: readonly string[] = [
   "loopConformance",
   "mockProvider",
   "packageConformance",
+  "principalIsolationConformance",
   "providerDone",
   "providerTextDelta",
   "providerToolCall",
@@ -1073,6 +1112,14 @@ describe("public-export contract (build-time, pre-pack)", () => {
     );
   });
 
+  it("kernel_exports_pending_suspension_of (plan 262 Task 4)", async () => {
+    const { pendingSuspensionOf } = (await import("../index.js")) as typeof import("../index.js");
+    const message = { id: "m", parentId: null, kind: "message", data: {}, createdAt: "2026-01-01T00:00:00.000Z" } as never;
+    const state = { id: "p", parentId: "m", kind: "package_state", data: {}, createdAt: "2026-01-01T00:00:00.000Z" } as never;
+    assert.equal(pendingSuspensionOf([]), undefined);
+    assert.equal(pendingSuspensionOf([message, state]), undefined);
+  });
+
   it("every frozen value export resolves at runtime in the built module", async () => {
     const built = (await import("../index.js")) as Record<string, unknown>;
     const missing = FROZEN_VALUE_EXPORTS.filter((name) => built[name] === undefined);
@@ -1120,9 +1167,17 @@ describe("public-export contract (build-time, pre-pack)", () => {
     }
     // The functions an external context/files package reuses are root exports now.
     const prism = (await import("../index.js")) as Record<string, unknown>;
-    for (const name of ["createPathTrustPolicy", "isPathInside", "isPathInsideReal"]) {
+    for (const name of [
+      "createPathTrustPolicy",
+      "isPathInside",
+      "resolveContainedPath",
+      "resolveContainedPathSync",
+      "createContainedPathResolver",
+    ]) {
       assert.equal(typeof prism[name], "function", `@arnilo/prism must export ${name}`);
     }
+    // Plan 253 Task 3: the boolean realpath check is retired for the contained-path resolver.
+    assert.equal(prism.isPathInsideReal, undefined);
   });
 
   it("phase39_public_protocol_exports_and_types_do_not_drift", async () => {

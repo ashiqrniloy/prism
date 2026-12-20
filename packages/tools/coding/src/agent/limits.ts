@@ -11,6 +11,8 @@ export const DEFAULT_MAX_EDITS = 100;
 
 export const DEFAULT_SHELL_TIMEOUT_SECONDS = 600;
 export const DEFAULT_MAX_TOTAL_OUTPUT_BYTES = 64 * 1024 * 1024;
+/** Spilled shell output kept per session before the oldest files are deleted (plan 258 Task 2). */
+export const DEFAULT_MAX_SPILL_BYTES_PER_SESSION = 256 * 1024 * 1024;
 
 /** Repository list/search defaults and hard caps (Phase 4 / review-coverage). */
 export const DEFAULT_MAX_REPO_DEPTH = 32;

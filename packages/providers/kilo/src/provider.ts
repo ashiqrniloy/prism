@@ -8,8 +8,7 @@ import {
   mapOpenAIChatUsage,
   normalizeUsage,
   type ProviderTransportConfig,
-  parseRetryAfterMs,
-  providerHttpError,
+  providerHttpErrorMapper,
   type RoutedProviderRoute,
   resolveReasoningObject,
   type SecretSource,
@@ -123,34 +122,31 @@ export function mapKiloMessagesUsage(raw: unknown): Usage | undefined {
 }
 
 /** Kilo's error bodies with the vendor hint ahead of the recorded text (plan 213 Task 1b). */
-export function kiloHttpError(response: Response, bodyText: string, secrets: readonly (string | undefined)[]): Error {
-  let hint = "";
-  if (response.status === 401)
-    hint = "Check the KILO_API_KEY ref and keyring:kilo login; run the kilo login again. A device token cannot refresh. ";
-  if (response.status === 402) hint = "Add Kilo credits; :free models stay reachable without credit. ";
-  if (response.status === 403) hint = "The model is not allowed by the organization's policy. ";
-  if (response.status === 429) hint = "Kilo's free models are limited to 200 requests per hour. ";
-  if (response.status === 400 && /maximum context length|context_length_exceeded/i.test(bodyText) === false)
-    hint = "The model is served by a different route; compat.route or routeForKiloModel picks the wire. ";
+const KILO_HTTP_ERROR = providerHttpErrorMapper({
+  name: "Kilo",
+  hints: {
+    401: "Check the KILO_API_KEY ref and keyring:kilo login; run the kilo login again. A device token cannot refresh. ",
+    402: "Add Kilo credits; :free models stay reachable without credit. ",
+    403: "The model is not allowed by the organization's policy. ",
+    429: "Kilo's free models are limited to 200 requests per hour. ",
+    400: (body) =>
+      /maximum context length|context_length_exceeded/i.test(body)
+        ? ""
+        : "The model is served by a different route; compat.route or routeForKiloModel picks the wire. ",
+  },
   // A billing link is shown only when it points at Kilo; anything else in the body is dropped.
-  const body =
-    response.status === 402
+  body: (bodyText, status) =>
+    status === 402
       ? bodyText.replace(/("buyCreditsUrl"\s*:\s*")([^"]*)(")/g, (match, head, url, tail) =>
           /^https:\/\/(?:[A-Za-z0-9-]+\.)*kilo\.ai(?:\/|$)/.test(url) ? match : `${head}[redacted]${tail}`,
         )
-      : bodyText;
-  return providerHttpError(
-    "Kilo",
-    {
-      status: response.status,
-      code: response.status,
-      retryAfterMs: parseRetryAfterMs(response.headers),
-      // A 413 is a byte-limit refusal, never context overflow, even if the body says "too long".
-      ...(response.status === 413 ? { failureClass: "permanent" as const } : {}),
-    },
-    hint + body,
-    secrets,
-  );
+      : bodyText,
+  // A 413 is a byte-limit refusal, never context overflow, even if the body says "too long".
+  decide: (response) => (response.status === 413 ? { failureClass: "permanent" } : {}),
+});
+
+export function kiloHttpError(response: Response, bodyText: string, secrets: readonly (string | undefined)[]): Error {
+  return KILO_HTTP_ERROR(response, bodyText, secrets);
 }
 
 export interface KiloProviderOptions {
@@ -162,6 +158,8 @@ export interface KiloProviderOptions {
   /** Resolves the key then the login credential, per request. */
   readonly resolveApiKey?: (request: ProviderRequest) => string | undefined | Promise<string | undefined>;
   readonly organizationId?: string;
+  /** Resolves the organization per request when no static organizationId is set. */
+  readonly resolveOrganizationId?: (request: ProviderRequest) => Promise<string | undefined>;
   readonly dataCollection?: "allow" | "deny";
   readonly mode?: string;
   readonly fetch?: typeof fetch;
@@ -207,8 +205,39 @@ export const KILO_MESSAGES_ROUTE: RoutedProviderRoute<"anthropic-messages"> = {
   codec: { applyCacheControl: kiloMessagesCache, thinking: anthropicAdaptiveThinking },
 };
 
+const KILO_ROUTES = { chat: KILO_CHAT_ROUTE, responses: KILO_RESPONSES_ROUTE, messages: KILO_MESSAGES_ROUTE };
+
+/**
+ * Sets `provider.data_collection` on the body, merged into a host `extra.provider` object
+ * (`only`, `order`, `ignore`, … survive); the configured value overwrites a host one.
+ */
+function kiloDataCollectionBody(body: JsonObject, dataCollection: "allow" | "deny"): JsonObject {
+  const provider = body.provider;
+  const base = provider && typeof provider === "object" && !Array.isArray(provider) ? (provider as JsonObject) : {};
+  return { ...body, provider: { ...base, data_collection: dataCollection } };
+}
+
+function kiloRoutesWithDataCollection(dataCollection: "allow" | "deny"): typeof KILO_ROUTES {
+  const withData =
+    (inner?: (body: JsonObject, request: ProviderRequest) => JsonObject) =>
+    (body: JsonObject, request: ProviderRequest): JsonObject =>
+      kiloDataCollectionBody(inner ? inner(body, request) : body, dataCollection);
+  return {
+    chat: { ...KILO_CHAT_ROUTE, codec: { ...KILO_CHAT_ROUTE.codec, transformBody: withData(KILO_CHAT_ROUTE.codec?.transformBody) } },
+    responses: {
+      ...KILO_RESPONSES_ROUTE,
+      codec: { ...KILO_RESPONSES_ROUTE.codec, transformBody: withData(KILO_RESPONSES_ROUTE.codec?.transformBody) },
+    },
+    messages: {
+      ...KILO_MESSAGES_ROUTE,
+      codec: { ...KILO_MESSAGES_ROUTE.codec, transformBody: withData(KILO_MESSAGES_ROUTE.codec?.transformBody) },
+    },
+  };
+}
+
 export function createKiloProvider(options: KiloProviderOptions = {}): ModelProvider {
-  const provider = createRoutedProvider({
+  const { resolveOrganizationId, dataCollection } = options;
+  return createRoutedProvider({
     ...(options.transport === undefined ? {} : { streamLimits: options.transport }),
     id: options.id ?? "kilo",
     baseUrl: options.baseUrl ?? KILO_DEFAULT_BASE_URL,
@@ -219,19 +248,17 @@ export function createKiloProvider(options: KiloProviderOptions = {}): ModelProv
       ...(options.organizationId ? { [KILO_ORGANIZATION_HEADER]: options.organizationId } : {}),
       ...(options.mode && request.model.model.startsWith("kilo-auto/") ? { [KILO_MODE_HEADER]: options.mode } : {}),
     }),
+    resolveExtraHeaders:
+      options.organizationId === undefined && resolveOrganizationId
+        ? async (request): Promise<Record<string, string>> => {
+            const organizationId = await resolveOrganizationId(request);
+            return organizationId ? { [KILO_ORGANIZATION_HEADER]: organizationId } : {};
+          }
+        : undefined,
     routeFor: (request) => routeForKiloModel(request.model),
-    routes: { chat: KILO_CHAT_ROUTE, responses: KILO_RESPONSES_ROUTE, messages: KILO_MESSAGES_ROUTE },
+    routes: dataCollection ? kiloRoutesWithDataCollection(dataCollection) : KILO_ROUTES,
     mapHttpError: kiloHttpError,
   });
-  const dataCollection = options.dataCollection;
-  if (!dataCollection) return provider;
-  return {
-    ...provider,
-    generate(request) {
-      const extra = { ...(request.options?.extra ?? {}), provider: { data_collection: dataCollection } };
-      return provider.generate({ ...request, options: { ...request.options, extra } });
-    },
-  };
 }
 
 export { kiloSession as kiloTaskId };

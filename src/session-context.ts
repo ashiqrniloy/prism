@@ -1,4 +1,5 @@
 import type { ModelConfig } from "./contracts.js";
+import type { OwnershipScope } from "./contracts-core/persistence.js";
 import type { SessionEntry } from "./contracts-core/session.js";
 
 /**
@@ -10,6 +11,8 @@ export interface SessionContext {
   readonly id: string;
   /** Opaque host principal; packages own identity enforcement. */
   readonly principal?: import("./contracts-core/principal.js").Principal;
+  /** Frozen session ownership, narrowed by the active run when it supplies a scope. */
+  readonly ownership?: OwnershipScope;
   readonly metadata?: Readonly<Record<string, unknown>>;
   /** The agent's model; absent on a model-less agent. */
   readonly model?: ModelConfig;

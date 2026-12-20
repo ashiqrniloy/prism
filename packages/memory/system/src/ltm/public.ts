@@ -3,6 +3,7 @@
  * stores, notes, recall, lifecycle, OKF bundles and the read-only `memory.ltm` port. The package root re-exports it.
  */
 export {
+  AGENT_PRESET_REVISION,
   CODING_PRESET_REVISION,
   CONVERSATIONAL_PRESET_REVISION,
   type MemoryFabricConfig,

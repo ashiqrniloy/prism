@@ -13,6 +13,7 @@ import { normalizeForScan } from "./normalize.js";
 import { GuardrailPackError } from "./packs/errors.js";
 import { BUILT_IN_GUARDRAIL_PACKS } from "./packs/index.js";
 import type { GuardrailPackRules } from "./packs/types.js";
+import { compilePattern } from "./patterns.js";
 import { boundTexts } from "./scan-bound.js";
 
 export type { GuardrailRunResult, RunGuardrailListOptions } from "@arnilo/prism";
@@ -29,7 +30,6 @@ const MAX_PACK_ID_BYTES = 96;
 const MAX_RULE_ID_BYTES = 96;
 const MAX_RULE_REASON_BYTES = 512;
 const MAX_RULE_ARG_PATHS = 8;
-const MAX_PATTERN_BYTES = 4 * 1024;
 const MAX_ARG_SCAN_DEPTH = 8;
 const MAX_PACK_NAME_BYTES = 128;
 const OBSERVE_RULE_ID = "observe";
@@ -216,7 +216,7 @@ function resolveRule(packId: string, rule: GuardrailRule, seenRules: Set<string>
     action,
     reason,
     ...(tools ? { tools } : {}),
-    ...(hasPattern ? { regex: compileRulePattern(packId, rule.id, rule.pattern) } : {}),
+    ...(hasPattern ? { regex: compilePattern(`guardrail pack "${packId}" rule "${rule.id}"`, rule.pattern, false) } : {}),
   };
 }
 
@@ -227,18 +227,6 @@ function resolveTools(where: string, rule: GuardrailRule): readonly string[] | u
     throw new GuardrailPackError(`${where} rule "${rule.id}" tool must be a non-empty tool name or array of names`);
   }
   return tools;
-}
-
-function compileRulePattern(packId: string, ruleId: string, pattern: string | RegExp): RegExp {
-  const where = `guardrail pack "${packId}" rule "${ruleId}"`;
-  if (pattern instanceof RegExp) return new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, ""));
-  if (typeof pattern !== "string" || !pattern) throw new GuardrailPackError(`${where} pattern must be a non-empty string or RegExp`);
-  if (byteLength(pattern) > MAX_PATTERN_BYTES) throw new GuardrailPackError(`${where} pattern exceeds ${MAX_PATTERN_BYTES} bytes`);
-  try {
-    return new RegExp(pattern);
-  } catch (error) {
-    throw new GuardrailPackError(`${where} has an invalid pattern`, { cause: error });
-  }
 }
 
 /**

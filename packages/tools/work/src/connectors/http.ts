@@ -1,4 +1,4 @@
-import { MediaContentError, type MediaHostnameResolver } from "@arnilo/prism";
+import { MediaContentError, type MediaHostnameResolver, type ToolExecutionContext } from "@arnilo/prism";
 import { boundResponse, defaultResolver, pinnedFetch, requestPinned, resolvePinnedAddress } from "@arnilo/prism/net";
 import { WorkToolError } from "./errors.js";
 import { type AgentIdentity } from "./identity.js";
@@ -13,6 +13,10 @@ interface WorkHttpClientOptions {
   readonly fetch?: typeof globalThis.fetch;
   /** DNS resolver for requests that follow a redirect; defaults to the system resolver. */
   readonly resolver?: MediaHostnameResolver;
+  /** Wait between read retries; tests inject it. Default: an abortable timer. */
+  readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** Jitter source for the read-retry backoff. Default `Math.random`. */
+  readonly random?: () => number;
 }
 
 interface WorkHttpRequest {
@@ -30,18 +34,17 @@ interface WorkHttpRequest {
   readonly followRedirect?: { readonly hosts: readonly string[] };
 }
 
-type WorkHttpClient = (request: WorkHttpRequest) => Promise<unknown>;
+export type WorkHttpClient = (request: WorkHttpRequest) => Promise<unknown>;
 
 /** Creates a bounded, pinned, token-at-the-edge HTTP client for work adapters. */
-export function createWorkHttpClient(options: WorkHttpClientOptions): WorkHttpClient {
+export function createWorkHttpClient(options: WorkHttpClientOptions): (caller?: ToolExecutionContext) => WorkHttpClient {
   const allowedOrigins = new Set(options.allowedOrigins);
 
-  return async (request) => {
+  const send = async (request: WorkHttpRequest, resolveToken: (signal?: AbortSignal) => Promise<string | undefined>) => {
     if (!allowedOrigins.has(request.url.origin)) {
       throw new WorkToolError("ERR_PRISM_WORK_POLICY", `Connector request origin ${request.url.origin} is not allowed`);
     }
-    const env = await options.tokenProvider.tokenEnv(options.identity, request.signal);
-    const token = env?.[options.accessEnvVar];
+    const token = await resolveToken(request.signal);
     if (typeof token !== "string" || !token) {
       throw new WorkToolError("ERR_PRISM_WORK_CREDENTIAL", "Connector credential unavailable, expired, or revoked");
     }
@@ -86,12 +89,17 @@ export function createWorkHttpClient(options: WorkHttpClientOptions): WorkHttpCl
     }
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);
-      throw new WorkToolError("ERR_PRISM_WORK_HTTP", `Connector request failed (${response.status})`);
+      const retryAfterMs = parseRetryAfter(response.headers.get("retry-after"));
+      throw new WorkToolError("ERR_PRISM_WORK_HTTP", `Connector request failed (${response.status})`, {
+        status: response.status,
+        ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+      });
     }
     if (request.responseType === "bytes") return readBytes(response, maxResponseBytes, request.signal);
     const text = await response.text();
     if (Buffer.byteLength(text, "utf8") > maxResponseBytes) {
-      throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "Response body exceeds byte limit");
+      // The provider answered OK: the status keeps a write's outcome from reading as "not sent".
+      throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "Response body exceeds byte limit", { status: response.status });
     }
     if (!text) return {};
     try {
@@ -100,6 +108,71 @@ export function createWorkHttpClient(options: WorkHttpClientOptions): WorkHttpCl
       throw new WorkToolError("ERR_PRISM_WORK_HTTP", "Connector response was not valid JSON");
     }
   };
+  const sleep = options.sleep ?? abortableSleep;
+  const random = options.random ?? Math.random;
+  return (caller) => {
+    // Page requests within one operation share its credential. The next operation resolves again.
+    let token: Promise<string | undefined> | undefined;
+    const resolveToken = (signal?: AbortSignal) => {
+      token ??= Promise.resolve(options.tokenProvider.tokenEnv(options.identity, signal, caller)).then(
+        (env) => env?.[options.accessEnvVar],
+      );
+      return token;
+    };
+    return async (request) => {
+      // A read retries on 429/503 up to `maxRetries`; a write never does (its retry is the next tool
+      // call, through the idempotency claim).
+      const retries = (request.method ?? "GET").toUpperCase() === "GET" ? options.limits.maxRetries : 0;
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          return await send(request, resolveToken);
+        } catch (error) {
+          if (attempt >= retries || !(error instanceof WorkToolError) || !RETRYABLE_READ_STATUSES.has(error.status ?? 0)) {
+            throw error;
+          }
+          request.signal?.throwIfAborted();
+          await sleep(retryDelayMs(error.retryAfterMs, attempt, options.limits.timeoutMs, random), request.signal);
+        }
+      }
+    };
+  };
+}
+
+const RETRYABLE_READ_STATUSES: ReadonlySet<number> = new Set([429, 503]);
+const RETRY_BASE_MS = 500;
+
+/** `Retry-After` when the provider sent one, else 500 ms × 2^attempt with jitter; never over `timeoutMs`. */
+function retryDelayMs(retryAfterMs: number | undefined, attempt: number, timeoutMs: number, random: () => number): number {
+  const backoff = RETRY_BASE_MS * 2 ** attempt;
+  const delay = retryAfterMs ?? Math.round(backoff / 2 + random() * (backoff / 2));
+  return Math.max(0, Math.min(delay, timeoutMs));
+}
+
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/** `Retry-After` as milliseconds from now: delay-seconds or an HTTP date; undefined when absent or unreadable. */
+export function parseRetryAfter(value: string | null, now: number = Date.now()): number | undefined {
+  const text = value?.trim();
+  if (!text) return undefined;
+  if (/^\d+$/.test(text)) {
+    const seconds = Number(text);
+    return Number.isSafeInteger(seconds * 1000) ? seconds * 1000 : undefined;
+  }
+  const at = Date.parse(text);
+  return Number.isFinite(at) ? Math.max(0, at - now) : undefined;
 }
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);

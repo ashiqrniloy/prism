@@ -21,8 +21,14 @@ import { isMainThread, Worker } from "node:worker_threads";
  * budget suites on an idle host.
  *
  * Fail-closed: a worker error or exit rejects its in-flight task (never hangs); the slot is
- * dropped and replaced lazily by the next task. `closeWorkerPool()` rejects queued and in-flight
- * tasks and terminates every worker (the next task spawns fresh ones). Workers get an explicit
+ * dropped and replaced lazily by the next task. A task's deadline or abort signal (plan 265 Task 10)
+ * rejects it: a queued task leaves the queue, and an in-flight task's worker is terminated and
+ * replaced lazily, because the parsers take no signal and a task cannot be stopped inside the
+ * worker. Lifetime is reference-counted: each package that uses the pool holds it with
+ * `acquireWorkerPool()`, and the last `release()` closes it, so disposing one agent does not
+ * close the pool under another. `closeWorkerPool()` is the explicit process-wide shutdown: it
+ * rejects queued and in-flight tasks of every holder and terminates every worker (the next task
+ * spawns fresh ones). Workers get an explicit
  * env allowlist (probe: a default Bun worker inherits all 69 parent env keys, including planted
  * secrets, while `env: {…}` is honored and left 1 key). Nothing here logs payload contents;
  * `workerPoolStats()` reports counts only.
@@ -118,6 +124,14 @@ export function reviveWorkerTaskError(error: unknown, classes: readonly (new (me
   return undefined;
 }
 
+/** Per-task bounds for {@link runInPool}. */
+export interface WorkerPoolRunOptions {
+  /** Aborting rejects the task with the signal's reason; an in-flight task's worker is terminated. */
+  readonly signal?: AbortSignal;
+  /** Deadline from the call, queue time included; past it the task rejects and its worker is terminated. */
+  readonly timeoutMs?: number;
+}
+
 interface Job {
   readonly task: WorkerPoolTask;
   readonly resolve: (value: unknown) => void;
@@ -143,10 +157,56 @@ let peak = 0;
 let completed = 0;
 let failed = 0;
 
-/** Run one task on the pool; the pool spawns workers lazily and never hangs. */
-export function runInPool<TOut = unknown>(task: WorkerPoolTask): Promise<TOut> {
+/**
+ * Run one task on the pool; the pool spawns workers lazily and never hangs. With `timeoutMs` or
+ * `signal`, the task rejects at the deadline (`worker task timed out after <n> ms`) or with the
+ * abort reason; a queued task leaves the queue, and an in-flight task's worker is terminated.
+ */
+export function runInPool<TOut = unknown>(task: WorkerPoolTask, options: WorkerPoolRunOptions = {}): Promise<TOut> {
+  const { signal, timeoutMs } = options;
+  if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs <= 0)) {
+    return Promise.reject(new RangeError(`worker pool timeoutMs must be a positive number, got ${timeoutMs}`));
+  }
   return new Promise<TOut>((resolve, reject) => {
-    const job: Job = { task, resolve: resolve as (value: unknown) => void, reject };
+    if (signal?.aborted) {
+      reject(abortError(signal));
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cleanup = (): void => {
+      if (timer !== undefined) clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const job: Job = {
+      task,
+      resolve: (value) => {
+        cleanup();
+        resolve(value as TOut);
+      },
+      reject: (error) => {
+        cleanup();
+        reject(error);
+      },
+    };
+    const cancel = (error: Error): void => {
+      const queuedAt = queue.indexOf(job);
+      if (queuedAt >= 0) {
+        queue.splice(queuedAt, 1);
+        failed += 1;
+        job.reject(error);
+        return;
+      }
+      const slot = [...slots].find((candidate) => candidate.job === job);
+      // The worker cannot be interrupted mid-task: terminate it; the next task spawns a fresh one.
+      if (slot) void dropSlot(slot, error, { terminate: true });
+    };
+    function onAbort(): void {
+      cancel(abortError(signal as AbortSignal));
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (timeoutMs !== undefined) {
+      timer = setTimeout(() => cancel(new WorkerPoolError(`worker task timed out after ${timeoutMs} ms`)), timeoutMs);
+    }
     const slot = idle.pop();
     if (slot) {
       dispatch(slot, job);
@@ -160,13 +220,38 @@ export function runInPool<TOut = unknown>(task: WorkerPoolTask): Promise<TOut> {
   });
 }
 
+function abortError(signal: AbortSignal): Error {
+  const reason: unknown = signal.reason;
+  return reason instanceof Error ? reason : new WorkerPoolError("worker task aborted", { cause: reason });
+}
+
+let holders = 0;
+
+/**
+ * Hold the pool for one user (a package instance). Returns an idempotent `release()`; when the
+ * last holder releases, the pool closes (`closeWorkerPool()`). A pool nobody holds still runs
+ * tasks — idle workers are unref'd and never keep the process alive.
+ */
+export function acquireWorkerPool(): () => Promise<void> {
+  holders += 1;
+  let released = false;
+  return async () => {
+    if (released) return;
+    released = true;
+    holders -= 1;
+    if (holders === 0) await closeWorkerPool();
+  };
+}
+
 export function workerPoolStats(): WorkerPoolStats {
   return { workers: slots.size, busy, queued: queue.length, peak, completed, failed };
 }
 
 /**
- * Terminate every worker and reject queued/in-flight tasks. Idempotent; the pool lazily spawns
- * fresh workers on the next task, so a host (or a test file) that shut it down can still use it.
+ * Process-wide shutdown: terminate every worker and reject queued/in-flight tasks of every
+ * caller, whoever holds the pool. Packages release with `acquireWorkerPool()` instead; this is for
+ * tests and hosts. Idempotent; the pool lazily spawns fresh workers on the next task, so a host
+ * (or a test file) that shut it down can still use it.
  */
 export async function closeWorkerPool(): Promise<void> {
   const error = new WorkerPoolError("worker pool is closed");

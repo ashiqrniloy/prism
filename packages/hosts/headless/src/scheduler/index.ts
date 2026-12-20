@@ -129,7 +129,12 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
     );
     return next;
   };
-  const list = async () => (await store.rows()).map(store.decode).filter((s) => s.status !== "deleted");
+  // Decoded states are shared with the store's cache: hand out copies.
+  const list = async () =>
+    (await store.rows())
+      .map(store.decode)
+      .filter((s) => s.status !== "deleted")
+      .map((s) => structuredClone(s));
   const change = async (id: string, status: "paused" | "active" | "deleted") => {
     for (;;) {
       const row = await store.load(id);
@@ -230,7 +235,7 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
       }
       let result: SchedulerFiring;
       try {
-        result = await runFiring(target, state.input, state.scheduleSessionId, firingId, (error) =>
+        result = await runFiring(target, structuredClone(state.input), state.scheduleSessionId, firingId, (error) =>
           report(error, { scheduleId: state.id, phase: "firing" }),
         );
         await held?.stop();
@@ -350,7 +355,7 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
           throw new HeadlessError("invalid_schedule");
         const previous = await store.load(input.id);
         if (previous && store.decode(previous).status !== "deleted") throw new HeadlessError("duplicate_schedule");
-        if ((await list()).length >= maxSchedules) throw new HeadlessError("schedule_limit");
+        if ((await store.count()) >= maxSchedules) throw new HeadlessError("schedule_limit");
         const tz = input.tz ?? "UTC";
         let nextRunAt: string;
         if (input.cron !== undefined) {

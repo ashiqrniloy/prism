@@ -61,7 +61,7 @@ test("ACP edit round-trip stays in client filesystem and leaves disk untouched",
   try {
     const diskPath = join(cwd, "remote.ts");
     await writeFile(diskPath, "disk content");
-    const fake = makeClient({ "/remote.ts": "one\ntwo\nthree\n" });
+    const fake = makeClient({ [join(cwd, "remote.ts")]: "one\ntwo\nthree\n" });
     const ops = createAcpFilesystemOperations(fake.client);
     const tools = createCodingTools(cwd, {
       read: { operations: ops.read },
@@ -69,13 +69,13 @@ test("ACP edit round-trip stays in client filesystem and leaves disk untouched",
       edit: { operations: ops.edit },
     });
 
-    const result = await tool(tools, "edit").execute({ path: "/remote.ts", edits: [{ oldText: "two", newText: "TWO" }] }, ctx());
+    const result = await tool(tools, "edit").execute({ path: join(cwd, "remote.ts"), edits: [{ oldText: "two", newText: "TWO" }] }, ctx());
     assert.equal(result.error, undefined, JSON.stringify(result.error));
-    assert.equal(fake.files.get("/remote.ts"), "one\nTWO\nthree\n");
+    assert.equal(fake.files.get(join(cwd, "remote.ts")), "one\nTWO\nthree\n");
     assert.equal(await readFile(diskPath, "utf8"), "disk content");
     assert.deepEqual(
       fake.writes.map(({ path, content }) => ({ path, content })),
-      [{ path: "/remote.ts", content: "one\nTWO\nthree\n" }],
+      [{ path: join(cwd, "remote.ts"), content: "one\nTWO\nthree\n" }],
     );
   } finally {
     await rm(cwd, { recursive: true, force: true });
@@ -85,19 +85,19 @@ test("ACP edit round-trip stays in client filesystem and leaves disk untouched",
 test("ACP read forwards line/limit and findText pages through client text", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "acp-ops-"));
   try {
-    const fake = makeClient({ "/remote.ts": "a\nb\nc\nd NEEDLE\ne\n" });
+    const fake = makeClient({ [join(cwd, "remote.ts")]: "a\nb\nc\nd NEEDLE\ne\n" });
     const ops = createAcpFilesystemOperations(fake.client);
     const read = createReadTool(cwd, { operations: ops.read, maxLines: 2 });
 
-    const page = await read.execute({ path: "/remote.ts", offset: 3, limit: 2 }, ctx());
+    const page = await read.execute({ path: join(cwd, "remote.ts"), offset: 3, limit: 2 }, ctx());
     assert.equal(page.error, undefined, JSON.stringify(page.error));
     assert.equal(textOf(page).split("\n")[0], "3\tc");
-    assert.ok(fake.reads.some((input) => input.path === "/remote.ts" && input.line === 3 && input.limit === 2));
+    assert.ok(fake.reads.some((input) => input.path === join(cwd, "remote.ts") && input.line === 3 && input.limit === 2));
 
-    const found = await read.execute({ path: "/remote.ts", findText: "NEEDLE" }, ctx());
+    const found = await read.execute({ path: join(cwd, "remote.ts"), findText: "NEEDLE" }, ctx());
     assert.equal(found.error, undefined, JSON.stringify(found.error));
     assert.equal(textOf(found).split("\n")[0], "4\td NEEDLE");
-    assert.ok(fake.reads.filter((input) => input.path === "/remote.ts" && input.line !== undefined).length >= 4);
+    assert.ok(fake.reads.filter((input) => input.path === join(cwd, "remote.ts") && input.line !== undefined).length >= 4);
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }
@@ -110,11 +110,11 @@ test("ACP write forwards content and mkdir is a no-op", async () => {
     const ops = createAcpFilesystemOperations(fake.client);
     await ops.write.mkdir(join(cwd, "not-created"));
     const result = await tool(createCodingTools(cwd, { write: { operations: ops.write } }), "write").execute(
-      { path: "/remote/new.ts", content: "hello" },
+      { path: join(cwd, "remote/new.ts"), content: "hello" },
       ctx(),
     );
     assert.equal(result.error, undefined, JSON.stringify(result.error));
-    assert.deepEqual(fake.writes, [{ path: "/remote/new.ts", content: "hello" }]);
+    assert.deepEqual(fake.writes, [{ path: join(cwd, "remote/new.ts"), content: "hello" }]);
     await assert.rejects(readFile(join(cwd, "not-created")), /ENOENT/);
   } finally {
     await rm(cwd, { recursive: true, force: true });
@@ -124,9 +124,9 @@ test("ACP write forwards content and mkdir is a no-op", async () => {
 test("ACP read has no image/binary or disk fallback", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "acp-ops-"));
   try {
-    const fake = makeClient({ "/image.png": "not-binary-over-acp-text" });
+    const fake = makeClient({ [join(cwd, "image.png")]: "not-binary-over-acp-text" });
     const ops = createAcpFilesystemOperations(fake.client);
-    assert.equal(await ops.read.detectImageMimeType?.("/image.png"), null);
+    assert.equal(await ops.read.detectImageMimeType?.(join(cwd, "image.png")), null);
     let binaryReadCalled = false;
     let statCalled = false;
     const guarded: ReadOperations = {
@@ -140,7 +140,7 @@ test("ACP read has no image/binary or disk fallback", async () => {
         throw new Error("disk fallback");
       },
     };
-    const result = await createReadTool(cwd, { operations: guarded }).execute({ path: "/image.png" }, ctx());
+    const result = await createReadTool(cwd, { operations: guarded }).execute({ path: join(cwd, "image.png") }, ctx());
     assert.equal(result.error, undefined, JSON.stringify(result.error));
     assert.equal(binaryReadCalled, false);
     assert.equal(statCalled, false);
@@ -156,7 +156,7 @@ test("ACP access failure blocks edit before any client write", async () => {
     const fake = makeClient({});
     const ops = createAcpFilesystemOperations(fake.client);
     const result = await createEditTool(cwd, { operations: ops.edit }).execute(
-      { path: "/missing.ts", edits: [{ oldText: "x", newText: "y" }] },
+      { path: join(cwd, "missing.ts"), edits: [{ oldText: "x", newText: "y" }] },
       ctx(),
     );
     assert.ok(result.error);
@@ -170,11 +170,11 @@ test("ACP access failure blocks edit before any client write", async () => {
 test("ACP stat reports UTF-8 bytes and edit refuses oversize before read/write", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "acp-ops-"));
   try {
-    const fake = makeClient({ "/huge.ts": "é".repeat(20) });
+    const fake = makeClient({ [join(cwd, "huge.ts")]: "é".repeat(20) });
     const ops = createAcpFilesystemOperations(fake.client);
-    assert.deepEqual(await ops.edit.statFile("/huge.ts"), { size: Buffer.byteLength("é".repeat(20), "utf8") });
+    assert.deepEqual(await ops.edit.statFile(join(cwd, "huge.ts")), { size: Buffer.byteLength("é".repeat(20), "utf8") });
     const result = await createEditTool(cwd, { operations: ops.edit, maxFileBytes: 10 }).execute(
-      { path: "/huge.ts", edits: [{ oldText: "é", newText: "x" }] },
+      { path: join(cwd, "huge.ts"), edits: [{ oldText: "é", newText: "x" }] },
       ctx(),
     );
     assert.ok(result.error);

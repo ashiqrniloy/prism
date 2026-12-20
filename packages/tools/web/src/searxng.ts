@@ -64,7 +64,7 @@ export function createSearxngSearch(options: SearxngSearchOptions): WebSearchAda
           {
             provider: "searxng" as const,
             query: normalized,
-            results: normalizeSearchResults("searxng", normalized, response.value, count),
+            ...normalizeSearchResults("searxng", normalized, response.value, count),
             metadata,
             untrusted: true as const,
           },

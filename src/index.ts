@@ -1,8 +1,5 @@
-export type { AgentEventSourceErrorCode, CheckpointRestoreAudit, CheckpointRestoreAuditEntry } from "./contracts-protocol.js";
-export { AgentEventSourceError, isKnownAgentEventType, isTerminalAgentEventType } from "./contracts-protocol.js";
-export { ContextOverflowError } from "./agent-session/context-overflow.js";
+export { createSessionIndex } from "./agent/sessions.js";
 export type { PendingToolCall, RunStateBounds, StoredAgentRunState } from "./agent-run-state.js";
-export { sessionEntryForkedFrom } from "./session/fork-lineage.js";
 export {
   AGENT_RUN_STATE_SCHEMA_VERSION,
   agentFingerprint,
@@ -10,7 +7,17 @@ export {
   HARD_MAX_AGENT_RUN_STATE_BYTES,
   runStateBounds,
 } from "./agent-run-state.js";
+export { ContextOverflowError } from "./agent-session/context-overflow.js";
 export { SubscriberOverflowError } from "./agent-session/event-subscriber.js";
+export {
+  finalAssistantMessage,
+  type MessageTextOptions,
+  messageText,
+  renderTranscript,
+  selectTranscript,
+  type TranscriptOptions,
+  type TranscriptSlice,
+} from "./agent-session/transcript.js";
 export { createAgent } from "./agents.js";
 export type { DefaultCompactorOptions } from "./compaction.js";
 export {
@@ -19,8 +26,6 @@ export {
   DEFAULT_KEEP_RECENT_TOKENS_FLOOR,
   isCompactionEntryData,
 } from "./compaction.js";
-export type { FileOperationDetails } from "./file-ops.js";
-export { collectFileOperations, formatFileOperations } from "./file-ops.js";
 export type { ConfigLayer, ConfigLoadContext, ConfigProvider } from "./config.js";
 export { assertJsonObject, isJsonObject, loadConfigLayers, mergeConfigLayers } from "./config.js";
 export type {
@@ -64,15 +69,6 @@ export type { ContextSource } from "./context-build.js";
 export { registerContextSources, withContextBlocks } from "./context-build.js";
 export type * from "./contracts.js";
 export type {
-  EvaluationRecord,
-  EvaluationStatus,
-  EvaluationQuery,
-  EvaluationStore,
-  ExperimentReportRecord,
-  ExperimentReportQuery,
-  ExperimentReportStore,
-} from "./contracts-core/persistence.js";
-export type {
   ApprovalOutcome,
   CompactionTrigger,
   CompactionTriggerContext,
@@ -86,10 +82,10 @@ export type {
   PendingDecision,
   PendingDecisionKind,
   ProviderResolver,
+  ResolvedSessionLimits,
   ResolveShouldCompactInput,
   ResolveShouldCompactOptions,
   ResumeNestedRun,
-  ResolvedSessionLimits,
   RunLimitCounters,
   RunLimitName,
   SessionLimitCounters,
@@ -116,16 +112,19 @@ export type {
 } from "./contracts.js";
 export {
   AGENT_DISPOSED_CODE,
-  AgentDisposedError,
   AgentDecisionError,
   AgentDelegationSuspendedError,
+  AgentDisposedError,
   AgentLoopStateError,
   AgentRunStateError,
   assertCompactionTrigger,
   assertDecisionRequest,
   assertDecisionsSupported,
   assertEmbeddingsSupported,
+  assertSessionLinkFilter,
+  assertSessionLinks,
   assertSessionMetadataKey,
+  clipSessionSearchSnippet,
   DEFAULT_COMPACTION_TRIGGER,
   DEFAULT_MAX_DECISION_IMAGE_BYTES,
   DEFAULT_MAX_DECISION_STATE_BYTES,
@@ -152,8 +151,6 @@ export {
   HARD_MAX_SESSION_SEARCH_LIMIT,
   HARD_MAX_SESSION_SEARCH_QUERY_BYTES,
   HARD_MAX_SNAPSHOT_CACHE_TTL_MS,
-  assertSessionLinkFilter,
-  assertSessionLinks,
   isSessionAppendConflict,
   isSessionEntryKind,
   isSessionMetadataConflict,
@@ -163,12 +160,12 @@ export {
   MAX_ACTION_CONSTRAINT_BYTES,
   MAX_ACTION_CONSTRAINTS,
   MAX_ATTRIBUTION_DEPTH,
-  MAX_NESTED_STICKY_RESUMES,
   MAX_DECISION_CHOICE_OPTIONS,
   MAX_DECISION_QUESTIONS,
   MAX_DECISION_REASON_BYTES,
   MAX_DECISION_SCORE_LEVELS,
   MAX_ELICITATION_BYTES,
+  MAX_NESTED_STICKY_RESUMES,
   MAX_SESSION_LINK_DEPTH,
   MAX_SESSION_LINK_ID_LENGTH,
   MAX_SESSION_SEED_ENTRIES,
@@ -181,6 +178,8 @@ export {
   resolveSessionSearchQuery,
   resolveShouldCompact,
   SESSION_APPEND_CONFLICT_CODE,
+  SESSION_BRANCH_READ_LIMIT_CODE,
+  SESSION_CLOSED_CODE,
   SESSION_CONFLICT_CODE,
   SESSION_ENTRY_KINDS,
   SESSION_ENTRY_SCHEMA_VERSION,
@@ -195,10 +194,9 @@ export {
   SESSION_SEARCH_WORKSPACE_METADATA_KEY,
   SESSION_TITLE_MAX_LENGTH,
   SESSION_TITLE_METADATA_KEY,
-  clipSessionSearchSnippet,
-  SESSION_BRANCH_READ_LIMIT_CODE,
   SessionAppendConflictError,
   SessionBranchReadLimitError,
+  SessionClosedError,
   SessionContinueError,
   SessionLimitError,
   SessionLimitsUnreadableError,
@@ -209,13 +207,25 @@ export {
   UNSUPPORTED_STORE_CAPABILITY_CODE,
   UnsupportedStoreCapabilityError,
 } from "./contracts.js";
+export type {
+  EvaluationQuery,
+  EvaluationRecord,
+  EvaluationStatus,
+  EvaluationStore,
+  ExperimentReportQuery,
+  ExperimentReportRecord,
+  ExperimentReportStore,
+} from "./contracts-core/persistence.js";
 // Plan 159 Task 8: `Principal` is the only identity type the kernel names; the rest of the identity
 // module moved to `@arnilo/prism-extensions/governance`.
 export type { Principal } from "./contracts-core/principal.js";
+export type { AgentEventSourceErrorCode, CheckpointRestoreAudit, CheckpointRestoreAuditEntry } from "./contracts-protocol.js";
+export { AgentEventSourceError, isKnownAgentEventType, isTerminalAgentEventType } from "./contracts-protocol.js";
 export { parseAgentFile, parseSkillFile } from "./contribution-parsing.js";
 export type { CredentialRecord } from "./credentials/index.js";
 export { CredentialRefNotWritableError, CredentialStoreUnavailableError } from "./credentials/index.js";
-
+export type { FileOperationDetails } from "./file-ops.js";
+export { collectFileOperations, formatFileOperations } from "./file-ops.js";
 export type { GuardrailRunResult, RunGuardrailListOptions } from "./guardrails.js";
 export {
   assertGuardrailsAllowed,
@@ -267,7 +277,6 @@ export type {
   HostUiConfirmRequest,
   HostUiInputRequest,
   HostUiNotifyRequest,
-  HostUiTerminalRequest,
   HostUiOpenUrlRequest,
   HostUiRequest,
   HostUiRequestBase,
@@ -276,6 +285,7 @@ export type {
   HostUiSecretRequest,
   HostUiSelectOption,
   HostUiSelectRequest,
+  HostUiTerminalRequest,
 } from "./host/index.js";
 export type {
   AgentInput,
@@ -341,7 +351,28 @@ export { createDefaultRetryPolicy, isTransientErrorInfo, waitForRetry } from "./
 // Node-only path helpers, exported from the root so an external context/files package can reuse
 // them instead of copying security-critical containment code. Importing them pulls node:fs/promises
 // into the root entry graph.
-export { createPathTrustPolicy, isPathInside, isPathInsideReal } from "./node/trust.js";
+export type {
+  ContainedPath,
+  ContainedPathCallOptions,
+  ContainedPathFs,
+  ContainedPathFsSync,
+  ContainedPathLinks,
+  ContainedPathOk,
+  ContainedPathOptions,
+  ContainedPathReason,
+  ContainedPathRefusal,
+  ContainedPathResolver,
+  ContainedPathStat,
+  ContainedPathSyncOptions,
+} from "./node/contained-path.js";
+export {
+  createContainedPathResolver,
+  PathContainmentError,
+  requireContainedPath,
+  resolveContainedPath,
+  resolveContainedPathSync,
+} from "./node/contained-path.js";
+export { createPathTrustPolicy, isPathInside } from "./node/trust.js";
 export { createProviderTurnMetadata, readProviderHttpStatus } from "./observability.js";
 export type { SecretRedactor } from "./redaction.js";
 export {
@@ -381,6 +412,7 @@ export {
   PermissionDeniedError,
   TrustDeniedError,
 } from "./security.js";
+export { sessionEntryForkedFrom } from "./session/fork-lineage.js";
 export type {
   BranchReadOptions,
   CreateMemorySessionStoreOptions,
@@ -405,8 +437,6 @@ export {
   summaryLinkFields,
   validateSessionAppendBatch,
 } from "./session-stores.js";
-export { selectTranscript, type TranscriptOptions, type TranscriptSlice } from "./agent-session/transcript.js";
-export { createSessionIndex } from "./agent/sessions.js";
 export type { LoadedSkillSet, SkillCatalogOptions, SkillRenderContext, SkillsDisclosure } from "./skill-disclosure.js";
 export {
   createLoadedSkillSet,
@@ -450,7 +480,7 @@ export {
   UnknownSlotOwnerError,
 } from "./slots/index.js";
 export type { SuspendedRunEntryData, SuspendedRunLoopRef } from "./suspended-run.js";
-export { loadSuspendedRunEntry, parseSuspendedRunEntry, SUSPENDED_RUN_ENTRY_SCHEMA_VERSION } from "./suspended-run.js";
+export { loadSuspendedRunEntry, parseSuspendedRunEntry, pendingSuspensionOf, SUSPENDED_RUN_ENTRY_SCHEMA_VERSION } from "./suspended-run.js";
 export type { ComposeSystemPromptOptions } from "./system-prompts.js";
 export { composeSystemPrompt, mergeSystemPromptConfig } from "./system-prompts.js";
 export type { ToolEffectErrorCode } from "./tool-effects.js";
@@ -484,6 +514,7 @@ export type { AgentInspection, InspectedContribution, InspectedHook, InspectedPa
 export type { Logger } from "./host/types.js";
 export type {
   Capability,
+  CredentialCaller,
   JsonSchema,
   ModelCallOptions,
   ModelClient,
@@ -505,7 +536,7 @@ export type {
   SlotRegistrarEntry,
 } from "./packages/index.js";
 export { definePackage, PackageLoadError, validateJsonSchema } from "./packages/index.js";
-export { KERNEL_API_LEVEL } from "./version.js";
 export type { ExternalStateData, ExternalStateHandle } from "./session/external-state.js";
 export type { AgentState, SessionLog, SessionState } from "./session/state.js";
 export type { SessionContext } from "./session-context.js";
+export { KERNEL_API_LEVEL } from "./version.js";

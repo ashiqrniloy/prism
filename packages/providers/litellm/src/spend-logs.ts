@@ -1,5 +1,5 @@
 import { redactSecrets, trimTrailingSlashes } from "@arnilo/prism";
-import { readBoundedResponseJson, readBoundedResponseText, type SecretSource } from "@arnilo/prism/provider-kit";
+import { nonEmptyString, readBoundedResponseJson, readBoundedResponseText, type SecretSource } from "@arnilo/prism/provider-kit";
 import { assertLiteLLMBaseUrl } from "./base-url.js";
 import { LITELLM_DEFAULT_BASE_URL } from "./models.js";
 
@@ -64,7 +64,7 @@ export interface LiteLLMSpendLogsResult {
 }
 
 function text(value: unknown): string {
-  return typeof value === "string" ? value : "";
+  return nonEmptyString(value) ?? "";
 }
 
 function count(value: unknown): number {

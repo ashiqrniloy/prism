@@ -2,11 +2,21 @@ import { createHash, randomUUID } from "node:crypto";
 import { type JsonObject, type OwnershipScope, type SecretRedactor } from "@arnilo/prism";
 import { type ArtifactBodyRef, type ArtifactBodyStore } from "@arnilo/prism/artifacts";
 import type { CheckpointStore } from "@arnilo/prism-extensions/workflows";
+import {
+  approveDraftValue,
+  beginDraftCall,
+  createDraftValue,
+  markDraftValue,
+  readDraftValue,
+  updateDraftValue,
+} from "./draft-transitions.js";
 import { WorkToolError } from "./errors.js";
-import { identityKey } from "./idempotency.js";
-import { type AgentIdentity, assertIdentityActive } from "./identity.js";
+import type { AgentIdentity } from "./identity.js";
 import { resolveWorkLimits } from "./limits.js";
-import type { SyncWorkDraftStore, WorkDraft, WorkDraftApproval, WorkDraftStore, WorkLimits, WorkProvider } from "./types.js";
+import type { SyncWorkDraftStore, WorkDraft, WorkDraftStore, WorkLimits, WorkProvider } from "./types.js";
+
+// The `./work/connectors/drafts` subpath publishes the digest and approval helpers with the stores.
+export { canonicalJson, computePayloadDigest, extractDraftRecipients, validateApproval } from "./draft-transitions.js";
 export const WORK_DRAFT_CHECKPOINT_NAMESPACE = "prism.work.draft";
 
 /**
@@ -17,50 +27,6 @@ const CHECKPOINT_CONFLICT_CODE = "ERR_PRISM_CHECKPOINT_CONFLICT";
 
 function isCheckpointConflict(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === CHECKPOINT_CONFLICT_CODE;
-}
-
-export function canonicalJson(value: unknown): unknown {
-  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (Array.isArray(value)) return value.map(canonicalJson);
-  if (value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value).sort()) {
-      const v = (value as Record<string, unknown>)[key];
-      if (v !== undefined) {
-        out[key] = canonicalJson(v);
-      }
-    }
-    return out;
-  }
-  throw new WorkToolError("ERR_PRISM_WORK_INPUT", "Draft payload must be JSON serializable");
-}
-
-export function computePayloadDigest(payload: JsonObject): string {
-  const canonical = canonicalJson(payload);
-  const json = JSON.stringify(canonical);
-  return `sha256:${createHash("sha256").update(json).digest("hex")}`;
-}
-
-export function extractDraftRecipients(payload: JsonObject): readonly string[] {
-  const recipients: string[] = [];
-  const add = (val: unknown) => {
-    if (typeof val === "string") {
-      for (const part of val.split(/[,;\s]+/)) {
-        const trimmed = part.trim().toLowerCase();
-        if (trimmed && !recipients.includes(trimmed)) recipients.push(trimmed);
-      }
-    } else if (Array.isArray(val)) {
-      for (const item of val) add(item);
-    }
-  };
-  add(payload.to);
-  add(payload.cc);
-  add(payload.bcc);
-  add(payload.emailAddress);
-  add(payload.recipients);
-  add(payload.user);
-  return Object.freeze(recipients);
 }
 
 export function draftCheckpointKey(provider: WorkProvider, draftId: string): string {
@@ -75,239 +41,54 @@ function extractOwnership(identity: AgentIdentity): OwnershipScope {
   };
 }
 
-export function validateApproval(
-  draft: WorkDraft,
-  approval: WorkDraftApproval,
-  options?: { readonly policyRevision?: string; readonly now?: number },
-): void {
-  if (approval.draftId !== draft.draftId) {
-    throw new WorkToolError("ERR_PRISM_WORK_DRAFT", `Approval draftId ${approval.draftId} does not match draft ${draft.draftId}`);
-  }
-  if (approval.revision !== draft.revision) {
-    throw new WorkToolError(
-      "ERR_PRISM_WORK_DRAFT_STALE",
-      `Approval revision ${approval.revision} does not match draft revision ${draft.revision}`,
-    );
-  }
-  if (approval.payloadDigest !== draft.payloadDigest) {
-    throw new WorkToolError(
-      "ERR_PRISM_WORK_DRAFT_DIGEST",
-      `Approval payloadDigest ${approval.payloadDigest} does not match draft digest ${draft.payloadDigest}`,
-    );
-  }
-  if (approval.identityKey && draft.identityKey && approval.identityKey !== draft.identityKey) {
-    throw new WorkToolError("ERR_PRISM_WORK_IDENTITY", "Approval identity does not match draft identity");
-  }
-  if (approval.expiresAt) {
-    const expiresMs = Date.parse(approval.expiresAt);
-    const currentTime = options?.now ?? Date.now();
-    if (Number.isFinite(expiresMs) && expiresMs <= currentTime) {
-      throw new WorkToolError("ERR_PRISM_WORK_APPROVAL_EXPIRED", "Approval has expired");
-    }
-  }
-  const expectedPolicy = options?.policyRevision ?? draft.policyRevision;
-  if (expectedPolicy !== undefined && approval.policyRevision !== expectedPolicy) {
-    throw new WorkToolError(
-      "ERR_PRISM_WORK_POLICY",
-      `Policy revision changed (expected ${expectedPolicy}, got ${approval.policyRevision ?? "none"})`,
-    );
-  }
-}
-
 export interface MemoryWorkDraftStoreOptions {
   readonly ephemeral?: boolean;
 }
 
+/** An in-process draft store. It holds drafts in a map; every check is a transition in `draft-transitions.ts`. */
 export function createMemoryWorkDraftStore(options: MemoryWorkDraftStoreOptions = {}): SyncWorkDraftStore {
   const mode = (options.ephemeral ?? true) ? "ephemeral" : ("durable" as const);
-  const drafts = new Map<string, { draft: WorkDraft; checkpointVersion: number }>();
+  const drafts = new Map<string, WorkDraft>();
+
+  /** Update, approve and mark look a draft up by id under any provider. */
+  function find(draftId: string): WorkDraft | undefined {
+    for (const draft of drafts.values()) {
+      if (draft.draftId === draftId) return draft;
+    }
+    return undefined;
+  }
+
+  function save(draft: WorkDraft): WorkDraft {
+    drafts.set(draftCheckpointKey(draft.provider, draft.draftId), draft);
+    return draft;
+  }
 
   return {
     mode,
     createDraft(input) {
-      assertIdentityActive(input.identity);
-      input.signal?.throwIfAborted();
+      beginDraftCall(input);
       const draftId = input.draftId ?? randomUUID();
-      const key = draftCheckpointKey(input.provider, draftId);
-      if (drafts.has(key)) {
-        throw new WorkToolError("ERR_PRISM_WORK_DRAFT_CONFLICT", `Draft ${draftId} already exists`);
-      }
-      const now = new Date().toISOString();
-      const payloadDigest = computePayloadDigest(input.payload);
-      const recipients = extractDraftRecipients(input.payload);
-      const draft: WorkDraft = {
-        draftId,
-        provider: input.provider,
-        op: input.op,
-        identityKey: identityKey(input.identity),
-        payload: { ...input.payload },
-        revision: 1,
-        payloadDigest,
-        ...(recipients.length > 0 ? { recipients } : {}),
-        createdAt: now,
-        updatedAt: now,
-        status: "pending_approval",
-        concurrencyToken: randomUUID(),
-        ...(input.policyRevision ? { policyRevision: input.policyRevision } : {}),
-        mode,
-      };
-      drafts.set(key, { draft, checkpointVersion: 1 });
-      return draft;
+      const current = drafts.get(draftCheckpointKey(input.provider, draftId));
+      return save(createDraftValue(current, { ...input, draftId }, mode));
     },
-
     getDraft(input) {
-      assertIdentityActive(input.identity);
-      input.signal?.throwIfAborted();
-      const idKey = identityKey(input.identity);
-      let entry: { draft: WorkDraft; checkpointVersion: number } | undefined;
-      if (input.provider) {
-        entry = drafts.get(draftCheckpointKey(input.provider, input.draftId));
-      } else {
-        for (const [k, v] of drafts) {
-          if (k.endsWith(`:${input.draftId}`) || v.draft.draftId === input.draftId) {
-            entry = v;
-            break;
-          }
-        }
-      }
-      if (!entry) return undefined;
-      if (entry.draft.identityKey !== idKey) {
-        return undefined;
-      }
-      return entry.draft;
+      beginDraftCall(input);
+      const current = input.provider ? drafts.get(draftCheckpointKey(input.provider, input.draftId)) : find(input.draftId);
+      return readDraftValue(current, input.identity);
     },
-
     updateDraft(input) {
-      assertIdentityActive(input.identity);
-      input.signal?.throwIfAborted();
-      const idKey = identityKey(input.identity);
-      let foundKey: string | undefined;
-      let entry: { draft: WorkDraft; checkpointVersion: number } | undefined;
-      for (const [k, v] of drafts) {
-        if (v.draft.draftId === input.draftId) {
-          foundKey = k;
-          entry = v;
-          break;
-        }
-      }
-      if (!entry || !foundKey) {
-        throw new WorkToolError("ERR_PRISM_WORK_DRAFT", `Draft ${input.draftId} not found`);
-      }
-      if (entry.draft.identityKey !== idKey) {
-        throw new WorkToolError("ERR_PRISM_WORK_IDENTITY", "Draft identity mismatch");
-      }
-      if (entry.draft.status === "executed") {
-        throw new WorkToolError("ERR_PRISM_WORK_DRAFT_EXECUTED", "Executed draft cannot be modified");
-      }
-      if (input.expectedRevision !== undefined && entry.draft.revision !== input.expectedRevision) {
-        throw new WorkToolError("ERR_PRISM_WORK_DRAFT_CONFLICT", "Draft revision conflict");
-      }
-      if (input.expectedConcurrencyToken !== undefined && entry.draft.concurrencyToken !== input.expectedConcurrencyToken) {
-        throw new WorkToolError("ERR_PRISM_WORK_DRAFT_CONFLICT", "Draft concurrency token conflict");
-      }
-      const now = new Date().toISOString();
-      const payloadDigest = computePayloadDigest(input.payload);
-      const recipients = extractDraftRecipients(input.payload);
-      const updatedDraft: WorkDraft = {
-        ...entry.draft,
-        payload: { ...input.payload },
-        revision: entry.draft.revision + 1,
-        payloadDigest,
-        recipients: recipients.length > 0 ? recipients : undefined,
-        updatedAt: now,
-        status: "pending_approval",
-        approval: undefined,
-        concurrencyToken: randomUUID(),
-        ...(input.policyRevision ? { policyRevision: input.policyRevision } : {}),
-      };
-      drafts.set(foundKey, { draft: updatedDraft, checkpointVersion: entry.checkpointVersion + 1 });
-      return updatedDraft;
+      beginDraftCall(input);
+      return save(updateDraftValue(find(input.draftId), input));
     },
-
     approveDraft(input) {
-      assertIdentityActive(input.identity);
-      input.signal?.throwIfAborted();
-      const idKey = identityKey(input.identity);
-      let foundKey: string | undefined;
-      let entry: { draft: WorkDraft; checkpointVersion: number } | undefined;
-      for (const [k, v] of drafts) {
-        if (v.draft.draftId === input.draftId) {
-          foundKey = k;
-          entry = v;
-          break;
-        }
-      }
-      if (!entry || !foundKey) {
-        throw new WorkToolError("ERR_PRISM_WORK_DRAFT", `Draft ${input.draftId} not found`);
-      }
-      if (entry.draft.identityKey !== idKey) {
-        throw new WorkToolError("ERR_PRISM_WORK_IDENTITY", "Draft identity mismatch");
-      }
-      if (entry.draft.status === "executed") {
-        throw new WorkToolError("ERR_PRISM_WORK_DRAFT_EXECUTED", "Draft already executed");
-      }
-      if (entry.draft.status === "rejected") {
-        throw new WorkToolError("ERR_PRISM_WORK_DRAFT_REJECTED", "Draft was rejected");
-      }
-      if (input.expectedConcurrencyToken !== undefined && entry.draft.concurrencyToken !== input.expectedConcurrencyToken) {
-        throw new WorkToolError("ERR_PRISM_WORK_DRAFT_CONFLICT", "Draft concurrency token conflict");
-      }
-      validateApproval(entry.draft, input.approval);
-      if (
-        entry.draft.status === "approved" &&
-        entry.draft.approval &&
-        entry.draft.approval.revision === input.approval.revision &&
-        entry.draft.approval.payloadDigest === input.approval.payloadDigest
-      ) {
-        return entry.draft;
-      }
-      const now = new Date().toISOString();
-      const approvedDraft: WorkDraft = {
-        ...entry.draft,
-        status: "approved",
-        approval: {
-          ...input.approval,
-          approvedAt: input.approval.approvedAt ?? now,
-        },
-        updatedAt: now,
-        concurrencyToken: randomUUID(),
-      };
-      drafts.set(foundKey, { draft: approvedDraft, checkpointVersion: entry.checkpointVersion + 1 });
-      return approvedDraft;
+      beginDraftCall(input);
+      const current = find(input.draftId);
+      const next = approveDraftValue(current, input);
+      return next === current ? next : save(next);
     },
-
     markDraft(input) {
-      assertIdentityActive(input.identity);
-      input.signal?.throwIfAborted();
-      const idKey = identityKey(input.identity);
-      let foundKey: string | undefined;
-      let entry: { draft: WorkDraft; checkpointVersion: number } | undefined;
-      for (const [k, v] of drafts) {
-        if (v.draft.draftId === input.draftId) {
-          foundKey = k;
-          entry = v;
-          break;
-        }
-      }
-      if (!entry || !foundKey) {
-        throw new WorkToolError("ERR_PRISM_WORK_DRAFT", `Draft ${input.draftId} not found`);
-      }
-      if (entry.draft.identityKey !== idKey) {
-        throw new WorkToolError("ERR_PRISM_WORK_IDENTITY", "Draft identity mismatch");
-      }
-      if (input.expectedConcurrencyToken !== undefined && entry.draft.concurrencyToken !== input.expectedConcurrencyToken) {
-        throw new WorkToolError("ERR_PRISM_WORK_DRAFT_CONFLICT", "Draft concurrency token conflict");
-      }
-      const now = new Date().toISOString();
-      const markedDraft: WorkDraft = {
-        ...entry.draft,
-        status: input.status,
-        concurrencyToken: input.concurrencyToken ?? randomUUID(),
-        updatedAt: now,
-        ...(input.status === "executed" ? { executedAt: now } : {}),
-      };
-      drafts.set(foundKey, { draft: markedDraft, checkpointVersion: entry.checkpointVersion + 1 });
-      return markedDraft;
+      beginDraftCall(input);
+      return save(markDraftValue(find(input.draftId), input));
     },
   };
 }
@@ -319,329 +100,137 @@ export interface CheckpointWorkDraftStoreOptions {
   readonly redactor?: SecretRedactor;
 }
 
+type DraftCheckpoint = NonNullable<Awaited<ReturnType<CheckpointStore["loadCheckpoint"]>>>;
+
+/**
+ * A durable draft store on the `checkpoints` service. It owns load, compare-and-set save and body
+ * storage; every check is a transition in `draft-transitions.ts`.
+ */
 export function createCheckpointWorkDraftStore(options: CheckpointWorkDraftStoreOptions): WorkDraftStore {
   const checkpoints = options.checkpoints;
   const limits = resolveWorkLimits(options.limits);
   const mode = "durable" as const;
 
-  async function loadCheckpointEntry(
+  async function load(
     identity: AgentIdentity,
     provider: WorkProvider | undefined,
     draftId: string,
     signal?: AbortSignal,
-  ): Promise<{ checkpointKey: string; checkpoint: Awaited<ReturnType<CheckpointStore["loadCheckpoint"]>> } | undefined> {
+  ): Promise<{ checkpointKey: string; checkpoint: DraftCheckpoint } | undefined> {
     const ownership = extractOwnership(identity);
-    if (provider) {
-      const key = draftCheckpointKey(provider, draftId);
-      const cp = await checkpoints.loadCheckpoint({
-        namespace: WORK_DRAFT_CHECKPOINT_NAMESPACE,
-        key,
-        ...ownership,
-        signal,
-      });
-      return cp ? { checkpointKey: key, checkpoint: cp } : undefined;
-    }
-    for (const p of ["microsoft365", "google-workspace"] as const) {
+    for (const p of provider ? [provider] : (["microsoft365", "google-workspace"] as const)) {
       const key = draftCheckpointKey(p, draftId);
-      const cp = await checkpoints.loadCheckpoint({
-        namespace: WORK_DRAFT_CHECKPOINT_NAMESPACE,
-        key,
-        ...ownership,
-        signal,
-      });
+      const cp = await checkpoints.loadCheckpoint({ namespace: WORK_DRAFT_CHECKPOINT_NAMESPACE, key, ...ownership, signal });
       if (cp) return { checkpointKey: key, checkpoint: cp };
     }
     return undefined;
   }
 
+  /** Compare-and-set save: `expectedVersion` 0 creates; a conflict becomes `ERR_PRISM_WORK_DRAFT_CONFLICT`. */
+  async function save(
+    identity: AgentIdentity,
+    key: string,
+    expectedVersion: number,
+    draft: WorkDraft,
+    conflictMessage: string,
+    signal?: AbortSignal,
+  ): Promise<WorkDraft> {
+    try {
+      await checkpoints.saveCheckpoint({
+        namespace: WORK_DRAFT_CHECKPOINT_NAMESPACE,
+        key,
+        ...extractOwnership(identity),
+        version: expectedVersion + 1,
+        expectedVersion,
+        value: draft,
+        category: "work_draft",
+        signal,
+      });
+    } catch (error) {
+      if (isCheckpointConflict(error)) {
+        throw new WorkToolError("ERR_PRISM_WORK_DRAFT_CONFLICT", conflictMessage);
+      }
+      throw error;
+    }
+    return draft;
+  }
+
+  function assertPayloadSize(payload: JsonObject): void {
+    if (Buffer.byteLength(JSON.stringify(payload)) > limits.maxRequestBytes) {
+      throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "Draft payload exceeds byte limit");
+    }
+  }
+
+  /** Stores the draft's mail or calendar body when a body store is configured; returns its ref. */
+  async function putBody(identity: AgentIdentity, draft: WorkDraft): Promise<ArtifactBodyRef | undefined> {
+    if (!options.bodies) return undefined;
+    const bodyContent =
+      typeof draft.payload.bodyContents === "string"
+        ? draft.payload.bodyContents
+        : typeof draft.payload.body === "string"
+          ? draft.payload.body
+          : undefined;
+    if (!bodyContent) return undefined;
+    const bodyBytes = Buffer.from(bodyContent, "utf8");
+    const bodyRef: ArtifactBodyRef = {
+      ...extractOwnership(identity),
+      threadId: `work-draft:${draft.provider}`,
+      artifactId: draft.draftId,
+      version: draft.revision,
+      hash: createHash("sha256").update(bodyBytes).digest("hex"),
+      mime: "text/plain",
+      size: bodyBytes.byteLength,
+    };
+    await options.bodies.put(bodyRef, bodyBytes);
+    return bodyRef;
+  }
+
   return {
     mode,
     async createDraft(input) {
-      assertIdentityActive(input.identity);
-      input.signal?.throwIfAborted();
+      beginDraftCall(input);
       const draftId = input.draftId ?? randomUUID();
+      // Existence is checked by the compare-and-set save, not by a load.
+      const draft = createDraftValue(undefined, { ...input, draftId }, mode);
+      assertPayloadSize(input.payload);
+      const bodyRef = await putBody(input.identity, draft);
+      const next = bodyRef ? { ...draft, bodyRef } : draft;
       const key = draftCheckpointKey(input.provider, draftId);
-      const ownership = extractOwnership(input.identity);
-      const now = new Date().toISOString();
-      const payloadDigest = computePayloadDigest(input.payload);
-      const recipients = extractDraftRecipients(input.payload);
-
-      const payloadJson = JSON.stringify(input.payload);
-      if (Buffer.byteLength(payloadJson) > limits.maxRequestBytes) {
-        throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "Draft payload exceeds byte limit");
-      }
-
-      let bodyRef: ArtifactBodyRef | undefined;
-      if (options.bodies) {
-        const bodyContent =
-          typeof input.payload.bodyContents === "string"
-            ? input.payload.bodyContents
-            : typeof input.payload.body === "string"
-              ? input.payload.body
-              : undefined;
-        if (bodyContent) {
-          const bodyBytes = Buffer.from(bodyContent, "utf8");
-          const hash = createHash("sha256").update(bodyBytes).digest("hex");
-          bodyRef = {
-            ...ownership,
-            threadId: `work-draft:${input.provider}`,
-            artifactId: draftId,
-            version: 1,
-            hash,
-            mime: "text/plain",
-            size: bodyBytes.byteLength,
-          };
-          await options.bodies.put(bodyRef, bodyBytes);
-        }
-      }
-
-      const draft: WorkDraft = {
-        draftId,
-        provider: input.provider,
-        op: input.op,
-        identityKey: identityKey(input.identity),
-        payload: { ...input.payload },
-        revision: 1,
-        payloadDigest,
-        ...(recipients.length > 0 ? { recipients } : {}),
-        createdAt: now,
-        updatedAt: now,
-        status: "pending_approval",
-        concurrencyToken: randomUUID(),
-        ...(input.policyRevision ? { policyRevision: input.policyRevision } : {}),
-        ...(bodyRef ? { bodyRef } : {}),
-        mode,
-      };
-
-      try {
-        await checkpoints.saveCheckpoint({
-          namespace: WORK_DRAFT_CHECKPOINT_NAMESPACE,
-          key,
-          ...ownership,
-          version: 1,
-          expectedVersion: 0,
-          value: draft,
-          category: "work_draft",
-          signal: input.signal,
-        });
-      } catch (error) {
-        if (isCheckpointConflict(error)) {
-          throw new WorkToolError("ERR_PRISM_WORK_DRAFT_CONFLICT", `Draft ${draftId} already exists`);
-        }
-        throw error;
-      }
-      return draft;
+      return save(input.identity, key, 0, next, `Draft ${draftId} already exists`, input.signal);
     },
 
     async getDraft(input) {
-      assertIdentityActive(input.identity);
-      input.signal?.throwIfAborted();
-      const idKey = identityKey(input.identity);
-      const entry = await loadCheckpointEntry(input.identity, input.provider, input.draftId, input.signal);
-      if (!entry?.checkpoint) return undefined;
-      const draft = entry.checkpoint.value as WorkDraft;
-      if (draft.identityKey !== idKey) return undefined;
-      return draft;
+      beginDraftCall(input);
+      const entry = await load(input.identity, input.provider, input.draftId, input.signal);
+      return readDraftValue(entry?.checkpoint.value as WorkDraft | undefined, input.identity);
     },
 
     async updateDraft(input) {
-      assertIdentityActive(input.identity);
-      input.signal?.throwIfAborted();
-      const idKey = identityKey(input.identity);
-      const entry = await loadCheckpointEntry(input.identity, undefined, input.draftId, input.signal);
-      if (!entry?.checkpoint) {
-        throw new WorkToolError("ERR_PRISM_WORK_DRAFT", `Draft ${input.draftId} not found`);
-      }
-      const currentDraft = entry.checkpoint.value as WorkDraft;
-      if (currentDraft.identityKey !== idKey) {
-        throw new WorkToolError("ERR_PRISM_WORK_IDENTITY", "Draft identity mismatch");
-      }
-      if (currentDraft.status === "executed") {
-        throw new WorkToolError("ERR_PRISM_WORK_DRAFT_EXECUTED", "Executed draft cannot be modified");
-      }
-      if (input.expectedRevision !== undefined && currentDraft.revision !== input.expectedRevision) {
-        throw new WorkToolError("ERR_PRISM_WORK_DRAFT_CONFLICT", "Draft revision conflict");
-      }
-      if (input.expectedConcurrencyToken !== undefined && currentDraft.concurrencyToken !== input.expectedConcurrencyToken) {
-        throw new WorkToolError("ERR_PRISM_WORK_DRAFT_CONFLICT", "Draft concurrency token conflict");
-      }
-
-      const ownership = extractOwnership(input.identity);
-      const payloadJson = JSON.stringify(input.payload);
-      if (Buffer.byteLength(payloadJson) > limits.maxRequestBytes) {
-        throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "Draft payload exceeds byte limit");
-      }
-
-      const newRevision = currentDraft.revision + 1;
-      let bodyRef: ArtifactBodyRef | undefined;
-      if (options.bodies) {
-        const bodyContent =
-          typeof input.payload.bodyContents === "string"
-            ? input.payload.bodyContents
-            : typeof input.payload.body === "string"
-              ? input.payload.body
-              : undefined;
-        if (bodyContent) {
-          const bodyBytes = Buffer.from(bodyContent, "utf8");
-          const hash = createHash("sha256").update(bodyBytes).digest("hex");
-          bodyRef = {
-            ...ownership,
-            threadId: `work-draft:${currentDraft.provider}`,
-            artifactId: currentDraft.draftId,
-            version: newRevision,
-            hash,
-            mime: "text/plain",
-            size: bodyBytes.byteLength,
-          };
-          await options.bodies.put(bodyRef, bodyBytes);
-        }
-      }
-
-      const now = new Date().toISOString();
-      const payloadDigest = computePayloadDigest(input.payload);
-      const recipients = extractDraftRecipients(input.payload);
-      const updatedDraft: WorkDraft = {
-        ...currentDraft,
-        payload: { ...input.payload },
-        revision: newRevision,
-        payloadDigest,
-        recipients: recipients.length > 0 ? recipients : undefined,
-        updatedAt: now,
-        status: "pending_approval",
-        approval: undefined,
-        concurrencyToken: randomUUID(),
-        ...(input.policyRevision ? { policyRevision: input.policyRevision } : {}),
-        bodyRef,
-      };
-
-      try {
-        await checkpoints.saveCheckpoint({
-          namespace: WORK_DRAFT_CHECKPOINT_NAMESPACE,
-          key: entry.checkpointKey,
-          ...ownership,
-          version: entry.checkpoint.version + 1,
-          expectedVersion: entry.checkpoint.version,
-          value: updatedDraft,
-          category: "work_draft",
-          signal: input.signal,
-        });
-      } catch (error) {
-        if (isCheckpointConflict(error)) {
-          throw new WorkToolError("ERR_PRISM_WORK_DRAFT_CONFLICT", "Concurrent draft modification");
-        }
-        throw error;
-      }
-      return updatedDraft;
+      beginDraftCall(input);
+      const entry = await load(input.identity, undefined, input.draftId, input.signal);
+      const draft = updateDraftValue(entry?.checkpoint.value as WorkDraft | undefined, input);
+      assertPayloadSize(input.payload);
+      const next = { ...draft, bodyRef: await putBody(input.identity, draft) };
+      const { checkpointKey, checkpoint } = entry!;
+      return save(input.identity, checkpointKey, checkpoint.version, next, "Concurrent draft modification", input.signal);
     },
 
     async approveDraft(input) {
-      assertIdentityActive(input.identity);
-      input.signal?.throwIfAborted();
-      const idKey = identityKey(input.identity);
-      const entry = await loadCheckpointEntry(input.identity, undefined, input.draftId, input.signal);
-      if (!entry?.checkpoint) {
-        throw new WorkToolError("ERR_PRISM_WORK_DRAFT", `Draft ${input.draftId} not found`);
-      }
-      const currentDraft = entry.checkpoint.value as WorkDraft;
-      if (currentDraft.identityKey !== idKey) {
-        throw new WorkToolError("ERR_PRISM_WORK_IDENTITY", "Draft identity mismatch");
-      }
-      if (currentDraft.status === "executed") {
-        throw new WorkToolError("ERR_PRISM_WORK_DRAFT_EXECUTED", "Draft already executed");
-      }
-      if (currentDraft.status === "rejected") {
-        throw new WorkToolError("ERR_PRISM_WORK_DRAFT_REJECTED", "Draft was rejected");
-      }
-      if (input.expectedConcurrencyToken !== undefined && currentDraft.concurrencyToken !== input.expectedConcurrencyToken) {
-        throw new WorkToolError("ERR_PRISM_WORK_DRAFT_CONFLICT", "Draft concurrency token conflict");
-      }
-      validateApproval(currentDraft, input.approval);
-      if (
-        currentDraft.status === "approved" &&
-        currentDraft.approval &&
-        currentDraft.approval.revision === input.approval.revision &&
-        currentDraft.approval.payloadDigest === input.approval.payloadDigest
-      ) {
-        return currentDraft;
-      }
-
-      const ownership = extractOwnership(input.identity);
-      const now = new Date().toISOString();
-      const approvedDraft: WorkDraft = {
-        ...currentDraft,
-        status: "approved",
-        approval: {
-          ...input.approval,
-          approvedAt: input.approval.approvedAt ?? now,
-        },
-        updatedAt: now,
-        concurrencyToken: randomUUID(),
-      };
-
-      try {
-        await checkpoints.saveCheckpoint({
-          namespace: WORK_DRAFT_CHECKPOINT_NAMESPACE,
-          key: entry.checkpointKey,
-          ...ownership,
-          version: entry.checkpoint.version + 1,
-          expectedVersion: entry.checkpoint.version,
-          value: approvedDraft,
-          category: "work_draft",
-          signal: input.signal,
-        });
-      } catch (error) {
-        if (isCheckpointConflict(error)) {
-          throw new WorkToolError("ERR_PRISM_WORK_DRAFT_CONFLICT", "Concurrent draft modification");
-        }
-        throw error;
-      }
-      return approvedDraft;
+      beginDraftCall(input);
+      const entry = await load(input.identity, undefined, input.draftId, input.signal);
+      const current = entry?.checkpoint.value as WorkDraft | undefined;
+      const next = approveDraftValue(current, input);
+      if (next === current) return next;
+      const { checkpointKey, checkpoint } = entry!;
+      return save(input.identity, checkpointKey, checkpoint.version, next, "Concurrent draft modification", input.signal);
     },
 
     async markDraft(input) {
-      assertIdentityActive(input.identity);
-      input.signal?.throwIfAborted();
-      const idKey = identityKey(input.identity);
-      const entry = await loadCheckpointEntry(input.identity, undefined, input.draftId, input.signal);
-      if (!entry?.checkpoint) {
-        throw new WorkToolError("ERR_PRISM_WORK_DRAFT", `Draft ${input.draftId} not found`);
-      }
-      const currentDraft = entry.checkpoint.value as WorkDraft;
-      if (currentDraft.identityKey !== idKey) {
-        throw new WorkToolError("ERR_PRISM_WORK_IDENTITY", "Draft identity mismatch");
-      }
-      if (input.expectedConcurrencyToken !== undefined && currentDraft.concurrencyToken !== input.expectedConcurrencyToken) {
-        throw new WorkToolError("ERR_PRISM_WORK_DRAFT_CONFLICT", "Draft concurrency token conflict");
-      }
-
-      const ownership = extractOwnership(input.identity);
-      const now = new Date().toISOString();
-      const markedDraft: WorkDraft = {
-        ...currentDraft,
-        status: input.status,
-        concurrencyToken: input.concurrencyToken ?? randomUUID(),
-        updatedAt: now,
-        ...(input.status === "executed" ? { executedAt: now } : {}),
-      };
-
-      try {
-        await checkpoints.saveCheckpoint({
-          namespace: WORK_DRAFT_CHECKPOINT_NAMESPACE,
-          key: entry.checkpointKey,
-          ...ownership,
-          version: entry.checkpoint.version + 1,
-          expectedVersion: entry.checkpoint.version,
-          value: markedDraft,
-          category: "work_draft",
-          signal: input.signal,
-        });
-      } catch (error) {
-        if (isCheckpointConflict(error)) {
-          throw new WorkToolError("ERR_PRISM_WORK_DRAFT_CONFLICT", "Concurrent draft modification");
-        }
-        throw error;
-      }
-      return markedDraft;
+      beginDraftCall(input);
+      const entry = await load(input.identity, undefined, input.draftId, input.signal);
+      const next = markDraftValue(entry?.checkpoint.value as WorkDraft | undefined, input);
+      const { checkpointKey, checkpoint } = entry!;
+      return save(input.identity, checkpointKey, checkpoint.version, next, "Concurrent draft modification", input.signal);
     },
   };
 }

@@ -1,8 +1,8 @@
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "bun:test";
 import { ObscuraError } from "../errors.js";
 import { spawnObscuraProcess } from "../process.js";
 
@@ -180,4 +180,14 @@ test("stderr capture is capped and marked truncated", async () => {
 test("spawn failure rejects exited with a spawn error", async () => {
   const proc = spawnObscuraProcess({ command: "/nonexistent/obscura-binary-xyz" });
   await assert.rejects(proc.exited, (e: ObscuraError) => e.code === "ERR_OBSCURA_SPAWN");
+});
+
+test("spawn_error_is_reported_as_spawn_error", async () => {
+  const proc = spawnObscuraProcess({ command: "/nonexistent/obscura-binary-xyz", limits: { startupTimeoutMs: 20_000 } });
+  const started = Date.now();
+  await assert.rejects(
+    proc.waitReady(() => false),
+    (e: ObscuraError) => e.code === "ERR_OBSCURA_SPAWN",
+  );
+  assert.ok(Date.now() - started < 5_000, "spawn error waited for the start timeout");
 });

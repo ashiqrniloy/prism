@@ -97,3 +97,34 @@ test("hosts_protocol_subpaths_resolve_with_explicit_peers", () => {
     fixture.cleanup();
   }
 });
+
+// Plan 262 Task 2: the host kit ships in the packed tarball, imports with no protocol peer installed,
+// and loads no protocol SDK (it is shared by headless-safe hosts such as remote and devtools).
+test("kit_subpath_is_packed_and_importable", () => {
+  const fixture = createPackedConsumer([{ dir: "packages/hosts", name: "@arnilo/prism-hosts" }], {});
+  try {
+    assert.equal(fixture.installStatus, 0, fixture.installOut);
+    const result = spawnSync(
+      "bun",
+      [
+        "-e",
+        `
+    const kit = await import("@arnilo/prism-hosts/kit");
+    const gate = kit.hostOriginGate({ allowedHosts: [] });
+    console.log(JSON.stringify({ refusal: gate(new Request("http://x/", { headers: { host: "x" } })), loaded: Object.keys(require.cache) }));
+  `,
+      ],
+      { cwd: fixture.consumer, encoding: "utf8", timeout: 30_000 },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const { refusal, loaded } = JSON.parse(result.stdout);
+    assert.equal(refusal, "forbidden_host");
+    assert.ok(loaded.some((path) => path.includes("/kit/src/index.ts")));
+    assert.deepEqual(
+      loaded.filter((path) => /node_modules\/(?:@agentclientprotocol|@ag-ui|@modelcontextprotocol|zod)\//.test(path)),
+      [],
+    );
+  } finally {
+    fixture.cleanup();
+  }
+});

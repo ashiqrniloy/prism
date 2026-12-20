@@ -1,6 +1,12 @@
 /** Default experiment worker concurrency. */
 export const DEFAULT_EXPERIMENT_CONCURRENCY = 1;
 
+/**
+ * Default bound on concurrent scoring work: scorers for one run, calibration judgments, and calibration
+ * trace reads. Each judge scorer is a model call, so this multiplies concurrent judge spend.
+ */
+export const DEFAULT_SCORER_CONCURRENCY = 4;
+
 /** Hard ceiling for experiment concurrency. */
 
 /** Default sample rate (always score). */

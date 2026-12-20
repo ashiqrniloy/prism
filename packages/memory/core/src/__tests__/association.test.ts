@@ -57,8 +57,8 @@ async function neighbourhood(store: Pick<VectorStore, "associations">, nodes: re
 
 describe("association index in the stores (plan 219.1 Task 6)", () => {
   it("derives_entities_links_and_cited_ids_and_never_the_note_itself", () => {
-    expect(associationNodes(NOTES[0]!)).toEqual(["e:alice smith", "e:bill service"]);
-    expect(associationNodes(NOTES[1]!)).toEqual(["e:alice smith", "n:cccccccccccc"]);
+    expect(associationNodes(NOTES[0]!)).toEqual(["e:alic smith", "e:bill servic"]);
+    expect(associationNodes(NOTES[1]!)).toEqual(["e:alic smith", "n:cccccccccccc"]);
     expect(associationNodes(NOTES[3]!)).toEqual(["n:stm-1", "n:stm-2"]);
     expect(
       associationNodes({
@@ -96,10 +96,10 @@ describe("association index in the stores (plan 219.1 Task 6)", () => {
     const memory = createMemoryVectorStore();
     const stores = await sqlite();
     for (const store of [memory, stores.vectorStore]) await store.upsert(NOTES);
-    const nodes = ["e:alice smith", "n:aaaaaaaaaaaa", "n:cccccccccccc", "n:stm-1", "e:nobody"];
+    const nodes = ["e:alic smith", "n:aaaaaaaaaaaa", "n:cccccccccccc", "n:stm-1", "e:nobody"];
     const expected = [
-      { node: "e:alice smith", fan: 2, neighbours: ["n:aaaaaaaaaaaa", "n:bbbbbbbbbbbb"] },
-      { node: "n:aaaaaaaaaaaa", fan: 2, neighbours: ["e:alice smith", "e:bill service"] },
+      { node: "e:alic smith", fan: 2, neighbours: ["n:aaaaaaaaaaaa", "n:bbbbbbbbbbbb"] },
+      { node: "n:aaaaaaaaaaaa", fan: 2, neighbours: ["e:alic smith", "e:bill servic"] },
       { node: "n:cccccccccccc", fan: 1, neighbours: ["n:bbbbbbbbbbbb"] },
       { node: "n:stm-1", fan: 2, neighbours: ["n:dddddddddddd", "n:eeeeeeeeeeee"] },
     ];
@@ -123,8 +123,8 @@ describe("association index in the stores (plan 219.1 Task 6)", () => {
     expect(await stores.vectorStore.delete({ ...scope, ids: ["cccccccccccc", "aaaaaaaaaaaa"] })).toBe(2);
     expect(named("cccccccccccc")).toBe(0);
     expect(named("aaaaaaaaaaaa")).toBe(0);
-    expect(await neighbourhood(stores.vectorStore, ["e:alice smith"])).toEqual([
-      { node: "e:alice smith", fan: 1, neighbours: ["n:bbbbbbbbbbbb"] },
+    expect(await neighbourhood(stores.vectorStore, ["e:alic smith"])).toEqual([
+      { node: "e:alic smith", fan: 1, neighbours: ["n:bbbbbbbbbbbb"] },
     ]);
 
     // The edge delete runs in the store delete's transaction: when it fails, the note is not deleted either.
@@ -147,7 +147,7 @@ describe("association index in the stores (plan 219.1 Task 6)", () => {
     await off.vectorStore.upsert(NOTES);
     const count = () => (new Database(path).query("SELECT COUNT(*) AS n FROM semantic_memory_assoc").get() as { n: number }).n;
     expect(count()).toBe(0);
-    expect(await off.vectorStore.associations({ ...scope, nodes: ["e:alice smith"], perNode: 5 })).toEqual([]);
+    expect(await off.vectorStore.associations({ ...scope, nodes: ["e:alic smith"], perNode: 5 })).toEqual([]);
     expect(await off.vectorStore.rebuildAssociations()).toBe(0);
     off.close();
     opened.splice(opened.indexOf(off), 1);
@@ -170,7 +170,7 @@ describe("association index in the stores (plan 219.1 Task 6)", () => {
     old.exec(`DROP TABLE semantic_memory_assoc; ALTER TABLE memory_config DROP COLUMN association_version; PRAGMA user_version = 5;`);
     old.close();
     const upgraded = await sqlite(path);
-    expect((new Database(path).query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(6);
+    expect((new Database(path).query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(7);
     expect(await neighbourhood(upgraded.vectorStore, ["n:stm-1"])).toEqual([
       { node: "n:stm-1", fan: 2, neighbours: ["n:dddddddddddd", "n:eeeeeeeeeeee"] },
     ]);

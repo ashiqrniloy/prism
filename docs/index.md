@@ -111,6 +111,7 @@ Host libraries serve or drive an agent from outside; they are not loaded as pack
 - [`@arnilo/prism-hosts/evals`](../packages/hosts/evals/README.md): Host library providing evaluations, datasets, scorers, judges, and multi-turn scenarios for Prism agents.
 - [`@arnilo/prism-hosts/headless`](../packages/hosts/headless/README.md): Host library for routed Prism HostUi requests and durable agent/workflow scheduling.
 - [`@arnilo/prism-hosts/host-builder`](../packages/hosts/host-builder/README.md): Skill, MCP server, and installer that help coding agents build and change Prism hosts against the installed version.
+- [`@arnilo/prism-hosts/kit`](../packages/hosts/kit/README.md): Shared parts of a protocol host (Host/Origin gate, bearer tokens, bounded body reader, SSE writer and parser, caller-safe error bodies, principal key) that the first-party hosts and custom hosts build on.
 - [`@arnilo/prism-hosts/mcp-server`](../packages/hosts/mcp-server/README.md): Host library serving a Prism agent over MCP stdio and Streamable HTTP transports.
 - [`@arnilo/prism-hosts/remote`](../packages/hosts/remote/README.md): Host library serving a Prism agent to remote clients and connecting to remote agents over prism.remote/1.
 
@@ -165,7 +166,7 @@ The generated inventory below derives from [`scripts/package-truth.json`](../scr
 
 | package | version | notes |
 | --- | --- | --- |
-| `@arnilo/prism` | 0.15.0 | core — runtime, CLI/RPC, templates, docs |
+| `@arnilo/prism` | 0.15.0 | core — runtime, package-manifest and relay CLI, templates, docs |
 | `@arnilo/prism-ai` | 0.15.0 | capability |
 | `@arnilo/prism-extensions` | 0.15.0 | capability |
 | `@arnilo/prism-hosts` | 0.15.0 | library bundle — host protocols, channels, evaluations, devtools, headless routing, process driver and version-exact host-builder kit |

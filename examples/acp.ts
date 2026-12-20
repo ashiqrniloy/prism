@@ -7,7 +7,7 @@ import approval from "@arnilo/prism-extensions/approval";
 /**
  * One agent, approval in ask mode, served over ACP on in-memory streams.
  * The client answers `session/request_permission` with `allow_once`. The tool runs once.
- * Run: npm run build:core && node examples/acp.ts
+ * Run: bun examples/acp.ts
  */
 
 const MODEL = { provider: "mock", model: "demo" } as const;

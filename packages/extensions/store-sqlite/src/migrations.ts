@@ -8,9 +8,11 @@ import {
   assertPersistenceSchemaShape,
   createPersistenceMigrationContract,
   createPersistenceSchemaModel,
+  PersistenceMigrationError,
   type PersistenceSchemaShape,
   type PersistenceSchemaShapeForeignKey,
 } from "@arnilo/prism-extensions/store-codecs";
+import { ensureSqliteCheckpointsSchema } from "./checkpoints.js";
 import {
   ADAPTER_INDEX_NAMES,
   MIGRATION_001_INIT,
@@ -27,7 +29,12 @@ import {
   MIGRATION_012_SESSION_ENTRY_LINEAR,
   MIGRATION_014_LEGAL_HOLD_RESOURCE_INDEX,
   MIGRATION_015_SESSION_OWNER_COLUMNS,
+  MIGRATION_016_QUOTA_BACKUP_TABLE_DDL,
+  MIGRATION_016_QUOTA_UNIQUE_INDEX_DDL,
+  MIGRATION_017_UNWRITTEN_TABLES,
+  MIGRATION_018_SESSION_SEARCH_ROWID,
 } from "./ddl.js";
+import { ensureSqliteLeasesSchema } from "./leases.js";
 import type { SqlitePersistenceOptions } from "./types.js";
 import { DEFAULT_BUSY_TIMEOUT_MS } from "./types.js";
 
@@ -62,6 +69,39 @@ function setWalJournalMode(db: Database): void {
   }
 }
 
+/**
+ * Each numbered step by name: DDL text, or a function for a step that checks or copies data. `013_session_entry_seq`
+ * is PostgreSQL-only (`seq`); SQLite already orders entries by its stable rowid.
+ */
+const SQLITE_MIGRATION_STEPS: Readonly<Record<string, string | ((db: Database) => void)>> = {
+  "001_init": MIGRATION_001_INIT,
+  "002_usage_scope": MIGRATION_002_USAGE_SCOPE,
+  "003_run_feedback": MIGRATION_003_RUN_FEEDBACK,
+  "004_session_search": MIGRATION_004_SESSION_SEARCH,
+  "005_lifecycle_hold_quota": MIGRATION_005_LIFECYCLE_HOLD_QUOTA,
+  "006_agent_event_source": MIGRATION_006_AGENT_EVENT_SOURCE,
+  "007_agent_event_retention_index": MIGRATION_007_AGENT_EVENT_RETENTION_INDEX,
+  "008_session_version": MIGRATION_008_SESSION_VERSION,
+  "009_run_prompt_version": MIGRATION_009_RUN_PROMPT_VERSION,
+  "010_session_links": MIGRATION_010_SESSION_LINKS,
+  "011_evaluations": MIGRATION_011_EVALUATIONS,
+  "012_session_entry_linear": MIGRATION_012_SESSION_ENTRY_LINEAR,
+  "013_session_entry_seq": () => {},
+  "014_legal_hold_resource_index": MIGRATION_014_LEGAL_HOLD_RESOURCE_INDEX,
+  "015_session_owner_columns": MIGRATION_015_SESSION_OWNER_COLUMNS,
+  "016_store_services": (db) => applyMigration016(db),
+  "017_drop_unwritten_tables": (db) => applyMigration017(db),
+  "018_session_search_rowid": MIGRATION_018_SESSION_SEARCH_ROWID,
+};
+
+/** Runs one migration step by name; a name with no step throws, so a contract step never applies silently. */
+export function runSqliteMigrationStep(db: Database, name: string): void {
+  const step = Object.hasOwn(SQLITE_MIGRATION_STEPS, name) ? SQLITE_MIGRATION_STEPS[name] : undefined;
+  if (step === undefined) throw new Error(`Unknown migration step: ${name}`);
+  if (typeof step === "string") db.exec(step);
+  else step(db);
+}
+
 export function applySqliteMigrations(db: Database): readonly AppliedPersistenceMigration[] {
   // `BEGIN IMMEDIATE` takes the write lock at BEGIN, where `busy_timeout` applies. A deferred BEGIN
   // reads `prism_migrations` first and upgrades later; when another opener committed in between,
@@ -76,23 +116,7 @@ export function applySqliteMigrations(db: Database): readonly AppliedPersistence
         applied = listAppliedMigrations(db);
       }
       for (const step of MIGRATION_CONTRACT.steps.slice(applied.length)) {
-        if (step.name === "001_init") db.exec(MIGRATION_001_INIT);
-        else if (step.name === "002_usage_scope") db.exec(MIGRATION_002_USAGE_SCOPE);
-        else if (step.name === "003_run_feedback") db.exec(MIGRATION_003_RUN_FEEDBACK);
-        else if (step.name === "004_session_search") db.exec(MIGRATION_004_SESSION_SEARCH);
-        else if (step.name === "005_lifecycle_hold_quota") db.exec(MIGRATION_005_LIFECYCLE_HOLD_QUOTA);
-        else if (step.name === "006_agent_event_source") db.exec(MIGRATION_006_AGENT_EVENT_SOURCE);
-        else if (step.name === "007_agent_event_retention_index") db.exec(MIGRATION_007_AGENT_EVENT_RETENTION_INDEX);
-        else if (step.name === "008_session_version") db.exec(MIGRATION_008_SESSION_VERSION);
-        else if (step.name === "009_run_prompt_version") db.exec(MIGRATION_009_RUN_PROMPT_VERSION);
-        else if (step.name === "010_session_links") db.exec(MIGRATION_010_SESSION_LINKS);
-        else if (step.name === "011_evaluations") db.exec(MIGRATION_011_EVALUATIONS);
-        else if (step.name === "012_session_entry_linear") db.exec(MIGRATION_012_SESSION_ENTRY_LINEAR);
-        else if (step.name === "013_session_entry_seq") {
-          // Plan 230 Task 4: PostgreSQL-only `seq`; SQLite already orders entries by its stable rowid.
-        } else if (step.name === "014_legal_hold_resource_index") db.exec(MIGRATION_014_LEGAL_HOLD_RESOURCE_INDEX);
-        else if (step.name === "015_session_owner_columns") db.exec(MIGRATION_015_SESSION_OWNER_COLUMNS);
-        else throw new Error(`Unknown migration step: ${step.name}`);
+        runSqliteMigrationStep(db, step.name);
         db.prepare(
           `INSERT INTO prism_migrations (id, name, version, applied_at, applied_by, checksum)
          VALUES (?, ?, ?, ?, ?, ?)`,
@@ -105,7 +129,6 @@ export function applySqliteMigrations(db: Database): readonly AppliedPersistence
           step.checksum,
         );
       }
-      ensureAuxiliaryTables(db);
       assertSqliteSchemaReady(db);
       applied = listAppliedMigrations(db);
       assertAppliedPersistenceMigrations(MIGRATION_CONTRACT, applied);
@@ -124,53 +147,101 @@ export function verifyMigrationIdempotency(db: Database): void {
   assertMigrationUpAndReopen(MIGRATION_CONTRACT, first, second);
 }
 
+interface QuotaRow {
+  id: string;
+  tenant_id: string | null;
+  account_id: string | null;
+  user_id: string | null;
+  resource_kind: string;
+  limit_count: number;
+  used_count: number;
+  updated_at: string;
+}
+
+function compareCodePoint(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 /**
- * Create the auxiliary checkpoint and lease tables inside the migration `BEGIN IMMEDIATE`
- * transaction so concurrent first opens never bump SQLite's schema cookie while another opener
- * connects the FTS5 virtual table (`SQLITE_SCHEMA: vtable constructor failed`).
+ * Migration 016 (Phase 21 Part I Task 4): create `prism_leases` and `prism_checkpoints` inside the
+ * migration `BEGIN IMMEDIATE` transaction (shared with standalone setup), deduplicate any
+ * coalesced-owner duplicate rows in `prism_tenant_quotas` (reading the table once and backing up
+ * every row in every merged group), and enforce one quota row per coalesced owner and resource kind.
  */
-function ensureAuxiliaryTables(db: Database): void {
-  const checkpointColumns = db.prepare("PRAGMA table_info(prism_checkpoints)").all() as { name: string }[];
-  const hasCheckpointIndex = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'prism_checkpoints_list_idx'").get();
-  if (checkpointColumns.length === 0 || !hasCheckpointIndex) {
-    db.exec(`
-CREATE TABLE IF NOT EXISTS prism_checkpoints (
-  namespace TEXT NOT NULL,
-  key TEXT NOT NULL,
-  version INTEGER NOT NULL,
-  fencing_token INTEGER,
-  category TEXT,
-  tenant_id TEXT,
-  account_id TEXT,
-  user_id TEXT,
-  value TEXT NOT NULL,
-  metadata TEXT,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  PRIMARY KEY (namespace, key)
-);
-CREATE INDEX IF NOT EXISTS prism_checkpoints_list_idx
-  ON prism_checkpoints (namespace, category, tenant_id, updated_at DESC, key);
-`);
-    const after = db.prepare("PRAGMA table_info(prism_checkpoints)").all() as { name: string }[];
-    if (!after.some((column) => column.name === "fencing_token")) {
-      db.exec("ALTER TABLE prism_checkpoints ADD COLUMN fencing_token INTEGER");
-    }
-  } else if (!checkpointColumns.some((column) => column.name === "fencing_token")) {
-    db.exec("ALTER TABLE prism_checkpoints ADD COLUMN fencing_token INTEGER");
+function applyMigration016(db: Database): void {
+  ensureSqliteLeasesSchema(db);
+  ensureSqliteCheckpointsSchema(db);
+  db.exec(MIGRATION_016_QUOTA_BACKUP_TABLE_DDL);
+  const rows = db
+    .prepare("SELECT id, tenant_id, account_id, user_id, resource_kind, limit_count, used_count, updated_at FROM prism_tenant_quotas")
+    .all() as QuotaRow[];
+  const groups = new Map<string, QuotaRow[]>();
+  for (const row of rows) {
+    const key = `${row.tenant_id ?? ""}\0${row.account_id ?? ""}\0${row.user_id ?? ""}\0${row.resource_kind}`;
+    const bucket = groups.get(key);
+    if (bucket) bucket.push(row);
+    else groups.set(key, [row]);
   }
-  const hasLeases = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'prism_leases'").get();
-  const hasLeasesIndex = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'prism_leases_expiry_idx'").get();
-  if (!hasLeases || !hasLeasesIndex) {
-    db.exec(`
-CREATE TABLE IF NOT EXISTS prism_leases (
-  namespace TEXT NOT NULL, key TEXT NOT NULL, owner_id TEXT NOT NULL, token TEXT NOT NULL,
-  fencing_token INTEGER NOT NULL, tenant_id TEXT, account_id TEXT, user_id TEXT,
-  acquired_at TEXT NOT NULL, expires_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-  PRIMARY KEY (namespace, key)
-);
-CREATE INDEX IF NOT EXISTS prism_leases_expiry_idx ON prism_leases (namespace, expires_at);
-`);
+  const hasDuplicates = [...groups.values()].some((bucket) => bucket.length > 1);
+  if (hasDuplicates) {
+    const migratedAt = new Date().toISOString();
+    const insertBackup = db.prepare(
+      `INSERT OR IGNORE INTO prism_tenant_quota_backup
+        (id, tenant_id, account_id, user_id, resource_kind, limit_count, used_count, updated_at, migrated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const updateSurvivor = db.prepare("UPDATE prism_tenant_quotas SET used_count = ?, limit_count = ?, updated_at = ? WHERE id = ?");
+    const deleteDuplicate = db.prepare("DELETE FROM prism_tenant_quotas WHERE id = ?");
+    for (const bucket of groups.values()) {
+      if (bucket.length <= 1) continue;
+      for (const row of bucket) {
+        insertBackup.run(
+          row.id,
+          row.tenant_id,
+          row.account_id,
+          row.user_id,
+          row.resource_kind,
+          row.limit_count,
+          row.used_count,
+          row.updated_at,
+          migratedAt,
+        );
+      }
+      const byOldest = [...bucket].sort((a, b) => compareCodePoint(a.updated_at, b.updated_at) || compareCodePoint(a.id, b.id));
+      const survivor = byOldest[0]!;
+      const latest = [...bucket].sort((a, b) => compareCodePoint(b.updated_at, a.updated_at) || compareCodePoint(b.id, a.id))[0]!;
+      const maxUsed = bucket.reduce((max, row) => Math.max(max, Number(row.used_count)), Number(survivor.used_count));
+      updateSurvivor.run(maxUsed, latest.limit_count, latest.updated_at, survivor.id);
+      for (const duplicate of byOldest.slice(1)) {
+        deleteDuplicate.run(duplicate.id);
+      }
+    }
+  }
+  db.exec(MIGRATION_016_QUOTA_UNIQUE_INDEX_DDL);
+}
+
+/**
+ * Migration 017 (Phase 21 Part I Task 5): inside the `BEGIN IMMEDIATE` transaction, verify every
+ * unwritten table is empty before dropping any of them, then drop all five in FK-safe order
+ * (`prism_accounts` before `prism_tenants`). A non-empty table aborts with
+ * `ERR_PRISM_PERSISTENCE_MIGRATION` naming the table(s) and leaves all five tables intact.
+ */
+function applyMigration017(db: Database): void {
+  const tableExists = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?");
+  const nonEmpty: string[] = [];
+  for (const table of MIGRATION_017_UNWRITTEN_TABLES) {
+    if (!tableExists.get(table)) continue;
+    const hasRow = db.prepare(`SELECT 1 FROM ${quote(table)} LIMIT 1`).get();
+    if (hasRow) nonEmpty.push(table);
+  }
+  if (nonEmpty.length > 0) {
+    throw new PersistenceMigrationError(
+      `Cannot apply migration 017_drop_unwritten_tables: table(s) not empty (${nonEmpty.join(", ")}). Export and empty these tables before retrying the migration.`,
+      "ERR_PRISM_PERSISTENCE_MIGRATION",
+    );
+  }
+  for (const table of MIGRATION_017_UNWRITTEN_TABLES) {
+    db.exec(`DROP TABLE IF EXISTS ${quote(table)}`);
   }
 }
 
@@ -249,8 +320,9 @@ function readSqliteSchemaShape(db: Database): PersistenceSchemaShape {
 }
 
 function indexColumns(db: Database, index: string): string[] {
-  return (db.prepare(`PRAGMA index_info(${quote(index)})`).all() as { seqno: number; name: string }[])
+  return (db.prepare(`PRAGMA index_info(${quote(index)})`).all() as { seqno: number; name: string | null }[])
     .sort((a, b) => a.seqno - b.seqno)
+    .filter((column): column is { seqno: number; name: string } => typeof column.name === "string")
     .map((column) => column.name);
 }
 

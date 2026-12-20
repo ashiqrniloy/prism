@@ -13,6 +13,7 @@ import {
 } from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
 import { createScriptedHostUi } from "@arnilo/prism/testing";
+import { type AgentIdentity } from "@arnilo/prism-extensions/governance";
 import {
   createApprovalBeforeEffectScorer,
   createCitationIntegrityScorer,
@@ -25,7 +26,6 @@ import {
   runScenario,
   validateReleaseEvalManifest,
 } from "@arnilo/prism-hosts/evals";
-import { type AgentIdentity } from "@arnilo/prism-extensions/governance";
 import { createMemoryWorkDraftStore, validateApproval, type WorkDraftApproval } from "@arnilo/prism-tools/work/connectors";
 
 const requestApprovalTool: ToolDefinition = {
@@ -116,6 +116,7 @@ function countingAgent(onRun: () => void): Agent {
           onRun();
           return { sessionId: "s", runId: "r", status: "completed", text: "ok", content: [], messages: [] } as RunResult;
         },
+        async close() {},
       };
     },
   } as unknown as Agent;
@@ -224,6 +225,7 @@ const scenario = await runScenario({
             messages: [],
           } as RunResult;
         },
+        async close() {},
       };
     },
   } as unknown as Agent,

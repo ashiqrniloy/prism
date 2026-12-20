@@ -103,45 +103,48 @@ export function literalMatcher(
 
 type FileOutcome = "ok" | "binary" | "oversize" | "scan" | "matches";
 
-/** Read one bounded file and collect its matches. Whole-file read: the file is already size-capped. */
+/** A shared scan budget: a reservation either fits or exhausts the budget and fails. */
+interface ScanBudget {
+  reserve(bytes: number): boolean;
+}
+
+/**
+ * Read one bounded file and return its matches. Sniff first (plan 258 Task 9): the first
+ * `binarySniffBytes` are read and checked before the rest, so a binary file charges only the sniff.
+ */
 async function searchFile(
   absolutePath: string,
-  relativePath: string,
   matcher: RepositoryFileMatcher,
   options: {
     maxFileBytes: number;
-    maxScanBytesRemaining: () => number;
-    chargeScan: (n: number) => void;
+    budget: ScanBudget;
     context: number;
-    maxMatchesRemaining: () => number;
-    pushMatch: (match: RepositorySearchMatch) => void;
     signal?: AbortSignal;
     deadlineAt?: number;
     binarySniffBytes: number;
   },
-): Promise<FileOutcome> {
+): Promise<{ outcome: Exclude<FileOutcome, "matches">; matches?: readonly RepositoryLineMatch[] }> {
   assertNotAborted(options.signal);
   assertDeadline(options.deadlineAt);
 
   const handle = await open(absolutePath, "r");
   try {
     const st = await handle.stat();
-    if (st.size > options.maxFileBytes) return "oversize";
-    const remaining = options.maxScanBytesRemaining();
-    if (remaining <= 0) return "scan";
-    if (st.size > remaining) {
-      options.chargeScan(remaining);
-      return "scan";
+    if (st.size > options.maxFileBytes) return { outcome: "oversize" };
+    const sniffLength = Math.min(st.size, options.binarySniffBytes);
+    if (!options.budget.reserve(sniffLength)) return { outcome: "scan" };
+    const buf = Buffer.alloc(st.size);
+    const { bytesRead: sniffRead } = await handle.read(buf, 0, sniffLength, 0);
+    if (isBinaryBuffer(buf.subarray(0, sniffRead))) return { outcome: "binary" };
+    if (!options.budget.reserve(st.size - sniffLength)) return { outcome: "scan" };
+    let offset = sniffRead;
+    while (offset < st.size) {
+      const { bytesRead } = await handle.read(buf, offset, st.size - offset, offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
     }
-    const buf = await handle.readFile();
-    options.chargeScan(buf.length);
-    if (isBinaryBuffer(buf.subarray(0, options.binarySniffBytes))) return "binary";
-
-    for (const match of await matcher(buf.toString("utf8"), options.context)) {
-      if (options.maxMatchesRemaining() <= 0) return "matches";
-      options.pushMatch({ path: relativePath, ...match });
-    }
-    return "ok";
+    assertDeadline(options.deadlineAt);
+    return { outcome: "ok", matches: await matcher(buf.subarray(0, offset).toString("utf8"), options.context) };
   } finally {
     await handle.close();
   }
@@ -176,41 +179,81 @@ export async function searchLocal(
   let truncated = false;
   let truncatedBy: RepositorySearchResult["truncatedBy"] = null;
 
-  const runFile = async (absolutePath: string, relativePath: string): Promise<void> => {
+  const budget: ScanBudget = {
+    reserve: (bytes) => {
+      if (scannedBytes >= defaults.maxScanBytes || scannedBytes + bytes > defaults.maxScanBytes) {
+        scannedBytes = defaults.maxScanBytes;
+        return false;
+      }
+      scannedBytes += bytes;
+      return true;
+    },
+  };
+  type Settled = Awaited<ReturnType<typeof searchFile>> | { readonly error: unknown };
+  // Up to `maxConcurrency` files are read at once; results are applied in walk order (plan 258 Task 9).
+  const pending: Array<{ readonly relativePath: string; readonly settled: Promise<Settled> }> = [];
+  let stopReason: RepositorySearchResult["truncatedBy"] = null;
+
+  const stopFor = (error: unknown): boolean => {
+    if (!(error instanceof RepositoryError)) return false;
+    if (error.message === "Operation aborted") stopReason ??= "abort";
+    else if (error.message === "Repository operation exceeded time limit") stopReason ??= "time";
+    else return false;
+    return true;
+  };
+
+  const apply = (relativePath: string, settled: Settled): void => {
     if (truncated) return;
-    const status = await searchFile(absolutePath, relativePath, matcher, {
-      maxFileBytes: defaults.maxFileBytes,
-      maxScanBytesRemaining: () => defaults.maxScanBytes - scannedBytes,
-      chargeScan: (n) => {
-        scannedBytes += n;
-      },
-      context,
-      maxMatchesRemaining: () => maxMatches - matches.length,
-      pushMatch: (match) => {
-        if (matches.length < maxMatches) matches.push(match);
-      },
-      signal: request.signal,
-      deadlineAt,
-      binarySniffBytes: defaults.binarySniffBytes,
-    });
-    if (status === "binary") filesSkippedBinary++;
-    else if (status === "oversize") filesSkippedOversize++;
-    else if (status === "scan") {
+    if ("error" in settled) {
+      // Abort and the deadline stop the search; an unreadable file is skipped.
+      if (stopFor(settled.error)) {
+        truncated = true;
+        truncatedBy = stopReason;
+      }
+      return;
+    }
+    if (settled.outcome === "binary") filesSkippedBinary++;
+    else if (settled.outcome === "oversize") filesSkippedOversize++;
+    else if (settled.outcome === "scan") {
       truncated = true;
       truncatedBy = "scan";
-    } else if (status === "matches") {
-      truncated = true;
-      truncatedBy = "matches";
+    } else {
+      for (const match of settled.matches ?? []) {
+        if (matches.length >= maxMatches) {
+          truncated = true;
+          truncatedBy = "matches";
+          return;
+        }
+        matches.push({ path: relativePath, ...match });
+      }
     }
   };
 
+  const launch = (absolutePath: string, relativePath: string): void => {
+    const settled: Promise<Settled> = searchFile(absolutePath, matcher, {
+      maxFileBytes: defaults.maxFileBytes,
+      budget,
+      context,
+      signal: request.signal,
+      deadlineAt,
+      binarySniffBytes: defaults.binarySniffBytes,
+    }).catch((error: unknown) => ({ error }));
+    pending.push({ relativePath, settled });
+  };
+
+  const drainOne = async (): Promise<void> => {
+    const next = pending.shift();
+    if (next !== undefined) apply(next.relativePath, await next.settled);
+  };
+
+  let walkError: unknown;
   try {
     const startStat = await lstat(resolved.absolute);
     if (startStat.isFile()) {
       scannedEntries = 1;
       if (globMatch === undefined || globMatch(resolved.relative)) {
         scannedFiles = 1;
-        await runFile(resolved.absolute, resolved.relative);
+        launch(resolved.absolute, resolved.relative);
       }
     } else if (startStat.isDirectory()) {
       for await (const event of walk(resolved.rootReal, resolved.absolute, {
@@ -224,8 +267,7 @@ export async function searchLocal(
       })) {
         if (truncated) break;
         if (event.type === "limit") {
-          truncated = true;
-          truncatedBy = event.truncatedBy;
+          stopReason = event.truncatedBy;
           break;
         }
         scannedEntries++;
@@ -236,41 +278,27 @@ export async function searchLocal(
           continue;
         }
         scannedFiles++;
-        try {
-          await runFile(event.absolutePath, event.entry.path);
-        } catch (error) {
-          if (error instanceof RepositoryError) {
-            if (error.message === "Operation aborted") {
-              truncated = true;
-              truncatedBy = "abort";
-              break;
-            }
-            if (error.message === "Repository operation exceeded time limit") {
-              truncated = true;
-              truncatedBy = "time";
-              break;
-            }
-          }
-          // Unreadable files are skipped; walk continues.
-        }
+        launch(event.absolutePath, event.entry.path);
+        while (pending.length >= defaults.maxConcurrency && !truncated) await drainOne();
       }
     } else if (startStat.isSymbolicLink()) {
       // Symlink starts are not followed for search content.
       scannedEntries = 1;
     }
   } catch (error) {
-    if (error instanceof RepositoryError && error.message === "Operation aborted") {
-      truncated = true;
-      truncatedBy = "abort";
-    } else if (error instanceof RepositoryError && error.message === "Repository operation exceeded time limit") {
-      truncated = true;
-      truncatedBy = "time";
-    } else if (error instanceof RepositoryError) {
-      throw error;
-    } else {
-      const message = error instanceof Error ? error.message : String(error);
-      throw new RepositoryError(`cannot search path: ${message}`);
-    }
+    walkError = error;
+  }
+  // Every launched read settles before the search returns, so no handle outlives it.
+  while (pending.length > 0) await drainOne();
+
+  if (walkError !== undefined && !stopFor(walkError)) {
+    if (walkError instanceof RepositoryError) throw walkError;
+    const message = walkError instanceof Error ? walkError.message : String(walkError);
+    throw new RepositoryError(`cannot search path: ${message}`);
+  }
+  if (!truncated && stopReason !== null) {
+    truncated = true;
+    truncatedBy = stopReason;
   }
 
   if (!truncated && matches.length >= maxMatches) {

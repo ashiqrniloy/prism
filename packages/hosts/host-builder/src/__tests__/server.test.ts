@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { createHostBuilderMcpServer, type HostBuilderMcpOptions } from "../server.js";
-import { cleanup, projectRoot, symlinkOut } from "./fixture.js";
+import { cleanup, projectRoot, symlinkOut, tempDir } from "./fixture.js";
 
 afterEach(cleanup);
 
@@ -144,7 +144,7 @@ describe("host-builder MCP server", () => {
   });
 
   it("serves no resources and fails tools closed when nothing is installed", async () => {
-    const { client, close } = await connect({ root: `${await projectRoot()}/nowhere` });
+    const { client, close } = await connect({ root: tempDir("host-builder-nowhere-") });
     try {
       assert.deepEqual((await client.listResources()).resources, []);
       const result = await client.callTool({ name: "prism_api", arguments: { symbol: "createAgent" } });

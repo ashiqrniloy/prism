@@ -440,7 +440,52 @@ describe("@arnilo/prism-ai/openai-codex package", () => {
       assert.equal((await session.run("hi")).status, "completed");
       const pkg = "@arnilo/prism-ai/openai-codex";
       assert.deepEqual(seen.slice(0, setup), Array(setup).fill({ package: pkg }), "a setup read names no session");
-      assert.deepEqual(seen.slice(setup), [{ package: pkg, sessionId: session.id, principal }]);
+      const signal = seen[setup]?.signal;
+      assert.ok(signal instanceof AbortSignal);
+      assert.deepEqual(seen.slice(setup), [{ package: pkg, sessionId: session.id, principal, signal }]);
+    } finally {
+      await agent.dispose();
+    }
+  });
+
+  it("codex_run_abort_ends_a_turn_waiting_on_a_stalled_refresh", async () => {
+    // An expired grant whose token endpoint never answers: the run's abort must end the turn (plan 257 Task 18).
+    // The grant read gets the call's signal; the kernel's key-resolution race (Task 4) also covers this path.
+    const secret = credentialRecordToSecret({
+      v: 1,
+      clientId: "oaiapp_stall_fixture",
+      hostId: "urn:uuid:11111111-2222-3333-4444-555555555555",
+      access: KEY,
+      refresh: "package-stalled-refresh",
+      expires: Date.now() - 1000,
+      scope: OPENAI_CODEX_SCOPE,
+    });
+    const resolver: CredentialResolver = { resolve: () => secret, store: () => undefined };
+    let tokenRequests = 0;
+    const stalled = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (!url.includes("/oauth/token")) return completed("ok");
+      tokenRequests++;
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+      });
+    }) as typeof fetch;
+    const agent = await createAgent(
+      agentConfig({
+        slots: { credentials: resolver },
+        packages: [openaiCodex({ credential: CREDENTIAL, appName: "Prism Tests", models: openAICodexModels, fetch: stalled })],
+      }),
+    );
+    try {
+      const session = await agent.session();
+      const controller = new AbortController();
+      const run = session.run("hi", { signal: controller.signal });
+      while (tokenRequests === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+      const started = Date.now();
+      controller.abort(new Error("run stopped"));
+      const result = await run;
+      assert.notEqual(result.status, "completed");
+      assert.ok(Date.now() - started < 1000, "abort ends the turn waiting on the stalled refresh");
     } finally {
       await agent.dispose();
     }

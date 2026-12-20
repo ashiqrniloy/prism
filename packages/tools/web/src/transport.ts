@@ -1,5 +1,6 @@
 import { type JsonValue, redactSecrets } from "@arnilo/prism";
 import { isLoopbackHostname } from "@arnilo/prism/net";
+import { abortableSleep, readBoundedBytes } from "./io.js";
 import { resolveWebLimits } from "./limits.js";
 import type { ResolvedWebLimits, WebAdapterOptions, WebProvider, WebProviderMetadata } from "./types.js";
 
@@ -105,31 +106,7 @@ export function createWebTransport(
     active--;
     waiters.shift()?.();
   };
-  const sleep =
-    options.sleep ??
-    ((ms: number, signal: AbortSignal) =>
-      new Promise<void>((resolve, reject) => {
-        try {
-          signal.throwIfAborted();
-        } catch (error) {
-          reject(error);
-          return;
-        }
-        const timer = setTimeout(done, ms);
-        function done() {
-          cleanup();
-          resolve();
-        }
-        function abort() {
-          clearTimeout(timer);
-          cleanup();
-          reject(signal.reason);
-        }
-        function cleanup() {
-          signal.removeEventListener("abort", abort);
-        }
-        signal.addEventListener("abort", abort, { once: true });
-      }));
+  const sleep = options.sleep ?? abortableSleep;
   const fetcher = options.fetch ?? globalThis.fetch;
   return {
     limits,
@@ -264,29 +241,7 @@ export function assertBoundedJson(value: unknown, maxDepth: number, maxPropertie
 }
 
 async function readBoundedText(response: Response, maxBytes: number, signal: AbortSignal): Promise<string> {
-  if (!response.body) return "";
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      signal.throwIfAborted();
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) throw new WebToolError("ERR_PRISM_WEB_LIMIT", "Web response exceeds byte limit");
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  return new TextDecoder("utf-8", { fatal: true }).decode(await readBoundedBytes(response.body, maxBytes, signal));
 }
 /** `Retry-After` is either delay-seconds or an HTTP date (RFC 9110 §10.2.3); both become a delay from now. */
 function retryAfterDelayMs(header: string | null): number | undefined {

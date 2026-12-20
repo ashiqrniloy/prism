@@ -586,3 +586,70 @@ test("tool_output_trigger_injection_never_stored", async () => {
   assert.equal(row.counts.injectedTextStored, false);
   assert.equal(row.counts.userTriggers, 1, "the same words from the user are captured: the path is live");
 }, 300_000);
+
+const SLEEP_PROBE_IDS = [
+  "sleep.cursor",
+  "sleep.leases",
+  "sleep.budget",
+  "sleep.forget-parity",
+  "sleep.duplicates",
+  "sleep.conflicts-history",
+  "sleep.recurrence",
+  "sleep.procedures",
+  "sleep.triggers",
+  "sleep.episodes-unchanged",
+];
+
+test("sleep_probe_covers_probes_1_to_10", async () => {
+  const probes = (await loadProbes(["sleep"])).filter((probe) => SLEEP_PROBE_IDS.includes(probe.id) || probe.id === "sleep.lifecycle");
+  assert.deepEqual(
+    probes.map((probe) => probe.id),
+    [...SLEEP_PROBE_IDS, "sleep.lifecycle"],
+  );
+  const started = performance.now();
+  const { rows, errors } = await runProbes(probes);
+  assert.deepEqual(errors, []);
+  for (const row of rows) assert.equal(row.verdict, "works", `${row.id}: ${JSON.stringify(row.counts)}`);
+  assert.ok(performance.now() - started < 1_800_000, "the fixture with sleep cycles runs offline in under 30 minutes");
+  const byId = Object.fromEntries(rows.map((row) => [row.id, row]));
+  // The fixture ran without Sleep and with a sleep every 3 and every 6 sessions: 8 and 4 sleeps per seed.
+  const lifecycle = byId["sleep.lifecycle"].counts;
+  assert.deepEqual([lifecycle["0"].sleeps, lifecycle["3"].sleeps, lifecycle["6"].sleeps], [0, 7 * 8, 7 * 4]);
+  assert.ok(lifecycle["3"].calls > 0, "the scheduled sleeps reach the Sleep model");
+  assert.deepEqual(byId["sleep.cursor"].counts.quietRead, 0);
+  assert.ok(byId["sleep.episodes-unchanged"].counts.episodesSeen > 0);
+  assert.deepEqual(byId["sleep.leases"].counts, {
+    inProcess: true,
+    inProcessReleased: true,
+    sqlitePartial: true,
+    sqliteRefused: true,
+    sqliteReleased: true,
+    foreignExpired: true,
+  });
+  assert.equal(byId["sleep.triggers"].counts.calls, 0, "trigger acquisition makes no model call");
+  // Rows carry counts, hashes and verdicts only: no fixture or overlay text.
+  const { expandSleepSeed } = await import("./sleep.mjs");
+  const { loadMultiSessionFixture } = await import("../multi-session.mjs");
+  const overlay = expandSleepSeed(loadMultiSessionFixture().seeds[0]);
+  const text = JSON.stringify(rows);
+  for (const fragment of [
+    overlay.duplicate.text,
+    overlay.conflict.older,
+    overlay.recurrence.claim,
+    overlay.trigger.argument,
+    "Project alpha",
+  ])
+    assert.ok(!text.includes(fragment), fragment);
+}, 1_800_000);
+
+test("sleep_never_widens_scope", async () => {
+  const probes = (await loadProbes(["sleep"])).filter((probe) => probe.id === "sleep.scope");
+  const { rows, errors } = await runProbes(probes);
+  assert.deepEqual(errors, []);
+  const [row] = rows;
+  assert.equal(row.verdict, "works", JSON.stringify(row.counts));
+  // A model asking for the user scope on a project cluster's note: written once per seed, in the project.
+  assert.equal(row.counts.widenedWrites, 0);
+  assert.equal(row.counts.splitWrites, 0, "a claim split across scopes reaches neither scope's count");
+  assert.equal(row.counts.fixtureCrossing, 0, "no Sleep write of the lifecycle fixture cites another resource");
+}, 1_800_000);

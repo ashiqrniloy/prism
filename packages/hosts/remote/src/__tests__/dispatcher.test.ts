@@ -31,6 +31,40 @@ function pair(
 }
 
 describe("dispatcher", () => {
+  test("internal_error_text_is_not_sent (HP-S6): fixed text and a correlation id; the logger gets the original", async () => {
+    const logged: Record<string, unknown>[] = [];
+    const log = (_message: string, data?: Readonly<Record<string, unknown>>) => void logged.push({ ...data });
+    const [a, b] = createMemoryTransportPair();
+    const server = createDispatcher({
+      transport: a,
+      role: "server",
+      onInitialize: () => info,
+      logger: { debug: log, info: log, warn: log, error: log },
+      requests: {
+        run: () => {
+          throw Object.assign(new Error("db password=hunter2 at 10.0.0.5"), { code: "ECONNREFUSED" });
+        },
+        typed: () => {
+          throw new RemoteError("invalid_params", "prompt must be a string");
+        },
+      },
+    });
+    const client = createDispatcher({ transport: b, role: "client" });
+    await client.initialize();
+    const failure = await client.request("run").catch((error: unknown) => error as RemoteError);
+    expect(failure).toMatchObject({ code: "internal_error", message: "Internal error" });
+    expect(JSON.stringify(failure)).not.toContain("hunter2");
+    expect(logged).toHaveLength(1);
+    expect(logged[0]?.message).toBe("db password=hunter2 at 10.0.0.5");
+    expect(logged[0]?.errorCode).toBe("ECONNREFUSED");
+    expect(typeof logged[0]?.correlationId).toBe("string");
+    // typed_caller_errors_keep_their_text
+    await expect(client.request("typed")).rejects.toMatchObject({ code: "invalid_params", message: "prompt must be a string" });
+    expect(logged).toHaveLength(1);
+    await client.close();
+    await server.close();
+  });
+
   test("dispatcher_correlates_requests_both_directions", async () => {
     const { server: s2, client: c2 } = pair(
       { requests: { run: async (p) => ({ from: "server", n: p.n as number }) } },

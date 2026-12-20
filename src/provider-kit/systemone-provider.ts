@@ -9,26 +9,22 @@ import type {
   DecisionRequest,
   DecisionResult,
   DecisionsProvider,
+  JsonObject,
   ModelConfig,
   ModelProvider,
-  JsonObject,
   ProviderEvent,
   ProviderRequest,
   StructuredOutputOptions,
 } from "../contracts.js";
 import { assertDecisionRequest, assertDecisionsSupported, DecisionsError } from "../contracts.js";
-import { redactSecrets } from "../redaction.js";
+import { providerDone, providerError, providerTextDelta, providerUsage } from "../models/events.js";
 import type { PackageDefinition, PackageInstance } from "../packages/api.js";
 import type { JsonSchema } from "../packages/schema.js";
-import type { SecretSource } from "./provider-package.js";
-import { providerDone, providerError, providerTextDelta, providerUsage } from "../models/events.js";
-import { assertStructuredOutputRequestSupported } from "./structured-output.js";
+import { redactSecrets } from "../redaction.js";
 import { trimTrailingSlashes } from "../trim-trailing-slashes.js";
-import { mapSystemOneUsage, normalizeSystemOnePath, postSystemOne, warnIfPlaintextRemote } from "./systemone.js";
-import { compileSystemOneQuestions, compileSystemOneState, renderSystemOneOutput } from "./systemone-schema.js";
-import { budgetProviderMedia, resolveProviderMediaMessages } from "./media.js";
-import { askSystemOneDecisions } from "./systemone-decisions.js";
-import { assertNotAborted, resolveProviderApiKey } from "./routed-provider.js";
+import { raceAbort } from "./abort-race.js";
+import { budgetProviderMedia, createProviderMediaCache, resolveProviderMediaMessages } from "./media.js";
+import type { SecretSource } from "./provider-package.js";
 import {
   baseUrlProperty,
   defineProviderPackage,
@@ -38,6 +34,11 @@ import {
   refSource,
   secretRefProperty,
 } from "./provider-package.js";
+import { assertNotAborted, resolveProviderApiKey } from "./routed-provider.js";
+import { assertStructuredOutputRequestSupported } from "./structured-output.js";
+import { mapSystemOneUsage, normalizeSystemOnePath, postSystemOne, warnIfPlaintextRemote } from "./systemone.js";
+import { askSystemOneDecisions } from "./systemone-decisions.js";
+import { compileSystemOneQuestions, compileSystemOneState, renderSystemOneOutput } from "./systemone-schema.js";
 
 /** A `SecretSource` over a key this provider already resolved (once per call, for error redaction). */
 function resolvedSecret(value: string | undefined): SecretSource | undefined {
@@ -55,7 +56,10 @@ export interface SystemOneDecisionProviderOptions {
   readonly models?: readonly ModelConfig[];
   readonly apiKey?: SecretSource;
   readonly fetch?: typeof fetch;
-  /** Retries after the first attempt; forwarded to the shared client (default 2). */
+  /**
+   * Retries inside the shared client after the first attempt. `decisions()` defaults to 2; a model turn
+   * (`generate`) defaults to 0, because the kernel's retry policy already retries it.
+   */
   readonly maxRetries?: number;
   /** Custom warning hook; defaults to console.warn. */
   readonly warn?: (message: string) => void;
@@ -65,6 +69,7 @@ export function createSystemOneDecisionProvider(options: SystemOneDecisionProvid
   const baseUrl = trimTrailingSlashes(options.baseUrl);
   const path = normalizeSystemOnePath(options.path);
   warnIfPlaintextRemote(options.label, baseUrl, options.warn ?? console.warn);
+  const mediaCache = createProviderMediaCache();
   return {
     id: options.id,
 
@@ -73,10 +78,14 @@ export function createSystemOneDecisionProvider(options: SystemOneDecisionProvid
       let apiKey: string | undefined;
       try {
         const structuredOutput = requireStructuredOutput(options.label, request);
-        apiKey = await resolveProviderApiKey(options.apiKey);
+        apiKey = await resolveProviderApiKey(options.apiKey, undefined, request);
         const booleanThreshold = readBooleanThreshold(options.label, request.options?.compat);
         const messages = budgetProviderMedia(request.messages);
-        const media = await resolveProviderMediaMessages(messages, request.model, { signal: request.signal });
+        const media = await resolveProviderMediaMessages(messages, request.model, {
+          signal: request.signal,
+          cache: mediaCache,
+          scope: { sessionId: request.options?.sessionId },
+        });
         const compiled = compileSystemOneState(messages, media);
         const response = await postSystemOne(
           {
@@ -91,7 +100,9 @@ export function createSystemOneDecisionProvider(options: SystemOneDecisionProvid
             path,
             apiKey: resolvedSecret(apiKey),
             fetch: options.fetch,
-            maxRetries: options.maxRetries,
+            // A model turn runs inside the kernel's retry policy (and `prism.model.call`'s): the client
+            // retries only when the host set `maxRetries`, so one turn attempt is one request (plan 257 Task 3).
+            maxRetries: options.maxRetries ?? 0,
             timeouts: request.options?.timeouts,
           },
           request.signal,
@@ -117,7 +128,7 @@ export function createSystemOneDecisionProvider(options: SystemOneDecisionProvid
           assertDecisionRequest(request, known ?? { provider: options.id, model: request.model });
           let apiKey: string | undefined;
           try {
-            apiKey = await resolveProviderApiKey(options.apiKey);
+            apiKey = await raceAbort(resolveProviderApiKey(options.apiKey), request.signal);
             const result = await askSystemOneDecisions(
               {
                 model: request.model,
@@ -248,7 +259,8 @@ export function systemOneProviderPackage(spec: SystemOneProviderPackageSpec): Sy
       maxRetries: {
         type: "number",
         minimum: 0,
-        description: "Retries after the first attempt; forwarded to the shared System One client (default 2).",
+        description:
+          "Retries inside the shared System One client after the first attempt (decisions default 2; model turns default 0, the kernel retry policy owns them).",
       },
       models: modelsProperty("Static catalog. When absent, `models()` returns the curated catalog."),
     },
@@ -263,7 +275,7 @@ export function systemOneProviderPackage(spec: SystemOneProviderPackageSpec): Sy
       setup: async (prism) => {
         const id = options.id ?? spec.providerId;
         const ref = prism.config.apiKey ?? spec.defaultKeyRef;
-        const resolve = (target: string) => prism.credentials.resolve(target);
+        const resolve = (target: string, request?: ProviderRequest) => prism.credentials.resolve(target, request);
         const apiKey = spec.keyRequired ? refSource(resolve, ref) : optionalRefSource(resolve, ref);
         if (spec.keyRequired && (await resolve(ref)) === undefined) {
           prism.status.note("warn", `${spec.providerId}: no API key at ${ref}`);

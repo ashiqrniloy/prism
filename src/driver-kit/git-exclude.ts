@@ -1,9 +1,10 @@
+import { randomBytes } from "node:crypto";
 import * as nodeFs from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { DriverError } from "./errors.js";
 
 /** The slice of `node:fs/promises` the exclude helper uses, injectable for tests. */
-export type GitExcludeFs = Pick<typeof nodeFs, "readFile" | "writeFile" | "mkdir" | "lstat">;
+export type GitExcludeFs = Pick<typeof nodeFs, "readFile" | "mkdir" | "lstat" | "open" | "rename" | "rm">;
 
 /** One owner's marked block in a worktree's `info/exclude`. */
 export interface ExcludeBlock {
@@ -73,9 +74,56 @@ async function readLines(fs: GitExcludeFs, path: string): Promise<string[]> {
   return lines;
 }
 
+/** Writes through a temp file plus `rename`, so a reader never sees a half-written file. Mode `0644`. */
 async function writeLines(fs: GitExcludeFs, path: string, lines: readonly string[]): Promise<void> {
+  const temp = `${path}.prism-${process.pid}-${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    const handle = await fs.open(temp, "wx", 0o644);
+    try {
+      await handle.writeFile(lines.length === 0 ? "" : `${lines.join("\n")}\n`);
+      await handle.chmod(0o644);
+    } finally {
+      await handle.close();
+    }
+    await fs.rename(temp, path);
+  } catch (error) {
+    await fs.rm(temp, { force: true });
+    throw error;
+  }
+}
+
+const LOCK_WAIT_MS = 2_000;
+const LOCK_STALE_MS = 30_000;
+
+/**
+ * Runs `body` holding `<exclude>.prism-lock` (`O_CREAT|O_EXCL`), so concurrent writers in other
+ * processes or worktrees never lose a block. Not git's `.lock` name, which would block git itself.
+ * A lock older than 30 s is stale and taken over; one not acquired in 2 s fails closed.
+ */
+async function withExcludeLock<T>(fs: GitExcludeFs, path: string, body: () => Promise<T>): Promise<T> {
   await fs.mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  await fs.writeFile(path, lines.length === 0 ? "" : `${lines.join("\n")}\n`, { mode: 0o644 });
+  const lock = `${path}.prism-lock`;
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      await (await fs.open(lock, "wx", 0o600)).close();
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+    const stat = await fs.lstat(lock).catch(() => undefined);
+    if (stat !== undefined && Date.now() - stat.mtimeMs > LOCK_STALE_MS) {
+      await fs.rm(lock, { force: true });
+      continue;
+    }
+    if (Date.now() >= deadline) throw new DriverError("profile_invalid", "exclude file busy: another writer holds its lock");
+    await new Promise((done) => setTimeout(done, 5 + Math.random() * 15));
+  }
+  try {
+    return await body();
+  } finally {
+    await fs.rm(lock, { force: true });
+  }
 }
 
 function union(a: readonly string[], b: readonly string[]): string[] {
@@ -115,22 +163,28 @@ export async function writeExcludeBlock(
     if (line.includes("\n") || line.includes("\r")) throw new DriverError("profile_invalid", "exclude lines must be single lines");
   }
   const path = await resolveGitExclude(worktree, options);
-  const lines = await readLines(fs, path);
-  const bounds = blockBounds(lines, id);
-  const existing = bounds === undefined ? [] : lines.slice(bounds.from + 1, bounds.innerTo);
-  const merged = union(existing, paths);
-  if (bounds === undefined) lines.push(begin(id), ...merged, end(id));
-  else lines.splice(bounds.from, bounds.to - bounds.from, begin(id), ...merged, end(id));
-  await writeLines(fs, path, lines);
+  // Re-read under the lock: another writer may have changed the file since any earlier read.
+  const merged = await withExcludeLock(fs, path, async () => {
+    const lines = await readLines(fs, path);
+    const bounds = blockBounds(lines, id);
+    const existing = bounds === undefined ? [] : lines.slice(bounds.from + 1, bounds.innerTo);
+    const out = union(existing, paths);
+    if (bounds === undefined) lines.push(begin(id), ...out, end(id));
+    else lines.splice(bounds.from, bounds.to - bounds.from, begin(id), ...out, end(id));
+    await writeLines(fs, path, lines);
+    return out;
+  });
   return {
     path,
     lines: merged,
     async dispose() {
-      const current = await readLines(fs, path);
-      const at = blockBounds(current, id);
-      if (at === undefined) return;
-      current.splice(at.from, at.to - at.from);
-      await writeLines(fs, path, current);
+      await withExcludeLock(fs, path, async () => {
+        const current = await readLines(fs, path);
+        const at = blockBounds(current, id);
+        if (at === undefined) return;
+        current.splice(at.from, at.to - at.from);
+        await writeLines(fs, path, current);
+      });
     },
   };
 }

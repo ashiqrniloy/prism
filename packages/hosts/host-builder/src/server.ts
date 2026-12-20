@@ -8,7 +8,7 @@ import { checkManifest } from "./check/manifest.js";
 import { DEFAULT_CHECK_TIMEOUT_MS } from "./check/runner.js";
 import { type CheckTargets, findTarget, resolveCheckTargets } from "./check/targets.js";
 import { HostBuilderError } from "./errors.js";
-import { type LoadHostBuilderIndexOptions, loadHostBuilderIndex } from "./indexes.js";
+import { hostBuilderIndexVersion, type LoadHostBuilderIndexOptions, loadHostBuilderIndex } from "./indexes.js";
 import { lookupApi } from "./lookup/api.js";
 import { boundedJson, byteLength, MAX_RESULT_BYTES, truncateBytes, truncationMarker } from "./lookup/bound.js";
 import { DocsIndex } from "./lookup/docs.js";
@@ -17,7 +17,10 @@ import { lookupExamples } from "./lookup/examples.js";
 import { checkVersion } from "./version.js";
 
 export interface HostBuilderMcpOptions extends LoadHostBuilderIndexOptions {
-  /** The host project. Docs are read from `<root>/node_modules/@arnilo/` and the installed Prism version from the same place. */
+  /**
+   * The host project. The installed Prism version and the docs are read from the `node_modules` the project
+   * resolves `@arnilo/prism` from: `<root>/node_modules`, or an ancestor's in a hoisted workspace.
+   */
   readonly root: string;
   /** Turns a version mismatch from a tool error into a `warning` field on every result. */
   readonly allowVersionMismatch?: boolean;
@@ -55,9 +58,10 @@ function prompt(body: string): GetPromptResult {
 /**
  * The host-builder MCP server: four read-only lookup tools, the installed docs as resources, and three prompts.
  *
- * Tools check the project's installed `@arnilo/prism` version against the indexes before answering; a mismatch is
- * a tool error unless `allowVersionMismatch` is set. Resources are the pages installed under
- * `<root>/node_modules/@arnilo/`; a page whose real path leaves `node_modules` is refused. Nothing here writes,
+ * Tools check the project's installed `@arnilo/prism` version against the indexes (all three must describe the
+ * same version) before answering; a mismatch is a tool error unless `allowVersionMismatch` is set. Resources are
+ * the `@arnilo/` pages in the `node_modules` the project resolves the kernel from; a page whose real path leaves
+ * that `node_modules` is refused. Nothing here writes,
  * runs host code, calls a model or opens the network. The exception is the three check tools
  * (`prism_inspect_host`, `prism_check_manifest`, `prism_check_package`): each runs the host's own code in a
  * bounded child process, only for targets the server was started with, never for a path a tool call supplies.
@@ -83,8 +87,7 @@ export function createHostBuilderMcpServer(options: HostBuilderMcpOptions): McpS
   /** Runs a lookup after the version check; adds the mismatch warning when one was allowed. */
   async function answer(run: () => Promise<object> | object): Promise<CallToolResult> {
     try {
-      const api = await loadHostBuilderIndex("api", indexOptions);
-      const { warning } = checkVersion(root, api.prismVersion, allowMismatch);
+      const { warning } = checkVersion(root, await hostBuilderIndexVersion(indexOptions), allowMismatch);
       const result = await run();
       return text(boundedJson(warning === undefined ? result : { warning, ...result }));
     } catch (error) {
@@ -232,7 +235,10 @@ export function createHostBuilderMcpServer(options: HostBuilderMcpOptions): McpS
       async (uri): Promise<ReadResourceResult> => {
         const read = docs.read(page.uri);
         if (read === undefined)
-          throw new HostBuilderError("ERR_PRISM_HOST_BUILDER_INDEX", `${page.display} is not readable inside ${root}/node_modules.`);
+          throw new HostBuilderError(
+            "ERR_PRISM_HOST_BUILDER_INDEX",
+            `${page.display} is not readable inside the node_modules ${root} resolves @arnilo/prism from.`,
+          );
         const cut = truncateBytes(read.text, MAX_RESULT_BYTES - 128);
         const body = cut.truncated ? `${cut.text}${truncationMarker(byteLength(read.text) - byteLength(cut.text))}` : cut.text;
         return { contents: [{ uri: uri.href, mimeType: "text/markdown", text: body }] };

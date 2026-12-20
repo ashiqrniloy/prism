@@ -58,7 +58,8 @@ export interface InitializeResult {
     readonly name: string;
     readonly tools: readonly JsonObject[];
     readonly skills: readonly JsonObject[];
-    readonly inspection: AgentInspection;
+    /** Present unless `ServeAgentOptions.authorize` refuses `inspect` for this connection. */
+    readonly inspection?: AgentInspection;
   };
 }
 

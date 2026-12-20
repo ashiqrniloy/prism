@@ -14,6 +14,7 @@
  * ```
  */
 
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -31,7 +32,16 @@ import {
   type SessionState,
 } from "@arnilo/prism";
 import { createMemoryVectorStore, type Memory, type MemoryVectorRecord, type VectorStore } from "@arnilo/prism-memory-system/core";
+import type { MemorySleepConfig } from "../config.js";
 import type { SessionRecall } from "../recall-surface.js";
+import {
+  createMaintainRetiredCommand,
+  createMemorySleepCommand,
+  createSleepEntry,
+  type SleepOptions,
+  type SleepReport,
+  sleepLtmOptions,
+} from "../sleep/index.js";
 import {
   type MemoryFabricConfig,
   type ResolvedLifecycleConfig,
@@ -39,7 +49,7 @@ import {
   resolveMemoryFabricConfig,
 } from "./config.js";
 import { createFabricCitationTracker, createFabricContext, readFabricDeliveryState, resetFabricDeliveryState } from "./context.js";
-import { createLongTermMemory } from "./create.js";
+import { createLongTermMemory, recallIndexedCandidates } from "./create.js";
 import { createFabricDecisions } from "./decisions.js";
 import { createFabricCues } from "./delivery/cues.js";
 import { createFabricPriming } from "./delivery/priming.js";
@@ -61,6 +71,7 @@ import {
   summarizeSteps,
 } from "./exchanges.js";
 import { createFabricFileJail } from "./files.js";
+import { fixProcedureFromSteps, fixProcedureId } from "./fix-procedures.js";
 import { forgottenQuotesOf } from "./forgotten-quotes.js";
 import { createLessonNudges, lessonSignal } from "./lessons.js";
 import { createScopeClock, readScopeClockState, SCOPE_CLOCK_COUNTER } from "./lifecycle/clock.js";
@@ -71,7 +82,7 @@ import { createMemory } from "./memory.js";
 import { createNoteNavigator } from "./navigation.js";
 import { exportMemoryOkf, importMemoryOkf } from "./okf-bundle.js";
 import { reconcileFabricFiles } from "./reconcile.js";
-import { createLtmRehearsalPort, type LtmRehearsalPort } from "./rehearsal-write.js";
+import { createLtmRehearsalPort, FAILURE_TAG_PREFIX, type LtmRehearsalPort } from "./rehearsal-write.js";
 import { renderProjectFile } from "./scope/identity.js";
 import { createTouchedPathTracker, type TouchedPathTracker, touchedFileTool } from "./scope/touched-paths.js";
 import {
@@ -79,10 +90,11 @@ import {
   createSkillGraduation,
   MEMORY_SKILL_ACCEPT_SERVICE,
   type MemorySkillAcceptHandler,
+  type SkillGraduation,
 } from "./skills.js";
 import { createLongTermMemoryTools } from "./tools.js";
 import { TRANSCRIPT_SIGNAL_PATTERNS } from "./transcript-signals.js";
-import { type CreateMemoryFabricOptions, type MemoryFabric, parseMemoryNoteMetadata, unreadableNoteReason } from "./types.js";
+import { type CreateMemoryFabricOptions, type MemoryNoteKind, parseMemoryNoteMetadata, unreadableNoteReason } from "./types.js";
 
 const FABRIC_ENABLED_KEY = "fabric.enabled";
 const TOUCHED_PATHS_KEY = "fabric.touchedPaths";
@@ -106,6 +118,8 @@ export async function setupLongTermMemory(
   prism: PackageAPI<unknown>,
   input: MemoryFabricConfig,
   sessionRecall?: SessionRecall,
+  /** The `sleep` component (plan 221 Task 2): its config, and where its run is handed to `memory.system.sleep()`. */
+  sleep?: { readonly config: MemorySleepConfig; readonly bind: (run: (options?: SleepOptions) => Promise<SleepReport>) => void },
 ): Promise<LtmRehearsalPort | undefined> {
   const config = resolveMemoryFabricConfig(input);
   if (config.scopeWarning !== undefined) prism.status.note("warn", config.scopeWarning);
@@ -229,11 +243,29 @@ export async function setupLongTermMemory(
       }),
     );
   }
+  // Skill graduation (plan 220 Task 3), built below; Sleep's `skills` job (plan 221 Task 5) reads it at run time.
+  let skillGraduation: SkillGraduation | undefined;
   const fabric = createLongTermMemory({
     ...fabricOptions,
     queryExpansion: config.recall.expansion,
     recallWindow: config.recall.window,
     vectorStore,
+    ...(sleep === undefined
+      ? {}
+      : {
+          sleep: {
+            ...sleepLtmOptions(prism, sleep.config),
+            // The derivable gate of Sleep's writes reads the same project root as Rehearsal's.
+            root: config.scopes.project?.root ?? config.tools.root ?? process.cwd(),
+            // Plan 221 Task 5: the triggers job runs only where triggers fire, and a change rebuilds their index.
+            triggers: {
+              ...(sleep.config.triggers?.minPairings === undefined ? {} : { minPairings: sleep.config.triggers.minPairings }),
+              enabled: () => (config.triggers && triggers !== undefined ? { extinctAfter: config.triggers.extinctAfter } : false),
+              onChanged: () => triggers?.invalidate(),
+            },
+            skills: { graduation: () => skillGraduation },
+          },
+        }),
     ...(team === undefined ? {} : { readOnlyScopes: [{ level: "team" as const, memory: team.memory }] }),
   });
   // `project.md` records the identity and every root this checkout has been seen at. The markdown
@@ -531,6 +563,53 @@ export async function setupLongTermMemory(
       })
     : undefined;
   let stepsDropped = 0;
+  const FIX_PROCEDURE_KINDS: ReadonlySet<MemoryNoteKind> = new Set(["procedure"]);
+  // Plan 220.1 Task 12.5: the fix procedure lives in the narrowest scope procedures are delivered from.
+  const fixScope = (["project", "user"] as const).find((level) => memories.some((binding) => binding.level === level));
+  const writeFixProcedure = async (sessionId: string, pair: ExchangePair, signal: AbortSignal): Promise<void> => {
+    if (fixScope === undefined) return;
+    const fix = fixProcedureFromSteps(
+      summarizeSteps(pair.between ?? [], { argumentFields: declaredArgumentFields }),
+      TRANSCRIPT_SIGNAL_PATTERNS.outcomes,
+    );
+    if (fix === undefined) return;
+    const binding = memories.find((entry) => entry.level === fixScope)!;
+    // One key, either writer: the deterministic id first, then any current procedure with the key (Rehearsal's).
+    let id = fixProcedureId(fixScope, fix.key);
+    if ((await readNotesAcrossScopes([id], signal)).length === 0) {
+      const keyTerm = `prismnotekey${createHash("md5").update(fix.key).digest("hex")}`;
+      const same = (
+        await recallIndexedCandidates(binding.memory, keyTerm, FIX_PROCEDURE_KINDS, Date.now(), 8, { recallWindow: 8, signal })
+      ).find(({ metadata }) => metadata.key === fix.key && metadata.status !== "retired");
+      if (same !== undefined) id = same.hit.id;
+    }
+    if ((await readNotesAcrossScopes([id], signal)).length > 0) {
+      // The same fix again: a success on the procedure already written, not a second note and not a use.
+      await lifecycleWrites(async () => {
+        for (const scope of scopeLifecycles) {
+          if ((await scope.lifecycle.recordProcedureOutcome(id, true, { signal })).recorded) break;
+        }
+      });
+      return;
+    }
+    await fabric.remember(
+      {
+        kind: "procedure",
+        id,
+        content: fix.text,
+        scope: fixScope,
+        session: sessionId,
+        sourceEntryIds: fix.sourceEntryIds,
+        // The evidence is this turn's archived exchange (tagged `outcome:fixed`), as a lesson cites one.
+        evidence: [exchangeNoteId(sessionId, pair.user.id, pair.assistant.id, 0)],
+        when: fix.when,
+        steps: fix.steps,
+        key: fix.key,
+        tags: [`${FAILURE_TAG_PREFIX}${fix.signature}`],
+      },
+      { sessionId, status: "candidate", generatedBy: "host", signal },
+    );
+  };
   const lessonNudges =
     exchangeArchive !== undefined && config.lessons.nudge
       ? createLessonNudges({ minTurnsBetween: config.lessons.minTurnsBetweenNudges })
@@ -786,6 +865,16 @@ export async function setupLongTermMemory(
           prism.status.note("warn", `memory-fabric: rule capture failed (${error instanceof Error ? error.message : String(error)})`);
         }
       }
+      // Plan 220.1 Task 12.5: a failed-then-passed outcome command in this turn's steps is a procedure candidate,
+      // written without a model call; once per archived exchange, so a re-archive never counts it twice.
+      if (report.archived > 0 && procedures !== undefined && config.exchanges.steps !== false) {
+        try {
+          await writeFixProcedure(session.id, pair, signal);
+        } catch (error) {
+          if (signal.aborted) throw error;
+          prism.status.note("warn", `memory-fabric: fix procedure not written (${error instanceof Error ? error.message : String(error)})`);
+        }
+      }
       if (report.archived > 0) {
         const state = readExchangeState(exchangeState.get(session));
         await exchangeState.set(session, { cursor: pair.assistant.id, archived: state.archived + report.archived });
@@ -977,7 +1066,16 @@ export async function setupLongTermMemory(
   // --- command: toggle this session's fabric without touching another session's state.
   prism.commands.register(createMemoryCommand(enabled));
   prism.commands.register(
-    createMemoryStatusCommand(lifecycle, team, config.preset, stores.unreadable, deliveryState, () => stepsDropped, rules),
+    createMemoryStatusCommand(
+      lifecycle,
+      team,
+      config.preset,
+      stores.unreadable,
+      deliveryState,
+      () => stepsDropped,
+      rules,
+      () => skillGraduation,
+    ),
   );
   if (team !== undefined) {
     const ui = () => prism.host.ui;
@@ -992,22 +1090,24 @@ export async function setupLongTermMemory(
     }),
   );
   prism.commands.register(createMemoryArchiveCommand(exchangeArchive, exchangeState, (message) => prism.status.note("warn", message)));
-  prism.commands.register(createMemoryMaintainCommand(fabric));
+  prism.commands.register(createMaintainRetiredCommand());
+  if (sleep !== undefined) {
+    const run = createSleepEntry(prism, fabric.sleep);
+    prism.commands.register(createMemorySleepCommand(run));
+    sleep.bind(run);
+  }
   // Skill graduation (plan 220 Task 3): propose, a person confirms through host.ui, the host's service writes.
-  prism.commands.register(
-    createMemorySkillsProposeCommand(
-      createSkillGraduation({
-        scopes: scopeLifecycles,
-        options: config.skills,
-        ...(vectorStore.scanMetadata === undefined ? {} : { scanMetadata: vectorStore.scanMetadata.bind(vectorStore) }),
-        host: () => prism.host.ui,
-        handler: () => prism.services.consume<MemorySkillAcceptHandler>(MEMORY_SKILL_ACCEPT_SERVICE),
-        skill: (name) => prism.skills.get(name),
-        onGraduated: () => procedures?.invalidate(),
-        writes: lifecycleWrites,
-      }),
-    ),
-  );
+  skillGraduation = createSkillGraduation({
+    scopes: scopeLifecycles,
+    options: config.skills,
+    ...(vectorStore.scanMetadata === undefined ? {} : { scanMetadata: vectorStore.scanMetadata.bind(vectorStore) }),
+    host: () => prism.host.ui,
+    handler: () => prism.services.consume<MemorySkillAcceptHandler>(MEMORY_SKILL_ACCEPT_SERVICE),
+    skill: (name) => prism.skills.get(name),
+    onGraduated: () => procedures?.invalidate(),
+    writes: lifecycleWrites,
+  });
+  prism.commands.register(createMemorySkillsProposeCommand(skillGraduation));
   prism.commands.register(
     createMemoryReindexCommand(
       stores.reindex &&
@@ -1042,6 +1142,8 @@ export async function setupLongTermMemory(
     scopes: memories,
     ...(config.scopes.project === undefined ? {} : { projectId: config.scopes.project.resourceId }),
     prefixBlocks: (sessionId) => projection.prefixBlocks(sessionId),
+    // Plan 221 Task 7: a note quoting a note forgotten in this process is refused (`forgotten-quotes.ts`).
+    redactForgotten: (text) => forgottenQuotesOf(fabric)?.redact(text) ?? text,
     // Rehearsal's note decisions (plan 219 Task 5) are the lifecycle's own events, on the scope that owns the note.
     lifecycle: {
       strengthen: (sessionId, id, signal) =>
@@ -1395,33 +1497,6 @@ function createMemoryArchiveCommand(
   };
 }
 
-function createMemoryMaintainCommand(fabric: MemoryFabric): PackageCommand {
-  const args: JsonSchema = {
-    type: "object",
-    additionalProperties: false,
-    properties: { scope: { type: "string", minLength: 1 } },
-  };
-  return {
-    name: "memory:maintain",
-    description: "Run one lifecycle maintenance pass: archive and capacity. Pass scope to maintain one resource only. Reports counts.",
-    args,
-    async run(rawArgs: JsonObject): Promise<JsonObject> {
-      try {
-        const report = await fabric.maintain({ ...(typeof rawArgs.scope === "string" ? { scope: rawArgs.scope } : {}) });
-        return {
-          ok: true,
-          ...report,
-          overBudget: report.overBudget.map((scope) => ({ ...scope })),
-          text: `Maintained memory: archived ${report.archived}, merged ${report.merged}, evicted ${report.evicted}${report.overBudget.length === 0 ? "" : `; ${report.overBudget.length} scope budget(s) still exceeded`}.`,
-        };
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        return { ok: false, reason: reason.startsWith("maintenance requires") ? "no_scan" : "failed", text: reason };
-      }
-    },
-  };
-}
-
 function createMemoryStatusCommand(
   lifecycle: FabricLifecycle,
   team?: FabricTeam,
@@ -1430,6 +1505,7 @@ function createMemoryStatusCommand(
   deliveryState?: SessionState<JsonObject>,
   stepsDropped?: () => number,
   rules?: FabricRules,
+  skills?: () => SkillGraduation | undefined,
 ): PackageCommand {
   const args: JsonSchema = { type: "object", additionalProperties: false, properties: {} };
   return {
@@ -1441,6 +1517,8 @@ function createMemoryStatusCommand(
       const unreadableCounts = unreadable?.();
       const teamCounts = team === undefined ? undefined : await team.census();
       const delivery = context.session && deliveryState ? readFabricDeliveryState(deliveryState.get(context.session)) : undefined;
+      // Plan 221 Task 5: procedures ready to propose as skills, which an unattended sleep only lists.
+      const eligible = (await skills?.()?.eligible())?.map((item) => item.id) ?? [];
       const teamText =
         teamCounts === undefined
           ? ""
@@ -1453,7 +1531,8 @@ function createMemoryStatusCommand(
         ...(stepsDropped === undefined || stepsDropped() === 0 ? {} : { stepsDropped: stepsDropped() }),
         ...(teamCounts === undefined ? {} : { team: { ...teamCounts } }),
         ...(delivery === undefined ? {} : { delivery: delivery.mode, reason: delivery.reason }),
-        text: `${preset === undefined ? "" : `Preset ${preset.name} (revision ${preset.revision}). `}Fabric notes: ${counts.candidate} candidate, ${counts.verified} verified, ${counts.archived} archived${counts.reconsolidate ? `, ${counts.reconsolidate} reconsolidate` : ""}${unreadableCounts?.unreadable ? `, ${unreadableCounts.unreadable} unreadable (${formatReasons(unreadableCounts.unreadableReasons)}; written by a newer version, kept as written)` : ""}.${stepsDropped === undefined || stepsDropped() === 0 ? "" : ` ${stepsDropped()} exchange step(s) kept outcome only (trust scan or redactor).`}${rulesOverflowText(rules)}${teamText}${delivery === undefined ? "" : ` Delivery: ${delivery.mode} (${delivery.reason}).`}`,
+        ...(eligible.length === 0 ? {} : { skillsEligible: eligible }),
+        text: `${preset === undefined ? "" : `Preset ${preset.name} (revision ${preset.revision}). `}Fabric notes: ${counts.candidate} candidate, ${counts.verified} verified, ${counts.archived} archived${counts.reconsolidate ? `, ${counts.reconsolidate} reconsolidate` : ""}${counts.contradicted ? `, ${counts.contradicted} in a recorded contradiction` : ""}${unreadableCounts?.unreadable ? `, ${unreadableCounts.unreadable} unreadable (${formatReasons(unreadableCounts.unreadableReasons)}; written by a newer version, kept as written)` : ""}.${stepsDropped === undefined || stepsDropped() === 0 ? "" : ` ${stepsDropped()} exchange step(s) kept outcome only (trust scan or redactor).`}${rulesOverflowText(rules)}${teamText}${delivery === undefined ? "" : ` Delivery: ${delivery.mode} (${delivery.reason}).`}${eligible.length === 0 ? "" : ` Ready to propose as skills (memory:skills:propose): ${eligible.join(", ")}.`}`,
       };
     },
   };

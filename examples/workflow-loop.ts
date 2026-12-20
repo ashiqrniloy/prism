@@ -9,7 +9,7 @@ import { defineWorkflow, functionNode, gateNode, loopAgentNode, workflowLoop } f
  * generate step's tool call goes through `tool.call`, so `approvalPackage` gates it: denied under
  * `deny`, run once under `ask` with a scripted `HostUi`. The first draft fails the `gateNode`
  * validator and routes back for one revision. Offline on the mock provider; no credential.
- * Run: npm run build:core && node examples/workflow-loop.ts
+ * Run: bun examples/workflow-loop.ts
  */
 
 const MODEL = { provider: "mock", model: "demo" } as const;

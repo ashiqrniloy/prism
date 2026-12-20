@@ -1,4 +1,5 @@
 import type { OwnershipScope, Principal } from "@arnilo/prism";
+import { utf8Bytes } from "../policy/limits.js";
 
 export type { Principal };
 
@@ -236,7 +237,7 @@ function assertIdentityShape(identity: AgentIdentity, limits: ResolvedIdentityLi
   if (typeof identity.tenantId !== "string" || identity.tenantId.length === 0) {
     throw new IdentityError("Identity tenantId is required", "missing_tenant");
   }
-  if (byteLength(identity.tenantId) > limits.maxPrincipalIdBytes) {
+  if (utf8Bytes(identity.tenantId) > limits.maxPrincipalIdBytes) {
     throw new IdentityError("Identity tenantId exceeds byte limit", "tenant_too_large");
   }
   assertPrincipalBounds(identity.principal, limits);
@@ -251,12 +252,12 @@ function assertIdentityShape(identity: AgentIdentity, limits: ResolvedIdentityLi
   }
   for (const scope of identity.scopes) {
     if (typeof scope !== "string" || scope.length === 0) throw new IdentityError("Identity scope is invalid", "invalid_scope");
-    if (byteLength(scope) > limits.maxScopeBytes) throw new IdentityError("Identity scope exceeds byte limit", "scope_too_large");
+    if (utf8Bytes(scope) > limits.maxScopeBytes) throw new IdentityError("Identity scope exceeds byte limit", "scope_too_large");
   }
   if (identity.credentialRefs) {
     for (const ref of identity.credentialRefs) {
       if (typeof ref !== "string" || ref.length === 0) throw new IdentityError("Credential ref is invalid", "invalid_credential_ref");
-      if (byteLength(ref) > limits.maxCredentialRefBytes) {
+      if (utf8Bytes(ref) > limits.maxCredentialRefBytes) {
         throw new IdentityError("Credential ref exceeds byte limit", "credential_ref_too_large");
       }
     }
@@ -268,14 +269,14 @@ function assertIdentityShape(identity: AgentIdentity, limits: ResolvedIdentityLi
     } catch {
       throw new IdentityError("Identity metadata is not JSON-serializable", "invalid_metadata");
     }
-    if (byteLength(encoded) > limits.maxMetadataBytes) {
+    if (utf8Bytes(encoded) > limits.maxMetadataBytes) {
       throw new IdentityError("Identity metadata exceeds byte limit", "metadata_too_large");
     }
   }
-  if (identity.accountId !== undefined && byteLength(identity.accountId) > limits.maxPrincipalIdBytes) {
+  if (identity.accountId !== undefined && utf8Bytes(identity.accountId) > limits.maxPrincipalIdBytes) {
     throw new IdentityError("Identity accountId exceeds byte limit", "account_too_large");
   }
-  if (identity.userId !== undefined && byteLength(identity.userId) > limits.maxPrincipalIdBytes) {
+  if (identity.userId !== undefined && utf8Bytes(identity.userId) > limits.maxPrincipalIdBytes) {
     throw new IdentityError("Identity userId exceeds byte limit", "user_too_large");
   }
 }
@@ -284,13 +285,13 @@ function assertPrincipalBounds(principal: Principal, limits: ResolvedIdentityLim
   if (typeof principal.id !== "string" || principal.id.length === 0) {
     throw new IdentityError("Principal id is required", "missing_principal");
   }
-  if (byteLength(principal.id) > limits.maxPrincipalIdBytes) {
+  if (utf8Bytes(principal.id) > limits.maxPrincipalIdBytes) {
     throw new IdentityError("Principal id exceeds byte limit", "principal_too_large");
   }
-  if (typeof principal.kind !== "string" || principal.kind.length === 0 || byteLength(principal.kind) > 64) {
+  if (typeof principal.kind !== "string" || principal.kind.length === 0 || utf8Bytes(principal.kind) > 64) {
     throw new IdentityError("Principal kind is invalid", "invalid_principal_kind");
   }
-  if (principal.displayName !== undefined && byteLength(principal.displayName) > limits.maxPrincipalIdBytes) {
+  if (principal.displayName !== undefined && utf8Bytes(principal.displayName) > limits.maxPrincipalIdBytes) {
     throw new IdentityError("Principal displayName exceeds byte limit", "display_name_too_large");
   }
 }
@@ -302,8 +303,4 @@ function bound(name: string, value: number | undefined, fallback: number): numbe
     throw new RangeError(`${name} must be a positive safe integer`);
   }
   return resolved;
-}
-
-function byteLength(value: string): number {
-  return Buffer.byteLength(value, "utf8");
 }

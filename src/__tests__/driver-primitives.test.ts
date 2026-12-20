@@ -314,4 +314,165 @@ describe("json-rpc peer", () => {
     await assert.rejects(peer.closed, /handler failed/);
     await assert.rejects(pending, /json-rpc peer closed/);
   });
+
+  it("request_handler_that_calls_back_does_not_deadlock", async () => {
+    const { PassThrough } = await import("node:stream");
+    const { createJsonRpcPeer, readJsonl } = await import("../driver-kit/index.js");
+    // Vendor side: `toClient` carries vendor→client lines; `toVendor` carries the client's writes.
+    const toClient = new PassThrough();
+    const toVendor = new PassThrough();
+    const peer = createJsonRpcPeer({
+      readable: toClient,
+      writable: toVendor,
+      // Default concurrency (1): the handler awaits a round trip back to the vendor.
+      onRequest: async () => ({ echoed: await peer.request("vendor.echo", { n: 7 }) }),
+    });
+    const vendor = (async () => {
+      const replies: unknown[] = [];
+      for await (const item of readJsonl(toVendor, { maxLineBytes: 4096 })) {
+        const message = (item as { value: Record<string, unknown> }).value;
+        if (message.method === "vendor.echo")
+          toClient.write(`${JSON.stringify({ jsonrpc: "2.0", id: message.id, result: message.params })}\n`);
+        else {
+          replies.push(message);
+          return replies;
+        }
+      }
+      return replies;
+    })();
+    toClient.write(`${JSON.stringify({ jsonrpc: "2.0", id: "approval-1", method: "approval.request" })}\n`);
+    const replies = await Promise.race([vendor, new Promise((_, reject) => setTimeout(() => reject(new Error("deadlock")), 1000))]);
+    assert.deepEqual(replies, [{ jsonrpc: "2.0", id: "approval-1", result: { echoed: { n: 7 } } }]);
+    toClient.end();
+    await peer.closed;
+  });
+
+  it("request_past_the_limit_gets_too_many_concurrent_requests", async () => {
+    const { PassThrough } = await import("node:stream");
+    const { createJsonRpcPeer, readJsonl } = await import("../driver-kit/index.js");
+    const toClient = new PassThrough();
+    const toVendor = new PassThrough();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const errors: unknown[] = [];
+    const peer = createJsonRpcPeer({
+      readable: toClient,
+      writable: toVendor,
+      onRequest: async () => {
+        await gate;
+        return "done";
+      },
+      onRequestError: (_method, error) => errors.push(error),
+    });
+    const replies = readJsonl(toVendor, { maxLineBytes: 4096 });
+    toClient.write(
+      `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "slow" })}\n${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "slow" })}\n`,
+    );
+    const first = await replies.next();
+    assert.deepEqual((first.value as { value: unknown }).value, {
+      jsonrpc: "2.0",
+      id: 2,
+      error: { code: -32000, message: "too many concurrent requests" },
+    });
+    release();
+    const second = await replies.next();
+    assert.deepEqual((second.value as { value: unknown }).value, { jsonrpc: "2.0", id: 1, result: "done" });
+    assert.equal(errors.length, 1);
+    toClient.end();
+    await peer.closed;
+  });
+
+  it("peer_reports_an_oversize_line_and_keeps_reading", async () => {
+    const { PassThrough } = await import("node:stream");
+    const { createJsonRpcPeer } = await import("../driver-kit/index.js");
+    const readable = new PassThrough();
+    const invalid: unknown[] = [];
+    const seen: string[] = [];
+    const peer = createJsonRpcPeer({
+      readable,
+      writable: new PassThrough(),
+      maxLineBytes: 64,
+      onInvalid: (item) => invalid.push(item),
+      onNotification: (method) => {
+        seen.push(method);
+      },
+    });
+    readable.end(
+      `${JSON.stringify({ jsonrpc: "2.0", method: "a" })}\n${"x".repeat(500)}\n${JSON.stringify({ jsonrpc: "2.0", method: "b" })}\n`,
+    );
+    await peer.closed;
+    assert.deepEqual(seen, ["a", "b"]);
+    assert.deepEqual(invalid, [{ kind: "invalid", raw: "<line over 64 bytes>" }]);
+  });
+});
+
+describe("readJsonl oversize", () => {
+  const collect = async (iterable: AsyncIterable<unknown>) => {
+    const out: unknown[] = [];
+    for await (const item of iterable) out.push(item);
+    return out;
+  };
+
+  it("default_read_jsonl_still_fails_on_oversize", async () => {
+    const { readJsonl } = await import("../driver-kit/index.js");
+    await assert.rejects(collect(readJsonl(['{"a":1}\n', "y".repeat(100), "\n"], { maxLineBytes: 16 })), /jsonl_line_too_long/);
+    await assert.rejects(collect(readJsonl([`${"y".repeat(100)}\n`], { maxLineBytes: 16 })), /jsonl_line_too_long/);
+  });
+
+  it("skip_mode_discards_an_oversize_line_across_chunks", async () => {
+    const { readJsonl } = await import("../driver-kit/index.js");
+    const over = { kind: "invalid", raw: "<line over 16 bytes>" };
+    // Split across chunks, whole in one chunk, and unterminated at the end of the stream.
+    const chunks = ['{"a":1}\nzzzz', "z".repeat(40), 'zz\n{"b":2}\n', `${"q".repeat(40)}\n`, '{"c":3}\n', "w".repeat(40)];
+    assert.deepEqual(await collect(readJsonl(chunks, { maxLineBytes: 16, oversize: "skip" })), [
+      { kind: "value", value: { a: 1 } },
+      over,
+      { kind: "value", value: { b: 2 } },
+      over,
+      { kind: "value", value: { c: 3 } },
+      over,
+    ]);
+  });
+
+  it("skip_mode_counts_oversize_lines_against_max_lines", async () => {
+    const { readJsonl } = await import("../driver-kit/index.js");
+    await assert.rejects(
+      collect(readJsonl([`${"q".repeat(40)}\n`, `${"q".repeat(40)}\n`], { maxLineBytes: 16, oversize: "skip", maxLines: 1 })),
+      /more than 1 lines/,
+    );
+  });
+});
+
+describe("redactedStderr carry-over window", () => {
+  const ring = async (chunks: readonly string[], secrets: readonly string[], maxBytes = 1000) => {
+    const { redactedStderr } = await import("../driver-kit/index.js");
+    const { createSecretRedactor } = await import("../index.js");
+    const stderr = redactedStderr(
+      (async function* () {
+        yield* chunks;
+      })(),
+      createSecretRedactor(secrets),
+      { maxBytes, secrets },
+    );
+    await stderr.done;
+    return stderr.text();
+  };
+
+  it("secret_split_across_stderr_chunks_is_masked", async () => {
+    const key = "sk-live-0123456789";
+    assert.equal(await ring(["error: key=sk-li", "ve-0123", "456789 rejected"], [key]), "error: key=[REDACTED] rejected");
+    // Every split point, including a secret that ends the stream.
+    for (let at = 1; at < key.length; at++) {
+      const text = await ring([`a ${key.slice(0, at)}`, `${key.slice(at)}`], [key]);
+      assert.equal(text, "a [REDACTED]");
+    }
+  });
+
+  it("window_flushes_at_end_and_keeps_text_that_is_no_secret", async () => {
+    assert.equal(await ring(["abc", "def"], ["0123456789"]), "abcdef");
+    assert.equal(await ring(["xx sk-1 yy sk-", "1"], ["sk-1"]), "xx [REDACTED] yy [REDACTED]");
+    assert.equal(await ring(["lots of text sk-1 end"], ["sk-1"], 16), "f text [REDACTED] end".slice(-16));
+  });
 });

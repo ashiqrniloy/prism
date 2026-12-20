@@ -1,16 +1,18 @@
 import { randomUUID } from "node:crypto";
 
 import { WorkToolError } from "./errors.js";
+import { type AgentIdentity, assertIdentityActive } from "./identity.js";
 import { DEFAULT_WORK_LIMITS } from "./limits.js";
 import type {
   IdempotencyStore,
+  WorkMutationBeginInput,
   WorkMutationFailure,
   WorkMutationKey,
   WorkMutationRecord,
   WorkMutationResult,
   WorkMutationTransitionInput,
 } from "./types.js";
-import { type AgentIdentity, assertIdentityActive } from "./identity.js";
+
 const DEFAULT_CLAIM_TTL_MS = 15 * 60_000;
 const DEFAULT_MAX_ATTEMPTS = DEFAULT_WORK_LIMITS.maxRetries + 1;
 
@@ -44,6 +46,7 @@ export function createMemoryIdempotencyStore(options: { readonly now?: () => num
 
     async begin(input) {
       const existing = current(input);
+      validateCallKey(input.callKey);
       const timestamp = now();
       const claimTtlMs = resolveClaimTtl(input.claimTtlMs);
       const maxAttempts = resolveMaxAttempts(input.maxAttempts);
@@ -109,7 +112,7 @@ export function identityKey(identity: Pick<AgentIdentity, "tenantId" | "accountI
 }
 
 function claim(
-  input: WorkMutationKey,
+  input: WorkMutationBeginInput,
   attempt: number,
   now: number,
   claimTtlMs: number,
@@ -127,6 +130,7 @@ function claim(
     attempt,
     version: (previous?.version ?? 0) + 1,
     claimToken: randomUUID(),
+    ...(input.callKey === undefined ? {} : { callKey: input.callKey }),
     createdAt: previous?.createdAt ?? timestamp(now),
     updatedAt: timestamp(now),
     expiresAt: timestamp(now + claimTtlMs),
@@ -173,6 +177,12 @@ function validateKey(input: WorkMutationKey): void {
     if (!value || Buffer.byteLength(value, "utf8") > maxBytes) {
       throw new WorkToolError("ERR_PRISM_WORK_IDEMPOTENCY", `${label} is required and bounded`);
     }
+  }
+}
+
+function validateCallKey(callKey: string | undefined): void {
+  if (callKey !== undefined && (!callKey || Buffer.byteLength(callKey, "utf8") > 2 * 1024)) {
+    throw new WorkToolError("ERR_PRISM_WORK_IDEMPOTENCY", "call key is bounded");
   }
 }
 

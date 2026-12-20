@@ -7,7 +7,7 @@ import { createAgent } from "@arnilo/prism";
  * `baseUrl` and an `env:` credential ref; the provider resolves the ref through the `credentials` slot on
  * every request. The fake endpoint requires the bearer token, so a run only completes if resolution worked.
  * Imports only `@arnilo/prism`. Network-free (loopback only).
- * Run: npm run build:core && node examples/openai-compatible.ts
+ * Run: bun examples/openai-compatible.ts
  */
 
 const KEY = "local-demo-key-1234";

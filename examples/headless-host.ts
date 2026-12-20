@@ -4,10 +4,10 @@ import { join } from "node:path";
 import { type Agent, createAgent, definePackage, type HostUi } from "@arnilo/prism";
 import { mockProvider, providerDone, providerTextDelta, providerToolCall, toolCallContent } from "@arnilo/prism/testing";
 import approval from "@arnilo/prism-extensions/approval";
-import { type ChannelConnectionHandle, channelHostUi, connectTelegram, createChannelPairingStore } from "@arnilo/prism-hosts/channels";
-import { createResumeAuthority, createScheduler, policyDefault, routeHostUi, type SchedulerClock } from "@arnilo/prism-hosts/headless";
 import { createSqlitePersistence } from "@arnilo/prism-extensions/store-sqlite";
 import workflows, { agentNode, defineWorkflow, workflowCommand } from "@arnilo/prism-extensions/workflows";
+import { type ChannelConnectionHandle, channelHostUi, connectTelegram, createChannelPairingStore } from "@arnilo/prism-hosts/channels";
+import { createResumeAuthority, createScheduler, policyDefault, routeHostUi, type SchedulerClock } from "@arnilo/prism-hosts/headless";
 
 // Keep Bun transport declarations out of the examples compiler, as in remote-agent.ts.
 const remoteModule = "@arnilo/prism-hosts/remote";
@@ -138,7 +138,7 @@ export async function demo() {
     await until(() => sent.length === 3);
     const callbackData = sent[2].reply_markup?.inline_keyboard[0][0].callback_data;
     assert(callbackData, "fresh channel prompt");
-    const reply = await connection.handle({
+    const reply = await connection.handleVerified({
       update_id: 1,
       callback_query: {
         id: "reply-1",

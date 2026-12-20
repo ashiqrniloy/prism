@@ -186,12 +186,15 @@ test("aborted signal before write → error result, file not written", async () 
   }
 });
 
-test("absolute path outside cwd is writable (no sandbox)", async () => {
+test("absolute path outside cwd is refused unless a root holds it (plan 253 Task 4)", async () => {
   const cwd = await tmp();
   const outside = await tmp();
   try {
-    const tool = createWriteTool(cwd);
     const target = join(outside, "ext.txt");
+    const refused = await createWriteTool(cwd).execute({ path: target, content: "ext" }, ctx());
+    assert.match(refused.error?.message ?? "", /path escapes workspace root/);
+    await assert.rejects(() => stat(target));
+    const tool = createWriteTool(cwd, { roots: [outside] });
     const r = await tool.execute({ path: target, content: "ext" }, ctx());
     assert.equal(r.error, undefined);
     assert.equal(await readFile(target, "utf-8"), "ext");
@@ -245,15 +248,17 @@ test("write maxInputBytes rejects invalid limits", async () => {
   }
 });
 
-test("tilde-prefixed path resolves to homedir", async () => {
+test("tilde-prefixed path resolves to homedir, and only a root holding it may write there", async () => {
   const cwd = await tmp();
   try {
-    const tool = createWriteTool(cwd);
+    const { homedir } = await import("node:os");
     // Writing to a homedir path we control: ~/.<uniq>.tmpwrite
     const uniq = `.prism-write-tool-test-${process.pid}-${Date.now()}`;
+    const refused = await createWriteTool(cwd).execute({ path: `~/${uniq}`, content: "tilde" }, ctx());
+    assert.match(refused.error?.message ?? "", /path escapes workspace root/);
+    const tool = createWriteTool(cwd, { roots: [homedir()] });
     const r = await tool.execute({ path: `~/${uniq}`, content: "tilde" }, ctx());
     assert.equal(r.error, undefined);
-    const { homedir } = await import("node:os");
     assert.equal(await readFile(join(homedir(), uniq), "utf-8"), "tilde");
     await rm(join(homedir(), uniq), { force: true });
   } finally {

@@ -1,14 +1,15 @@
 // Explicit host composition for Phase 10 Channels. Calling this function (not importing it)
-// verifies the Bot API token, acquires the receiver lease and begins long polling.
+// verifies the Bot API token, acquires the poller's receiver lease and begins long polling.
 // Private DMs are always parsed; set `options.allowGroups` to also parse group/topic text.
 // `options.authorize` is required (connectTelegram throws ChannelAuthorizeRequiredError without it)
-// and decides per chat, topic and sender. `handle(Request)` answers 401 unless `webhookSecret` is set.
+// and decides per chat, topic and sender. `handleRequest(request)` answers 401 unless `webhookSecret` is set.
 import type { Agent } from "@arnilo/prism";
+import type { ChannelRuntime } from "@arnilo/prism-hosts/channels";
 import {
-  connectTelegram,
   type ChannelConnectionHandle,
-  type TelegramConnectOptions,
+  connectTelegram,
   createTelegramWebhookHandler,
+  type TelegramConnectOptions,
   type TelegramWebhookHandler,
   type TelegramWebhookHandlerOptions,
 } from "@arnilo/prism-hosts/channels/telegram";
@@ -22,10 +23,11 @@ export async function startTelegramChannel(agent: Agent, options: TelegramConnec
 /** Host-mounted webhook ingress. Prism does not create a listener or call setWebhook. */
 export function mountTelegramWebhook(options: {
   readonly webhook: Omit<TelegramWebhookHandlerOptions, "admit">;
-  readonly handle: ChannelConnectionHandle;
+  readonly runtime: ChannelRuntime;
 }): TelegramWebhookHandler {
   return createTelegramWebhookHandler({
     ...options.webhook,
-    admit: (event) => options.handle.handle(event) as any,
+    // Forward `prepare` too: the runtime calls it only after `authorize` admits the sender.
+    admit: (event, admitOptions) => options.runtime.admit(event, admitOptions),
   });
 }

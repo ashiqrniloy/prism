@@ -13,7 +13,8 @@
 import { dirname, isAbsolute, posix, resolve } from "node:path";
 import type { JsonObject, Skill } from "@arnilo/prism";
 
-import { expandPath, resolveReadPath, resolveToCwd } from "./agent/path-utils.js";
+import { expandPath } from "./agent/path-utils.js";
+import { expandCodingPath } from "./paths.js";
 import type { WorkspaceService } from "./workspace/service.js";
 
 export interface CodingTargets {
@@ -94,9 +95,37 @@ export function createCodingTargets(
   const resolvedRoot = pathResolve(root);
   const extraRoots = Object.freeze(roots.map((extra) => pathResolve(extra)));
   const rootTargets = Object.freeze([resolvedRoot, ...extraRoots]);
+  const skillRoots = createSkillRoots(skills);
+  return (name, args, context) => {
+    const keys = PATH_ARG_KEYS[name];
+    if (!keys) return undefined;
+    const worktree = context?.sessionId === undefined ? undefined : workspace?.worktree.bound(context.sessionId);
+    const cwd = worktree === undefined ? resolvedRoot : pathResolve(worktree.path);
+    const baseRoots = worktree === undefined ? rootTargets : Object.freeze([cwd, ...extraRoots]);
+    const extraSkillRoots = SKILL_READ_TOOL_NAMES.has(name) ? skillRoots() : NO_SKILL_ROOTS;
+    const allRoots = extraSkillRoots.length === 0 ? baseRoots : Object.freeze([...baseRoots, ...extraSkillRoots]);
+    // The tools expand with `expandCodingPath` too (`read` on the host tries the variant fallbacks).
+    const paths: string[] = [];
+    for (const key of keys) {
+      const value = args[key];
+      if (typeof value === "string" && value.length > 0) {
+        paths.push(options.containment === "sandbox" ? resolveInSandbox(value, cwd) : expandCodingPath(name, value, cwd, hostReads));
+      }
+    }
+    return { paths, roots: allRoots };
+  };
+}
+
+/**
+ * Each effective skill's directory, read lazily per call. The public skills API has no change
+ * signal, so the list is read each time; only its path signature and the derived directories are
+ * cached. A skill without an absolute path contributes nothing, and a throwing list keeps the last
+ * directories (reads fail soft).
+ */
+export function createSkillRoots(skills: (() => readonly Skill[]) | undefined): () => readonly string[] {
   let cachedSignature: string | undefined;
   let cachedSkillRoots: readonly string[] = NO_SKILL_ROOTS;
-  const skillRoots = (): readonly string[] => {
+  return () => {
     if (skills === undefined) return NO_SKILL_ROOTS;
     let list: readonly Skill[];
     try {
@@ -104,8 +133,6 @@ export function createCodingTargets(
     } catch {
       return cachedSkillRoots;
     }
-    // The public skills API has no change signal, so reading the list is the only way to notice a
-    // registration; only its path signature and the derived directories are cached.
     const signature = JSON.stringify(list.map((skill) => skill.path ?? null));
     if (signature === cachedSignature) return cachedSkillRoots;
     const dirs = new Set<string>();
@@ -115,26 +142,5 @@ export function createCodingTargets(
     cachedSignature = signature;
     cachedSkillRoots = Object.freeze([...dirs]);
     return cachedSkillRoots;
-  };
-  return (name, args, context) => {
-    const keys = PATH_ARG_KEYS[name];
-    if (!keys) return undefined;
-    const worktree = context?.sessionId === undefined ? undefined : workspace?.worktree.bound(context.sessionId);
-    const cwd = worktree === undefined ? resolvedRoot : pathResolve(worktree.path);
-    const baseRoots = worktree === undefined ? rootTargets : Object.freeze([cwd, ...extraRoots]);
-    const extraSkillRoots = SKILL_READ_TOOL_NAMES.has(name) ? skillRoots() : NO_SKILL_ROOTS;
-    const allRoots = extraSkillRoots.length === 0 ? baseRoots : Object.freeze([...baseRoots, ...extraSkillRoots]);
-    // `read` on the host tries variant fallbacks (`agent/read.ts`); every other tool, and `read`
-    // through sandbox operations, resolves with `resolveToCwd`.
-    const resolvePathArg =
-      options.containment === "sandbox" ? resolveInSandbox : name === "read" && hostReads ? resolveReadPath : resolveToCwd;
-    const paths: string[] = [];
-    for (const key of keys) {
-      const value = args[key];
-      if (typeof value === "string" && value.length > 0) {
-        paths.push(resolvePathArg(value, cwd));
-      }
-    }
-    return { paths, roots: allRoots };
   };
 }

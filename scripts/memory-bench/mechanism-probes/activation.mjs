@@ -765,7 +765,7 @@ function idleWorker(providerDone) {
 /**
  * Scope pre-activation on a real model. The store holds forty pinned standing facts (the rules block is full) and one
  * verified fact the task needs, which the user's turn shares no term with. The episode scope (`memory:scope`) names
- * the module. Session `primed` runs with the defaults; session `control` with `delivery.priming.scope: false`.
+ * the module. Session `primed` runs with `delivery.priming.scope: true`; session `control` with `delivery.priming.scope: false`.
  * `activates` needs the priming block to carry the note while the rules block does not, and the model to act on it
  * (the upload goes to the note's bucket). The control shows what the model does without it.
  */
@@ -816,7 +816,8 @@ export async function activatePriming({ live = false, ref = "openai-codex/gpt-6.
     }
     const sessions = [];
     for (const [name, ltm] of [
-      ["primed", base],
+      // Scope pre-activation is opt-in since plan 220.1 Task 12.2 (gate M-4.1 row N5): the probe names it.
+      ["primed", { ...base, delivery: { priming: { scope: true } } }],
       ["control", { ...base, delivery: { priming: { scope: false } } }],
     ]) {
       const destinations = [];

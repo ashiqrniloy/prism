@@ -35,6 +35,12 @@ describe("parseDevtoolsArgs", () => {
       trustProject: false,
       port: 0,
     });
+    assert.deepEqual(parseDevtoolsArgs(["--model", "mock/demo", "--token", "env:DEVTOOLS_TOKEN"]), {
+      model: { provider: "mock", model: "demo" },
+      trustProject: false,
+      port: 4311,
+      token: "env:DEVTOOLS_TOKEN",
+    });
   });
 
   it("refuses a missing or malformed model and a bad port", () => {

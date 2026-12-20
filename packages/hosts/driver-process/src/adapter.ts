@@ -25,6 +25,8 @@ export interface ProcessDriverConfig {
   readonly graceMs?: number;
   /** json-rpc only: frame bytes buffered while an opening reply or a stdin drain is awaited. Default 8 MiB. */
   readonly maxBufferedFrameBytes?: number;
+  /** Longest vendor stdout line kept, default 1 MiB, at most 64 MiB. A longer line is reported as invalid and skipped. */
+  readonly maxLineBytes?: number;
 }
 export interface EncodeContext {
   readonly sessionId?: string;
@@ -48,6 +50,12 @@ export interface Decoded {
 export interface LaunchPlan {
   readonly args?: readonly string[];
   readonly env?: Readonly<Record<string, string>>;
+  /**
+   * Names of `env` entries that are secrets. Only their values (with the broker token and the auth modes'
+   * protected env) are redacted from activities, errors, stderr and stored state; other `env` values are not.
+   * A name that `env` does not set fails the launch with `profile_invalid`.
+   */
+  readonly secretEnv?: readonly string[];
   readonly files?: readonly MaterializedFile[];
   readonly overlays?: readonly MaterializedFile[];
 }
@@ -113,7 +121,14 @@ export interface AgentAdapter {
     continue?(reason: string, ctx: EncodeContext): OutboundFrame;
   };
   decode(frame: JsonValue): Decoded;
-  readonly hooks?: { readonly codec: HookCodec; readonly failClosed: RelayAnswer; readonly timeoutMs?: number };
+  readonly hooks?: {
+    readonly codec: HookCodec;
+    readonly failClosed: RelayAnswer;
+    /** Transport bound on one hook callback (decode, observe, stop, encode). Default 5,000 ms. */
+    readonly timeoutMs?: number;
+    /** Bound on a pre-tool decision, including its wait in the turn queue. Default 600,000 ms. */
+    readonly decisionTimeoutMs?: number;
+  };
   readonly permissionTool?: string;
   readonly requests?: Readonly<Record<string, RequestHandler>>;
   readonly session: {
@@ -195,7 +210,9 @@ export function assertAdapter(adapter: AgentAdapter): void {
       adapter.hooks.failClosed.exitCode < 0 ||
       adapter.hooks.failClosed.exitCode > 255 ||
       typeof adapter.hooks.failClosed.stdout !== "string" ||
-      (adapter.hooks.timeoutMs !== undefined && (!Number.isFinite(adapter.hooks.timeoutMs) || adapter.hooks.timeoutMs <= 0)))
+      (adapter.hooks.timeoutMs !== undefined && (!Number.isFinite(adapter.hooks.timeoutMs) || adapter.hooks.timeoutMs <= 0)) ||
+      (adapter.hooks.decisionTimeoutMs !== undefined &&
+        (!Number.isFinite(adapter.hooks.decisionTimeoutMs) || adapter.hooks.decisionTimeoutMs <= 0)))
   )
     bad("hooks");
   if (

@@ -31,7 +31,7 @@ export function deleteSqliteSession(
 
 /** Any hold on the session, whatever scope placed it (index `prism_legal_holds_resource_idx`, migration 014). */
 function sqliteSessionHeld(db: Database, sessionId: string): boolean {
-  return Boolean(db.prepare("SELECT 1 FROM prism_legal_holds WHERE resource_kind = 'session' AND resource_id = ? LIMIT 1").get(sessionId));
+  return Boolean(db.query("SELECT 1 FROM prism_legal_holds WHERE resource_kind = 'session' AND resource_id = ? LIMIT 1").get(sessionId));
 }
 
 const OWNER_COLUMNS = [
@@ -63,21 +63,23 @@ function sqliteSessionInScope(db: Database, sessionId: string, scope: OwnershipS
   const owner = ownerScopeFilters(scope ?? {}, "s");
   const clauses = ["EXISTS (SELECT 1 FROM prism_session_entries present WHERE present.session_id = s.id)", ...owner.clauses];
   // bun:sqlite's get() answers null (not undefined) on a miss, so the check is truthiness, not a nullish comparison.
-  return Boolean(db.prepare(`SELECT 1 FROM prism_sessions s WHERE s.id = ? AND ${clauses.join(" AND ")}`).get(sessionId, ...owner.params));
+  return Boolean(db.query(`SELECT 1 FROM prism_sessions s WHERE s.id = ? AND ${clauses.join(" AND ")}`).get(sessionId, ...owner.params));
 }
 
 /**
  * Child rows first, inside {@link deleteSqliteSession}'s transaction: the session's entries (and their FTS
- * rows and idempotency keys), branches, runs (feedback cascades from `prism_runs` by foreign key), events,
+ * rows and idempotency keys), runs (feedback cascades from `prism_runs` by foreign key), events,
  * tool calls, usage, and finally the session record; answers whether that record existed. The ownership
  * and hold decisions happen before this runs, never inside it.
  */
 function deleteSqliteSessionRows(db: Database, sessionId: string): boolean {
+  // `db.query` caches each prepared statement on the connection, so a delete prepares nothing after the first.
+  // FTS5 cannot index `session_id`: the search rows go by rowid through the migration 018 map (no table scan).
   for (const statement of [
-    "DELETE FROM prism_session_search_fts WHERE session_id = ?",
+    "DELETE FROM prism_session_search_fts WHERE rowid IN (SELECT fts_rowid FROM prism_session_search_rowid WHERE session_id = ?)",
+    "DELETE FROM prism_session_search_rowid WHERE session_id = ?",
     "DELETE FROM prism_session_append_idempotency WHERE session_id = ?",
     "DELETE FROM prism_session_entries WHERE session_id = ?",
-    "DELETE FROM prism_branches WHERE session_id = ?",
     "DELETE FROM prism_agent_events WHERE session_id = ?",
     "DELETE FROM prism_agent_event_streams WHERE session_id = ?",
     "DELETE FROM prism_tool_calls WHERE session_id = ?",
@@ -85,7 +87,7 @@ function deleteSqliteSessionRows(db: Database, sessionId: string): boolean {
     "DELETE FROM prism_evaluations WHERE session_id = ? OR run_id IN (SELECT id FROM prism_runs WHERE session_id = ?1)",
     "DELETE FROM prism_runs WHERE session_id = ?",
   ]) {
-    db.prepare(statement).run(sessionId);
+    db.query(statement).run(sessionId);
   }
-  return db.prepare("DELETE FROM prism_sessions WHERE id = ?").run(sessionId).changes > 0;
+  return db.query("DELETE FROM prism_sessions WHERE id = ?").run(sessionId).changes > 0;
 }

@@ -1,9 +1,8 @@
-import type { EvaluationRecord } from "@arnilo/prism";
-import { resolveRedactor } from "@arnilo/prism";
 import type {
-  AgentEvent,
   Agent,
   AgentConfig,
+  AgentEvent,
+  EvaluationRecord,
   Message,
   OwnershipScope,
   RunResult,
@@ -11,19 +10,20 @@ import type {
   Session,
   SessionOptions,
 } from "@arnilo/prism";
+import { resolveRedactor } from "@arnilo/prism";
 import { EvalError } from "./errors.js";
-import { loadTimeline } from "./timeline.js";
 import { checkRequirements, scoreRun, skipScorers } from "./score.js";
+import { loadTimeline } from "./timeline.js";
 import type {
   EvaluationTelemetrySink,
   ExecutionTimeline,
+  ScenarioInput,
   Scorer,
   TimelineFolder,
-  ScenarioInput,
-  UserSimulatorSpec,
   UserSimulation,
+  UserSimulatorSpec,
 } from "./types.js";
-import { requireSimulator, nextSimulatedUser } from "./user-simulator.js";
+import { nextSimulatedUser, requireSimulator } from "./user-simulator.js";
 import { toErrorInfo } from "./util.js";
 
 const DEFAULT_SIMULATED_USER_MAX_TURNS = 8;
@@ -67,8 +67,14 @@ export interface RunScenarioOptions extends Partial<ScenarioDefinition> {
 }
 
 export interface ScenarioResult {
-  readonly status: "succeeded" | "failed" | "aborted";
+  /**
+   * `incomplete`: a scripted turn ended `stopped` or `suspended`, so the later turns never ran
+   * (`turnsSkipped` counts them). It is not a pass.
+   */
+  readonly status: "succeeded" | "failed" | "aborted" | "incomplete";
   readonly turnsCompleted: number;
+  /** Scripted turns that never ran because an earlier turn ended `stopped` or `suspended`. */
+  readonly turnsSkipped?: number;
   readonly finalResult?: RunResult;
   readonly timeline?: ExecutionTimeline;
   readonly evaluations: readonly EvaluationRecord[];
@@ -77,6 +83,31 @@ export interface ScenarioResult {
 }
 
 export const DEFAULT_MAX_SCENARIO_TURNS = 8;
+
+/**
+ * Open one session for a trial or scenario and close it when `fn` settles, throw included. An agent built
+ * by a factory for this trial is disposed after the session closes, unless `disposeFactoryAgent` is false
+ * (the factory hands out agents the host owns); an `Agent` instance is left open.
+ */
+export async function withTrialSession<T>(
+  agent: Agent | (() => Promise<Agent>),
+  sessionOptions: SessionOptions | undefined,
+  fn: (session: Session) => Promise<T>,
+  disposeFactoryAgent = true,
+): Promise<T> {
+  const instance = typeof agent === "function" ? await agent() : agent;
+  const owned = typeof agent === "function" && disposeFactoryAgent;
+  try {
+    const session = await instance.session(sessionOptions);
+    try {
+      return await fn(session);
+    } finally {
+      await session.close();
+    }
+  } finally {
+    if (owned) await instance.dispose();
+  }
+}
 
 /** Collect session events until `work` settles, then close the subscriber. No timeout drain. */
 export async function collectWhileRunning<T>(
@@ -133,8 +164,12 @@ export async function runScenario(
     trace: false,
     environment: options.environment !== undefined,
   });
-  const agent = typeof options.agent === "function" ? await options.agent({ hooks: options.hooks, slots: options.slots }) : options.agent;
-  const session = await agent.session(options.sessionConfig);
+  const factory = options.agent;
+  const agent = typeof factory === "function" ? () => factory({ hooks: options.hooks, slots: options.slots }) : factory;
+  return await withTrialSession(agent, options.sessionConfig, (session) => runScenarioSession(options, session));
+}
+
+async function runScenarioSession(options: RunScenarioOptions, session: Session): Promise<ScenarioResult> {
   const shouldProject = options.timeline && options.timeline !== "off";
   let folder: TimelineFolder | undefined;
   if (shouldProject) {
@@ -216,16 +251,22 @@ export async function runScenario(
         ? await score(lastResult, timeline)
         : [];
 
-  const status =
+  // A scripted run that stops or suspends early leaves turns unrun: not a pass.
+  const turnsSkipped = options.turns ? options.turns.length - turnsCompleted : 0;
+  const stoppedEarly = lastResult?.status === "stopped" || lastResult?.status === "suspended";
+  const status: ScenarioResult["status"] =
     options.signal?.aborted || lastResult?.status === "aborted"
       ? "aborted"
       : scenarioError || lastResult?.status === "failed"
         ? "failed"
-        : "succeeded";
+        : options.turns && stoppedEarly
+          ? "incomplete"
+          : "succeeded";
 
   return {
     status,
     turnsCompleted,
+    ...(status === "incomplete" ? { turnsSkipped } : {}),
     finalResult: lastResult,
     timeline,
     evaluations,

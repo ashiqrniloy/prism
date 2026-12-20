@@ -1,5 +1,5 @@
-import type { JsonObject, PackageAPI, ToolDefinition, ToolResult } from "@arnilo/prism";
-import { consultPrompt, generateText, renderSlice, sliceOf, type AdvisorRuntime } from "./consult.js";
+import { type JsonObject, type PackageAPI, renderTranscript, type ToolDefinition, type ToolResult } from "@arnilo/prism";
+import { consultPrompt, generateText, sliceOf, type AdvisorRuntime } from "./consult.js";
 import type { AdvisorConfig } from "./config.js";
 import { eventData } from "./verdict.js";
 
@@ -37,7 +37,7 @@ export function createAdviseTool(prism: PackageAPI<AdvisorConfig>, runtime: Advi
       }
       try {
         const entries = context.session === undefined ? [] : await context.session.entries();
-        const transcript = renderSlice(sliceOf(entries, runtime.context));
+        const transcript = renderTranscript(sliceOf(entries, runtime.context));
         const answer = await generateText(runtime.client, consultPrompt(runtime.instructions, transcript, args.question), {
           maxChars: runtime.adviceMaxChars,
           ...(context.signal === undefined ? {} : { signal: context.signal }),

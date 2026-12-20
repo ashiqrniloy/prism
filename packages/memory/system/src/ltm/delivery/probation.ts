@@ -4,7 +4,7 @@
  * turn clears the recall confidence floor, inside the untrusted envelope, marked `unverified`, within `budgetTokens`,
  * in the tail only: the cached prefix, the standing rules and the directory stay verified-only.
  *
- * Only candidates Rehearsal wrote in the project or user scope, that pass the trust scan, carry no flag, no harmful
+ * Only candidates Rehearsal or Sleep wrote in the project or user scope, that pass the trust scan, carry no flag, no harmful
  * evidence and no reconsolidation mark. No model call.
  *
  * The query is the opening turn's cues, not the whole line (plan 219.2 Task 3). Lexical confidence is matched query
@@ -52,8 +52,8 @@ export const PROBATION_SHARE_FLOOR = 0.34;
 export const PROBATION_GROUP_TERMS = 2;
 /** A fallback term (no explicit cue in the turn) is at least this long: short words are the noise the floor keeps out. */
 const PROBATION_FALLBACK_MIN_CHARS = 4;
-/** The writers whose candidates may enter probation. Sleep (plan 222) joins when it writes. */
-const PROBATION_WRITERS: ReadonlySet<string> = new Set(["rehearsal"]);
+/** The writers whose candidates may enter probation: Rehearsal, and Sleep's semanticized notes (plan 221 Task 4). */
+const PROBATION_WRITERS: ReadonlySet<string> = new Set(["rehearsal", "sleep"]);
 const PROBATION_SCOPES: ReadonlySet<string> = new Set(["project", "path", "user"]);
 const PROBATION_KINDS: readonly MemoryNoteKind[] = ["fact", "preference", "decision", "procedure"];
 const PROBATION_HEADER =
@@ -74,7 +74,7 @@ export function resolveFabricProbationOptions(
 }
 
 /**
- * Whether a recall hit may be delivered on probation: a clean Rehearsal candidate in the project or user scope whose
+ * Whether a recall hit may be delivered on probation: a clean Rehearsal or Sleep candidate in the project or user scope whose
  * own term share clears `floor` ({@link PROBATION_SHARE_FLOOR}).
  */
 export function probationEligible(hit: MemoryNoteHit, floor: number = PROBATION_SHARE_FLOOR): boolean {

@@ -15,6 +15,13 @@ export const HOOK_EVENT_NAMES = ["SessionStart", "UserPromptSubmit", "PreToolUse
 
 export type HookEventName = (typeof HOOK_EVENT_NAMES)[number];
 
+/**
+ * What a failed handler (timeout, spawn error, exit code other than 0 or 2, malformed or truncated output) means.
+ * `"continue"` (default, the Claude/Codex behavior): a warning, and the event proceeds. `"block"`: the event is
+ * refused as if the handler had blocked. Synchronous handlers only.
+ */
+export type HookFailurePolicy = "continue" | "block";
+
 /** Config-level failure. Always thrown, never degraded to "no hooks configured". */
 export class HooksConfigError extends Error {
   readonly code = "ERR_PRISM_HOOKS_CONFIG";
@@ -36,6 +43,8 @@ export interface CommandHookHandler {
   readonly statusMessage?: string;
   /** Per-handler inline cap override in estimated tokens; `0` = unlimited (Codex sets it per handler). */
   readonly additionalContextLimit?: number;
+  /** Fail closed: a failed handler blocks the event. Default `"continue"`. */
+  readonly onFailure?: HookFailurePolicy;
 }
 
 /** Handler that calls a host-provided MCP client tool. `${field.path}` templates substitute into `input`. */
@@ -48,6 +57,8 @@ export interface McpToolHookHandler {
   readonly async?: boolean;
   /** Per-handler inline cap override in estimated tokens; `0` = unlimited (Codex sets it per handler). */
   readonly additionalContextLimit?: number;
+  /** Fail closed: a failed handler blocks the event. Default `"continue"`. */
+  readonly onFailure?: HookFailurePolicy;
 }
 
 export type HookHandler = CommandHookHandler | McpToolHookHandler;
@@ -98,6 +109,14 @@ function parseHandlerLimit(value: unknown, where: string): number | undefined {
   return value;
 }
 
+function parseOnFailure(value: Record<string, unknown>, where: string): { readonly onFailure?: HookFailurePolicy } {
+  const policy = value.onFailure;
+  if (policy === undefined) return {};
+  if (policy !== "continue" && policy !== "block") fail(`${where}: onFailure must be "continue" or "block"`);
+  if (policy === "block" && value.async === true) fail(`${where}: onFailure "block" needs a synchronous handler (async is true)`);
+  return { onFailure: policy };
+}
+
 function parseHandler(value: unknown, where: string): HookHandler {
   if (!isPlainObject(value)) fail(`${where}: handler must be an object`);
   const type = value.type;
@@ -129,6 +148,7 @@ function parseHandler(value: unknown, where: string): HookHandler {
       ...(value.additionalContextLimit === undefined
         ? {}
         : { additionalContextLimit: parseHandlerLimit(value.additionalContextLimit, where) }),
+      ...parseOnFailure(value, where),
     };
   }
   if (type === "mcp_tool") {
@@ -147,6 +167,7 @@ function parseHandler(value: unknown, where: string): HookHandler {
       ...(value.additionalContextLimit === undefined
         ? {}
         : { additionalContextLimit: parseHandlerLimit(value.additionalContextLimit, where) }),
+      ...parseOnFailure(value, where),
     };
   }
   fail(`${where}: unsupported handler type ${JSON.stringify(type)} (expected "command" or "mcp_tool")`);

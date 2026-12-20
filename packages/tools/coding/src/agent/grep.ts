@@ -2,13 +2,17 @@
  * `grep` tool: bounded repository text search. Regex by default, run in a terminate-able worker;
  * `literal: true` matches the pattern's characters on the main thread. Output is ripgrep-style.
  */
+import { join } from "node:path";
 import type { JsonObject, ToolDefinition, ToolExecutionContext, ToolResult } from "@arnilo/prism";
+import type { ReadRootsFn } from "../paths.js";
 import { CODING_OBSERVATION_EFFECT } from "./effects.js";
 import type { ExecutionPolicy } from "./execution-policy.js";
 import { enforceExecutionPolicy } from "./execution-policy.js";
 import { validateGlobPattern } from "./glob-match.js";
 import { type CodingArgCeilings, resolveCodingArgCeilings, validateCodingLimit, validateCodingLimitAllowZero } from "./limits.js";
 import { resolveToCwd } from "./path-utils.js";
+import { isPathInsideRoot } from "./repository/path.js";
+import { searchWithRipgrep } from "./repository/ripgrep.js";
 import {
   createLocalRepositoryOperations,
   filterSkippedPaths,
@@ -40,6 +44,19 @@ export interface GrepToolOptions {
   ceilings?: CodingArgCeilings;
   /** Files a directory walk skips (the package passes its protected read list); counted as `filesSkippedProtected`. */
   skipPath?: RepositoryPathSkip;
+  /**
+   * Read-only roots beside `cwd`, asked per call with the caller's session (the package passes the
+   * session's shell spill directory, plan 258 Task 2). A `path` inside one is searched with that root
+   * as the search root, and matches are reported by absolute path. Default: none.
+   */
+  readRoots?: ReadRootsFn;
+  /**
+   * Absolute path of `rg` (the package resolves it once at setup with `findRipgrep`; plan 258 Task 9).
+   * When set, a literal-mode search of a directory under `cwd` runs `rg --json`, which honours
+   * `.gitignore`, `.ignore` and `.rgignore`; a search `rg` cannot run uses `operations`. Metadata
+   * `engine` says which ran. Default: unset (the JS scan only).
+   */
+  ripgrepPath?: string;
 }
 
 const ALL_MODES: readonly RepoSearchMode[] = ["literal", "indexed_literal", "semantic"];
@@ -147,8 +164,13 @@ function parseOutputMode(value: unknown): RepoSearchOutputMode {
   throw new Error(`unsupported outputMode: ${String(value)}`);
 }
 
-function buildSearchMetadata(result: RepositorySearchResult, outputMode: RepoSearchOutputMode): Record<string, unknown> {
+function buildSearchMetadata(
+  result: RepositorySearchResult,
+  outputMode: RepoSearchOutputMode,
+  engine: "rg" | "js" | undefined,
+): Record<string, unknown> {
   const base: Record<string, unknown> = {
+    ...(engine !== undefined ? { engine } : {}),
     outputMode,
     truncated: result.truncated,
     truncatedBy: result.truncatedBy,
@@ -290,17 +312,21 @@ export function createGrepTool(cwd: string, options?: GrepToolOptions): ToolDefi
     maxContextLines: options?.maxContextLines ?? options?.repository?.maxContextLines,
     exclude: options?.exclude ?? options?.repository?.exclude,
   });
-  const ops = options?.operations ?? createLocalRepositoryOperations(limits);
+  const localOps = createLocalRepositoryOperations(limits);
+  const ops = options?.operations ?? localOps;
   const ceilings = resolveCodingArgCeilings(options?.ceilings);
   const modes = validateModes(options?.modes);
   const indexedEnabled = modes.some((m) => m !== "literal");
+  const ripgrepPath = options?.ripgrepPath;
   const modeDescriptions = modes.map((m) => (m === "literal" ? "literal substring match only" : INDEX_MODE_LABEL[m])).join("; ");
 
   const properties: JsonObject = {
     pattern: {
       type: "string",
       description:
-        'Regular expression (JavaScript syntax) to search for, e.g. "function \\\\w+". Set literal: true to match these characters as plain text.',
+        ripgrepPath !== undefined
+          ? 'Regular expression to search for, e.g. "function \\\\w+". Runs in ripgrep (Rust regex syntax: no lookaround or backreferences); a pattern ripgrep rejects runs as a JavaScript regex instead. Set literal: true to match these characters as plain text.'
+          : 'Regular expression (JavaScript syntax) to search for, e.g. "function \\\\w+". Set literal: true to match these characters as plain text.',
     },
     literal: { type: "boolean", description: "Match pattern as literal text instead of a regular expression (default false)" },
     path: { type: "string", description: "Workspace-relative directory or file to search (default: workspace root)" },
@@ -331,7 +357,7 @@ export function createGrepTool(cwd: string, options?: GrepToolOptions): ToolDefi
     kind: "search",
     effect: CODING_OBSERVATION_EFFECT,
     effects: ["read"],
-    description: `Search text files under the workspace with a regular expression (or literal text). Output is ripgrep-style: "path:line:text" for a match, "path-line-text" for context (context: N), "--" between groups. A regex runs in a worker, so a pathological pattern is terminated at the search time limit. Use outputMode "files_with_matches" for paths only or "count" for totals. Skips binary files, excluded basenames (default: ${limits.exclude.join(", ")}), and hidden names unless includeHidden is true. Does not follow symlinks. Caps matches/scanned bytes/time.${indexedEnabled ? ` Modes: ${modeDescriptions}. Index results are untrusted host index output and may be stale; verify before mutation.` : ""}`,
+    description: `Search text files under the workspace with a regular expression (or literal text). Output is ripgrep-style: "path:line:text" for a match, "path-line-text" for context (context: N), "--" between groups. A regex runs in a worker, so a pathological pattern is terminated at the search time limit. Use outputMode "files_with_matches" for paths only or "count" for totals. Skips binary files, excluded basenames (default: ${limits.exclude.join(", ")}), and hidden names unless includeHidden is true.${ripgrepPath !== undefined ? " Skips files ignored by .gitignore, .ignore and .rgignore." : ""} Does not follow symlinks. Caps matches/scanned bytes/time.${indexedEnabled ? ` Modes: ${modeDescriptions}. Index results are untrusted host index output and may be stale; verify before mutation.` : ""}`,
     parameters: {
       type: "object",
       properties: { ...properties, ...modeProperty },
@@ -409,61 +435,102 @@ export function createGrepTool(cwd: string, options?: GrepToolOptions): ToolDefi
       if (!policyCheck.allowed) return policyCheck.result;
 
       const deadlineAt = Date.now() + limits.maxTimeMs;
-      let worker: RegexWorker | undefined;
-      let matcher: RepositoryFileMatcher | undefined;
-      if (literal) {
-        matcher = literalMatcher(pattern, caseSensitive, limits.maxPatternBytes, limits.maxLineBytes);
-      } else if (!indexedEnabled || mode === "literal") {
-        const regexWorker = new RegexWorker(pattern, caseSensitive, limits.maxLineBytes);
-        worker = regexWorker;
-        try {
-          await regexWorker.start();
-        } catch (error) {
-          await regexWorker.terminate();
-          return errorResult(toolCallId, error instanceof Error ? error.message : String(error));
+
+      // A path outside `cwd` but inside a read-only root (a spill directory) is searched under that root.
+      let searchRoot = cwd;
+      if (path !== undefined && options?.readRoots !== undefined) {
+        const expanded = resolveToCwd(path, cwd);
+        if (!isPathInsideRoot(cwd, expanded)) {
+          searchRoot = options.readRoots({ sessionId: context.sessionId }).find((root) => isPathInsideRoot(root, expanded)) ?? cwd;
         }
-        matcher = async (text, context) => {
-          try {
-            return await regexWorker.match(text, context, deadlineAt - Date.now());
-          } catch (error) {
-            if (error instanceof GrepTimeout) {
-              await regexWorker.terminate();
-              throw new RepositoryError("Repository operation exceeded time limit");
-            }
-            throw error;
-          }
-        };
       }
 
+      let worker: RegexWorker | undefined;
       try {
-        let result = await ops.search({
-          root: cwd,
-          query: pattern,
-          path,
-          mode,
-          outputMode,
-          caseSensitive,
-          includeHidden,
-          exclude: limits.exclude,
-          glob,
-          matcher,
-          context: contextLines,
-          maxMatches: maxMatches ?? limits.maxMatches,
-          ...(options?.skipPath !== undefined ? { skipPath: options.skipPath } : {}),
-          signal: context.signal,
-          deadlineMs: Math.max(0, deadlineAt - Date.now()),
-        });
+        let result: RepositorySearchResult | undefined;
+        let engine: "rg" | "js" | undefined = mode === "literal" ? "js" : undefined;
+        if (ripgrepPath !== undefined && mode === "literal" && searchRoot === cwd) {
+          const outcome = await searchWithRipgrep(
+            ripgrepPath,
+            {
+              root: cwd,
+              ...(path !== undefined ? { path } : {}),
+              query: pattern,
+              regex: !literal,
+              caseSensitive,
+              includeHidden,
+              exclude: limits.exclude,
+              ...(glob !== undefined ? { glob } : {}),
+              context: contextLines,
+              maxMatches: maxMatches ?? limits.maxMatches,
+              ...(options?.skipPath !== undefined ? { skipPath: options.skipPath } : {}),
+              ...(context.signal !== undefined ? { signal: context.signal } : {}),
+              deadlineMs: Math.max(0, deadlineAt - Date.now()),
+            },
+            limits,
+          );
+          if (outcome.kind === "result") {
+            result = outcome.result;
+            engine = "rg";
+          }
+        }
+
+        if (result === undefined) {
+          let matcher: RepositoryFileMatcher | undefined;
+          if (literal) {
+            matcher = literalMatcher(pattern, caseSensitive, limits.maxPatternBytes, limits.maxLineBytes);
+          } else if (!indexedEnabled || mode === "literal") {
+            const regexWorker = new RegexWorker(pattern, caseSensitive, limits.maxLineBytes);
+            worker = regexWorker;
+            try {
+              await regexWorker.start();
+            } catch (error) {
+              return errorResult(toolCallId, error instanceof Error ? error.message : String(error));
+            }
+            matcher = async (text, context) => {
+              try {
+                return await regexWorker.match(text, context, deadlineAt - Date.now());
+              } catch (error) {
+                if (error instanceof GrepTimeout) {
+                  await regexWorker.terminate();
+                  throw new RepositoryError("Repository operation exceeded time limit");
+                }
+                throw error;
+              }
+            };
+          }
+          // A read root is a host directory outside the workspace: a workspace backend cannot enumerate it.
+          result = await (searchRoot === cwd ? ops : localOps).search({
+            root: searchRoot,
+            query: pattern,
+            path,
+            mode,
+            outputMode,
+            caseSensitive,
+            includeHidden,
+            exclude: limits.exclude,
+            glob,
+            matcher,
+            context: contextLines,
+            maxMatches: maxMatches ?? limits.maxMatches,
+            ...(options?.skipPath !== undefined ? { skipPath: options.skipPath } : {}),
+            signal: context.signal,
+            deadlineMs: Math.max(0, deadlineAt - Date.now()),
+          });
+        }
         if (options?.skipPath !== undefined && result.filesSkippedProtected === undefined) {
           // A backend that ignores `skipPath` (host index, custom operations): drop its skipped files here.
-          const start = toRepoRelative(cwd, resolveToCwd(path ?? ".", cwd));
+          const start = toRepoRelative(searchRoot, resolveToCwd(path ?? ".", cwd));
           const filtered = filterSkippedPaths(result.matches, (match) => match.path, options.skipPath, start);
           result = { ...result, matches: filtered.kept, filesSkippedProtected: filtered.skipped };
         }
+        if (searchRoot !== cwd)
+          result = { ...result, matches: result.matches.map((match) => ({ ...match, path: join(searchRoot, match.path) })) };
         return {
           toolCallId,
           name: "grep",
           content: [{ type: "text", text: formatSearchResult(result, outputMode) }],
-          metadata: buildSearchMetadata(result, outputMode),
+          metadata: buildSearchMetadata(result, outputMode, engine),
         };
       } catch (error) {
         const message = error instanceof RepositoryError ? error.message : error instanceof Error ? error.message : String(error);

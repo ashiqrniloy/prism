@@ -2,16 +2,17 @@
  * Plan 188.4 Task 4: archiving needs both strengths low and a grace window of scope sessions,
  * never sets `validTo`, stays searchable, and a later citation revives the note.
  */
-import assert from "node:assert/strict";
+
 import { describe, it } from "bun:test";
+import assert from "node:assert/strict";
 import { createMemoryVectorStore } from "@arnilo/prism-memory-system/core";
-import { createLongTermMemory } from "../../create.js";
 import { parseMemoryNoteMetadata } from "../../../index.js";
-import { createFabricLifecycle } from "../index.js";
-import { DEFAULT_ARCHIVE_CONFIG, shouldArchive } from "../archive.js";
-import { storageStrength } from "../index.js";
+import { forgetPass } from "../../__tests__/forget-pass.js";
+import { createLongTermMemory } from "../../create.js";
 import { createMemory } from "../../memory.js";
 import type { MemoryNoteMetadata, MemoryNoteUseEvent } from "../../types.js";
+import { DEFAULT_ARCHIVE_CONFIG, shouldArchive } from "../archive.js";
+import { createFabricLifecycle, storageStrength } from "../index.js";
 
 const AT = "2026-01-01T00:00:00.000Z";
 
@@ -94,7 +95,7 @@ describe("shouldArchive (plan 188.4 Task 4)", () => {
     const noteHit = await fabric.remember({ kind: "fact", content: "held deploy doctrine" });
     await fabric.forget({ id: noteHit.id, hold: true });
     await advance(store, 200);
-    assert.equal((await fabric.maintain()).archived, 0);
+    assert.equal((await forgetPass(fabric)).archived, 0);
     assert.equal((await memory.getEntry(noteHit.id))?.metadata?.status, undefined, "a held note keeps its status");
   });
 
@@ -109,7 +110,7 @@ describe("shouldArchive (plan 188.4 Task 4)", () => {
     const recent = await fabric.remember({ kind: "fact", content: "fresh rollback ritual" });
     await advance(store, 200);
 
-    assert.deepEqual(await fabric.maintain(), {
+    assert.deepEqual(await forgetPass(fabric), {
       archived: 1,
       merged: 0,
       evicted: 0,

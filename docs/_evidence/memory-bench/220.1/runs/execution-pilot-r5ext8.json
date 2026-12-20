@@ -1,0 +1,221 @@
+{
+  "kind": "220.1-m41-run",
+  "journal": {
+    "campaignId": "campaign-bcbfd2beb412",
+    "status": "finished",
+    "ceiling": 400000000,
+    "spend": 295595012,
+    "attempts": [
+      {
+        "attemptId": "220.1-m41p.sv.ama-bench.RT@1",
+        "jobId": "220.1-m41p.sv.ama-bench.RT",
+        "status": "abandoned",
+        "usageComplete": true,
+        "reservedInputTokens": 20500000,
+        "confirmedInputTokens": 7183448
+      },
+      {
+        "attemptId": "220.1-m41p.sv.frontiermemory.RT@1",
+        "jobId": "220.1-m41p.sv.frontiermemory.RT",
+        "status": "abandoned",
+        "usageComplete": true,
+        "reservedInputTokens": 100500000,
+        "confirmedInputTokens": 5935213
+      },
+      {
+        "attemptId": "220.1-m41p.sv.frontiermemory.RT@2",
+        "jobId": "220.1-m41p.sv.frontiermemory.RT",
+        "status": "abandoned",
+        "usageComplete": true,
+        "reservedInputTokens": 100500000,
+        "confirmedInputTokens": 1261760
+      },
+      {
+        "attemptId": "220.1-m41p.sv.frontiermemory.RT@3",
+        "jobId": "220.1-m41p.sv.frontiermemory.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 100500000,
+        "confirmedInputTokens": 81350763
+      },
+      {
+        "attemptId": "220.1-m41p.sv.ama-bench.RT@2",
+        "jobId": "220.1-m41p.sv.ama-bench.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 20500000,
+        "confirmedInputTokens": 1586577
+      },
+      {
+        "attemptId": "220.1-m41p.sv.ama-bench.mem0@1",
+        "jobId": "220.1-m41p.sv.ama-bench.mem0",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 20500000,
+        "confirmedInputTokens": 3046163
+      },
+      {
+        "attemptId": "220.1-m41p.sv.ama-bench.memory-off@1",
+        "jobId": "220.1-m41p.sv.ama-bench.memory-off",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 20500000,
+        "confirmedInputTokens": 128568
+      },
+      {
+        "attemptId": "220.1-m41p.sv.frontiermemory.mem0@1",
+        "jobId": "220.1-m41p.sv.frontiermemory.mem0",
+        "status": "abandoned",
+        "usageComplete": true,
+        "reservedInputTokens": 100500000,
+        "confirmedInputTokens": 52645608
+      },
+      {
+        "attemptId": "220.1-m41p.sv.frontiermemory.mem0@2",
+        "jobId": "220.1-m41p.sv.frontiermemory.mem0",
+        "status": "abandoned",
+        "usageComplete": true,
+        "reservedInputTokens": 100500000,
+        "confirmedInputTokens": 4608258
+      },
+      {
+        "attemptId": "220.1-m41p.sv.frontiermemory.mem0@3",
+        "jobId": "220.1-m41p.sv.frontiermemory.mem0",
+        "status": "abandoned",
+        "usageComplete": true,
+        "reservedInputTokens": 100500000,
+        "confirmedInputTokens": 41115586
+      },
+      {
+        "attemptId": "220.1-m41p.sv.frontiermemory.memory-off@1",
+        "jobId": "220.1-m41p.sv.frontiermemory.memory-off",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 100500000,
+        "confirmedInputTokens": 8742180
+      },
+      {
+        "attemptId": "220.1-m41p.sv.ama-bench.+all-41@1",
+        "jobId": "220.1-m41p.sv.ama-bench.+all-41",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 20500000,
+        "confirmedInputTokens": 7947848
+      },
+      {
+        "attemptId": "220.1-m41p.sv.frontiermemory.+all-41@1",
+        "jobId": "220.1-m41p.sv.frontiermemory.+all-41",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 100500000,
+        "confirmedInputTokens": 80043040
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "220.1-m41p.sv.frontiermemory.RT",
+      "attemptId": "220.1-m41p.sv.frontiermemory.RT@1",
+      "status": "transient-retry",
+      "cause": "transient",
+      "usageComplete": true,
+      "charged": 5935213
+    },
+    {
+      "id": "220.1-m41p.sv.frontiermemory.RT",
+      "attemptId": "220.1-m41p.sv.frontiermemory.RT@2",
+      "status": "transient-retry",
+      "cause": "transient",
+      "usageComplete": true,
+      "charged": 1261760
+    },
+    {
+      "id": "220.1-m41p.sv.ama-bench.RT",
+      "attemptId": "220.1-m41p.sv.ama-bench.RT@1",
+      "status": "transient-retry",
+      "cause": "transient",
+      "usageComplete": true,
+      "charged": 7183448
+    },
+    {
+      "id": "220.1-m41p.sv.ama-bench.RT",
+      "attemptId": "220.1-m41p.sv.ama-bench.RT@2",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 1586577
+    },
+    {
+      "id": "220.1-m41p.sv.ama-bench.mem0",
+      "attemptId": "220.1-m41p.sv.ama-bench.mem0@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 3046163
+    },
+    {
+      "id": "220.1-m41p.sv.ama-bench.memory-off",
+      "attemptId": "220.1-m41p.sv.ama-bench.memory-off@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 128568
+    },
+    {
+      "id": "220.1-m41p.sv.frontiermemory.mem0",
+      "attemptId": "220.1-m41p.sv.frontiermemory.mem0@1",
+      "status": "transient-retry",
+      "cause": "transient",
+      "usageComplete": true,
+      "charged": 52645608
+    },
+    {
+      "id": "220.1-m41p.sv.frontiermemory.mem0",
+      "attemptId": "220.1-m41p.sv.frontiermemory.mem0@2",
+      "status": "transient-retry",
+      "cause": "transient",
+      "usageComplete": true,
+      "charged": 4608258
+    },
+    {
+      "id": "220.1-m41p.sv.frontiermemory.RT",
+      "attemptId": "220.1-m41p.sv.frontiermemory.RT@3",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 81350763
+    },
+    {
+      "id": "220.1-m41p.sv.frontiermemory.memory-off",
+      "attemptId": "220.1-m41p.sv.frontiermemory.memory-off@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 8742180
+    },
+    {
+      "id": "220.1-m41p.sv.ama-bench.+all-41",
+      "attemptId": "220.1-m41p.sv.ama-bench.+all-41@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 7947848
+    },
+    {
+      "id": "220.1-m41p.sv.frontiermemory.mem0",
+      "attemptId": "220.1-m41p.sv.frontiermemory.mem0@3",
+      "status": "transient-retry",
+      "cause": "transient",
+      "usageComplete": true,
+      "charged": 41115586
+    },
+    {
+      "id": "220.1-m41p.sv.frontiermemory.+all-41",
+      "attemptId": "220.1-m41p.sv.frontiermemory.+all-41@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 80043040
+    }
+  ]
+}

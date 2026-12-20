@@ -3,6 +3,7 @@
  * CDP Runtime/Network events are recorded per page into bounded rings with
  * drain-on-read semantics. Bodies, cookies, and auth headers are NEVER captured.
  */
+import { truncateUtf8 } from "./text.js";
 import type { CdpConsoleEntry, CdpNetworkEntry, PlaywrightCdpSession } from "./types.js";
 
 export interface ObservationRing {
@@ -85,12 +86,6 @@ function previewOf(object: {
     text = object.type ?? "object";
   }
   return truncateUtf8(text, MAX_ARG_PREVIEW_BYTES);
-}
-
-function truncateUtf8(text: string, maxBytes: number): string {
-  const buf = Buffer.from(text, "utf8");
-  if (buf.byteLength <= maxBytes) return text;
-  return `${buf.subarray(0, maxBytes).toString("utf8")}…`;
 }
 
 function truncateText(text: string | undefined, maxBytes: number): string | undefined {

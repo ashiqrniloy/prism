@@ -76,7 +76,7 @@ export function scheduleStore(
   const namespace = "headless.schedules";
   const scoped = (row: CheckpointRecord) =>
     row.tenantId === scope.tenantId && row.accountId === scope.accountId && row.userId === scope.userId;
-  const decode = (row: CheckpointRecord): ScheduleState => {
+  const validate = (row: CheckpointRecord): ScheduleState => {
     const s = row.value as ScheduleState;
     const date = (value: unknown) => typeof value === "string" && Number.isFinite(Date.parse(value));
     if (
@@ -102,6 +102,17 @@ export function scheduleStore(
     }
     return structuredClone(s);
   };
+  // Decoded rows by schedule id, valid while the row's `(version, updatedAt)` is unchanged: a wake that
+  // lists, filters and claims reads each row's state once, and an unchanged row is not decoded again.
+  // Callers treat a decoded state as read-only and copy what they hand out. Each `rows()` scan drops the ids it no longer sees, so the cache holds at most the listed schedules.
+  const decoded = new Map<string, { readonly version: number; readonly updatedAt: string; readonly state: ScheduleState }>();
+  const decode = (row: CheckpointRecord): ScheduleState => {
+    const hit = decoded.get(row.key);
+    if (hit && hit.version === row.version && hit.updatedAt === row.updatedAt && row.namespace === namespace) return hit.state;
+    const state = validate(row);
+    decoded.set(row.key, { version: row.version, updatedAt: row.updatedAt, state });
+    return state;
+  };
   // A bad row stays bad until rewritten: report it once per version, not on every loop pass.
   const reported = new Set<string>();
   return {
@@ -114,11 +125,13 @@ export function scheduleStore(
     },
     async rows() {
       const rows: CheckpointRecord[] = [];
+      const seen = new Set<string>();
       let cursor: string | undefined;
       do {
         const page = await checkpoints.listCheckpoints({ ...scope, namespace, limit: 1000, ...(cursor === undefined ? {} : { cursor }) });
         for (const row of page.items) {
           if (!scoped(row)) continue;
+          seen.add(row.key);
           try {
             decode(row);
           } catch (error) {
@@ -134,7 +147,14 @@ export function scheduleStore(
         }
         cursor = page.nextCursor;
       } while (cursor !== undefined);
+      for (const id of decoded.keys()) if (!seen.has(id)) decoded.delete(id);
       return rows;
+    },
+    /** Schedules that are not deleted. One scan; each row's state comes from the decode cache. */
+    async count() {
+      let count = 0;
+      for (const row of await this.rows()) if (decode(row).status !== "deleted") count += 1;
+      return count;
     },
     save(state: ScheduleState, version: number) {
       return checkpoints.saveCheckpoint({

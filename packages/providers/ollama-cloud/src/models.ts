@@ -1,12 +1,11 @@
-import { type JsonObject, type JsonValue, type ModelConfig, redactSecrets, trimTrailingSlashes } from "@arnilo/prism";
+import { type JsonObject, type JsonValue, type ModelConfig, trimTrailingSlashes } from "@arnilo/prism";
 import {
-  providerHttpError,
+  providerHttpErrorMapper,
   readBoundedResponseJson,
   readBoundedResponseText,
-  parseRetryAfterMs,
+  type SecretSource,
   snapThinkingLevel,
   type ThinkingCompatFamily,
-  type SecretSource,
 } from "@arnilo/prism/provider-kit";
 
 /** Ollama Cloud host root; the native route uses `/api/chat`, the compat route `/v1/chat/completions`. */
@@ -29,6 +28,8 @@ export interface OllamaCloudModelConfig extends Omit<ModelConfig, "provider" | "
 }
 
 export interface ListOllamaCloudModelsOptions {
+  /** The `/api/tags` body ceiling (`transport.maxCatalogBytes`); defaults to the transport's non-streamed body bound (64 KiB). */
+  readonly maxBodyBytes?: number;
   readonly apiKey?: SecretSource;
   readonly fetch?: typeof fetch;
   readonly baseUrl?: string;
@@ -253,6 +254,7 @@ export async function listOllamaCloudModels(options: ListOllamaCloudModelsOption
     headers,
     secrets: [token],
     signal: options.signal,
+    ...(options.maxBodyBytes === undefined ? {} : { maxBodyBytes: options.maxBodyBytes }),
   });
   if (!Array.isArray(tags.models)) throw new Error("Ollama Cloud model discovery response missing models array");
 
@@ -265,6 +267,7 @@ export async function listOllamaCloudModels(options: ListOllamaCloudModelsOption
       const entry = entries[index]!;
       const id = entry.model ?? entry.name;
       if (!id) throw new Error("Ollama Cloud model discovery entry missing model id");
+      // One failing `/api/show` keeps that model with the `/api/tags` fields and no limits, not an empty catalog.
       const show = await requestJson<OllamaCloudShowEntry>(options.fetch ?? fetch, `${baseUrl}/api/show`, {
         provider,
         method: "POST",
@@ -272,6 +275,9 @@ export async function listOllamaCloudModels(options: ListOllamaCloudModelsOption
         body: JSON.stringify({ model: id }),
         secrets: [token],
         signal: options.signal,
+      }).catch((error: unknown) => {
+        if (options.signal?.aborted) throw error;
+        return undefined;
       });
       models[index] = mapOllamaCloudModel(entry, show, { provider });
     }
@@ -366,6 +372,9 @@ function balanceWindow(value: unknown): OllamaCloudBalanceWindow | undefined {
   return { remainingPercent: record.remaining_percent, resetsAt: record.resets_at };
 }
 
+/** Catalog errors carry no hint: the body says what failed (`providerHttpError` redacts it). */
+const ollamaCloudCatalogHttpError = providerHttpErrorMapper({ name: "Ollama Cloud" });
+
 async function requestJson<T>(
   fetchImpl: typeof fetch,
   url: string,
@@ -376,6 +385,7 @@ async function requestJson<T>(
     readonly body?: string;
     readonly secrets: readonly (string | undefined)[];
     readonly signal?: AbortSignal;
+    readonly maxBodyBytes?: number;
   },
 ): Promise<T> {
   const response = await fetchImpl(url, {
@@ -386,12 +396,10 @@ async function requestJson<T>(
   });
   if (!response.ok) {
     const bodyText = await readBoundedResponseText(response, { secrets: options.secrets });
-    throw providerHttpError(
-      "Ollama Cloud",
-      { status: response.status, code: response.status, retryAfterMs: parseRetryAfterMs(response.headers) },
-      `${redactSecrets(bodyText, options.secrets)}`,
-      options.secrets,
-    );
+    throw ollamaCloudCatalogHttpError(response, bodyText, options.secrets);
   }
-  return readBoundedResponseJson<T>(response, { signal: options.signal });
+  return readBoundedResponseJson<T>(response, {
+    signal: options.signal,
+    ...(options.maxBodyBytes === undefined ? {} : { maxResponseBodyBytes: options.maxBodyBytes }),
+  });
 }

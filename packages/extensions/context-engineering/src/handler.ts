@@ -22,19 +22,20 @@ import type {
   SessionLog,
   SessionState,
 } from "@arnilo/prism";
-import { AttentionBudgetError, compileAttention, type AttentionCompilation, type AttentionFoldLedger } from "./attention.js";
+import { AttentionBudgetError, type AttentionCompilation, compileAttention } from "./attention.js";
 import type { AttentionCompiler } from "./attention-types.js";
 import { applyDraftBudget, ContextBudgetError } from "./budget.js";
 import type { ContextEngineeringConfig, ResolvedContextEngineeringConfig } from "./config.js";
 import {
   foldToolResultHistory,
   planToolResultFoldBatch,
-  resolveToolResultFold,
   type ResolvedToolResultFoldOptions,
+  resolveToolResultFold,
   type ToolResultFoldInput,
 } from "./fold.js";
-import { readActivatedNames, readAttentionState, readFoldFrontier, readLedger, writeFoldFrontier, writeFrontier } from "./state.js";
+import { type FoldRowCache, readFoldBodies } from "./fold-row.js";
 import type { SearchToolsWiring } from "./search-tools.js";
+import { readActivatedNames, readAttentionState, readFoldFrontier, writeFoldFrontier, writeFrontier } from "./state.js";
 import { selectDisclosedTools } from "./tool-search.js";
 
 /** The lowest first-party priority: nothing else registered by a package runs after this one. */
@@ -63,16 +64,25 @@ export type ContextEngineeringHandler = (draft: ContextDraft, context: HookConte
 
 export function createContextEngineeringHandler(deps: ContextEngineeringHandlerDeps): ContextEngineeringHandler {
   const { config, prism } = deps;
+  const sessions = new Map<string, { rows: FoldRowCache; bodies: Map<string, string> }>();
+  if (config.fold) prism.hooks.on("session.closed", (event) => void sessions.delete(event.sessionId));
   return async (draft, context) => {
     const session = context.session;
     // Without a session there is no per-session state to read or write, so the handler changes
     // nothing rather than folding into a state it cannot remember.
     if (!session) return undefined;
     const turn = currentTurnOf(draft.messages);
-    const ledger = readLedger(deps.foldLog.entries(session));
-    const fold = config.fold
-      ? resolveToolResultFold({ ...config.fold, summarize: cachedSummarize(deps, config, session, ledger) }, undefined)
-      : undefined;
+    let fold: ResolvedToolResultFoldOptions | undefined;
+    if (config.fold) {
+      let cache = sessions.get(session.id);
+      if (!cache) {
+        const entries = config.fold.summarize === "truncate" ? [] : deps.foldLog.entries(session);
+        cache = { rows: new Map(), bodies: readFoldBodies(entries) };
+        sessions.set(session.id, cache);
+      }
+      const summarize = cachedSummarize(deps, config, session, cache.bodies, context.signal);
+      fold = { ...resolveToolResultFold({ ...config.fold, summarize })!, rowCache: cache.rows };
+    }
 
     // --- Stage 1: fold old tool results. Provider view only; the store keeps the full result.
     // Batch mode (clearAtLeastTokens > 0) folds already-cleared rows every request, and pending
@@ -237,15 +247,24 @@ function cachedSummarize(
   deps: ContextEngineeringHandlerDeps,
   config: ResolvedContextEngineeringConfig,
   session: SessionContext,
-  ledger: AttentionFoldLedger,
+  bodies: Map<string, string>,
+  signal?: AbortSignal,
 ): (input: ToolResultFoldInput) => Promise<string> | string {
   const summarize = deps.summarizeFor(session);
   if (config.fold?.summarize === "truncate") return summarize;
   return async (input) => {
-    const cached = ledger.bodies.get(input.toolCallId);
+    const cached = bodies.get(input.toolCallId);
     if (cached !== undefined) return cached;
-    const body = await summarize(input);
-    ledger.bodies.set(input.toolCallId, body);
+    let body: string;
+    try {
+      body = await summarize(input);
+    } catch {
+      signal?.throwIfAborted();
+      bodies.set(input.toolCallId, "");
+      await deps.foldLog.append(session, { id: input.toolCallId, failed: true });
+      return "";
+    }
+    bodies.set(input.toolCallId, body);
     await deps.foldLog.append(session, { id: input.toolCallId, body: String(body) });
     return body;
   };

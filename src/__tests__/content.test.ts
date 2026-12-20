@@ -4,6 +4,7 @@ import {
   type AudioContent,
   assertDeclaredMediaTypeMatches,
   assertMediaBlocksWithinBounds,
+  assertMessagesSupportModelCapabilities,
   assertModelSupportsContentBlocks,
   assertSsrfAllowedUrl,
   DEFAULT_MAX_AUDIO_DURATION_MS,
@@ -18,6 +19,8 @@ import {
   UnsupportedModalityError,
 } from "../content.js";
 import { assembleProviderInput } from "../input.js";
+import { toolDeclarationTokens } from "../agent-session/session/assemble.js";
+import type { Message, ToolDefinition } from "../contracts.js";
 
 const tinyPdf = Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34]);
 const tinyPdfBase64 = Buffer.from(tinyPdf).toString("base64");
@@ -446,5 +449,42 @@ describe("multimodal content contracts", () => {
     assert.equal(DEFAULT_MAX_MEDIA_ITEM_BYTES, 10_000_000);
     assert.equal(DEFAULT_MAX_MEDIA_REQUEST_BYTES, 32 * 1024 * 1024);
     assert.equal(DEFAULT_MAX_AUDIO_DURATION_MS, 5 * 60 * 1000);
+  });
+
+  it("capability_check_skips_when_no_modalities_declared", () => {
+    // Plan 255 Task 11: with no declared input modalities the per-request check reads nothing; a message whose
+    // content throws on read proves it was not walked. With modalities declared it walks in place and skips tool rows.
+    const untouchable = {
+      role: "user",
+      get content(): never {
+        throw new Error("walked");
+      },
+    } as unknown as Message;
+    assert.doesNotThrow(() => assertMessagesSupportModelCapabilities({ provider: "demo", model: "undeclared" }, [untouchable]));
+    assert.doesNotThrow(() =>
+      assertMessagesSupportModelCapabilities({ provider: "demo", model: "empty", capabilities: { input: [] } }, [untouchable]),
+    );
+    const textOnly = { provider: "demo", model: "text-only", capabilities: { input: ["text"] } };
+    assert.throws(() => assertMessagesSupportModelCapabilities(textOnly, [untouchable]), /walked/);
+    const audio = { type: "audio" as const, mediaType: "audio/wav", data: tinyWavBase64 };
+    assert.throws(() => assertMessagesSupportModelCapabilities(textOnly, [{ role: "user", content: [audio] }]), UnsupportedModalityError);
+    assert.doesNotThrow(() => assertMessagesSupportModelCapabilities(textOnly, [{ role: "tool", content: [audio] } as unknown as Message]));
+  });
+
+  it("overhead_estimate_recomputes_on_new_tools_array", () => {
+    // Plan 255 Task 11: the tool-declaration estimate is kept per `tools` array; a new array is measured afresh.
+    const tool = (name: string, description: string): ToolDefinition => ({
+      name,
+      description,
+      parameters: { type: "object" },
+      execute: async (_args, context) => ({ toolCallId: context.toolCallId, name }),
+    });
+    const tools = [tool("read", "Read a file")];
+    const first = toolDeclarationTokens(tools);
+    assert.ok(first > 0);
+    assert.equal(toolDeclarationTokens(tools), first, "same array, same estimate");
+    const wider = [...tools, tool("write", "Write a file with a much longer description than the first one has")];
+    assert.ok(toolDeclarationTokens(wider) > first, "a new array recomputes");
+    assert.equal(toolDeclarationTokens(undefined), 0);
   });
 });

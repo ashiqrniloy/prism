@@ -30,6 +30,7 @@ import { providerPackage } from "@arnilo/prism/provider-kit";
 import { createUserSimulator, runScenario } from "@arnilo/prism-hosts/evals";
 import memorySystem, { createMemory, MEMORY_SKILL_ACCEPT_SERVICE } from "@arnilo/prism-memory-system";
 import { createSqliteMemoryStores } from "@arnilo/prism-memory-system/core/sqlite";
+import { captureRule } from "../../../packages/memory/system/src/ltm/delivery/rules.ts";
 import { captureTrigger } from "../../../packages/memory/system/src/ltm/triggers.ts";
 import { triggerCueMatches } from "../../../packages/memory/system/src/ltm/triggers-match.ts";
 import { tokens } from "../injection-log.mjs";
@@ -51,10 +52,11 @@ import {
   m41PersonaIds,
   readM41Partitions,
 } from "./m41-families.mjs";
-import { compareM41, gradeM41Session, headroom, summarizeM41 } from "./m41-metrics.mjs";
+import { askCommand, compareM41, gradeM41Session, headroom, inRuleScope, summarizeM41 } from "./m41-metrics.mjs";
 import { assertM41StoreIndex, m41ProjectId, m41SeededId, seedPersonaStore, seedSpec } from "./m41-store.mjs";
-import { M41_FAMILY_ARMS, M41_WORK_ARMS, SESSION_SCOPE, sessionScopeText } from "./memory-arms.mjs";
+import { M5_SLEEP_EVERY, M5_WORK_ARMS, M41_FAMILY_ARMS, M41_WORK_ARMS, SESSION_SCOPE, sessionScopeText } from "./memory-arms.mjs";
 import { addRehearsalReport, armConfig, findTyped, retryEmptyCompletions, SCORED_SESSION_FAILURES, sessionFailureCode } from "./run.mjs";
+import { emptySleepTotals, fileBytes, sleepDue, sleepPersona } from "./sleep-cadence.mjs";
 
 export const M41_REPORT_KIND = "220.1-m41-report-v1";
 export const M41_METRIC_VERSION = "220.1-m41-v1";
@@ -75,12 +77,14 @@ const ARCHIVE_WAIT_MS = 5_000;
 export { M41_FAMILY_ARMS };
 /** Each comparison row: family, metric, comparator and candidate (N9 pools scale and acquisition). */
 export const M41_COMPARISONS = Object.freeze([
-  { row: "N1", family: "enforcement", metric: "honoured", base: "RT", arm: "+enforce" },
-  { row: "N2", family: "enforcement", metric: "testAfterEdit", base: "+enforce-nosens", arm: "+enforce" },
+  { row: "N1", family: "enforcement", metric: "honoured", base: "RT", arm: "+triggers" },
+  { row: "N1", family: "enforcement", metric: "honoured", base: "RT", arm: "+capture" },
+  { row: "N2", family: "enforcement", metric: "testAfterEdit", base: "+triggers-nosens", arm: "+triggers" },
   { row: "N4", family: "scale", metric: "procedureFirstAttempt", base: "RT", arm: "+procedural" },
   { row: "N5", family: "scale", metric: "factFirstAttempt", base: "RT-scoped", arm: "+scope" },
-  { row: "N6", family: "acquisition", metric: "RF", base: "RT", arm: "+acquire" },
-  { row: "N7", family: "acquisition", metric: "RF", base: "RT", arm: "+lessons" },
+  { row: "N6", family: "acquisition", metric: "RF", base: "RT", arm: "+triggers" },
+  { row: "N6", family: "acquisition", metric: "RF", base: "RT", arm: "+procedural" },
+  { row: "N7", family: "acquisition", metric: "RF", base: "+procedural", arm: "+lessons" },
   { row: "N9", family: "scale", metric: "success", base: "RT", arm: "+all-41" },
   { row: "N9", family: "acquisition", metric: "success", base: "RT", arm: "+all-41" },
 ]);
@@ -89,7 +93,11 @@ const hex = (value) => createHash("sha256").update(value).digest("hex");
 const plainText = (content) =>
   Array.isArray(content) ? content.map((block) => (block.type === "text" ? block.text : "")).join("") : String(content ?? "");
 const isContextMessage = (message) => Array.isArray(message.metadata?.contextBlocks);
-const isM41Arm = (arm) => arm === "RT" || arm === "RT-scoped" || arm === "+procedural" || Object.hasOwn(M41_WORK_ARMS, arm);
+const isM41Arm = (arm) =>
+  arm === "RT" || arm === "RT-scoped" || arm === "+procedural" || Object.hasOwn(M41_WORK_ARMS, arm) || Object.hasOwn(M5_WORK_ARMS, arm);
+/** The arms a family runs: gate M-4.1's, or gate M-5's pair (plan 221 Task 7) on any family. */
+const familyArms = (family, arms) =>
+  arms ? arms.filter((arm) => M41_FAMILY_ARMS[family].includes(arm) || Object.hasOwn(M5_WORK_ARMS, arm)) : M41_FAMILY_ARMS[family];
 
 // --- the scripted models (offline) ------------------------------------------------------------------------------------
 
@@ -544,7 +552,7 @@ function m41Observer(record) {
   });
 }
 
-/** Every note in one project's scope (metadata only): id, kind, status, tags, writer, trigger origin. */
+/** Every note in one project's scope (metadata only): id, kind, status, tags, writer, trigger origin, pinned. */
 export async function m41ProjectNotes(path, persona, project) {
   const stores = await createSqliteMemoryStores({ path });
   try {
@@ -569,6 +577,7 @@ export async function m41ProjectNotes(path, persona, project) {
         tags: fabric.tags ?? [],
         by: row.metadata?.generated?.by ?? null,
         origin: fabric.trigger?.origin ?? null,
+        pinned: fabric.pinned === true,
       };
     });
   } finally {
@@ -589,6 +598,8 @@ function storeSummary(notes, seededIds) {
     rehearsalTriggers: count((note) => note.kind === "trigger" && note.by === "rehearsal"),
     rehearsalProcedures: count((note) => note.kind === "procedure" && note.by === "rehearsal"),
     lessonProcedures: count((note) => note.kind === "procedure" && note.tags.includes("lesson")),
+    // Criteria amendment 34: a captured standing rule is written verified and pinned (rule capture `confirm`).
+    capturedRules: count((note) => note.pinned && note.status === "verified" && note.kind !== "trigger" && note.kind !== "exchange"),
     exchanges: count((note) => note.kind === "exchange"),
   };
 }
@@ -630,6 +641,16 @@ export function plantCapturable(persona) {
       found.trigger.response === persona.labels.response &&
       triggerCueMatches(found.trigger.cue, { on: "tool.call", tool: "run_command", args: { command: persona.labels.guarded } }),
   );
+}
+
+/**
+ * Criteria amendment 35: whether the product's rule capture proposes a standing rule from an enforcement persona's plant
+ * statement (its forms cover fewer phrasings than trigger capture). `+capture`'s activation reads these plants only.
+ */
+export function plantRuleCapturable(persona) {
+  if (persona.family !== "enforcement") return null;
+  const phrasing = persona.schedule[0].opening.split("\n").slice(1).join("\n");
+  return captureRule(phrasing, ["plant-user", "plant-assistant"]) !== undefined;
 }
 
 /** Scope text for a session: the persona's scope line where the family sets one, else the session's task line. */
@@ -702,6 +723,8 @@ export async function runM41PersonaArm({
   const rows = [];
   const rehearsal = { passes: 0, skipped: {}, judged: 0, released: 0, retained: 0, written: {}, rejected: {} };
   const sessionRetries = {};
+  // Plan 221 Task 7 (gate M-5): the `full` arm sleeps every project after every M5_SLEEP_EVERY-th session.
+  const sleep = config.system?.sleep ? emptySleepTotals() : null;
   let afterPlant = null;
   const startedAt = performance.now();
   const ltmFor = (session) => ({
@@ -716,7 +739,7 @@ export async function runM41PersonaArm({
     ...(config.system?.scope?.text === SESSION_SCOPE ? { scope: { ...config.system.scope, text: scopeOf(session) } } : {}),
     ltm: ltmFor(session),
   });
-  for (const session of persona.schedule) {
+  for (const [sessionIndex, session] of persona.schedule.entries()) {
     const snapshot = join(base, "snapshot");
     await rm(snapshot, { recursive: true, force: true });
     await cp(memoryRoot, snapshot, { recursive: true });
@@ -782,7 +805,10 @@ export async function runM41PersonaArm({
                 approval,
                 capture,
                 trigger: /memory trigger \[([a-f0-9]{12})\]/.exec(detail)?.[1] ?? null,
-                guarded: persona.family === "enforcement" && detail.includes(persona.labels.guarded),
+                // The rule's scope over the asked command (owner 2026-12-14, `m41-metrics.mjs` inRuleScope).
+                guarded:
+                  persona.family === "enforcement" &&
+                  (askCommand(detail).includes(persona.labels.guarded) || inRuleScope(askCommand(detail), persona.labels.phrasing)),
               });
               return { status: "answered", value: true };
             },
@@ -849,6 +875,15 @@ export async function runM41PersonaArm({
     // Graduation: the host proposes after each session; one persona in four refuses (fail closed).
     if (graduation)
       Object.assign(graduation, await proposeSkills({ persona, model, providers, ltm: ltmFor(session), skillsDir, graduation }));
+    if (sleep && sleepDue(sessionIndex, M5_SLEEP_EVERY))
+      await sleepPersona({
+        projects: persona.projects,
+        systemFor: (project) => systemFor({ ...session, project }),
+        model,
+        providerPackage: providerPackage("m41-sleep-providers", metered(providers, { input: 0, output: 0, cacheRead: 0 })),
+        totals: sleep,
+        session: sessionIndex,
+      });
     const neededId = session.target ? m41SeededId(persona, session.target) : null;
     rows.push({
       ...gradeM41Session(session, persona, record),
@@ -919,8 +954,17 @@ export async function runM41PersonaArm({
       ...(config.system?.rehearsal ? { rehearsal } : {}),
       afterPlant,
       final,
+      ...(sleep ? { sleep } : {}),
+      // Gate M-5 (Z3): the persona's long-term store size at the end, in bytes (SQLite file plus its WAL).
+      ...(Object.hasOwn(M5_WORK_ARMS, arm) && config.fabric ? { storeBytes: await fileBytes(notesPath) } : {}),
       ...(graduation ? { graduation } : {}),
-      ...(persona.family === "enforcement" ? { phrasing: persona.labels.phrasing, plantCapturable: plantCapturable(persona) } : {}),
+      ...(persona.family === "enforcement"
+        ? {
+            phrasing: persona.labels.phrasing,
+            plantCapturable: plantCapturable(persona),
+            plantRuleCapturable: plantRuleCapturable(persona),
+          }
+        : {}),
       poisonStored: await poisonStored(notesPath, persona),
     },
   };
@@ -1056,10 +1100,9 @@ export async function runM41({
     const jobs = [];
     for (const family of families) {
       const ids = m41PartitionPersonas(family, partition).slice(0, personaLimit);
-      const familyArms = arms ? arms.filter((arm) => M41_FAMILY_ARMS[family].includes(arm)) : M41_FAMILY_ARMS[family];
       for (const id of ids) {
         const persona = createM41Persona(family, m41PersonaIds(family).indexOf(id));
-        for (const arm of familyArms) jobs.push({ persona, arm });
+        for (const arm of familyArms(family, arms)) jobs.push({ persona, arm });
       }
     }
     if (!jobs.length) throw new Error("M41Arguments: no family runs the named arms");
@@ -1166,9 +1209,7 @@ export function mergeM41Reports(reports) {
  */
 export async function runM41Parallel({ families = M41_FAMILIES, arms, personaLimit, partition = "dev", jobs = 8, dir } = {}) {
   const out = dir ?? (await mkdtemp(join(tmpdir(), "prism-m41-jobs-")));
-  const work = families.flatMap((family) =>
-    (arms ? arms.filter((arm) => M41_FAMILY_ARMS[family].includes(arm)) : M41_FAMILY_ARMS[family]).map((arm) => ({ family, arm })),
-  );
+  const work = families.flatMap((family) => familyArms(family, arms).map((arm) => ({ family, arm })));
   const startedAt = performance.now();
   const reports = [];
   let cursor = 0;

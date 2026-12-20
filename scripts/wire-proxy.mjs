@@ -603,6 +603,13 @@ async function handleExchangeCompletion(params) {
       cacheReadTokens: normalized?.cacheReadTokens ?? 0,
       cacheWriteTokens: normalized?.cacheWriteTokens ?? 0,
       totalTokens: normalized?.totalTokens ?? 0,
+      // Plan 220.1 Task 12: a 2xx reply that reports no usage (OpenCode Go's empty `model_rejected_request` streams)
+      // carries a generous estimate, so a budget can charge it instead of treating the attempt's usage as unknown:
+      // input at half the request bytes (tokens run about a quarter to a third of the bytes), output at the
+      // request's own output cap. The reported fields above stay as the route sent them.
+      ...(resStatus >= 200 && resStatus < 300 && !normalized?.inputTokens
+        ? { usageEstimate: requestUsageEstimate(rawReqBodyText, parsedReqBody) }
+        : {}),
       // Only the allow-listed LiteLLM fields, and only when the gateway actually sent one.
       ...(telemetry.callId ? { callId: telemetry.callId } : {}),
       ...(telemetry.modelId ? { modelId: telemetry.modelId } : {}),
@@ -617,6 +624,16 @@ async function handleExchangeCompletion(params) {
       if (error.code !== "ENOENT") throw error;
     }
   }
+}
+
+/** The upper-bound usage of one request whose reply reported none (see `usageEstimate`). */
+export function requestUsageEstimate(bodyText, body) {
+  const outputCap =
+    body && typeof body === "object" ? (body.max_output_tokens ?? body.max_completion_tokens ?? body.max_tokens) : undefined;
+  return {
+    inputTokens: Math.ceil(Buffer.byteLength(String(bodyText ?? "")) / 2),
+    outputTokens: Number.isSafeInteger(outputCap) && outputCap > 0 ? outputCap : 0,
+  };
 }
 
 // CLI entry point

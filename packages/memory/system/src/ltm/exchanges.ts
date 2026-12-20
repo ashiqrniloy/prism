@@ -275,6 +275,42 @@ export function renderSteps(
   return { block: `${STEPS_HEADING}${lines.join("\n")}`, dropped };
 }
 
+/** One line of a rendered `## Steps` block, read back (plan 221 Task 5: Sleep's `triggers` job). */
+export interface RenderedStep {
+  readonly tool: string;
+  /** Absent when the step kept only its tool and outcome (trust scan or redactor), or took no scalar argument. */
+  readonly argument?: string;
+  readonly outcome: "ok" | "error";
+  readonly error?: string;
+  readonly signature?: string;
+}
+
+const RENDERED_STEP =
+  /^- ([\w.:-]{1,64})(?: `([^`\n]{1,200})`)? → (ok|error)(?:: ([^\n]{1,400}?))? \(entry [^\s(),]{1,128}(?:, failure ([0-9a-f]{12}))?\)$/u;
+
+/**
+ * The steps of an archived exchange's `## Steps` block, in order, as {@link renderSteps} wrote them. Lines that are not
+ * step lines (the "more" line, a hand edit) are skipped; a note without the block has no steps.
+ */
+export function parseRenderedSteps(text: string): readonly RenderedStep[] {
+  const at = text.lastIndexOf(STEPS_HEADING);
+  if (at < 0) return [];
+  const steps: RenderedStep[] = [];
+  for (const line of text.slice(at + STEPS_HEADING.length).split("\n")) {
+    if (line.length > 1_024) continue;
+    const found = RENDERED_STEP.exec(line);
+    if (found === null) continue;
+    steps.push({
+      tool: found[1]!,
+      ...(found[2] === undefined ? {} : { argument: found[2] }),
+      outcome: found[3] as "ok" | "error",
+      ...(found[4] === undefined ? {} : { error: found[4] }),
+      ...(found[5] === undefined ? {} : { signature: found[5] }),
+    });
+  }
+  return steps;
+}
+
 /**
  * The exchange's note id: a function of the session and the two entry ids, so re-archiving the same
  * pair addresses the same note instead of writing a duplicate.

@@ -20,8 +20,19 @@ const STOPWORDS: ReadonlySet<string> = new Set(
 );
 
 /**
- * Conservative English suffix stemming: plurals, `-ing`, `-ed`, `-ly`. It folds the tense and number
- * variants that make two notes about one thing miss each other, and nothing more aggressive.
+ * The analyzer's version. Stores keep analyzed fields, so a change to what {@link analyzeLexical} writes bumps this,
+ * and each persistent store re-analyzes its rows when it opens one written by another version (SQLite at open,
+ * PostgreSQL through the lexical backfill). 2: a final "e" folds (plan 221 Task 7 follow-up).
+ */
+export const LEXICAL_ANALYZER_VERSION = 2;
+
+/**
+ * Conservative English suffix stemming: plurals, `-ing`, `-ed`, `-ly`, and a final `e` by Porter's rules (steps 1b and
+ * 5a). After `-ed`/`-ing` a short consonant-vowel-consonant stem gets its `e` back ("noted" → `note`, "making" →
+ * `make`), and a final `e` goes only from a long stem ("generate", "generated" and "generating" are all `generat`) or a
+ * short one that would not end consonant-vowel-consonant (`creat`). "plane", "stare" and "note" keep theirs, so they
+ * never meet "plan", "star" and "not". It folds the tense and number variants that make two notes about one thing miss
+ * each other, and nothing more aggressive.
  */
 export function stemLexical(term: string): string {
   if (!/^[a-z]+$/.test(term) || term.length <= 3) return term;
@@ -30,15 +41,40 @@ export function stemLexical(term: string): string {
   else if (/(?:ss|us|is)$/.test(stem)) return stem;
   else if (/(?:sses|xes|zes|ches|shes)$/.test(stem)) stem = stem.slice(0, -2);
   else if (stem.endsWith("s")) stem = stem.slice(0, -1);
-  if (stem.endsWith("ing") && stem.length > 5) stem = undouble(stem.slice(0, -3));
-  else if (stem.endsWith("ed") && stem.length > 4) stem = undouble(stem.slice(0, -2));
+  if (stem.endsWith("ing") && stem.length > 5) stem = afterSuffix(stem.slice(0, -3));
+  else if (stem.endsWith("ed") && stem.length > 4) stem = afterSuffix(stem.slice(0, -2));
   else if (stem.endsWith("ly") && stem.length > 4) stem = stem.slice(0, -2);
+  if (stem.endsWith("e")) {
+    const base = stem.slice(0, -1);
+    const m = measure(base);
+    if (m > 1 || (m === 1 && !shortSyllable(base))) stem = base;
+  }
   return stem;
 }
 
-function undouble(stem: string): string {
-  // "running" → "runn" → "run"; keep "ll"/"ss"/"zz" endings ("install", "pass").
-  return /([b-df-hj-km-np-rtv-z])\1$/.test(stem) && !/(?:ll|ss|zz)$/.test(stem) ? stem.slice(0, -1) : stem;
+function afterSuffix(stem: string): string {
+  // "running" → "runn" → "run"; keep "ll"/"ss"/"zz" endings ("install", "pass"); "noted" → "not" → "note".
+  if (/([b-df-hj-km-np-rtv-z])\1$/.test(stem) && !/(?:ll|ss|zz)$/.test(stem)) return stem.slice(0, -1);
+  return measure(stem) === 1 && shortSyllable(stem) ? `${stem}e` : stem;
+}
+
+function consonant(word: string, index: number): boolean {
+  const char = word[index]!;
+  if ("aeiou".includes(char)) return false;
+  return char === "y" ? index === 0 || !consonant(word, index - 1) : true;
+}
+
+/** Porter's measure: how many vowel-consonant sequences the stem holds ("tree" 0, "plan" 1, "generat" 3). */
+function measure(stem: string): number {
+  let m = 0;
+  for (let index = 1; index < stem.length; index++) if (consonant(stem, index) && !consonant(stem, index - 1)) m++;
+  return m;
+}
+
+/** Ends consonant-vowel-consonant, the last not w, x or y ("plan", "not"; not "fail", "show"). */
+function shortSyllable(stem: string): boolean {
+  const n = stem.length;
+  return n >= 3 && consonant(stem, n - 1) && !consonant(stem, n - 2) && consonant(stem, n - 3) && !/[wxy]$/.test(stem);
 }
 
 // Word segmentation: Chinese, Japanese and Thai text has no spaces, so a letter-run regex makes a sentence one token.

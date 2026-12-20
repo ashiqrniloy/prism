@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- `@arnilo/prism-memory-system` (**Added, experimental**, plan 221 Task 2): Sleep — `memory:sleep`, `memory.system.sleep()`, the `memory.sleep.completed` event, per-scope leases and cursors, run budgets, and the `forget` job; config `sleep.model`, `sleep.maxModelCalls`, `sleep.maxMillis`, `sleep.jobs`. `/core` stores gain the `changes` scope counter and `scopeMarks`.
+- `@arnilo/prism-memory-system` (**Breaking, experimental**, plan 221 Task 2): `memory:maintain` and `maintain()` are retired into Sleep's `forget` job with no alias (`maintain_retired`); `MemoryFabricMaintainOptions`, `MemoryFabricMaintenanceReport` and `not_available_yet` are removed.
+- `@arnilo/prism-memory-system` (**Security, behavior-changing**, plan 253 Task 9): `ltm` is an `x-prism-authority` key (it holds the store root, tool root and trigger allow-list), refused from a project manifest (`config_scope_denied`).
+
 ## [0.15.0] - 2026-12-09
 
 Requires `@arnilo/prism` `^0.15.0` (kernel API level 2). Removes working memory and unifies recall on `memory.recall` (breaking; see [migration guide](../../docs/migration.md#014x--0150)). Experimental long-term capabilities from plans 220 and 220.1 ship off by default while gate M-4.1 completes.

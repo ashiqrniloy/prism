@@ -8,6 +8,8 @@
 
 > **Dropped 2026-12-05 (owner; plan 219.3 Task 2):** the dense leg's offline screen failed its registered rule and the owner closed the leg, so gate M-D never runs. Every item below marked as from plan 219.3 or conditional on gate M-D is dropped. Retrieval stays lexical (`docs/_evidence/memory-bench/219.3/`).
 
+> **Review input 2026-12-10 ([plan 253](253-Phase-21-Part-A-Phase-Review-Roadmap-Entry-One-Contained-Path-Resolver-And-Authority-Only-From-Host-Or-User-Scope.md) Task 8):** the markdown wiki store accepts a `source.json` only when its `path` is `sources/<dir>/extract.md` for its own directory (`sourceDirOf`, used by load and `putSource`), and `sourceText` reads the extract through the kernel's `resolveContainedPath` with the store root as the only root. Any rework of the wiki's source storage keeps this rule and the tests in `packages/knowledge/wiki/src/__tests__/store-sources.test.ts`.
+
 ## Objectives
 
 - Finish the wiki as a knowledge package outside memory (owner, 2026-11-08: "It should be part of the wiki and not memory"). Plan 216 Task 3 moved the ontology out of the fabric. This plan settles the wiki on the *final* long-term memory:

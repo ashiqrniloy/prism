@@ -215,6 +215,102 @@ describe("dispatchToolCallsInOrder", () => {
     );
   });
 
+  it("second_thrown_call_reports_its_own_error", async () => {
+    // Plan 255 Task 7 (kernel-run K12): each call of a stopped parallel round is answered with its own throw.
+    let releaseB!: () => void;
+    const bMayThrow = new Promise<void>((resolve) => {
+      releaseB = resolve;
+    });
+    const { ctx, appended } = stubCtx({
+      toolConcurrency: 3,
+      dispatchToolCall: async (call) => {
+        if (call.id === "c1") {
+          releaseB();
+          throw new Error("A");
+        }
+        if (call.id === "c2") {
+          await bMayThrow;
+          await Promise.resolve();
+          throw new Error("B");
+        }
+        return result(call);
+      },
+    });
+    await assert.rejects(
+      dispatchToolCallsInOrder([toolCallContent("c1", "a", {}), toolCallContent("c2", "b", {}), toolCallContent("c3", "c", {})], ctx),
+      /^Error: A$/,
+    );
+    assert.deepEqual(
+      appended.map((message) => {
+        const block = message.content[0];
+        return block?.type === "tool_result" ? [block.toolCallId, block.error?.message ?? "ok"] : undefined;
+      }),
+      [
+        ["c1", "A"],
+        ["c2", "B"],
+        ["c3", "ok"],
+      ],
+    );
+  });
+
+  it("a terminal abort is answered per call on both paths, not thrown out of a worker", async () => {
+    // The kernel's dispatch denies a call under a terminal abort; the stub stands in for that deny.
+    const rowsFor = async (toolConcurrency: number) => {
+      const controller = new AbortController();
+      const { ctx, appended } = stubCtx({
+        toolConcurrency,
+        signal: controller.signal,
+        dispatchToolCall: async (call) => {
+          if (controller.signal.aborted)
+            return { toolCallId: call.id, name: call.name, error: { code: "agent_disposed", message: "disposed" } };
+          if (call.id === "c1") controller.abort(Object.assign(new Error("disposed"), { code: "agent_disposed" }));
+          return result(call);
+        },
+      });
+      const settled = await dispatchToolCallsInOrder(
+        [toolCallContent("c1", "a", {}), toolCallContent("c2", "b", {}), toolCallContent("c3", "c", {})],
+        ctx,
+      );
+      assert.equal(settled.length, 3);
+      return appended.map((message) => {
+        const block = message.content[0];
+        return block?.type === "tool_result" ? [block.toolCallId, block.error?.code] : undefined;
+      });
+    };
+    const serial = await rowsFor(1);
+    assert.deepEqual(serial, [
+      ["c1", undefined],
+      ["c2", "agent_disposed"],
+      ["c3", "agent_disposed"],
+    ]);
+    assert.deepEqual(await rowsFor(3), serial);
+  });
+
+  it("a run-control error gets no synthetic row even when it is not the round's first failure", async () => {
+    let releaseSuspend!: () => void;
+    const mayThrow = new Promise<void>((resolve) => {
+      releaseSuspend = resolve;
+    });
+    const suspended = Object.assign(new Error("delegated run suspended"), { code: "ERR_PRISM_DELEGATION_SUSPENDED" });
+    const { ctx, appended } = stubCtx({
+      toolConcurrency: 2,
+      dispatchToolCall: async (call) => {
+        if (call.id === "c1") {
+          releaseSuspend();
+          throw new Error("first failure");
+        }
+        await mayThrow;
+        await Promise.resolve();
+        throw suspended;
+      },
+    });
+    await assert.rejects(
+      dispatchToolCallsInOrder([toolCallContent("c1", "a", {}), toolCallContent("c2", "agent", {})], ctx),
+      /first failure/,
+    );
+    assert.deepEqual(toolCallIds(appended), ["c1"]);
+  });
+
   it("appends no synthetic row for a suspended call the resume machinery will answer", async () => {
     const suspended = Object.assign(new Error("delegated run suspended"), { code: "ERR_PRISM_DELEGATION_SUSPENDED" });
     const { ctx, appended } = stubCtx({

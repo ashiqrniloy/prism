@@ -29,6 +29,9 @@ export const MECHANISM_COUNTER_KEYS = Object.freeze([
   "proceduresDelivered",
   "primedItems",
   "rulesItems",
+  "probationItems",
+  "tailItems",
+  "userNoteItems",
   "memoryToolCalls",
   "recallCalls",
   "lessonWrites",
@@ -47,6 +50,10 @@ export function createMechanismRecord() {
     procedures: new Set(),
     primed: new Set(),
     rules: new Set(),
+    // The opening turn's lanes (gate M-4.1 FrontierMemory: uncounted, they looked like no delivery at all).
+    probation: new Set(),
+    tail: new Set(),
+    userNotes: new Set(),
   };
 }
 
@@ -87,6 +94,10 @@ export function mechanismObserver(record, { isMain = (request) => (request.tools
             memory = true;
             for (const id of block.itemIds ?? []) record.rules.add(id);
           }
+          const lane = { "fabric-probation": record.probation, "fabric-semantic": record.tail, "fabric-user-notes": record.userNotes }[
+            block.source
+          ];
+          if (lane !== undefined) for (const id of block.itemIds ?? []) lane.add(id);
           if (String(block.source).startsWith("fabric") || String(block.source).startsWith("memory")) memory = true;
         }
         if (memory) counters.memoryBlockRequests += 1;
@@ -128,6 +139,9 @@ export function mechanismCounters(record) {
     proceduresDelivered: record.procedures.size,
     primedItems: record.primed.size,
     rulesItems: record.rules.size,
+    probationItems: record.probation.size,
+    tailItems: record.tail.size,
+    userNoteItems: record.userNotes.size,
     rehearsalWrites: { ...record.rehearsalWrites },
   };
 }

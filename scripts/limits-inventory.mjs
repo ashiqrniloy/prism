@@ -382,7 +382,7 @@ function humanDefault(name, value) {
 function whereToSet(row) {
   if (row.class === "format") return `fixed: ${row.reason}`;
   const place = row.config ? `\`${row.config.replaceAll("|", "\\|")}\`` : "not configurable yet";
-  return row.class === "ceiling" ? `${place} (host only)` : place;
+  return place + (row.class === "ceiling" ? " (host only)" : "") + (row.note ? ` (${row.note})` : "");
 }
 
 export function renderDocs(inventory = readInventory()) {

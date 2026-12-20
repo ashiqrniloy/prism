@@ -22,6 +22,7 @@ import { DEFAULT_ARCHIVE_CONFIG, shouldArchive } from "../lifecycle/archive.js";
 import { SCOPE_CLOCK_COUNTER } from "../lifecycle/clock.js";
 import { createFabricLifecycle } from "../lifecycle/index.js";
 import { parseMemoryNoteMetadata } from "../types.js";
+import { forgetPass } from "./forget-pass.js";
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -167,7 +168,7 @@ describe("cited lessons (plan 209 Task 4)", () => {
     h.clock.value = 23;
     for (let tick = 0; tick < 23; tick += 1)
       await h.store.scopeCounter.increment({ tenantId: "prism", resourceId: h.project.scope.resourceId, name: SCOPE_CLOCK_COUNTER });
-    const report = await h.fabric.maintain();
+    const report = await forgetPass(h.fabric);
     assert.ok(report.archived >= 1);
     assert.equal((await metadataOf(h.project, lesson)).status, "archived");
     assert.equal((await metadataOf(h.project, plain)).status, undefined, "the untagged procedure stays");

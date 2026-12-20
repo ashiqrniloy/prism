@@ -1,6 +1,6 @@
-import { UNTRUSTED_EXTERNAL_TRUST, type Message, type ToolResult } from "@arnilo/prism";
+import { type Message, type ToolResult, UNTRUSTED_EXTERNAL_TRUST } from "@arnilo/prism";
 
-import type { LedgerEntry, ResearchState } from "./ledger.js";
+import { isSearchOnly, type LedgerEntry, type ResearchState } from "./ledger.js";
 
 const MARKER = /\[\[cite:([A-Za-z0-9_-]+)\]\]/g;
 export const NO_CITATIONS = "<no-citations>";
@@ -23,25 +23,40 @@ export function citationIds(text: string): readonly string[] {
   return ids;
 }
 
-export function unresolvedIds(ids: readonly string[], entries: readonly LedgerEntry[], requireCitations: boolean): readonly string[] {
-  const known = new Set(entries.map((entry) => entry.id));
+/** `requireFetched` leaves search-only entries out of the citable set. */
+export function citableIds(entries: readonly LedgerEntry[], requireFetched: boolean): ReadonlySet<string> {
+  return new Set(entries.flatMap((entry) => (requireFetched && isSearchOnly(entry) ? [] : [entry.id])));
+}
+
+export function unresolvedIds(
+  ids: readonly string[],
+  entries: readonly LedgerEntry[],
+  options: { readonly requireCitations: boolean; readonly requireFetched: boolean },
+): readonly string[] {
+  const known = citableIds(entries, options.requireFetched);
   const missing = ids.filter((id) => !known.has(id));
-  if (missing.length === 0 && ids.length === 0 && requireCitations) return [NO_CITATIONS];
+  if (missing.length === 0 && ids.length === 0 && options.requireCitations) return [NO_CITATIONS];
   return missing;
 }
 
+/**
+ * Repairs are counted per run: a new `runId` starts the count at 0. A run's continuations keep its
+ * run id, so `maxRepairs` bounds one run, and the next run in the session gets its own budget.
+ */
 export function citationDecision(
-  state: ResearchState,
+  previous: ResearchState,
   unresolved: readonly string[],
-  maxRepairs: number,
+  options: { readonly runId: string; readonly maxRepairs: number; readonly requireFetched: boolean },
 ): { readonly state: ResearchState; readonly continueReason?: string } {
+  const state = previous.repairsRunId === options.runId ? previous : { ...previous, repairs: 0, repairsRunId: options.runId };
   if (unresolved.length === 0) {
     return { state: { ...state, verdict: "passed", unresolved: [] } };
   }
-  if (state.repairs < maxRepairs) {
+  if (state.repairs < options.maxRepairs) {
+    const fetchRule = options.requireFetched ? " A search result must be fetched before it is cited." : "";
     return {
-      state: { ...state, repairs: state.repairs + 1, unresolved },
-      continueReason: `Unresolved citations: ${unresolved.join(", ")}. Cite only ledger ids from ledger: S<n> lines, using cite.`,
+      state: { ...state, repairs: state.repairs + 1, verdict: "pending", unresolved },
+      continueReason: `Unresolved citations: ${unresolved.join(", ")}. Cite only ledger ids from ledger: S<n> lines, using cite.${fetchRule}`,
     };
   }
   return { state: { ...state, verdict: "failed", unresolved } };
@@ -50,7 +65,7 @@ export function citationDecision(
 export function withLedgerLine(result: ToolResult, line: string): ToolResult {
   const note = { type: "text" as const, text: line };
   // Untrusted results reach the model as their text content (the kernel envelope), so the line rides
-  // the text. Trusted results still drop text when `value` is set, so they keep the copy in `value`.
+  // the text. A trusted object value keeps the copy in `value`, and the kernel then sends the text block once.
   const untrusted = result.metadata?.trust === UNTRUSTED_EXTERNAL_TRUST;
   const value =
     !untrusted && typeof result.value === "object" && result.value !== null && !Array.isArray(result.value)

@@ -24,8 +24,11 @@ import {
   MIGRATION_005_LIFECYCLE_HOLD_QUOTA,
   MIGRATION_006_AGENT_EVENT_SOURCE,
   MIGRATION_007_AGENT_EVENT_RETENTION_INDEX,
+  ROLLBACK_015_SESSION_OWNER_COLUMNS,
+  ROLLBACK_016_STORE_SERVICES,
+  ROLLBACK_017_DROP_UNWRITTEN_TABLES,
+  ROLLBACK_018_SESSION_SEARCH_ROWID,
 } from "../ddl.js";
-import { ROLLBACK_015_SESSION_OWNER_COLUMNS } from "../ddl.js";
 import { applySqliteMigrations, configureSqliteDatabase } from "../migrations.js";
 import { createSqlitePersistence } from "../persistence.js";
 import { DEFAULT_BUSY_TIMEOUT_MS } from "../types.js";
@@ -318,6 +321,9 @@ describe("createSqlitePersistence", () => {
       "013_session_entry_seq",
       "014_legal_hold_resource_index",
       "015_session_owner_columns",
+      "016_store_services",
+      "017_drop_unwritten_tables",
+      "018_session_search_rowid",
     ]);
     first.close();
 
@@ -428,6 +434,9 @@ describe("createSqlitePersistence", () => {
     const filename = tempDbPath("linear-migration");
     const db = new Database(filename);
     applySqliteMigrations(db);
+    db.exec(ROLLBACK_018_SESSION_SEARCH_ROWID);
+    db.exec(ROLLBACK_017_DROP_UNWRITTEN_TABLES);
+    db.exec(ROLLBACK_016_STORE_SERVICES);
     db.exec(ROLLBACK_015_SESSION_OWNER_COLUMNS);
     db.exec("DROP INDEX prism_session_entries_linear_parent_unique; ALTER TABLE prism_session_entries DROP COLUMN linear");
     db.exec("DROP INDEX prism_legal_holds_resource_idx");
@@ -498,7 +507,7 @@ describe("createSqlitePersistence", () => {
     assert.throws(() => createSqlitePersistence({ filename, database: db }), /missing required index/);
     assert.equal(
       (db.prepare("SELECT COUNT(*) AS count FROM prism_migrations WHERE checksum IS NULL").get() as { count: number }).count,
-      15,
+      18,
     );
     db.close();
   });
@@ -539,22 +548,27 @@ describe("createSqlitePersistence", () => {
   it("limits SQL branch-path pages while preserving root-to-leaf offset cursors", async () => {
     const filename = tempDbPath("branch-pages");
     const db = new Database(filename);
-    const prepare = db.prepare.bind(db);
+    const dbQuery = db.query.bind(db);
     const counts: number[] = [];
     const sql: string[] = [];
-    db.prepare = ((text: string) => {
-      const statement = prepare(text);
+    // Branch reads use `db.query`, which hands back one cached statement per SQL text: wrap each once.
+    const wrapped = new WeakSet<object>();
+    db.query = ((text: string) => {
+      const statement = dbQuery(text);
       if (text.includes("WITH RECURSIVE branch_path")) {
         sql.push(text);
-        const all = statement.all.bind(statement) as (...params: unknown[]) => unknown[];
-        statement.all = ((...params: unknown[]) => {
-          const rows = all(...params);
-          counts.push(rows.length);
-          return rows;
-        }) as typeof statement.all;
+        if (!wrapped.has(statement)) {
+          wrapped.add(statement);
+          const all = statement.all.bind(statement) as (...params: unknown[]) => unknown[];
+          statement.all = ((...params: unknown[]) => {
+            const rows = all(...params);
+            counts.push(rows.length);
+            return rows;
+          }) as typeof statement.all;
+        }
       }
       return statement;
-    }) as typeof db.prepare;
+    }) as typeof db.query;
     const persistence = createSqlitePersistence({ filename, database: db });
     if (!persistence.readBranchPath) throw new Error("readBranchPath required");
     for (let i = 0; i < 300; i++) {
@@ -630,6 +644,11 @@ describe("createSqlitePersistence", () => {
     const db = new Database(":memory:");
     const sql: string[] = [];
     const prepare = db.prepare.bind(db);
+    const query = db.query.bind(db);
+    db.query = ((text: string) => {
+      if (text.includes("WITH RECURSIVE branch_path")) sql.push(text);
+      return query(text);
+    }) as typeof db.query;
     db.prepare = ((text: string) => {
       if (text.includes("WITH RECURSIVE branch_path")) sql.push(text);
       return prepare(text);
@@ -766,14 +785,14 @@ describe("createSqlitePersistence", () => {
       const branchQuery = (await persistence.queryEntries({ sessionId, leafId, limit: 500 })).items.map((entry) => entry.id);
       assert.deepEqual([...branchQuery].sort(), [...full].sort());
     }
-    // The ownership clause still gates the seed row (the store's internal scope argument).
-    const scoped = persistence.readBranchPath as (
-      query: { sessionId: string; leafId: string },
-      scope: { tenantId?: string; userId?: string },
-    ) => Promise<{ items: readonly SessionEntry[] }>;
-    assert.equal((await scoped({ sessionId: "a", leafId: "a-11" }, { tenantId: "t-a", userId: "u-a" })).items.length, 12);
-    assert.deepEqual((await scoped({ sessionId: "a", leafId: "a-11" }, { tenantId: "t-b" })).items, []);
-    assert.deepEqual((await scoped({ sessionId: "a", leafId: "a-11" }, { tenantId: "t-a", userId: "u-b" })).items, []);
+    // Plan 261 Task 16: `readBranchPath` takes the query only (the kernel's contract); the scoped branch read is
+    // `queryEntries` with a leaf, whose owner clause still gates the seed row.
+    assert.equal(persistence.readBranchPath.length, 1);
+    const scoped = async (scope: { tenantId?: string; userId?: string }) =>
+      (await persistence.queryEntries({ sessionId: "a", leafId: "a-11", limit: 500, ...scope })).items;
+    assert.equal((await scoped({ tenantId: "t-a", userId: "u-a" })).length, 12);
+    assert.deepEqual(await scoped({ tenantId: "t-b" }), []);
+    assert.deepEqual(await scoped({ tenantId: "t-a", userId: "u-b" }), []);
     persistence.close();
   });
 
@@ -1050,6 +1069,65 @@ describe("createSqlitePersistence", () => {
     });
     const relisted = await persistence.list(maliciousSession);
     assert.equal(relisted.length, 2);
+    persistence.close();
+  });
+
+  it("search_page_reads_leaves_in_one_query", async () => {
+    // Plan 261 Task 10: a 20-hit page costs the page query, one display/turn statement, and one leaf statement.
+    const db = new Database(":memory:");
+    const statements: string[] = [];
+    let counting = false;
+    const prepare = db.prepare.bind(db);
+    const query = db.query.bind(db);
+    db.prepare = ((text: string) => {
+      if (counting) statements.push(text);
+      return prepare(text);
+    }) as typeof db.prepare;
+    db.query = ((text: string) => {
+      if (counting) statements.push(text);
+      return query(text);
+    }) as typeof db.query;
+    const persistence = createSqlitePersistence({ filename: ":memory:", database: db });
+    for (let s = 0; s < 25; s++) {
+      const sessionId = `page-${String(s).padStart(2, "0")}`;
+      await persistence.append({
+        id: `${sessionId}-root`,
+        sessionId,
+        timestamp: `2026-01-01T00:00:${String(s).padStart(2, "0")}.000Z`,
+        kind: "message",
+        label: `label ${s}`,
+        message: { role: "user", content: [{ type: "text", text: `quarterly budget ${s}` }] },
+      });
+      // Two children of the root: the newest leaf wins.
+      for (const branch of ["a", "b"]) {
+        await persistence.append({
+          id: `${sessionId}-${branch}`,
+          sessionId,
+          parentId: `${sessionId}-root`,
+          timestamp: `2026-01-01T00:00:${String(s).padStart(2, "0")}.500Z`,
+          kind: "message",
+          summary: `summary ${s}${branch}`,
+          message: { role: "assistant", content: [{ type: "text", text: "noted" }] },
+        });
+      }
+    }
+    for (const q of [{ query: "budget", limit: 20 }, { limit: 20 }]) {
+      statements.length = 0;
+      counting = true;
+      const page = await persistence.searchSessions?.(q);
+      counting = false;
+      assert.equal(page?.items.length, 20);
+      assert.equal(statements.length, 3, statements.join("\n---\n"));
+      assert.equal(statements.filter((text) => text.includes("NOT EXISTS (SELECT 1 FROM prism_session_entries child")).length, 1);
+      for (const hit of page?.items ?? []) {
+        assert.equal(hit.leafId, `${hit.sessionId}-b`);
+        assert.equal(hit.messageCount, 3);
+        assert.equal(hit.summary, `summary ${Number(hit.sessionId.slice(5))}b`);
+        assert.equal(hit.label, `label ${Number(hit.sessionId.slice(5))}`);
+        if (q.query) assert.equal(hit.turn, 1, "the root matched: first entry of the session");
+        else assert.equal(hit.turn, undefined);
+      }
+    }
     persistence.close();
   });
 
@@ -1581,7 +1659,6 @@ describe("listSessions and deleteSession", () => {
       "prism_session_entries",
       "prism_session_search_fts",
       "prism_session_append_idempotency",
-      "prism_branches",
       "prism_runs",
       "prism_agent_events",
       "prism_agent_event_streams",
@@ -1611,5 +1688,124 @@ describe("sqlite open pragmas", () => {
     );
     assert.ok(executed.includes("PRAGMA foreign_keys = ON"));
     assert.equal(executed.at(-1), "PRAGMA journal_mode = WAL");
+  });
+});
+
+describe("SQLite ledger query page limits (plan 261 Task 3)", () => {
+  const allLedgerQueries = (store: ReturnType<typeof createSqlitePersistence>, limit: number | undefined) =>
+    [
+      ["queryRuns", () => store.queryRuns({ limit })],
+      ["queryEvents", () => store.queryEvents({ limit })],
+      ["queryToolCalls", () => store.queryToolCalls({ limit })],
+      ["queryUsage", () => store.queryUsage({ limit })],
+      ["queryEntries", () => store.queryEntries({ limit })],
+      ["querySessions", () => store.querySessions({ limit })],
+      ["queryRetentionPolicies", () => store.queryRetentionPolicies({ limit })],
+      ["queryMigrations", () => store.queryMigrations({ limit })],
+    ] as const;
+
+  it("negative_limit_is_refused", async () => {
+    const store = createSqlitePersistence({ filename: tempDbPath("limit-neg") });
+    try {
+      for (let i = 0; i < 7; i += 1) {
+        const at = new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString();
+        await store.appendRun({ id: `run-${i}`, sessionId: "s1", status: "succeeded", startedAt: at });
+      }
+      for (const bad of [-2, -1, 0, 1.5, Number.NaN]) {
+        for (const [name, run] of allLedgerQueries(store, bad)) {
+          await assert.rejects(
+            run,
+            { name: "RangeError", message: "limit must be an integer from 1 to 500" },
+            `${name} must refuse limit=${String(bad)}`,
+          );
+        }
+      }
+    } finally {
+      store.close();
+    }
+  });
+
+  it("oversized_limit_is_refused", async () => {
+    const store = createSqlitePersistence({ filename: tempDbPath("limit-big") });
+    try {
+      for (const bad of [501, 1e9, Number.POSITIVE_INFINITY]) {
+        for (const [name, run] of allLedgerQueries(store, bad)) {
+          await assert.rejects(
+            run,
+            { name: "RangeError", message: "limit must be an integer from 1 to 500" },
+            `${name} must refuse limit=${String(bad)}`,
+          );
+        }
+      }
+      for (const [name, run] of allLedgerQueries(store, 500)) {
+        await assert.doesNotReject(run, `${name} must accept limit=500`);
+      }
+    } finally {
+      store.close();
+    }
+  });
+
+  it("limit_is_bounded_by_host_max_page_size", async () => {
+    assert.throws(() => createSqlitePersistence({ filename: tempDbPath("limit-bad-max"), maxPageSize: 0 }), {
+      name: "RangeError",
+      message: "maxPageSize must be a positive safe integer",
+    });
+
+    const store = createSqlitePersistence({ filename: tempDbPath("limit-host"), maxPageSize: 50 });
+    try {
+      for (let i = 0; i < 60; i += 1) {
+        const at = new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString();
+        await store.appendRun({ id: `run-${String(i).padStart(3, "0")}`, sessionId: "s1", status: "succeeded", startedAt: at });
+      }
+      const defaultPage = await store.queryRuns({});
+      assert.equal(defaultPage.items.length, 50);
+      assert.ok(defaultPage.nextCursor);
+
+      for (const [name, run] of allLedgerQueries(store, 50)) {
+        await assert.doesNotReject(run, `${name} must accept limit=50`);
+      }
+      for (const [name, run] of allLedgerQueries(store, 51)) {
+        await assert.rejects(run, { name: "RangeError", message: "limit must be an integer from 1 to 50" }, `${name} must refuse limit=51`);
+      }
+    } finally {
+      store.close();
+    }
+  });
+
+  it("default_limit_is_100", async () => {
+    const store = createSqlitePersistence({ filename: tempDbPath("limit-default") });
+    try {
+      let parentId: string | undefined;
+      for (let i = 0; i < 105; i += 1) {
+        const id = `row-${String(i).padStart(3, "0")}`;
+        const at = new Date(Date.UTC(2026, 0, 1, 0, 0, 0, i)).toISOString();
+        await store.appendRun({ id, sessionId: "s1", status: "succeeded", startedAt: at });
+        await store.append({
+          id,
+          sessionId: "s1",
+          parentId,
+          timestamp: at,
+          kind: "message",
+          message: { role: "user", content: [{ type: "text", text: id }] },
+        });
+        parentId = id;
+      }
+
+      const runsPage1 = await store.queryRuns({});
+      assert.equal(runsPage1.items.length, 100);
+      assert.ok(runsPage1.nextCursor);
+      const runsPage2 = await store.queryRuns({ cursor: runsPage1.nextCursor });
+      assert.equal(runsPage2.items.length, 5);
+      assert.equal(runsPage2.nextCursor, undefined);
+
+      const entriesPage1 = await store.queryEntries({ sessionId: "s1" });
+      assert.equal(entriesPage1.items.length, 100);
+      assert.ok(entriesPage1.nextCursor);
+      const entriesPage2 = await store.queryEntries({ sessionId: "s1", cursor: entriesPage1.nextCursor });
+      assert.equal(entriesPage2.items.length, 5);
+      assert.equal(entriesPage2.nextCursor, undefined);
+    } finally {
+      store.close();
+    }
   });
 });

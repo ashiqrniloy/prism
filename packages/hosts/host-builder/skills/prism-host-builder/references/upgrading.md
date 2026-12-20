@@ -15,7 +15,9 @@ then in `node_modules/@arnilo/prism/docs/migrate-to-0.13.md`, then in the index.
 
 ## Upgrade steps
 
-1. Record the installed version of `@arnilo/prism` and each `@arnilo/*` package. They move in lockstep: align them all.
+1. Record the installed version of `@arnilo/prism` and each `@arnilo/*` bundle. Each bundle has its own version line, so
+   do not align them to one number. Read the current versions from `npm view <name> version` and the public surface
+   from `node_modules/@arnilo/prism-hosts/host-builder/data/api.json`.
 2. Replace every 0.12 family dependency with its native package (map below), in `package.json` and imports.
 3. Rewrite `createAgent` to `await createAgent({ model, packages })`. Construction is async.
 4. Move each removed config field to the hook or package that owns it (map below).

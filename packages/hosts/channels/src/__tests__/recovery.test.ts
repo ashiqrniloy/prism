@@ -3,33 +3,35 @@
 // replies that survive a crash, authorized reconciliation, lease fencing and retention.
 // Run explicitly (nested-suite glob caveat in the Task 1 review):
 //   node --test "packages/prism-core/dist/integrations/channels/__tests__/recovery.test.js"
-import assert from "node:assert/strict";
+
 import { describe, it } from "bun:test";
+import assert from "node:assert/strict";
 import {
   type Agent,
-  type ModelProvider,
   createAgent,
   createMemorySessionStore,
+  type ModelProvider,
   type OwnershipScope,
   providerDone,
   providerTextDelta,
   type SessionStore,
 } from "@arnilo/prism";
-import { createMemoryCheckpointStore, createMemoryLeaseStore } from "../memory-stores.js";
+import { providerPackage } from "@arnilo/prism/provider-kit";
 import { createChannelDeliveryJournal } from "../delivery.js";
+import { type AgentIdentity, ownershipFromIdentity } from "../identity.js";
 import { createChannelRuntime } from "../index.js";
+import { createMemoryCheckpointStore, createMemoryLeaseStore } from "../memory-stores.js";
 import { createChannelStateStore } from "../state.js";
 import type {
   ChannelAuthorization,
   ChannelInboundEvent,
   ChannelReply,
-  ChannelSendResult,
-  ChannelUnresolvedOperation,
   ChannelRuntime,
   ChannelRuntimeOptions,
+  ChannelSendResult,
+  ChannelUnresolvedOperation,
 } from "../types.js";
-import { providerPackage } from "@arnilo/prism/provider-kit";
-import { type AgentIdentity, ownershipFromIdentity } from "../identity.js";
+
 const CONNECTION = "tg-1";
 const CHAT = "chat-1";
 const ACTOR = "user-1";
@@ -241,7 +243,7 @@ describe("plan 079 channel durable recovery", () => {
     assert.ok(admitted.operationId !== undefined);
     let unresolved: readonly ChannelUnresolvedOperation[] = [];
     await waitFor(async () => {
-      unresolved = await dying.runtime.listUnresolved({ identity: identity() });
+      unresolved = (await dying.runtime.listUnresolved({ identity: identity() })).items;
       return unresolved[0]?.state === "executing";
     }, "the first runtime to claim the operation");
     assert.equal(unresolved.length, 1, "the claimed operation is visible as unresolved");
@@ -282,7 +284,7 @@ describe("plan 079 channel durable recovery", () => {
     });
     assert.equal(resolved.status, "resolved");
     assert.equal(resolved.outcome, "execution_unknown");
-    assert.equal((await restarted.runtime.listUnresolved({ identity: identity() })).length, 0);
+    assert.equal((await restarted.runtime.listUnresolved({ identity: identity() })).items.length, 0);
 
     // Cross-ownership reconcile is denied/not found, never a foreign read.
     const foreign = await restarted.runtime.reconcile({
@@ -315,7 +317,7 @@ describe("plan 079 channel durable recovery", () => {
     assert.equal(first.delivered.length, 0);
 
     const restarted = await world.second();
-    const attention = await restarted.runtime.listUnresolved({ identity: identity() });
+    const attention = (await restarted.runtime.listUnresolved({ identity: identity() })).items;
     assert.equal(attention.length, 1, "a settled operation with an unconfirmed reply still needs attention");
     assert.equal(attention[0]?.replyState, "delivery_unknown");
     const version = attention[0]?.version ?? 0;
@@ -351,7 +353,7 @@ describe("plan 079 channel durable recovery", () => {
     assert.equal(repeated.status, "resolved");
     assert.equal(repeated.outcome, "none");
     assert.equal(restarted.delivered.length, 1);
-    assert.equal((await restarted.runtime.listUnresolved({ identity: identity() })).length, 0, "the reply is now settled");
+    assert.equal((await restarted.runtime.listUnresolved({ identity: identity() })).items.length, 0, "the reply is now settled");
   });
 
   it("delivers a reply staged before a crash and retries a known send failure without an ack", async () => {

@@ -9,6 +9,7 @@
  * hook drops a session's entries so one tenant's page never answers another session.
  */
 import type { ToolsWebCacheConfig } from "./config.js";
+import { canonicalUrl } from "./normalize.js";
 import { WebToolError } from "./transport.js";
 import type { FetchCache, WebDocument, WebFetchOptions } from "./types.js";
 
@@ -111,39 +112,101 @@ export function createFetchCache(config: ResolvedFetchCache, now: () => number =
 /** The cache stores the canonical URL, never the requested one, so trailing `#fragment` is one page. */
 export function tryCanonicalUrl(url: string): string | undefined {
   try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return undefined;
-    if (parsed.username || parsed.password) return undefined;
-    parsed.hash = "";
-    return parsed.toString();
+    return canonicalUrl(url);
   } catch {
     return undefined;
   }
 }
 
 /**
+ * The cache key's URL part: the canonical URL, plus the effective `maxBytes` when it lowers the
+ * page. Absent and at-or-over `ceiling` (the adapter's `maxMarkdownBytes`) are the same page, so
+ * the same key; without a known ceiling every explicit value is its own key.
+ */
+function pageKey(canonical: string, maxBytes: number | undefined, ceiling: number | undefined): string {
+  if (maxBytes === undefined || (ceiling !== undefined && maxBytes >= ceiling)) return canonical;
+  return `${canonical}\u0000maxBytes=${maxBytes}`;
+}
+
+/** One shared fetch and how many callers still wait on it. */
+interface InFlight {
+  readonly promise: Promise<WebDocument>;
+  readonly controller: AbortController;
+  waiters: number;
+}
+
+/**
  * Decorator over anything with a `fetch`: a hit makes no request. The adapter sees the original
- * URL (so redirects and citations are unchanged); the cache is keyed by its canonical form.
+ * URL (so redirects and citations are unchanged); the cache is keyed by its canonical form and the
+ * effective `maxBytes`. A second call for the same key while the first is pending waits on the same
+ * fetch. That fetch runs on its own signal, aborted only when every waiter has aborted; one
+ * caller's abort rejects that caller alone. `refresh: true` bypasses both the cache and the pending
+ * fetch, and later callers wait on the refreshed one. `maxMarkdownBytes` is the adapter's ceiling.
  */
 export function withFetchCache<T extends { fetch(url: string, options?: WebFetchOptions): Promise<WebDocument> }>(
   target: T,
   cache: FetchCache,
+  maxMarkdownBytes?: number,
 ): T {
+  // Keyed like the cache (session id + page key), so no session waits on another's fetch.
+  const inflight = new Map<string, InFlight>();
+  const start = (id: string, sessionId: string, key: string, url: string, options: WebFetchOptions | undefined): InFlight => {
+    const controller = new AbortController();
+    const promise = target.fetch(url, { ...options, signal: controller.signal }).then((document) => {
+      cache.write(sessionId, key, document);
+      return document;
+    });
+    const entry: InFlight = { promise, controller, waiters: 0 };
+    inflight.set(id, entry);
+    const settle = () => {
+      if (inflight.get(id) === entry) inflight.delete(id);
+    };
+    // The caught branch also keeps a fetch every waiter left from becoming an unhandled rejection.
+    promise.then(settle, settle);
+    return entry;
+  };
+  const wait = (entry: InFlight, signal: AbortSignal | undefined): Promise<WebDocument> => {
+    entry.waiters += 1;
+    // A caller without a signal never leaves, so the shared fetch always runs to the end for it.
+    if (signal === undefined) return entry.promise;
+    return new Promise<WebDocument>((resolve, reject) => {
+      const leave = () => {
+        entry.waiters -= 1;
+        if (entry.waiters === 0) entry.controller.abort(signal.reason);
+        reject(new WebToolError("ERR_PRISM_WEB_ABORTED", "web fetch aborted"));
+      };
+      signal.addEventListener("abort", leave, { once: true });
+      entry.promise.then(
+        (document) => {
+          signal.removeEventListener("abort", leave);
+          resolve(document);
+        },
+        (error: unknown) => {
+          signal.removeEventListener("abort", leave);
+          reject(error);
+        },
+      );
+    });
+  };
   return {
     ...target,
     async fetch(url: string, options?: WebFetchOptions): Promise<WebDocument> {
       const sessionId = options?.sessionId;
       const canonical = sessionId === undefined ? undefined : tryCanonicalUrl(url);
-      if (sessionId === undefined || canonical === undefined) return target.fetch(url, options);
+      // An already-aborted caller starts nothing shared: the adapter fails it on its own signal.
+      if (sessionId === undefined || canonical === undefined || options?.signal?.aborted === true) return target.fetch(url, options);
+      const key = pageKey(canonical, options?.maxBytes, maxMarkdownBytes);
+      const id = `${sessionId}\u0000${key}`;
       if (options?.refresh !== true) {
-        const hit = cache.read(sessionId, canonical);
+        const hit = cache.read(sessionId, key);
         if (hit !== undefined) {
           return cache.annotated ? { ...hit.document, cached: true, cachedAgeMs: hit.ageMs } : hit.document;
         }
+        const pending = inflight.get(id);
+        // A fetch every waiter already left is aborting: start a new one rather than join it.
+        if (pending !== undefined && !pending.controller.signal.aborted) return wait(pending, options?.signal);
       }
-      const document = await target.fetch(url, options);
-      cache.write(sessionId, canonical, document);
-      return document;
+      return wait(start(id, sessionId, key, url, options), options?.signal);
     },
   };
 }

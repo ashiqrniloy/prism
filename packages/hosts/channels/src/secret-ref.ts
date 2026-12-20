@@ -22,6 +22,17 @@ export class ChannelAuthorizeRequiredError extends Error {
   }
 }
 
+export const CHANNEL_POLICY_REQUIRED_CODE = "ERR_PRISM_CHANNEL_POLICY_REQUIRED";
+
+/** Signal runs only on the operator's explicit acceptable-use and GPL attestation (`policy`); nothing fills it in. */
+export class ChannelPolicyRequiredError extends TypeError {
+  readonly code = CHANNEL_POLICY_REQUIRED_CODE;
+  constructor() {
+    super("Signal requires an explicit operator policy and GPL attestation");
+    this.name = "ChannelPolicyRequiredError";
+  }
+}
+
 /** A lazily resolved channel secret (the kit's `SecretSource` shape). `connect*` builds it from a ref. */
 export type ChannelSecretSource = () => Promise<string>;
 

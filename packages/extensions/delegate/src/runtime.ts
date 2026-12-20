@@ -3,6 +3,7 @@ import {
   type AgentEvent,
   type Decision,
   type EventOrigin,
+  finalAssistantMessage,
   type ModelRef,
   type PackageAPI,
   type PendingDecision,
@@ -42,7 +43,7 @@ export interface DelegationOutcome {
   readonly usage?: Usage;
   readonly pending?: readonly PendingDecision[];
   readonly error?: string;
-  /** The child session, in the agent's store: resume a suspended async child through it. */
+  /** The child session, in the agent's store: pass this id to the delegate service to resume an async child. */
   readonly sessionId?: string;
   /** The child run, for a suspended child's `AgentDelegationSuspendedError`. */
   readonly runId?: string;
@@ -116,8 +117,10 @@ function seedModel(ref: ModelRef | undefined): { provider: string; model: string
   return typeof ref === "string" || !("provider" in ref) ? parseModelRef(ref) : ref;
 }
 
-/** A suspended sync child, recorded on the parent session so a parent resumed in a new process can find its config. */
+/** A suspended child, recorded on the parent session so a parent resumed in a new process can find its config. */
 type SuspendedChild = {
+  readonly mode?: "sync" | "async";
+  readonly worktree?: Pick<IsolatedWorktree, "path" | "branch" | "parentBranch">;
   readonly child: string;
   readonly delegationId: string;
   /** The first line of the brief: the merge commit's subject, nothing more. */
@@ -127,6 +130,7 @@ type SuspendedChildren = Record<string, SuspendedChild>;
 
 /** An isolated child's worktree, held while the child is suspended so its resume runs in the same tree. */
 interface HeldWorktree {
+  readonly resumable: boolean;
   readonly parentSessionId: string;
   readonly child: string;
   readonly brief: string;
@@ -212,17 +216,6 @@ interface ChildEnd {
   readonly usage?: Usage;
   readonly pending?: readonly PendingDecision[];
   readonly error?: string;
-}
-
-/** The text of the child's last assistant message: what a resumed run's stream does not carry. */
-async function lastAssistantText(session: Session): Promise<string> {
-  const messages = await session.messages();
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (message?.role !== "assistant") continue;
-    return message.content.map((block) => (block.type === "text" ? block.text : "")).join("");
-  }
-  return "";
 }
 
 /** One child per delegation: a session linked to the parent's, on the parent's own agent. */
@@ -490,7 +483,7 @@ export function createDelegateRuntime(
 
   /**
    * After one leg ends: settle an isolated child's branch (or hold its worktree while it is suspended), report, and
-   * build the outcome. A sync child's suspension is recorded on the parent session for `resumeNested`.
+   * build the outcome. The parent records suspensions for nested or service resume.
    */
   const finishLeg = async (leg: {
     readonly id: string;
@@ -498,7 +491,7 @@ export function createDelegateRuntime(
     readonly brief: string;
     readonly parentSessionId: string;
     readonly parentSession?: SessionContext;
-    readonly sync: boolean;
+    readonly mode: "sync" | "async";
     readonly session: Session;
     readonly end: ChildEnd;
     readonly text: string;
@@ -511,23 +504,33 @@ export function createDelegateRuntime(
     const { end, session } = leg;
     const status: DelegationStatus = leg.controller.signal.aborted && end.status !== "suspended" ? "cancelled" : end.status;
     let merge: DelegationMerge | undefined;
+    let recordedTree: SuspendedChild["worktree"];
     heldWorktrees.delete(session.id);
     if (leg.isolation !== undefined) {
       const { workspace, worktree } = leg.isolation;
       if (status === "suspended") {
-        heldWorktrees.set(session.id, { parentSessionId: leg.parentSessionId, child: leg.name, brief: leg.brief, workspace, worktree });
+        const { path, branch, parentBranch } = worktree;
+        recordedTree = { path, branch, parentBranch };
+        heldWorktrees.set(session.id, {
+          resumable: leg.mode === "sync" && !!workspace.worktree.rebind,
+          parentSessionId: leg.parentSessionId,
+          child: leg.name,
+          brief: leg.brief,
+          workspace,
+          worktree,
+        });
       } else {
         merge = await serialized(() => settle(workspace, leg.name, leg.brief, worktree, status));
         await worktree.dispose({ force: true }).catch(() => undefined);
       }
     }
-    if (leg.sync) {
-      await recordSuspended(
-        leg.parentSession,
-        session.id,
-        status === "suspended" ? { child: leg.name, delegationId: leg.id, brief: leg.brief } : undefined,
-      );
-    }
+    await recordSuspended(
+      leg.parentSession,
+      session.id,
+      status === "suspended"
+        ? { mode: leg.mode, child: leg.name, delegationId: leg.id, brief: leg.brief, ...(recordedTree && { worktree: recordedTree }) }
+        : undefined,
+    );
     emit({
       origin: leg.origin,
       phase: "finished",
@@ -572,186 +575,77 @@ export function createDelegateRuntime(
     error: error instanceof Error ? error.message : "Delegation failed",
   });
 
-  const run = async (
-    id: string,
-    name: string,
-    child: DelegateChildConfig,
-    input: DelegateStartInput,
-    controller: AbortController,
-  ): Promise<DelegationOutcome> => {
-    if (child.agent !== undefined) return runOnAgent(id, name, child, child.agent, input, controller);
-    let session: Session | undefined;
-    let isolation: { workspace: IsolationWorkspace; worktree: IsolatedWorktree } | undefined;
-    let settled = false;
-    let watcher: ReturnType<typeof watch> | undefined;
-    // The child's origin (K3): the delegate reports it instead of a bare `child` field, so a UI routes a
-    // subagent's activity with the same code it uses for a vendor agent.
-    const origin = originFor(name, id, depthOf(input.session) + 1);
-    const brief = input.input.trim().split("\n")[0]?.trim() ?? "";
-    try {
-      emit({ origin, phase: "started" });
-      const context = resolveChildContext(child.context);
-      // A child that is configured to see the conversation never runs blind: without a session it fails.
-      if (context.mode !== "none" && input.session === undefined) {
-        throw new DelegateError(
-          `context_unavailable: child ${name} is configured with context ${JSON.stringify(context.mode)} but the delegation has no session`,
-        );
-      }
-      // Assembled (and checked) before the child opens, so a bad config leaves no session behind.
-      const options = childRunOptions(name, child, input, controller.signal, "run");
-      const seeded =
-        context.mode === "none" || input.session === undefined
-          ? undefined
-          : await buildSeededContext({
-              prism,
-              session: input.session,
-              model: seedModel(child.model ?? input.session.model),
-              context,
-            }).catch((error: unknown) => {
-              throw new DelegateError(`context_unavailable: ${error instanceof Error ? error.message : String(error)}`);
-            });
-      const workspace = child.isolation === "worktree" ? prism.services.consume<IsolationWorkspace>("workspace") : undefined;
-      if (child.isolation === "worktree" && workspace === undefined) {
-        throw new DelegateError(
-          `isolation_unavailable: child ${name} has no "workspace" service; load a package that provides one, for example @arnilo/prism-tools/coding with workspace.enabled`,
-        );
-      }
-      session = await prism.sessions.open({
-        parent: { sessionId: input.parentSessionId, delegationId: id },
-        ...(seeded === undefined ? {} : { seed: seeded.seed }),
-      });
-      if (workspace !== undefined) isolation = { workspace, worktree: await createWorktree(workspace, session.id) };
-      watcher = watch(session, origin, child.report ?? "on-complete", input.parentSessionId);
-      const result = await session.run(input.input, options);
-      await session.close();
-      await watcher.done;
-      settled = true;
-      return await finishLeg({
-        id,
-        name,
-        brief,
-        parentSessionId: input.parentSessionId,
-        ...(input.session === undefined ? {} : { parentSession: input.session }),
-        sync: input.mode === "sync",
-        session,
-        end: {
-          status: result.status,
-          runId: result.runId,
-          ...(result.usage === undefined ? {} : { usage: result.usage }),
-          ...(result.pending === undefined ? {} : { pending: result.pending }),
-          ...(result.error === undefined ? {} : { error: result.error.message }),
-        },
-        text: result.text,
-        turns: watcher.turns,
-        controller,
-        origin,
-        ...(isolation === undefined ? {} : { isolation }),
-        ...(seeded === undefined ? {} : { context: seeded.used }),
-      });
-    } catch (error) {
-      emit({ origin, phase: "error" });
-      if (!settled && isolation !== undefined) await isolation.worktree.dispose({ force: true }).catch(() => undefined);
-      return failedOutcome(id, name, controller, watcher?.turns ?? 0, error);
-    } finally {
-      slots.release();
-      await session?.close().catch(() => undefined);
+  const prepareChild = async (name: string, child: DelegateChildConfig, input: DelegateStartInput) => {
+    const context = resolveChildContext(child.context);
+    // A child that is configured to see the conversation never runs blind: without a session it fails.
+    if (context.mode !== "none" && input.session === undefined) {
+      throw new DelegateError(
+        `context_unavailable: child ${name} is configured with context ${JSON.stringify(context.mode)} but the delegation has no session`,
+      );
     }
+    const seeded =
+      context.mode === "none" || input.session === undefined
+        ? undefined
+        : await buildSeededContext({
+            prism,
+            session: input.session,
+            model: seedModel(child.model ?? input.session.model),
+            context,
+          }).catch((error: unknown) => {
+            throw new DelegateError(`context_unavailable: ${error instanceof Error ? error.message : String(error)}`);
+          });
+    const workspace = child.isolation === "worktree" ? prism.services.consume<IsolationWorkspace>("workspace") : undefined;
+    if (child.isolation === "worktree" && workspace === undefined) {
+      throw new DelegateError(
+        `isolation_unavailable: child ${name} has no "workspace" service; load a package that provides one, for example @arnilo/prism-tools/coding with workspace.enabled`,
+      );
+    }
+    return { seeded, workspace };
   };
 
-  /**
-   * One delegation to a child on a host-supplied agent: a session of that agent linked to the parent session (no
-   * memory tiers, worktree or seeded context of the parent's agent), with the same queue, limits, report and paging.
-   */
-  const runOnAgent = async (
-    id: string,
-    name: string,
-    child: DelegateChildConfig,
-    agentName: string,
-    input: DelegateStartInput,
-    controller: AbortController,
-  ): Promise<DelegationOutcome> => {
+  const runLeg = async (leg: {
+    id: string;
+    name: string;
+    child: DelegateChildConfig;
+    input: DelegateStartInput | DelegateResumeInput;
+    controller: AbortController;
+    brief: string;
+    mode: "sync" | "async";
+    held?: Pick<HeldWorktree, "workspace" | "worktree">;
+  }): Promise<DelegationOutcome> => {
+    const { id, name, child, input, controller, held } = leg;
     let session: Session | undefined;
+    let isolation = held;
+    let context: ContextUsed | undefined;
+    let settled = false;
     let watcher: ReturnType<typeof watch> | undefined;
     const depth = depthOf(input.session) + 1;
     let origin = originFor(name, id, depth);
-    const brief = input.input.trim().split("\n")[0]?.trim() ?? "";
     try {
-      const agent = await agents.resolve(agentName);
-      origin = agentOrigin(name, id, depth, agent);
-      emit({ origin, phase: "started" });
-      const options = agentRunOptions(child, agent, input, controller.signal, "run");
-      session = await agent.session({ parent: { sessionId: input.parentSessionId, delegationId: id } });
+      const agent = child.agent === undefined ? undefined : await agents.resolve(child.agent);
+      if (agent) origin = agentOrigin(name, id, depth, agent);
+      const kind = "decisions" in input ? "resume" : "run";
+      if (kind === "run") emit({ origin, phase: "started" });
+      const options = agent
+        ? agentRunOptions(child, agent, input, controller.signal, kind)
+        : childRunOptions(name, child, input, controller.signal, kind);
+      const parent = { sessionId: input.parentSessionId, delegationId: id };
+      if ("decisions" in input) {
+        session = agent
+          ? await agent.session({ id: input.childSessionId })
+          : await prism.sessions.open({ parent: { sessionId: input.parentSessionId }, id: input.childSessionId });
+      } else if (agent) {
+        session = await agent.session({ parent });
+      } else {
+        const { seeded, workspace } = await prepareChild(name, child, input);
+        context = seeded?.used;
+        session = await prism.sessions.open({ parent, ...(seeded && { seed: seeded.seed }) });
+        if (workspace) isolation = { workspace, worktree: await createWorktree(workspace, session.id) };
+      }
       watcher = watch(session, origin, child.report ?? "on-complete", input.parentSessionId);
-      const result = await session.run(input.input, options);
-      await session.close();
-      await watcher.done;
-      return await finishLeg({
-        id,
-        name,
-        brief,
-        parentSessionId: input.parentSessionId,
-        ...(input.session === undefined ? {} : { parentSession: input.session }),
-        sync: input.mode === "sync",
-        session,
-        end: {
-          status: result.status,
-          runId: result.runId,
-          ...(result.usage === undefined ? {} : { usage: result.usage }),
-          ...(result.pending === undefined ? {} : { pending: result.pending }),
-          ...(result.error === undefined ? {} : { error: result.error.message }),
-        },
-        text: result.text,
-        turns: watcher.turns,
-        controller,
-        origin,
-      });
-    } catch (error) {
-      emit({ origin, phase: "error" });
-      return failedOutcome(id, name, controller, watcher?.turns ?? 0, error);
-    } finally {
-      slots.release();
-      await session?.close().catch(() => undefined);
-    }
-  };
-
-  /** Resumes a suspended sync child through the parent's `resumeNested`; reopens it from the store when it is not open. */
-  const resume = async (input: DelegateResumeInput): Promise<DelegationOutcome> => {
-    const record = input.session === undefined ? undefined : suspendedState.get(input.session)[input.childSessionId];
-    if (record === undefined) throw new DelegateError(`Unknown suspended child session ${input.childSessionId}`);
-    const name = record.child;
-    const child = Object.hasOwn(children, name) ? children[name] : undefined;
-    if (child === undefined) throw new DelegateError(`Child ${name} is no longer configured`);
-    const held = heldWorktrees.get(input.childSessionId);
-    // Fail closed: a resumed isolated child must not write into the parent's tree.
-    if (child.isolation === "worktree" && held === undefined) {
-      throw new DelegateError(
-        `isolation_unavailable: child ${name}'s worktree did not survive; its branch is kept, and the child cannot resume outside it`,
-      );
-    }
-    const controller = new AbortController();
-    if (input.signal) {
-      if (input.signal.aborted) controller.abort(input.signal.reason);
-      else input.signal.addEventListener("abort", () => controller.abort(input.signal?.reason), { once: true });
-    }
-    let origin = originFor(name, record.delegationId, depthOf(input.session) + 1);
-    let session: Session | undefined;
-    let watcher: ReturnType<typeof watch> | undefined;
-    // A resume continues a call that already holds its place in the round: it takes a slot without waiting.
-    slots.force();
-    const done = (async () => {
-      try {
-        let options: RunOptions;
-        if (child.agent !== undefined) {
-          const agent = await agents.resolve(child.agent);
-          origin = agentOrigin(name, record.delegationId, depthOf(input.session) + 1, agent);
-          options = agentRunOptions(child, agent, input, controller.signal, "resume");
-          session = await agent.session({ id: input.childSessionId });
-        } else {
-          options = childRunOptions(name, child, input, controller.signal, "resume");
-          session = await prism.sessions.open({ parent: { sessionId: input.parentSessionId }, id: input.childSessionId });
-        }
-        watcher = watch(session, origin, child.report ?? "on-complete", input.parentSessionId);
-        let end: ChildEnd = { status: "failed", error: "The child's resume ended without a result" };
+      let end: ChildEnd;
+      if ("decisions" in input) {
+        end = { status: "failed", error: "The child's resume ended without a result" };
         for await (const event of session.resume(input.decisions, options)) {
           if (event.type === "run.completed")
             end = { status: event.status, runId: event.runId, ...(event.usage === undefined ? {} : { usage: event.usage }) };
@@ -760,49 +654,114 @@ export function createDelegateRuntime(
           else if (event.type === "run.failed")
             end = { status: "failed", ...(event.runId === undefined ? {} : { runId: event.runId }), error: event.error.message };
         }
-        const text = end.status === "suspended" ? "" : await lastAssistantText(session);
-        await session.close();
-        await watcher.done;
-        return await finishLeg({
-          id: record.delegationId,
-          name,
-          brief: record.brief,
-          parentSessionId: input.parentSessionId,
-          ...(input.session === undefined ? {} : { parentSession: input.session }),
-          sync: true,
-          session,
-          end,
-          text,
-          turns: watcher.turns,
-          controller,
-          origin,
-          ...(held === undefined ? {} : { isolation: { workspace: held.workspace, worktree: held.worktree } }),
-        });
-      } catch (error) {
-        emit({ origin, phase: "error" });
-        return failedOutcome(record.delegationId, name, controller, watcher?.turns ?? 0, error);
-      } finally {
-        slots.release();
-        await session?.close().catch(() => undefined);
+      } else {
+        const result = await session.run(input.input, options);
+        end = {
+          status: result.status,
+          runId: result.runId,
+          ...(result.usage && { usage: result.usage }),
+          ...(result.pending && { pending: result.pending }),
+          ...(result.error && { error: result.error.message }),
+        };
       }
-    })();
-    delegations.set(record.delegationId, {
-      id: record.delegationId,
-      child: name,
-      parentSessionId: input.parentSessionId,
-      controller,
-      done,
-    });
-    return done;
+      const text = end.status === "suspended" ? "" : finalAssistantMessage(await session.messages()).text;
+      await session.close();
+      await watcher.done;
+      settled = true;
+      return await finishLeg({
+        id,
+        name,
+        brief: leg.brief,
+        mode: leg.mode,
+        parentSessionId: input.parentSessionId,
+        ...(input.session && { parentSession: input.session }),
+        session,
+        end,
+        text,
+        turns: watcher.turns,
+        controller,
+        origin,
+        ...(isolation && { isolation }),
+        ...(context && { context }),
+      });
+    } catch (error) {
+      emit({ origin, phase: "error" });
+      if (!settled && !held && isolation) await isolation.worktree.dispose({ force: true }).catch(() => undefined);
+      return failedOutcome(id, name, controller, watcher?.turns ?? 0, error);
+    } finally {
+      slots.release();
+      await session?.close().catch(() => undefined);
+    }
+  };
+
+  const resuming = new Set<string>();
+  const resume = async (input: DelegateResumeInput, mode: "sync" | "async" = "sync"): Promise<DelegationOutcome> => {
+    const records = input.session && suspendedState.get(input.session);
+    const record = records && Object.hasOwn(records, input.childSessionId) ? records[input.childSessionId] : undefined;
+    if (!record || (record.mode ?? "sync") !== mode) throw new DelegateError(`Unknown suspended child session ${input.childSessionId}`);
+    const name = record.child;
+    const child = Object.hasOwn(children, name) ? children[name] : undefined;
+    if (child === undefined) throw new DelegateError(`Child ${name} is no longer configured`);
+    // A second resume could replace the first leg's answer or settle its worktree twice.
+    if (resuming.has(record.delegationId)) throw new DelegateError("Delegation already resuming");
+    resuming.add(record.delegationId);
+    try {
+      let isolation: Pick<HeldWorktree, "workspace" | "worktree"> | undefined = heldWorktrees.get(input.childSessionId);
+      if (!isolation && (child.isolation === "worktree" || record.worktree)) {
+        const saved = record.worktree;
+        const workspace = prism.services.consume<IsolationWorkspace>("workspace");
+        const unavailable = new DelegateError(
+          `isolation_unavailable: child ${name}'s worktree did not survive; its branch is kept, and the child cannot resume outside it`,
+        );
+        if (!saved || !workspace?.worktree.rebind || child.isolation !== "worktree") throw unavailable;
+        let worktree: IsolatedWorktree;
+        try {
+          worktree = await workspace.worktree.rebind({ path: saved.path, sessionId: input.childSessionId, branch: saved.branch });
+        } catch {
+          throw unavailable;
+        }
+        // A different main checkout must never redirect the merge to another branch.
+        if (worktree?.path !== saved.path || worktree.branch !== saved.branch || worktree.parentBranch !== saved.parentBranch)
+          throw unavailable;
+        isolation = { workspace, worktree };
+      }
+      const controller = new AbortController();
+      if (input.signal) {
+        if (input.signal.aborted) controller.abort(input.signal.reason);
+        else input.signal.addEventListener("abort", () => controller.abort(input.signal?.reason), { once: true });
+      }
+      slots.force();
+      const done = runLeg({
+        id: record.delegationId,
+        name,
+        child,
+        input,
+        controller,
+        brief: record.brief,
+        mode,
+        ...(isolation && { held: isolation }),
+      });
+      delegations.set(record.delegationId, {
+        id: record.delegationId,
+        child: name,
+        parentSessionId: input.parentSessionId,
+        controller,
+        done,
+      });
+      return await done;
+    } finally {
+      resuming.delete(record.delegationId);
+    }
   };
 
   // The parent session's end releases its delegations: a map entry is only useful while it can be waited on. A held
-  // worktree whose child never resumed keeps its branch (its work is committed there) and is released.
+  // worktree must survive parent close when the next agent can rebind it.
   prism.hooks.on("session.closed", async (event) => {
     for (const [id, delegation] of delegations) if (delegation.parentSessionId === event.sessionId) delegations.delete(id);
     for (const [childSessionId, held] of heldWorktrees) {
       if (held.parentSessionId !== event.sessionId) continue;
       heldWorktrees.delete(childSessionId);
+      if (held.resumable) continue;
       await serialized(() => settle(held.workspace, held.child, held.brief, held.worktree, "suspended")).catch(() => undefined);
       await held.worktree.dispose({ force: true }).catch(() => undefined);
     }
@@ -840,7 +799,15 @@ export function createDelegateRuntime(
         else input.signal.addEventListener("abort", () => controller.abort(input.signal?.reason), { once: true });
       }
       const announce = detached && input.allowHidden !== true ? { announced: false, settled: false } : undefined;
-      const done = run(id, input.child, child, input, controller);
+      const done = runLeg({
+        id,
+        name: input.child,
+        child,
+        input,
+        controller,
+        brief: input.input.trim().split("\n")[0]?.trim() ?? "",
+        mode: input.mode,
+      });
       if (announce !== undefined)
         void done.then(() => {
           announce.settled = true;

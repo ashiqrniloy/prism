@@ -26,7 +26,15 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { createAgent, createMemorySessionStore, providerDone, providerTextDelta, providerToolCall, toolCallContent } from "@arnilo/prism";
+import {
+  createAgent,
+  createMemorySessionStore,
+  isTransientErrorInfo,
+  providerDone,
+  providerTextDelta,
+  providerToolCall,
+  toolCallContent,
+} from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
 import memorySystem from "@arnilo/prism-memory-system";
 import { amaWorkerMock, watchBackground } from "../../ama-bench/run.mjs";
@@ -195,7 +203,7 @@ const RUN_LIMITS = Object.freeze({
   maxOutputTokens: 200_000,
   maxWallTimeMs: 3_600_000,
 });
-const LEARN_LIMITS = Object.freeze({
+export const LEARN_LIMITS = Object.freeze({
   maxTurns: 8,
   maxInputTokens: 400_000,
   maxTotalTokens: 450_000,
@@ -300,7 +308,18 @@ async function fileSha256(path) {
  * Stage 1: every corpus file, in `SHA256SUMS` order, learned into one fresh store at `dir`. `files` are corpus-relative
  * paths (`inputs/…`). Returns counts, usage, mechanism counters and the store's hash.
  */
-export async function learnFrontierMemory({ corpusDir, files, config, routes, dir, quota, onProgress, resume = false }) {
+export async function learnFrontierMemory({
+  corpusDir,
+  files,
+  config,
+  routes,
+  dir,
+  quota,
+  onProgress,
+  resume = false,
+  // Plan 220.1 Task 12: gate M-4.1 passes its per-run caps (owner: no cap binds); without it the learn caps stay.
+  limits = LEARN_LIMITS,
+}) {
   // Plan 220.1 Task 12: a live learn (800 trajectories) resumes after the last whole trajectory (`learn-progress.json`,
   // written after each one, bound to the file list). A trajectory cut off mid-way is learned again from its start.
   const progressPath = join(dir, "learn-progress.json");
@@ -336,7 +355,7 @@ export async function learnFrontierMemory({ corpusDir, files, config, routes, di
         record,
         runtime,
         sessionStore,
-        limits: LEARN_LIMITS,
+        limits,
       });
       const background = watchBackground(agent);
       const sessionId = `learn-${String(index + 1).padStart(4, "0")}`;
@@ -464,7 +483,9 @@ export async function createTrialHost({ socketPath, onTrial }) {
 }
 
 const cutOutput = (text) => cut(String(text ?? ""), TOOL_OUTPUT_CHARS);
-const reply = (context, name, text, value) => ({ toolCallId: context.toolCallId, name, value, content: [{ type: "text", text }] });
+// The text is the result's `value`: the kernel sends a tool result's value to the model and its text only when there is
+// no value (`toToolResultMessage`), so a status-object value hid every stdout and MCP reply (plan 220.1 Task 12).
+const reply = (context, name, text) => ({ toolCallId: context.toolCallId, name, value: text, content: [{ type: "text", text }] });
 
 /** The task tools: `bash` in the agent container, and each MCP server's tools (`<server>__<tool>`). */
 export async function trialTools({ channel, mcpServers = [], record }) {
@@ -490,7 +511,7 @@ export async function trialTools({ channel, mcpServers = [], record }) {
       });
       if (answer.error) throw new Error(answer.error.message ?? "exec failed");
       const text = `exit code ${answer.returnCode}\n--- stdout ---\n${cutOutput(answer.stdout)}\n--- stderr ---\n${cutOutput(answer.stderr)}`;
-      return reply(context, "bash", text, { returnCode: answer.returnCode });
+      return reply(context, "bash", text);
     },
   };
   const tools = [bash];
@@ -516,7 +537,7 @@ export async function trialTools({ channel, mcpServers = [], record }) {
             .map((block) => (block.type === "text" ? block.text : JSON.stringify(block)))
             .join("\n");
           if (answer.result?.isError) throw new Error(cutOutput(text) || `MCP ${tool.name} failed`);
-          return reply(context, name, cutOutput(text), { isError: false });
+          return reply(context, name, cutOutput(text));
         },
       });
     }
@@ -633,6 +654,7 @@ export async function runFrontierMemoryTrial({ start, channel, config, routes, p
       task: String(start.task ?? ""),
       status: result?.status ?? "missing",
       errorCode: result?.error?.code ?? null,
+      failureClass: result?.error?.failureClass ?? null,
       ...calls,
       mechanisms: mechanismCounters(record),
       storeSha256: await fileSha256(join(dir, "memory", "notes.sqlite")),
@@ -646,7 +668,9 @@ export async function runFrontierMemoryTrial({ start, channel, config, routes, p
 /**
  * Upstream's `score.py` (`read_trial`, `score_jobs`), ported: a trial is valid when its verifier wrote a reward (an
  * agent timeout or crash is a failed attempt); a trial with no reward is an infrastructure failure, kept apart. Passed
- * is `reward >= 1`. Also reads the Prism metadata (`agent_result.metadata.prism`) for the mechanism counters.
+ * is `reward >= 1`. One departure (gate M-4.1, owner 2026-12-12): a run that ended on a transient provider fault is an
+ * infrastructure failure too (`providerFault`). Also reads the Prism metadata (`agent_result.metadata.prism`) for the
+ * mechanism counters.
  */
 export function readFrontierMemoryTrial(trialDir) {
   const result = JSON.parse(readFileSync(join(trialDir, "result.json"), "utf8"));
@@ -654,16 +678,49 @@ export function readFrontierMemoryTrial(trialDir) {
   const metadata = result.agent_result?.metadata ?? {};
   const memory = metadata.frontier_memory;
   const name = trialDir.split("/").at(-1);
+  // Gate M-4.1 (owner, 2026-12-12), a departure from upstream's score.py: a run that ended on a provider fault the kernel
+  // classes transient (5xx, timeout, rate limit, network) measured the gateway, not the agent, so it is an
+  // infrastructure failure even when the verifier then wrote a reward. The agent's own limits stay valid attempts.
+  const prism = metadata.prism ?? null;
+  const providerFault =
+    prism?.status === "failed" &&
+    (prism.errorCode ?? prism.failureClass ?? null) !== null &&
+    isTransientErrorInfo({ message: "", code: prism.errorCode ?? undefined, failureClass: prism.failureClass ?? undefined });
+  const valid = reward !== null && reward !== undefined && !providerFault;
+  // Gate M-4.1 (owner, 2026-12-13): a trial whose Harbor environment never came up (an `Environment*` exception, no
+  // reward) is an infrastructure failure the job survives, like a provider fault; any other missing reward still fails it.
+  const environmentFault = !valid && !providerFault && /^Environment/.test(result.exception_info?.exception_type ?? "");
+  const passed = valid && Number(reward) >= 1;
+  const partialCredit = verifierPartialCredit(trialDir);
   return {
     trial: name,
     task: result.task_name || name.split("__")[0],
     reward,
-    valid: reward !== null && reward !== undefined,
-    passed: reward !== null && reward !== undefined && Number(reward) >= 1,
+    valid,
+    passed,
+    // Gate M-4.1's FrontierMemory measure (owner, 2026-12-11): the verifier's own published `partial_credit` where it
+    // writes one (AutomationBench), else its pass/fail reward. Pass rate stays reported beside it.
+    partialCredit,
+    graded: valid ? (partialCredit ?? (passed ? 1 : 0)) : null,
+    gradedSource: partialCredit === null ? "reward" : "partial_credit",
     exception: result.exception_info?.exception_type ?? null,
+    providerFault,
+    environmentFault,
     memory_sha256: memory && typeof memory === "object" ? (memory.sha256 ?? null) : null,
-    prism: metadata.prism ?? null,
+    prism,
   };
+}
+
+/** A verifier's published `partial_credit` (`verifier/verifier.json`), a number in [0, 1], or null. */
+export function verifierPartialCredit(trialDir) {
+  const path = join(trialDir, "verifier", "verifier.json");
+  if (!existsSync(path)) return null;
+  try {
+    const value = JSON.parse(readFileSync(path, "utf8"))?.partial_credit;
+    return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1 ? value : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The trial folders of one Harbor job (those with a `result.json`), sorted. */
@@ -679,10 +736,11 @@ export function scoreFrontierMemoryJobs(jobDirs) {
   const trials = jobDirs.flatMap((job) => frontierMemoryTrialDirs(job).map(readFrontierMemoryTrial));
   const tasks = {};
   for (const trial of trials) {
-    const row = (tasks[trial.task] ??= { passed: 0, valid: 0, invalid: 0 });
+    const row = (tasks[trial.task] ??= { passed: 0, graded: 0, valid: 0, invalid: 0 });
     if (trial.valid) {
       row.valid += 1;
       row.passed += Number(trial.passed);
+      row.graded += trial.graded;
     } else row.invalid += 1;
   }
   const sorted = Object.fromEntries(Object.entries(tasks).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
@@ -690,6 +748,7 @@ export function scoreFrontierMemoryJobs(jobDirs) {
   return {
     jobs: jobDirs.map(String),
     passed: rows.reduce((n, row) => n + row.passed, 0),
+    graded: rows.reduce((n, row) => n + row.graded, 0),
     valid: rows.reduce((n, row) => n + row.valid, 0),
     invalid: rows.reduce((n, row) => n + row.invalid, 0),
     memory_sha256: [...new Set(trials.map((trial) => trial.memory_sha256).filter(Boolean))].sort(),
@@ -739,7 +798,7 @@ export function oracleStageTool({ channel, taskDir }) {
     async execute(_args, context) {
       const answer = await channel.request({ op: "upload", source: join(taskDir, "solution"), target: "/solution" });
       if (answer.error) throw new Error(answer.error.message ?? "upload failed");
-      return reply(context, "oracle_stage", "staged", { ok: true });
+      return reply(context, "oracle_stage", "staged");
     },
   };
 }

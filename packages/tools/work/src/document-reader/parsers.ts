@@ -13,6 +13,25 @@ import type { DocumentParser } from "./index.js";
 let parseDocumentModule: Promise<typeof import("../documents/parse.js")> | undefined;
 let zipBoundsModule: Promise<[typeof import("../documents/zip-bounds.js"), typeof import("../documents/caps.js")]> | undefined;
 
+/**
+ * The internal pool mark (plan 265 Task 10): the built-in parsers below are recorded here with the
+ * format the worker entry rebuilds them under. The reader offloads a parse only when its parser
+ * carries the mark, so a host parser (a function the worker cannot receive) or the Mistral OCR
+ * parser stays in process. A WeakMap, not a field: a host parser cannot claim the mark and have
+ * the worker swap in a different parser.
+ */
+const POOL_FORMATS = new WeakMap<DocumentParser, string>();
+
+function markPoolParser(parser: DocumentParser): DocumentParser {
+  POOL_FORMATS.set(parser, parser.format);
+  return parser;
+}
+
+/** The worker-pool format of a built-in parser, or `undefined` for any other parser. */
+export function poolFormatOf(parser: DocumentParser): string | undefined {
+  return POOL_FORMATS.get(parser);
+}
+
 /** `%PDF-` as bytes: a plain `Uint8Array` stringifies to "37,80,68,70,45", so the gate compares bytes. */
 const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d] as const;
 
@@ -63,7 +82,7 @@ export async function createPdfParser(): Promise<DocumentParser> {
     throw new DocumentReaderError('document-reader: optional peer "pdf-parse" (v2+) does not export the PDFParse class');
   }
   const PDFParse = ctor.PDFParse as PdfParseCtor;
-  return {
+  return markPoolParser({
     format: "pdf",
     detect: (bytes) => bytes.length >= PDF_MAGIC.length && PDF_MAGIC.every((byte, index) => bytes[index] === byte),
     extract: async (bytes, { maxPages, maxTextBytes, signal }) => {
@@ -90,7 +109,7 @@ export async function createPdfParser(): Promise<DocumentParser> {
       }
       return { text, pages: data.total, truncatedBy: null };
     },
-  };
+  });
 }
 
 /** Default DOCX parser backed by the optional `mammoth` peer (raw text only). */
@@ -98,7 +117,7 @@ export async function createDocxParser(): Promise<DocumentParser> {
   const mammoth = (await loadPeer("mammoth")) as {
     extractRawText(input: { buffer: Buffer }): Promise<{ value: string }>;
   };
-  return {
+  return markPoolParser({
     format: "docx",
     // zip container + main document part marker; entry names are stored
     // uncompressed, so the literal name appears verbatim in the headers.
@@ -122,7 +141,7 @@ export async function createDocxParser(): Promise<DocumentParser> {
       }
       return { text, pages: 1, truncatedBy: null };
     },
-  };
+  });
 }
 
 function cellText(value: CellValue): string {
@@ -146,7 +165,7 @@ function modelText(model: DocumentModel): string {
 
 /** OOXML (xlsx/pptx) parser over the documents model — the same shared core the tools use. */
 export function createOoxmlParser(format: "xlsx" | "pptx", kind: DocumentKind, part: string): DocumentParser {
-  return {
+  return markPoolParser({
     format,
     detect: (bytes) =>
       bytes.length >= 4 &&
@@ -172,5 +191,5 @@ export function createOoxmlParser(format: "xlsx" | "pptx", kind: DocumentKind, p
         ? { text: truncateToBytes(text, maxTextBytes), pages, truncatedBy: "bytes" as const }
         : { text, pages, truncatedBy: null };
     },
-  };
+  });
 }

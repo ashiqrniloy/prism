@@ -148,7 +148,8 @@ describe("createAgUiHandler", () => {
   it("ag_ui_handler_rejects_foreign_interrupt", async () => {
     const executed: string[] = [];
     const handler = createAgUiHandler(await approvalAgent("foreign-agent", executed), { authorize: () => authorization });
-    await handler(request(body()));
+    // Read the first stream to its interrupt: the thread is busy until its stream ends.
+    await events(await handler(request(body())));
     const response = await handler(
       request(
         body({
@@ -278,5 +279,55 @@ describe("createAgUiHandler", () => {
     const handler = createAgUiHandler(await textAgent());
     assert.equal((await handler(new Request("https://example.test/ag-ui"))).status, 405);
     assert.equal((await handler(new Request("https://example.test/ag-ui", { method: "POST", body: "x" }))).status, 415);
+  });
+});
+
+// Plan 262 Task 5 (HP-05): bounds apply per message, and a total bounds all of them.
+describe("AG-UI input bounds", () => {
+  const history = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      id: `m-${index}`,
+      role: index % 2 === 0 ? "user" : "assistant",
+      content: `turn ${index}`,
+    }));
+
+  it("normal_chat_history_is_accepted", async () => {
+    // 128 three-key messages: 384 properties, refused by the old shared count of 128.
+    const handler = createAgUiHandler(await textAgent(), { authorize: () => authorization });
+    const messages = [...history(127), { id: "m-last", role: "user", content: "and now?" }];
+    const response = await handler(request(body({ messages })));
+    assert.equal(response.status, 200);
+    assert.equal((await events(response)).at(-1)?.type, EventType.RUN_FINISHED);
+    await handler.close();
+  });
+
+  it("one_oversized_message_is_refused_with_its_index", async () => {
+    const handler = createAgUiHandler(await textAgent(), { authorize: () => authorization });
+    // 65 two-key text parts plus three message keys: 133 properties in one message.
+    const wide = { id: "m-wide", role: "user", content: Array.from({ length: 65 }, (_, i) => ({ type: "text", text: `p${i}` })) };
+    const response = await handler(request(body({ messages: [...history(2), wide] })));
+    assert.equal(response.status, 413);
+    assert.deepEqual(await response.json(), {
+      error: { code: "ERR_PRISM_AG_UI_LIMIT", message: "messages[2] exceeds maxJsonProperties" },
+    });
+    await handler.close();
+  });
+
+  it("total_input_bytes_are_bounded", async () => {
+    const handler = createAgUiHandler(await textAgent(), {
+      authorize: () => authorization,
+      limits: { maxRequestBytes: 1024 * 1024, maxInputTextBytes: 4096, maxInputTotalBytes: 8192 },
+    });
+    const message = (index: number) => ({ id: `m-${index}`, role: "user", content: "x".repeat(3000) });
+    // Each message is within maxInputTextBytes; three together pass 8 KiB.
+    const ok = await handler(request(body({ messages: [message(0), message(1)] })));
+    assert.equal(ok.status, 200);
+    await ok.text();
+    const over = await handler(request(body({ threadId: "thread-2", messages: [message(0), message(1), message(2)] })));
+    assert.equal(over.status, 413);
+    assert.deepEqual(await over.json(), {
+      error: { code: "ERR_PRISM_AG_UI_LIMIT", message: "messages exceed maxInputTotalBytes" },
+    });
+    await handler.close();
   });
 });

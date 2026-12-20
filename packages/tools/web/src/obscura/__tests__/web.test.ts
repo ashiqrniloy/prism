@@ -1,6 +1,6 @@
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { test } from "bun:test";
 import { parseHTML } from "linkedom";
 import { citation } from "../../normalize.js";
 import { DEFAULT_OBSCURA_SEARCH_PROFILE } from "../search-profile.js";
@@ -84,13 +84,14 @@ test("queries are URL-encoded; extraction JS stays constant; results normalize w
 test("obscura_fetch_text_is_sliced", async () => {
   const toolSet = tools({ env: { ...process.env, OBSCURA_FAKE: "oversize" } });
   const result = await call(toolSet, "obscura_fetch", { url: "https://example.com/long", dump: "text" });
-  const value = result.value as { content: string; url: string; dump: string };
-  const text = (result.content as readonly { text: string }[])[0]?.text;
+  const value = result.value as { content: string; url: string; dump: string; totalChars: number; nextOffset?: number };
+  const text = (result.content as readonly { text: string }[])[0]!.text;
   assert.equal(result.error, undefined);
-  assert.equal(value.dump, "text", "the value keeps the whole structure");
-  assert.ok(value.content.length > 32_000, "the dumped page is longer than one slice");
-  assert.equal(text.length, 32_000, "the model reads one context-sized slice of it");
-  assert.equal(value.content.startsWith(text), true, "the slice is the head of the dump");
+  assert.equal(value.dump, "text");
+  assert.ok(value.totalChars > 32_000, "the dumped page is longer than one slice");
+  assert.equal(value.content.length, 32_000, "the default window is one context-sized slice");
+  assert.equal(value.nextOffset, 32_000);
+  assert.equal(text.endsWith(`\n\n${value.content}`), true, "the model reads the slice under its header");
 });
 
 test("obscura_scrape_returns_numbered_text", async () => {
@@ -144,7 +145,8 @@ test("obscura_scrape preserves input association and reports missing rows", asyn
   assert.equal(value.untrusted, true);
   assert.deepEqual(
     value.results.map((r) => r.url),
-    ["https://a.example.com", "https://b.example.com"],
+    // The normalised href that was validated (plan 264 Task 6).
+    ["https://a.example.com/", "https://b.example.com/"],
   );
   assert.equal(value.results[0]!.data!.index, 0);
   assert.ok(Number(value.results[0]?.data?.concurrency) >= 1);
@@ -256,4 +258,40 @@ test("obscura_search_challenge_page_fails_loudly", async () => {
 test("obscura_search truth: package never exposes a tool named browser_search", () => {
   const toolSet = tools();
   assert.ok(!toolSet.tools.some((t) => t.name === "browser_search"));
+});
+
+test("obscura_fetch passes a dash-leading selector in the joined flag form", async () => {
+  const toolSet = tools({ env: { OBSCURA_FAKE: "env" } });
+  const result = await call(toolSet, "obscura_fetch", { url: "https://example.com", selector: "-x" });
+  const report = JSON.parse((result.value as { content: string }).content) as { argv: string[] };
+  assert.deepEqual(report.argv, ["fetch", "https://example.com/", "--dump", "text", "--selector=-x"]);
+});
+
+test("obscura_fetch_pages_with_offset", async () => {
+  const toolSet = tools({ env: { ...process.env, OBSCURA_FAKE: "oversize" } });
+  const first = await call(toolSet, "obscura_fetch", { url: "https://example.com/long", max_chars: 1_000 });
+  const head = first.value as { content: string; offset: number; end: number; totalChars: number; nextOffset?: number };
+  const firstText = (first.content as readonly { text: string }[])[0]!.text;
+  assert.equal(head.offset, 0);
+  assert.equal(head.content.length, 1_000);
+  assert.equal(head.totalChars, 200 * 1024);
+  assert.equal(head.nextOffset, 1_000);
+  assert.match(firstText, /^Showing characters 0–1000 of 204800\.\nCall obscura_fetch again with offset=1000 for more\.\n\n/u);
+
+  const tail = await call(toolSet, "obscura_fetch", { url: "https://example.com/long", offset: 204_000, max_chars: 1_000 });
+  const last = tail.value as { content: string; offset: number; end: number; nextOffset?: number };
+  assert.equal(last.offset, 204_000);
+  assert.equal(last.end, 204_800);
+  assert.equal(last.content.length, 800);
+  assert.equal(last.nextOffset, undefined, "the last slice has no next offset");
+
+  await assert.rejects(call(toolSet, "obscura_fetch", { url: "https://example.com/long", offset: -1 }), /offset/);
+  await assert.rejects(call(toolSet, "obscura_fetch", { url: "https://example.com/long", max_chars: 0 }), /max_chars/);
+  await assert.rejects(call(toolSet, "obscura_fetch", { url: "https://example.com/long", offset: 300_000 }), /past the end/);
+});
+
+test("obscura_fetch_declares_offset_and_max_chars", () => {
+  const tool = tools().tools.find((t) => t.name === "obscura_fetch")!;
+  const properties = (tool.parameters as { properties: Record<string, unknown> }).properties;
+  assert.deepEqual(Object.keys(properties).sort(), ["dump", "max_chars", "offset", "selector", "url"]);
 });

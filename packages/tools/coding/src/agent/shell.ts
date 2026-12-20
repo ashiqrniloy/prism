@@ -14,17 +14,19 @@
  *    (pi forces `/bin/bash`). Rationale: the model writes bash; a fish or nushell login shell is
  *    the person's preference, not the model's dialect.
  *  - Non-zero exit is **not** a tool error: returned as a normal `ToolResult` with `exitCode` in
- *    `metadata` and a status footer in `content` (pi throws). timeout/abort *are* error results
- *    (the command did not complete). Rationale: `ToolResult.error` should mean the tool call failed,
+ *    `metadata` and a status footer in `content` (pi throws). timeout/abort and a command killed by a
+ *    signal (`[Command killed by SIGSEGV]`, `metadata.signal`) *are* error results (the command did not complete). Rationale: `ToolResult.error` should mean the tool call failed,
  *    not that the command returned non-zero.
- *  - Drops detached-child PID tracking (`killTrackedDetachedChildren`): the host owns process
- *    lifecycle; the tool kills the tree only on timeout/abort. Drops the stdin command transport
+ *  - Drops detached-child PID tracking (`killTrackedDetachedChildren`): the tool kills the tree on
+ *    timeout/abort, and after a local command's shell exits it stops whatever the command left in its
+ *    process group (`SIGTERM`, `SIGKILL` after 2 s) and says how many (plan 258 Task 4).
+ *    Drops the stdin command transport
  *    (argv `-c` only). Default spawn env is the allow-list from `env.ts` (PATH,
  *    locale, HOME, TERM) — never the full `process.env` (P1 hardening).
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
-import { access as fsAccess } from "node:fs/promises";
+import { access as fsAccess, readdir, readFile } from "node:fs/promises";
 import { basename, delimiter, isAbsolute, join } from "node:path";
 import type { JsonObject, ToolDefinition, ToolResult } from "@arnilo/prism";
 import { CODING_UNSUPPORTED_EFFECT } from "./effects.js";
@@ -42,6 +44,7 @@ import {
 } from "./limits.js";
 import { OutputAccumulator, type OutputSnapshot } from "./output-accumulator.js";
 import type { BackgroundProcesses } from "./shell-background.js";
+import type { ShellSpillDir } from "./shell-spill.js";
 import { formatSize, type TruncationResult } from "./truncate.js";
 
 const EXIT_STDIO_GRACE_MS = 100;
@@ -68,9 +71,21 @@ export interface BashExecOptions {
   env?: NodeJS.ProcessEnv;
 }
 
+/** Result of one `BashOperations.exec`: the exit code, or `null` plus the signal that ended the command. */
+export interface BashExecResult {
+  readonly exitCode: number | null;
+  /** Set when a signal ended the command (local and `native` backends; container backends report `128 + n` exit codes). */
+  readonly signal?: NodeJS.Signals;
+  /**
+   * Processes the command left running in its process group that the backend stopped after the
+   * shell exited (local backend only; plan 258 Task 4). `shell({ background: true })` keeps one running.
+   */
+  readonly stoppedProcesses?: number;
+}
+
 export interface BashOperations {
-  /** Execute a command and stream combined output. Resolves to the exit code (null if killed). */
-  exec: (command: string, cwd: string, options: BashExecOptions) => Promise<{ exitCode: number | null }>;
+  /** Execute a command and stream combined output. Resolves to the exit code (null if killed, with `signal` when known). */
+  exec: (command: string, cwd: string, options: BashExecOptions) => Promise<BashExecResult>;
 }
 
 export interface ShellToolOptions {
@@ -107,6 +122,12 @@ export interface ShellToolOptions {
   maxTotalOutputBytes?: number;
   /** Temp-file prefix for spilled full output (default "prism-shell"). */
   tempFilePrefix?: string;
+  /**
+   * Where spilled full output goes (plan 258 Task 2): one directory per session, with a budget the
+   * directory enforces after each kept spill. The package passes its per-session store. Default: a
+   * new file in `os.tmpdir()` that nothing removes.
+   */
+  spillDir?: ShellSpillDir;
   /**
    * Background-process runtime (plan 189 Task 9). When set, `background: true` starts the command
    * through the process-session library and returns its id instead of waiting for exit.
@@ -205,6 +226,80 @@ export function killProcessTree(pid: number): void {
   }
 }
 
+/** How long a leftover process group gets after `SIGTERM` before `SIGKILL`. */
+export const LEFTOVER_GROUP_GRACE_MS = 2_000;
+
+function groupAlive(pgid: number): boolean {
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch (error) {
+    // EPERM: a member exists that this process may not signal (it changed user); still alive.
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** The members of a process group: `/proc` on Linux, `ps` elsewhere; `undefined` when neither answers. */
+async function groupMembers(pgid: number): Promise<number | undefined> {
+  if (process.platform === "linux") {
+    try {
+      let count = 0;
+      for (const entry of await readdir("/proc")) {
+        if (!/^\d+$/.test(entry)) continue;
+        const stat = await readFile(`/proc/${entry}/stat`, "utf8").catch(() => "");
+        // `pid (comm) state ppid pgrp …`: comm may hold spaces and parens, so split after the last `)`.
+        const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+        if (fields[0] !== "Z" && Number(fields[2]) === pgid) count++;
+      }
+      return count;
+    } catch {
+      return undefined;
+    }
+  }
+  return new Promise((resolveCount) => {
+    try {
+      const ps = spawn("ps", ["-A", "-o", "pgid=,stat="], { stdio: ["ignore", "pipe", "ignore"] });
+      let out = "";
+      ps.stdout?.on("data", (chunk: Buffer) => {
+        out += chunk.toString("utf8");
+      });
+      ps.once("error", () => resolveCount(undefined));
+      ps.once("close", () => {
+        const rows = out.split("\n").map((line) => line.trim().split(/\s+/));
+        resolveCount(rows.filter((row) => Number(row[0]) === pgid && !(row[1] ?? "").startsWith("Z")).length);
+      });
+    } catch {
+      resolveCount(undefined);
+    }
+  });
+}
+
+/**
+ * Stop what a foreground command left in its process group after its shell exited: `SIGTERM`, then
+ * `SIGKILL` after {@link LEFTOVER_GROUP_GRACE_MS}. Returns how many processes were stopped (at
+ * least 1 when the group was alive but could not be counted). One `kill(-pgid, 0)` when none is left.
+ */
+export async function stopLeftoverGroup(pgid: number, graceMs = LEFTOVER_GROUP_GRACE_MS): Promise<number> {
+  if (process.platform === "win32" || !groupAlive(pgid)) return 0;
+  const counted = await groupMembers(pgid);
+  if (counted === 0) return 0;
+  try {
+    process.kill(-pgid, "SIGTERM");
+  } catch {
+    return 0; // the group ended between the check and the signal
+  }
+  const deadline = Date.now() + graceMs;
+  while (groupAlive(pgid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
+  if (groupAlive(pgid)) {
+    try {
+      process.kill(-pgid, "SIGKILL");
+    } catch {
+      // already gone
+    }
+  }
+  return counted ?? 1;
+}
+
 /**
  * Wait for a child to terminate without hanging on inherited stdio handles held by detached descendants.
  *
@@ -212,11 +307,17 @@ export function killProcessTree(pid: number): void {
  * `exit` we wait for the pipes to fall idle: the grace timer is re-armed on every chunk, so an actively
  * writing descendant keeps us reading, while a quiet inherited handle releases us after the grace elapses.
  */
-export function waitForChildProcess(child: ChildProcess): Promise<number | null> {
+export async function waitForChildProcess(child: ChildProcess): Promise<number | null> {
+  return (await waitForChildExit(child)).exitCode;
+}
+
+/** {@link waitForChildProcess}, keeping the signal of the child's `exit` event. */
+function waitForChildExit(child: ChildProcess): Promise<BashExecResult> {
   return new Promise((resolve, reject) => {
     let settled = false;
     let exited = false;
     let exitCode: number | null = null;
+    let exitSignal: NodeJS.Signals | null = null;
     let postExitTimer: NodeJS.Timeout | undefined;
     let stdoutEnded = child.stdout === null;
     let stderrEnded = child.stderr === null;
@@ -233,21 +334,21 @@ export function waitForChildProcess(child: ChildProcess): Promise<number | null>
       child.stdout?.removeListener("data", onData);
       child.stderr?.removeListener("data", onData);
     };
-    const finalize = (code: number | null) => {
+    const finalize = (code: number | null, signal: NodeJS.Signals | null) => {
       if (settled) return;
       settled = true;
       cleanup();
       child.stdout?.destroy();
       child.stderr?.destroy();
-      resolve(code);
+      resolve(signal ? { exitCode: code, signal } : { exitCode: code });
     };
     const maybeFinalizeAfterExit = () => {
       if (!exited || settled) return;
-      if (stdoutEnded && stderrEnded) finalize(exitCode);
+      if (stdoutEnded && stderrEnded) finalize(exitCode, exitSignal);
     };
     const armIdleTimer = () => {
       if (postExitTimer) clearTimeout(postExitTimer);
-      postExitTimer = setTimeout(() => finalize(exitCode), EXIT_STDIO_GRACE_MS);
+      postExitTimer = setTimeout(() => finalize(exitCode, exitSignal), EXIT_STDIO_GRACE_MS);
     };
     const onData = () => {
       if (exited && !settled) armIdleTimer();
@@ -266,14 +367,15 @@ export function waitForChildProcess(child: ChildProcess): Promise<number | null>
       cleanup();
       reject(err);
     };
-    const onExit = (code: number | null) => {
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
       exited = true;
       exitCode = code;
+      exitSignal = signal;
       maybeFinalizeAfterExit();
       if (!settled) armIdleTimer();
     };
-    const onClose = (code: number | null) => {
-      finalize(code);
+    const onClose = (code: number | null, signal: NodeJS.Signals | null) => {
+      finalize(code, signal);
     };
     child.stdout?.once("end", onStdoutEnd);
     child.stderr?.once("end", onStderrEnd);
@@ -324,10 +426,13 @@ export function createLocalBashOperations(options?: { shellPath?: string; shell?
           if (signal.aborted) onAbort();
           else signal.addEventListener("abort", onAbort, { once: true });
         }
-        const exitCode = await waitForChildProcess(child);
+        const result = await waitForChildExit(child);
         if (signal?.aborted) throw new Error("aborted");
         if (timedOut) throw new Error(`timeout:${timeoutSeconds}`);
-        return { exitCode };
+        // The shell exited; anything still in its process group was started in the background by
+        // the command and would outlive the call untracked (plan 258 Task 4).
+        const stopped = child.pid !== undefined ? await stopLeftoverGroup(child.pid) : 0;
+        return stopped > 0 ? { ...result, stoppedProcesses: stopped } : result;
       } finally {
         if (timeoutHandle) clearTimeout(timeoutHandle);
         if (signal) signal.removeEventListener("abort", onAbort);
@@ -360,6 +465,11 @@ function formatOutput(
   return { text, truncation, fullOutputPath: snapshot.fullOutputPath };
 }
 
+function leftoverStatus(count: number, backgroundAvailable: boolean): string {
+  const stopped = `${count} background process${count === 1 ? "" : "es"} stopped`;
+  return backgroundAvailable ? `[${stopped}; run the command with background: true to keep a process running]` : `[${stopped}]`;
+}
+
 function appendStatus(text: string, status: string): string {
   return text ? `${text}\n\n${status}` : status;
 }
@@ -385,6 +495,7 @@ export function createShellTool(cwd: string, options?: ShellToolOptions): ToolDe
   if (maxTotalOutputBytes < maxBytes) throw new Error("maxTotalOutputBytes must be at least maxBytes");
   const tempFilePrefix = options?.tempFilePrefix ?? "prism-shell";
   const background = options?.background;
+  const spillDir = options?.spillDir;
 
   return {
     name: "shell",
@@ -489,6 +600,7 @@ export function createShellTool(cwd: string, options?: ShellToolOptions): ToolDe
         maxBytes,
         maxTotalOutputBytes,
         tempFilePrefix,
+        ...(spillDir !== undefined ? { tempFilePath: () => spillDir.filePath(context.sessionId, tempFilePrefix) } : {}),
         onLimit: () => outputAbort.abort("output-limit"),
         onStorageError: () => outputAbort.abort("output-storage-error"),
       });
@@ -503,6 +615,8 @@ export function createShellTool(cwd: string, options?: ShellToolOptions): ToolDe
         const snapshot = output.snapshot({ persistIfTruncated: true });
         if (retainSpill) {
           await output.closeTempFile();
+          if (spillDir !== undefined && snapshot.fullOutputPath !== undefined)
+            await spillDir.settle(context.sessionId, snapshot.fullOutputPath);
           return snapshot;
         }
         const hadStorageError = output.hasStorageError();
@@ -516,16 +630,19 @@ export function createShellTool(cwd: string, options?: ShellToolOptions): ToolDe
 
       try {
         let exitCode: number | null = null;
+        let exitSignal: NodeJS.Signals | undefined;
+        let stoppedProcesses = 0;
         let executionError: unknown;
         try {
-          exitCode = (
-            await ops.exec(spawnContext.command, spawnContext.cwd, {
-              onData: handleData,
-              signal,
-              timeout,
-              env: spawnContext.env,
-            })
-          ).exitCode;
+          const result = await ops.exec(spawnContext.command, spawnContext.cwd, {
+            onData: handleData,
+            signal,
+            timeout,
+            env: spawnContext.env,
+          });
+          exitCode = result.exitCode;
+          exitSignal = result.signal ?? undefined;
+          stoppedProcesses = result.stoppedProcesses ?? 0;
         } catch (error) {
           executionError = error;
         }
@@ -561,14 +678,42 @@ export function createShellTool(cwd: string, options?: ShellToolOptions): ToolDe
         }
 
         const snapshot = await finishOutput(true);
+        if (exitSignal !== undefined) {
+          // Neither aborted nor timed out (both returned above): the command was killed (segfault, OOM kill, `kill`).
+          const status = `Command killed by ${exitSignal}`;
+          return {
+            toolCallId,
+            name: "shell",
+            content: [
+              {
+                type: "text",
+                text: [`[${status}]`, ...(stoppedProcesses > 0 ? [leftoverStatus(stoppedProcesses, background !== undefined)] : [])].reduce(
+                  appendStatus,
+                  formatOutput(snapshot, output.getLastLineBytes(), "").text,
+                ),
+              },
+            ],
+            error: { message: status },
+            metadata: {
+              exitCode: null,
+              signal: exitSignal,
+              truncation: snapshot.truncation,
+              fullOutputPath: snapshot.fullOutputPath,
+              totalOutputBytes: output.getTotalRawBytes(),
+              outputLimitExceeded: false,
+            },
+          };
+        }
         let text = formatOutput(snapshot, output.getLastLineBytes()).text;
         if (exitCode !== 0 && exitCode !== null) text = appendStatus(text, `[Command exited with code ${exitCode}]`);
+        if (stoppedProcesses > 0) text = appendStatus(text, leftoverStatus(stoppedProcesses, background !== undefined));
         return {
           toolCallId,
           name: "shell",
           content: [{ type: "text", text }],
           metadata: {
             exitCode,
+            ...(stoppedProcesses > 0 ? { stoppedProcesses } : {}),
             truncation: snapshot.truncation,
             fullOutputPath: snapshot.fullOutputPath,
             totalOutputBytes: output.getTotalRawBytes(),

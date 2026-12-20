@@ -64,15 +64,16 @@ export async function runComparison<TInput = unknown, TExpected = unknown>(
                 options.signal?.throwIfAborted();
                 if (errors.has(left) && errors.has(right)) throw errors.get(left);
                 if (errors.has(left) || errors.has(right)) {
+                  const forfeitedBy = errors.has(left) ? left : right;
                   records.push({
                     itemId: item.id,
                     trialIndex,
                     scorerId: scorer.id,
                     left,
                     right,
-                    status: "scored",
-                    preference: errors.has(left) ? "right" : "left",
-                    metadata: { forfeit: errors.has(left) ? left : right },
+                    status: "forfeit",
+                    forfeitedBy,
+                    error: toErrorInfo(errors.get(forfeitedBy)),
                   });
                   continue;
                 }
@@ -107,6 +108,7 @@ export async function runComparison<TInput = unknown, TExpected = unknown>(
                   left,
                   right,
                   status: "failed",
+                  ...(error instanceof EvalError && error.code === "ERR_PRISM_EVAL_JUDGE_INCONSISTENT" ? { reason: "inconsistent" } : {}),
                   error: toErrorInfo(error),
                 });
               }
@@ -120,24 +122,30 @@ export async function runComparison<TInput = unknown, TExpected = unknown>(
   );
   const records = perItem.flat();
   const safe = redactor ? redactor.redact(records) : records;
+  const countForfeits = options.countForfeitsAsLosses === true;
   const wins = Object.fromEntries(candidates.map((name) => [name, 0]));
+  const forfeits = Object.fromEntries(candidates.map((name) => [name, 0]));
   let ties = 0;
   let failures = 0;
   for (const record of safe) {
     if (record.status === "failed") failures += 1;
-    else if (record.preference === "tie") ties += 1;
-    else if (record.preference) wins[record.preference === "left" ? record.left : record.right]! += 1;
+    if (record.status === "forfeit") forfeits[record.forfeitedBy!]! += 1;
+    const preference = rankedPreference(record, countForfeits);
+    if (preference === "tie") ties += 1;
+    else if (preference) wins[preference === "left" ? record.left : record.right]! += 1;
   }
   const consistency = new Map<string, { consistent: number; total: number }>();
   for (const record of records) {
-    if (record.status !== "scored" || typeof record.metadata?.positionInconsistent !== "boolean") continue;
+    // A no-tie judge's inconsistent pair is a failed record, but it is still swap evidence.
+    const inconsistentFailure = record.status === "failed" && record.reason === "inconsistent";
+    if (!inconsistentFailure && (record.status !== "scored" || typeof record.metadata?.positionInconsistent !== "boolean")) continue;
     const counts = consistency.get(record.scorerId) ?? { consistent: 0, total: 0 };
     counts.total++;
-    if (!record.metadata.positionInconsistent) counts.consistent++;
+    if (!inconsistentFailure && !record.metadata?.positionInconsistent) counts.consistent++;
     consistency.set(record.scorerId, counts);
   }
   const positionConsistency = Object.fromEntries([...consistency].map(([id, counts]) => [id, counts.consistent / counts.total]));
-  const ranking = rankComparisons(records, candidates, scorerIds, options.seed ?? 0);
+  const ranking = rankComparisons(records, candidates, scorerIds, options.seed ?? 0, countForfeits);
   return {
     ranking: redactor ? redactor.redact(ranking) : ranking,
     positionConsistency,
@@ -146,9 +154,21 @@ export async function runComparison<TInput = unknown, TExpected = unknown>(
     candidates,
     records: safe,
     wins,
+    forfeits,
     ties,
     failures,
   };
+}
+
+/**
+ * The one place forfeits meet the ranking: a scored record's preference, or, only when the host
+ * asked for `countForfeitsAsLosses`, a win for the side that did not forfeit. Otherwise a forfeit
+ * is an infrastructure failure and carries no preference.
+ */
+function rankedPreference(record: ComparisonRecord, countForfeits: boolean): ComparisonRecord["preference"] {
+  if (record.status === "scored") return record.preference;
+  if (record.status === "forfeit" && countForfeits) return record.forfeitedBy === record.left ? "right" : "left";
+  return undefined;
 }
 
 function rankComparisons(
@@ -156,12 +176,13 @@ function rankComparisons(
   candidates: readonly string[],
   scorerIds: readonly string[],
   seed: number,
+  countForfeits: boolean,
 ): ComparisonReport["ranking"] {
   return scorerIds.flatMap((scorerId) => {
-    const pairs = records.filter(
-      (record): record is ComparisonRecord & { preference: "left" | "right" | "tie" } =>
-        record.scorerId === scorerId && record.status === "scored" && record.preference !== undefined,
-    );
+    const pairs = records.flatMap((record) => {
+      const preference = record.scorerId === scorerId ? rankedPreference(record, countForfeits) : undefined;
+      return preference ? [{ itemId: record.itemId, left: record.left, right: record.right, preference }] : [];
+    });
     const fit = bradleyTerry(pairs);
     const complete = fit !== null && candidates.every((name) => Object.hasOwn(fit, name));
     const rows = candidates.map((candidate) => ({

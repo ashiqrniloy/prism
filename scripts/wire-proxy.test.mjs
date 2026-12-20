@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isLoopbackHost, normalizeUsageMetrics, parseRawUpstreamUsage, startWireProxy } from "./wire-proxy.mjs";
+import { isLoopbackHost, normalizeUsageMetrics, parseRawUpstreamUsage, requestUsageEstimate, startWireProxy } from "./wire-proxy.mjs";
 
 describe("wire-proxy", () => {
   it("proxy_refuses_non_loopback_listen", () => {
@@ -449,6 +449,40 @@ it("wire_usage_log_retains_the_prompt_cache_key", async () => {
       .map((line) => JSON.parse(line));
     assert.equal(rows[0].cacheKey, "prism-fabric-extract:project");
     assert.equal("cacheKey" in rows[1], false);
+  } finally {
+    proxy.stop();
+    upstream.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("usage_less_2xx_replies_carry_a_generous_estimate", async () => {
+  // Plan 220.1 Task 12: OpenCode Go's empty `model_rejected_request` streams report no usage; the proxy estimates them
+  // (half the request bytes in, the request's output cap out) and leaves the reported fields as sent.
+  const dir = mkdtempSync(join(tmpdir(), "proxy-estimate-"));
+  let reported = false;
+  const upstream = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () =>
+      reported ? Response.json({ id: "g", usage: { prompt_tokens: 3, completion_tokens: 1 } }) : new Response("", { status: 200 }),
+  });
+  const usageLog = join(dir, "usage.jsonl");
+  const proxy = await startWireProxy({ upstream: `http://127.0.0.1:${upstream.port}`, listen: "127.0.0.1:0", usageLog });
+  try {
+    const body = JSON.stringify({ model: "m", input: "x".repeat(1000), max_output_tokens: 64 });
+    await fetch(`${proxy.url}/responses`, { method: "POST", body });
+    reported = true;
+    await fetch(`${proxy.url}/responses`, { method: "POST", body });
+    await proxy.drain();
+    const rows = readFileSync(usageLog, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.equal(rows[0].inputTokens, 0);
+    assert.deepEqual(rows[0].usageEstimate, { inputTokens: Math.ceil(Buffer.byteLength(body) / 2), outputTokens: 64 });
+    assert.equal("usageEstimate" in rows[1], false);
+    assert.deepEqual(requestUsageEstimate("", null), { inputTokens: 0, outputTokens: 0 });
   } finally {
     proxy.stop();
     upstream.stop(true);

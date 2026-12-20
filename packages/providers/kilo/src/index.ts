@@ -18,14 +18,15 @@ import { type JsonSchema, type ModelConfig, type PackageInstance, type ProviderR
 import {
   baseUrlProperty,
   defineProviderPackage,
+  keyedCatalog,
   modelsProperty,
-  providerPackageInstance,
   type ProviderTransportConfig,
+  providerPackageInstance,
   secretRefProperty,
   transportProperty,
 } from "@arnilo/prism/provider-kit";
 import { KILO_DEFAULT_CREDENTIAL_REF, kiloAuth } from "./auth.js";
-import { listKiloModels } from "./models.js";
+import { kiloModels, listKiloModels } from "./models.js";
 import { createKiloProvider } from "./provider.js";
 
 export const KILO_DEFAULT_API_KEY_REF = "env:KILO_API_KEY";
@@ -101,14 +102,22 @@ function definitionFor(options: KiloProviderPackageOptions) {
       if (!credentialRef.startsWith("keyring:"))
         throw new Error(`kilo: ${credentialRef.split(":")[0]}: refs are read-only; use ${KILO_DEFAULT_CREDENTIAL_REF}`);
       const resolve = (target: string, request?: ProviderRequest) => prism.credentials.resolve(target, request);
-      const keyValue = async () => (await resolve(apiKeyRef))?.value;
+      const keyValue = async (request?: ProviderRequest) => (await resolve(apiKeyRef, request))?.value;
       const credential = await resolve(credentialRef);
       const loginValue = bearerValue(credential);
       if ((await keyValue()) === undefined && loginValue === undefined)
         prism.status.note("warn", `kilo: no API key at ${apiKeyRef} and no login at ${credentialRef}; only :free models are reachable`);
-      // The key wins when both exist; the login is a fallback with no refresh (device tokens do not refresh).
-      const resolveApiKey = async () => (await keyValue()) ?? bearerValue(await resolve(credentialRef));
-      const organizationId = prism.config.organizationId ?? storedOrganization(credential);
+      const configuredOrganization = prism.config.organizationId;
+      async function resolveAuth(request?: ProviderRequest) {
+        const key = await keyValue(request);
+        const login = key === undefined || configuredOrganization === undefined ? await resolve(credentialRef, request) : undefined;
+        return {
+          apiKey: key ?? bearerValue(login),
+          organizationId: configuredOrganization ?? storedOrganization(login),
+        };
+      }
+      // Routed generation resolves the key before headers. Reuse the organization from that same login read.
+      const organizations = new WeakMap<ProviderRequest, string | undefined>();
       const baseUrl = prism.config.baseUrl;
       const auth = kiloAuth({
         credential: credentialRef,
@@ -118,11 +127,17 @@ function definitionFor(options: KiloProviderPackageOptions) {
         ...(prism.config.transport === undefined ? {} : { transport: prism.config.transport }),
         id,
         ...(baseUrl !== undefined ? { baseUrl } : {}),
-        resolveApiKey: async () => {
-          const value = await resolveApiKey();
-          return typeof value === "string" ? value : undefined;
+        async resolveApiKey(request) {
+          const { apiKey, organizationId } = await resolveAuth(request);
+          if (configuredOrganization === undefined) organizations.set(request, organizationId);
+          return apiKey;
         },
-        ...(organizationId !== undefined ? { organizationId } : {}),
+        ...(configuredOrganization !== undefined ? { organizationId: configuredOrganization } : {}),
+        async resolveOrganizationId(request) {
+          const organizationId = organizations.get(request);
+          organizations.delete(request);
+          return organizationId;
+        },
         ...(prism.config.dataCollection !== undefined ? { dataCollection: prism.config.dataCollection } : {}),
         ...(prism.config.mode !== undefined ? { mode: prism.config.mode } : {}),
         fetch: options.fetch,
@@ -131,17 +146,23 @@ function definitionFor(options: KiloProviderPackageOptions) {
       prism.providers.register({
         ...provider,
         auth: [{ kind: "api-key", ref: apiKeyRef }, auth],
-        async models() {
-          if (configured !== undefined) return configured;
-          return listKiloModels({
-            ...(prism.config.transport?.maxCatalogBytes === undefined ? {} : { maxBodyBytes: prism.config.transport.maxCatalogBytes }),
-            provider: id,
-            ...(baseUrl !== undefined ? { baseUrl } : {}),
-            apiKey: async () => await resolveApiKey(),
-            ...(organizationId !== undefined ? { organizationId } : {}),
-            fetch: options.fetch,
-          });
-        },
+        models: () =>
+          keyedCatalog({
+            id,
+            ...(configured === undefined ? {} : { configured }),
+            offline: kiloModels,
+            list: async () => {
+              const { apiKey, organizationId } = await resolveAuth();
+              return listKiloModels({
+                ...(prism.config.transport?.maxCatalogBytes === undefined ? {} : { maxBodyBytes: prism.config.transport.maxCatalogBytes }),
+                provider: id,
+                ...(baseUrl !== undefined ? { baseUrl } : {}),
+                apiKey: async () => apiKey,
+                ...(organizationId !== undefined ? { organizationId } : {}),
+                fetch: options.fetch,
+              });
+            },
+          }),
       });
     },
   });

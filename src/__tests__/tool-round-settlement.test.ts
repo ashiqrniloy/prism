@@ -60,6 +60,9 @@ async function fixture(
     readonly hooks?: AgentConfig["hooks"];
     readonly host?: AgentConfig["host"];
     readonly onExecute?: (id: string, session: () => Session) => void;
+    /** Declared effects make the round parallel (no effects keeps it serial). */
+    readonly effects?: readonly string[];
+    readonly concurrency?: number;
   } = {},
 ): Promise<Fixture> {
   const executed: string[] = [];
@@ -72,10 +75,12 @@ async function fixture(
     ...(options.hooks ? { hooks: options.hooks } : {}),
     ...(options.host ? { host: options.host } : {}),
     tools: {
+      ...(options.concurrency === undefined ? {} : { concurrency: options.concurrency }),
       add: [
         {
           name: "echo",
           parameters: {},
+          ...(options.effects ? { effects: options.effects as never } : {}),
           execute: (_args, context) => {
             executed.push(context.toolCallId);
             options.onExecute?.(context.toolCallId, () => current!);
@@ -246,6 +251,42 @@ describe("tool round settlement (plan 225 Task 4)", () => {
       ["agent_disposed", "agent_disposed", "agent_disposed"],
     );
     assert.deepEqual(fx.executed, []);
+  });
+
+  it("parallel_dispose_abort_answers_each_call", async () => {
+    // Plan 255 Task 7 (kernel-run K12): a dispose that lands while the round is gated is answered per call on the
+    // parallel path as on the serial path, not thrown out of a worker as `tool_call_not_dispatched` rows.
+    const rowsFor = async (parallel: boolean): Promise<{ readonly rows: Row[]; readonly executed: string[] }> => {
+      let agentRef: Agent | undefined;
+      let gated = 0;
+      const fx = await fixture({
+        ...(parallel ? { effects: ["read"], concurrency: 4 } : {}),
+        hooks: (hooks) => {
+          // The last call's gate: the round is gated whole before any call dispatches.
+          hooks.on("tool.call", async () => {
+            gated += 1;
+            if (gated === IDS.length) {
+              void agentRef?.dispose();
+              await tick();
+            }
+            return undefined;
+          });
+        },
+      });
+      agentRef = fx.agent;
+      await fx.session.run("go").catch(() => undefined);
+      const messages = await fx.session.messages().catch(() => [] as readonly Message[]);
+      assertAllAnswered(messages);
+      return { rows: results(messages), executed: fx.executed };
+    };
+    const serial = await rowsFor(false);
+    const parallel = await rowsFor(true);
+    assert.deepEqual(
+      serial.rows.map((row) => row.code),
+      ["agent_disposed", "agent_disposed", "agent_disposed"],
+    );
+    assert.deepEqual(parallel.rows, serial.rows);
+    assert.deepEqual(parallel.executed, []);
   });
 
   it("custom_loop_that_drops_tool_calls_is_settled_at_run_end", async () => {

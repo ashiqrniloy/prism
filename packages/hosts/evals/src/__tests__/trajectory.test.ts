@@ -1,7 +1,6 @@
-import assert from "node:assert/strict";
 import { test } from "bun:test";
+import assert from "node:assert/strict";
 import type { Agent, RunResult, ToolInfo } from "@arnilo/prism";
-import type { ExecutionStep, ExecutionTimeline } from "../types.js";
 import { defineDataset } from "../dataset.js";
 import { runExperiment } from "../experiment.js";
 import { createModelJudge } from "../judge.js";
@@ -16,6 +15,7 @@ import {
   createStepBudgetScorer,
   createToolCallMatchScorer,
 } from "../trajectory.js";
+import type { ExecutionStep, ExecutionTimeline } from "../types.js";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -367,6 +367,7 @@ test("default timeline: off experiment JSON comparable to pre-change fixture", a
             async *[Symbol.asyncIterator]() {},
           };
         },
+        async close() {},
       };
     },
   } as unknown as Agent;

@@ -216,6 +216,8 @@ export function orderChronology(hits: readonly MemoryNoteHit[]): MemoryNoteHit[]
 /** Link relations that make the linking note the newer side of a change. */
 const SUPERSEDING_RELATIONS = new Set(["supersedes", "corrects"]);
 const CONFLICT_RELATION = "contradicts";
+/** Sleep's `both-valid` outcome (plan 221 Task 3): the two notes join one chain, each with its own condition. */
+const BOTH_VALID_RELATION = "both-valid";
 
 function statusClass(hit: MemoryNoteHit): "active" | "archived" {
   return hit.status === "archived" ? "archived" : "active";
@@ -223,8 +225,8 @@ function statusClass(hit: MemoryNoteHit): "active" | "archived" {
 
 /**
  * History (plan 219.1 Task 7): the hits joined into lineage chains. A chain holds the hits linked by `supersedes`, an
- * episode's `corrects`, a shared `key` (same kind, level and archive state), or a `supersedes`/`corrects`/`contradicts`
- * link. Each chain takes the position of its best-ranked member and lists its members newest first, a corrected
+ * episode's `corrects`, a shared `key` (same kind, level and archive state), or a `supersedes`/`corrects`/`contradicts`/
+ * `both-valid` link. Each chain takes the position of its best-ranked member and lists its members newest first, a corrected
  * episode after its correction. The older side of a superseding edge carries `supersededBy`; both sides of a
  * `contradicts` link carry `conflictsWith`. Nothing else sets either label, and no hit is removed.
  */
@@ -253,6 +255,8 @@ export function historyChains(hits: readonly MemoryNoteHit[]): MemoryNoteHit[] {
     newerOf.set(older, [...(newerOf.get(older) ?? []), newer]);
   };
   const byKey = new Map<string, number[]>();
+  const standing = new Set<string>();
+  const pairKey = (a: number, b: number) => (a < b ? `${a}:${b}` : `${b}:${a}`);
   for (const [index, hit] of hits.entries()) {
     const target = (id: string | undefined) => (id === undefined ? undefined : byId.get(id));
     const superseded = target(hit.supersedes);
@@ -267,7 +271,9 @@ export function historyChains(hits: readonly MemoryNoteHit[]): MemoryNoteHit[] {
         union(index, other);
         conflicts.set(index, new Set([...(conflicts.get(index) ?? []), hits[other]!.id]));
         conflicts.set(other, new Set([...(conflicts.get(other) ?? []), hit.id]));
-      }
+      } else if (link.relation === BOTH_VALID_RELATION) union(index, other);
+      // Sleep judged these two as standing side by side: a shared key never labels one of them superseded.
+      if (link.relation === CONFLICT_RELATION || link.relation === BOTH_VALID_RELATION) standing.add(pairKey(index, other));
     }
     if (hit.key !== undefined) {
       const identity = `${statusClass(hit)}|${hit.level ?? "project"}|${hit.kind}|${hit.key}`;
@@ -278,7 +284,10 @@ export function historyChains(hits: readonly MemoryNoteHit[]): MemoryNoteHit[] {
   for (const members of byKey.values()) {
     if (members.length < 2) continue;
     const ordered = [...members].sort((a, b) => hitTime(hits[a]!) - hitTime(hits[b]!) || b - a);
-    for (let index = 1; index < ordered.length; index += 1) supersede(ordered[index]!, ordered[index - 1]!);
+    for (let index = 1; index < ordered.length; index += 1) {
+      if (standing.has(pairKey(ordered[index]!, ordered[index - 1]!))) union(ordered[index]!, ordered[index - 1]!);
+      else supersede(ordered[index]!, ordered[index - 1]!);
+    }
   }
   const groups = new Map<number, number[]>();
   for (let index = 0; index < hits.length; index += 1) {

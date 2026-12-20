@@ -4,8 +4,9 @@
  *
  * Components (plan 216 Task 6): `stm`, `rehearsal`, `ltm` and `sleep`, each an object or `false`. The session tiers
  * (`src/session`) are `stm` (the per-session toggle, the background pass, the ledger, `memory.recall`'s session tier, the context
- * block and the compaction slot) and `rehearsal` (plan 219: the only door into long-term memory). Long-term memory (`src/ltm`, the former fabric package) is `ltm`; `sleep` is a no-op
- * until plan 221. A component that is off loads and registers nothing, and declares no capability; a configured
+ * block and the compaction slot) and `rehearsal` (plan 219: the only door into long-term memory). Long-term memory (`src/ltm`, the former fabric package) is `ltm`; `sleep`
+ * (plan 221, `src/sleep`) is offline consolidation over it, run by `memory:sleep`, `memory.system.sleep()` or a host
+ * scheduler. A component that is off loads and registers nothing, and declares no capability; a configured
  * component whose dependency is off fails the load with `memory_system_component_missing`. The host imports nothing and
  * wires nothing: installing the package is the opt-in, and `memory:session` turns the session tiers on per session.
  *
@@ -36,6 +37,7 @@ import { type MemorySystemConfig, memorySystemConfigSchema } from "./config.js";
 import type { SessionRecall } from "./recall-surface.js";
 import { createMemorySystemService, MEMORY_SYSTEM_SERVICE } from "./service.js";
 import type { SessionTiers } from "./session/setup.js";
+import type { SleepOptions, SleepReport } from "./sleep/index.js";
 
 // The library surface: the components, the `memory.system` service, the session tiers (ledger, render, config) and
 // long-term memory (notes, stores, recall, lifecycle, OKF bundles, the `memory.ltm` port).
@@ -49,6 +51,9 @@ export {
 } from "./components.js";
 export {
   type MemorySleepConfig,
+  type MemorySleepProceduresConfig,
+  type MemorySleepSemanticizeConfig,
+  type MemorySleepTriggersConfig,
   type MemorySystemComponentConfig,
   type MemorySystemConfig,
   memorySystemConfigSchema,
@@ -61,6 +66,13 @@ export {
   type MemorySystemStatus,
 } from "./service.js";
 export * from "./session/exports.js";
+export type {
+  SleepJobName,
+  SleepJobReport,
+  SleepOptions,
+  SleepReport,
+  SleepStop,
+} from "./sleep/index.js";
 
 const definition = definePackage<MemorySystemConfig>({
   name: "@arnilo/prism-memory-system",
@@ -84,9 +96,14 @@ const definition = definePackage<MemorySystemConfig>({
     const config = prism.config ?? {};
     const components = resolveMemorySystemComponents(config);
     let tiers: SessionTiers | undefined;
+    let sleep: ((options?: SleepOptions) => Promise<SleepReport>) | undefined;
     prism.services.provide(
       MEMORY_SYSTEM_SERVICE,
-      createMemorySystemService(components, () => tiers),
+      createMemorySystemService(
+        components,
+        () => tiers,
+        () => sleep,
+      ),
     );
     // Each component's code loads only when it is on. Long-term memory first: its hooks ran before the session tiers'
     // when the two were separate packages listed fabric-first, and the provider requests stay byte-identical (Task 5).
@@ -95,7 +112,19 @@ const definition = definePackage<MemorySystemConfig>({
       const { setupLongTermMemory } = await import("./ltm/index.js");
       // One recall surface (plan 219 Task 4): long-term memory's `memory.recall` reads the session tier, which sets up
       // after it, so the port is bound late. Every call runs after setup.
-      ltm = await setupLongTermMemory(prism, config.ltm, components.stm ? lateSessionRecall(() => tiers?.recall) : undefined);
+      ltm = await setupLongTermMemory(
+        prism,
+        config.ltm,
+        components.stm ? lateSessionRecall(() => tiers?.recall) : undefined,
+        components.sleep && typeof config.sleep === "object" && config.sleep !== null
+          ? {
+              config: config.sleep,
+              bind: (run) => {
+                sleep = run;
+              },
+            }
+          : undefined,
+      );
     }
     if (components.stm) {
       const { setupSessionTiers } = await import("./session/setup.js");

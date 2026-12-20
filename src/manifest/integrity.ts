@@ -9,6 +9,8 @@ import type { ManifestScope } from "./format.js";
 export const MAX_TREE_FILES = 20_000;
 export const MAX_TREE_BYTES = 256 * 1024 * 1024;
 export const MAX_CLOSURE_PACKAGES = 512;
+/** Root closures one manifest load verifies at once. */
+export const DEFAULT_CLOSURE_HASH_CONCURRENCY = 4;
 const READ_BATCH = 16;
 
 interface Walked {
@@ -176,7 +178,56 @@ async function resolveDependencyDir(
   });
 }
 
+/**
+ * The memo one manifest load (or one `prism verify`) shares: each package tree is hashed once per real
+ * directory and bounds, however many roots reach it. Never module-global, so a later load re-reads every byte.
+ */
+export interface ClosureHashContext {
+  /** Root closures verified at once. Default {@link DEFAULT_CLOSURE_HASH_CONCURRENCY}. */
+  readonly concurrency: number;
+  /** Tree hashes started so far (memo misses). */
+  readonly treesHashed: number;
+}
+
+interface ClosureHashState extends ClosureHashContext {
+  treesHashed: number;
+  readonly trees: Map<string, Promise<string>>;
+}
+
+export function createClosureHashContext(options: { readonly concurrency?: number } = {}): ClosureHashContext {
+  const state: ClosureHashState = {
+    concurrency: Math.max(1, options.concurrency ?? DEFAULT_CLOSURE_HASH_CONCURRENCY),
+    treesHashed: 0,
+    trees: new Map(),
+  };
+  return state;
+}
+
+/** Runs `task` over `items` with at most `limit` running at once; results keep input order, failures settle per item. */
+export async function settleBounded<T, R>(
+  items: readonly T[],
+  limit: number,
+  task: (item: T) => Promise<R>,
+): Promise<PromiseSettledResult<R>[]> {
+  const results: PromiseSettledResult<R>[] = new Array(items.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const index = next++;
+      try {
+        results[index] = { status: "fulfilled", value: await task(items[index] as T) };
+      } catch (reason) {
+        results[index] = { status: "rejected", reason };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, limit), items.length) }, worker));
+  return results;
+}
+
 export interface HashPackageClosureOptions {
+  /** Shares tree hashes across closures within one load; see {@link createClosureHashContext}. */
+  readonly context?: ClosureHashContext;
   readonly maxClosurePackages?: number;
   /** Per-package tree bounds, passed to `hashPackageTree`. Defaults {@link MAX_TREE_FILES} and {@link MAX_TREE_BYTES}. */
   readonly maxTreeFiles?: number;
@@ -185,8 +236,9 @@ export interface HashPackageClosureOptions {
 
 /**
  * Computes the canonical integrity hash over an installed package and its full runtime dependency
- * closure (dependencies and non-optional peerDependencies), resolved via Node resolution within the
- * managed project. Each package is hashed with `hashPackageTree`, and the hashes are combined in
+ * closure (dependencies and non-optional peerDependencies, plus optionalDependencies and optional peers
+ * that are installed), resolved via Node resolution within the managed project. Undeclared hoisted packages
+ * stay outside the hash. Each package is hashed with `hashPackageTree`, and the hashes are combined in
  * sorted package name order.
  */
 export async function hashPackageClosure(
@@ -250,26 +302,27 @@ export async function hashPackageClosure(
       });
     }
 
-    const dependencies = new Set<string>();
-    if (pkgJson.dependencies && typeof pkgJson.dependencies === "object" && !Array.isArray(pkgJson.dependencies)) {
-      for (const dep of Object.keys(pkgJson.dependencies)) {
-        dependencies.add(dep);
-      }
+    const record = (value: unknown): Record<string, unknown> =>
+      value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+    const dependencies = new Set<string>(Object.keys(record(pkgJson.dependencies)));
+    const optional = new Set<string>();
+    const meta = record(pkgJson.peerDependenciesMeta) as Record<string, { optional?: boolean } | undefined>;
+    for (const dep of Object.keys(record(pkgJson.peerDependencies))) {
+      if (meta[dep]?.optional === true) optional.add(dep);
+      else dependencies.add(dep);
     }
-    if (pkgJson.peerDependencies && typeof pkgJson.peerDependencies === "object" && !Array.isArray(pkgJson.peerDependencies)) {
-      const meta =
-        pkgJson.peerDependenciesMeta && typeof pkgJson.peerDependenciesMeta === "object" && !Array.isArray(pkgJson.peerDependenciesMeta)
-          ? (pkgJson.peerDependenciesMeta as Record<string, { optional?: boolean }>)
-          : {};
-      for (const dep of Object.keys(pkgJson.peerDependencies)) {
-        if (meta[dep]?.optional !== true) {
-          dependencies.add(dep);
-        }
-      }
-    }
+    for (const dep of Object.keys(record(pkgJson.optionalDependencies))) optional.add(dep);
+    for (const dep of dependencies) optional.delete(dep);
 
-    for (const dep of dependencies) {
-      const depDir = await resolveDependencyDir(dep, current.dir, packagesDir, rootName, scope);
+    for (const dep of [...dependencies, ...optional]) {
+      let depDir: string;
+      try {
+        depDir = await resolveDependencyDir(dep, current.dir, packagesDir, rootName, scope);
+      } catch (error) {
+        // An optional dependency that is not installed is skipped; one that is installed is hashed like any other.
+        if (optional.has(dep) && error instanceof ManifestError && error.code === "package_missing") continue;
+        throw error;
+      }
       if (!visitedDirs.has(depDir)) {
         if (packages.length >= maxClosurePackages) {
           throw new ManifestError(
@@ -286,9 +339,12 @@ export async function hashPackageClosure(
     }
   }
 
-  const hashes: Array<{ readonly name: string; readonly hash: string; readonly dir: string }> = [];
-  for (const pkg of packages) {
-    const hash = await hashPackageTree(pkg.dir, {
+  const state = options.context as ClosureHashState | undefined;
+  const treeHash = (pkg: (typeof packages)[number]): Promise<string> => {
+    const key = JSON.stringify([pkg.dir, options.maxTreeFiles ?? MAX_TREE_FILES, options.maxTreeBytes ?? MAX_TREE_BYTES]);
+    const memo = state?.trees.get(key);
+    if (memo) return memo;
+    const hash = hashPackageTree(pkg.dir, {
       scope,
       name: pkg.name,
       rootPackage: rootName,
@@ -296,8 +352,15 @@ export async function hashPackageClosure(
       ...(options.maxTreeFiles === undefined ? {} : { maxTreeFiles: options.maxTreeFiles }),
       ...(options.maxTreeBytes === undefined ? {} : { maxTreeBytes: options.maxTreeBytes }),
     });
-    hashes.push({ name: pkg.name, hash, dir: pkg.dir });
-  }
+    if (state) {
+      state.treesHashed += 1;
+      state.trees.set(key, hash);
+    }
+    return hash;
+  };
+  // Serial on purpose: roots already run concurrently, and each tree reads its files in batches.
+  const hashes: Array<{ readonly name: string; readonly hash: string; readonly dir: string }> = [];
+  for (const pkg of packages) hashes.push({ name: pkg.name, hash: await treeHash(pkg), dir: pkg.dir });
 
   hashes.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0));
   const hasher = createHash("sha512");

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { BrowserError, foreignErrorText } from "./errors.js";
 import type { ResolvedBrowserLimits } from "./limits.js";
 import { parseSnapshotRefs } from "./targets.js";
+import { truncateUtf8 } from "./text.js";
 import type { BrowserSnapshotResult, PlaywrightPage, SnapshotRefInfo } from "./types.js";
 
 export interface LiveSnapshot {
@@ -12,7 +13,7 @@ export interface LiveSnapshot {
   readonly ariaSnapshot: string;
   readonly refs: ReadonlyMap<string, SnapshotRefInfo>;
   readonly truncated: boolean;
-  readonly truncatedBy?: "bytes" | "refs" | "depth";
+  readonly truncatedBy?: "bytes" | "refs";
   readonly createdAt: number;
 }
 
@@ -39,7 +40,7 @@ export async function captureAriaSnapshot(page: PlaywrightPage, pageId: string, 
   let truncatedBy: LiveSnapshot["truncatedBy"];
   const bytes = Buffer.byteLength(yaml, "utf8");
   if (bytes > limits.maxSnapshotBytes) {
-    yaml = Buffer.from(yaml, "utf8").subarray(0, limits.maxSnapshotBytes).toString("utf8");
+    yaml = truncateUtf8(yaml, limits.maxSnapshotBytes, "");
     // Avoid cutting mid-line for readability.
     const lastNl = yaml.lastIndexOf("\n");
     if (lastNl > 0) yaml = yaml.slice(0, lastNl);
@@ -69,8 +70,8 @@ export async function captureAriaSnapshot(page: PlaywrightPage, pageId: string, 
   return {
     snapshotId: createSnapshotId(),
     pageId,
-    url: boundText(url, 2_048),
-    title: boundText(title, 1_024),
+    url: truncateUtf8(url, 2_048, ""),
+    title: truncateUtf8(title, 1_024, ""),
     ariaSnapshot: yaml,
     refs: parsed.refs,
     truncated,
@@ -90,10 +91,4 @@ export function toSnapshotResult(snapshot: LiveSnapshot): BrowserSnapshotResult 
     truncated: snapshot.truncated,
     ...(snapshot.truncatedBy ? { truncatedBy: snapshot.truncatedBy } : {}),
   };
-}
-
-function boundText(value: string, maxBytes: number): string {
-  const buf = Buffer.from(value, "utf8");
-  if (buf.byteLength <= maxBytes) return value;
-  return buf.subarray(0, maxBytes).toString("utf8");
 }

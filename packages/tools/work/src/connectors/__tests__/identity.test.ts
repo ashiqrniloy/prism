@@ -1,7 +1,7 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 
-import { assertIdentityActive, type AgentIdentity } from "../identity.js";
+import { type AgentIdentity, assertIdentityActive } from "../identity.js";
 
 const active: AgentIdentity = {
   tenantId: "t",

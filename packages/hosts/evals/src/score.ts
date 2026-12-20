@@ -1,7 +1,7 @@
 import type { EvaluationRecord } from "@arnilo/prism";
 import { type Message, type RunResult, resolveRedactor } from "@arnilo/prism";
 import { EvalError, EvalScoreError } from "./errors.js";
-import { DEFAULT_MAX_STEP_SCORES, DEFAULT_SAMPLE_RATE } from "./limits.js";
+import { DEFAULT_MAX_STEP_SCORES, DEFAULT_SAMPLE_RATE, DEFAULT_SCORER_CONCURRENCY } from "./limits.js";
 import { mulberry32 } from "./scenarios.js";
 import { loadTimeline } from "./timeline.js";
 import type {
@@ -15,7 +15,17 @@ import type {
   Scorer,
   ScorerRequirement,
 } from "./types.js";
-import { hash32, randomId, redactEvaluationRecord, resolveSampling, shouldSample, toErrorInfo, validateScoreResult } from "./util.js";
+import {
+  hash32,
+  mapPool,
+  normalizeConcurrency,
+  randomId,
+  redactEvaluationRecord,
+  resolveSampling,
+  shouldSample,
+  toErrorInfo,
+  validateScoreResult,
+} from "./util.js";
 
 function emitEvaluation(record: EvaluationRecord, telemetry?: EvaluationTelemetrySink): void {
   if (!telemetry) return;
@@ -160,7 +170,7 @@ export async function scoreRun<TInput = unknown, TExpected = unknown>(
   const { probability, metadata: samplingMetadata } = resolveSampling(options.result, options.sampling);
   if (probability <= 0) return [];
   const sampled = shouldSample(probability, random);
-  const records: EvaluationRecord[] = [];
+  const concurrency = normalizeConcurrency(options.scorerConcurrency, DEFAULT_SCORER_CONCURRENCY, "scorerConcurrency");
   const trace =
     sampled && options.traceResolver
       ? await options.traceResolver({
@@ -203,48 +213,41 @@ export async function scoreRun<TInput = unknown, TExpected = unknown>(
     });
   }
 
-  if (options.forEach) {
-    const matchingSteps = (timeline?.steps ?? []).filter((s) => {
-      if (options.forEach === "tool") return s.kind === "tool";
-      if (options.forEach === "workflow_node") return s.kind === "workflow_node";
-      return false;
-    });
-
-    const cap =
-      options.maxStepScores !== undefined && Number.isInteger(options.maxStepScores) && options.maxStepScores > 0
-        ? options.maxStepScores
-        : DEFAULT_MAX_STEP_SCORES;
-    const stepsToScore = matchingSteps.slice(0, cap);
-
-    if (!stepsToScore.length) {
-      // Nothing matched: one explicit skip per scorer, so "no step ran" never reads as "no failures".
-      for (const scorer of options.scorers) {
-        const record = await scoreOne(scorer, scoring, false, options.item, target, timeline, undefined, "no matching steps");
-        if (options.store) await options.store.append(record);
-        emitEvaluation(record, options.telemetry);
-        records.push(record);
-      }
-      return records;
-    }
-
-    for (const step of stepsToScore) {
-      for (const scorer of options.scorers) {
-        const record = await scoreOne(scorer, scoring, sampled, options.item, target, timeline, step);
-        if (options.store) await options.store.append(record);
-        emitEvaluation(record, options.telemetry);
-        records.push(record);
-      }
-    }
-  } else {
-    for (const scorer of options.scorers) {
-      const record = await scoreOne(scorer, scoring, sampled, options.item, target, timeline);
+  // Score concurrently under one bound, then persist and emit in scorer order, as the report lists them.
+  const settle = async (jobs: readonly (() => Promise<EvaluationRecord>)[]): Promise<readonly EvaluationRecord[]> => {
+    const scored = await mapPool(jobs, concurrency, (job) => job());
+    for (const record of scored) {
       if (options.store) await options.store.append(record);
       emitEvaluation(record, options.telemetry);
-      records.push(record);
     }
+    return scored;
+  };
+  if (!options.forEach) {
+    return settle(options.scorers.map((scorer) => () => scoreOne(scorer, scoring, sampled, options.item, target, timeline)));
   }
-
-  return records;
+  const matchingSteps = (timeline?.steps ?? []).filter((s) => {
+    if (options.forEach === "tool") return s.kind === "tool";
+    if (options.forEach === "workflow_node") return s.kind === "workflow_node";
+    return false;
+  });
+  const cap =
+    options.maxStepScores !== undefined && Number.isInteger(options.maxStepScores) && options.maxStepScores > 0
+      ? options.maxStepScores
+      : DEFAULT_MAX_STEP_SCORES;
+  const stepsToScore = matchingSteps.slice(0, cap);
+  if (!stepsToScore.length) {
+    // Nothing matched: one explicit skip per scorer, so "no step ran" never reads as "no failures".
+    return settle(
+      options.scorers.map(
+        (scorer) => () => scoreOne(scorer, scoring, false, options.item, target, timeline, undefined, "no matching steps"),
+      ),
+    );
+  }
+  return settle(
+    stepsToScore.flatMap((step) =>
+      options.scorers.map((scorer) => () => scoreOne(scorer, scoring, sampled, options.item, target, timeline, step)),
+    ),
+  );
 }
 
 /**

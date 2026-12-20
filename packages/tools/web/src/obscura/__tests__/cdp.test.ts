@@ -1,8 +1,11 @@
+import { test } from "bun:test";
 import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { test } from "bun:test";
-import type { PlaywrightBrowser } from "../playwright.js";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { PlaywrightBrowser } from "@arnilo/prism-tools/browser";
 import type { ObscuraPlaywright } from "../cdp.js";
 import { connectObscuraCdp, endpointFromServeArgs, validateObscuraEndpoint } from "../cdp.js";
 import { ObscuraError } from "../errors.js";
@@ -188,4 +191,42 @@ test("endpointFromServeArgs parses --port forms and rejects malformed ports", ()
   assert.throws(() => endpointFromServeArgs(["serve", "--port", "99999"]), /invalid --port/);
   assert.throws(() => endpointFromServeArgs(["serve", "--port", "abc"]), /invalid --port/);
   assert.throws(() => endpointFromServeArgs(["serve"]), /--port/);
+});
+
+test("invalid_endpoint_spawns_nothing", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "prism-obscura-cdp-"));
+  try {
+    const marker = join(dir, "spawned");
+    const script = `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "x");setTimeout(()=>{},3000)`;
+    await assert.rejects(
+      connectObscuraCdp({
+        command: EXEC,
+        args: ["-e", script],
+        endpoint: "ws://example.com:9222",
+        playwright: fakePlaywright({ calls: [], browsers: [] }),
+      }),
+      /allowRemoteEndpoint/,
+    );
+    // A derived endpoint is validated before spawning too.
+    await assert.rejects(
+      connectObscuraCdp({
+        command: EXEC,
+        args: ["-e", script, "--host", "0.0.0.0", "--port", "9222"],
+        allowInsecureFlags: true,
+        playwright: fakePlaywright({ calls: [], browsers: [] }),
+      }),
+      /allowRemoteEndpoint/,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(existsSync(marker), false, "a refused connect spawned obscura serve");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("ipv6_loopback_endpoint_is_accepted_and_built", () => {
+  assert.equal(validateObscuraEndpoint("ws://[::1]:9222", false).hostname, "[::1]");
+  assert.equal(endpointFromServeArgs(["serve", "--host", "::1", "--port", "9222"]), "ws://[::1]:9222");
+  assert.equal(endpointFromServeArgs(["serve", "--host=[::1]", "--port=9222"]), "ws://[::1]:9222");
+  assert.equal(validateObscuraEndpoint(endpointFromServeArgs(["serve", "--host", "::1", "--port", "9222"]), false).port, "9222");
 });

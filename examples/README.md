@@ -21,6 +21,7 @@ Host and package examples come first. Each runs offline on the mock provider.
 - [`external-agent.ts`](external-agent.ts) and [`custom-adapter.ts`](custom-adapter.ts): drive an external agent through `@arnilo/prism/driver-kit`.
 - [`build-workflow.ts`](build-workflow.ts): the `/build` orchestration over external agents, offline. The execution gate runs it.
 - Host libraries: [`a2a-server.ts`](a2a-server.ts), [`a2a-client.ts`](a2a-client.ts), [`channel-slack.ts`](channel-slack.ts), [`channel-discord.ts`](channel-discord.ts), [`acp.ts`](acp.ts), [`ag-ui-server.ts`](ag-ui-server.ts), [`mcp-server.ts`](mcp-server.ts), [`remote-agent.ts`](remote-agent.ts).
+- [`host-kit-http.ts`](host-kit-http.ts): a custom HTTP/SSE host from `@arnilo/prism-hosts/kit`: Host gate, `env:` bearer, bounded body, session registry, SSE writer.
 
 Examples import only `@arnilo/prism`, its public subpaths, and published packages
 (`examples/adapters/` is host code on `prism-driver-process`).
@@ -38,94 +39,93 @@ at most). Exit 0 is the assertion; output is not parsed.
 
 ## Run a demo by hand
 
-Node 24 strips TypeScript types natively, so after building the core package
-once (`npm run build:core`) you can run any demo directly:
+Bun runs every demo straight from its TypeScript source; the packages resolve
+through the workspace, so nothing is built first:
 
 ```bash
-npm run build:core
-node examples/compaction.ts
-node examples/coding-compaction.ts
-node examples/cli.ts
-node examples/provider-registration.ts
-node examples/provider-resolver.ts
-node examples/cache-aware-prompt-assembly.ts
-node examples/attention-compiler.ts
-node examples/skills-progressive-disclosure.ts
-node examples/package-skills.ts
-node examples/caveman-ponytail.ts
-node examples/hooks-json.ts
-node examples/external-app-db-backed.ts
-node examples/session-search.ts
-node examples/minimal-host-app.ts
-node examples/custom-builders.ts
-node examples/custom-session-store.ts
-node examples/custom-tools-skills-context.ts
-node examples/define-package.ts
-node examples/manifest.ts
-node examples/evals.ts
-node examples/evaluation-gate.ts
-node examples/execution-timeline.ts
-node examples/host-step-loop-timeline.ts
-node examples/behavior-evaluation.ts
-node examples/guardrail-packs.ts
-node examples/guardrail-content.ts
-node examples/governance-deny.ts
-node examples/coding-browser-evaluation.ts
-node examples/web-research.ts
-node examples/run-feedback.ts
-node examples/delegate.ts
-node examples/advisor.ts
-node examples/validator.ts
-node examples/structured-output.ts
-node examples/semantic-memory.ts
-node examples/rag.ts
-node examples/drive-rag-sync.ts
-node examples/scanned-document-rag.ts
-node examples/revocation-propagation.ts
-node examples/mcp-server.ts
-node examples/serve-tools.ts
-node examples/acp.ts
-node examples/connected-slack-mcp.ts
-node examples/mcp-oauth.ts
-node examples/workflow-research-and-review.ts
-node examples/workflow-multimodal-document.ts
-node examples/workflow-postgres-resume.ts # skips unless PRISM_TEST_POSTGRES_URL is set
-node examples/coding-goal-verify.ts
-node examples/autonomous-coding-loop.ts
-node examples/coding-tools-capability-gaps.ts
-node examples/phase9-coding-intelligence.ts
-node examples/agent-durable-approval.ts
-node examples/durable-loops-and-approvals.ts
-node examples/continue-after-failure.ts
-node examples/long-running-job.ts
-node examples/custom-loop.ts
-node examples/define-package.ts
-node examples/manifest.ts
-node examples/session.ts
-node examples/parallel-tools.ts
-node examples/approval.ts
-node examples/coding-approval.ts
-node examples/sqlite-resume.ts
-node examples/durable-approval.ts
-node examples/host-hooks.ts
-node examples/openai-compatible.ts # Bun-only (Bun.serve fake endpoint)
-node examples/custom-provider.ts
-node examples/side-call.ts
-node examples/decision-models.ts
-node examples/durable-investigation.ts
-node examples/ag-ui-server.ts
-node examples/a2a-server.ts
+bun examples/compaction.ts
+bun examples/coding-compaction.ts
+bun examples/cli-manifest.ts # Bun-only (the manifest commands run under Bun)
+bun examples/provider-registration.ts
+bun examples/provider-resolver.ts
+bun examples/cache-aware-prompt-assembly.ts
+bun examples/attention-compiler.ts
+bun examples/skills-progressive-disclosure.ts
+bun examples/package-skills.ts
+bun examples/caveman-ponytail.ts
+bun examples/hooks-json.ts
+bun examples/external-app-db-backed.ts
+bun examples/session-search.ts
+bun examples/minimal-host-app.ts
+bun examples/custom-builders.ts
+bun examples/custom-session-store.ts
+bun examples/custom-tools-skills-context.ts
+bun examples/define-package.ts
+bun examples/manifest.ts
+bun examples/evals.ts
+bun examples/evaluation-gate.ts
+bun examples/execution-timeline.ts
+bun examples/host-step-loop-timeline.ts
+bun examples/behavior-evaluation.ts
+bun examples/guardrail-packs.ts
+bun examples/guardrail-content.ts
+bun examples/governance-deny.ts
+bun examples/coding-browser-evaluation.ts
+bun examples/web-research.ts
+bun examples/run-feedback.ts
+bun examples/delegate.ts
+bun examples/advisor.ts
+bun examples/validator.ts
+bun examples/structured-output.ts
+bun examples/semantic-memory.ts
+bun examples/rag.ts
+bun examples/drive-rag-sync.ts
+bun examples/scanned-document-rag.ts
+bun examples/revocation-propagation.ts
+bun examples/mcp-server.ts
+bun examples/serve-tools.ts
+bun examples/acp.ts
+bun examples/connected-slack-mcp.ts
+bun examples/mcp-oauth.ts
+bun examples/workflow-research-and-review.ts
+bun examples/workflow-multimodal-document.ts
+bun examples/workflow-postgres-resume.ts # skips unless PRISM_TEST_POSTGRES_URL is set
+bun examples/coding-goal-verify.ts
+bun examples/autonomous-coding-loop.ts
+bun examples/coding-tools-capability-gaps.ts
+bun examples/phase9-coding-intelligence.ts
+bun examples/agent-durable-approval.ts
+bun examples/durable-loops-and-approvals.ts
+bun examples/continue-after-failure.ts
+bun examples/long-running-job.ts
+bun examples/custom-loop.ts
+bun examples/define-package.ts
+bun examples/manifest.ts
+bun examples/session.ts
+bun examples/parallel-tools.ts
+bun examples/approval.ts
+bun examples/coding-approval.ts
+bun examples/sqlite-resume.ts
+bun examples/durable-approval.ts
+bun examples/host-hooks.ts
+bun examples/openai-compatible.ts # Bun-only (Bun.serve fake endpoint)
+bun examples/custom-provider.ts
+bun examples/side-call.ts
+bun examples/decision-models.ts
+bun examples/durable-investigation.ts
+bun examples/ag-ui-server.ts
+bun examples/a2a-server.ts
 bun examples/a2a-client.ts # Bun-only (Bun.serve loopback peer)
-node examples/channel-slack.ts
-node examples/channel-discord.ts
-node examples/ag-ui-a2ui.ts
-node examples/ag-ui-mcp-apps.ts
-node examples/secure-agent.ts
-node examples/enterprise-identity.ts
-node examples/enterprise-policy-audit.ts
-node examples/enterprise-work-connectors.ts
-node examples/docker-process-session.ts
-node examples/hosted-sandbox.ts
+bun examples/channel-slack.ts
+bun examples/channel-discord.ts
+bun examples/ag-ui-a2ui.ts
+bun examples/ag-ui-mcp-apps.ts
+bun examples/secure-agent.ts
+bun examples/enterprise-identity.ts
+bun examples/enterprise-policy-audit.ts
+bun examples/enterprise-work-connectors.ts
+bun examples/docker-process-session.ts
+bun examples/hosted-sandbox.ts
 ```
 
 Each demo prints a single JSON line with its result.
@@ -141,7 +141,7 @@ Each demo prints a single JSON line with its result.
 - `model-router-aggregate-budgets.ts` — **demo**: one `taskId` aggregate token pool across three `session.run()` calls plus an auxiliary compaction call on a pinned model — atomic reservation, renewal fencing, and unknown-usage liability read via `router.readBudget` (network-free).
 - `observability.ts` — **demo**: `@arnilo/prism-extensions/observability` over a host-registered `@opentelemetry/api` tracer provider; prints the `invoke_agent` > `chat` > `execute_tool` span tree for a mock run (network-free, the package exports nothing itself).
 - `messaging-agent.ts` — **demo**: sqlite journal + mock agent through `createChannelRuntime`; admit → drain → persisted reply → opt-in `notify` notice to the bound pair, then stop (network-free).
-- `telegram-agent.ts` — explicit host composition helper: polling via `startTelegramChannel`, webhook mount via `mountTelegramWebhook`; the caller supplies authorization, agent resolution, durable stores and Bot token source. `startTelegramChannel` wires the runtime's opt-in preview callback and media seam to the adapter, so `telegram.sendDrafts: true` is all a host needs for streaming drafts and `transcribe`/`extractDocumentText`/`maxAttachmentBytes` handle inbound voice and documents (override `runtime.onAssistantDelta`/`runtime.fetchAttachment` to compose your own).
+- `telegram-agent.ts` — explicit host composition helper: polling via `startTelegramChannel`, webhook mount via `mountTelegramWebhook`, which forwards each event and its media `prepare` to a channel runtime's `admit` (media is downloaded and transcribed only after `authorize` admits the sender); the caller supplies authorization, agent resolution, durable stores and Bot token source. `startTelegramChannel` wires the runtime's opt-in preview callback and media seam to the adapter, so `telegram.sendDrafts: true` is all a host needs for streaming drafts and `transcribe`/`extractDocumentText`/`maxAttachmentBytes` handle inbound voice and documents (override `runtime.onAssistantDelta`/`runtime.fetchAttachment` to compose your own).
 - `signal-agent.ts` — explicit host composition helper for an externally supervised pinned signal-cli socket: the caller supplies authorization, agent resolution, durable stores, socket/account and the operator policy attestation; calling it subscribes.
 - `docker-process-session.ts` — **demo**: long-running process management inside a Docker sandbox with durable recovery, attested reconnect, and fail-closed isolation.
 - `hosted-sandbox.ts` — **demo**: fake E2B client through `createE2BSandbox` / `connectE2BSandbox` (filesystem-only pause, no auto-resume; network-free).
@@ -236,6 +236,7 @@ Each demo prints a single JSON line with its result.
 - `session-search.ts` — **demo**: workspace-scoped session search — SQLite FTS5 hit pointers (`entryId`/`runId`/`turn`/`score`/snippet), annotation search via `kind`, and the JSONL linear-scan fallback returning the same hits (network-free).
 - `compaction.ts` — **demo**: LLM compaction with a mock summarizer provider.
 - `memory-system.ts` — **demo** (plan 216 Task 6): `@arnilo/prism-memory-system`'s three partial-use profiles, each on its own agent — `ltm` (long-term memory alone: no session tiers, no `compaction` slot claim), `stm` (observed, no `memory.*` tool) and `full` (observed, rehearsed, plus a long-term note); per profile it asserts the tools, commands, slot claim and capabilities the package holds and reads the `memory.system` service's `status()` (inline mock provider, network-free).
+- `memory-sleep.ts` — **demo** (plan 221 Task 2): Sleep over long-term memory — three sessions each write a note through `memory.insert`, and a `@arnilo/prism-hosts/headless` scheduler on a fake clock fires the `memory:sleep` command target each night; each sleep's `forget` job reads the notes written so far (one, two, three), a second sleep the same night reads nothing (its cursor matches the store's change sequence), no night calls a model, and every run emits `memory.sleep.completed` (inline mock provider, network-free).
 - `session-memory.ts` — **demo** (Phase 8; plan 216 Task 4): `@arnilo/prism-memory-system`'s session tiers on a temp SQLite store — the STM worker on `mock/observer` while the turns run on `mock/main`, `session.compact()` summarizing from the ledger, the per-session `memory:session` toggle, a second process resuming the session (toggle, worker model, ledger, `memory.recall`), and a second compaction system failing closed beside session memory's (imports only `@arnilo/prism`, the two memory packages, and `@arnilo/prism-extensions/store-sqlite`, network-free).
 - `coding-compaction.ts` — **demo**: coding-focused LLM compaction preset with a mock summarizer; raw history remains intact.
 - `external-app-db-backed.ts` — **demo**: end-to-end external app with a DB-backed
@@ -243,7 +244,7 @@ Each demo prints a single JSON line with its result.
   reads), `storeConformance(createDbBackedReferenceStore)`,
   explicit tools/skills, branch-handle checkout + fork, and prior-run timeline
   resume from the ledger — no real DB, no network.
-- `cli.ts` — **demo**: spawn the `prism` bin in print and json modes.
+- `cli-manifest.ts` — **demo**: the kernel's `prism` bin as it is: package-manifest commands (`add`, `list`, `remove`, `enable`/`disable`, `config`, `slot`, `verify`, `new package`) and the vendor `relay`. It runs `bun src/cli.ts` from source, one child per command, against a temporary `PRISM_HOME` and project root: `list --json` is empty, `add file:<dir> --yes` records a local package it writes, and `list --json` shows it. Each step asserts, so a failed command exits non-zero (network-free).
 - `workflow-research-and-review.ts` — **demo**: three sequential agent nodes (research → draft → review) with in-memory checkpoints and redaction.
 - `workflow-parallel-research.ts` — **demo**: bounded fan-out/join plus three concurrently scheduled research branches and downstream agent synthesis.
 - `workflow-sqlite-resume.ts` — **demo**: durable SQLite checkpoint via `persistence.checkpoints`, fresh run, and resume on a temp database.

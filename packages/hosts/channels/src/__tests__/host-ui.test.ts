@@ -86,7 +86,7 @@ async function harness(
   const ui = channelHostUi({ connection, chat: `pair:${grant.token}`, ownership });
   let id = 0;
   const reply = (text: string, extra = {}) =>
-    connection.handle({
+    connection.handleVerified({
       connectionId: "telegram-default",
       externalConversationId: "101",
       externalActorId: "202",
@@ -95,7 +95,7 @@ async function harness(
       ...extra,
     });
   const callback = (data: string, from = 202) =>
-    connection.handle({
+    connection.handleVerified({
       update_id: ++id,
       callback_query: {
         id: `cb-${id}`,
@@ -287,7 +287,13 @@ it("restart_expires_orphaned_tokens_and_accepts_a_fresh_offer", async () => {
   });
   handles.push(connection);
   const reply = (id: string, text: string) =>
-    connection.handle({ connectionId: "telegram-default", externalConversationId: "101", externalActorId: "202", eventId: id, text });
+    connection.handleVerified({
+      connectionId: "telegram-default",
+      externalConversationId: "101",
+      externalActorId: "202",
+      eventId: id,
+      text,
+    });
   await reply("old", `/answer ${oldToken} discarded answer`);
   assert.equal(sent[0].text, "This request has expired.");
   const ui = channelHostUi({ connection, chat: h.chat, ownership });

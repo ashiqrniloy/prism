@@ -29,6 +29,13 @@ fail closed on `unavailable` rather than assume an answer.
 
 Every request also carries `package` and `sessionId?`, both set by the kernel.
 
+When a `tool.call` handler returns `{ ask }`, the kernel sends its own `confirm`: `title` is `Approve tool "<name>"`
+and `detail` is the ask reason, a newline, and the call's arguments as indented JSON with sorted keys; the whole
+confirm (reason included) passes through the run's redactor, and the arguments are never cut. A call whose rendered arguments are longer than
+`AgentConfig.ceilings.askPreviewChars` (default 32,768 characters) is not prompted: it is handled as an
+`unavailable` answer — it suspends with the full call in its pending decision for the host's own review path, or
+is denied under `approvals: "deny"`. A host never approves a call from a cut-down view.
+
 ### Terminal
 
 A `terminal` request asks the host to run an interactive command (a vendor login) where the person can see it:
@@ -42,8 +49,9 @@ The terminal's input and output never reach the kernel or the package: the answe
 the kernel drops every other field a host returns (a non-integer `exitCode` becomes `unavailable`). `command`
 is untrusted package text a host shows and never shell-interprets. `env` holds non-secret values such as
 paths; a value starting `env:` or `keyring:` is refused with `terminal_env_secret` before the host is asked.
-A package without `host-ui` is refused like any other kind. ACP, the MCP server, and the Prism Agent TUI answer
-`unavailable` today.
+A package without `host-ui` is refused like any other kind. The ACP host and the MCP server answer
+`unavailable` today; the Prism Agent reference host passes `terminal` to its attached client, so its `acp` mode
+answers `unavailable` too.
 
 ### Responses
 
@@ -94,6 +102,12 @@ decision it cannot show yet and answer it later with `resume(decisions)`.
 `title`, `detail`, `options`, and `notify.message` are authored by the package, which may be
 third-party. A host renders them as text: never as markup, never as a command, never as a path.
 `ref` is not free text — it is validated against the ref grammar before any host sees it.
+
+Before a package's request reaches the host, the kernel passes its display text — `title`, `detail`,
+`message`, `placeholder`, and each option's `label` — through the agent's redactor, which includes the
+secrets the credentials slot resolved or stored during this run. A known secret shows as `[REDACTED]`.
+Data the host acts on is not changed: `url`, `command`, `env`, `cwd`, `ref`, `value`, and option `value`.
+Redaction removes known secret values only; it does not make package text trusted.
 
 ## Outputs / response / events
 
@@ -146,14 +160,69 @@ suspends instead, and `session.resume(decisions)` finishes it; `examples/approva
 const scripted = createScriptedHostUi({ confirm: true });
 const agent = await createAgent({
   model,
-  provider,
+  packages: [mockProvider(script)], // the package that registers the model's provider
   host: { ui: scripted.ui },
   hooks: (hooks) => hooks.on("tool.call", (call) => (call.name === "delete_file" ? { ask: "Delete a file?" } : undefined)),
 });
 await (await agent.session()).run("Clean up tmp/scratch.txt"); // one confirm request, then the tool runs
 ```
 
+## Build a host
+
+A protocol host is a request handler in front of an agent. The first-party hosts (remote, devtools, MCP
+server, AG-UI, A2A) are built from [`@arnilo/prism-hosts/kit`](../packages/hosts/kit/README.md), and a custom
+one should be too. `examples/host-kit-http.ts` serves one agent over HTTP with server-sent events, in this
+order: the Host/Origin gate, the bearer, a bounded body, the session registry, the SSE writer.
+
+```ts
+import {
+  bearerMatches, createSessionRegistry, createSseWriter, hostErrorBody, hostOriginGate,
+  principalKeyOf, readBoundedBody, resolveTokenRef,
+} from "@arnilo/prism-hosts/kit";
+
+const gate = hostOriginGate({ allowedHosts: ["agent.example.com"] }); // an empty list refuses everything
+const token = await resolveTokenRef("env:AGENT_TOKEN"); // a literal token throws
+const sessions = createSessionRegistry<string, Session>({
+  idleMs: 900_000,
+  maxOpen: 256,
+  close: async (session, { held }) => {
+    if (held) session.abort("closed");
+    await session.close();
+  },
+});
+
+async function fetch(request: Request): Promise<Response> {
+  if (gate(request)) return new Response(null, { status: 403 });
+  if (!bearerMatches(request.headers.get("authorization"), token)) return new Response(null, { status: 401 });
+  const { sessionId, prompt } = JSON.parse(new TextDecoder().decode(await readBoundedBody(request, 16_384, request.signal)));
+  const session = await sessions.acquire(sessionId, principalKeyOf({ kind: "bearer", id: "default" }), () =>
+    agent.session({ id: sessionId, create: true }),
+  );
+  async function* frames() {
+    for await (const event of session.stream(prompt, { signal: request.signal })) yield { event: event.type, data: JSON.stringify(event) };
+  }
+  return createSseWriter({
+    source: frames(),
+    signal: request.signal,
+    onError: (error) => ({ event: "error", data: JSON.stringify(hostErrorBody(error, { logger: agent.config.host?.log })) }),
+    onClose: async (ended) => {
+      try { await ended; } finally { sessions.release(sessionId, session); }
+    },
+  }).response();
+}
+```
+
+The example also maps a `BodyReadError` to 413 or 400 and a `RegistryError` to 429 or 409. Serve `fetch` with
+`Bun.serve({ fetch })` or any fetch-style server; the demo calls it in-process. Before it listens beyond
+loopback, give each caller its own principal and `ownership` ([host security](host-security.md)).
+
 ## Extension and configuration notes
+
+- Building your own protocol host (an HTTP or SSE endpoint in front of an agent)? Start from
+  [`@arnilo/prism-hosts/kit`](../packages/hosts/kit/README.md): the Host/Origin gate, `env:`/`keyring:`
+  token refs and constant-time bearer checks, the bounded body reader, the SSE writer (keep-alives,
+  backpressure) and parser, and `hostErrorBody` for caller-safe errors are the parts every first-party
+  host uses. [Build a host](#build-a-host) composes them.
 
 - The `host-ui` capability gates `host.ui.request`. A package without it gets
   `PackageLoadError` code `capability_missing`.

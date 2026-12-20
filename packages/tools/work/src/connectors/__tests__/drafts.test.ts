@@ -19,6 +19,7 @@ import {
   type WorkDraft,
   type WorkDraftApproval,
 } from "../index.js";
+import { createRecordingIdempotencyStore } from "./recording-idempotency.js";
 
 const identity: AgentIdentity = {
   tenantId: "tenant-corp",
@@ -235,8 +236,8 @@ describe("end-to-end draft lifecycle with tools and adapters", () => {
     const runner = fakeRunner(async (argv) => {
       if (argv[0] === "version") return { exitCode: 0, stdout: '"v11.7.0"', stderr: "" };
       runnerExecCalls += 1;
-      const subjIdx = argv.indexOf("--subject");
-      if (subjIdx !== -1) runnerSentSubject = argv[subjIdx + 1];
+      const subject = argv.find((token) => token.startsWith("--subject="));
+      if (subject) runnerSentSubject = subject.slice("--subject=".length);
       return { exitCode: 0, stdout: JSON.stringify({ id: "outlook_msg_999" }), stderr: "" };
     });
 
@@ -536,7 +537,7 @@ describe("end-to-end draft lifecycle with tools and adapters", () => {
   });
 
   it("Requirement 8 & 9: ambiguous connector failure becomes unknown and refuses repetition without reconciliation", async () => {
-    const store = createMemoryIdempotencyStore();
+    const store = createRecordingIdempotencyStore();
     const draftStore = createMemoryWorkDraftStore();
     let runnerAttempts = 0;
 
@@ -572,11 +573,12 @@ describe("end-to-end draft lifecycle with tools and adapters", () => {
     assert.equal(runnerAttempts, 1);
 
     // Record in idempotency store is unknown
-    const record = await store.get({ identity, key: "mutation-ambiguous-1", op: "mail.send" });
+    const record = await store.get({ identity, key: store.keys[0]!, op: "mail.send" });
     assert.equal(record?.status, "unknown");
+    assert.equal(record?.callKey, "mutation-ambiguous-1");
 
     // Subsequent call with same idempotency key fails closed without repeating mutation
-    await assert.rejects(async () => send.execute(args, ctx("mutation-ambiguous-1")), /mutation outcome requires reconciliation/);
+    await assert.rejects(async () => send.execute(args, ctx("mutation-ambiguous-1")), /requires reconciliation/);
     assert.equal(runnerAttempts, 1); // runner was NOT called again
   });
 

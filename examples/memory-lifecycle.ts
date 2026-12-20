@@ -16,6 +16,7 @@ import memorySystem, {
   encodeMemoryNoteMetadata,
   resolveLifecycleConfig,
   SCOPE_CLOCK_COUNTER,
+  type SleepReport,
 } from "@arnilo/prism-memory-system";
 import { createMemoryVectorStore, type Memory, type VectorStore } from "@arnilo/prism-memory-system/core";
 
@@ -33,7 +34,7 @@ import { createMemoryVectorStore, type Memory, type VectorStore } from "@arnilo/
 // The lifecycle is metadata-only: no model call, no network, no provider. Time is the per-resource
 // scope-session counter, so the demo advances the counter instead of running twenty sessions.
 //
-// Run: node examples/memory-lifecycle.ts
+// Run: bun examples/memory-lifecycle.ts
 
 const TENANT = "demo";
 const PROJECT_A = "projects/alpha--11111111";
@@ -137,6 +138,16 @@ await projectA.remember(
 // Twenty sessions later: the episode is below both strengths and past its grace, everything cited is not.
 for (const resourceId of [PROJECT_A, PROJECT_B, USER, AGENT]) await sessions(stores.vectorStore, resourceId, 20);
 
+/** The forgetting job's counts from a Sleep report (the retired `maintain()` report). */
+function forgetCounts(report: SleepReport) {
+  return report.jobs.forget?.detail as unknown as {
+    readonly archived: number;
+    readonly merged: number;
+    readonly evicted: number;
+    readonly overBudget: readonly unknown[];
+  };
+}
+
 const maintainer = createLongTermMemory({
   memory: projectA,
   scopes: [
@@ -149,7 +160,8 @@ const maintainer = createLongTermMemory({
   lifecycle: resolveLifecycleConfig({}),
   consolidate: false,
 });
-const report = await maintainer.maintain();
+// One Sleep pass with the forgetting job (plan 221: `maintain()` is retired into Sleep's `forget` job).
+const report = forgetCounts(await maintainer.sleep({ jobs: ["forget"] }));
 
 // 5. Archive search: the archived episode is appended, marked, then revived by citing it.
 // Default recall kinds are fact, preference, and file; `["all"]` names every kind in one word.
@@ -198,7 +210,7 @@ await budget.remember({ kind: "fact", key: "deploy.probe", content: "Deploy alwa
 await budget.remember({ kind: "fact", key: "deploy.retry", content: "Deploy retries twice" });
 await budget.remember({ kind: "fact", key: "deploy.window", content: "Deploys pause inside the freeze window" });
 await budget.remember({ kind: "fact", key: "deploy.owner", content: "Release owner signs off deploys" });
-const capacity = await budget.maintain();
+const capacity = forgetCounts(await budget.sleep({ jobs: ["forget"] }));
 if (capacity.merged !== 1 || capacity.evicted !== 1 || capacity.overBudget.length !== 0) throw new Error("capacity failed");
 
 // 6. Delivery tiers and the team store, driven through a real agent so the blocks are the ones a model

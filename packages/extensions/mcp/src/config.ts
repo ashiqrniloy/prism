@@ -182,8 +182,10 @@ export const mcpConfigSchema: JsonSchema = {
     servers: { type: "array", items: serverSchema },
     allow: {
       oneOf: [{ type: "string" }, { type: "array", items: { type: "string" } }],
+      examples: ["stdio"],
+      "x-prism-authority": true,
     },
-    trusted: { type: "array", items: { type: "string" } },
+    trusted: { type: "array", items: { type: "string" }, examples: [[]], "x-prism-authority": true },
     connectTimeoutMs: timeoutSchema,
     callTimeoutMs: timeoutSchema,
     maxCallTimeMs: timeoutSchema,

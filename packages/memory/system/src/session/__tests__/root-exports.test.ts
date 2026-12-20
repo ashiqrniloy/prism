@@ -28,6 +28,11 @@ import type {
   RehearsalReport,
   ResolvedCompactAt,
   ResolvedMemorySystemConfig,
+  SleepJobName,
+  SleepJobReport,
+  SleepOptions,
+  SleepReport,
+  SleepStop,
   TaskStateRecordedData,
 } from "../../index.js";
 import * as barrel from "../../index.js";
@@ -54,6 +59,12 @@ type _StableTypes = [
   ResolvedCompactAt,
   ResolvedMemorySystemConfig,
   RehearsalReport,
+  // Sleep's options and report (plan 221 Task 2).
+  SleepJobName,
+  SleepJobReport,
+  SleepOptions,
+  SleepReport,
+  SleepStop,
   TaskStateRecordedData,
 ];
 export type StableTypeCount = _StableTypes["length"];

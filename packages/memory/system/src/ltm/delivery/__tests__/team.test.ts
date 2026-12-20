@@ -23,9 +23,10 @@ import {
 } from "@arnilo/prism/testing";
 import type { MemoryVectorRecord, VectorStore } from "@arnilo/prism-memory-system/core";
 import { createHashEmbedder, createMemoryVectorStore } from "@arnilo/prism-memory-system/core";
-import memorySystem, { createMemory, createLongTermMemory } from "../../../index.js";
-import { resolveProjectIdentity } from "../../scope/identity.js";
+import memorySystem, { createLongTermMemory, createMemory } from "../../../index.js";
+import { forgetPass } from "../../__tests__/forget-pass.js";
 import { DEFAULT_SCOPE_LEVELS } from "../../retrieval/activation.js";
+import { resolveProjectIdentity } from "../../scope/identity.js";
 import { createLongTermMemoryTools } from "../../tools.js";
 import { encodeMemoryNoteMetadata, MEMORY_NOTE_METADATA_KEY, type MemoryFabric } from "../../types.js";
 import { createFabricTeam, type FabricTeam, resolveFabricTeamOptions, TEAM_RESOURCE, TEAM_TENANT } from "../team.js";
@@ -378,7 +379,7 @@ describe("team project store (plan 188.5 Task 3)", () => {
     const factsDir = join(teamDir, "team", "project", "facts");
     const fileName = () => readdirSync(factsDir).find((entry) => entry.includes("eeeeeeee"));
     const before = fileName() === undefined ? undefined : readFileSync(join(factsDir, fileName()!), "utf8");
-    await fabric.maintain();
+    await forgetPass(fabric);
     const [note] = await team.memory.get(["eeeeeeeeeeee"]);
     assert.equal(note?.metadata?.status, undefined, "the team store is read-only to maintenance");
     assert.ok(before !== undefined && fileName() !== undefined);

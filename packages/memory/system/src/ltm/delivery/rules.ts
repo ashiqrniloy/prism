@@ -74,8 +74,13 @@ export const DEFAULT_RULES_OPTIONS: ResolvedFabricRulesOptions = Object.freeze({
   capture: "off",
 });
 
-/** One `scanMetadata` page per scope: the rules are a top slice, not a full census. */
+/**
+ * Metadata pages per scope scan, bounded like the cue, procedure and trigger scans. The rules are ranked over every page
+ * read: one page in store order held only the notes that sort first by thread and id, so in a store full of exchange
+ * notes most rules were never ranked at all.
+ */
 const RULES_SCAN_PAGE = 500;
+const RULES_SCAN_MAX_PAGES = 8;
 const RULES_GET_BATCH = 100;
 /** Path-scoped rules listed in `rules.md` per scope (they are not in the block). */
 const MAX_FILE_PATH_RULES = 50;
@@ -484,13 +489,20 @@ export function createFabricRules(input: CreateFabricRulesOptions): FabricRules 
   /** The ordered rule lines of one scope: block candidates capped at the whole budget, plus path rules. */
   async function scopeLines(binding: FabricRulesScopeBinding, signal: AbortSignal | undefined): Promise<ScopeRules> {
     const { memory } = binding;
-    const query = {
-      scope: { tenantId: memory.scope.tenantId, resourceId: memory.scope.resourceId },
-      limit: RULES_SCAN_PAGE,
-      ...(signal === undefined ? {} : { signal }),
-    };
-    const page = await input.scanMetadata(query);
-    const ordered = ruleCandidateRows(page.rows, input.storageWeights, input.options.kinds);
+    const rows: MemoryVectorMetadataRow[] = [];
+    let cursor: string | undefined;
+    for (let pages = 0; pages < RULES_SCAN_MAX_PAGES; pages += 1) {
+      const page = await input.scanMetadata({
+        scope: { tenantId: memory.scope.tenantId, resourceId: memory.scope.resourceId },
+        limit: RULES_SCAN_PAGE,
+        ...(cursor === undefined ? {} : { cursor }),
+        ...(signal === undefined ? {} : { signal }),
+      });
+      rows.push(...page.rows);
+      cursor = page.nextCursor;
+      if (cursor === undefined) break;
+    }
+    const ordered = ruleCandidateRows(rows, input.storageWeights, input.options.kinds);
     const blockRows = ordered.filter((row) => !row.path);
     const pathRows = ordered.filter((row) => row.path).slice(0, MAX_FILE_PATH_RULES);
     const lines: RuleLine[] = [];

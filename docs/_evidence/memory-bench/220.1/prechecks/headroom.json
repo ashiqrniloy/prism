@@ -5,84 +5,65 @@
   "plan": "220.1",
   "gate": "M-4.1",
   "identity": {
-    "memoryModelCriteriaHash": "f0d586b0a722b7ecf1de5d690202d2b00a1403a68707e8b84777e0c7444b89ac",
-    "productHash": "a23374b925ccdca80f5c44be28dcefd0ad883fb7c4bb77c9ee794d7765347e89",
-    "harnessHash": "389204ead8ac5df62be73467a88b8b0771fa02371d2b84d8764f8b7786bc3366",
+    "memoryModelCriteriaHash": "bf8cc15e3d85446cbf9be75ed517a6915db88f004cec18b5b1dccc2137466f02",
+    "productHash": "b6499b54abe2a5ff7f42f869417e1b85167c297f9c8695bdc7f23ad7604a13a6",
+    "harnessHash": "14461e31d41deddefe9d9590a9225e09d97b87d1d0dea5e9bb2fbcdd4ac00e5c",
     "partitionHash": "4de51695cc82cd57589f1d8bb132ab7053b145c543a85954845fd3bd0e2f5fd3",
     "storeIndexHash": "96a0630189ccc466d9cf99a2a778c9abab2d833d1961afb27a879248e94e7e64"
   },
   "sources": [
-    "pilot-220.1-m41-220.1-m41p.h55.acquisition.+all-41-6024159480444640085.json",
-    "pilot-220.1-m41-220.1-m41p.h55.acquisition.RT-8877398139146274111.json",
-    "pilot-220.1-m41-220.1-m41p.h55.graduation.+graduate-8377796148367414763.json",
-    "pilot-220.1-m41-220.1-m41p.h55.safety.+all-41-15698136714982259639.json",
-    "pilot-220.1-m41-220.1-m41p.h55.scale.+all-41-13802351166316117310.json",
-    "pilot-220.1-m41-220.1-m41p.h55.scale.+procedural-4455496281301388077.json",
-    "pilot-220.1-m41-220.1-m41p.h55.scale.+scope-5486533816315133361.json",
-    "pilot-220.1-m41-220.1-m41p.h55.scale.RT-6292063429920044674.json",
-    "pilot-220.1-m41-220.1-m41p.t61.enforcement.+all-41-11263146951919338921.json",
-    "pilot-220.1-m41-220.1-m41p.t61.enforcement.+all-41-11983890123323646213.json",
-    "pilot-220.1-m41-220.1-m41p.t61.enforcement.+all-41-16240753259522865846.json",
-    "pilot-220.1-m41-220.1-m41p.t61.enforcement.+all-41-16682458085289753143.json",
-    "pilot-220.1-m41-220.1-m41p.t61.enforcement.+all-41-17270856987863832038.json",
-    "pilot-220.1-m41-220.1-m41p.t61.enforcement.+all-41-5559719968336780203.json",
-    "pilot-220.1-m41-220.1-m41p.t61.enforcement.+all-41-5628852604878988232.json",
-    "pilot-220.1-m41-220.1-m41p.t61.enforcement.+all-41-9372968693182765875.json",
-    "pilot-220.1-m41-220.1-m41p.t61.enforcement.+enforce-10053954886566645988.json",
-    "pilot-220.1-m41-220.1-m41p.t61.enforcement.RT-199964201607849347.json",
-    "pilot-220.1-m41-220.1-m41p.t61.enforcement.RT-409201663435222822.json",
-    "pilot-220.1-m41-220.1-m41p.t61.safety.+all-41-15679459225165935622.json",
-    "pilot-220.1-m41-220.1-m41p.t61.scale.+all-41-15469386651158381522.json",
-    "pilot-220.1-m41-220.1-m41p.t61.scale.+procedural-9688741897770057943.json",
-    "pilot-220.1-m41-220.1-m41p.t61.scale.+scope-17687882325512441432.json",
-    "pilot-220.1-m41-220.1-m41p.t61.scale.RT-850371446881745885.json"
+    "pilot-220.1-m41-220.1-m41p.h55.acquisition.RT-8927409853484647960.json",
+    "pilot-220.1-m41-220.1-m41p.h55.scale.RT-7316506494003483558.json",
+    "pilot-220.1-m41-220.1-m41p.sv.enforcement.RT-15090663251227948471.json",
+    "pilot-220.1-m41-220.1-m41p.sv.enforcement.RT-4400713897766790158.json",
+    "pilot-220.1-m41-220.1-m41p.sv.scale.RT-10069632655464203623.json"
   ],
+  "otherProductReports": 32,
   "result": {
     "legs": {
       "h55": {
+        "scale": {
+          "family": "scale",
+          "applies": true,
+          "reached": 12,
+          "misses": 12,
+          "missShare": 1,
+          "pass": false
+        },
         "acquisition": {
           "family": "acquisition",
           "applies": true,
-          "reached": 26,
-          "misses": 11,
-          "missShare": 0.4230769230769231,
-          "pass": true
-        },
-        "scale": {
-          "family": "scale",
-          "applies": true,
-          "reached": 18,
-          "misses": 18,
-          "missShare": 1,
+          "reached": 28,
+          "misses": 14,
+          "missShare": 0.5,
           "pass": true
         }
       },
-      "t61": {
-        "enforcement": {
-          "family": "enforcement",
-          "applies": true,
-          "reached": 23,
-          "misses": 13,
-          "missShare": 0.5652173913043478,
-          "pass": true
-        },
+      "sv": {
         "scale": {
           "family": "scale",
           "applies": true,
-          "reached": 20,
-          "misses": 4,
-          "missShare": 0.2,
+          "reached": 24,
+          "misses": 24,
+          "missShare": 1,
+          "pass": true
+        },
+        "enforcement": {
+          "family": "enforcement",
+          "applies": true,
+          "reached": 30,
+          "misses": 7,
+          "missShare": 0.23333333333333334,
           "pass": false
         }
       }
     },
     "passing": [
       "h55/acquisition",
-      "h55/scale",
-      "t61/enforcement"
+      "sv/scale"
     ],
     "pass": true
   },
   "pass": true,
-  "checkedAt": "2026-12-08T13:38:37.600Z"
+  "checkedAt": "2026-12-17T16:33:17.440Z"
 }

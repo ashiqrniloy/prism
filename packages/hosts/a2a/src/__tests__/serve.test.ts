@@ -23,6 +23,7 @@ import {
   type ServeA2AOptions,
   serveA2A,
 } from "../index.js";
+import { WorkingCounts } from "../registry.js";
 
 const ENDPOINT = "https://agents.example.test/a2a";
 
@@ -493,5 +494,108 @@ describe("serveA2A", () => {
     assert.equal(reply.result.task.status.state, "TASK_STATE_FAILED");
     assert.ok(!JSON.stringify(reply).includes("sk-secret-123"));
     await handle.close();
+  });
+
+  it("internal_error_text_is_not_sent (HP-S6): fixed text and a correlation id; the logger gets the original", async () => {
+    const logged: Record<string, unknown>[] = [];
+    const log = (_message: string, data?: Readonly<Record<string, unknown>>) => void logged.push({ ...data });
+    const agent = await createAgent({
+      id: "a2a-hp-s6",
+      model: { provider: "mock", model: "mock" },
+      slots: { store: createMemorySessionStore() },
+      host: { log: { debug: log, info: log, warn: log, error: log } },
+    });
+    const handle = serveA2A(agent, {
+      card,
+      authorize: () => ({ principal: { kind: "user", id: "alice" } }),
+      ownershipFor: () => {
+        throw new Error("db password=hunter2 at 10.0.0.5");
+      },
+    });
+    const reply = (await (await handle(rpc("GetTask", { id: "t-1" }, { user: "alice" }))).json()) as {
+      error: { code: number; message: string; data: { correlationId: string } };
+    };
+    assert.equal(reply.error.message, "Internal error");
+    assert.ok(!JSON.stringify(reply).includes("hunter2"));
+    assert.equal(logged.length, 1);
+    assert.equal(logged[0]?.message, "db password=hunter2 at 10.0.0.5");
+    assert.equal(logged[0]?.correlationId, reply.error.data.correlationId);
+    await handle.close();
+    await agent.dispose();
+  });
+
+  it("an idle SSE response sends keep-alive comments", async () => {
+    const handle = serve(await textAgent({ delayMs: 200 }), { limits: { keepAliveMs: 20 } });
+    const response = await handle(rpc("SendStreamingMessage", textMessage("go"), { user: "alice" }));
+    const text = await response.text();
+    assert.ok(text.includes(": keep-alive\n\n"), text.slice(0, 200));
+    await handle.close();
+  });
+
+  // --- plan 262 Task 9 -----------------------------------------------------------------------------
+
+  const startWorking = async (handle: ReturnType<typeof serve>, user: string): Promise<string> =>
+    (await body(await handle(rpc("SendMessage", { ...textMessage("hi"), configuration: { returnImmediately: true } }, { user })))).result
+      .task.id;
+
+  it("listeners_per_task_are_capped_and_detached_ones_removed", async () => {
+    const handle = serve(await textAgent({ delayMs: 5_000 }), { limits: { maxSubscribersPerTask: 2 } });
+    const id = await startWorking(handle, "alice");
+    const first = await handle(rpc("SubscribeToTask", { id }, { user: "alice" }));
+    const second = await handle(rpc("SubscribeToTask", { id }, { user: "alice" }));
+    assert.equal(first.status, 200);
+    assert.equal(second.status, 200);
+    const third = await handle(rpc("SubscribeToTask", { id }, { user: "alice" }));
+    assert.equal(third.status, 429);
+    assert.equal((await body(third)).error?.code, -32000);
+    // A client that goes away frees its slot at once.
+    await first.body?.cancel();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const again = await handle(rpc("SubscribeToTask", { id }, { user: "alice" }));
+    assert.equal(again.status, 200);
+    await handle.close();
+  });
+
+  it("idle_principal_leaves_working_map", () => {
+    const working = new WorkingCounts();
+    working.add("alice");
+    working.add("alice");
+    working.add("bob");
+    working.remove("alice");
+    working.remove("bob");
+    assert.equal(working.size, 1);
+    working.remove("alice");
+    assert.equal(working.size, 0, "no per-principal entry after its work ends");
+    assert.equal(working.count("alice"), 0);
+  });
+
+  it("one_principal_cannot_evict_anothers_task", async () => {
+    const handle = serve(await textAgent(), { limits: { maxTasks: 2 } });
+    const run = async (user: string) =>
+      (await body(await handle(rpc("SendMessage", textMessage("hi"), { user })))).result?.task?.id as string;
+    const a1 = await run("alice");
+    const a2 = await run("alice");
+    // The table is full of alice's settled tasks: bob is refused rather than evicting them.
+    const refused = await handle(rpc("SendMessage", textMessage("hi"), { user: "bob" }));
+    assert.equal(refused.status, 429);
+    for (const id of [a1, a2]) {
+      assert.equal((await body(await handle(rpc("GetTask", { id }, { user: "alice" })))).result.status.state, "TASK_STATE_COMPLETED");
+    }
+    // Alice's own next task evicts her oldest settled one.
+    const a3 = await run("alice");
+    assert.equal((await body(await handle(rpc("GetTask", { id: a1 }, { user: "alice" })))).error?.code, -32001);
+    assert.equal((await body(await handle(rpc("GetTask", { id: a3 }, { user: "alice" })))).result.status.state, "TASK_STATE_COMPLETED");
+    await handle.close();
+  });
+
+  it("requests_after_close_get_503", async () => {
+    const handle = serve(await textAgent());
+    const id = (await body(await handle(rpc("SendMessage", textMessage("hi"), { user: "alice" })))).result.task.id;
+    await handle.close();
+    const after = await handle(rpc("GetTask", { id }, { user: "alice" }));
+    assert.equal(after.status, 503);
+    assert.equal((await body(after)).error?.code, -32000);
+    assert.equal((await handle(rpc("SendMessage", textMessage("hi"), { user: "alice" }))).status, 503);
+    assert.equal((await handle(new Request(`https://agents.example.test${A2A_CARD_PATH}`))).status, 503);
   });
 });

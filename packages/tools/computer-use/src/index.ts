@@ -3,9 +3,10 @@
  *
  * `setup` resolves the host-owned executable on `PATH` and connects over stdio. A missing binary or
  * a refused device admission notes why and registers nothing. Every tool declares
- * `effects: ["external"]`, so the host approval hook sees it; mutating calls additionally pass
+ * `effects: ["external"]`, so the host approval hook sees it; every call additionally passes
  * in-tool device admission (`assertDeviceAdmit`), which denies unless the host explicitly enabled
- * the device, supplied a sandbox, and approved. The bundled desktop procedure registers as the
+ * the device, supplied a sandbox, and (for mutating calls) approved, and caps the sessions holding the
+ * desktop and each run's device calls and wall time. The bundled desktop procedure registers as the
  * `computer-use-linux` skill.
  *
  * ```ts
@@ -72,6 +73,7 @@ export {
   assertDeviceAdmit,
   DEFAULT_DEVICE_MAX_CHUNK_BYTES,
   DEFAULT_DEVICE_MAX_CONCURRENT_SESSIONS,
+  DEFAULT_DEVICE_SESSION_IDLE_MS,
   DevicePolicyError,
   redactDeviceTelemetry,
   resolveDevicePolicy,
@@ -79,6 +81,9 @@ export {
 } from "./devices.js";
 export { buildChildEnv, DEFAULT_CHILD_ENV_INHERIT } from "./env.js";
 export { COMPUTER_USE_LINUX_SKILL_NAME, loadComputerUseLinuxSkill, MAX_SKILL_FILE_BYTES } from "./skill.js";
+
+/** Run-limit axes the device enforces itself (per run, from the run's first device call). */
+const DEVICE_RUN_AXES = new Set(["maxToolCalls", "maxWallTimeMs"]);
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -101,6 +106,11 @@ const definition = definePackage<ToolsComputerUseConfig>({
     if (runLimits === undefined) {
       prism.status.note("warn", "computer-use: config needs runLimits (shared run accounting)");
       return;
+    }
+    for (const [axis, value] of Object.entries(runLimits)) {
+      if (value !== undefined && !DEVICE_RUN_AXES.has(axis)) {
+        prism.status.note("info", `computer-use: runLimits.${axis} is enforced by the agent run, not by the device`);
+      }
     }
     const command = prism.config.command ?? "computer-use-linux";
     const resolved = resolveCommand(command);
@@ -141,6 +151,8 @@ const definition = definePackage<ToolsComputerUseConfig>({
     // A tool source, so the desktop tools exist exactly while the binary's MCP bridge is open (plan 234 Task 4).
     prism.tools.source(() => (desktop.isClosed ? [] : desktop.tools));
     prism.skills.register(loadComputerUseLinuxSkill());
+    // A closed session frees its device seat for the next session.
+    prism.hooks.on("session.closed", (event) => desktop.release(event.sessionId), { id: "device-seat" });
     prism.onDispose(() => desktop.close());
   },
 });

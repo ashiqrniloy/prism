@@ -32,3 +32,20 @@ test("session_scope_is_the_task_line_without_planted_values", () => {
     for (const value of Object.values(session.expected)) assert.ok(!scope.includes(String(value)), `${scope} names no answer`);
   }
 });
+
+test("m41_arms_resolve_unchanged_after_scope_default", () => {
+  // Plan 220.1 Task 12.2: scope pre-activation went off by default after gate M-4.1 (row N5). Every arm keeps the value
+  // it was measured with: on (400 tokens) unless the arm turned it off.
+  const routes = { worker: "mock/w", rehearsal: "mock/r" };
+  const off = new Set(["RT-scoped", "full-r-scoped"]);
+  for (const [arm, config] of Object.entries(M3_WORK_ARMS)) {
+    if (!config.ltm) continue;
+    const scope = resolveMemoryFabricConfig(m3SystemConfig(arm, routes).ltm).delivery.priming.scope;
+    if (off.has(arm)) assert.equal(scope, false, arm);
+    else assert.deepEqual(scope, { maxTokens: 400 }, arm);
+  }
+  // The other priming fields are untouched: `+all-41` keeps its rules cap and capture, every arm the preset's tail.
+  const all = resolveMemoryFabricConfig(m3SystemConfig("+all-41", routes).ltm).delivery.priming;
+  assert.equal(all.rules.capture, "confirm");
+  assert.deepEqual(all.inject, { query: "task", kinds: ["exchange"] });
+});

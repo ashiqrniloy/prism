@@ -6,17 +6,18 @@ import {
   providerError,
   providerTextDelta,
   providerThinkingDelta,
-  providerToolCall,
   providerToolCallDelta,
   providerUsage,
-  toolCallFromArgumentsText,
 } from "../../models/events.js";
+import { cleanObject } from "../json.js";
+import { OMITTED_TOOL_RESULT_IMAGE_NOTE } from "../openai-primitives.js";
 import { assertStructuredOutputRequestSupported } from "../structured-output.js";
 import { resolveReasoningEffort, stripOwnedCompat } from "../thinking.js";
 import { withWireToolCallIds } from "../tool-call-ids.js";
 import { createToolNameMap, productToolName, type ToolNameMap, wireToolName } from "../tool-names.js";
 import { type BoundedStreamLimits, isContextOverflowMessage, readSseEvents } from "../transport.js";
 import { normalizeUsage } from "../usage.js";
+import { createToolCallAccumulator, draftToolCall, type ToolCallDraft } from "./tool-accumulator.js";
 
 /**
  * Request fields a Sign in with ChatGPT Responses route refuses with `400 unsupported_parameter`
@@ -287,7 +288,24 @@ function toInputItems(
         : typeof result.result === "string"
           ? result.result
           : JSON.stringify(result.result);
-    items.push({ type: "function_call_output", call_id: result?.toolCallId ?? "", output: text ? `${output}\n${text}` : output });
+    const outputText = text ? `${output}\n${text}` : output;
+    const hasImages = message.content.some((part) => part.type === "image");
+    const acceptsImages = imageInput === "always" || model.capabilities?.input?.includes("image") === true;
+    if (!hasImages) {
+      items.push({ type: "function_call_output", call_id: result?.toolCallId ?? "", output: outputText });
+    } else if (!acceptsImages) {
+      const noted = outputText ? `${outputText}\n${OMITTED_TOOL_RESULT_IMAGE_NOTE}` : OMITTED_TOOL_RESULT_IMAGE_NOTE;
+      items.push({ type: "function_call_output", call_id: result?.toolCallId ?? "", output: noted });
+    } else {
+      // The wire takes an input list in a function output, so a screenshot reaches the model as an image.
+      const parts: JsonObject[] = [{ type: "input_text", text: outputText }];
+      for (const part of message.content) {
+        if (part.type !== "image") continue;
+        const url = part.url ?? (part.data ? `data:${part.mimeType ?? "image/png"};base64,${part.data}` : undefined);
+        if (url) parts.push({ type: "input_image", image_url: url });
+      }
+      items.push({ type: "function_call_output", call_id: result?.toolCallId ?? "", output: parts });
+    }
     return items;
   }
 
@@ -370,7 +388,7 @@ export async function* openAIResponsesEvents(
   options: OpenAIResponsesEventsOptions = {},
 ): AsyncIterable<ProviderEvent> {
   const secrets = options.secrets ?? [];
-  const tools = new Map<number, { itemId?: string; callId?: string; name?: string; argumentsText: string }>();
+  const tools = createToolCallAccumulator<ResponsesCallDraft>();
   const streamedSummary = new Set<number>();
   let usage: Usage | undefined;
   let completed = false;
@@ -412,7 +430,7 @@ export async function* openAIResponsesEvents(
     if (type === "response.output_item.added") {
       const item = asObject(event.item);
       if (item?.type === "function_call") {
-        tools.set(outputIndex, {
+        tools.start(outputIndex, {
           itemId: typeof item.id === "string" ? item.id : undefined,
           callId: typeof item.call_id === "string" ? item.call_id : undefined,
           name: typeof item.name === "string" ? productToolName(item.name, options.toolNames) : undefined,
@@ -424,10 +442,9 @@ export async function* openAIResponsesEvents(
 
     if (type === "response.function_call_arguments.delta") {
       const delta = typeof event.delta === "string" ? event.delta : "";
-      const current = tools.get(outputIndex) ?? { argumentsText: "" };
+      const current = tools.draft(outputIndex);
       current.argumentsText += delta;
       if (typeof event.item_id === "string") current.itemId = current.itemId ?? event.item_id;
-      tools.set(outputIndex, current);
       if (delta) {
         yield providerToolCallDelta({
           index: outputIndex,
@@ -447,7 +464,7 @@ export async function* openAIResponsesEvents(
         if (block) yield providerContentDelta(block);
       } else if (item.type === "function_call") {
         const current = tools.get(outputIndex) ?? { argumentsText: "" };
-        tools.set(outputIndex, {
+        tools.start(outputIndex, {
           itemId: current.itemId ?? (typeof item.id === "string" ? item.id : undefined),
           callId: current.callId ?? (typeof item.call_id === "string" ? item.call_id : undefined),
           name: current.name ?? (typeof item.name === "string" ? productToolName(item.name, options.toolNames) : undefined),
@@ -481,9 +498,9 @@ export async function* openAIResponsesEvents(
     // event the kernel consumes.
   }
 
-  const incompleteCall = [...tools.entries()].find(([, call]) => !(call.callId ?? call.itemId) || !call.name);
-  if (incompleteCall) {
-    yield providerError(new Error(`Incomplete tool call delta at index ${incompleteCall[0]}`), secrets);
+  const incompleteCall = tools.firstIncomplete((call) => Boolean(responsesCallId(call) && call.name));
+  if (incompleteCall !== undefined) {
+    yield providerError(new Error(`Incomplete tool call delta at index ${incompleteCall}`), secrets);
     return;
   }
 
@@ -492,21 +509,26 @@ export async function* openAIResponsesEvents(
       yield providerError(new Error("Responses stream ended without completion evidence (response.completed missing)"), secrets);
       return;
     }
-    for (const call of tools.values()) {
-      const id = call.callId ?? call.itemId;
-      if (id && call.name)
-        yield providerToolCall(toolCallFromArgumentsText(id, productToolName(call.name, options.toolNames), call.argumentsText));
+    for (const call of tools.drafts()) {
+      const id = responsesCallId(call);
+      if (id && call.name) yield draftToolCall(id, call);
     }
     yield providerDone(usage, undefined);
     return;
   }
 
-  for (const call of tools.values()) {
-    yield providerToolCall(
-      toolCallFromArgumentsText((call.callId ?? call.itemId)!, productToolName(call.name!, options.toolNames), call.argumentsText),
-    );
-  }
+  for (const call of tools.drafts()) yield draftToolCall(responsesCallId(call)!, call);
   yield providerDone(usage, mapProviderStopReason(stopReason));
+}
+
+/** A Responses function call under assembly: the wire's `call_id` names it, else the output item's `id`. */
+interface ResponsesCallDraft extends ToolCallDraft {
+  itemId?: string;
+  callId?: string;
+}
+
+function responsesCallId(call: ResponsesCallDraft): string | undefined {
+  return call.callId ?? call.itemId;
 }
 
 /** `incomplete_details.reason` is a stop reason in its own right (`max_output_tokens`, filter). */
@@ -602,8 +624,4 @@ function asObject(value: unknown): JsonObject | undefined {
 
 function unique(values: readonly string[]): string[] {
   return [...new Set(values)];
-}
-
-function cleanObject(value: Record<string, unknown>): JsonObject {
-  return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as JsonObject;
 }

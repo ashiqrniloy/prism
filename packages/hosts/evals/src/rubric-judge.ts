@@ -1,17 +1,24 @@
 import { createHash } from "node:crypto";
-import { validateJsonSchema, type Agent, type ModelConfig, type SecretRedactor } from "@arnilo/prism";
+import {
+  type Agent,
+  type JsonObject,
+  type ModelConfig,
+  type SecretRedactor,
+  type StructuredOutputOptions,
+  validateJsonSchema,
+} from "@arnilo/prism";
 import { EvalError } from "./errors.js";
 import { bounded } from "./judge.js";
-import { runToollessSession } from "./toolless-session.js";
-import { canonicalJson } from "./util.js";
 import {
-  DEFAULT_RUBRIC_JUDGE_MAX_ATTEMPTS,
-  DEFAULT_JUDGE_TIMEOUT_MS,
   DEFAULT_JUDGE_MAX_INPUT_BYTES,
   DEFAULT_JUDGE_MAX_OUTPUT_BYTES,
   DEFAULT_JUDGE_MAX_RUBRIC_BYTES,
+  DEFAULT_JUDGE_TIMEOUT_MS,
+  DEFAULT_RUBRIC_JUDGE_MAX_ATTEMPTS,
 } from "./limits.js";
-import type { RubricJudgeOptions, Scorer, JudgeRubric, PairwiseJudgeOptions, PairwiseScorer } from "./types.js";
+import { runToollessSession } from "./toolless-session.js";
+import type { JudgeRubric, PairwiseJudgeOptions, PairwiseScorer, RubricJudgeOptions, Scorer } from "./types.js";
+import { canonicalJson, parseFencedJson, withModelCallPolicy } from "./util.js";
 
 export const RUBRIC_JUDGE_TEMPLATE_VERSION = "1";
 const JUDGE_JSON_INSTRUCTION = 'Return only a JSON object with exactly two fields, in this order: "reasoning", then ';
@@ -25,6 +32,8 @@ Write your reasoning before choosing the label. ${JUDGE_REASONING_LIMIT}
 The label must exactly match one of the rubric scale labels. Do not return a numeric score.
 Evaluation data (JSON):
 `;
+
+const JUDGE_OUTPUT_NAME = { label: "rubric_verdict", winner: "pairwise_verdict" } as const;
 
 type ModelIdentity = Pick<ModelConfig, "provider" | "model">;
 
@@ -106,6 +115,13 @@ function createJudgeRunner<TRubric extends Pick<JudgeRubric, "id" | "version" | 
     throw new EvalError("judge rubric byte limit exceeded", "ERR_PRISM_EVAL_JUDGE_BOUNDS");
   }
   const rubricHash = createHash("sha256").update(canonical).digest("hex");
+  const schema: JsonObject = {
+    type: "object",
+    required: ["reasoning", field],
+    additionalProperties: false,
+    properties: { reasoning: { type: "string", maxLength: 4096 }, [field]: { type: "string", enum: [...labels] } },
+  };
+  const structuredOutput: StructuredOutputOptions = { name: JUDGE_OUTPUT_NAME[field], schema, mode: "auto" };
   const frozenRubric = JSON.parse(canonical) as TRubric;
   if (typeof options.agent !== "function" && staticModels) {
     for (const model of staticModels) checkModel(options.agent, model, options.allowSelfJudging);
@@ -123,77 +139,51 @@ function createJudgeRunner<TRubric extends Pick<JudgeRubric, "id" | "version" | 
       if (Buffer.byteLength(prompt) > maxInputBytes) {
         throw new EvalError("judge input byte limit exceeded", "ERR_PRISM_EVAL_JUDGE_BOUNDS");
       }
-      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        const controller = new AbortController();
-        const abort = () => controller.abort(input.signal?.reason);
-        input.signal?.addEventListener("abort", abort, { once: true });
-        const timer = setTimeout(() => controller.abort(new EvalError("judge timeout", "ERR_PRISM_EVAL_JUDGE_TIMEOUT")), timeoutMs);
-        const aborted = new Promise<never>((_, reject) =>
-          controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true }),
-        );
-        try {
-          input.signal?.throwIfAborted();
-          const task = async () => {
-            const agent = typeof options.agent === "function" ? await options.agent() : options.agent;
-            controller.signal.throwIfAborted();
-            const identities = models();
-            const judgeModel = checkModel(agent, identities[0], options.allowSelfJudging);
-            for (const model of identities.slice(1)) checkModel(agent, model, options.allowSelfJudging);
-            const text = await runToollessSession(agent, prompt, controller.signal, timeoutMs);
-            if (Buffer.byteLength(text) > maxOutputBytes) {
-              throw new EvalError("judge output byte limit exceeded", "ERR_PRISM_EVAL_JUDGE_OUTPUT");
-            }
-            let parsed: unknown;
-            try {
-              parsed = JSON.parse(text);
-            } catch {
-              throw new EvalError("judge reply must be JSON", "ERR_PRISM_EVAL_JUDGE_OUTPUT");
-            }
-            const checked = validateJsonSchema(
-              {
-                type: "object",
-                required: ["reasoning", field],
-                additionalProperties: false,
-                properties: { reasoning: { type: "string", maxLength: 4096 }, [field]: { type: "string", enum: labels } },
-              },
-              parsed,
-            );
-            if (!checked.ok) throw new EvalError("judge reply does not match the rubric schema", "ERR_PRISM_EVAL_JUDGE_OUTPUT");
-            const value = checked.value as Record<string, string>;
-            const reasoning = value.reasoning!;
-            const label = value[field]!;
-            if (Buffer.byteLength(reasoning) > 4096)
-              throw new EvalError("judge reasoning byte limit exceeded", "ERR_PRISM_EVAL_JUDGE_OUTPUT");
-            const redacted = input.redactor ? input.redactor.redact(reasoning) : reasoning;
-            return {
-              label,
-              metadata: {
-                evaluatorKind: "model",
-                judgeModel,
-                rubricId: frozenRubric.id,
-                rubricVersion: frozenRubric.version,
-                rubricHash,
-                templateVersion,
-                [field]: label,
-                attempts: attempt,
-                reasoning: excerpt(redacted, 512),
-              },
-            };
+      return withModelCallPolicy(
+        async (signal, attempt) => {
+          const agent = typeof options.agent === "function" ? await options.agent() : options.agent;
+          signal.throwIfAborted();
+          const identities = models();
+          const judgeModel = checkModel(agent, identities[0], options.allowSelfJudging);
+          for (const model of identities.slice(1)) checkModel(agent, model, options.allowSelfJudging);
+          const result = await runToollessSession(agent, prompt, signal, timeoutMs, structuredOutput);
+          if (Buffer.byteLength(result.text) > maxOutputBytes) {
+            throw new EvalError("judge output byte limit exceeded", "ERR_PRISM_EVAL_JUDGE_OUTPUT");
+          }
+          // Structured output when the kernel produced it; else the reply text, one code fence stripped.
+          const parsed = result.output !== undefined ? { value: result.output } : parseFencedJson(result.text);
+          if (!parsed) throw new EvalError("judge reply must be JSON", "ERR_PRISM_EVAL_JUDGE_OUTPUT");
+          const checked = validateJsonSchema(schema, parsed.value);
+          if (!checked.ok) throw new EvalError("judge reply does not match the rubric schema", "ERR_PRISM_EVAL_JUDGE_OUTPUT");
+          const value = checked.value as Record<string, string>;
+          const reasoning = value.reasoning!;
+          const label = value[field]!;
+          if (Buffer.byteLength(reasoning) > 4096)
+            throw new EvalError("judge reasoning byte limit exceeded", "ERR_PRISM_EVAL_JUDGE_OUTPUT");
+          const redacted = input.redactor ? input.redactor.redact(reasoning) : reasoning;
+          return {
+            label,
+            metadata: {
+              evaluatorKind: "model",
+              judgeModel,
+              rubricId: frozenRubric.id,
+              rubricVersion: frozenRubric.version,
+              rubricHash,
+              templateVersion,
+              [field]: label,
+              attempts: attempt,
+              reasoning: excerpt(redacted, 512),
+            },
           };
-          return await Promise.race([task(), aborted]);
-        } catch (error) {
-          if (
-            input.signal?.aborted ||
-            attempt === maxAttempts ||
-            (error instanceof EvalError && error.code === "ERR_PRISM_EVAL_JUDGE_SELF")
-          )
-            throw error;
-        } finally {
-          clearTimeout(timer);
-          input.signal?.removeEventListener("abort", abort);
-        }
-      }
-      throw new EvalError("judge attempts exhausted", "ERR_PRISM_EVAL_JUDGE_OUTPUT");
+        },
+        {
+          timeoutMs,
+          maxAttempts,
+          signal: input.signal,
+          timeoutError: () => new EvalError("judge timeout", "ERR_PRISM_EVAL_JUDGE_TIMEOUT"),
+          retryable: (error) => !(error instanceof EvalError && error.code === "ERR_PRISM_EVAL_JUDGE_SELF"),
+        },
+      );
     },
   };
 }
@@ -282,7 +272,11 @@ export function createRubricJudge<TInput = unknown, TExpected = unknown>(
   };
 }
 
-/** Judge both answer orders; inconsistent judgments conservatively become ties. */
+/**
+ * Judge both answer orders. With ties allowed, inconsistent judgments conservatively become ties; with
+ * `allowTie: false` a tie is not an answer, so an inconsistent pair throws `ERR_PRISM_EVAL_JUDGE_INCONSISTENT`
+ * and the comparison records it `failed` with reason `inconsistent`.
+ */
 export function createPairwiseJudge<TInput = unknown, TExpected = unknown>(
   options: PairwiseJudgeOptions<TInput, TExpected>,
 ): PairwiseScorer<TInput, TExpected> {
@@ -310,11 +304,22 @@ export function createPairwiseJudge<TInput = unknown, TExpected = unknown>(
         const resolved = typeof options.judgedModels === "function" ? options.judgedModels(input) : options.judgedModels;
         return [resolved?.left, resolved?.right];
       };
-      const first = await runner.run({ item: data.item, A: data.left, B: data.right, allowTie }, input, models);
-      const second = await runner.run({ item: data.item, A: data.right, B: data.left, allowTie }, input, models);
+      // Both orders at once; decide only after both settle. A failed order rethrows as itself (the forward
+      // order's error first), so it never reads as `inconsistent` or a tie.
+      const [forwardOrder, backwardOrder] = await Promise.allSettled([
+        runner.run({ item: data.item, A: data.left, B: data.right, allowTie }, input, models),
+        runner.run({ item: data.item, A: data.right, B: data.left, allowTie }, input, models),
+      ]);
+      if (forwardOrder.status === "rejected") throw forwardOrder.reason;
+      if (backwardOrder.status === "rejected") throw backwardOrder.reason;
+      const first = forwardOrder.value;
+      const second = backwardOrder.value;
       const forward = first.label === "A" ? "left" : first.label === "B" ? "right" : "tie";
       const backward = second.label === "A" ? "right" : second.label === "B" ? "left" : "tie";
       const positionInconsistent = forward !== backward;
+      if (positionInconsistent && !allowTie) {
+        throw new EvalError("pairwise judge orders disagree and ties are not allowed", "ERR_PRISM_EVAL_JUDGE_INCONSISTENT");
+      }
       return {
         preference: positionInconsistent ? "tie" : forward,
         metadata: {

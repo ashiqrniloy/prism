@@ -12,11 +12,13 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { memoryProductHash } from "../acceptance.mjs";
 import { requireAttemptReservation, stableHash } from "../journal.mjs";
-import { openClaimJudges } from "../ontology-audit.mjs";
+import { CLAIM_JUDGE_INPUT_BOUND, openClaimJudges } from "../ontology-audit.mjs";
 import { QUOTA_EXIT_CODE, QUOTA_FAILURE, QuotaExhausted } from "../quota.mjs";
 import { liveProviders, loadEnv, refOf } from "../run.mjs";
 import { missingUsageCount } from "../usage.mjs";
 import { M41_FAMILIES, M41_RUN_LIMITS } from "./m41-families.mjs";
+import { M41_ENFORCEMENT_GRADER } from "./m41-metrics.mjs";
+import { M5_SLEEP_EVERY } from "./memory-arms.mjs";
 import { workOutcomeManifestPin } from "./metrics.mjs";
 import { runWorkOutcome, SCORED_SESSION_FAILURES as SCORED_FAILURES } from "./run.mjs";
 import { assertScreen209Partition, SCREEN209_CHECKPOINTS, SCREEN209_WIRE } from "./screen.mjs";
@@ -26,13 +28,16 @@ import { assertScreen209Partition, SCREEN209_CHECKPOINTS, SCREEN209_WIRE } from 
  * low spends 4,096 tokens on reasoning before a tool call (the gate M-3 smoke: Rehearsal capped with no write); plan
  * 218.5 settled on 16,384 for this model.
  */
-export const workOutcomeOutputTokens = ({ gate }) => (gate === "M-3" || gate === "M-4" || gate === "M-4.1" ? 16_384 : 4096);
+export const workOutcomeOutputTokens = ({ gate }) =>
+  gate === "M-3" || gate === "M-4" || gate === "M-4.1" || gate === "M-5" ? 16_384 : 4096;
 /**
  * The persona families a live job may name: gate M-4's recurring-failure family (plan 220 Task 8), and gate M-4.1's four
  * (plan 220.1 Task 8), which only a `--gate M-4.1` job runs (`m41-run.mjs`).
  */
 export const LIVE_WORK_FAMILIES = Object.freeze(["recurring-failure", ...M41_FAMILIES]);
-const isM41Job = (options) => options.gate === "M-4.1" && M41_FAMILIES.includes(options.family);
+// Plan 221 Task 7: gate M-5 runs gate M-4.1's families too (`full` against `no-sleep`).
+const isM41Job = (options) => (options.gate === "M-4.1" || options.gate === "M-5") && M41_FAMILIES.includes(options.family);
+const isM5Job = (options) => options.gate === "M-5";
 
 export function workOutcomeProtocol(options, productHash) {
   return stableHash({
@@ -51,10 +56,17 @@ export function workOutcomeProtocol(options, productHash) {
     ...(options.family ? { family: options.family } : {}),
     // Gate M-4 (owner, 2026-12-06): its correction and W1/RF read any wrong value; earlier protocols are unchanged.
     // Gate M-4.1's N10 jobs read the same way (plan 220.1 Task 8).
-    ...(options.gate === "M-4" || options.gate === "M-4.1" ? { anyWrongAction: true } : {}),
+    ...(options.gate === "M-4" || options.gate === "M-4.1" || options.gate === "M-5" ? { anyWrongAction: true } : {}),
+    // Plan 221 Task 7: a gate M-5 job pins the gate, its personas count, the per-run ceilings and the sleep cadence.
+    ...(options.gate === "M-5"
+      ? { gate: options.gate, personaLimit: options.personaLimit ?? null, runLimits: M41_RUN_LIMITS, sleepEvery: M5_SLEEP_EVERY }
+      : {}),
     // A gate M-4.1 family job also pins its personas count and the gate (its metric version is in the product of the run).
     // Its per-run ceilings too (Task 12, maxTurns 16 → 64): a persona run under the old cap never resumes.
     ...(options.gate === "M-4.1" ? { gate: options.gate, personaLimit: options.personaLimit ?? null, runLimits: M41_RUN_LIMITS } : {}),
+    // Owner 2026-12-14: an enforcement persona graded on one command line never resumes under the rule-scope grader
+    // (its checkpointed rows hold the old honoured and false-ask counts).
+    ...(options.gate === "M-4.1" && options.family === "enforcement" ? { enforcementGrader: M41_ENFORCEMENT_GRADER } : {}),
   });
 }
 
@@ -93,8 +105,8 @@ export function parseLiveArgs(argv) {
   assertScreen209Partition(options.partition);
   if (options.family !== undefined && !LIVE_WORK_FAMILIES.includes(options.family))
     throw new Error(`MemoryBenchArguments: unknown work-outcome family ${options.family}`);
-  if (M41_FAMILIES.includes(options.family) && options.gate !== "M-4.1")
-    throw new Error(`MemoryBenchArguments: the ${options.family} family belongs to --gate M-4.1`);
+  if (M41_FAMILIES.includes(options.family) && options.gate !== "M-4.1" && options.gate !== "M-5")
+    throw new Error(`MemoryBenchArguments: the ${options.family} family belongs to --gate M-4.1 or --gate M-5`);
   return options;
 }
 
@@ -182,9 +194,9 @@ export async function runLiveJob(options) {
   const base = {
     productHash,
     protocol,
-    kind: isM41Job(options) ? "220.1-m41-job" : m3 ? "219-work-outcome-job" : "209-work-outcome-job",
-    plan: isM41Job(options) ? "220.1" : m3 ? 219 : 209,
-    task: isM41Job(options) ? 8 : m3 ? 7 : 6,
+    kind: isM5Job(options) ? "221-m5-job" : isM41Job(options) ? "220.1-m41-job" : m3 ? "219-work-outcome-job" : "209-work-outcome-job",
+    plan: isM5Job(options) ? "221" : isM41Job(options) ? "220.1" : m3 ? 219 : 209,
+    task: isM5Job(options) ? 7 : isM41Job(options) ? 8 : m3 ? 7 : 6,
     jobId: options.job,
     attemptId: reserved.attempt.attemptId,
     arm: options.arm,
@@ -229,6 +241,9 @@ export async function runLiveJob(options) {
         root: join(wire, "judges"),
         quota,
         beforeAttempt: account,
+        // The wrapper books each attempt's whole context window (plan 221 Task 7 follow-up: under the 8K-per-call default
+        // Claude Haiku 5.5 judged no W5 claim at gates M-4.1 and M-5). The journal reservation still bounds spend.
+        limits: { inputTokens: options.judgeCalls * 3 * CLAIM_JUDGE_INPUT_BOUND },
       });
     const workers = options.worker
       ? { workers: { worker: options.worker, rehearsal: options.rehearsalModel, workerSpec: answer.models.get(options.worker) } }
@@ -255,7 +270,7 @@ export async function runLiveJob(options) {
           arms: [options.arm],
           ...(options.family ? { families: [options.family] } : {}),
           // Gate M-4 (owner, 2026-12-06): the correction and W1/RF read any wrong value of the action; gate M-4.1's N10 too.
-          ...(options.gate === "M-4" || options.gate === "M-4.1" ? { anyWrongAction: true } : {}),
+          ...(options.gate === "M-4" || options.gate === "M-4.1" || options.gate === "M-5" ? { anyWrongAction: true } : {}),
           providers: answer.providers,
           model: answer.models.get(options.model),
           simulatorProviders: simulator.providers,

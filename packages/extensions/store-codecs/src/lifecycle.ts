@@ -17,14 +17,11 @@ export type PersistenceResourceKind =
 
 export const DEFAULT_LIFECYCLE_PAGE_SIZE = 100;
 /**
- * Default largest page of a checkpoint, lifecycle or feedback listing in the SQL stores; the host sets
+ * Default largest page of a checkpoint, lifecycle, feedback or ledger listing in the SQL stores; the host sets
  * `createSqlitePersistence({ maxPageSize })` / `createPostgresPersistence({ maxPageSize })`.
  */
 export const DEFAULT_MAX_STORE_PAGE_SIZE = 500;
-/**
- * @deprecated No replacement: nothing reads it since the 0.13 split. Kept for the deprecation
- * wave and removed at the next breaking cut (docs/_evidence/dead-export-verification-2026-09-03.md).
- */
+/** The largest legal-hold `reason`, in UTF-8 bytes; `assertHoldReason` refuses a longer one. */
 export const HARD_MAX_HOLD_REASON_BYTES = 8 * 1024;
 
 export class PersistenceLifecycleError extends Error {
@@ -162,6 +159,84 @@ export function lifecyclePageLimit(limit?: number, maxPageSize: number = DEFAULT
   const resolved = limit ?? Math.min(DEFAULT_LIFECYCLE_PAGE_SIZE, maxPageSize);
   if (!Number.isSafeInteger(resolved) || resolved < 1 || resolved > maxPageSize) {
     throw new PersistenceLifecycleError(`limit must be 1..${maxPageSize}`, "ERR_PRISM_LIFECYCLE_LIMITS");
+  }
+  return resolved;
+}
+
+const UNSUPPORTED_RETENTION_POLICY_FIELDS = ["maxEntriesPerSession", "maxTotalBytes", "archiveStore", "appliedKinds"] as const;
+
+/**
+ * Fails closed when a `RetentionPolicy` sets any field that `applyRetention` does not enforce
+ * (`maxEntriesPerSession`, `maxTotalBytes`, `archiveStore`, or `appliedKinds`).
+ */
+export function assertSupportedRetentionPolicy(policy: RetentionPolicy): void {
+  for (const field of UNSUPPORTED_RETENTION_POLICY_FIELDS) {
+    if (policy[field] !== undefined) {
+      throw new PersistenceLifecycleError(`retention policy field "${field}" is not supported`, "ERR_PRISM_LIFECYCLE_POLICY_UNSUPPORTED");
+    }
+  }
+  if (policy.maxAgeDays !== undefined && (!Number.isFinite(policy.maxAgeDays) || policy.maxAgeDays < 0)) {
+    throw new PersistenceLifecycleError("maxAgeDays must be a non-negative finite number", "ERR_PRISM_LIFECYCLE_LIMITS");
+  }
+}
+
+/** Keyset cursor position for retention discovery ordered by `(updated_at, id)`. */
+export interface RetentionCursor {
+  readonly updatedAt: string;
+  readonly id: string;
+}
+
+const RETENTION_CURSOR_PATTERN = /^[A-Za-z0-9_-]+$/;
+const MAX_RETENTION_CURSOR_BYTES = 4096;
+
+/** Encodes a retention discovery keyset cursor `(updatedAt, id)`. */
+export function encodeRetentionCursor(updatedAt: string, id: string): string {
+  return Buffer.from(JSON.stringify({ updatedAt, id }), "utf8").toString("base64url");
+}
+
+/** Decodes and validates a retention discovery keyset cursor `(updatedAt, id)`. */
+export function decodeRetentionCursor(cursor: string): RetentionCursor {
+  if (
+    typeof cursor !== "string" ||
+    cursor.length === 0 ||
+    cursor.length > MAX_RETENTION_CURSOR_BYTES ||
+    !RETENTION_CURSOR_PATTERN.test(cursor)
+  ) {
+    throw new PersistenceLifecycleError("invalid retention cursor");
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+  } catch {
+    throw new PersistenceLifecycleError("invalid retention cursor");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new PersistenceLifecycleError("invalid retention cursor");
+  }
+  const record = parsed as Record<string, unknown>;
+  if (
+    Object.keys(record).length !== 2 ||
+    typeof record.updatedAt !== "string" ||
+    record.updatedAt.length === 0 ||
+    typeof record.id !== "string" ||
+    record.id.length === 0
+  ) {
+    throw new PersistenceLifecycleError("invalid retention cursor");
+  }
+  return { updatedAt: record.updatedAt, id: record.id };
+}
+
+/**
+ * A SQL ledger query's page size: `limit` (default 100, capped at `maxPageSize`), required to be a safe integer
+ * from 1 to `maxPageSize` (default 500).
+ */
+export function storePageLimit(limit?: number, maxPageSize: number = DEFAULT_MAX_STORE_PAGE_SIZE): number {
+  if (!Number.isSafeInteger(maxPageSize) || maxPageSize < 1 || maxPageSize >= Number.MAX_SAFE_INTEGER) {
+    throw new RangeError("maxPageSize must be a positive safe integer");
+  }
+  const resolved = limit ?? Math.min(DEFAULT_LIFECYCLE_PAGE_SIZE, maxPageSize);
+  if (!Number.isSafeInteger(resolved) || resolved < 1 || resolved > maxPageSize) {
+    throw new RangeError(`limit must be an integer from 1 to ${maxPageSize}`);
   }
   return resolved;
 }

@@ -30,20 +30,20 @@ prism add @arnilo/prism-tools/web
 | --- | --- | --- | --- |
 | `backend` | `"brave"` \| `"exa"` \| `"firecrawl"` \| `"native"` \| `"obscura"` \| `"searxng"` \| `"tavily"` \| `"kagi"` | none (required) | Selects the search/fetch backend. `"native"` is fetch-only and needs no key. Missing `backend` fails the package load with a field-naming error. |
 | `apiKey` | `env:NAME` \| `keyring:NAME` | none | Ref only; a literal fails config validation. Required for `brave`, `exa`, `firecrawl`, `tavily`, and `kagi`; optional for `searxng` (sent as `Authorization: Bearer <key>` for an instance behind an authenticating proxy); `native` and `obscura` need none. Resolved once through `prism.credentials.resolve`. |
-| `searxng.origin` | `string` | none (required for `searxng`) | Exact origin of the self-hosted instance, e.g. `https://search.example.org`. Must be an exact HTTPS origin; a missing one writes a `warn` note and registers nothing. |
+| `searxng.origin` | `string` | none (required for `searxng`) | Exact origin of the self-hosted instance, e.g. `https://search.example.org`. Must be an exact HTTPS origin; a missing one writes a `warn` note and registers nothing. The whole `searxng` key is host or user scope only. |
 | `searxng.allowLoopback` | `boolean` | `false` | Accepts a plaintext `http://` origin, but only when its hostname is loopback (`127.0.0.1`, `::1`, `localhost`). No other origin escapes the exact-HTTPS rule. |
-| `fetch.backend` | `"native"` \| `"firecrawl"` \| `"off"` | `"native"` | Second backend used for `web_fetch` when `backend` is `brave` or `exa`. `"native"` is keyless; `"off"` registers `web_search` only. |
+| `fetch.backend` | `"native"` \| `"firecrawl"` \| `"off"` | `"native"` | Second backend used for `web_fetch` when `backend` is `brave` or `exa`. `"native"` is keyless; `"off"` registers `web_search` only. The whole `fetch` key is host or user scope only. |
 | `fetch.apiKey` | `env:NAME` \| `keyring:NAME` | none | Ref only. Required for the Firecrawl fetch backend. When unresolved, `web_search` is registered and a warn note explains the missing fetch. |
 | `fetch.prompt` | `{ model: string \| { provider, model }, maxInputChars?: number, maxOutputTokens?: number }` | none (off) | Adds a `prompt` argument to `web_fetch`: the configured model answers one question from up to `maxInputChars` of the page (default 100 000), with an output budget of `maxOutputTokens` (default 1 024, never above the model's own ceiling). The page is wrapped in the kernel's untrusted envelope and the request carries no tools; the answer is returned as untrusted text with `value { url, title, answer, inputChars, sourceTruncated, usage }`. The model is host-chosen and resolved once at setup — a bad ref writes a `warn` note and leaves `web_fetch` without the argument. |
 | `fetch.maxChars` | `integer` | `100000` | Ceiling on the model's `web_fetch` `max_chars`; a larger argument is refused. The model never raises it. |
 | `fetch.userAgent` | `string` | `Prism-Web-Fetch/<version> (+https://github.com/ashiqrniloy/prism)` | The `user-agent` the native backend sends. Only the native fetch reads it. |
-| `obscura.binary` | `string` | `"obscura"` | Absolute path or a bare name resolved against absolute `PATH` entries. Used only when `backend` is `"obscura"`. |
+| `obscura.binary` | `string` | `"obscura"` | Absolute path or a bare name resolved against absolute `PATH` entries. Used only when `backend` is `"obscura"`. The whole `obscura` key is host or user scope only. |
 | `obscura.nativeTools` | `boolean` | `true` | Registers the native `obscura_fetch`/`obscura_scrape` tools alongside `web_search`/`web_fetch`. |
-| `obscura.limits` | `object` | tool defaults | `ObscuraWebLimits` keys (`maxQueryBytes`, `maxResults`, `maxUrls`, `maxConcurrency`, `maxOutputBytes`, `maxStderrBytes`, `timeoutMs`, `maxEvalBytes`). A non-positive value fails setup naming the key; the host's values are the caps. |
+| `obscura.limits` | `object` | tool defaults | `ObscuraWebLimits` keys (`maxQueryBytes`, `maxResults`, `maxUrls`, `maxConcurrency`, `maxOutputBytes`, `maxStderrBytes`, `timeoutMs`, `maxEvalBytes`). A non-positive value fails setup naming the key; the host's values are the caps (`maxOutputBytes` has no fixed ceiling; `runObscuraCli` requires a positive safe integer and refuses any other value before it spawns anything). |
 | `extract.schema` | `object` | none | Registers `web_extract` over this JSON Schema. Needs a Firecrawl key (`apiKey` for `backend: "firecrawl"`, `fetch.apiKey` otherwise); without one a warn note skips only `web_extract`. The schema is compiled at setup by the kernel's `validateJsonSchema`, so an unsupported subset or a remote `$ref` fails setup naming `extract.schema`. |
 | `limits` | `object` | tool defaults | Byte, retry, concurrency, and timeout bounds for the HTTP adapters, plus the native backend's HTML conversion bounds: `maxHtmlDepth` (256), `maxHtmlElements` (20 000) and `convertTimeoutMs` (10 000). A page over a conversion bound comes back as plain text. The host's values are the caps. |
 | `cache` | `{ ttlSeconds: number, maxEntries?: number, maxBytes?: number }` | none (off) | Per-session page cache for `web_fetch` and the `web.fetch` service. `ttlSeconds` ≥ 1; `maxEntries` default 64; `maxBytes` default 16 MiB of Markdown per agent process. A repeat fetch of the same canonical URL in the same session within the TTL makes no request, returns `cached: true`, and says so in the text; `web_fetch` also gains a `refresh` argument to bypass it. Entries are LRU-evicted by count and bytes and dropped when the session closes; nothing is persisted. |
-| `domains` | `{ allow?: string[], block?: string[] }` | none (everything public) | Host-enforced permission, not a model preference. Bare hostnames; a leading `*.` matches subdomains (`*.example.com` does not match `example.com`); at most 256 entries each; `block` wins over `allow`; when `allow` is present only its matches are permitted (an empty list permits none). Entries are normalized (case, trailing dot, IDN→punycode) and a malformed entry fails setup with `invalid domains config`. |
+| `domains` | `{ allow?: string[], block?: string[] }` | none (everything public) | Host-enforced permission, not a model preference. Bare hostnames; a leading `*.` matches subdomains (`*.example.com` does not match `example.com`); at most 256 entries each; `block` wins over `allow`; when `allow` is present only its matches are permitted (an empty list permits none). Entries are normalized (case, trailing dot, IDN→punycode) and a malformed entry fails setup with `invalid domains config`. Host or user scope only. |
 
 An unknown key fails `createAgent` with the kernel's config error naming the key. A missing key ref
 or a missing Obscura binary registers nothing and writes a `warn` status note; it never throws.
@@ -131,6 +131,11 @@ description's filter list) and the adapter reads to validate its own calls.
 | Firecrawl | per page/scrape | fetch/extract only |
 | Obscura | free (local binary) | fetch/search through a local headless browser |
 
+A result row whose URL is missing, invalid, not HTTP(S), or carries credentials is skipped, never
+returned, and counted in `value.skipped` (absent when no row was skipped); the other rows are kept.
+A response whose every row was skipped fails as "no results" (`ERR_PRISM_WEB_RESPONSE`, or
+`ERR_OBSCURA_SEARCH_EMPTY` on Obscura), and an empty provider list is still an empty answer.
+
 ### Paging a page
 
 `web_fetch` returns characters `offset` to `offset + max_chars` of the page, not the whole page: a
@@ -146,6 +151,12 @@ Call web_fetch again with offset=32000 for more.
 and its `value` is the document's citation fields plus `{ markdown, offset, totalChars, truncated,
 nextOffset?, sourceTruncated }`. A slice ends on a paragraph break, else a line break, when one falls
 in the last tenth of the window, and never splits a surrogate pair.
+
+The native `obscura_fetch` pages the same way: it takes `offset` and `max_chars` (same default and
+`fetch.maxChars` ceiling), its text starts with the same header naming `obscura_fetch`, and its
+`value` is `{ url, dump, selector?, content, offset, end, totalChars, nextOffset?, truncated }`, where
+`content` is the slice and `truncated` means the dump hit Obscura's output cap. It has no cache, so
+each page runs Obscura again.
 
 The page is kept in a session-scoped cache keyed by `(sessionId, canonical URL)`, so paging a page
 costs one fetch and one session never reads another session's page. Without `cache` config that is
@@ -163,7 +174,14 @@ With the `native` backend (the default) the page is read directly by this packag
 Readability and converted to Markdown (headings, fenced code, absolute links); `text/*`,
 `application/json`, and XML pass through, JSON pretty-printed. Anything else fails with
 `ERR_PRISM_WEB_CONTENT_TYPE`. The citation URL is the final URL and `value.redirects` lists the
-hops. Conversion runs in a worker thread (at most two per agent, started on the first HTML page and
+hops. A final answer that is not 2xx is an error, not a page: `ERR_PRISM_WEB_HTTP_STATUS` with a
+message naming only the status and origin (the error page is never read), so a RAG source or any
+other `web.fetch` consumer fails instead of ingesting a 404 page; a returned page carries
+`value.status`. Requests send `accept-encoding: gzip, deflate, br`, and a body in one of those
+encodings is decoded as a stream with `limits.maxResponseBytes` applied to the decoded bytes (a
+decompression bomb fails with `ERR_PRISM_WEB_LIMIT` at the cap). Any other `content-encoding`, a
+stacked one such as `gzip, br`, or a body that does not decode fails with
+`ERR_PRISM_WEB_CONTENT_ENCODING`. Conversion runs in a worker thread (at most two per agent, started on the first HTML page and
 stopped after 30 s idle), so `linkedom`, `@mozilla/readability`, and `turndown` never load on the
 caller's thread and a JSON-only host pays nothing for them. A page nested deeper than
 `limits.maxHtmlDepth` or holding more than `limits.maxHtmlElements` tags skips the parser, and one
@@ -176,7 +194,8 @@ The Obscura backend's `web_fetch` reads one `markdown` dump through the configur
 pre-check resolves and validates the requested URL, then Obscura fetches it, and **the citation is the
 requested URL** — `obscura fetch --dump` cannot report where it redirected (only its worker protocol
 does), so a redirecting page is read at its final content under the original URL. Obscura's own
-client re-validates every redirect hop from 0.1.8; on an older or unverified binary the package
+client re-validates every redirect hop for private addresses from 0.1.8, but the host `domains` policy is
+checked on the requested URL only (see Security); on an older or unverified binary the package
 registers no Obscura page path and `web_fetch` comes from the native backend instead (below).
 
 Its `web_search` uses one replaceable HTML profile: `https://html.duckduckgo.com/html/?q=…` (the host
@@ -224,11 +243,16 @@ the package makes none.
   host is not permitted are dropped before rendering and counted in `value.filtered` (the description
   says results are limited when `allow` is set, without listing the hosts); `web_fetch`,
   `web_extract`, `obscura_fetch`, `obscura_scrape`, and the `web.fetch` service refuse a non-permitted
-  URL with `ERR_PRISM_WEB_DOMAIN` naming the host. The native backend re-checks every redirect hop,
-  so a permitted host cannot redirect into a blocked one; Firecrawl and Obscura follow redirects in
-  their own process, so for them the policy covers the URL Prism hands over (Obscura's binary still
-  re-validates private addresses per hop). Matching is a set lookup plus a suffix walk: no DNS, no
-  network.
+  URL with `ERR_PRISM_WEB_DOMAIN` naming the host. Coverage differs by backend, because only the
+  native backend follows redirects itself:
+
+  | backend | what `domains` checks |
+  | --- | --- |
+  | `native` | the requested URL and every redirect hop; a permitted host cannot redirect into a blocked one |
+  | `firecrawl` | the requested URL, then the final URL Firecrawl reports (`metadata.url`, or `sourceURL` when it reports none); a denied final URL fails with no content, and the citation is the final URL. `web_extract` sends `showSources: true` under a policy and checks every source URL the job reports; a job that reports none fails closed (`ERR_PRISM_WEB_DOMAIN`), since the policy would then cover nothing Firecrawl read |
+  | `obscura` | the requested URL only: Obscura follows redirects in its own process and `fetch --dump` cannot say where it landed, so a permitted page that redirects to a blocked host is read (Obscura still re-validates private addresses per hop). With `domains` set, the `web_fetch` and `obscura_fetch` descriptions say so. Use `native` when a domain policy matters |
+
+  Matching is a set lookup plus a suffix walk: no DNS, no network.
 - Native fetches use the kernel's DNS-pinned request on every hop: one resolve, every candidate
   private-checked, and the socket pinned to the validated address, so a redirect cannot re-resolve
   into a private network. Plaintext `http:` is refused (there is no loopback opt-in), response
@@ -257,6 +281,16 @@ the package makes none.
   hop), and writes one `warn` status note naming the probed version. Prism never passes
   `--allow-private-network`, and the child env is only `PATH` plus the configured values, so
   `OBSCURA_ALLOW_PRIVATE_NETWORK` and `OBSCURA_PROXY` from the host are not inherited.
+- **Obscura processes.** `runObscuraCli` validates its limits and argv before it spawns, runs the
+  binary in its own process group on POSIX, and kills the whole group on timeout or abort, so
+  Obscura's workers do not outlive the call. The URL handed to the binary is the parsed, normalised
+  `href` that was checked. `obscura_fetch` passes `--selector=<value>` and `obscura_scrape`
+  `--eval=<value>` in the joined form, so a value starting with `-` is never read as a flag.
+  `connectObscuraCdp` validates its endpoint (explicit, or derived from `--host`/`--port`) before
+  spawning `obscura serve`; a refused endpoint spawns nothing, and a failure after the spawn stops the
+  owned server. IPv6 loopback works: `ws://[::1]:9222` is accepted and `--host ::1` derives that
+  endpoint. A spawn failure during startup is reported as `ERR_OBSCURA_SPAWN` at once, not as a start
+  timeout.
 - Subresource loads made by the Obscura browser are **not** restricted by Prism; Obscura's own client
   resolves and validates them, and the binary is never told to allow the private network. For full
   network isolation in enterprise deployments, put the binary behind an egress proxy or in an

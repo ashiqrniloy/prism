@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { type OwnershipScope } from "@arnilo/prism";
 import type { ChannelReplyKeyInput } from "./delivery.js";
+import { type AgentIdentity, assertIdentityActive } from "./identity.js";
 import {
   MAX_ATTACHMENT_META_BYTES,
   MAX_ATTACHMENT_REFS,
@@ -31,7 +32,6 @@ import type {
   ChannelOperationState,
   ChannelUnsupportedReason,
 } from "./types.js";
-import { type AgentIdentity, assertIdentityActive } from "./identity.js";
 export function createRuntimeCore(ctx: RuntimeContext) {
   const { counters, inflight, journal, leaseOwnerId, limits, options, redactor, routes, seenEvents, slotWaiters } = ctx;
   function key(parts: readonly (string | undefined)[]): string {
@@ -93,6 +93,12 @@ export function createRuntimeCore(ctx: RuntimeContext) {
       return false;
     }
     if (event.threadId !== undefined && typeof event.threadId !== "string") return false;
+    if (
+      event.botUsername !== undefined &&
+      (typeof event.botUsername !== "string" || Buffer.byteLength(event.botUsername, "utf8") > MAX_ID_BYTES)
+    ) {
+      return false;
+    }
     if (event.attachments !== undefined && !validAttachments(event.attachments)) return false;
     const ids = [event.connectionId, event.externalConversationId, event.externalActorId, event.eventId, event.threadId];
     return ids.every((value) => value === undefined || Buffer.byteLength(value, "utf8") <= MAX_ID_BYTES);
@@ -183,10 +189,6 @@ export function createRuntimeCore(ctx: RuntimeContext) {
     return pending;
   }
 
-  function resolveAlias(_event: ChannelInboundEvent, _authorization: ChannelAuthorization): string | undefined {
-    return "default";
-  }
-
   function ensureRoute(event: ChannelInboundEvent, alias: string = "default"): RouteState | undefined {
     const routeKey = actorKey(event);
     const existing = routes.get(routeKey);
@@ -235,11 +237,6 @@ export function createRuntimeCore(ctx: RuntimeContext) {
       return true;
     }
     return false;
-  }
-
-  /** Lookup only: `/status` and `/cancel` from a fresh actor must not allocate a route. */
-  function findRoute(event: ChannelInboundEvent, _alias?: string): RouteState | undefined {
-    return routes.get(actorKey(event));
   }
 
   function bindingInputFor(route: RouteState, turn: Turn, generation: number = route.generation): ChannelBindingInput {
@@ -609,9 +606,7 @@ export function createRuntimeCore(ctx: RuntimeContext) {
     authorizeEvent,
     alreadySeen,
     pendingCount,
-    resolveAlias,
     ensureRoute,
-    findRoute,
     bindingKeyFor,
     operationKeyFor,
     operationKeyForTurn,

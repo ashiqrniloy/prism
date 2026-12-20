@@ -7,7 +7,7 @@ import { DocsIndex } from "../lookup/docs.js";
 import { lookupError, parsePitfalls } from "../lookup/errors.js";
 import { lookupExamples } from "../lookup/examples.js";
 import { nearest } from "../lookup/text.js";
-import { cleanup, projectRoot, symlinkOut } from "./fixture.js";
+import { cleanup, projectRoot, symlinkOut, tempDir, write } from "./fixture.js";
 
 afterEach(cleanup);
 
@@ -177,11 +177,28 @@ describe("prism_docs", () => {
     assert.equal(docs.search("").found, false);
   });
 
+  it("hoisted_workspace_member_finds_kernel_version_and_docs: the kernel installed at the workspace root counts", async () => {
+    const workspace = await projectRoot();
+    const member = `${workspace}/packages/my-host`;
+    write(workspace, "packages/my-host/package.json", JSON.stringify({ name: "my-host" }));
+    const { installedPrismVersion, checkVersion } = await import("../version.js");
+    const { indexVersion } = await import("./fixture.js");
+    const version = await indexVersion();
+    assert.equal(installedPrismVersion(member), version);
+    assert.deepEqual(checkVersion(member, version, false), {});
+    const docs = new DocsIndex(member);
+    assert.ok(docs.listPages().some((page) => page.display === "node_modules/@arnilo/prism/docs/agent.md"));
+    const result = docs.search("zebrafish");
+    assert.equal(result.found, true);
+    assert.equal(result.hits[0]?.uri, "prism-docs://prism/docs/agent.md#creating-an-agent");
+    assert.match(docs.read("prism-docs://prism-extensions/approval/README.md")?.text ?? "", /ask/);
+  });
+
   it("a root with no @arnilo packages says so", async () => {
-    const docs = new DocsIndex(await projectRoot().then((root) => `${root}/missing`));
+    const docs = new DocsIndex(tempDir("host-builder-empty-"));
     const result = docs.search("agent");
     assert.equal(result.found, false);
-    assert.match(result.note ?? "", /no @arnilo packages are installed/);
+    assert.match(result.note ?? "", /@arnilo\/prism is not installed for/);
   });
 
   it("docs_resource_symlink_escape_refused: a page linked outside node_modules is neither searched nor read", async () => {

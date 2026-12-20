@@ -38,7 +38,7 @@ export interface ObscuraCliRunOptions {
   readonly signal?: AbortSignal;
   /** Wall-clock kill deadline for the child; bounded by the resolved web timeout. */
   readonly timeoutMs?: number;
-  /** Cap on retained stdout (2 MiB default, 8 MiB hard ceiling enforced by callers). */
+  /** Cap on retained stdout: a positive safe integer, 2 MiB by default; the host's value is the cap. */
   readonly maxOutputBytes?: number;
 }
 
@@ -59,7 +59,18 @@ function collect(child: ChildProcess, stream: "stdout" | "stderr", maxBytes: num
   return { text: () => Buffer.concat(chunks, size).toString("utf8"), truncated: () => truncated };
 }
 
+const GROUP_KILL = process.platform !== "win32";
+
+/** SIGKILL the child's process group on POSIX (it runs detached), else the child alone. */
 function kill(child: ChildProcess): void {
+  if (GROUP_KILL && child.pid !== undefined) {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+      return;
+    } catch {
+      // group already gone; fall through to direct kill
+    }
+  }
   try {
     child.kill("SIGKILL");
   } catch {
@@ -80,19 +91,21 @@ export async function runObscuraCli(options: ObscuraCliRunOptions): Promise<Obsc
   const limits = resolveObscuraProcessLimits(options.limits);
   const args = [...(options.argsBefore ?? []), ...(options.args ?? [])];
   validateObscuraCommand({ command: options.command, args }, limits);
+  // Validate everything before spawning: a refused call leaves no process behind.
+  const maxOutput = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
+  if (!Number.isSafeInteger(maxOutput) || maxOutput <= 0) {
+    throw new ObscuraError("ERR_OBSCURA_LIMIT", "maxOutputBytes must be a positive safe integer");
+  }
   if (options.signal?.aborted) throw new ObscuraError("ERR_OBSCURA_ABORTED", "obscura cli aborted before start");
 
   const child = spawn(options.command, args, {
     env: { PATH: process.env.PATH ?? "", ...(options.env ?? {}) },
     ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
     stdio: ["ignore", "pipe", "pipe"],
+    // Own process group on POSIX so a timeout or abort kill reaches Obscura's workers.
+    detached: GROUP_KILL,
     windowsHide: true,
   });
-
-  const maxOutput = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
-  if (!Number.isFinite(maxOutput) || maxOutput <= 0 || maxOutput > 8 * 1024 * 1024) {
-    throw new ObscuraError("ERR_OBSCURA_LIMIT", "maxOutputBytes out of range");
-  }
   const stdout = collect(child, "stdout", maxOutput);
   const stderr = collect(child, "stderr", 64 * 1024);
 
@@ -228,7 +241,7 @@ export async function validateObscuraWebUrl(input: string, options?: readonly st
   const family = isIP(hostname);
   if (family !== 0) {
     // Literal IP address was already validated by assertSsrfAllowedUrl.
-    return input;
+    return parsed.href;
   }
 
   if (signal?.aborted) throw new ObscuraError("ERR_OBSCURA_ABORTED", "obscura dns resolution aborted");
@@ -261,5 +274,6 @@ export async function validateObscuraWebUrl(input: string, options?: readonly st
     }
   }
 
-  return input;
+  // The binary gets the parsed, normalised URL that was checked, never the raw input.
+  return parsed.href;
 }

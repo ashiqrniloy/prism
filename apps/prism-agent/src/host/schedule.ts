@@ -15,13 +15,21 @@ export interface HostSchedulerDeps {
   /** Present only when the build schedule is configured; its `build` command needs the four workers. */
   readonly orchestrator?: Agent;
   readonly clock?: SchedulerClock;
+  /** Called when a stored schedule is replaced because the config's cron or zone changed. */
+  readonly onUpdate?: (note: string) => void;
+}
+
+/** The scheduler plus its SQLite handle; `close()` after `stop()`. */
+export interface HostScheduler extends Scheduler {
+  close(): void;
 }
 
 /**
  * Declarations only: fixed targets, cron strings from config, the store's checkpoint and lease services.
- * Schedules already in the store (another process, an earlier run) are left as they are.
+ * A schedule already in the store (another process, an earlier run) is kept when its cron and zone match the config;
+ * an edited cron or zone replaces it, with a note on `onUpdate` (stderr from the CLI).
  */
-export async function createHostScheduler(config: HostConfig, deps: HostSchedulerDeps): Promise<Scheduler> {
+export async function createHostScheduler(config: HostConfig, deps: HostSchedulerDeps): Promise<HostScheduler> {
   const spec = config.schedule;
   const persistence = createSqlitePersistence({ filename: config.storePath });
   const targets: Record<string, SchedulerTarget> = {};
@@ -48,9 +56,23 @@ export async function createHostScheduler(config: HostConfig, deps: HostSchedule
       await scheduler.schedule({ id, target: id, cron, tz });
     } catch (error) {
       if (!(error instanceof HeadlessError && error.code === "duplicate_schedule")) throw error;
+      await replaceIfEdited(scheduler, { id, cron, tz }, deps.onUpdate);
     }
   }
-  return scheduler;
+  return Object.assign(scheduler, { close: () => persistence.close() });
+}
+
+/** A stored schedule whose cron or zone differs from the config is deleted and declared again; an equal one stays. */
+async function replaceIfEdited(
+  scheduler: Scheduler,
+  wanted: { readonly id: string; readonly cron: string; readonly tz: string },
+  onUpdate: ((note: string) => void) | undefined,
+): Promise<void> {
+  const stored = (await scheduler.list()).find((item) => item.id === wanted.id);
+  if (stored === undefined || (stored.cron === wanted.cron && stored.tz === wanted.tz)) return;
+  await scheduler.delete(wanted.id);
+  await scheduler.schedule({ id: wanted.id, target: wanted.id, cron: wanted.cron, tz: wanted.tz });
+  onUpdate?.(`prism-agent schedule ${wanted.id} updated: ${stored.cron ?? stored.at} ${stored.tz} → ${wanted.cron} ${wanted.tz}`);
 }
 
 /**

@@ -144,7 +144,7 @@ test("regeneration edits only the generated blocks (scrambled content restores b
   const truth = computePackageTruth(ROOT);
   const file = "README.md";
   const original = readFileSync(join(ROOT, file), "utf8");
-  const scrambled = original.replace("core — runtime, CLI/RPC, templates, docs", "hand-edited garbage");
+  const scrambled = original.replace("core — runtime, package-manifest and relay CLI, templates, docs", "hand-edited garbage");
   assert.notEqual(scrambled, original, "scramble must actually change the block");
   const restored = applyGeneratedBlock(scrambled, "inventory", renderInventoryBlock(truth));
   assert.equal(restored, original, "applying the renderer must restore the page outside blocks untouched");

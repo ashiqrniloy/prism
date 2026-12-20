@@ -153,9 +153,12 @@ test("git operations apply check/apply/reverse (no git_apply tool) with rollback
 
     await ops.apply({ action: "apply", patch });
     assert.match(await readFile(join(cwd, "README.md"), "utf8"), /added line/);
+    // `reverse` passes the same clean-tree gate as `apply` (plan 258 Task 11).
+    run(cwd, ["commit", "-q", "-am", "added line"]);
 
     await ops.apply({ action: "reverse", patch });
     assert.equal(await readFile(join(cwd, "README.md"), "utf8"), before);
+    run(cwd, ["commit", "-q", "-am", "reverted"]);
 
     const bad = await ops.apply({
       action: "apply",
@@ -163,6 +166,33 @@ test("git operations apply check/apply/reverse (no git_apply tool) with rollback
     });
     assert.equal(bad.ok, false);
     assert.match(bad.output, /missing\.txt/);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("git_operations_surface_is_unchanged", async () => {
+  const cwd = await initRepo();
+  try {
+    const ops = await createGitOperations({ cwd, gitPath: "/usr/bin/git" });
+    assert.deepEqual(Object.keys(ops).sort(), [
+      "apply",
+      "branch",
+      "commit",
+      "commitTree",
+      "diff",
+      "fastForward",
+      "fingerprint",
+      "mergeTree",
+      "prHandoff",
+      "readTree",
+      "stageAll",
+      "status",
+      "untrackedFiles",
+      "updateRef",
+      "worktree",
+      "writeTree",
+    ]);
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }

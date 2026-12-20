@@ -51,6 +51,10 @@ export const CLAIM_SUPPORT_TEMPLATE = [
 ].join("\n");
 export const CLAIM_SUPPORT_INSTRUCTION =
   'Reply with only a JSON object: {"label": "<supported|partially-supported|unsupported|contradicted>", "needed": [<note numbers>]}';
+/** A claim judge's reply bound, reasoning included: a reasoning judge thinks before the one-line JSON verdict. */
+export const CLAIM_JUDGE_MAX_TOKENS = 4096;
+/** Input booked per wire attempt: the diagnostic wrapper reserves the judge's whole context window (the panels' largest is 300K). */
+export const CLAIM_JUDGE_INPUT_BOUND = 300_000;
 export const CLAIM_SUPPORT_TEMPLATE_VERSION = stableHash({ CLAIM_SUPPORT_TEMPLATE, CLAIM_SUPPORT_INSTRUCTION });
 
 const SIZE_BUCKETS = [
@@ -563,20 +567,32 @@ export async function openClaimJudges({
   freeOnly = false,
   quota,
   beforeAttempt,
+  limits: limitsOverride,
 }) {
   const panel = resolveJudgePanel({ judges: refs });
   const { createAgent } = await import("@arnilo/prism");
   const { providerPackage } = await import("@arnilo/prism/provider-kit");
   const { openDiagnostic } = await import("./audit/zero-score.mjs");
   const { askJudge, refOf } = await import("./run.mjs");
-  const limits = { wireAttempts: calls * 3, inputTokens: calls * 8_000, outputTokens: calls * 1_500, wallMs: 14_400_000, retries429: 4 };
+  // The diagnostic wrapper reserves each request's full context window before it is sent, so a judge with a large
+  // window needs `limits` (plan 221 Task 7: Claude Haiku 5.5's 200K window refused every call under these defaults).
+  // A reply may take CLAIM_JUDGE_MAX_TOKENS, reasoning included (plan 221 Task 7 follow-up: Ergo 1.0 spent all of 1,024
+  // reasoning in 72 of 125 replies and returned no verdict), so the output bound books that much per attempt.
+  const limits = {
+    wireAttempts: calls * 3,
+    inputTokens: calls * 8_000,
+    outputTokens: calls * 3 * CLAIM_JUDGE_MAX_TOKENS,
+    wallMs: 14_400_000,
+    retries429: 4,
+    ...limitsOverride,
+  };
   const session = await openDiagnostic({ root, refs: panel.refs, limits, freeOnly, quota, beforeAttempt });
   const agents = new Map();
   for (const ref of panel.refs)
     agents.set(
       ref,
       await createAgent({
-        model: { ...session.live.models.get(ref), parameters: { temperature: 0, maxTokens: 1024 } },
+        model: { ...session.live.models.get(ref), parameters: { temperature: 0, maxTokens: CLAIM_JUDGE_MAX_TOKENS } },
         compaction: false,
         retry: false,
         packages: [

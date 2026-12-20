@@ -30,7 +30,7 @@ Prism Code (`@arnilo/prism-code`) is the reference host: a coding-agent TUI. In 
 | `limits.ts` (maxCost `turnPolicy` wrap) | a `turn.before` hook |
 | `config.ts`, `doctor.ts` | config → manifest mapping; `doctor` renders `inspect()` |
 
-Keep `tui/` (OpenTUI, `reducer.ts`, keybindings, widgets, `history-store.ts`), `bin/`, `home.ts`, `version.ts`, and the binary and distribution scripts (`scripts/build-prism-code-binaries.mjs`, `install.sh`).
+Keep `tui/` (OpenTUI, `reducer.ts`, keybindings, widgets, `history-store.ts`), `bin/`, `home.ts`, and `version.ts`. The binary build and installer scripts are gone: the reference host is a source workspace with no binary.
 
 Current docs: [prism-code.md](../../../../docs/prism-code.md). See also the "Prism Code standalone binaries" section of [release-and-install.md](../../../../docs/release-and-install.md).
 
@@ -43,7 +43,6 @@ Current docs: [prism-code.md](../../../../docs/prism-code.md). See also the "Pri
 ## Tests
 
 - `packages/prism-code/src/__tests__/` (run from the workspace: `bun run build && bun run test`), including the PTY TUI journeys.
-- `scripts/install-sh.test.mjs` for distribution.
 
 ## Rules
 

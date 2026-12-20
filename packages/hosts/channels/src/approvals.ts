@@ -4,7 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { OwnershipScope } from "@arnilo/prism";
 import type { CheckpointStore } from "./checkpoint-contract.js";
 import type { AgentIdentity } from "./identity.js";
-import { CHANNEL_JOURNAL_NAMESPACES } from "./state.js";
+import { CHANNEL_JOURNAL_NAMESPACES, scopeOf, scopeTag } from "./state.js";
 import type { ChannelApprovalOutcome } from "./types.js";
 
 const TOKEN_BYTES = 32;
@@ -67,19 +67,9 @@ export interface ChannelApprovalStore {
     readonly token: string;
     readonly expectedVersion: number;
     readonly now?: string;
+    /** Retire an expired token (an expired-approval re-issue); never used to act on a decision. */
+    readonly acceptExpired?: boolean;
   }): Promise<"consumed" | "invalid" | "expired" | "already_consumed">;
-}
-
-function scopeOf(ownership: OwnershipScope): OwnershipScope {
-  return {
-    ...(ownership.tenantId === undefined ? {} : { tenantId: ownership.tenantId }),
-    ...(ownership.accountId === undefined ? {} : { accountId: ownership.accountId }),
-    ...(ownership.userId === undefined ? {} : { userId: ownership.userId }),
-  };
-}
-
-function scopeTag(ownership: OwnershipScope): string {
-  return `${ownership.tenantId ?? "-"}:${ownership.accountId ?? "-"}:${ownership.userId ?? "-"}`;
 }
 
 function hash(token: string): string {
@@ -106,7 +96,7 @@ function asRecord(value: unknown): ChannelApprovalRecord | null {
     typeof record.runId !== "string" ||
     typeof record.approvalId !== "string" ||
     (record.expectedVersion !== undefined && (!Number.isSafeInteger(record.expectedVersion) || record.expectedVersion < 1)) ||
-    (record.outcome !== "allow_once" && record.outcome !== "reject_once" && record.outcome !== "allow_for_run") ||
+    (record.outcome !== "allow_once" && record.outcome !== "reject_once") ||
     (record.state !== "pending" && record.state !== "consumed") ||
     typeof record.expiresAt !== "string" ||
     !Number.isFinite(Date.parse(record.expiresAt))
@@ -236,12 +226,13 @@ function createControlStore<
       token: string;
       expectedVersion: number;
       now?: string;
+      acceptExpired?: boolean;
     }): Promise<"consumed" | "invalid" | "expired" | "already_consumed"> {
       const found = await load(input);
       if (found === null || found.version !== input.expectedVersion) return "invalid";
       if (found.record.state === "consumed") return "already_consumed";
       const now = input.now ?? new Date().toISOString();
-      if (Date.parse(found.record.expiresAt) <= Date.parse(now)) return "expired";
+      if (input.acceptExpired !== true && Date.parse(found.record.expiresAt) <= Date.parse(now)) return "expired";
       try {
         await checkpoints.saveCheckpoint({
           namespace: CHANNEL_JOURNAL_NAMESPACES.control,

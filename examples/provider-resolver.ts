@@ -27,8 +27,8 @@ async function collect(iterable: AsyncIterable<AgentEvent>): Promise<AgentEvent[
   return events;
 }
 
-// Runnable end-to-end demo: `node examples/provider-resolver.ts` (Node 24
-// strips types natively). No network, no real credentials.
+// Runnable end-to-end demo: `bun examples/provider-resolver.ts` (Bun runs
+// the TypeScript source). No network, no real credentials.
 export async function main() {
   const result = await demo();
   console.log(JSON.stringify(result));

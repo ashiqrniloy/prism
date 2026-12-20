@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createAllTools, createCodingTools, createGitTools, createReadOnlyTools } from "../index.js";
+import { createCodingTools, createGitTools, createReadOnlyTools } from "../index.js";
 
 async function tmp(): Promise<string> {
   return mkdtemp(join(tmpdir(), "agg-"));
@@ -126,19 +126,6 @@ test("tool_schema_size_recorded", async () => {
     console.log(`tool_schema_size: tools=${coding.length + git.length} chars=${total} estTokens=${Math.round(total / 4)}`);
     assert.ok(total <= 10_000, `default coding+git schema+description budget: ${total} chars`);
     assert.equal(coding.length + git.length, 10);
-  } finally {
-    await rm(cwd, { recursive: true, force: true });
-  }
-});
-
-test("createAllTools equals createCodingTools surface", async () => {
-  const cwd = await tmp();
-  try {
-    const all = createAllTools(cwd);
-    assert.deepEqual(
-      all.map((t) => t.name),
-      ["shell", "read", "write", "edit", "grep", "glob"],
-    );
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }

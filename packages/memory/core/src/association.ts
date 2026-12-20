@@ -18,7 +18,8 @@ import type { AssociationNeighbours, MemoryVectorRecord } from "./types.js";
  */
 
 /** Bumped when {@link associationNodes} changes: a store whose index was built by another version rebuilds it. */
-export const ASSOCIATION_INDEX_VERSION = 1;
+// 2: the lexical analyzer folds a final "e" (LEXICAL_ANALYZER_VERSION 2), so the term nodes change.
+export const ASSOCIATION_INDEX_VERSION = 2;
 /** Nodes one note contributes at most; cues are already capped, cited ids are not. */
 export const MAX_ASSOCIATION_NODES_PER_NOTE = 128;
 

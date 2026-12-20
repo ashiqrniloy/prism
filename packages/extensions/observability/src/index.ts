@@ -45,6 +45,7 @@ export {
   type OpenTelemetryInstrumentation,
   type OpenTelemetryInstrumentationOptions,
   type OpenTelemetryTraceApi,
+  type PrismAttributeValue,
   type PrismContext,
   type PrismCounter,
   type PrismHistogram,

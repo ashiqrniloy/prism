@@ -61,8 +61,8 @@ const agent = await createAgent({
 | `servers[].maxCallTimeMs` | `integer` | `300000` | Ends a tool call however much progress arrives. Must be at least `callTimeoutMs`. |
 | `servers[].readOnly` | `boolean` | `false` | `true` registers tools with `effects: ["read"]`; `false` gives `["external"]`. |
 | `servers[].enabled` | `boolean` | `true` | `false` reports `disabled`. |
-| `allow` | `string \| string[]` | — | Plane-level allow list; a server must match its own `allow` and this one. |
-| `trusted` | `string[]` | `[]` | Fingerprints (`mcpServerFingerprint`) trusted without a prompt. Ignored from the project scope. |
+| `allow` | `string \| string[]` | — | Plane-level allow list; a server must match its own `allow` and this one. Host or user scope only. |
+| `trusted` | `string[]` | `[]` | Fingerprints (`mcpServerFingerprint`) trusted without a prompt. Host or user scope only: a project manifest that sets it fails the load (`config_scope_denied`). |
 | `connectTimeoutMs` / `callTimeoutMs` / `maxCallTimeMs` | `integer` | `15000` / `60000` / `300000` | Plane-level defaults; a server's own value wins. |
 | `reconnect.attempts` | `integer` ≥ 0 | `5` | Automatic reconnect attempts after a drop. `0` disables: a dropped server is `failed` with `reason: "connection_lost"`. |
 | `reconnect.baseDelayMs` / `reconnect.maxDelayMs` | `integer` | `1000` / `30000` | Attempt *n* waits `min(maxDelayMs, baseDelayMs × 2^(n-1))`. |
@@ -98,10 +98,11 @@ A `raw` server takes its transport from the `mcp.transport` service, keyed by se
 
 When the server answers 401 at connect, or on `mcp:login`, the package runs the library flow: discovery, registration or the configured client, and PKCE. It sends the authorization URL through `host.ui` `open-url`, then waits up to 5 minutes for the callback, outside the connect timer, and connects again on a fresh transport. During `setup` the wait does not hold `createAgent`: the server reports `failed` with `reason: "auth_required"` and `signingIn: true` at once, the sign-in continues in the background, and its tools reach the next run once it connects. Disposing the agent or running `mcp:login` cancels that wait.
 
-- The loopback listener accepts one callback, checks `state`, and closes. The `paste` path takes the full callback URL so `state` and `iss` are checked; a bare code is refused.
+- The loopback listener settles on the first callback that carries this sign-in's `state` (a code or an `error`), then closes. Any other request to the callback path (a wrong `state`, or one before the sign-in started) gets `400` and the listener keeps waiting, so a stray local page cannot cancel a sign-in on a reused port. The `paste` path takes the full callback URL so `state` and `iss` are checked; a bare code is refused.
 - The redirect URI's port is saved with the record and tried first. If it is busy, a random port is used and a dynamically registered client registers again.
 - The whole sign-in record (tokens, client registration, discovery, PKCE verifier, authorization state) is one JSON record in the ref's `Secret.metadata`, bounded at 64 KiB. The access token is the secret value, so the kernel redacts it. Tokens never appear in events, status notes, `inspect()`, or errors.
 - Refresh happens inside the flow on expiry, with no prompt, and the new tokens are written back.
+- Writes to the ref run in order. A failed write (a locked keychain, say) fails only its own save and notes a `warn` naming the server and `ERR_PRISM_MCP_OAUTH_TOKEN_STORE`, never a token or the store's message; the next write still runs, so a rotated refresh token lands once the store recovers.
 - With no `host.ui`, or an `unavailable` or dismissed answer, the server is `failed` with `reason: "auth_required"` and no URL is opened.
 - Plaintext and loopback discovery and token endpoints are allowed only when the server URL is itself loopback.
 - An `auth` entry is part of the server fingerprint, so a project manifest that adds one asks for trust again.
@@ -110,7 +111,20 @@ A server without `auth` that answers 401 is `failed`, with a status note naming 
 
 ### Project trust
 
-A server whose `servers` config came from the **project** manifest connects only after `host.ui` `confirm` answers yes. `answered: false`, `dismissed`, and `unavailable` all mean it never spawns. A fingerprint listed in `trusted` from a `code` or `host` source skips the prompt. A `trusted` list from a project source is ignored, with a status note.
+A server whose `servers` config came from the **project** manifest connects only after `host.ui` `confirm` answers yes. `answered: false`, `dismissed`, and `unavailable` all mean it never spawns. A fingerprint listed in `trusted` from host or user scope skips the prompt; a project manifest that sets `trusted` fails the load (`config_scope_denied`).
+
+The fingerprint (`mcpServerFingerprint`) covers what the server runs with: for stdio, the command, args, cwd and every env entry with its literal value or its ref name; for HTTP, the URL and the OAuth `tokens` ref; for raw, the server id. A changed `NODE_OPTIONS`, `LD_PRELOAD` or `PATH` value asks again. The prompt shows the same things, one per line, with env refs by name and never a resolved secret:
+
+```text
+Allow MCP server "fs"?
+Command: npx @modelcontextprotocol/server-filesystem /repo
+Cwd: /repo
+Env: NODE_OPTIONS=--require ./x.js, TOKEN=ref:keyring:fs-token
+```
+
+Fingerprints computed by 0.15.x hashed env key names only, so they no longer match: a host that stored trusted fingerprints is asked once more for each stdio server with env entries (and should store the new fingerprint).
+
+Each bridged tool also carries a digest of its input schema, effect, `description`, `title` and `annotations`. A server that changes any of them after listing gets `MCP tool definition changed` on the next call through the old definition, and the refreshed listing adds one `warn` status note naming the changed tools.
 
 ### Commands
 

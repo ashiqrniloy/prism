@@ -341,6 +341,49 @@ describe("callback broker gating", () => {
     }
   });
 
+  it("decision_and_transport_bounds_are_separate", async () => {
+    const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const { run } = fakeRun({ allow: true });
+    const slow = {
+      ...run,
+      ask: async () => {
+        await delay(300);
+        return { allow: true };
+      },
+      observe: () => new Promise<undefined>(() => {}),
+    } as unknown as RunController;
+    const runDir = runDirOf();
+    const broker = await createCallbackBroker(slow, {
+      runDir,
+      hookCodec: codec,
+      failClosed: FAIL,
+      timeoutMs: 100,
+      decisionTimeoutMs: 2_000,
+    });
+    try {
+      const descriptor = JSON.parse(readFileSync(join(runDir, "relay.json"), "utf8")) as { timeoutMs: number };
+      assert.equal(descriptor.timeoutMs, 2_100, "the relay outwaits the decision bound");
+      const decision = await relay(runDir, "hook", JSON.stringify({ kind: "pre-tool" }));
+      assert.equal(decision.stdout, JSON.stringify({ allow: true }), "a decision inside its bound is used");
+      const started = Date.now();
+      const observed = await relay(runDir, "hook", JSON.stringify({ kind: "observe" }));
+      assert.equal(observed.stdout, FAIL.stdout, "a stuck observer fails closed at the transport bound");
+      assert.ok(Date.now() - started < 1_500);
+    } finally {
+      await broker.close();
+    }
+  });
+
+  it("broker_rejects_non_positive_bounds", async () => {
+    const { run } = fakeRun({ allow: true });
+    for (const bounds of [{ timeoutMs: 0 }, { timeoutMs: 100, decisionTimeoutMs: -1 }, { timeoutMs: Number.NaN }]) {
+      await assert.rejects(
+        createCallbackBroker(run, { runDir: runDirOf(), hookCodec: codec, failClosed: FAIL, ...bounds }),
+        /must be a positive number/,
+      );
+    }
+  });
+
   it("bridge_tools_unknown_name_fails", () => {
     const { run } = fakeRun({});
     const echo: ToolDefinition = { name: "echo", execute: () => ({ toolCallId: "e", name: "echo" }) };

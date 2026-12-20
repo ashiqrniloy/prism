@@ -1,6 +1,6 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { createAgent, createSecretRedactor, providerDone, providerTextDelta, type EvaluationRecord, type RunResult } from "@arnilo/prism";
+import { createAgent, createSecretRedactor, type EvaluationRecord, providerDone, providerTextDelta, type RunResult } from "@arnilo/prism";
 import { mockProvider } from "@arnilo/prism/testing";
 import type { EvaluationTelemetry } from "@arnilo/prism-extensions/observability";
 import { createMemoryEvaluationStore } from "@arnilo/prism-extensions/store-codecs";

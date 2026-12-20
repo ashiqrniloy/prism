@@ -1,6 +1,6 @@
 import { type JsonObject, mergeConfigLayers, type SecretRedactor } from "@arnilo/prism";
 import { MemoryAbortError, MemoryLimitError, MemoryScopeError, MemoryValidationError } from "./errors.js";
-import type { MemoryScope } from "./types.js";
+import type { MemoryScope, ScopeMarkKey } from "./types.js";
 
 export function assertNotAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw new MemoryAbortError();
@@ -11,6 +11,26 @@ export function requireNonEmptyString(value: unknown, label: string): string {
     throw new MemoryValidationError(`${label} must be a non-empty string`);
   }
   return value;
+}
+
+/** The largest JSON value one scope mark holds (plan 221 Task 2). */
+export const HARD_SCOPE_MARK_BYTES = 4_096;
+
+/** A validated scope-mark key: tenant, resource and a 1-128 character name. */
+export function scopeMarkArgs(key: ScopeMarkKey): [string, string, string] {
+  const name = requireNonEmptyString(key.name, "mark name");
+  if (name.length > 128) throw new MemoryValidationError("mark name must be at most 128 characters");
+  return [requireNonEmptyString(key.tenantId, "tenantId"), requireNonEmptyString(key.resourceId, "resourceId"), name];
+}
+
+/** A scope mark's value as JSON text, refused past {@link HARD_SCOPE_MARK_BYTES}. */
+export function encodeScopeMark(value: unknown): string {
+  const text = JSON.stringify(value);
+  if (text === undefined) throw new MemoryValidationError("mark value must be JSON");
+  if (new TextEncoder().encode(text).byteLength > HARD_SCOPE_MARK_BYTES) {
+    throw new MemoryLimitError(`mark value exceeds ${HARD_SCOPE_MARK_BYTES} bytes`);
+  }
+  return text;
 }
 
 export function requireScope(scope: MemoryScope, requireThread = false): Required<MemoryScope> | MemoryScope {

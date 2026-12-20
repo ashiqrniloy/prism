@@ -1,7 +1,14 @@
 import { expect, test } from "bun:test";
 import { createAgent, createMemorySessionStore, createSessionIndex, definePackage } from "@arnilo/prism";
 import { mockProvider } from "@arnilo/prism/testing";
-import workflows, { createMemoryCheckpointStore, defineWorkflow, functionNode, workflowCommand } from "@arnilo/prism-extensions/workflows";
+import workflows, {
+  type CheckpointRecord,
+  type CheckpointStore,
+  createMemoryCheckpointStore,
+  defineWorkflow,
+  functionNode,
+  workflowCommand,
+} from "@arnilo/prism-extensions/workflows";
 import { createScheduler, type SchedulerClock } from "../index.js";
 import { build } from "./fixtures/agent.js";
 
@@ -545,14 +552,14 @@ test("command_target_fires_without_a_model_turn", async () => {
   let requests = 0;
   const store = createMemorySessionStore();
   const commands = definePackage({
-    name: "@test/maintenance",
+    name: "@test/sleep",
     version: "0.0.0",
     requires: { api: 2 },
     setup(prism) {
       prism.commands.register({
-        name: "memory:maintain",
-        description: "One maintenance pass",
-        run: async () => ({ ok: true, archived: 2, merged: 1, overBudget: [] }),
+        name: "memory:sleep",
+        description: "One sleep pass",
+        run: async () => ({ ok: true, scopes: ["r"], jobs: { forget: { read: 3, written: 2, rejected: 0, calls: 0 } } }),
       });
     },
   });
@@ -567,9 +574,9 @@ test("command_target_fires_without_a_model_turn", async () => {
     checkpoints: createMemoryCheckpointStore(),
     ownership: {},
     clock: time.clock,
-    targets: { maintain: { kind: "command", agent, command: "memory:maintain", input: {} } },
+    targets: { sleep: { kind: "command", agent, command: "memory:sleep", input: {} } },
   });
-  const row = await scheduler.schedule({ id: "nightly", target: "maintain", cron: "0 3 * * *" });
+  const row = await scheduler.schedule({ id: "nightly", target: "sleep", cron: "0 3 * * *" });
   scheduler.start();
   await until(() => time.sleeps.length > 0);
   time.advance(10800000);
@@ -579,7 +586,7 @@ test("command_target_fires_without_a_model_turn", async () => {
   expect(firing?.sessionId).toBe(row.scheduleSessionId);
   // A command target is a package command on the schedule session: the model is never asked for a turn.
   expect(requests).toBe(0);
-  expect(await scheduler.trigger("maintain")).toMatchObject({ status: "completed" });
+  expect(await scheduler.trigger("sleep")).toMatchObject({ status: "completed" });
   expect(requests).toBe(0);
   await scheduler.stop();
   await agent.dispose();
@@ -591,7 +598,7 @@ test("command_status_and_unknown_command_fail_closed", async () => {
   const agent = {
     ...f.agent,
     commands: {
-      list: () => [{ name: "memory:maintain", package: "test", description: "test" }],
+      list: () => [{ name: "memory:sleep", package: "test", description: "test" }],
       run: async () => returned,
     },
   };
@@ -599,19 +606,19 @@ test("command_status_and_unknown_command_fail_closed", async () => {
     checkpoints: f.checkpoints,
     ownership: {},
     clock: f.clock,
-    targets: { maintain: { kind: "command", agent, command: "memory:maintain", input: {} } },
+    targets: { sleep: { kind: "command", agent, command: "memory:sleep", input: {} } },
   });
-  expect(await scheduler.trigger("maintain")).toMatchObject({ status: "failed" });
+  expect(await scheduler.trigger("sleep")).toMatchObject({ status: "failed" });
   returned = { status: "suspended" };
-  expect(await scheduler.trigger("maintain")).toMatchObject({ status: "suspended" });
-  returned = { archived: 1 };
-  expect(await scheduler.trigger("maintain")).toMatchObject({ status: "completed" });
-  await expect(scheduler.trigger("maintain", { input: "run" })).rejects.toMatchObject({ code: "invalid_schedule" });
+  expect(await scheduler.trigger("sleep")).toMatchObject({ status: "suspended" });
+  returned = { scopes: ["r"] };
+  expect(await scheduler.trigger("sleep")).toMatchObject({ status: "completed" });
+  await expect(scheduler.trigger("sleep", { input: "run" })).rejects.toMatchObject({ code: "invalid_schedule" });
   expect(() =>
     createScheduler({
       checkpoints: f.checkpoints,
       ownership: {},
-      targets: { maintain: { kind: "command", agent: f.agent, command: "missing", input: {} } },
+      targets: { sleep: { kind: "command", agent: f.agent, command: "missing", input: {} } },
     }),
   ).toThrow(expect.objectContaining({ code: "unknown_command" }));
   await scheduler.stop();
@@ -628,4 +635,54 @@ test("explicit_timezone_and_deleted_id_recreation", async () => {
   expect((await f.checkpoints.loadCheckpoint({ namespace: "headless.schedules", key: "x" }))?.version).toBe(3);
   await expect(f.scheduler.pause("missing")).rejects.toMatchObject({ code: "schedule_not_found" });
   await f.agent.dispose();
+});
+
+test("scheduler_wake_decodes_each_row_once", async () => {
+  const store = createMemorySessionStore();
+  const { agent } = await build({ store, resumed: true });
+  const inner = createMemoryCheckpointStore();
+  const reads = new Map<string, number>();
+  // Each read of a row's `value` is one decode: validation reads it once and copies it.
+  const counted = (row: CheckpointRecord): CheckpointRecord => {
+    const { value, ...rest } = row;
+    return Object.defineProperty({ ...rest }, "value", {
+      enumerable: true,
+      get() {
+        reads.set(row.key, (reads.get(row.key) ?? 0) + 1);
+        return value;
+      },
+    }) as CheckpointRecord;
+  };
+  const checkpoints: CheckpointStore = {
+    ...inner,
+    async loadCheckpoint(input) {
+      const row = await inner.loadCheckpoint(input);
+      return row && counted(row);
+    },
+    async listCheckpoints(query) {
+      const page = await inner.listCheckpoints(query);
+      return { ...page, items: page.items.map(counted) };
+    },
+  };
+  const time = fakeClock();
+  const scheduler = createScheduler({
+    checkpoints,
+    ownership: {},
+    clock: time.clock,
+    targets: { job: { kind: "agent", agent, input: "run" } },
+  });
+  for (const id of ["a", "b", "c"]) await scheduler.schedule({ id, target: "job", cron: "0 2 * * *" });
+  reads.clear();
+  scheduler.start();
+  await until(() => time.sleeps.length > 0);
+  // The start scan and the first wake list every row, filter, sort and read due times: one decode each.
+  expect(Object.fromEntries(reads)).toEqual({ c: 1 });
+  reads.clear();
+  // Unchanged rows are not decoded again, and `schedule()`'s capacity check is a count over the cache.
+  expect(await scheduler.list()).toHaveLength(3);
+  await scheduler.schedule({ id: "d", target: "job", cron: "0 2 * * *" });
+  expect([...reads.values()].every((count) => count <= 1)).toBe(true);
+  expect(reads.has("a")).toBe(false);
+  await scheduler.stop();
+  await agent.dispose();
 });

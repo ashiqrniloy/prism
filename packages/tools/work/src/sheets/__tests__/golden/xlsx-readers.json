@@ -1,0 +1,1250 @@
+{
+ "fixtures/xlsx/financial.xlsx": {
+  "parseWorkbook": {
+   "sheets": [
+    {
+     "name": "Revenue",
+     "rows": [
+      [
+       "Item",
+       "Amount",
+       "Tax"
+      ],
+      [
+       "Base",
+       {
+        "type": "decimal",
+        "value": "1234.56"
+       },
+       {
+        "type": "formula",
+        "formula": "=B2*0.2",
+        "cachedValue": "246.912"
+       }
+      ]
+     ],
+     "schema": [
+      {
+       "name": "Item",
+       "type": "string",
+       "nullRate": 0,
+       "sample": "Base",
+       "flags": []
+      },
+      {
+       "name": "Amount",
+       "type": "decimal",
+       "nullRate": 0,
+       "sample": "1234.56",
+       "flags": []
+      },
+      {
+       "name": "Tax",
+       "type": "string",
+       "nullRate": 0,
+       "sample": "=B2*0.2",
+       "flags": []
+      }
+     ]
+    },
+    {
+     "name": "Expenses",
+     "rows": [
+      [
+       "Item",
+       "Cost"
+      ],
+      [
+       "Hosting",
+       {
+        "type": "decimal",
+        "value": "450"
+       }
+      ]
+     ],
+     "schema": [
+      {
+       "name": "Item",
+       "type": "string",
+       "nullRate": 0,
+       "sample": "Hosting",
+       "flags": []
+      },
+      {
+       "name": "Cost",
+       "type": "decimal",
+       "nullRate": 0,
+       "sample": "450",
+       "flags": []
+      }
+     ]
+    }
+   ],
+   "warnings": []
+  },
+  "parseXlsxBytes": {
+   "kind": "sheet",
+   "modelVersion": 1,
+   "sheets": [
+    {
+     "name": "Revenue",
+     "cells": [
+      [
+       "Item",
+       "Amount",
+       "Tax"
+      ],
+      [
+       "Base",
+       1234.56,
+       {
+        "formula": "=B2*0.2",
+        "cachedValue": 246.912
+       }
+      ]
+     ]
+    },
+    {
+     "name": "Expenses",
+     "cells": [
+      [
+       "Item",
+       "Cost"
+      ],
+      [
+       "Hosting",
+       450
+      ]
+     ]
+    }
+   ]
+  }
+ },
+ "fixtures/xlsx/minimal.xlsx": {
+  "parseWorkbook": {
+   "sheets": [
+    {
+     "name": "Sheet1",
+     "rows": [
+      [
+       "label"
+      ],
+      [
+       "value"
+      ]
+     ],
+     "schema": [
+      {
+       "name": "label",
+       "type": "string",
+       "nullRate": 0,
+       "sample": "value",
+       "flags": []
+      }
+     ]
+    }
+   ],
+   "warnings": []
+  },
+  "parseXlsxBytes": {
+   "kind": "sheet",
+   "modelVersion": 1,
+   "sheets": [
+    {
+     "name": "Sheet1",
+     "cells": [
+      [
+       "label"
+      ],
+      [
+       "value"
+      ]
+     ]
+    }
+   ]
+  }
+ },
+ "golden/golden.xlsx": {
+  "parseWorkbook": {
+   "sheets": [
+    {
+     "name": "Financial Overview",
+     "rows": [
+      [
+       "Department",
+       "Operating Budget",
+       "Actual Expense"
+      ],
+      [
+       "Engineering",
+       1500000,
+       {
+        "type": "decimal",
+        "value": "1420000.5"
+       }
+      ],
+      [
+       "Operations",
+       450000,
+       {
+        "type": "decimal",
+        "value": "435000"
+       }
+      ],
+      [
+       "Total",
+       {
+        "type": "formula",
+        "formula": "=SUM(B2:B3)",
+        "cachedValue": "1950000"
+       },
+       {
+        "type": "formula",
+        "formula": "=SUM(C2:C3)",
+        "cachedValue": "1855000.5"
+       }
+      ]
+     ],
+     "schema": [
+      {
+       "name": "Department",
+       "type": "string",
+       "nullRate": 0,
+       "sample": "Engineering",
+       "flags": []
+      },
+      {
+       "name": "Operating Budget",
+       "type": "integer",
+       "nullRate": 0,
+       "sample": "1500000",
+       "flags": []
+      },
+      {
+       "name": "Actual Expense",
+       "type": "decimal",
+       "nullRate": 0,
+       "sample": "1420000.5",
+       "flags": []
+      }
+     ]
+    }
+   ],
+   "warnings": []
+  },
+  "parseXlsxBytes": {
+   "kind": "sheet",
+   "modelVersion": 1,
+   "sheets": [
+    {
+     "name": "Financial Overview",
+     "cells": [
+      [
+       "Department",
+       "Operating Budget",
+       "Actual Expense"
+      ],
+      [
+       "Engineering",
+       1500000,
+       1420000.5
+      ],
+      [
+       "Operations",
+       450000,
+       435000
+      ],
+      [
+       "Total",
+       {
+        "formula": "=SUM(B2:B3)",
+        "cachedValue": 1950000
+       },
+       {
+        "formula": "=SUM(C2:C3)",
+        "cachedValue": 1855000.5
+       }
+      ]
+     ],
+     "columnWidths": [
+      {
+       "column": 0,
+       "width": 25
+      },
+      {
+       "column": 1,
+       "width": 18
+      },
+      {
+       "column": 2,
+       "width": 18
+      }
+     ],
+     "frozenPanes": {
+      "rows": 1
+     }
+    }
+   ]
+  }
+ },
+ "gen-types": {
+  "parseWorkbook": {
+   "sheets": [
+    {
+     "name": "Financials",
+     "rows": [
+      [
+       "Item",
+       "Amount",
+       "IsPaid",
+       "Calc",
+       "Big"
+      ],
+      [
+       "Consulting",
+       {
+        "type": "decimal",
+        "value": "1234.56"
+       },
+       true,
+       {
+        "type": "formula",
+        "formula": "=B2*1.1",
+        "cachedValue": "1358.016"
+       },
+       {
+        "type": "decimal",
+        "value": "1234567890123"
+       }
+      ],
+      [
+       "Hardware",
+       {
+        "type": "decimal",
+        "value": "99.95"
+       },
+       false,
+       {
+        "type": "formula",
+        "formula": "=SUM(B2:B3)",
+        "cachedValue": "1334.51"
+       },
+       {
+        "type": "decimal",
+        "value": "-7"
+       }
+      ],
+      [
+       "1.50",
+       null,
+       "2024-01-02",
+       {
+        "type": "formula",
+        "formula": "=A1",
+        "cachedValue": "1"
+       },
+       {
+        "type": "decimal",
+        "value": "0.1"
+       }
+      ]
+     ],
+     "schema": [
+      {
+       "name": "Item",
+       "type": "string",
+       "nullRate": 0,
+       "sample": "Consulting",
+       "flags": []
+      },
+      {
+       "name": "Amount",
+       "type": "decimal",
+       "nullRate": 0.3333,
+       "sample": "1234.56",
+       "flags": []
+      },
+      {
+       "name": "IsPaid",
+       "type": "boolean",
+       "nullRate": 0,
+       "sample": "true",
+       "flags": []
+      },
+      {
+       "name": "Calc",
+       "type": "string",
+       "nullRate": 0,
+       "sample": "=B2*1.1",
+       "flags": []
+      },
+      {
+       "name": "Big",
+       "type": "decimal",
+       "nullRate": 0,
+       "sample": "1234567890123",
+       "flags": []
+      }
+     ]
+    },
+    {
+     "name": "Summary",
+     "rows": [
+      [
+       "Total Rows",
+       2
+      ]
+     ],
+     "schema": [
+      {
+       "name": "Column 1",
+       "type": "string",
+       "nullRate": 0,
+       "sample": "Total Rows",
+       "flags": []
+      },
+      {
+       "name": "Column 2",
+       "type": "integer",
+       "nullRate": 0,
+       "sample": "2",
+       "flags": []
+      }
+     ]
+    },
+    {
+     "name": "Empty",
+     "rows": [],
+     "schema": []
+    }
+   ],
+   "warnings": [
+    {
+     "kind": "type-mismatch",
+     "message": "Column \"IsPaid\" had 1 value(s) not matching inferred type \"boolean\"",
+     "column": "IsPaid",
+     "mismatchCount": 1,
+     "samples": [
+      "2024-01-02"
+     ]
+    }
+   ]
+  },
+  "parseXlsxBytes": {
+   "kind": "sheet",
+   "modelVersion": 1,
+   "sheets": [
+    {
+     "name": "Financials",
+     "cells": [
+      [
+       "Item",
+       "Amount",
+       "IsPaid",
+       "Calc",
+       "Big"
+      ],
+      [
+       "Consulting",
+       1234.56,
+       true,
+       {
+        "formula": "=B2*1.1",
+        "cachedValue": 1358.016
+       },
+       1234567890123
+      ],
+      [
+       "Hardware",
+       99.95,
+       false,
+       {
+        "formula": "=SUM(B2:B3)",
+        "cachedValue": 1334.51
+       },
+       -7
+      ],
+      [
+       {
+        "type": "decimal",
+        "value": "1.50"
+       },
+       "",
+       "2024-01-02",
+       {
+        "formula": "=A1",
+        "cachedValue": true
+       },
+       0.1
+      ]
+     ],
+     "columnWidths": [
+      {
+       "column": 0,
+       "width": 22
+      },
+      {
+       "column": 2,
+       "width": 9
+      }
+     ],
+     "frozenPanes": {
+      "rows": 1,
+      "columns": 1
+     }
+    },
+    {
+     "name": "Summary",
+     "cells": [
+      [
+       "Total Rows",
+       2
+      ]
+     ]
+    },
+    {
+     "name": "Empty",
+     "cells": []
+    }
+   ]
+  }
+ },
+ "gen-model": {
+  "parseWorkbook": {
+   "sheets": [
+    {
+     "name": "M",
+     "rows": [
+      [
+       "a",
+       1,
+       true,
+       null,
+       {
+        "type": "decimal",
+        "value": "3.25"
+       }
+      ],
+      [
+       {
+        "type": "formula",
+        "formula": "=A1&\"x\"",
+        "cachedValue": "ax"
+       },
+       null,
+       {
+        "type": "decimal",
+        "value": "2.5"
+       },
+       {
+        "type": "date",
+        "value": "2024-05-06"
+       },
+       null
+      ]
+     ],
+     "schema": [
+      {
+       "name": "Column 1",
+       "type": "string",
+       "nullRate": 0,
+       "sample": "a",
+       "flags": []
+      },
+      {
+       "name": "Column 2",
+       "type": "integer",
+       "nullRate": 0.5,
+       "sample": "1",
+       "flags": []
+      },
+      {
+       "name": "Column 3",
+       "type": "boolean",
+       "nullRate": 0,
+       "sample": "true",
+       "flags": []
+      },
+      {
+       "name": "Column 4",
+       "type": "date",
+       "nullRate": 0.5,
+       "sample": "2024-05-06",
+       "flags": []
+      },
+      {
+       "name": "Column 5",
+       "type": "decimal",
+       "nullRate": 0.5,
+       "sample": "3.25",
+       "flags": []
+      }
+     ]
+    }
+   ],
+   "warnings": [
+    {
+     "kind": "type-mismatch",
+     "message": "Column \"Column 3\" had 1 value(s) not matching inferred type \"boolean\"",
+     "column": "Column 3",
+     "mismatchCount": 1,
+     "samples": [
+      "2.5"
+     ]
+    }
+   ]
+  },
+  "parseXlsxBytes": {
+   "kind": "sheet",
+   "modelVersion": 1,
+   "sheets": [
+    {
+     "name": "M",
+     "cells": [
+      [
+       "a",
+       1,
+       true,
+       "",
+       {
+        "type": "decimal",
+        "value": "3.25"
+       }
+      ],
+      [
+       {
+        "formula": "=A1&\"x\"",
+        "cachedValue": "ax"
+       },
+       "",
+       2.5,
+       "2024-05-06"
+      ]
+     ],
+     "columnWidths": [
+      {
+       "column": 0,
+       "width": 30
+      }
+     ],
+     "frozenPanes": {
+      "rows": 1
+     }
+    }
+   ]
+  }
+ },
+ "hand-edge": {
+  "parseWorkbook": {
+   "sheets": [
+    {
+     "name": "Edge",
+     "rows": [
+      [
+       "plain",
+       null,
+       "rich text",
+       "2.50",
+       null,
+       null
+      ],
+      [
+       123,
+       "#DIV/0!",
+       "2024-03-04",
+       null,
+       "1E+20",
+       null
+      ],
+      [
+       1234567890123456,
+       "12345678901234567890",
+       "0.10",
+       "inline",
+       "true",
+       null
+      ],
+      [
+       {
+        "type": "date",
+        "value": "2023-03-15"
+       },
+       "2023-03-15T12:00:00.000Z",
+       {
+        "type": "formula",
+        "formula": "=A5+1",
+        "cachedValue": "45001"
+       },
+       {
+        "type": "formula",
+        "formula": "=",
+        "cachedValue": "7"
+       },
+       null,
+       9
+      ],
+      [
+       null,
+       null,
+       null,
+       null,
+       null,
+       null
+      ]
+     ],
+     "schema": [
+      {
+       "name": "Column 1",
+       "type": "integer",
+       "nullRate": 0.2,
+       "sample": "plain",
+       "flags": []
+      },
+      {
+       "name": "Column 2",
+       "type": "string",
+       "nullRate": 0.4,
+       "sample": "#DIV/0!",
+       "flags": []
+      },
+      {
+       "name": "Column 3",
+       "type": "string",
+       "nullRate": 0.2,
+       "sample": "rich text",
+       "flags": []
+      },
+      {
+       "name": "Column 4",
+       "type": "string",
+       "nullRate": 0.4,
+       "sample": "2.50",
+       "flags": []
+      },
+      {
+       "name": "Column 5",
+       "type": "string",
+       "nullRate": 0.6,
+       "sample": "1E+20",
+       "flags": [
+        "numeric-ambiguous"
+       ]
+      },
+      {
+       "name": "Column 6",
+       "type": "integer",
+       "nullRate": 0.8,
+       "sample": "9",
+       "flags": []
+      }
+     ]
+    },
+    {
+     "name": "Second",
+     "rows": [
+      [
+       1,
+       "plain"
+      ]
+     ],
+     "schema": [
+      {
+       "name": "Column 1",
+       "type": "integer",
+       "nullRate": 0,
+       "sample": "1",
+       "flags": []
+      },
+      {
+       "name": "Column 2",
+       "type": "string",
+       "nullRate": 0,
+       "sample": "plain",
+       "flags": []
+      }
+     ]
+    }
+   ],
+   "warnings": [
+    {
+     "kind": "type-mismatch",
+     "message": "Column \"Column 1\" had 2 value(s) not matching inferred type \"integer\"",
+     "column": "Column 1",
+     "mismatchCount": 2,
+     "samples": [
+      "plain",
+      "2023-03-15"
+     ]
+    }
+   ]
+  },
+  "parseXlsxBytes": {
+   "kind": "sheet",
+   "modelVersion": 1,
+   "sheets": [
+    {
+     "name": "Edge",
+     "cells": [
+      [
+       "plain",
+       null,
+       "rich text",
+       {
+        "type": "decimal",
+        "value": "2.50"
+       }
+      ],
+      [
+       123,
+       null,
+       "2024-03-04",
+       null,
+       100000000000000000000
+      ],
+      [
+       1234567890123456,
+       12345678901234567000,
+       0.1,
+       "inline",
+       true
+      ],
+      [
+       45000,
+       45000.5,
+       {
+        "formula": "=A5+1",
+        "cachedValue": 45001
+       },
+       {
+        "formula": "=",
+        "cachedValue": 7
+       },
+       null,
+       ""
+      ],
+      []
+     ],
+     "columnWidths": [
+      {
+       "column": 1,
+       "width": 15.5
+      }
+     ],
+     "frozenPanes": {
+      "rows": 1,
+      "columns": 2
+     }
+    },
+    {
+     "name": "Second",
+     "cells": [
+      [
+       1,
+       "plain"
+      ]
+     ]
+    }
+   ]
+  }
+ },
+ "csv:money.csv": {
+  "rows": [
+   [
+    "transaction_id",
+    "description",
+    "currency_symbol",
+    "total_amount",
+    "unit_price",
+    "refund_fee"
+   ],
+   [
+    "TXN-1001",
+    "Software Consulting",
+    {
+     "type": "decimal",
+     "value": "1234.56"
+    },
+    {
+     "type": "decimal",
+     "value": "1234.56"
+    },
+    {
+     "type": "decimal",
+     "value": "99.95"
+    },
+    {
+     "type": "decimal",
+     "value": "-50.00"
+    }
+   ],
+   [
+    "TXN-1002",
+    "Hardware Bundle",
+    {
+     "type": "decimal",
+     "value": "450.00"
+    },
+    {
+     "type": "decimal",
+     "value": "450.00"
+    },
+    {
+     "type": "decimal",
+     "value": "450.00"
+    },
+    {
+     "type": "decimal",
+     "value": "-10.00"
+    }
+   ],
+   [
+    "TXN-1003",
+    "Subscription",
+    {
+     "type": "decimal",
+     "value": "99.99"
+    },
+    {
+     "type": "decimal",
+     "value": "99.99"
+    },
+    {
+     "type": "decimal",
+     "value": "9.99"
+    },
+    {
+     "type": "decimal",
+     "value": "-0.50"
+    }
+   ],
+   [
+    "TXN-1004",
+    "Consulting Hours",
+    {
+     "type": "decimal",
+     "value": "12345"
+    },
+    {
+     "type": "decimal",
+     "value": "12345.00"
+    },
+    {
+     "type": "decimal",
+     "value": "1234.50"
+    },
+    {
+     "type": "decimal",
+     "value": "-1.00"
+    }
+   ]
+  ],
+  "schema": [
+   {
+    "name": "transaction_id",
+    "type": "string",
+    "nullRate": 0,
+    "sample": "TXN-1001",
+    "flags": []
+   },
+   {
+    "name": "description",
+    "type": "string",
+    "nullRate": 0,
+    "sample": "Software Consulting",
+    "flags": []
+   },
+   {
+    "name": "currency_symbol",
+    "type": "decimal",
+    "nullRate": 0,
+    "sample": "$1,234.56",
+    "flags": []
+   },
+   {
+    "name": "total_amount",
+    "type": "decimal",
+    "nullRate": 0,
+    "sample": "1234.56",
+    "flags": []
+   },
+   {
+    "name": "unit_price",
+    "type": "decimal",
+    "nullRate": 0,
+    "sample": "99.95",
+    "flags": []
+   },
+   {
+    "name": "refund_fee",
+    "type": "decimal",
+    "nullRate": 0,
+    "sample": "-50.00",
+    "flags": []
+   }
+  ],
+  "warnings": []
+ },
+ "csv:ambiguous/locale-mirrored.csv": {
+  "rows": [
+   [
+    "id",
+    "label",
+    "amount",
+    "note"
+   ],
+   [
+    1,
+    "alpha",
+    {
+     "type": "decimal",
+     "value": "12345.67"
+    },
+    "eu"
+   ],
+   [
+    2,
+    "beta",
+    {
+     "type": "decimal",
+     "value": "1234.56"
+    },
+    "eu"
+   ],
+   [
+    3,
+    "gamma",
+    {
+     "type": "decimal",
+     "value": "999.50"
+    },
+    "eu"
+   ]
+  ],
+  "schema": [
+   {
+    "name": "id",
+    "type": "integer",
+    "nullRate": 0,
+    "sample": "1",
+    "flags": []
+   },
+   {
+    "name": "label",
+    "type": "string",
+    "nullRate": 0,
+    "sample": "alpha",
+    "flags": []
+   },
+   {
+    "name": "amount",
+    "type": "decimal",
+    "nullRate": 0,
+    "sample": "12.345,67",
+    "flags": []
+   },
+   {
+    "name": "note",
+    "type": "string",
+    "nullRate": 0,
+    "sample": "eu",
+    "flags": []
+   }
+  ],
+  "warnings": []
+ },
+ "csv:ambiguous/mixed-precision.csv": {
+  "rows": [
+   [
+    "sample_id",
+    "scientific_reading",
+    "measured_at"
+   ],
+   [
+    "A1",
+    "1.25E+3",
+    {
+     "type": "date",
+     "value": "2026-01-01"
+    }
+   ],
+   [
+    "A2",
+    "4.56e-2",
+    {
+     "type": "date",
+     "value": "2026-01-02"
+    }
+   ],
+   [
+    "A3",
+    "7.89E+21",
+    {
+     "type": "date",
+     "value": "2026-01-03"
+    }
+   ]
+  ],
+  "schema": [
+   {
+    "name": "sample_id",
+    "type": "string",
+    "nullRate": 0,
+    "sample": "A1",
+    "flags": []
+   },
+   {
+    "name": "scientific_reading",
+    "type": "string",
+    "nullRate": 0,
+    "sample": "1.25E+3",
+    "flags": [
+     "numeric-ambiguous"
+    ]
+   },
+   {
+    "name": "measured_at",
+    "type": "date",
+    "nullRate": 0,
+    "sample": "2026-01-01",
+    "flags": []
+   }
+  ],
+  "warnings": []
+ },
+ "csv:dialects/comma.csv": {
+  "rows": [
+   [
+    "id",
+    "count",
+    "enabled",
+    "score"
+   ],
+   [
+    1,
+    10,
+    true,
+    {
+     "type": "decimal",
+     "value": "3.5"
+    }
+   ],
+   [
+    2,
+    20,
+    false,
+    {
+     "type": "decimal",
+     "value": "7.25"
+    }
+   ],
+   [
+    3,
+    30,
+    true,
+    {
+     "type": "decimal",
+     "value": "10.0"
+    }
+   ]
+  ],
+  "schema": [
+   {
+    "name": "id",
+    "type": "integer",
+    "nullRate": 0,
+    "sample": "1",
+    "flags": []
+   },
+   {
+    "name": "count",
+    "type": "integer",
+    "nullRate": 0,
+    "sample": "10",
+    "flags": []
+   },
+   {
+    "name": "enabled",
+    "type": "boolean",
+    "nullRate": 0,
+    "sample": "true",
+    "flags": []
+   },
+   {
+    "name": "score",
+    "type": "decimal",
+    "nullRate": 0,
+    "sample": "3.5",
+    "flags": []
+   }
+  ],
+  "warnings": []
+ },
+ "csv:dialects/tab.tsv": {
+  "rows": [
+   [
+    "id",
+    "name",
+    "active",
+    "amount"
+   ],
+   [
+    1,
+    "alpha",
+    true,
+    {
+     "type": "decimal",
+     "value": "10.50"
+    }
+   ],
+   [
+    2,
+    "beta",
+    false,
+    {
+     "type": "decimal",
+     "value": "20.25"
+    }
+   ],
+   [
+    3,
+    "gamma",
+    true,
+    {
+     "type": "decimal",
+     "value": "30.00"
+    }
+   ]
+  ],
+  "schema": [
+   {
+    "name": "id",
+    "type": "integer",
+    "nullRate": 0,
+    "sample": "1",
+    "flags": []
+   },
+   {
+    "name": "name",
+    "type": "string",
+    "nullRate": 0,
+    "sample": "alpha",
+    "flags": []
+   },
+   {
+    "name": "active",
+    "type": "boolean",
+    "nullRate": 0,
+    "sample": "true",
+    "flags": []
+   },
+   {
+    "name": "amount",
+    "type": "decimal",
+    "nullRate": 0,
+    "sample": "10.50",
+    "flags": []
+   }
+  ],
+  "warnings": []
+ }
+}

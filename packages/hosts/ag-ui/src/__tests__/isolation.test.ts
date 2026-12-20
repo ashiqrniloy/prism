@@ -157,7 +157,8 @@ describe("createAgUiHandler session ownership isolation (plan 178 Task 4)", () =
     const interrupt = finish?.outcome?.interrupts?.[0];
     assert.ok(interrupt);
 
-    // User B tries to resume User A's interrupt on User A's threadId -> rejected as foreign interrupt (400).
+    // User B tries to resume User A's interrupt on User A's threadId -> the thread is not B's, so the resume is the
+    // same 404 as an absent thread (plan 262 Task 4: interrupts are read from the owner's stored suspension).
     const bobResume = await handler(
       requestForUser(
         "user-b",
@@ -168,10 +169,10 @@ describe("createAgUiHandler session ownership isolation (plan 178 Task 4)", () =
         }),
       ),
     );
-    assert.equal(bobResume.status, 400);
+    assert.equal(bobResume.status, 404);
     assert.equal(bobResume.headers.get("content-type"), "application/json; charset=utf-8");
     assert.deepEqual(await bobResume.json(), {
-      error: { code: "ERR_PRISM_AG_UI_INPUT", message: "Resume does not match the pending interrupt" },
+      error: { code: "ERR_PRISM_AG_UI_NOT_FOUND", message: "Session not found" },
     });
     assert.deepEqual(executed, []);
   });
@@ -201,7 +202,7 @@ describe("createAgUiHandler session ownership isolation (plan 178 Task 4)", () =
         }),
       ),
     );
-    assert.equal(bobResume.status, 400);
+    assert.equal(bobResume.status, 404);
     assert.deepEqual(executed, []);
 
     // User A resumes their own interrupt and completes the run.

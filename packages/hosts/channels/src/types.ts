@@ -20,6 +20,8 @@ export type ChannelDenialReason =
   | "capacity"
   | "stopped"
   | "awaiting_decision"
+  /** `notify` found more than one bound route for the pair (several actors or aliases): it never guesses. */
+  | "ambiguous_route"
   /** The durable journal is configured but unavailable; admission fails closed instead of running unclaimed. */
   | "unavailable";
 
@@ -77,6 +79,11 @@ export interface ChannelInboundEvent {
   readonly approval?: ChannelApprovalControl;
   /** Transport thread id (Telegram forum topic / group reply thread). It is part of the session and reply-binding key. */
   readonly threadId?: string;
+  /**
+   * The receiving bot's username, when the adapter knows it (Telegram `getMe`). A `/command@<name>`
+   * addressed to any other name is ignored; without it, one `@<name>` suffix is stripped.
+   */
+  readonly botUsername?: string;
   readonly receivedAt?: string;
   /** Untrusted transport fields for host authorization context only. */
   readonly claims?: Readonly<Record<string, unknown>>;
@@ -199,10 +206,15 @@ export interface ChannelLimits {
   readonly maxRoutes?: number;
   readonly maxSeenEventsPerConnection?: number;
   readonly stopDeadlineMs?: number;
-  /** Journal/reply retention in days; `prune` deletes older settled records. */
+  /** Journal/reply retention in days; `prune` and `sweep` delete older settled records. */
   readonly retentionDays?: number;
-  /** Checkpoint list page size for journal sweeps. */
+  /** Checkpoint list page size for `prune` and `listUnresolved`. */
   readonly maxJournalPage?: number;
+  /**
+   * Run `sweep()` every this many ms (default off). Each run deletes settled journal records past
+   * `retentionDays` across every ownership scope, in pages of 500; leave it off to keep records for audit.
+   */
+  readonly retentionSweepMs?: number;
   /** Per-record bound on a journal value, enforced before save. */
   readonly maxJournalRecordBytes?: number;
   /** Lease TTL used when a `LeaseStore` is configured. */
@@ -211,6 +223,16 @@ export interface ChannelLimits {
   readonly approvalTtlMs?: number;
   /** Per-attachment byte ceiling for one `getFile` download (default 1 MiB, hard 4 MiB). */
   readonly maxAttachmentBytes?: number;
+  /**
+   * Longest platform-requested rate-limit wait (`retry_after`) a send honors (default 60,000 ms). A longer
+   * request settles the reply `delivery_failed` without waiting.
+   */
+  readonly maxRetryAfterMs?: number;
+  /**
+   * Shortest gap between two `onAssistantDelta` previews of one turn (default 250 ms; 0 previews every
+   * delta). Deltas in between are buffered; the cumulative text is redacted once per preview.
+   */
+  readonly previewIntervalMs?: number;
 }
 
 export interface ResolvedChannelLimits {
@@ -228,6 +250,10 @@ export interface ResolvedChannelLimits {
   readonly leaseTtlMs: number;
   readonly approvalTtlMs: number;
   readonly maxAttachmentBytes: number;
+  readonly maxRetryAfterMs: number;
+  readonly previewIntervalMs: number;
+  /** Absent: no timer; the host calls `sweep()` itself. */
+  readonly retentionSweepMs?: number;
 }
 
 /** Durable lifecycle of one admitted transport event. */
@@ -330,6 +356,31 @@ export interface ChannelPruneResult {
   readonly scanned: number;
   readonly deleted: number;
   readonly retained: number;
+  /** Pass to the next `prune` call to continue; absent when every namespace was read to the end. */
+  readonly nextCursor?: string;
+}
+
+/** One page of `listUnresolved`. */
+export interface ChannelUnresolvedPage {
+  readonly items: readonly ChannelUnresolvedOperation[];
+  /** Pass to the next `listUnresolved` call to read older records; absent at the end. */
+  readonly nextCursor?: string;
+}
+
+export interface ChannelSweepInput {
+  /** Delete settled records last updated before this ISO time (default: now minus `retentionDays`). */
+  readonly before?: string;
+  /** Records read per store page (default 500). */
+  readonly limit?: number;
+  /** Stops the sweep between pages; the result then has `complete: false`. */
+  readonly signal?: AbortSignal;
+}
+
+export interface ChannelSweepResult extends ChannelPruneResult {
+  /** Store pages read. */
+  readonly pages: number;
+  /** `false` when the sweep was aborted or a page could not be read; run it again. */
+  readonly complete: boolean;
 }
 
 /** Bounded runtime counters; no message text, external ids, tokens or key material. */
@@ -354,10 +405,22 @@ export interface ChannelDiagnostics {
 }
 
 /**
+ * Per-admission options from an adapter. `prepare` resolves attachment text (download, transcribe,
+ * extract) and runs at most once, only after the event is authorized, deduplicated and routed to a
+ * conversation that can take a turn. A denied, duplicate, command or approval event never calls it.
+ * The runtime keeps only the returned event's `text`; transport ids stay those of the admitted event.
+ */
+export interface ChannelAdmitOptions {
+  readonly prepare?: (event: ChannelInboundEvent) => Promise<ChannelInboundEvent | undefined>;
+}
+
+/**
  * Adapter intake callback. Returning the optional `ChannelAdmission` lets an adapter retain its
  * transport acknowledgement on capacity/storage failure; legacy callbacks may return nothing.
+ * An adapter with inbound media passes `options.prepare`; a receiver that admits the event must
+ * call it after authorization (the channel runtime's `admit` does).
  */
-export type ChannelReceive = (event: ChannelInboundEvent) => unknown;
+export type ChannelReceive = (event: ChannelInboundEvent, options?: ChannelAdmitOptions) => unknown;
 
 /**
  * Cumulative assistant text observed so far in the current answer of one running turn. This is a
@@ -407,8 +470,8 @@ export interface ChannelRuntimeOptions {
   readonly leases?: LeaseStore;
   /**
    * Opt-in live preview of the answer being produced by the current turn (cumulative, already
-   * redacted, same text the terminal reply will carry). Called only while a turn is running and
-   * never journaled.
+   * redacted, same text the terminal reply will carry). Called only while a turn is running, at most
+   * once per `limits.previewIntervalMs` plus once when the run's stream ends, and never journaled.
    */
   readonly onAssistantDelta?: (delta: ChannelAssistantDelta) => void;
   /**
@@ -419,8 +482,11 @@ export interface ChannelRuntimeOptions {
 }
 
 export interface ChannelRuntime {
-  /** Authorize and admit one event; resolves before the adapter acknowledges transport receipt. */
-  admit(event: ChannelInboundEvent): Promise<ChannelAdmission>;
+  /**
+   * Authorize and admit one event; resolves before the adapter acknowledges transport receipt.
+   * `options.prepare` (attachment text) runs only for an authorized, routed, non-duplicate turn.
+   */
+  admit(event: ChannelInboundEvent, options?: ChannelAdmitOptions): Promise<ChannelAdmission>;
   /** Host-initiated unicast notice to an existing binding. */
   notify(input: ChannelNotifyInput): Promise<ChannelAdmission>;
   /** Wait for queued/running work to settle, up to `deadlineMs` (unbounded when omitted). */
@@ -430,18 +496,89 @@ export interface ChannelRuntime {
   stop(): Promise<void>;
   /** Authorized resolution of one dead-letter/unknown operation or undelivered staged reply. */
   reconcile(input: ChannelReconcileInput): Promise<ChannelReconcileResult>;
-  /** Bounded listing of unresolved (`accepted`/`executing`) operations in one ownership scope. */
-  listUnresolved(input: { readonly identity: AgentIdentity; readonly limit?: number }): Promise<readonly ChannelUnresolvedOperation[]>;
-  /** Delete settled journal records past retention; unresolved work is never pruned. */
-  prune(input: { readonly identity: AgentIdentity; readonly now?: string }): Promise<ChannelPruneResult>;
+  /**
+   * One page (newest first) of operations in one ownership scope that need attention: unresolved
+   * (`accepted`/`executing`) work, or a reply that was never confirmed. Page on with `nextCursor`.
+   */
+  listUnresolved(input: {
+    readonly identity: AgentIdentity;
+    readonly limit?: number;
+    readonly cursor?: string;
+  }): Promise<ChannelUnresolvedPage>;
+  /**
+   * Delete settled journal records past retention in one ownership scope; unresolved work is never
+   * pruned. One call reads one page per journal namespace; continue with `nextCursor`.
+   */
+  prune(input: { readonly identity: AgentIdentity; readonly now?: string; readonly cursor?: string }): Promise<ChannelPruneResult>;
+  /**
+   * Host operation (never reachable from chat): delete settled journal records past retention across
+   * every ownership scope, page by page, until the journal is read to the end. Same retention rule as
+   * `prune`. Runs only when the host calls it, or every `limits.retentionSweepMs` when set.
+   */
+  sweep(input?: ChannelSweepInput): Promise<ChannelSweepResult>;
 }
 
+/** The runtime operations a connect handle exposes (`ChannelConnectionHandle.runtime`). */
+export type ChannelConnectionRuntime = Pick<ChannelRuntime, "prune" | "listUnresolved" | "reconcile" | "notify" | "diagnostics" | "sweep">;
+
+/**
+ * Receiver state of one connection. `starting` while `start()` runs; `running` once it receives;
+ * `degraded` while it recovers from a transient failure (lost socket, failed lease renewal);
+ * `stopped` before `start()`, after `close()`, and after a failure it cannot recover from.
+ */
+export type ChannelConnectionState = "starting" | "running" | "degraded" | "stopped";
+
+/** Stable codes of `ChannelConnectionHealth.lastError`. */
+export type ChannelConnectionErrorCode =
+  /** The platform refused the credential (Telegram 401/403); a new token is needed. */
+  | "ERR_PRISM_CHANNEL_AUTH"
+  /** The receiver lease could not be renewed or was lost. */
+  | "ERR_PRISM_CHANNEL_LEASE"
+  /** The socket, gateway or daemon connection dropped or refused the connection. */
+  | "ERR_PRISM_CHANNEL_DISCONNECTED"
+  /** The receiver failed for another reason (including a failed `start()`). */
+  | "ERR_PRISM_CHANNEL_RECEIVER_FAILED";
+
+export interface ChannelConnectionHealth {
+  readonly state: ChannelConnectionState;
+  /** ISO time of the last state change. */
+  readonly since: string;
+  /** The failure behind the current `degraded`/`stopped` state; the message is redacted by the channel redactor. */
+  readonly lastError?: { readonly code: ChannelConnectionErrorCode; readonly message: string };
+}
+
+/**
+ * How an adapter reports a receiver state change (`onReceiverState` adapter option). The connect
+ * functions turn these reports into `ChannelConnectionHandle.health()` and `onStateChange`.
+ */
+export type ChannelReceiverReport = (
+  state: ChannelConnectionState,
+  error?: { readonly code: ChannelConnectionErrorCode; readonly message: string },
+) => void;
+
 export interface ChannelConnectionHandle {
-  handle(update: unknown): Promise<unknown>;
+  /**
+   * The signed HTTP entry: the Slack Events API (`signingSecret`), Discord Interactions (`publicKey`) and the
+   * Telegram webhook (`webhookSecret`). The signature or secret is checked before the body is parsed; without
+   * one configured every request answers `401`. Signal has no HTTP entry and answers `404`. Mount this, never
+   * `handleVerified`, for requests from the network.
+   */
+  handleRequest(request: Request): Promise<Response>;
+  /**
+   * Admits input the host has already verified: a pre-parsed `ChannelInboundEvent`, or a raw platform payload
+   * (a Slack event or `block_actions` body, a Discord Gateway dispatch `{ t, d }`, a Telegram update, a
+   * signal-cli notification). No signature check runs here, so the caller asserts the input's origin: never
+   * pass webhook JSON that did not pass the platform's verification. A `Request` throws `TypeError`.
+   */
+  handleVerified(update: unknown): Promise<unknown>;
   start(): Promise<void>;
   close(): Promise<void>;
   stop(): Promise<void>;
   drain(options?: { readonly deadlineMs?: number }): Promise<ChannelDrainResult>;
+  /** The receiver's current state; `onStateChange` (a connect option) sees every change. */
+  health(): ChannelConnectionHealth;
+  /** The connection's runtime: recovery (`listUnresolved`, `reconcile`), notices, diagnostics and journal retention. */
+  readonly runtime: ChannelConnectionRuntime;
 }
 
-export { ChannelTokenLiteralError, CHANNEL_TOKEN_LITERAL_CODE } from "./secret-ref.js";
+export { CHANNEL_TOKEN_LITERAL_CODE, ChannelTokenLiteralError } from "./secret-ref.js";

@@ -72,7 +72,7 @@ describe("tool result fold", () => {
     assert.equal(resolveToolResultFold({ minAgeTurns: 1 } as never, undefined), undefined);
   });
 
-  it("keeps raw tool result when summarizer throws", async () => {
+  it("uses a summary-free stub when summarizer throws", async () => {
     const raw = "y".repeat(DEFAULT_TOOL_RESULT_FOLD_MIN_BYTES);
     const history = [toolMessage("call_2", "lookup", raw, 1)];
     const folded = await foldToolResultHistory(
@@ -87,7 +87,7 @@ describe("tool result fold", () => {
       )!,
       { sessionId: "s", runId: "r", turn: 5 },
     );
-    assert.equal(resultOf(folded[0]), raw);
+    assert.equal(resultOf(folded[0]), "[folded: lookup [call_2], 4,098 bytes — re-run the tool to see it again] ");
   });
 
   it("caps oversized summarizer output", async () => {

@@ -1,7 +1,7 @@
 import { AgentDelegationSuspendedError, type JsonObject, type NestedRunOutcome, type ToolDefinition, type ToolResult } from "@arnilo/prism";
 import type { DelegationMerge } from "./isolation.js";
-import { DelegateError, type DelegateRuntime, type DelegationOutcome } from "./runtime.js";
 import { DEFAULT_RESULT_MAX_CHARS } from "./limits.js";
+import { DelegateError, type DelegateRuntime, type DelegationOutcome } from "./runtime.js";
 
 const EFFECTS = ["external"] as const;
 
@@ -49,7 +49,7 @@ function contextNote(context: DelegationOutcome["context"]): string {
 function statusLine(outcome: DelegationOutcome): string {
   const turns = `${outcome.turns} ${outcome.turns === 1 ? "turn" : "turns"}`;
   const tokens = outcome.usage?.totalTokens;
-  // A suspended child names its session: the host resumes an async child there (a sync one resumes through the parent).
+  // A suspended child names its session: the host passes that id to the service (a sync one resumes through the parent).
   const pending = outcome.pending?.length
     ? `, ${outcome.pending.length} pending${outcome.sessionId === undefined ? "" : `, session ${outcome.sessionId}`}`
     : "";
@@ -57,8 +57,8 @@ function statusLine(outcome: DelegationOutcome): string {
 }
 
 /**
- * A tool result is text, not an object: the kernel serializes `value` and drops text parts, and JSON-escaped
- * text is what plan 189 removed from coding results. The paging cursor therefore rides the hint line.
+ * A tool result is text, not an object: the kernel JSON-serializes `value` (text beside it rides after the payload),
+ * and JSON-escaped text is what plan 189 removed from coding results. The paging cursor therefore rides the hint line.
  */
 function outcomeResult(
   name: string,
@@ -81,7 +81,7 @@ function outcomeResult(
       name,
       content: [{ type: "text", text: [body, ...hint, statusLine(outcome)].join("\n\n") }],
     },
-    served: page.nextOffset === undefined,
+    served: outcome.status !== "suspended" && page.nextOffset === undefined,
     delegationId: outcome.delegationId,
   };
 }

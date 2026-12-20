@@ -75,7 +75,7 @@ Pass it to `createAgent({ packages: [...] })` next to the others. [docs/packages
 
 | package | version | notes |
 | --- | --- | --- |
-| `@arnilo/prism` | 0.15.0 | core — runtime, CLI/RPC, templates, docs |
+| `@arnilo/prism` | 0.15.0 | core — runtime, package-manifest and relay CLI, templates, docs |
 | `@arnilo/prism-ai` | 0.15.0 | capability |
 | `@arnilo/prism-extensions` | 0.15.0 | capability |
 | `@arnilo/prism-hosts` | 0.15.0 | library bundle — host protocols, channels, evaluations, devtools, headless routing, process driver and version-exact host-builder kit |

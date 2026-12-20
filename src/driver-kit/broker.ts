@@ -46,8 +46,17 @@ export interface CallbackBrokerOptions {
   readonly hookCodec: HookCodec;
   /** Answered whenever the broker cannot answer: a throw, a timeout, a malformed answer, or a closed broker. */
   readonly failClosed: RelayAnswer;
-  /** The bound on one callback. The relay enforces the same bound on its side. */
+  /**
+   * The transport bound on one callback: decode, `observe`, `stop`, encode. A dead socket or a stuck observer fails
+   * closed after this long.
+   */
   readonly timeoutMs: number;
+  /**
+   * The bound on a pre-tool decision (`run.ask`), including any time the ask waits in the caller's queue before it
+   * starts. Default 600,000 (10 minutes), so a person can answer an approval. The relay waits for the larger bound
+   * plus `timeoutMs`; the vendor's own hook timeout must be at least that long.
+   */
+  readonly decisionTimeoutMs?: number;
   /** What the vendor can accept back from `ask`. Both default to unsupported. */
   readonly askSupport?: ExternalAskSupport;
   /** Largest request body or MCP line. Default 1 MiB. */
@@ -73,6 +82,8 @@ export interface CallbackBroker {
   close(): Promise<void>;
 }
 
+const DEFAULT_DECISION_TIMEOUT_MS = 600_000;
+
 /** `sun_path` is 108 bytes on Linux; keep room for the terminator. */
 const UNIX_SOCKET_PATH_MAX = 103;
 
@@ -80,6 +91,13 @@ const UNIX_SOCKET_PATH_MAX = 103;
 export async function createCallbackBroker(run: RunController, options: CallbackBrokerOptions): Promise<CallbackBroker> {
   if (!isRelayAnswer(options.failClosed)) {
     throw new DriverError("driver_definition_invalid", "failClosed needs an integer exitCode from 0 to 255 and a string stdout");
+  }
+  const decisionTimeoutMs = options.decisionTimeoutMs ?? DEFAULT_DECISION_TIMEOUT_MS;
+  for (const [name, value] of [
+    ["timeoutMs", options.timeoutMs],
+    ["decisionTimeoutMs", decisionTimeoutMs],
+  ] as const) {
+    if (!Number.isFinite(value) || value <= 0) throw new DriverError("driver_definition_invalid", `${name} must be a positive number`);
   }
   const maxBytes = options.maxBodyBytes ?? RELAY_MAX_BODY_BYTES;
   const token = randomBytes(32).toString("hex");
@@ -95,9 +113,9 @@ export async function createCallbackBroker(run: RunController, options: Callback
   let closed = false;
   let closing: Promise<void> | undefined;
 
-  const withTimeout = <T>(work: Promise<T>): Promise<T> =>
+  const withTimeout = <T>(work: Promise<T>, ms: number): Promise<T> =>
     new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("callback timed out")), options.timeoutMs);
+      const timer = setTimeout(() => reject(new Error("callback timed out")), ms);
       work.then(
         (value) => {
           clearTimeout(timer);
@@ -111,12 +129,12 @@ export async function createCallbackBroker(run: RunController, options: Callback
     });
 
   const dispatch = async (event: HookEvent): Promise<HookAnswer> => {
-    if (event.kind === "stop") return { end: await run.end() };
+    if (event.kind === "stop") return { end: await withTimeout(run.end(), options.timeoutMs) };
     if (event.kind === "observe") {
-      await run.observe(event.activity);
+      await withTimeout(run.observe(event.activity), options.timeoutMs);
       return { observed: true };
     }
-    const decision = await run.ask(event.request, options.askSupport);
+    const decision = await withTimeout(run.ask(event.request, options.askSupport), decisionTimeoutMs);
     if ("allow" in decision && decision.allow === false) {
       // A pending approval suspends the run, so no further callback can be answered on this run.
       if (decision.reason === "approval_pending") closed = true;
@@ -129,7 +147,7 @@ export async function createCallbackBroker(run: RunController, options: Callback
   const answerHook = async (stdin: string): Promise<RelayAnswer> => {
     if (closed) return failClosed;
     try {
-      const answer = await withTimeout(dispatch(options.hookCodec.decode(stdin)));
+      const answer = await dispatch(options.hookCodec.decode(stdin));
       const encoded = options.hookCodec.encode(answer);
       return isRelayAnswer(encoded) ? encoded : failClosed;
     } catch {
@@ -234,7 +252,9 @@ export async function createCallbackBroker(run: RunController, options: Callback
   }
   const { port } = httpServer.address() as AddressInfo;
 
-  const descriptor: RelayDescriptor = { version: 1, socket: socketPath, timeoutMs: options.timeoutMs, failClosed };
+  // The relay outwaits the broker, so the broker's own fail-closed answer (or the late decision) is what it prints.
+  const relayTimeoutMs = Math.max(options.timeoutMs, decisionTimeoutMs) + options.timeoutMs;
+  const descriptor: RelayDescriptor = { version: 1, socket: socketPath, timeoutMs: relayTimeoutMs, failClosed };
   await writeFile(join(options.runDir, RELAY_DESCRIPTOR_FILE), JSON.stringify(descriptor), { mode: 0o600 });
 
   const close = (): Promise<void> => {

@@ -73,7 +73,7 @@ export function resolveTurnInputCap(model: ModelConfig): number | undefined {
 
 /** Effective budget snapshot at turn end (plan 087 T1): O(1) from the run limit tracker. */
 function turnBudgets(session: SessionHost, model: ModelConfig, usage: Usage | undefined): TurnBudgets | undefined {
-  const tracker = session.activeLimits;
+  const tracker = session.runScope?.limits;
   if (!tracker) return undefined;
   const snapshot = tracker.snapshot();
   const inputCap = resolveTurnInputCap(model);
@@ -152,10 +152,10 @@ async function meterUsage(
   limits.recordUsage(effective);
   if (!effective) return undefined;
   if (scope === "provider_turn" && effective.inputTokens !== undefined) {
-    session.activeInputMeter = { tokens: effective.inputTokens, source: effective.estimated === true ? "estimated" : "reported" };
+    session.inputMeter = { tokens: effective.inputTokens, source: effective.estimated === true ? "estimated" : "reported" };
   }
   runUsage.add(effective);
-  if (!session.activeLedger) {
+  if (!session.runScope?.ledger) {
     await chargeAncestor(session, model, effective);
     return effective;
   }
@@ -167,9 +167,9 @@ async function meterUsage(
     ...row,
     usage: effective,
     recordedAt: new Date().toISOString(),
-    ...session.activeOwnership,
+    ...session.runScope?.ownership,
   };
-  await session.activeLedger.appendUsage(redactRunLedgerRecord(usageRecord, session.activeRedactor));
+  await session.runScope?.ledger.appendUsage(redactRunLedgerRecord(usageRecord, session.runScope?.redactor));
   await chargeAncestor(session, model, effective);
   return effective;
 }
@@ -181,7 +181,7 @@ async function meterUsage(
  * limits (if any) are still charged (plan 239 Task 8). A breach aborts the ancestor's run and throws here.
  */
 export async function chargeAncestor(session: RoundContext["session"], model: ModelConfig, usage: Usage): Promise<void> {
-  const seam = session.activeChargeTo;
+  const seam = session.runScope?.chargeTo;
   if (!seam) return;
   if (seam.recordUsage) await seam.recordUsage(model, usage, undefined, "child_run");
   else if (seam.recordSessionUsage) await seam.recordSessionUsage(model, usage);
@@ -374,10 +374,11 @@ export async function generateProviderTurn(
   toolResults: readonly ToolResult[] = [],
   attemptContext: TurnAttemptContext = {},
 ): Promise<ProviderTurnResult> {
-  session.activeLimits!.charge("maxProviderAttempts");
-  session.activeLimits!.charge("maxRequestBytes", requestBytes(request));
+  const run = session.runScope!;
+  run.limits.charge("maxProviderAttempts");
+  run.limits.charge("maxRequestBytes", requestBytes(request, session.requestPartSizes));
   const startedAt = performance.now();
-  const providerId = session.activeProvider?.id ?? request.model.provider;
+  const providerId = run.provider?.id ?? request.model.provider;
   const buildMetadata = (extra: Omit<ProviderTurnMetadata, "providerId" | "model"> = {}) =>
     createProviderTurnMetadata(request, providerId, { attempt, ...extra });
   session.emit({
@@ -391,7 +392,7 @@ export async function generateProviderTurn(
   const content: ContentBlock[] = [];
   const calls: ToolCallContent[] = [];
   const toolDeltas: ToolCallDeltaContent[] = [];
-  const callIds = (session.activeToolCallIds ?? new RunToolCallIds()).turn();
+  const callIds = (session.runScope?.toolCallIds ?? new RunToolCallIds()).turn();
   let messageId: string | undefined;
   let started = false;
   let usage: Usage | undefined;
@@ -399,7 +400,7 @@ export async function generateProviderTurn(
   let usageRecorded = false;
   let effectiveUsage: Usage | undefined;
   // `limits.bufferOutput` (plan 228 Task 2): held until usage is charged; otherwise each delta goes out live.
-  const bufferedOutput: import("../../contracts.js").AgentEvent[] | undefined = session.activeLimitOutputBuffer ? [] : undefined;
+  const bufferedOutput: import("../../contracts.js").AgentEvent[] | undefined = session.runScope?.limitOutputBuffer ? [] : undefined;
   const emitOutput = (event: import("../../contracts.js").AgentEvent) => {
     if (bufferedOutput) bufferedOutput.push(event);
     else session.emit(event);
@@ -413,20 +414,24 @@ export async function generateProviderTurn(
   };
   const turnAbort = new AbortController();
   const cleanupTurn = bridgeAbort(signal, turnAbort);
-  session.activeProviderTurnAbort = turnAbort;
-  if (session.pendingSoftInterrupt) {
-    session.pendingSoftInterrupt = false;
+  run.providerTurnAbort = turnAbort;
+  if (run.softInterrupt) {
+    run.softInterrupt = false;
     turnAbort.abort(new SteerSoftInterrupt());
   }
   const turnRequest = { ...request, signal: turnAbort.signal };
   try {
     throwIfAborted(turnAbort.signal);
-    const provider = session.activeProvider!;
+    const provider = run.provider!;
     const runtime = tryAgentRuntime(session.agent);
     // The object each provider receives is bound to this run's session and principal, so a credential resolve that
     // passes it on learns who the call is for (`CredentialContext`). Bound at the call, after every `model.call` copy,
     // and revoked when the stream settles.
-    const caller = { sessionId: session.id, principal: session.activePrincipal ?? session.agent.config.principal };
+    const caller = {
+      sessionId: session.id,
+      principal: session.runScope?.principal ?? session.agent.config.principal,
+      signal: turnAbort.signal,
+    };
     // Plan 245 Task 5: every thinking block is stamped with the provider of the request that produced it — this inner
     // request, not the outer one, since a `model.call` handler may answer from another model.
     const call = (target: ModelProvider, request: ProviderRequest) =>
@@ -444,7 +449,7 @@ export async function generateProviderTurn(
     );
     for await (const event of stream) {
       throwIfAborted(turnAbort.signal);
-      session.activeLimits!.charge("maxResponseBytes", providerEventBytes(event));
+      run.limits.charge("maxResponseBytes", providerEventBytes(event));
       if (event.type === "error") throw new ProviderTurnFailure(event.error, started);
       if (event.type === "usage") usage = event.usage;
       if (event.type === "done") {
@@ -562,6 +567,6 @@ export async function generateProviderTurn(
     throw new ProviderTurnFailure(info, started);
   } finally {
     cleanupTurn();
-    if (session.activeProviderTurnAbort === turnAbort) session.activeProviderTurnAbort = undefined;
+    if (run.providerTurnAbort === turnAbort) run.providerTurnAbort = undefined;
   }
 }

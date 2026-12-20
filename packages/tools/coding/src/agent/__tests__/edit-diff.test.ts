@@ -10,6 +10,7 @@ import {
   spliceReplacementsIntoOriginal,
   stripBom,
 } from "../edit-diff.js";
+import { legacyGenerateChangedLinePreview, legacyGenerateDiffString, legacyGenerateUnifiedPatch } from "./edit-diff-legacy.js";
 
 test("normalizeToLF", () => {
   assert.equal(normalizeToLF("a\r\nb\rc"), "a\nb\nc");
@@ -198,4 +199,59 @@ test("applyEditsToNormalizedContent: no-match needle shorter than 4 chars keeps 
     () => applyEditsToNormalizedContent("ab\nab\n", [{ oldText: "ab\nmore", newText: "y" }], "f"),
     (err: Error) => !/Nearby:/.test(err.message),
   );
+});
+
+/** Deterministic PRNG (mulberry32) so a failing case is reproducible from its seed. */
+function prng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function randomEditPair(seed: number): [string, string] {
+  const random = prng(seed);
+  const pick = (n: number) => Math.floor(random() * n);
+  const words = ["a", "b", "c", "", "  x", "line"];
+  const lines = Array.from({ length: pick(40) }, () => words[pick(words.length)] + (random() < 0.3 ? String(pick(5)) : ""));
+  const after = [...lines];
+  for (let k = 0, n = 1 + pick(4); k < n; k++) {
+    const at = pick(after.length + 1);
+    const op = pick(3);
+    if (op === 0) after.splice(at, 0, `new${pick(9)}`);
+    else if (op === 1) after.splice(at, 1 + pick(3));
+    else after.splice(at, 1, `chg${pick(9)}`);
+  }
+  const join = (xs: string[]) => xs.join("\n") + (random() < 0.5 ? "\n" : "");
+  return [join(lines), join(after)];
+}
+
+test("edit_outputs_unchanged: one patch renders byte-identical diff, patch and preview", () => {
+  const fixtures: Array<[string, string]> = [
+    ["a\nb\nc", "a\nB\nc"],
+    ["a\nb\n", "a\nB\n"],
+    ["x\ny", "x\ny\nz"],
+    ["only", ""],
+    ["", "new\n"],
+    [
+      Array.from({ length: 60 }, (_, i) => `line ${i + 1}`).join("\n"),
+      Array.from({ length: 60 }, (_, i) => (i === 5 || i === 50 ? `LINE ${i + 1}` : `line ${i + 1}`)).join("\n"),
+    ],
+  ];
+  for (let seed = 1; seed <= 3000; seed++) fixtures.push(randomEditPair(seed));
+  let compared = 0;
+  for (const [before, after] of fixtures) {
+    if (before === after) continue;
+    const label = JSON.stringify([before, after]);
+    assert.equal(generateUnifiedPatch("f.txt", before, after), legacyGenerateUnifiedPatch("f.txt", before, after), label);
+    assert.deepEqual(generateDiffString(before, after), legacyGenerateDiffString(before, after), label);
+    assert.deepEqual(generateChangedLinePreview(before, after), legacyGenerateChangedLinePreview(before, after), label);
+    assert.deepEqual(generateChangedLinePreview(before, after, 1, 5), legacyGenerateChangedLinePreview(before, after, 1, 5), label);
+    compared++;
+  }
+  assert.ok(compared > 2500, `compared ${compared}`);
 });

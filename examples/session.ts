@@ -6,7 +6,7 @@ import { mockProvider, providerDone, providerTextDelta } from "@arnilo/prism/tes
  * session; `agent.session({ id })` reopens it through the `store` slot; `run` resolves to a `RunResult`
  * whose `status` is completed | stopped | suspended | failed | aborted, and a failed run returns instead
  * of throwing. Imports only `@arnilo/prism` and `@arnilo/prism/testing`. Network-free.
- * Run: npm run build:core && node examples/session.ts
+ * Run: bun examples/session.ts
  */
 
 export async function demo(): Promise<Record<string, unknown>> {

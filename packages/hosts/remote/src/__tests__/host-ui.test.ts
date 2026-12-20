@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { SessionEntry } from "@arnilo/prism";
-import { bindRemoteHostUi, decisionFromAnswer } from "../host-ui.js";
-import { pendingDecisionsOf, remoteHostUi } from "../index.js";
+import { bindRemoteHostUi } from "../host-ui.js";
+import { remoteHostUi } from "../index.js";
 import { connectTestClient, gatedAgent } from "./helpers.js";
 
 describe("remoteHostUi", () => {
@@ -58,43 +57,5 @@ describe("remoteHostUi", () => {
     const withSecret = await connectTestClient(agent2, ui2, () => ({ status: "answered" }), { hostUi: true, "hostUi.secret": true });
     expect(await ui2.request({ kind: "secret", title: "key", ref: "keyring:k" })).toEqual({ status: "answered" } as never);
     await withSecret.served.close();
-  });
-});
-
-describe("pending decisions", () => {
-  const suspended = (runId: string, ids: string[]): SessionEntry =>
-    ({
-      id: `s-${runId}`,
-      sessionId: "s",
-      runId,
-      timestamp: "t",
-      kind: "suspended_run",
-      data: { malformed: true, ids },
-    }) as never;
-
-  test("pending_tip_rule_ignores_stale_suspension", async () => {
-    const first = gatedAgent({});
-    const agent = await first.build();
-    const session = await agent.session();
-    await session.run("go");
-    const entries = await session.entries();
-    expect(pendingDecisionsOf(entries)).toHaveLength(1);
-    const later: SessionEntry = { id: "later", sessionId: session.id, timestamp: "t", kind: "message", data: {} } as never;
-    expect(pendingDecisionsOf([...entries, later])).toEqual([]);
-    const state: SessionEntry = { id: "ps", sessionId: session.id, timestamp: "t", kind: "package_state", data: {} } as never;
-    expect(pendingDecisionsOf([...entries, state])).toHaveLength(1);
-    expect(pendingDecisionsOf([suspended("r", ["a"])])).toEqual([]);
-  });
-
-  test("decision_mapping", () => {
-    const approval = { approvalId: "a", kind: "tool_approval" as const, scope: {}, reason: "r" };
-    expect(decisionFromAnswer(approval, { status: "answered", value: true })).toEqual({ approvalId: "a", outcome: "allow_once" });
-    expect(decisionFromAnswer(approval, { status: "answered", value: false })?.outcome).toBe("reject_once");
-    expect(decisionFromAnswer(approval, { status: "dismissed" })?.outcome).toBe("reject_once");
-    expect(decisionFromAnswer(approval, { status: "unavailable" })).toBeUndefined();
-    const ask = { approvalId: "e", kind: "elicitation" as const, scope: {}, reason: "q" };
-    expect(decisionFromAnswer(ask, { status: "answered", value: '{"selectedId":"x"}' })?.elicitation).toEqual({ selectedId: "x" });
-    expect(decisionFromAnswer(ask, { status: "answered", value: "not json" })).toBeUndefined();
-    expect(decisionFromAnswer(ask, { status: "answered", value: "[1]" })).toBeUndefined();
   });
 });

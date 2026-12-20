@@ -12,7 +12,7 @@ This is a host library, not a native package: import it in the host; do not add 
 
 ## What it does
 
-- `serveAgent(agent, { transport, authenticate?, ownershipFor?, operator?, allowModifiedArguments?, hostUi?, resumeAuthority?, limits?, endpointId? })` serves any `Agent` over `prism.remote/1`: open, list, and resume sessions; `run` with events streamed as unchanged `run.event` notifications, then `run.settled`; `steer`, `abort`, `commands.*`, `inspect`, `models.list`, and `sessions.messages`.
+- `serveAgent(agent, { transport, authenticate?, authorize?, ownershipFor?, operator?, allowModifiedArguments?, hostUi?, resumeAuthority?, limits?, endpointId? })` serves any `Agent` over `prism.remote/1`: open, list, and resume sessions; `run` with events streamed as unchanged `run.event` notifications, then `run.settled`; `steer`, `abort`, `commands.*`, `inspect`, `models.list`, and `sessions.messages`.
 - `remoteHostUi()` is a plain `HostUi`. Create the agent with it as `host.ui` and pass the same object to `serveAgent({ hostUi })`. Session-scoped requests route to a connection of the session's owning principal; agent-scoped requests (`sessionId` absent) route only to operator connections (`operator(principal) === true`, or single-principal connections). With no matching connection, or after a disconnect, it answers `unavailable`, so the kernel suspends the run durably (`suspended_run`). Package requests that do not suspend fail closed under their own contract.
 - When the owning principal next initializes or reopens a suspended session, the server sends one `hostUi.request` per pending decision (read from the session's branch, so it works after a restart). The answers become `session.resume(decisions)`.
 - Notifications for a run can arrive before the `run` response. Route them by `sessionId`.
@@ -39,6 +39,7 @@ Serve an agent in another process, connect a workflow to a remote worker, or rou
 | `hostUi` | `HostUi` from `remoteHostUi()` | absent | Same object used as the agent's `host.ui`. |
 | `resumeAuthority` | `RemoteResumeAuthority` | absent | Host-owned resume coordinator shared with other entry points, such as a headless router. |
 | `authenticate` | `(Request) => { principal } \| undefined`, optionally async | bearer auth | Network authentication override; throwing denies access. |
+| `authorize` | `RemoteAuthorize` (`({ principal?, method, params, sessionId? }) => boolean \| Promise<boolean>`) | absent | Optional per-method authorizer checked before every dispatched RPC request, before `initialize` includes `agent.inspection` (with `method: "inspect"`), and before reconnect/reopen pending-decision auto-resume (with `method: "sessions.resume"`). Refusal or throw fails closed (`forbidden`, `-32016`; `initialize` omits `inspection`; auto-resume leaves decisions pending). |
 | `ownershipFor` | `(principal: Principal) => OwnershipScope` | `{ userId: principalKeyOf(principal) }` (no `userId` when the agent's own `ownership` sets one) | Derives the kernel `OwnershipScope` for an authenticated principal across `sessions.open`, `sessions.list`, `run`, `sessions.resume`, and pending-decision resume. `() => ({})` turns principal isolation of stored sessions off: every principal shares them. |
 | `operator` | `(principal: Principal) => boolean` | absent | Marks a principal as an operator allowed to receive agent-scoped `hostUi` requests and `agent.event` notifications. |
 | `allowModifiedArguments` | `boolean` | `false` | Allows clients to send `Decision.modifiedArguments` in `sessions.resume` (re-gated by the kernel before execution). |
@@ -53,8 +54,8 @@ Network `transport` fields:
 | `hostname` | string | `127.0.0.1` | Non-loopback requires `authenticate`. |
 | `port` | number | `0` | Ephemeral port. |
 | `token` | secret ref only (`env:` / `keyring:`) | generated | Resolved once; literals refused. |
-| `allowedHosts` | string[] | loopback hosts with bound port | Exact Host allow-list. |
-| `allowedOrigins` | string[] | loopback HTTP origins | Exact Origin allow-list when Origin is present. |
+| `allowedHosts` | string[] | loopback hosts with bound port | Exact Host allow-list. An empty list refuses every request. |
+| `allowedOrigins` | string[] | loopback HTTP origins | Exact Origin allow-list when Origin is present. An empty list refuses every request. |
 | `maxRequestBytes` | number | `limits.maxFrameBytes` | Can narrow, never exceed the frame cap. |
 
 Stdio accepts optional `input` and `output`, defaulting to process stdin/stdout. Keep stdout reserved for protocol frames.
@@ -78,7 +79,8 @@ Network endpoint `token` is the resolved bearer value (for example `served.token
 | --- | --- | --- | --- |
 | `maxFrameBytes` | 1,048,576 | 16,777,216 | UTF-8 bytes per frame (minimum 1024). |
 | `maxConnections` | 64 | 1024 | Network connections. |
-| `keepAliveMs` | 15,000 | 60,000 | SSE keep-alive interval. |
+| `keepAliveMs` | 15,000 | 60,000 | Idle time before an SSE keep-alive comment. |
+| `maxStalledMs` | 30,000 | none | An HTTP event stream whose client reads nothing for this long is closed. |
 | `maxConcurrentRequests` | 16 | 256 | Concurrent inbound handlers. |
 | `maxPendingRequests` | 64 | 1024 | Outstanding outbound requests. |
 | `maxQueuedEvents` | 1000 | 100,000 | Queued transport events. |
@@ -91,17 +93,19 @@ All limits are positive safe integers, and the host's value is the cap. Slow con
 
 JSON-RPC 2.0 frames negotiate `prism.remote/1` in `initialize`. Unsupported versions fail with `protocol_unsupported` before sessions open. Capabilities are the intersection of both peers' known `hostUi`, `hostUi.secret`, `agentEvents`, and `settled.compact` flags; unknown flags are ignored.
 
+A connection initializes once. A second `initialize`, after or while the first succeeds, gets `invalid_request` (`-32600`, "already initialized") and changes nothing: the host-UI binding, the `agent.event` subscription and the `authorize` result of the first stay. A failed `initialize` (`protocol_unsupported`, `invalid_params`) may be retried. Over HTTP, a `POST /rpc` body that is not a JSON-RPC 2.0 object is answered `400` with a JSON-RPC `invalid_frame` error (`-32600`, id `null`).
+
 | Method | Direction | Behavior |
 | --- | --- | --- |
-| `initialize` | client → server | Protocol, capabilities, the client's inbound `maxFrameBytes` (optional, at least 1024), endpoint and agent descriptors. |
+| `initialize` | client → server | Protocol, capabilities, the client's inbound `maxFrameBytes` (optional, at least 1024), endpoint and agent descriptors (`agent.inspection` is omitted when `authorize` refuses `inspect`). |
 | `sessions.open` | client → server | Create or reopen a session, optionally with parent links. An id the principal already holds returns that handle without reopening it. |
 | `sessions.close` | client → server | Close and forget the principal's handle (`session_not_found` for another principal's id). The proxy's `Session.close()` sends it and ignores `method_not_found` from an older server. |
 | `sessions.list` | client → server | List sessions with a query. |
 | `sessions.resume` | client → server | Resume pending decisions. |
 | `sessions.continue` | client → server | `Session.continue()`: a run with no new input on a branch that owes a model turn. Rejects with `nothing_to_continue` when nothing is owed; the proxy turns that into `SessionContinueError`. |
 | `sessions.messages` | client → server | Read branch messages. |
-| `run` | client → server | Start a run; returns run id. |
-| `steer` | client → server | Steer an active session. |
+| `run` | client → server | Start a run; returns run id. `input` is a string or `user` messages whose content blocks are `text`, `image`, `audio`, `file`, `document` or `video`; any other role or block type is `invalid_params` naming the field (for example `input[0].role must be "user"`). History comes from the session store. |
+| `steer` | client → server | Steer an active session. `input` follows the `run` rule. |
 | `abort` | client → server | Abort an active session. |
 | `commands.list` | client → server | List command descriptors. |
 | `commands.run` | client → server | Run a command, optionally in a session. |
@@ -184,11 +188,11 @@ The default bind is `127.0.0.1` on an ephemeral port, with a random 32-byte bear
 
 Authorization travels only in `Authorization: Bearer`, never query parameters. Browser WebSocket clients cannot set this header: use a host authentication hook or HTTP with SSE. The client rejects credential-bearing URLs and redirects.
 
-Host matching includes the port and is exact, case insensitive. Default allowed hosts are `127.0.0.1:<port>`, `localhost:<port>`, and `[::1]:<port>`. Default allowed origins are their `http://` origins. Missing Origin is accepted; a present unlisted Origin is rejected. Set `allowedHosts`/`allowedOrigins` on the transport to customize; an explicit empty list disables that gate, matching the MCP host library.
+Host matching includes the port and is exact, case insensitive. Default allowed hosts are `127.0.0.1:<port>`, `localhost:<port>`, and `[::1]:<port>`. Default allowed origins are their `http://` origins. Missing Origin is accepted; a present unlisted Origin is rejected. Set `allowedHosts`/`allowedOrigins` on the transport to customize; an explicit empty list refuses every request. The gate is the host kit's `hostOriginGate` ([kit](../kit/README.md)).
 
-`maxRequestBytes` defaults to `limits.maxFrameBytes` and can only narrow it. Bodies are capped while reading. Authentication, Host and Origin gates run before dispatch, including WebSocket upgrades. Errors use fixed codes and do not echo credentials or hook errors.
+`maxRequestBytes` defaults to `limits.maxFrameBytes` and can only narrow it. Bodies are capped while reading. Authentication, Host and Origin gates run before dispatch, including WebSocket upgrades. Errors use fixed codes and do not echo credentials or hook errors. A handler failure that is not a `RemoteError` answers `internal_error` with the text `Internal error` and `data.correlationId`; the original message and cause go to the agent's `host.log` under that id.
 
-`limits.maxConnections` defaults to 64 (hard maximum 1024); `limits.keepAliveMs` defaults to 15000 (hard maximum 60000). SSE comments keep the stream alive, and cancellation releases its dispatcher and HostUi binding. Queues and WebSocket backpressure are bounded; slow consumers disconnect.
+`limits.maxConnections` defaults to 64 (hard maximum 1024); `limits.keepAliveMs` defaults to 15000 (hard maximum 60000). An SSE comment is sent after `keepAliveMs` of idle time, and cancellation releases its dispatcher and HostUi binding. A full SSE buffer (`maxQueuedEvents` frames) makes the sender wait; a client that reads nothing for `limits.maxStalledMs` (default 30000) is disconnected. Queues and WebSocket backpressure are bounded.
 
 ## Multi-user deployments
 
@@ -196,13 +200,16 @@ Every connection opened on a served agent is partitioned by its authenticated `P
 
 - **Session isolation floor:** `ServerState.sessions` is keyed by principal and session id, backed by an $O(1)$ `sessionOwners` map. For sessions open in this process, independently of `ownershipFor`, any wire call (`sessions.open(id)`, `sessions.messages`, `run`, `steer`, `abort`, `sessions.resume`, `sessions.continue`, or `commands.run` with `sessionId`) for a session owned by another principal rejects with `session_not_found`.
 - **Kernel ownership scope (`ownershipFor`):** Sessions in the store, including ones evicted, written before a restart, or written by another replica, are isolated by the kernel ownership scope. With `authenticate` set and no `ownershipFor`, the scope is `{ userId: principalKeyOf(principal) }`, minus a `userId` the agent's own `ownership` already sets; `ownershipFor: () => ({})` shares sessions between principals. The scope is passed into `sessions.open` (`SessionOptions.ownership`), `sessions.list` (stripping any client-supplied ownership keys), `run`, `sessions.resume`, `sessions.continue`, and reconnect pending-decision resume (`RunOptions.ownership`).
-- **Owner-routed `remoteHostUi` and pending delivery:** Requests carrying `request.sessionId` route in $O(1)$ to a bound connection of that session's owning principal, or return `unavailable` (suspending the run durably) if that principal has no bound connection. On connect, `deliverPending` delivers only the connecting principal's suspended sessions.
+- **Owner-routed `remoteHostUi` and pending delivery:** Requests carrying `request.sessionId` route in $O(1)$ to a bound connection of that session's owning principal, or return `unavailable` (suspending the run durably) if that principal has no bound connection. On connect, `deliverPending` delivers only the connecting principal's suspended sessions. When `authorize` is configured, this reconnect/reopen auto-resume path runs through the same `"sessions.resume"` policy: it checks `authorize({ principal, method: "sessions.resume", params: { sessionId }, sessionId })` before sending `hostUi.request` prompts and re-checks with `params: { sessionId, decisions }` before resuming; a refusal or throw leaves pending decisions unresumed.
+- **Per-method authorization (`authorize`):** Recommended on every multi-user deployment. `authorize({ principal?, method, params, sessionId? })` runs before every dispatched request (`commands.list`, `commands.run`, `inspect`, `models.list`, `sessions.open`, `sessions.close`, `sessions.list`, `sessions.messages`, `sessions.resume`, `sessions.continue`, `run`, `steer`, `abort`), independently before `initialize` projects `agent.inspection` (`method: "inspect"`), and on reconnect/reopen pending-decision auto-resume (`method: "sessions.resume"`). A refusal or thrown error answers JSON-RPC `-32016` (`forbidden`) and runs nothing; for `initialize`, a refused `inspect` omits `agent.inspection` rather than failing the connection (and `connectAgent` falls back to `[]` if `commands.list` is forbidden). Session visibility boundaries still answer `session_not_found` (`-32010`), never `forbidden`. Without `authorize`, behavior is unchanged.
 - **Operator-only agent-scoped requests and events (`operator`):** `hostUi` requests without a `sessionId` and `agent.event` notifications without a `sessionId` (or from host-local sessions not owned by a remote principal) route only to connections where `operator(principal) === true` (or single-principal connections). Session-scoped `agent.event` notifications (`session.opened`, `background.*`) reach only that session's owning principal.
 
 ```ts
 serveAgent(agent, {
   transport: { kind: "websocket", hostname: "0.0.0.0", port: 8443 },
   authenticate: verifyJwt,
+  authorize: ({ principal, method }) =>
+    (method !== "commands.run" && method !== "inspect" && method !== "models.list") || principal?.kind === "service",
   ownershipFor: (p) => ({ userId: p.id }),
   operator: (p) => p.kind === "service",
   hostUi,

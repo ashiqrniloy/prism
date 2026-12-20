@@ -1,10 +1,11 @@
 import type { Database } from "bun:sqlite";
 import { closeSync, openSync } from "node:fs";
+import type { JsonValue } from "@arnilo/prism";
 import { assertAccessConstraint, assertAccessGrants, assertAuthorizationTenant, grantAllows, sourceIdFromRecord } from "../acl.js";
 import { ASSOCIATION_INDEX_VERSION, associationNodes, associationNoteId, noteAssociationNode } from "../association.js";
 import { resolveDirectoryAsOf, resolveDirectoryLimit } from "../directory.js";
 import { MemoryValidationError } from "../errors.js";
-import { lexicalFields, lexicalQueryTerms } from "../lexical.js";
+import { LEXICAL_ANALYZER_VERSION, lexicalFields, lexicalQueryTerms } from "../lexical.js";
 import { assertInvalidationBatch, assertShareGrant, HARD_LINEAGE_EDGES, recordBlocked } from "../lineage.js";
 import {
   compareMemoryRecord,
@@ -27,6 +28,7 @@ import type {
   MemoryVectorMetadataPage,
   MemoryVectorRecord,
   ScopeCounterKey,
+  ScopeMarkKey,
   SourceAccessGrant,
   VectorLexicalQuery,
   VectorListResourcesQuery,
@@ -40,8 +42,10 @@ import {
   assertRecordEmbedding,
   assertTextLimit,
   cosineSimilarity,
+  encodeScopeMark,
   requireNonEmptyString,
   requireScope,
+  scopeMarkArgs,
 } from "../util.js";
 import {
   buildSqliteLexicalDdl,
@@ -49,6 +53,7 @@ import {
   buildSqliteMemoryV3Migration,
   buildSqliteMemoryV5Migration,
   buildSqliteMemoryV6Migration,
+  buildSqliteMemoryV7Migration,
   SQLITE_MEMORY_APPLICATION_ID,
   SQLITE_MEMORY_SCHEMA_VERSION,
 } from "./ddl.js";
@@ -81,6 +86,15 @@ function writeAssociationRows(
 }
 
 /** Empty the association index and re-derive it from every stored note; runs inside the caller's transaction. */
+/** Every row's analyzed fields, written again by this analyzer version. */
+function reanalyzeLexicalRows(database: Database): void {
+  const update = database.query("UPDATE semantic_memory SET lex_text=?, lex_keys=?, lex_cues=? WHERE rowid=?");
+  for (const row of database.query<{ rowid: number; record: string }, []>("SELECT rowid, record FROM semantic_memory").all()) {
+    const fields = lexicalFields(decode<MemoryVectorRecord>(row.record));
+    update.run(fields.body, fields.keys, fields.cues, row.rowid);
+  }
+}
+
 function rebuildAssociationRows(database: Database): number {
   database.exec("DELETE FROM semantic_memory_assoc");
   let written = 0;
@@ -177,10 +191,12 @@ export async function createSqliteMemoryStores(options: SqliteMemoryStoresOption
         const tables = openedDb.query("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").all();
         if (app === 0 && version === 0 && tables.length === 0) {
           openedDb.exec(buildSqliteMemoryDdl());
-          openedDb.query("INSERT INTO memory_config (id, dimensions) VALUES (1, ?)").run(dimensions ?? null);
+          openedDb
+            .query("INSERT INTO memory_config (id, dimensions, lexical_version) VALUES (1, ?, ?)")
+            .run(dimensions ?? null, LEXICAL_ANALYZER_VERSION);
         } else if (app !== SQLITE_MEMORY_APPLICATION_ID) {
           throw new MemoryValidationError("Unknown SQLite memory schema");
-        } else if (version === 2 || version === 3 || version === 4 || version === 5) {
+        } else if (version === 2 || version === 3 || version === 4 || version === 5 || version === 6) {
           if (version === 2) openedDb.exec(buildSqliteMemoryV3Migration());
           // v5: drop the two-field index, re-analyze every row into the three fields, then build the new index once.
           const hasCues = openedDb
@@ -189,12 +205,7 @@ export async function createSqliteMemoryStores(options: SqliteMemoryStoresOption
             .some((column) => column.name === "lex_cues");
           if (version < 5) {
             openedDb.exec(buildSqliteMemoryV5Migration("semantic_memory", !hasCues));
-            const all = openedDb.query<{ rowid: number; record: string }, []>("SELECT rowid, record FROM semantic_memory");
-            const update = openedDb.query("UPDATE semantic_memory SET lex_text=?, lex_keys=?, lex_cues=? WHERE rowid=?");
-            for (const row of all.all()) {
-              const fields = lexicalFields(decode<MemoryVectorRecord>(row.record));
-              update.run(fields.body, fields.keys, fields.cues, row.rowid);
-            }
+            reanalyzeLexicalRows(openedDb);
             openedDb.exec(buildSqliteLexicalDdl());
             openedDb.exec("INSERT INTO semantic_memory_fts(semantic_memory_fts) VALUES ('rebuild')");
           }
@@ -203,7 +214,13 @@ export async function createSqliteMemoryStores(options: SqliteMemoryStoresOption
             .query<{ name: string }, []>("PRAGMA table_info(memory_config)")
             .all()
             .some((column) => column.name === "association_version");
-          openedDb.exec(buildSqliteMemoryV6Migration("semantic_memory", !hasAssociationVersion));
+          if (version < 6) openedDb.exec(buildSqliteMemoryV6Migration("semantic_memory", !hasAssociationVersion));
+          // v7: the analyzer version column arrives NULL, so the check below re-analyzes every row once.
+          const hasLexicalVersion = openedDb
+            .query<{ name: string }, []>("PRAGMA table_info(memory_config)")
+            .all()
+            .some((column) => column.name === "lexical_version");
+          if (!hasLexicalVersion) openedDb.exec(buildSqliteMemoryV7Migration());
           openedDb.exec(`PRAGMA user_version = ${SQLITE_MEMORY_SCHEMA_VERSION}`);
         } else if (version !== SQLITE_MEMORY_SCHEMA_VERSION) {
           throw new MemoryValidationError("Unknown SQLite memory schema");
@@ -212,11 +229,17 @@ export async function createSqliteMemoryStores(options: SqliteMemoryStoresOption
           "CREATE INDEX IF NOT EXISTS semantic_memory_session ON semantic_memory(tenant_id,resource_id,thread_id,json_extract(record,'$.metadata.fabric.session'),json_extract(record,'$.metadata.fabric.tRef'),id)",
         );
         const stored = openedDb
-          .query<{ dimensions: number | null; association_version: number | null }, []>(
-            "SELECT dimensions, association_version FROM memory_config WHERE id = 1",
+          .query<{ dimensions: number | null; association_version: number | null; lexical_version: number | null }, []>(
+            "SELECT dimensions, association_version, lexical_version FROM memory_config WHERE id = 1",
           )
           .get();
         if (!stored) throw new MemoryValidationError("Missing SQLite memory configuration");
+        // The analyzed fields are derived: written by another analyzer version, every row is analyzed again here (the
+        // FTS triggers follow each update), in the open transaction.
+        if (stored.lexical_version !== LEXICAL_ANALYZER_VERSION) {
+          reanalyzeLexicalRows(openedDb);
+          openedDb.query("UPDATE memory_config SET lexical_version = ? WHERE id = 1").run(LEXICAL_ANALYZER_VERSION);
+        }
         // The association index is derived: built by another version, or with the setting flipped, it is rebuilt here.
         const associationVersion = associations ? ASSOCIATION_INDEX_VERSION : null;
         if (stored.association_version !== associationVersion) {
@@ -268,8 +291,23 @@ export async function createSqliteMemoryStores(options: SqliteMemoryStoresOption
     };
   }
   function counterArgs(key: ScopeCounterKey): [string, string, string] {
-    if (key.name !== "sessions") throw new MemoryValidationError("unknown scope counter name");
+    if (key.name !== "sessions" && key.name !== "changes") throw new MemoryValidationError("unknown scope counter name");
     return [requireNonEmptyString(key.tenantId, "tenantId"), requireNonEmptyString(key.resourceId, "resourceId"), key.name];
+  }
+  /** The change sequence (plan 221 Task 2): one tick per write call per resource, inside the write's transaction. */
+  function bumpChanges(resources: Iterable<readonly [string, string]>): void {
+    const seen = new Set<string>();
+    for (const [tenantId, resourceId] of resources) {
+      const key = `${tenantId}\u0000${resourceId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      database
+        .query(
+          `INSERT INTO memory_scope_counter (tenant_id, resource_id, name, value) VALUES (?, ?, 'changes', 1)
+           ON CONFLICT (tenant_id, resource_id, name) DO UPDATE SET value = value + 1`,
+        )
+        .run(tenantId, resourceId);
+    }
   }
   const scopeArgs = (scope: MemoryScope, thread = true): [string, string, string] => {
     const s = requireScope(scope, thread);
@@ -426,6 +464,7 @@ export async function createSqliteMemoryStores(options: SqliteMemoryStoresOption
               );
             if (associations) writeAssociationRows(database, scope, record);
           }
+          bumpChanges(records.map((record) => [record.tenantId, record.resourceId] as const));
         })
         .immediate();
       writeVersionChanged();
@@ -575,6 +614,7 @@ export async function createSqliteMemoryStores(options: SqliteMemoryStoresOption
                 .run(s.tenantId, s.resourceId, row.thread_id, row.id, noteAssociationNode(row.id));
               deleted += removed;
             }
+          if (deleted > 0) bumpChanges([[s.tenantId, s.resourceId]]);
           return deleted;
         })
         .immediate();
@@ -677,6 +717,8 @@ export async function createSqliteMemoryStores(options: SqliteMemoryStoresOption
               ...(hold ? { hold: true } : {}),
             });
           }
+          const target = requireScope(scope, true);
+          if (entries.length > 0) bumpChanges([[target.tenantId, target.resourceId]]);
         })
         .immediate();
     },
@@ -692,6 +734,8 @@ export async function createSqliteMemoryStores(options: SqliteMemoryStoresOption
             const prior = state<MemoryInvalidationRecord>(scope, "invalidation", id);
             if (prior && !prior.hold && prior.reason !== "legal_hold") removeState(scope, "invalidation", id);
           }
+          const target = requireScope(scope, true);
+          if (ids.length > 0) bumpChanges([[target.tenantId, target.resourceId]]);
         })
         .immediate();
     },
@@ -767,6 +811,29 @@ export async function createSqliteMemoryStores(options: SqliteMemoryStoresOption
           .map((row) => row.resource_id),
       );
     },
+    // Marks live in `memory_state` under the resource (thread ""), kind `mark` (plan 221 Task 2).
+    scopeMarks: {
+      async get(key: ScopeMarkKey, opts = {}) {
+        assertNotAborted(opts.signal);
+        const [tenantId, resourceId, name] = scopeMarkArgs(key);
+        const row = database
+          .query<{ value: string }, [string, string, string]>(
+            "SELECT value FROM memory_state WHERE tenant_id=? AND resource_id=? AND thread_id='' AND kind='mark' AND id=?",
+          )
+          .get(tenantId, resourceId, name);
+        return row ? (JSON.parse(row.value) as JsonValue) : undefined;
+      },
+      async set(key: ScopeMarkKey, value: JsonValue, opts = {}) {
+        assertNotAborted(opts.signal);
+        const [tenantId, resourceId, name] = scopeMarkArgs(key);
+        database
+          .query(
+            `INSERT INTO memory_state (tenant_id, resource_id, thread_id, kind, id, value) VALUES (?, ?, '', 'mark', ?, ?)
+             ON CONFLICT (tenant_id, resource_id, thread_id, kind, id) DO UPDATE SET value = excluded.value`,
+          )
+          .run(tenantId, resourceId, name, encodeScopeMark(value));
+      },
+    },
     scopeCounter: {
       async get(key: ScopeCounterKey, opts = {}) {
         assertNotAborted(opts.signal);
@@ -779,6 +846,7 @@ export async function createSqliteMemoryStores(options: SqliteMemoryStoresOption
       },
       async increment(key: ScopeCounterKey, opts = {}) {
         assertNotAborted(opts.signal);
+        if (key.name === "changes") throw new MemoryValidationError("the changes counter is advanced by the store's writes only");
         const row = database
           .query<{ value: number }, [string, string, string]>(
             `INSERT INTO memory_scope_counter (tenant_id, resource_id, name, value) VALUES (?, ?, ?, 1)

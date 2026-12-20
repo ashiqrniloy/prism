@@ -3,7 +3,7 @@ import type { JsonValue } from "@arnilo/prism";
 import { bridgeTools, createJsonRpcPeer, type DriverRunContext, JsonRpcError } from "@arnilo/prism/driver-kit";
 import type { AgentAdapter, EncodeContext, OutboundFrame, ProcessDriverConfig, RpcFrame } from "../adapter.js";
 import { ProcessDriverError } from "../errors.js";
-import type { Transport, TransportItem } from "./types.js";
+import { DEFAULT_MAX_LINE_BYTES, type Transport, type TransportItem } from "./types.js";
 
 const HIGH_WATER = 256;
 const LOW_WATER = 128;
@@ -93,6 +93,7 @@ export function jsonRpc(
     readable: child.stdout,
     writable: child.stdin,
     maxConcurrentRequests: 8,
+    maxLineBytes: ctx.config.maxLineBytes ?? DEFAULT_MAX_LINE_BYTES,
     onNotification: (method, params) => {
       const value = { jsonrpc: "2.0", method, ...(params === undefined ? {} : { params }) };
       push({ kind: "value", value }, Buffer.byteLength(JSON.stringify(value)));

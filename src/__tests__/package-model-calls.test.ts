@@ -15,6 +15,7 @@ import {
   definePackage,
   type ModelClient,
   type ModelProvider,
+  type ProviderEvent,
   type ProviderRequest,
   providerDone,
   providerTextDelta,
@@ -367,6 +368,78 @@ describe("package model calls (plan 225 Task 5)", () => {
     assert.ok(quotes.includes("pricey"), "the side call was priced by its own model id");
     const row = h.usageRows.find((entry) => entry.scope === "package_call");
     assert.ok(row?.usage.cost !== undefined && row.usage.cost > 0);
+    await h.agent.dispose();
+  });
+});
+
+/** Plan 256 Task 15: a package call whose stream fails on its first event closes that stream before it retries. */
+describe("package model call first-event errors (plan 256 Task 15)", () => {
+  /** A provider whose every stream opens with an `error` event; `returnThrowsFrom` makes `return()` throw from that call on. */
+  async function failingHarness(returnThrowsFrom = Number.POSITIVE_INFINITY) {
+    let open = 0;
+    let opened = 0;
+    let returns = 0;
+    const provider: ModelProvider = {
+      id: "mock",
+      generate: () => {
+        opened += 1;
+        open += 1;
+        let sent = false;
+        const iterator: AsyncIterator<ProviderEvent> = {
+          next: async () => {
+            if (sent) return { done: true, value: undefined };
+            sent = true;
+            return { done: false, value: { type: "error", error: { message: "provider down", retryable: true } } };
+          },
+          return: async () => {
+            open -= 1;
+            returns += 1;
+            if (returns >= returnThrowsFrom) throw new Error("return failed");
+            return { done: true, value: undefined };
+          },
+        };
+        return { [Symbol.asyncIterator]: () => iterator };
+      },
+    };
+    let client: ModelClient | undefined;
+    const caller = definePackage<any>({
+      name: "@acme/caller",
+      version: "1.0.0",
+      requires: { api: 2 },
+      capabilities: ["models"],
+      setup: ({ models }: any) => {
+        client = models.client();
+      },
+    });
+    const agent = await createAgent({
+      model,
+      packages: [providerPackage("mock-provider", [provider]), caller],
+      slots: { store: createMemorySessionStore() },
+      // Three retries (four attempts), no wait.
+      retry: { policy: { name: "test", decide: async ({ attempt }) => ({ retry: attempt < 4, delayMs: 0 }) } },
+    });
+    return { agent, call: () => client!.generate({ messages: [] }), counts: () => ({ open, opened }) };
+  }
+
+  const drain = async (stream: AsyncIterable<ProviderEvent>) => {
+    for await (const _event of stream);
+  };
+
+  it("first_event_error_closes_the_stream", async () => {
+    const h = await failingHarness();
+    await assert.rejects(drain(h.call()), (error: Error) => error.message.includes("provider down"));
+    assert.deepEqual(h.counts(), { open: 0, opened: 4 }, "every attempt's stream was closed");
+    await h.agent.dispose();
+  });
+
+  it("throwing_return_keeps_the_provider_error", async () => {
+    const h = await failingHarness(2);
+    await assert.rejects(drain(h.call()), (error: Error) => {
+      assert.match(error.message, /provider down/);
+      assert.doesNotMatch(error.message, /return failed/);
+      return true;
+    });
+    assert.deepEqual(h.counts(), { open: 0, opened: 4 }, "a throwing return() does not stop the retries");
     await h.agent.dispose();
   });
 });

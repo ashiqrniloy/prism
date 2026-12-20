@@ -1,6 +1,6 @@
-import { assertFiniteUnitInterval } from "./util.js";
 import { EvalError } from "./errors.js";
 import type { DefineScorerInput, Scorer } from "./types.js";
+import { assertFiniteUnitInterval } from "./util.js";
 
 /** Create a deterministic function scorer. */
 export function defineScorer<TInput = unknown, TExpected = unknown>(

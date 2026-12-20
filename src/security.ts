@@ -79,20 +79,27 @@ export async function assertPermission(policy: PermissionPolicy | undefined, req
   if (!decision.allowed) throw new PermissionDeniedError(request, decision);
 }
 
+/**
+ * A fixed permission policy keyed by `kind:target:action`.
+ *
+ * - `deny` always wins.
+ * - `allow`, when present, is a closed list: only listed keys are allowed. An empty
+ *   array allows nothing (fails closed). Presence decides, not size.
+ * - `allow` absent: everything not denied is allowed.
+ * - A boolean allows or denies every request.
+ */
 export function createStaticPermissionPolicy(
   options: { readonly allow?: readonly string[]; readonly deny?: readonly string[] } | boolean,
 ): PermissionPolicy {
   if (typeof options === "boolean") return { check: () => ({ allowed: options }) };
-  const allow = new Set(options.allow ?? []);
+  const allow = options.allow === undefined ? undefined : new Set(options.allow);
   const deny = new Set(options.deny ?? []);
   return {
     check(request) {
       const key = `${request.kind}:${request.target}:${request.action}`;
       if (deny.has(key)) return { allowed: false, reason: `Permission denied: ${key}` };
-      return {
-        allowed: allow.size === 0 || allow.has(key),
-        reason: allow.size && !allow.has(key) ? `Permission not allowed: ${key}` : undefined,
-      };
+      if (allow && !allow.has(key)) return { allowed: false, reason: `Permission not allowed: ${key}` };
+      return { allowed: true };
     },
   };
 }

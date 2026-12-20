@@ -72,6 +72,42 @@ describe("MCP transport helpers", () => {
     void createSecretRedactor;
   });
 
+  it("empty_allowed_hosts_denies and empty_allowed_origins_denies (HP-S5)", async () => {
+    for (const [options, headers, message] of [
+      [{ allowedHosts: [] }, { host: "evil.example" }, "Invalid Host header"],
+      [{ allowedOrigins: [] }, {}, "Invalid Origin header"],
+    ] as const) {
+      const handler = await createPrismMcpWebHandler(echoFactory, options);
+      open.push(handler);
+      // Before plan 262 an empty list turned the check off.
+      const response = await handler(new Request("https://example.test/mcp", { method: "GET", headers }));
+      assert.equal(response.status, 403);
+      assert.match(await response.text(), new RegExp(message));
+    }
+  });
+
+  it("internal_error_text_is_not_sent (HP-S6): fixed text and a correlation id; the logger gets the original", async () => {
+    const logged: Record<string, unknown>[] = [];
+    const log = (_message: string, data?: Readonly<Record<string, unknown>>) => void logged.push({ ...data });
+    const handler = await createPrismMcpWebHandler(echoFactory, {
+      logger: { debug: log, info: log, warn: log, error: log },
+      resolveAuthInfo: () => {
+        throw new Error("db password=hunter2 at 10.0.0.5");
+      },
+    });
+    open.push(handler);
+    const response = await handler(
+      new Request("https://example.test/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }),
+    );
+    assert.equal(response.status, 500);
+    const body = (await response.json()) as { error: { message: string; correlationId: string } };
+    assert.equal(body.error.message, "MCP request failed");
+    assert.doesNotMatch(JSON.stringify(body), /hunter2/);
+    assert.equal(logged.length, 1);
+    assert.equal(logged[0]?.message, "db password=hunter2 at 10.0.0.5");
+    assert.equal(logged[0]?.correlationId, body.error.correlationId);
+  });
+
   it("binds stateful Streamable HTTP sessions to host-validated identity", async () => {
     const handler = await createPrismMcpWebHandler(echoFactory, {
       allowedOrigins: ["https://example.test"],

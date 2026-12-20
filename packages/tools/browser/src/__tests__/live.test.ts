@@ -8,7 +8,7 @@
 import { afterAll as after, beforeAll as before, describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -46,6 +46,8 @@ describe.skipIf(!enabled)("protected Playwright browser matrix", () => {
   let browser: PlaywrightBrowser;
   let quarantine = "";
   let uploadRoot = "";
+  let hangingRequests = 0;
+  let hangingCancelled = 0;
 
   before(async () => {
     let playwright: typeof import("playwright-core");
@@ -65,6 +67,29 @@ describe.skipIf(!enabled)("protected Playwright browser matrix", () => {
 
     server = http.createServer((req, res) => {
       const url = req.url ?? "/";
+      if (url.startsWith("/burst-file")) {
+        res.writeHead(200, {
+          "content-type": "application/octet-stream",
+          "content-disposition": 'attachment; filename="burst.bin"',
+        });
+        res.end(Buffer.alloc(600_000, 1));
+        return;
+      }
+      if (url === "/burst") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end(
+          "<html><body><script>for(let i=0;i<6;i++){const a=document.createElement('a');a.href='/burst-file'+i;a.download='f'+i+'.bin';document.body.appendChild(a);a.click();}</script>burst</body></html>",
+        );
+        return;
+      }
+      if (url === "/hang") {
+        // Never answers; the request ends only when the browser cancels it.
+        hangingRequests += 1;
+        res.on("close", () => {
+          hangingCancelled += 1;
+        });
+        return;
+      }
       if (url.startsWith("/download.bin")) {
         res.writeHead(200, {
           "content-type": "application/octet-stream",
@@ -240,6 +265,64 @@ describe.skipIf(!enabled)("protected Playwright browser matrix", () => {
       assert.equal(released, true);
     } finally {
       await manager.closeSession("live-art");
+      await manager.close();
+    }
+  });
+
+  it("concurrent downloads respect maxDownloads and the aggregate byte cap (plan 264 Task 2, probe p7)", async () => {
+    const burstQuarantine = await mkdtemp(join(tmpdir(), "prism-pw-burst-"));
+    const manager = createBrowserManager({
+      browser,
+      limits: { closeGraceMs: 50, maxDownloads: 2, maxDownloadBytes: 1_000_000, maxDownloadAggregateBytes: 1_000_000 },
+      networkPolicy: { requireContainedProxy: false, allowLoopback: true },
+      downloads: { quarantine: burstQuarantine },
+    });
+    try {
+      await manager.open(own("live-burst"), { url: `${baseUrl}burst` });
+      // Six 600 KB downloads start at once; give every one time to finish or be refused.
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      const listed = manager.listDownloads("live-burst");
+      assert.ok(listed.length <= 1, `a 1 MB aggregate holds at most one 600 KB download, got ${listed.length}`);
+      const files = await readdir(burstQuarantine);
+      let bytes = 0;
+      for (const name of files) bytes += (await stat(join(burstQuarantine, name))).size;
+      assert.equal(files.length, listed.length, "refused downloads leave no partial file");
+      assert.ok(bytes <= 1_000_000, `bytes on disk: ${bytes}`);
+    } finally {
+      await manager.closeSession("live-burst");
+      await manager.close();
+      await rm(burstQuarantine, { recursive: true, force: true });
+    }
+  });
+
+  it("navigation_stops_on_abort (plan 264 Task 4)", async () => {
+    const manager = createBrowserManager({
+      browser,
+      limits: { closeGraceMs: 50, navigationTimeoutMs: 20_000 },
+      networkPolicy: { requireContainedProxy: false, allowLoopback: true },
+    });
+    try {
+      await manager.open(own("live-abort"), { url: baseUrl });
+      const before = hangingRequests;
+      const controller = new AbortController();
+      const started = Date.now();
+      setTimeout(() => controller.abort(), 300);
+      await assert.rejects(
+        manager.act(own("live-abort"), { action: "navigate", url: `${baseUrl}hang` }, { signal: controller.signal }),
+        /aborted/,
+      );
+      assert.ok(Date.now() - started < 5_000, "the abort answered at once");
+      assert.equal(hangingRequests, before + 1, "the navigation reached the server");
+      // Page.stopLoading cancels the pending request well before the 20 s navigation timeout.
+      await waitFor(
+        () => hangingCancelled,
+        (cancelled) => cancelled >= before + 1,
+        "the browser cancelled the hanging request",
+        { timeoutMs: 5_000 },
+      );
+      const opened = await manager.open(own("live-abort"));
+      assert.equal(opened.url, baseUrl, "the page is left as it was");
+    } finally {
       await manager.close();
     }
   });

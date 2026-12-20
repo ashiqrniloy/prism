@@ -18,10 +18,8 @@ import {
   providerError,
   providerTextDelta,
   providerThinkingDelta,
-  providerToolCall,
   providerToolCallDelta,
   providerUsage,
-  toolCallFromArgumentsText,
 } from "../../models/events.js";
 import {
   anthropicCacheEnabled,
@@ -31,10 +29,12 @@ import {
   resolvePromptCachePlan,
   systemCacheControlField,
 } from "../cache-helpers.js";
+import { cleanObject } from "../json.js";
 import {
   budgetProviderMedia,
   bytesToBase64,
   isPdfMediaType,
+  type ProviderMediaCache,
   rejectProviderMediaBlock,
   resolveProviderMediaMessages,
   serializePdfDocumentWireBlock,
@@ -47,6 +47,7 @@ import { withWireToolCallIds } from "../tool-call-ids.js";
 import { createToolNameMap, productToolName, type ToolNameMap, wireToolName } from "../tool-names.js";
 import { type BoundedStreamLimits, classifyProviderFailure, readSseEvents } from "../transport.js";
 import { normalizeUsage } from "../usage.js";
+import { createToolCallAccumulator, draftToolCall, type ToolCallDraft } from "./tool-accumulator.js";
 
 const DEFAULT_MAX_OUTPUT_TOKENS = 4096;
 
@@ -77,6 +78,10 @@ export interface AnthropicMessagesRouteHooks {
    * Claude API documents it; default off, so gateway routes keep failing closed (plan 235 F1).
    */
   readonly structuredOutput?: boolean;
+  /** Final body transform, applied last (after `extra`); `encode()` shows its result. */
+  readonly transformBody?: (body: JsonObject, request: ProviderRequest) => JsonObject;
+  /** The provider instance's media cache; URL entries are scoped by `request.options.sessionId` (plan 257 Task 10). */
+  readonly mediaCache?: ProviderMediaCache;
 }
 
 export interface AnthropicMessagesEventsOptions {
@@ -89,7 +94,7 @@ export interface AnthropicMessagesEventsOptions {
   readonly streamLimits?: BoundedStreamLimits;
 }
 
-interface PartialBlock {
+interface PartialBlock extends ToolCallDraft {
   type?: "tool_use" | "thinking" | "redacted_thinking";
   id?: string;
   name?: string;
@@ -139,57 +144,61 @@ export async function anthropicMessagesBody(request: ProviderRequest, hooks: Ant
       ? applyCacheControl(budgeted, breakpoints, { ttl, maxBreakpoints, hasTools })
       : (budgeted as readonly CacheControlledMessage[]);
 
-  const resolvedMedia = await resolveProviderMediaMessages(messages, request.model, { signal: request.signal });
+  const resolvedMedia = await resolveProviderMediaMessages(messages, request.model, {
+    signal: request.signal,
+    cache: hooks.mediaCache,
+    scope: { sessionId: request.options?.sessionId },
+  });
   const strip = hooks.stripOwnedCompat ?? stripOwnedCompat();
   const compatRest = strip(request.options?.compat);
   const resolvedEffort = (hooks.effort ?? resolveReasoningEffort)(request);
   const resolvedThinking = (hooks.thinking ?? resolveThinkingObject)(request);
-  return clean({
-    model: request.model.model,
-    messages: omitEmptyAssistantMessages(
-      await Promise.all(
-        messages
-          .filter((m) => m.role !== "system")
-          .map((message) => toMessage(message, request.model, preserveThinking, resolvedMedia, toolNames)),
-      ),
-    ),
-    system: systemCacheControlField(messages, (m) => text(m, preserveThinking)),
-    tools: request.tools?.map((tool, index, array) => {
-      const isLast = index === array.length - 1;
-      const marker = plan.markTools && isLast ? plan.cacheControl : undefined;
-      return toTool(tool, marker, toolNames);
-    }),
-    stream: true,
-    ...parameters,
-    max_tokens: maxTokens ?? request.model.limits?.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
-    ...compatRest,
-    ...(request.options?.extra ?? {}),
-    // Resolved official fields win over raw compat/extra escape hatches.
-    thinking: resolvedThinking,
-    output_config:
-      resolvedEffort || structured
-        ? clean({
-            effort: resolvedEffort,
-            format: structured ? { type: "json_schema", schema: structured.schema as JsonObject } : undefined,
-          })
-        : undefined,
-  });
+  const conversation = messages.filter((m) => m.role !== "system");
+  const wire = await Promise.all(
+    conversation.map((message) => toMessage(message, request.model, preserveThinking, resolvedMedia, toolNames)),
+  );
+  const body = cleanObject(
+    {
+      model: request.model.model,
+      messages: omitEmptyAssistantMessages(mergeToolResultRuns(conversation, wire)),
+      system: systemCacheControlField(messages, (m) => text(m, preserveThinking)),
+      tools: request.tools?.map((tool, index, array) => {
+        const isLast = index === array.length - 1;
+        const marker = plan.markTools && isLast ? plan.cacheControl : undefined;
+        return toTool(tool, marker, toolNames);
+      }),
+      stream: true,
+      ...parameters,
+      max_tokens: maxTokens ?? request.model.limits?.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
+      ...compatRest,
+      ...(request.options?.extra ?? {}),
+      // Resolved official fields win over raw compat/extra escape hatches.
+      thinking: resolvedThinking,
+      output_config:
+        resolvedEffort || structured
+          ? cleanObject(
+              {
+                effort: resolvedEffort,
+                format: structured ? { type: "json_schema", schema: structured.schema as JsonObject } : undefined,
+              },
+              { dropEmptyArrays: true },
+            )
+          : undefined,
+    },
+    { dropEmptyArrays: true },
+  );
+  return hooks.transformBody ? hooks.transformBody(body, request) : body;
 }
 
 export async function* anthropicMessagesEvents(
   body: ReadableStream<Uint8Array>,
-  signalOrOptions?: AbortSignal | AnthropicMessagesEventsOptions,
+  options?: AnthropicMessagesEventsOptions,
 ): AsyncIterable<ProviderEvent> {
-  const options = signalOrOptions instanceof AbortSignal ? undefined : signalOrOptions;
-  const signal =
-    signalOrOptions instanceof AbortSignal || (signalOrOptions && "aborted" in signalOrOptions)
-      ? (signalOrOptions as AbortSignal)
-      : signalOrOptions?.signal;
-  const secrets = signalOrOptions instanceof AbortSignal || !signalOrOptions ? [] : (signalOrOptions.secrets ?? []);
+  const signal = options?.signal;
+  const secrets = options?.secrets ?? [];
+  const customMapUsage = options?.mapUsage;
 
-  const customMapUsage = signalOrOptions instanceof AbortSignal || !signalOrOptions ? undefined : signalOrOptions.mapUsage;
-
-  const blocks = new Map<number, PartialBlock>();
+  const blocks = createToolCallAccumulator<PartialBlock>(() => ({ type: "tool_use", argumentsText: "" }));
   let rawUsage: AnthropicUsage | undefined;
   let usage: Usage | undefined;
   let sawMessageStop = false;
@@ -267,21 +276,21 @@ export async function* anthropicMessagesEvents(
       const index = event.index ?? 0;
       const blockType = event.content_block?.type;
       if (blockType === "tool_use") {
-        blocks.set(index, {
+        blocks.start(index, {
           type: "tool_use",
           id: event.content_block?.id,
           name: productToolName(event.content_block?.name ?? "", options?.toolNames),
           argumentsText: "",
         });
       } else if (blockType === "thinking") {
-        blocks.set(index, {
+        blocks.start(index, {
           type: "thinking",
           argumentsText: "",
           signature: "",
         });
       } else if (blockType === "redacted_thinking") {
         const data = event.content_block?.data ?? "";
-        blocks.set(index, {
+        blocks.start(index, {
           type: "redacted_thinking",
           argumentsText: "",
           data,
@@ -313,15 +322,15 @@ export async function* anthropicMessagesEvents(
       }
       if (delta?.type === "input_json_delta") {
         const index = event.index ?? 0;
-        const current = blocks.get(index) ?? { type: "tool_use", argumentsText: "" };
+        const current = blocks.draft(index);
         current.argumentsText += delta.partial_json ?? "";
-        blocks.set(index, current);
         yield providerToolCallDelta({ index, id: current.id, name: current.name, argumentsText: delta.partial_json });
       }
     }
   }
 
-  const danglingBlock = [...blocks.values()].some((call) => call.type === "tool_use" && (!call.id || !call.name || !call.complete));
+  const danglingBlock =
+    blocks.firstIncomplete((block) => block.type !== "tool_use" || Boolean(block.id && block.name && block.complete)) !== undefined;
   if (!sawMessageStop || danglingBlock) {
     // Truncated streams must fail loudly — emitting done would mark partial output as succeeded.
     yield providerError(
@@ -334,10 +343,8 @@ export async function* anthropicMessagesEvents(
     );
     return;
   }
-  for (const call of blocks.values()) {
-    if (call.type === "tool_use") {
-      yield providerToolCall(toolCallFromArgumentsText(call.id!, productToolName(call.name!, options?.toolNames), call.argumentsText));
-    }
+  for (const call of blocks.drafts()) {
+    if (call.type === "tool_use") yield draftToolCall(call.id!, call);
   }
   yield providerDone(usage, stopReason === undefined ? undefined : mapProviderStopReason(stopReason));
 }
@@ -454,6 +461,25 @@ function parseJsonOrUndefined(text: string | undefined): unknown {
 }
 
 /**
+ * Plan 257 Task 12: a run of consecutive `role: "tool"` messages goes out as one `user` message whose `content` lists
+ * their `tool_result` blocks in order, the shape the vendor documents for parallel calls. Each block keeps its own
+ * `cache_control`. A round with one result is unchanged. `wire[i]` is the encoding of `source[i]`.
+ */
+function mergeToolResultRuns(source: readonly CacheControlledMessage[], wire: readonly JsonObject[]): JsonObject[] {
+  const out: JsonObject[] = [];
+  for (let index = 0; index < wire.length; index += 1) {
+    const message = wire[index]!;
+    if (source[index]!.role === "tool" && source[index - 1]?.role === "tool") {
+      const last = out.at(-1)!;
+      out[out.length - 1] = { ...last, content: [...(last.content as JsonObject[]), ...(message.content as JsonObject[])] };
+    } else {
+      out.push(message);
+    }
+  }
+  return out;
+}
+
+/**
  * Drops assistant messages left with no blocks and merges the two user-role messages an omission made adjacent, in
  * order, so the wire never carries `{ type: "text", text: "" }` for a turn whose reasoning was not replayable. User
  * messages that were already adjacent (a tool result, then the user's text) stay as they were.
@@ -514,12 +540,15 @@ function withMarker(item: JsonObject, marker: JsonObject | undefined): JsonObjec
 }
 
 function toTool(tool: ToolDefinition, marker?: CacheControlValue, names?: ToolNameMap): JsonObject {
-  return clean({
-    name: wireToolName(tool.name, names),
-    description: tool.description,
-    input_schema: canonicalizeJsonSchema(tool.parameters ?? { type: "object" }) as JsonObject,
-    ...(marker ? { cache_control: marker as unknown as JsonObject } : {}),
-  });
+  return cleanObject(
+    {
+      name: wireToolName(tool.name, names),
+      description: tool.description,
+      input_schema: canonicalizeJsonSchema(tool.parameters ?? { type: "object" }) as JsonObject,
+      ...(marker ? { cache_control: marker as unknown as JsonObject } : {}),
+    },
+    { dropEmptyArrays: true },
+  );
 }
 
 function text(message: Message, preserveThinking = false): string {
@@ -541,12 +570,6 @@ function toUsage(usage: AnthropicUsage | undefined): Usage | undefined {
     cacheWriteTokens: usage.cache_creation_input_tokens,
     inputTokensInclusive: false,
   });
-}
-
-function clean(value: Record<string, unknown>): JsonObject {
-  return Object.fromEntries(
-    Object.entries(value).filter(([, item]) => item !== undefined && !(Array.isArray(item) && item.length === 0)),
-  ) as JsonObject;
 }
 
 interface AnthropicEvent {

@@ -5,7 +5,7 @@ import type { SourceAccessGrant } from "@arnilo/prism-memory-system/core";
 import { RagLimitError, RagSyncCursorError, RagSyncThrottleError, RagValidationError } from "../errors.js";
 import { htmlParser, pdfParser, textParser } from "../parsers.js";
 import type { KnowledgeChange, KnowledgeChangePage, KnowledgeConnector } from "../sync.js";
-import { assertNotAborted } from "../util.js";
+import { assertNotAborted, readCapped } from "../util.js";
 
 const DEFAULT_MAX_RESPONSE_BYTES = 1_048_576;
 
@@ -272,9 +272,7 @@ async function driveBytes(
   maxBytes: number,
 ): Promise<Uint8Array> {
   const response = await driveRequest(url, deps, signal);
-  const buffer = new Uint8Array(await response.arrayBuffer());
-  if (buffer.byteLength > maxBytes) throw new RagLimitError(`Drive file exceeds ${maxBytes} bytes`);
-  return buffer;
+  return readBody(response, maxBytes, "Drive file");
 }
 
 async function driveRequest(
@@ -304,9 +302,21 @@ async function peek(response: Response): Promise<string> {
 }
 
 async function boundText(response: Response, maxBytes: number): Promise<string> {
-  const text = await response.text();
-  if (Buffer.byteLength(text, "utf8") > maxBytes) throw new RagLimitError(`Drive response exceeds ${maxBytes} bytes`);
-  return text;
+  return new TextDecoder().decode(await readBody(response, maxBytes, "Drive response"));
+}
+
+/**
+ * A response body bounded before it is in memory (plan 261 Task 14): a `Content-Length` over `maxBytes` is refused
+ * without reading, and the body is read through {@link readCapped}, which cancels it past the cap.
+ */
+async function readBody(response: Response, maxBytes: number, label: string): Promise<Uint8Array> {
+  const declared = Number(response.headers.get("content-length") ?? Number.NaN);
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new RagLimitError(`${label} exceeds ${maxBytes} bytes`);
+  }
+  if (!response.body) return new Uint8Array(0);
+  return readCapped(response.body, maxBytes, label);
 }
 
 class DriveHttpError extends Error {

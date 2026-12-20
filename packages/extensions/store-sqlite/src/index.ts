@@ -37,6 +37,9 @@ export {
   MIGRATION_010_SESSION_LINKS,
   MIGRATION_011_EVALUATIONS,
   ROLLBACK_015_SESSION_OWNER_COLUMNS,
+  ROLLBACK_016_STORE_SERVICES,
+  ROLLBACK_017_DROP_UNWRITTEN_TABLES,
+  ROLLBACK_018_SESSION_SEARCH_ROWID,
 } from "./ddl.js";
 export { createSqliteLeaseStore } from "./leases.js";
 export { createSqlitePersistenceLifecycle } from "./lifecycle.js";
@@ -64,7 +67,7 @@ export interface SqliteStoreConfig {
 const configSchema: JsonSchema = {
   type: "object",
   properties: {
-    path: { type: "string", minLength: 1, maxLength: 4096 },
+    path: { "x-prism-authority": true, examples: ["/var/lib/prism/sessions.db"], type: "string", minLength: 1, maxLength: 4096 },
     busyTimeoutMs: { type: "number", minimum: 0 },
     queryLimits: {
       type: "object",

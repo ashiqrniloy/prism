@@ -4,8 +4,9 @@
  * construction (returnByValue) or surfaced as a bounded exception description.
  */
 import { cdpRuntimeEvaluate } from "./cdp.js";
-import { withDeadline } from "./deadline.js";
+import { clampTimeout, withDeadline } from "./deadline.js";
 import { BrowserError } from "./errors.js";
+import { truncateUtf8 } from "./text.js";
 import type { PlaywrightCdpSession } from "./types.js";
 
 export interface EvaluateOutcome {
@@ -98,18 +99,4 @@ export function boundedJson(value: unknown, maxBytes: number): { json: unknown; 
     return { json: JSON.parse(text) as unknown, truncated: false };
   }
   return { json: truncateUtf8(text, maxBytes), truncated: true };
-}
-
-function truncateUtf8(text: string, maxBytes: number): string {
-  const buf = Buffer.from(text, "utf8");
-  if (buf.byteLength <= maxBytes) return text;
-  return `${buf.subarray(0, maxBytes).toString("utf8")}…`;
-}
-
-function clampTimeout(value: number | undefined, hard: number): number {
-  if (value === undefined) return hard;
-  if (!Number.isSafeInteger(value) || value < 1 || value > hard) {
-    throw new BrowserError("ERR_PRISM_BROWSER_LIMIT", `timeoutMs must be 1..${hard}`);
-  }
-  return value;
 }

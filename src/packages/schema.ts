@@ -1,4 +1,5 @@
 import type { JsonObject, JsonValue } from "../contracts.js";
+import { cloneJson, isPlainObject, isSafeKey } from "../json-safe.js";
 import { PackageLoadError } from "./errors.js";
 
 /**
@@ -30,6 +31,14 @@ export interface JsonSchema {
   readonly "x-prism-secret"?: boolean;
   /** Documentation only: `contract` is frozen at API level 1, `tuning` may change in a minor version. Ignored by validation. */
   readonly "x-prism-stability"?: "contract" | "tuning";
+  /**
+   * The key grants authority (roots, allow-lists, approval modes, guards, commands, storage locations): only host,
+   * code, or user scope may set it, never the project manifest (`config_scope_denied`). Allowed only on a direct child
+   * of the root `properties`.
+   */
+  readonly "x-prism-authority"?: boolean;
+  /** Documentation only: sample values. `packageConformance` uses `examples[0]` for an `x-prism-authority` key with no `default`. */
+  readonly examples?: readonly unknown[];
 }
 
 export type SchemaErrorRule =
@@ -68,7 +77,6 @@ const MAX_SCHEMA_DEPTH = 32;
 const MAX_VALUE_DEPTH = 64;
 const MAX_ERRORS = 20;
 const MAX_TOOL_ERRORS = 8;
-const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 const SUPPORTED_KEYWORDS = new Set([
   "type",
@@ -92,6 +100,8 @@ const SUPPORTED_KEYWORDS = new Set([
   "title",
   "x-prism-secret",
   "x-prism-stability",
+  "x-prism-authority",
+  "examples",
 ]);
 const TYPES = new Set(["string", "number", "integer", "boolean", "object", "array", "null"]);
 
@@ -140,12 +150,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!isRecord(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-}
-
 function pointer(parent: string, key: string | number): string {
   return `${parent}/${String(key).replace(/~/g, "~0").replace(/\//g, "~1")}`;
 }
@@ -160,6 +164,93 @@ function isFiniteNumber(value: unknown): value is number {
 
 function isCount(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+interface PatternGroup {
+  /** The body holds an unbounded quantifier (`*`, `+`, `{n,}`), directly or in a nested group. */
+  unbounded: boolean;
+  /** The body holds an alternation, directly or in a nested group. */
+  alternation: boolean;
+  /** The body holds any quantifier. */
+  quantified: boolean;
+  readonly lookbehind: boolean;
+}
+
+/** Reads a quantifier at `at`: its kind and the index after it (a trailing lazy `?` included). */
+function readQuantifier(source: string, at: number): { readonly kind: "none" | "bounded" | "unbounded"; readonly end: number } {
+  const c = source[at];
+  let kind: "none" | "bounded" | "unbounded" = "none";
+  let end = at;
+  if (c === "*" || c === "+") {
+    kind = "unbounded";
+    end = at + 1;
+  } else if (c === "?") {
+    kind = "bounded";
+    end = at + 1;
+  } else if (c === "{") {
+    const match = /^\{(\d+)(,(\d*))?\}/.exec(source.slice(at, at + 24));
+    if (match) {
+      kind = match[2] !== undefined && match[3] === "" ? "unbounded" : "bounded";
+      end = at + match[0].length;
+    }
+  }
+  if (kind !== "none" && source[end] === "?") end += 1;
+  return { kind, end };
+}
+
+/**
+ * True when a regular expression's shape cannot backtrack exponentially (plan 256 Task 6). One
+ * linear scan rejects: a group under an unbounded quantifier whose body holds an unbounded quantifier
+ * or an alternation; a backreference (`\1`…`\9`, `\k<…>`); a lookbehind holding a quantifier. Meant
+ * for sources that already compile with the `u` flag.
+ */
+export function isLinearPattern(source: string): boolean {
+  const stack: PatternGroup[] = [{ unbounded: false, alternation: false, quantified: false, lookbehind: false }];
+  let i = 0;
+  while (i < source.length) {
+    const top = stack[stack.length - 1] as PatternGroup;
+    const c = source[i];
+    if (c === "(") {
+      const lookbehind = source.startsWith("(?<=", i) || source.startsWith("(?<!", i);
+      stack.push({ unbounded: false, alternation: false, quantified: false, lookbehind });
+      i += 1;
+      continue;
+    }
+    if (c === "|") {
+      top.alternation = true;
+      i += 1;
+      continue;
+    }
+    if (c === ")") {
+      if (stack.length === 1) return false;
+      stack.pop();
+      const parent = stack[stack.length - 1] as PatternGroup;
+      const quantifier = readQuantifier(source, i + 1);
+      if (top.lookbehind && top.quantified) return false;
+      if (quantifier.kind === "unbounded" && (top.unbounded || top.alternation)) return false;
+      parent.unbounded ||= top.unbounded || quantifier.kind === "unbounded";
+      parent.alternation ||= top.alternation;
+      parent.quantified ||= top.quantified || quantifier.kind !== "none";
+      i = quantifier.end;
+      continue;
+    }
+    if (c === "\\") {
+      const next = source[i + 1] ?? "";
+      if ((next >= "1" && next <= "9") || (next === "k" && source[i + 2] === "<")) return false;
+      i += 2;
+    } else if (c === "[") {
+      i += 1;
+      while (i < source.length && source[i] !== "]") i += source[i] === "\\" ? 2 : 1;
+      i += 1;
+    } else {
+      i += 1;
+    }
+    const quantifier = readQuantifier(source, i);
+    if (quantifier.kind === "unbounded") top.unbounded = true;
+    if (quantifier.kind !== "none") top.quantified = true;
+    i = quantifier.end;
+  }
+  return stack.length === 1;
 }
 
 /** Checks and compiles a schema once. Throws `config_schema_unsupported` outside the supported subset. */
@@ -225,6 +316,10 @@ function compileObject(schema: Record<string, unknown>, path: string, depth: num
     if (stability !== undefined && stability !== "contract" && stability !== "tuning") {
       unsupported(path, '"x-prism-stability" must be "contract" or "tuning"');
     }
+    if (s["x-prism-authority"] !== undefined && typeof s["x-prism-authority"] !== "boolean") {
+      unsupported(path, '"x-prism-authority" must be a boolean');
+    }
+    if (s.examples !== undefined && !Array.isArray(s.examples)) unsupported(path, '"examples" must be an array');
   }
 
   let regex: RegExp | undefined;
@@ -237,13 +332,19 @@ function compileObject(schema: Record<string, unknown>, path: string, depth: num
     } catch {
       unsupported(path, '"pattern" is not a valid regular expression');
     }
+    // Tool schemas come from packages and MCP servers: a pattern that can backtrack exponentially
+    // would block the event loop, so only that keyword is dropped (plan 256 Task 6).
+    if (mode && !isLinearPattern(s.pattern)) {
+      mode.skipped.add(`pattern ignored: may backtrack (${path || "/"}: ${JSON.stringify(s.pattern)})`);
+      regex = undefined;
+    }
   }
 
   const properties = new Map<string, Node>();
   if (s.properties !== undefined) {
     if (!isPlainObject(s.properties)) unsupported(path, '"properties" must be an object');
     for (const [key, child] of Object.entries(s.properties)) {
-      if (!mode && UNSAFE_KEYS.has(key)) unsupported(pointer(path, key), `property name "${key}" is not allowed`);
+      if (!mode && !isSafeKey(key)) unsupported(pointer(path, key), `property name "${key}" is not allowed`);
       properties.set(key, compile(child, pointer(pointer(path, "properties"), key), depth + 1, mode));
     }
   }
@@ -303,16 +404,6 @@ function jsonEqual(a: JsonValue, b: JsonValue): boolean {
   return false;
 }
 
-function cloneJson(value: JsonValue): JsonValue {
-  if (Array.isArray(value)) return value.map(cloneJson);
-  if (isRecord(value)) {
-    const result: Record<string, JsonValue> = {};
-    for (const [key, entry] of Object.entries(value)) result[key] = cloneJson(entry as JsonValue);
-    return result;
-  }
-  return value;
-}
-
 /**
  * Returns a normalised JSON copy of `value`, or the first non-JSON finding. A function, symbol,
  * bigint, non-finite number, class instance, cycle, or unsafe key (`__proto__`) is not JSON. An
@@ -335,7 +426,7 @@ export function toJsonValue(value: unknown, path = "", depth = 0): { readonly va
   if (isPlainObject(value)) {
     const out: Record<string, JsonValue> = {};
     for (const [key, raw] of Object.entries(value)) {
-      if (UNSAFE_KEYS.has(key)) return { error: { path: pointer(path, key), message: `key "${key}" is not allowed`, rule: "not_json" } };
+      if (!isSafeKey(key)) return { error: { path: pointer(path, key), message: `key "${key}" is not allowed`, rule: "not_json" } };
       if (raw === undefined) continue;
       const entry = toJsonValue(raw, pointer(path, key), depth + 1);
       if ("error" in entry) return entry;
@@ -454,6 +545,54 @@ export function validateJsonSchema(schema: JsonSchema, value: unknown): SchemaRe
   const errors: SchemaError[] = [];
   const result = run(node, json.value, "", errors);
   return errors.length === 0 ? { ok: true, value: result.value, errors } : { ok: false, value: undefined, errors };
+}
+
+const authorityCache = new WeakMap<object, readonly string[]>();
+
+/** Fails `config_schema_unsupported` on any `x-prism-authority` under `schema`: provenance is per top-level key. */
+function assertNoNestedAuthority(schema: unknown, path: string, depth: number): void {
+  if (!isPlainObject(schema) || depth > MAX_SCHEMA_DEPTH) return;
+  if ("x-prism-authority" in schema) {
+    unsupported(path, '"x-prism-authority" is allowed only on a top-level config property');
+  }
+  const s = schema as Record<string, unknown>;
+  if (isPlainObject(s.properties)) {
+    for (const [key, child] of Object.entries(s.properties))
+      assertNoNestedAuthority(child, pointer(pointer(path, "properties"), key), depth + 1);
+  }
+  assertNoNestedAuthority(s.additionalProperties, pointer(path, "additionalProperties"), depth + 1);
+  assertNoNestedAuthority(s.items, pointer(path, "items"), depth + 1);
+  for (const keyword of ["oneOf", "anyOf"] as const) {
+    const list = s[keyword];
+    if (!Array.isArray(list)) continue;
+    for (const [index, branch] of list.entries()) assertNoNestedAuthority(branch, pointer(pointer(path, keyword), index), depth + 1);
+  }
+}
+
+/**
+ * The top-level config keys a package schema marks `"x-prism-authority": true`. The position check walks the raw
+ * schema, not the compiled-node cache (a shared subschema compiles once, whatever its position). A marker anywhere
+ * but a direct child of the root `properties` throws `PackageLoadError` `config_schema_unsupported`.
+ */
+export function configAuthorityKeys(schema: JsonSchema): readonly string[] {
+  const cached = authorityCache.get(schema);
+  if (cached) return cached;
+  if ("x-prism-authority" in schema) unsupported("", '"x-prism-authority" is allowed only on a top-level config property');
+  const keys: string[] = [];
+  const s = schema as Record<string, unknown>;
+  for (const [key, child] of Object.entries(schema.properties ?? {})) {
+    if (!isPlainObject(child)) continue;
+    const { "x-prism-authority": marked, ...rest } = child;
+    if (marked !== undefined && typeof marked !== "boolean")
+      unsupported(pointer("/properties", key), '"x-prism-authority" must be a boolean');
+    if (marked === true) keys.push(key);
+    assertNoNestedAuthority(rest, pointer("/properties", key), 1);
+  }
+  for (const keyword of ["additionalProperties", "items", "oneOf", "anyOf"] as const)
+    assertNoNestedAuthority({ [keyword]: s[keyword] }, "", 0);
+  const frozen = Object.freeze(keys);
+  authorityCache.set(schema, frozen);
+  return frozen;
 }
 
 /** The defaults a schema declares, as a config object (`{}` when it declares none). */

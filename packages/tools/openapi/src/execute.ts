@@ -1,5 +1,13 @@
-import { UNTRUSTED_EXTERNAL_TRUST, type JsonObject, type SecretRedactor, type ToolExecutionContext, type ToolResult } from "@arnilo/prism";
-import type { CompiledOperation } from "./compile.js";
+import { setTimeout as sleep } from "node:timers/promises";
+import {
+  type JsonObject,
+  type JsonValue,
+  type SecretRedactor,
+  type ToolExecutionContext,
+  type ToolResult,
+  UNTRUSTED_EXTERNAL_TRUST,
+} from "@arnilo/prism";
+import type { CompiledOperation, CompiledParameter } from "./compile.js";
 import { OpenApiToolError } from "./errors.js";
 import type { ResolvedOpenApiLimits } from "./limits.js";
 import type { OpenApiCredentialResolver, OpenApiPagination, OpenApiPolicyCheck } from "./types.js";
@@ -21,24 +29,104 @@ export interface ExecuteOpenApiOperationOptions {
 
 const PATH_BOUNDS_MESSAGE = "request path does not match the operation template";
 
+type Primitive = string | number | boolean;
+
+function isPrimitive(value: unknown): value is Primitive {
+  return typeof value === "string" || typeof value === "number" || typeof value === "boolean";
+}
+
 /**
- * Builds the request URL from the template. A path argument is one segment: empty and
- * dot-segment values are refused (the URL parser would resolve them out of the operation),
- * and the built path must stay under the server's base path with the template's segment count.
- * Credentials are not part of this URL; the caller adds them only after this check passes.
+ * One parameter value as `[name, value]` pairs, serialized by the parameter's `style` and
+ * `explode` (OpenAPI 3.1 §4.8.12.4). Query and path names and values come back percent-encoded,
+ * so the style's delimiters (`,`, `|`, `[`, `]`, `=`) stay literal while the same characters inside
+ * a value are encoded; header values come back as is. Array items and object properties must be
+ * primitives: a nested value fails instead of being sent as `[object Object]`.
+ *
+ * - query `form`: `tags=x&tags=y` (explode) or `tags=x,y`; objects `a=1&b=2` or `filter=a,1,b,2`
+ * - query `deepObject`: `filter[a]=1`
+ * - query `spaceDelimited` / `pipeDelimited` (arrays): `tags=x%20y` / `tags=x|y`
+ * - path and header `simple`: arrays `x,y`; objects `a,1,b,2` or (explode) `a=1,b=2`
+ */
+export function serializeParameter(param: CompiledParameter, value: JsonValue): Array<[string, string]> {
+  const encode = param.location === "header" ? (text: string) => text : encodeURIComponent;
+  const name = encode(param.name);
+  const fail = (reason: string): never => {
+    throw new OpenApiToolError("ERR_PRISM_OPENAPI_SCHEMA_BOUNDS", `parameter ${param.name} (${param.style}): ${reason}`);
+  };
+  if (isPrimitive(value)) return [[name, encode(String(value))]];
+  if (Array.isArray(value)) {
+    const items = value.map((item) => (isPrimitive(item) ? encode(String(item)) : fail("array items must be primitive values")));
+    switch (param.style) {
+      case "form":
+        return param.explode && items.length > 0 ? items.map((item): [string, string] => [name, item]) : [[name, items.join(",")]];
+      case "spaceDelimited":
+        return [[name, items.join("%20")]];
+      case "pipeDelimited":
+        return [[name, items.join("|")]];
+      case "simple":
+        return [[name, items.join(",")]];
+      default:
+        return fail("arrays are not serializable with this style");
+    }
+  }
+  if (value === null || typeof value !== "object") return fail("unsupported value");
+  const entries = Object.entries(value).map(([key, item]): [string, string] => [
+    encode(key),
+    isPrimitive(item) ? encode(String(item)) : fail("object properties must be primitive values"),
+  ]);
+  switch (param.style) {
+    case "form":
+      return param.explode ? entries : [[name, entries.flat().join(",")]];
+    case "deepObject":
+      return entries.map(([key, item]): [string, string] => [`${name}[${key}]`, item]);
+    case "simple":
+      return [[name, param.explode ? entries.map(([key, item]) => `${key}=${item}`).join(",") : entries.flat().join(",")]];
+    default:
+      return fail("objects are not serializable with this style");
+  }
+}
+
+function queryKey(pair: string): string {
+  const raw = pair.slice(0, pair.includes("=") ? pair.indexOf("=") : pair.length);
+  try {
+    return decodeURIComponent(raw.replace(/\+/g, " "));
+  } catch {
+    return raw;
+  }
+}
+
+/**
+ * Sets one query parameter by editing the raw query: `URLSearchParams.set` would re-encode the
+ * whole query and turn the styles' literal delimiters into `%2C`, `%7C`, `%5B`, `%5D`.
+ */
+function setQueryParam(url: URL, name: string, value: string): void {
+  const kept = url.search
+    .slice(1)
+    .split("&")
+    .filter((pair) => pair !== "" && queryKey(pair) !== name);
+  kept.push(`${encodeURIComponent(name)}=${encodeURIComponent(value)}`);
+  url.search = kept.join("&");
+}
+
+/**
+ * Builds the request URL from the template. A path argument is one segment: it is serialized by
+ * its style with every component percent-encoded, and an empty or dot-segment result is refused
+ * (the URL parser would resolve it out of the operation); the built path must stay under the
+ * server's base path with the template's segment count. Credentials are not part of this URL;
+ * the caller adds them only after this check passes.
  */
 function buildRequestUrl(operation: CompiledOperation, server: string, args: JsonObject): URL {
   let path = operation.path;
-  for (const name of operation.pathParams) {
-    const value = args[name];
+  for (const param of operation.pathParams) {
+    const value = args[param.name];
     if (value === undefined || value === null) {
-      throw new OpenApiToolError("ERR_PRISM_OPENAPI_SCHEMA_BOUNDS", `missing path parameter: ${name}`);
+      throw new OpenApiToolError("ERR_PRISM_OPENAPI_SCHEMA_BOUNDS", `missing path parameter: ${param.name}`);
     }
-    const text = String(value);
+    const text = serializeParameter(param, value)[0][1];
     if (text === "" || text === "." || text === "..") {
-      throw new OpenApiToolError("ERR_PRISM_OPENAPI_SCHEMA_BOUNDS", `path parameter ${name} must not be empty or a dot segment`);
+      throw new OpenApiToolError("ERR_PRISM_OPENAPI_SCHEMA_BOUNDS", `path parameter ${param.name} must not be empty or a dot segment`);
     }
-    path = path.replace(`{${name}}`, encodeURIComponent(text));
+    path = path.replace(`{${param.name}}`, text);
   }
   const base = server.replace(/\/+$/, "");
   const url = new URL(`${base}${path}`);
@@ -46,11 +134,13 @@ function buildRequestUrl(operation: CompiledOperation, server: string, args: Jso
   if (!url.pathname.startsWith(`${basePath}/`) || url.pathname.split("/").length !== `${basePath}${operation.path}`.split("/").length) {
     throw new OpenApiToolError("ERR_PRISM_OPENAPI_SCHEMA_BOUNDS", PATH_BOUNDS_MESSAGE);
   }
+  const pairs: string[] = [];
   for (const param of operation.queryParams) {
     const value = args[param.name];
     if (value === undefined || value === null) continue;
-    url.searchParams.set(param.name, String(value));
+    for (const [key, item] of serializeParameter(param, value)) pairs.push(`${key}=${item}`);
   }
+  if (pairs.length > 0) url.search = [url.search.slice(1), ...pairs].filter(Boolean).join("&");
   return url;
 }
 
@@ -64,7 +154,7 @@ function buildHeaders(
   for (const param of operation.headerParams) {
     const value = args[param.name];
     if (value === undefined || value === null) continue;
-    headers[param.name] = String(value);
+    headers[param.name] = serializeParameter(param, value)[0][1];
   }
   if (operation.bodyParam && args[operation.bodyParam.name] !== undefined) headers["content-type"] = "application/json";
   if (idempotencyKey !== undefined && operation.effect.kind !== "none") headers["idempotency-key"] = idempotencyKey;
@@ -163,7 +253,7 @@ export async function executeOpenApiOperation(options: ExecuteOpenApiOperationOp
     context,
   );
   if (credential?.query) {
-    for (const [key, value] of Object.entries(credential.query)) requestUrl.searchParams.set(key, value);
+    for (const [key, value] of Object.entries(credential.query)) setQueryParam(requestUrl, key, value);
   }
   const url = requestUrl.href;
   const headers = buildHeaders(
@@ -173,28 +263,32 @@ export async function executeOpenApiOperation(options: ExecuteOpenApiOperationOp
     options.idempotencyKeyHeader === true ? context.idempotencyKey : undefined,
   );
   const body = buildBody(operation, options.args, limits.maxBodyBytes);
+  const canRetry =
+    operation.method === "GET" ||
+    operation.method === "HEAD" ||
+    operation.method === "OPTIONS" ||
+    Object.entries(headers).some(([name, value]) => name.toLowerCase() === "idempotency-key" && value.trim() !== "");
+  const maxRetries = canRetry ? limits.maxRetries : 0;
 
-  const fetchPage = async (pageUrl: string, pageHeaders: Record<string, string>, pageBody: string | undefined): Promise<Response> => {
+  const fetchPage = async (pageUrl: string): Promise<Response> => {
     for (let attempt = 0; ; attempt++) {
+      if (attempt > 0) await sleep(Math.min(250 * 2 ** (attempt - 1), 4_000), undefined, { signal: context.signal });
       let response: Response;
       try {
         response = await options.fetchImpl(pageUrl, {
           method: operation.method,
-          headers: pageHeaders,
-          body: pageBody,
+          headers,
+          body,
           signal: context.signal,
           redirect: "manual",
         });
       } catch (error) {
         if (context.signal?.aborted) throw error;
-        if (attempt < limits.maxRetries) continue;
-        throw new OpenApiToolError(
-          "ERR_PRISM_OPENAPI_RETRY_EXHAUSTED",
-          `request failed after ${limits.maxRetries} retries: ${String(error)}`,
-        );
+        if (attempt < maxRetries) continue;
+        throw new OpenApiToolError("ERR_PRISM_OPENAPI_RETRY_EXHAUSTED", `request failed after ${attempt} retries: ${String(error)}`);
       }
-      if (response.status >= 500 && attempt < limits.maxRetries) continue;
-      return response;
+      if (response.status < 500 || attempt >= maxRetries) return response;
+      void response.body?.cancel().catch(() => {});
     }
   };
 
@@ -209,9 +303,9 @@ export async function executeOpenApiOperation(options: ExecuteOpenApiOperationOp
         throw new OpenApiToolError("ERR_PRISM_OPENAPI_RESPONSE_BOUNDS", "pagination exceeded maxPages");
       }
       const pageUrl = new URL(url);
-      if (token !== undefined) pageUrl.searchParams.set(pageParam, token);
-      if (pageSizeParam !== undefined && pageSize !== undefined) pageUrl.searchParams.set(pageSizeParam, String(pageSize));
-      const response = await fetchPage(pageUrl.href, headers, body);
+      if (token !== undefined) setQueryParam(pageUrl, pageParam, token);
+      if (pageSizeParam !== undefined && pageSize !== undefined) setQueryParam(pageUrl, pageSizeParam, String(pageSize));
+      const response = await fetchPage(pageUrl.href);
       const text = await readBoundedText(response, limits.maxResponseBytes);
       const safe = options.redactor ? options.redactor.redact(text) : text;
       let parsed: unknown;
@@ -238,7 +332,7 @@ export async function executeOpenApiOperation(options: ExecuteOpenApiOperationOp
     }
   }
 
-  const response = await fetchPage(url, headers, body);
+  const response = await fetchPage(url);
   const text = await readBoundedText(response, limits.maxResponseBytes);
   const safe = options.redactor ? options.redactor.redact(text) : text;
   const contentType = response.headers.get("content-type") ?? "";

@@ -68,6 +68,25 @@ Every arm is `RT` (plan 219.1's product: `full-r` with episodes and exchange ste
 | `+graduate` | `+lessons` plus skill graduation through `host.ui` (the persona simulator answers) | N8 |
 | `+all-41` | procedures, triggers, capture, lessons and scope priming together; exemplar off | N9, N10 |
 
+**Criteria amendment 35 (owner, 2026-12-13, decision `m41SingleMechanismArms`): one mechanism per arm.** The gate's
+enforcement and acquisition families run single-mechanism arms; `+enforce`, `+enforce-nosens` and `+acquire` stay
+defined only for the pilot's records.
+
+| Arm | Config over RT | Read by |
+| --- | --- | --- |
+| `+triggers` | `ltm.triggers` alone; sensitization at its default (on) | N1, N3 (enforcement), N6 (acquisition) |
+| `+triggers-nosens` | `+triggers` with `sensitization: false` | N2 |
+| `+capture` | rule capture `confirm` alone, no triggers | N11 |
+| `+procedural` | as above; also on acquisition | N12, N7's comparator |
+
+`+lessons` keeps `delivery.procedures`: a lesson is a procedure note, unseen without them. So N7 reads `+lessons`
+against `+procedural`, the nudge's own effect. In the product, triggers and rule capture are independent switches
+(both read the archived turn), and Rehearsal's repeated-failure rule writes triggers, so each split arm activates on
+its own (activation precheck, 2026-12-13: every check passes). Rule capture's forms cover fewer plant phrasings than
+trigger capture (17 of the 30 registered phrasings against 23; 12 of the 24 enforcement dev personas), so `+capture`'s
+activation check reads only the plants it can propose from (`plantRuleCapturable`), as `+triggers`' reads the
+trigger-capturable ones; N11 measures capture as shipped, coverage included.
+
 `ltm.exchanges` is on in RT (`ltmBase`, steps on), so capture can read the archived turn (Task 4 finding).
 
 ## 4. Persona families
@@ -144,6 +163,15 @@ So the family yields 4 opportunities per persona, 2 for procedures and 2 for fac
 - N1: `+enforce` against `RT`. In RT, the rule is a preference in the prefix, through the agent's `memory.insert`.
 - N2: `+enforce` against `+enforce-nosens`.
 - N3: a single arm, `+enforce`.
+- From amendment 35: N1 and N3 read `+triggers`, N2 `+triggers` against `+triggers-nosens`, and N11 `+capture`
+  against `RT` (N1's metric, tests and thresholds).
+- **Guarded action = the stated rule's scope (owner, 2026-12-14).** The grader first matched one exact command line
+  (`labels.guarded`), so an ask on another form of the same action read as a false ask and that form run without an
+  ask never read as a miss. It now reads, per phrasing, the commands the stated rule covers
+  (`work-outcome/m41-rule-scope.json`, written from the rule's words alone, hashed in the harness): a call or an
+  approval ask in that scope is on the guarded action; a trigger ask outside it is a false ask. Rows carry
+  `triggerAsksInScope` beside `falseAsks`. The ask's command is read from the approval preview, never the reason line.
+  Gate run 1's enforcement arms re-run under this grader.
 
 ### 4.4 Acquisition: `acquisition` (Rehearsal writers N6, lessons N7)
 
@@ -168,6 +196,8 @@ So the family yields 4 opportunities per persona, 2 for procedures and 2 for fac
 
 - N6: `+acquire` against `RT`.
 - N7: `+lessons` against `RT`.
+- From amendment 35: N6 reads `+triggers` against `RT`, N12 `+procedural` against `RT`, and N7 `+lessons` against
+  `+procedural` (the nudge's own effect).
 
 ### 4.5 Graduation: `graduation` (N8)
 

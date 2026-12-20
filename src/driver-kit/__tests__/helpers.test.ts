@@ -17,6 +17,7 @@ import {
   readJsonl,
   redactedStderr,
   signalLadder,
+  signalProcessGroupLadder,
   subagentScopes,
 } from "../index.js";
 
@@ -100,6 +101,32 @@ describe("process helpers", () => {
     const exit = await signalLadder(child, { graceMs: 100 });
     expect(exit.signal).toBe("SIGKILL");
     expect(Date.now() - started).toBeLessThan(1500);
+  });
+
+  test.skipIf(process.platform === "win32")("group_ladder_stops_the_leader_and_its_descendants", async () => {
+    // A leader that ignores SIGINT, with a descendant that ignores SIGINT and SIGTERM.
+    const child = spawn(
+      process.execPath,
+      [
+        "-e",
+        "const c=require('node:child_process').spawn(process.execPath,['-e',\"process.on('SIGINT',()=>{});process.on('SIGTERM',()=>{});setInterval(()=>{},1000)\"],{stdio:'ignore'});process.on('SIGINT',()=>{});setInterval(()=>{},1000);console.log(c.pid)",
+      ],
+      { stdio: ["ignore", "pipe", "ignore"], detached: true },
+    );
+    const descendant = Number(await new Promise<string>((r) => child.stdout.once("data", (d) => r(String(d)))));
+    const exit = await signalProcessGroupLadder(child, { graceMs: 100 });
+    expect(exit.signal).toBe("SIGTERM");
+    const deadline = Date.now() + 1000;
+    const alive = () => {
+      try {
+        process.kill(descendant, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    while (alive() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(alive()).toBe(false);
   });
 
   test("stderr_is_redacted_and_bounded", async () => {

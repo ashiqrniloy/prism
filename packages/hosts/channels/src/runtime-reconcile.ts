@@ -1,15 +1,19 @@
+import type { OwnershipScope } from "@arnilo/prism";
 import { type ChannelReplyKeyInput, isSettledReply } from "./delivery.js";
+import { type AgentIdentity, ownershipFromIdentity } from "./identity.js";
 import type { RuntimeCore } from "./runtime-core.js";
 import { MAX_ERROR_BYTES, type RuntimeContext } from "./runtime-types.js";
 import {
   CHANNEL_JOURNAL_NAMESPACES,
   type ChannelBindingRecord,
+  type ChannelJournalNamespace,
   type ChannelOperationKeyInput,
   type StoredChannelRecord,
   UNRESOLVED_OPERATION_STATES,
 } from "./state.js";
 import type {
   ChannelDiagnostics,
+  ChannelDrainResult,
   ChannelOperationRecord,
   ChannelOperationState,
   ChannelPruneResult,
@@ -18,10 +22,35 @@ import type {
   ChannelReply,
   ChannelReplyRecord,
   ChannelSendResult,
+  ChannelSweepInput,
+  ChannelSweepResult,
   ChannelUnresolvedOperation,
-  ChannelDrainResult,
+  ChannelUnresolvedPage,
 } from "./types.js";
-import { type AgentIdentity, ownershipFromIdentity } from "./identity.js";
+
+/** Records read per store page by `sweep` when the host gives no `limit`. */
+const DEFAULT_SWEEP_PAGE = 500;
+
+function encodePruneCursor(next: Readonly<Record<string, string>>): string {
+  return Buffer.from(JSON.stringify(next), "utf8").toString("base64url");
+}
+
+/** A cursor this runtime did not issue is refused, not read as "start over" (that would loop a caller). */
+function decodePruneCursor(cursor: string): Readonly<Record<string, string>> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+  } catch {
+    throw new RangeError("Invalid prune cursor");
+  }
+  const known = new Set<string>(Object.values(CHANNEL_JOURNAL_NAMESPACES));
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new RangeError("Invalid prune cursor");
+  for (const [key, value] of Object.entries(parsed)) {
+    if (!known.has(key) || typeof value !== "string") throw new RangeError("Invalid prune cursor");
+  }
+  return parsed as Readonly<Record<string, string>>;
+}
+
 export function createRuntimeReconcile(ctx: RuntimeContext, core: RuntimeCore) {
   const { counters, inflight, journal, limits, options, replies, routes } = ctx;
   const { boundText, identityActive, nowIso, pendingCount, releaseLease, settleOperation, track } = core;
@@ -177,23 +206,26 @@ export function createRuntimeReconcile(ctx: RuntimeContext, core: RuntimeCore) {
   async function listUnresolved(input: {
     readonly identity: AgentIdentity;
     readonly limit?: number;
-  }): Promise<readonly ChannelUnresolvedOperation[]> {
-    if (journal === undefined) return [];
-    if (!identityActive(input.identity)) return [];
+    readonly cursor?: string;
+  }): Promise<ChannelUnresolvedPage> {
+    if (journal === undefined) return { items: [] };
+    if (!identityActive(input.identity)) return { items: [] };
     const limit = Math.min(Math.max(1, input.limit ?? limits.maxJournalPage), limits.maxJournalPage);
-    const items = await journal
+    const ownership = ownershipFromIdentity(input.identity);
+    const page = await journal
       .list<ChannelOperationRecord>({
-        ownership: ownershipFromIdentity(input.identity),
+        ownership,
         namespace: CHANNEL_JOURNAL_NAMESPACES.operation,
         limit,
+        ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
       })
       .catch(() => null);
-    if (items === null) {
+    if (page === null) {
       counters.storageFailures += 1;
-      return [];
+      return { items: [] };
     }
     const unresolved: ChannelUnresolvedOperation[] = [];
-    for (const item of items) {
+    for (const item of page.items) {
       if (UNRESOLVED_OPERATION_STATES.includes(item.record.state)) {
         unresolved.push({
           operationId: item.record.operationId,
@@ -205,15 +237,11 @@ export function createRuntimeReconcile(ctx: RuntimeContext, core: RuntimeCore) {
         continue;
       }
       const reply = await replies
-        ?.load({
-          ownership: ownershipFromIdentity(input.identity),
-          connectionId: item.record.connectionId,
-          operationId: item.record.operationId,
-        })
+        ?.load({ ownership, connectionId: item.record.connectionId, operationId: item.record.operationId })
         .catch(() => null);
       const replyState = reply?.record.state;
       const needsReplyWork = replyState === "pending" || replyState === "delivery_unknown" || replyState === "delivery_failed";
-      if (!needsReplyWork && !UNRESOLVED_OPERATION_STATES.includes(item.record.state)) continue;
+      if (!needsReplyWork) continue;
       unresolved.push({
         operationId: item.record.operationId,
         connectionId: item.record.connectionId,
@@ -223,56 +251,158 @@ export function createRuntimeReconcile(ctx: RuntimeContext, core: RuntimeCore) {
         updatedAt: item.updatedAt,
       });
     }
-    return unresolved;
+    return page.nextCursor === undefined ? { items: unresolved } : { items: unresolved, nextCursor: page.nextCursor };
   }
 
-  /** Retention sweep. Unresolved operations and unsettled replies are never deleted; pages are bounded. */
-  async function prune(input: { readonly identity: AgentIdentity; readonly now?: string }): Promise<ChannelPruneResult> {
-    const result: { scanned: number; deleted: number; retained: number } = { scanned: 0, deleted: 0, retained: 0 };
-    if (journal === undefined) return result;
-    if (!identityActive(input.identity)) return result;
-    const store = journal;
-    const ownership = ownershipFromIdentity(input.identity);
-    const cutoff = Date.parse(input.now ?? nowIso()) - limits.retentionDays * 24 * 60 * 60_000;
-    const page = limits.maxJournalPage;
+  /**
+   * The one retention rule: which past-retention records a prune or sweep keeps, per namespace. A settled
+   * operation whose reply is not settled is kept with it, so `listUnresolved`/`reconcile` can still reach it.
+   */
+  const RETENTION: readonly {
+    readonly namespace: ChannelJournalNamespace;
+    readonly keep: (record: unknown, ownership: OwnershipScope) => boolean | Promise<boolean>;
+  }[] = [
+    {
+      namespace: CHANNEL_JOURNAL_NAMESPACES.operation,
+      keep: async (record, ownership) => {
+        const op = record as Partial<ChannelOperationRecord>;
+        if (typeof op.state !== "string" || UNRESOLVED_OPERATION_STATES.includes(op.state as ChannelOperationState)) return true;
+        if (replies === undefined || typeof op.connectionId !== "string" || typeof op.operationId !== "string") return false;
+        const reply = await replies.load({ ownership, connectionId: op.connectionId, operationId: op.operationId }).catch(() => undefined);
+        // An unreadable reply is kept: deleting it blind could drop undelivered work.
+        return reply === undefined || (reply !== null && !isSettledReply(reply.record));
+      },
+    },
+    { namespace: CHANNEL_JOURNAL_NAMESPACES.reply, keep: (record) => !isSettledReply(record as ChannelReplyRecord) },
+    {
+      namespace: CHANNEL_JOURNAL_NAMESPACES.binding,
+      keep: (record) => (record as Partial<ChannelBindingRecord>).suspended === true,
+    },
+    { namespace: CHANNEL_JOURNAL_NAMESPACES.cursor, keep: () => false },
+    { namespace: CHANNEL_JOURNAL_NAMESPACES.control, keep: () => false },
+  ];
 
-    async function sweep(
-      namespace: (typeof CHANNEL_JOURNAL_NAMESPACES)[keyof typeof CHANNEL_JOURNAL_NAMESPACES],
-      keep: (record: unknown) => boolean,
-    ) {
-      const items = await store.list<unknown>({ ownership, namespace, limit: page }).catch(() => null);
-      if (items === null) {
-        counters.storageFailures += 1;
-        return;
+  type Tally = { scanned: number; deleted: number; retained: number };
+
+  /**
+   * Read one page and delete what retention allows. `ownership` absent = every scope (each record is
+   * deleted in its own scope). Returns the cursor for the next page: the same cursor again when this
+   * page deleted rows (offset cursors shift down by the deleted count; keyset cursors are unaffected),
+   * `null` when the namespace was read to the end, `undefined` when the page could not be read.
+   */
+  async function prunePage(input: {
+    readonly namespace: ChannelJournalNamespace;
+    readonly keep: (record: unknown, ownership: OwnershipScope) => boolean | Promise<boolean>;
+    readonly ownership?: OwnershipScope;
+    readonly cursor?: string;
+    readonly limit: number;
+    readonly cutoff: number;
+    readonly signal?: AbortSignal;
+    readonly tally: Tally;
+  }): Promise<string | null | undefined> {
+    const store = journal;
+    if (store === undefined) return null;
+    const page = await store
+      .list<unknown>({
+        namespace: input.namespace,
+        limit: input.limit,
+        ...(input.ownership === undefined ? {} : { ownership: input.ownership }),
+        ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+        ...(input.signal === undefined ? {} : { signal: input.signal }),
+      })
+      .catch(() => null);
+    if (page === null) {
+      counters.storageFailures += 1;
+      return undefined;
+    }
+    let deleted = 0;
+    for (const item of page.items) {
+      input.tally.scanned += 1;
+      // The record's own stamp is authoritative (it records when the state transition happened);
+      // the store's `updatedAt` is the fallback for records that carry none.
+      const own = (item.record as { updatedAt?: unknown }).updatedAt;
+      const stamp = typeof own === "string" && Number.isFinite(Date.parse(own)) ? own : item.updatedAt;
+      if (Date.parse(stamp) > input.cutoff || (await input.keep(item.record, item.ownership))) {
+        input.tally.retained += 1;
+        continue;
       }
-      for (const item of items) {
-        result.scanned += 1;
-        // The record's own stamp is authoritative (it records when the state transition happened);
-        // the store's `updatedAt` is the fallback for records that carry none.
-        const own = (item.record as { updatedAt?: unknown }).updatedAt;
-        const stamp = typeof own === "string" && Number.isFinite(Date.parse(own)) ? own : item.updatedAt;
-        if (Date.parse(stamp) > cutoff || keep(item.record)) {
-          result.retained += 1;
-          continue;
-        }
-        const deleted = await store.remove({ ownership, namespace, key: item.key }).catch(() => false);
-        if (deleted === true) result.deleted += 1;
-        else {
-          counters.storageFailures += 1;
-          result.retained += 1;
-        }
+      const removed = await store.remove({ ownership: item.ownership, namespace: input.namespace, key: item.key }).catch(() => false);
+      if (removed === true) {
+        deleted += 1;
+        input.tally.deleted += 1;
+      } else {
+        counters.storageFailures += 1;
+        input.tally.retained += 1;
       }
     }
+    if (page.nextCursor === undefined) return null;
+    return deleted > 0 ? (input.cursor ?? "") : page.nextCursor;
+  }
 
-    await sweep(CHANNEL_JOURNAL_NAMESPACES.operation, (record) => {
-      const state = (record as Partial<ChannelOperationRecord>).state;
-      return typeof state !== "string" || UNRESOLVED_OPERATION_STATES.includes(state as ChannelOperationState);
-    });
-    await sweep(CHANNEL_JOURNAL_NAMESPACES.reply, (record) => !isSettledReply(record as ChannelReplyRecord));
-    await sweep(CHANNEL_JOURNAL_NAMESPACES.binding, (record) => (record as Partial<ChannelBindingRecord>).suspended === true);
-    await sweep(CHANNEL_JOURNAL_NAMESPACES.cursor, () => false);
-    await sweep(CHANNEL_JOURNAL_NAMESPACES.control, () => false);
-    return result;
+  /** Retention prune in one scope: one page per namespace per call; `nextCursor` carries the rest. */
+  async function prune(input: {
+    readonly identity: AgentIdentity;
+    readonly now?: string;
+    readonly cursor?: string;
+  }): Promise<ChannelPruneResult> {
+    const tally: Tally = { scanned: 0, deleted: 0, retained: 0 };
+    if (journal === undefined) return tally;
+    if (!identityActive(input.identity)) return tally;
+    const ownership = ownershipFromIdentity(input.identity);
+    const cutoff = Date.parse(input.now ?? nowIso()) - limits.retentionDays * 24 * 60 * 60_000;
+    // Cursor: the per-namespace store cursors still to read ("" = from the start).
+    const pending = input.cursor === undefined ? undefined : decodePruneCursor(input.cursor);
+    const next: Record<string, string> = {};
+    for (const { namespace, keep } of RETENTION) {
+      const from = pending === undefined ? "" : pending[namespace];
+      if (from === undefined) continue;
+      const after = await prunePage({
+        namespace,
+        keep,
+        ownership,
+        ...(from === "" ? {} : { cursor: from }),
+        limit: limits.maxJournalPage,
+        cutoff,
+        tally,
+      });
+      if (after === undefined) next[namespace] = from;
+      else if (after !== null) next[namespace] = after;
+    }
+    return Object.keys(next).length === 0 ? tally : { ...tally, nextCursor: encodePruneCursor(next) };
+  }
+
+  /** Host retention sweep across every ownership scope, page by page, until each namespace is read to the end. */
+  async function sweep(input: ChannelSweepInput = {}): Promise<ChannelSweepResult> {
+    const tally: Tally = { scanned: 0, deleted: 0, retained: 0 };
+    let pages = 0;
+    let complete = true;
+    if (journal === undefined) return { ...tally, pages, complete };
+    const cutoff = input.before === undefined ? Date.parse(nowIso()) - limits.retentionDays * 24 * 60 * 60_000 : Date.parse(input.before);
+    if (!Number.isFinite(cutoff)) throw new TypeError("sweep: before must be an ISO time");
+    const limit = Math.max(1, Math.floor(input.limit ?? DEFAULT_SWEEP_PAGE));
+    for (const { namespace, keep } of RETENTION) {
+      let cursor: string | undefined;
+      for (;;) {
+        if (input.signal?.aborted === true) return { ...tally, pages, complete: false };
+        const after = await prunePage({
+          namespace,
+          keep,
+          ...(cursor === undefined || cursor === "" ? {} : { cursor }),
+          limit,
+          cutoff,
+          ...(input.signal === undefined ? {} : { signal: input.signal }),
+          tally,
+        });
+        pages += 1;
+        if (after === undefined) {
+          complete = false;
+          break;
+        }
+        if (after === null) break;
+        cursor = after;
+      }
+    }
+    return { ...tally, pages, complete };
   }
 
   function diagnostics(): ChannelDiagnostics {
@@ -295,5 +425,5 @@ export function createRuntimeReconcile(ctx: RuntimeContext, core: RuntimeCore) {
     };
   }
 
-  return { drain, diagnostics, listUnresolved, prune, reconcile, stop };
+  return { drain, diagnostics, listUnresolved, prune, reconcile, stop, sweep };
 }

@@ -90,7 +90,7 @@ export interface BrowserSnapshotResult {
   readonly ariaSnapshot: string;
   readonly refCount: number;
   readonly truncated: boolean;
-  readonly truncatedBy?: "bytes" | "refs" | "depth";
+  readonly truncatedBy?: "bytes" | "refs";
 }
 
 export interface BrowserPageInfo {
@@ -109,6 +109,26 @@ export interface BrowserDownloadInfo {
   readonly mimeType?: string;
   readonly released: boolean;
   readonly url: string;
+  /** A released download's file, relative to the quarantine root. */
+  readonly path?: string;
+}
+
+/** A download quarantined since the previous `browser_act` result in the session. */
+export interface BrowserDownloadNotice {
+  readonly downloadId: string;
+  /** The sanitised suggested file name (page-chosen text). */
+  readonly name: string;
+  readonly bytes: number;
+  readonly sha256: string;
+  readonly mimeType?: string;
+}
+
+/** A download the quarantine refused or failed since the previous `browser_act` result. */
+export interface BrowserDownloadFailure {
+  /** The sanitised suggested file name (page-chosen text). */
+  readonly name: string;
+  /** The package's own reason (a limit, a stream failure); never file content. */
+  readonly reason: string;
 }
 
 /** Minimal Locator surface used by Prism. */
@@ -125,7 +145,11 @@ export interface PlaywrightLocator {
   uncheck(options?: { timeout?: number }): Promise<void>;
   scrollIntoViewIfNeeded?(options?: { timeout?: number }): Promise<void>;
   setInputFiles?(
-    files: string | readonly string[] | { name: string; mimeType: string; buffer: Buffer },
+    files:
+      | string
+      | readonly string[]
+      | { name: string; mimeType: string; buffer: Buffer }
+      | ReadonlyArray<{ name: string; mimeType: string; buffer: Buffer }>,
     options?: { timeout?: number },
   ): Promise<void>;
   count(): Promise<number>;
@@ -246,6 +270,9 @@ export interface PlaywrightBrowser {
   isConnected?(): boolean;
   version?(): string;
   close?(): Promise<void>;
+  /** Fires when the browser closes or crashes; the manager then marks its sessions crashed. */
+  on?(event: "disconnected", listener: () => void): unknown;
+  off?(event: "disconnected", listener: () => void): unknown;
   /** CDP (Chromium only): browser-level Chrome DevTools Protocol session. */
   newBrowserCDPSession?(): Promise<PlaywrightCdpSession>;
 }
@@ -298,6 +325,10 @@ export interface BrowserActResult {
   readonly dialogHandled?: boolean;
   readonly pages?: readonly BrowserPageInfo[];
   readonly download?: BrowserDownloadInfo;
+  /** Downloads quarantined since the previous `browser_act` result in this session. */
+  readonly downloads?: readonly BrowserDownloadNotice[];
+  /** Quarantine failures since the previous `browser_act` result in this session. */
+  readonly downloadErrors?: readonly BrowserDownloadFailure[];
   readonly uploads?: ReadonlyArray<{ path: string; bytes: number; sha256: string }>;
   readonly screenshotBytes?: number;
   /** Present for screenshot actions; bounded ImageContent (no storage/cookies). */

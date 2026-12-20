@@ -20,14 +20,21 @@ tool or skill. Its peer is `@arnilo/prism` (`>=0.13.0 <1.0.0`).
 | `data/api.json` | Every public name of `@arnilo/prism`, its subpaths and every published package: kind, signature, one-line summary, the docs pages and READMEs that mention it, the examples that import it. |
 | `data/errors.json` | Every `ERR_PRISM_*` code from the source scan and the short codes of the `*ErrorCode` unions: owning package, declaring file and line, error class, meaning from the doc comment, a sample message from the first throw site, and the docs that mention it. |
 | `data/examples.json` | The CI-tested examples: path, title, imported packages, whether they need credentials. |
-| `data/examples/**` | The example sources, verbatim. |
+| `data/examples/**` | The example sources, verbatim. Copied from the repository's `examples/` when the package is packed (its `prepack` script) and before its tests run; not committed. |
 
-Each file records `prismVersion` and a `contentHash`. The files are generated, never edited by hand:
+Each file records `prismVersion` and a `contentHash`. The loader recomputes the hash and refuses an index whose body
+no longer matches it (`ERR_PRISM_HOST_BUILDER_INDEX`), and every lookup refuses indexes that disagree on
+`prismVersion`. The files are generated, never edited by hand:
 
 ```bash
-bun scripts/host-builder-index.mjs           # regenerate packages/hosts/host-builder/data
-bun scripts/host-builder-index.mjs --check   # fail if the committed data is stale
+bun scripts/host-builder-index.mjs                  # regenerate packages/hosts/host-builder/data
+bun scripts/host-builder-index.mjs --check          # fail if the committed JSON indexes are stale
+bun scripts/host-builder-index.mjs --sources-only   # write only data/examples/** (prepack and test run this)
 ```
+
+Only the three JSON indexes are committed. `data/examples/` is git-ignored: each copy would be a second source of an
+example, so `bun pm pack` and `npm pack` run `prepack` to write byte-equal copies of every indexed path into the
+tarball, and `--check` does not compare them.
 
 The generator reuses the release gate's declaration model (`scripts/release-gates.mjs`) and reads only `src/`,
 `packages/*/src`, `docs/`, the package READMEs and `examples/`. It leaves out `docs/history/**` and the
@@ -115,8 +122,13 @@ an object is refused with `ERR_PRISM_HOST_BUILDER_INSTALL_CONFIG` and left as it
   `--dry-run` runs the same checks and prints the result.
 - **One copy.** A `.claude/skills` symlink to `.agents/skills` resolves to one directory, so both targets share a copy.
   When the two are distinct directories, the second install warns that Cursor reads both and will list the skill twice.
-- **Boundaries.** Every destination is resolved through symlinks and must stay inside `--root`
-  (`ERR_PRISM_HOST_BUILDER_INSTALL_ROOT`); user-global directories (`~/.claude`, `~/.codex`) are never written because
+- **Boundaries.** Every path the installer writes, removes or reads (the skill directory, each skill file, the stamp,
+  each file a stamp lists, the MCP configuration) is resolved through symlinks by the kernel's
+  `resolveContainedPathSync` and must stay inside `--root`; otherwise the install fails with
+  `ERR_PRISM_HOST_BUILDER_INSTALL_ROOT` naming the path, before anything is written or removed. A link inside the
+  project (a skill directory linked to `vendor/skill`) is followed; a checked-in stamp plus a `references` link out of
+  the project cannot make the installer write there. A stale file that is itself a link is removed as the link, never
+  its target. User-global directories (`~/.claude`, `~/.codex`) are never written because
   the kit is version-exact per project. The installer runs no package manager and no network.
 
 ## MCP server
@@ -134,12 +146,15 @@ when the server was started with a target for them. `--root` is the host project
 | `prism_examples` | `query?`, `package?`, `path?` | Ranked examples, or the verbatim source of one indexed example. |
 | `prism_docs` | `query` | Heading-anchored excerpts from the docs installed in the project, with a `prism-docs://` URI. Every query word must appear in a section. |
 
-- **Resources.** `prism-docs://<package>/<path>` for each page installed under `<root>/node_modules/@arnilo/`: every
+- **Where the install is found.** The installed version and the docs come from the `node_modules` that `require`
+  resolves `@arnilo/prism` from at `--root`: `<root>/node_modules`, or an ancestor's when a workspace hoists the
+  kernel to its root.
+- **Resources.** `prism-docs://<package>/<path>` for each `@arnilo/` page in that `node_modules`: every
   package's `README.md` and the kernel's current `docs/*.md` (not `docs/history/**` or the retired migration pages). A
   page whose real path leaves `node_modules`, or the package it belongs to, is neither searched nor read.
 - **Prompts.** `build-host` (goal), `add-capability` (capability) and `upgrade-host`. Each points at the skill, the
   matching reference and the tools.
-- **Version rule.** Every tool call compares the `@arnilo/prism` installed under `--root` with the version the
+- **Version rule.** Every tool call compares the `@arnilo/prism` that `--root` resolves with the version the
   indexes describe. A mismatch, or no install, is a tool error `ERR_PRISM_HOST_BUILDER_VERSION` naming both versions
   and the fix (`bun add -d @arnilo/prism-hosts@<installed>`). `--allow-version-mismatch` turns it into a
   `warning` field on every result.
@@ -180,21 +195,23 @@ export async function createInspectionAgent() {
 }
 ```
 
-The child sets `PRISM_HOST_BUILDER_CHECK=1`, so a factory can also branch on it. A factory that runs a session, or makes
+The child sets `PRISM_HOST_BUILDER_CHECK=1`, so a factory can also branch on it. A factory that runs a session (one the store lists
+as created or updated after the factory started; sessions an earlier run left in the store do not count), or makes
 an outbound `fetch`, fails with `ERR_PRISM_HOST_BUILDER_CHECK_MODEL_CALL` (the request is refused and its URL is
 reported without the query).
 
 - **Where a path may point.** Every target is `realpath`ed at start and must sit inside `--root`; a path outside it, or
   a symlink that leaves it, refuses the start with `ERR_PRISM_HOST_BUILDER_ENTRY` (exit 1).
 - **One child per call, with limits.** Each check is one `bun` child process in its own process group, with the project
-  root as working directory. `--check-timeout <seconds>` (default 30, at most 120) kills the group on expiry and the
+  root as working directory. `--check-timeout <seconds>` (1 to 120, default 30; anything else is a usage error, exit 2) kills the group on expiry and the
   result says `timedOut: true`. The group is also killed after a normal exit, so nothing the host code started outlives
   the call. The result and each output stream are capped at 1 MiB (`truncated: true`), and the MCP layer bounds the
   text it returns at 64 KiB.
 - **Environment allowlist.** The child sees `PATH`, `HOME`, `TMPDIR` and `PRISM_HOME` when set, the names given with
   `--pass-env NAME` (repeatable), and `PRISM_HOST_BUILDER_CHECK=1`. Provider keys are absent unless named, so an
   `env:` ref resolves to nothing and the check fails closed on a missing credential. The values of `--pass-env`
-  variables are masked in every returned string with `redactSecrets`. Secret config fields already show their ref in
+  variables are masked in every returned string with `redactSecrets`; the stderr tail of a child that dies is masked
+  whole before it is cut to its last 2,000 characters, so a value that straddles the cut leaves no suffix. Secret config fields already show their ref in
   `inspect()`.
 - **What it cannot stop.** The allowlist, timeout and caps bound the child; they do not sandbox it. Host code that
   spawns a process or opens a socket still can, until the check ends. Point `--entry` at a factory you have read.

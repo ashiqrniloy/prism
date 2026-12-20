@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, sep } from "node:path";
+import { kernelNodeModules } from "../version.js";
 import { tokens } from "./text.js";
 
 /** Kernel pages that describe retired contracts or are templates; the generator leaves the same ones out. */
@@ -18,6 +19,8 @@ export interface DocPage {
   /** The resource URI: `prism-docs://prism/docs/agent.md`. */
   readonly uri: string;
   readonly file: string;
+  /** The installed package directory the page belongs to; `readInside` checks the page stays in it. */
+  readonly packageDir: string;
 }
 
 export interface DocHit {
@@ -39,10 +42,15 @@ export function docUri(pkg: string, path: string): string {
   return `prism-docs://${pkg.replace(/^@arnilo\//, "")}/${path}`;
 }
 
-/** The real path of `<root>/node_modules/@arnilo`'s parent: nothing outside `node_modules` may be read. */
+/**
+ * The real path of the `node_modules` the project resolves the kernel from (`<root>/node_modules`, or an
+ * ancestor's in a hoisted workspace): nothing outside it may be read.
+ */
 function nodeModulesReal(root: string): string | undefined {
+  const modules = kernelNodeModules(root);
+  if (modules === undefined) return undefined;
   try {
-    return realpathSync(join(root, "node_modules"));
+    return realpathSync(modules);
   } catch {
     return undefined;
   }
@@ -50,7 +58,7 @@ function nodeModulesReal(root: string): string | undefined {
 
 /**
  * Reads `file` only when its real path (symlinks resolved) is a regular file inside both the project's
- * `node_modules` and the real directory of the package it claims to belong to. A link that leaves either is refused.
+ * kernel's `node_modules` and the real directory of the package it claims to belong to. A link that leaves either is refused.
  */
 export function readInside(root: string, packageDir: string, file: string): string | undefined {
   const modules = nodeModulesReal(root);
@@ -69,12 +77,14 @@ export function readInside(root: string, packageDir: string, file: string): stri
 }
 
 /**
- * The pages installed under `<root>/node_modules/@arnilo/`: each package's `README.md` and, for the kernel, the
+ * The pages installed beside the project's `@arnilo/prism` (`<root>/node_modules/@arnilo/`, or the hoisted
+ * `node_modules` a workspace member resolves it from): each package's `README.md` and, for the kernel, the
  * top-level `docs/*.md` pages that describe the current contract. Lists names only; it reads no file.
  */
 export function listDocPages(root: string): DocPage[] {
-  const scope = join(root, "node_modules", "@arnilo");
-  if (!existsSync(scope)) return [];
+  const modules = kernelNodeModules(root);
+  if (modules === undefined) return [];
+  const scope = join(modules, "@arnilo");
   const pages: DocPage[] = [];
   const names = readdirSync(scope).sort();
   for (const name of names) {
@@ -82,7 +92,8 @@ export function listDocPages(root: string): DocPage[] {
     const dir = join(scope, name);
     const add = (path: string) => {
       const file = join(dir, ...path.split("/"));
-      if (existsSync(file)) pages.push({ package: pkg, path, display: `node_modules/${pkg}/${path}`, uri: docUri(pkg, path), file });
+      if (existsSync(file))
+        pages.push({ package: pkg, path, display: `node_modules/${pkg}/${path}`, uri: docUri(pkg, path), file, packageDir: dir });
     };
     add("README.md");
     try {
@@ -114,7 +125,7 @@ export function readDocPage(
 ): { readonly page: DocPage; readonly text: string } | undefined {
   const page = pages.find((candidate) => candidate.uri === uri);
   if (page === undefined) return undefined;
-  const text = readInside(root, join(root, "node_modules", page.package), page.file);
+  const text = readInside(root, page.packageDir, page.file);
   return text === undefined ? undefined : { page, text };
 }
 
@@ -199,7 +210,7 @@ export class DocsIndex {
     if (this.sections) return this.sections;
     const built: Section[] = [];
     for (const page of this.listPages()) {
-      const text = readInside(this.root, join(this.root, "node_modules", page.package), page.file);
+      const text = readInside(this.root, page.packageDir, page.file);
       if (text !== undefined) built.push(...sectionsOf(page, text));
     }
     this.sections = built;
@@ -212,7 +223,11 @@ export class DocsIndex {
     if (words.length === 0) return { found: false, hits: [], note: "pass a query of at least one word" };
     const sections = this.build();
     if (sections.length === 0) {
-      return { found: false, hits: [], note: `no @arnilo packages are installed under ${this.root}/node_modules` };
+      return {
+        found: false,
+        hits: [],
+        note: `@arnilo/prism is not installed for ${this.root} (no node_modules on its resolution path holds it)`,
+      };
     }
     const hits: Array<DocHit & { order: number }> = [];
     sections.forEach((section, order) => {

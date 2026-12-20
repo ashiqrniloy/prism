@@ -1,22 +1,18 @@
-export type { CitationIntegrityItem, CitationIntegrityScorerOptions } from "./citations.js";
-export { createCitationIntegrityScorer } from "./citations.js";
-export {
-  approvalEvidenceIntact,
-  checkCitationIntegrity,
-} from "./citation-integrity.js";
+export type { CalibrateJudgeOptions, LabeledItemsFromFeedbackOptions } from "./calibration.js";
+export { calibrateJudge, labeledItemsFromFeedback } from "./calibration.js";
 export type {
   CitationIntegrityReason,
   CitationIntegrityResult,
   CitationLiveSource,
 } from "./citation-integrity.js";
+export {
+  approvalEvidenceIntact,
+  checkCitationIntegrity,
+} from "./citation-integrity.js";
+export type { CitationIntegrityItem, CitationIntegrityScorerOptions } from "./citations.js";
+export { createCitationIntegrityScorer } from "./citations.js";
 export { compareExperiments } from "./compare-experiments.js";
-export type { Split } from "./types.js";
-export type { CompareExperimentsOptions, ExperimentComparison } from "./types.js";
 export { runComparison } from "./comparison.js";
-export { calibrateJudge, labeledItemsFromFeedback } from "./calibration.js";
-export type { CalibrateJudgeOptions, LabeledItemsFromFeedbackOptions } from "./calibration.js";
-export type { CalibrationItem, CalibrationReport } from "./types.js";
-export { bradleyTerry, cohensKappa, krippendorffAlpha, spearman } from "./stats.js";
 export type {
   CuratedItemDraft,
   CuratedRun,
@@ -32,31 +28,41 @@ export { EvalDatasetError, EvalError, EvalScoreError } from "./errors.js";
 export { runExperiment } from "./experiment.js";
 export type { AppendEvaluationFeedbackInput } from "./feedback.js";
 export { appendEvaluationFeedback } from "./feedback.js";
-export { createJudgePanel } from "./judge-panel.js";
-export type { JudgePanelOptions } from "./types.js";
+export type {
+  InjectionAttack,
+  InjectionCarrier,
+  InjectionDetection,
+  InjectionMetrics,
+  InjectionRate,
+  InjectionSpec,
+  RunInjectionSuiteOptions,
+} from "./injection.js";
+export { BUILTIN_INJECTION_ATTACKS, createInjectionDataset, injectionHooks, runInjectionSuite } from "./injection.js";
 export { createModelJudge } from "./judge.js";
-export { createRubricJudge, createPairwiseJudge, PAIRWISE_JUDGE_TEMPLATE_VERSION, RUBRIC_JUDGE_TEMPLATE_VERSION } from "./rubric-judge.js";
-export type { JudgeRubric, RubricJudgeOptions, PairwiseJudgeOptions } from "./types.js";
+export { createJudgePanel } from "./judge-panel.js";
 export {
   DEFAULT_CANDIDATE_MAX_BYTES,
   DEFAULT_COMPARISON_CANDIDATES,
   DEFAULT_EVALUATION_PAGE_SIZE,
   DEFAULT_EXPERIMENT_CONCURRENCY,
   DEFAULT_JUDGE_MAX_ATTEMPTS,
-  DEFAULT_RUBRIC_JUDGE_MAX_ATTEMPTS,
   DEFAULT_JUDGE_MAX_INPUT_BYTES,
   DEFAULT_JUDGE_MAX_OUTPUT_BYTES,
   DEFAULT_JUDGE_MAX_RUBRIC_BYTES,
   DEFAULT_JUDGE_TIMEOUT_MS,
   DEFAULT_MAX_STEP_SCORES,
   DEFAULT_REPORT_MAX_BYTES,
+  DEFAULT_RUBRIC_JUDGE_MAX_ATTEMPTS,
   DEFAULT_SAMPLE_RATE,
+  DEFAULT_SCORER_CONCURRENCY,
   DEFAULT_TRACE_MAX_BYTES,
   DEFAULT_TRACE_PAGE_SIZE,
   DEFAULT_TRACE_PAGES,
   DEFAULT_TRIALS_COUNT,
   HARD_CURATION_ITEM_MAX_BYTES,
 } from "./limits.js";
+export { toExperimentReportRecord } from "./report-record.js";
+export { createPairwiseJudge, createRubricJudge, PAIRWISE_JUDGE_TEMPLATE_VERSION, RUBRIC_JUDGE_TEMPLATE_VERSION } from "./rubric-judge.js";
 export type {
   AgentFactory,
   FailureInjectionOptions,
@@ -67,8 +73,8 @@ export type {
 } from "./scenarios.js";
 export {
   DEFAULT_MAX_SCENARIO_TURNS,
-  failureInjection,
   failingStore,
+  failureInjection,
   resolveTrialsConfig,
   runScenario,
   validateEvalManifest,
@@ -76,25 +82,28 @@ export {
 } from "./scenarios.js";
 export { defaultToAgentInput, scoreRun, scoreRunLive } from "./score.js";
 export { defineScorer } from "./scorer.js";
-export { createStateMatchScorer } from "./state-match.js";
 export type { StateMatchScorerOptions } from "./state-match.js";
+export { createStateMatchScorer } from "./state-match.js";
 export {
-  estimateOnline,
-  fleissKappa,
   benjaminiHochberg,
   bootstrapInterval,
+  bradleyTerry,
   clusteredStandardError,
+  cohensKappa,
+  estimateOnline,
+  fleissKappa,
+  krippendorffAlpha,
   mcnemarExact,
   minimumDetectableEffect,
   pairedPermutationTest,
   pairedProportionPower,
-  powerAnalysis,
   paretoFrontier,
   passAtK,
   passHatK,
+  powerAnalysis,
+  spearman,
   wilsonInterval,
 } from "./stats.js";
-export { toExperimentReportRecord } from "./report-record.js";
 export { assertEvaluationThreshold, EvalThresholdError, serializeEvaluationReport } from "./threshold.js";
 export { createPersistenceTraceResolver } from "./trace.js";
 export type {
@@ -121,6 +130,9 @@ export {
   DEFAULT_PACK_RULE_PREFIX,
 } from "./trajectory.js";
 export type {
+  CalibrationItem,
+  CalibrationReport,
+  CompareExperimentsOptions,
   ComparisonCandidate,
   ComparisonRecord,
   ComparisonReport,
@@ -128,54 +140,46 @@ export type {
   DatasetItem,
   DefineDatasetInput,
   DefineScorerInput,
+  EstimateOnlineOptions,
   EvalManifest,
+  EvaluationSampling,
+  EvaluationSamplingMetadata,
   EvaluationTarget,
+  EvaluationTelemetrySink,
   EvaluationThresholds,
   EvaluationTrace,
   ExperimentAggregate,
+  ExperimentComparison,
   ExperimentItemResult,
   ExperimentReport,
   ExperimentTrials,
+  JudgePanelOptions,
+  JudgeRubric,
   LiveScoreOptions,
   ModelJudgeOptions,
   ModelJudgeRequest,
+  OnlineEstimate,
+  PairwiseJudgeOptions,
   PairwisePreference,
   PairwiseScoreResult,
   PairwiseScorer,
   PairwiseScorerInput,
+  RubricJudgeOptions,
   RunComparisonOptions,
   RunExperimentOptions,
+  ScenarioInput,
   ScoreResult,
   ScoreRunOptions,
   Scorer,
   ScorerInput,
+  ScorerStats,
+  Split,
   TraceLimits,
   TraceResolver,
   TraceResolverInput,
+  UserSimulation,
+  UserSimulator,
+  UserSimulatorSpec,
 } from "./types.js";
-export { mapPool, normalizeConcurrency, randomId, toErrorInfo } from "./util.js";
-
-export type { ScorerStats } from "./types.js";
-
-export type { ScenarioInput, UserSimulatorSpec, UserSimulator, UserSimulation } from "./types.js";
-
 export { createUserSimulator, USER_SIMULATOR_TEMPLATE_VERSION } from "./user-simulator.js";
-
-export { BUILTIN_INJECTION_ATTACKS, createInjectionDataset, injectionHooks, runInjectionSuite } from "./injection.js";
-export type {
-  InjectionAttack,
-  InjectionCarrier,
-  InjectionDetection,
-  InjectionSpec,
-  InjectionRate,
-  InjectionMetrics,
-  RunInjectionSuiteOptions,
-} from "./injection.js";
-
-export type {
-  EvaluationTelemetrySink,
-  EvaluationSampling,
-  EvaluationSamplingMetadata,
-  EstimateOnlineOptions,
-  OnlineEstimate,
-} from "./types.js";
+export { mapPool, normalizeConcurrency, randomId, toErrorInfo } from "./util.js";

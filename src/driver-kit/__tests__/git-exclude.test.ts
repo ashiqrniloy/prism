@@ -1,11 +1,15 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { createRunDirectory, resolveGitExclude, writeExcludeBlock } from "../index.js";
 
+const run = promisify(execFile);
+const INDEX = fileURLToPath(new URL("../index.ts", import.meta.url));
 const tmp = () => mkdtempSync(join(tmpdir(), "excl-"));
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd }).toString();
 
@@ -37,15 +41,17 @@ describe("git exclude", () => {
     const main = repo();
     const one = await createRunDirectory(tmp(), "run-one");
     const two = await createRunDirectory(tmp(), "run-two");
-    await one.overlay(main, [{ path: ".vendor/config.json", content: "{}" }]);
-    await two.overlay(main, [{ path: ".vendor/config.json", content: "{}" }]);
+    // One live overlay per path per worktree (plan 253 Task 6): the two owners overlay distinct paths.
+    await one.overlay(main, [{ path: ".vendor/one.json", content: "{}" }]);
+    await two.overlay(main, [{ path: ".vendor/two.json", content: "{}" }]);
     await one.dispose();
     const exclude = readFileSync(join(main, ".git", "info", "exclude"), "utf8");
     assert.ok(exclude.includes("# prism-overlay run-two begin"));
-    assert.ok(exclude.includes("/.vendor/config.json"));
+    assert.ok(exclude.includes("/.vendor/two.json"));
+    assert.ok(!exclude.includes("/.vendor/one.json"));
     assert.ok(!exclude.includes("# prism-overlay run-one begin"));
     await two.dispose();
-    assert.ok(!readFileSync(join(main, ".git", "info", "exclude"), "utf8").includes(".vendor/config.json"));
+    assert.ok(!readFileSync(join(main, ".git", "info", "exclude"), "utf8").includes(".vendor/"));
   });
 
   it("exclude_keeps_user_lines", async () => {
@@ -58,6 +64,56 @@ describe("git exclude", () => {
     await block.dispose();
     assert.equal(readFileSync(exclude, "utf8"), "# mine\n/keep-me\n");
   });
+
+  it("concurrent_exclude_writers_keep_both_blocks", async () => {
+    // probe KP-9: two runs read-modify-wrote the shared exclude file and one block was lost.
+    const main = repo();
+    const script = join(tmp(), "writer.ts");
+    writeFileSync(
+      script,
+      `import { writeExcludeBlock } from ${JSON.stringify(INDEX)};
+const [wt, tag] = process.argv.slice(2);
+const kept = [];
+for (let round = 0; round < 20; round++) {
+  const blocks = await Promise.all(
+    Array.from({ length: 10 }, (_, i) => writeExcludeBlock(wt, \`\${tag}-r\${round}-w\${i}\`, [\`/.vendor/\${tag}-\${round}-\${i}\`])),
+  );
+  // Odd writers dispose concurrently with the next writes; even ones stay.
+  await Promise.all(blocks.filter((_, i) => i % 2 === 1).map((b) => b.dispose()));
+  kept.push(...blocks.filter((_, i) => i % 2 === 0));
+}
+`,
+    );
+    await Promise.all(["pa", "pb"].map((tag) => run(process.execPath, [script, main, tag], { timeout: 60_000 })));
+    const exclude = join(main, ".git", "info", "exclude");
+    const text = readFileSync(exclude, "utf8");
+    const begins = text.split("\n").filter((l) => l.startsWith("# prism-overlay ") && l.endsWith(" begin"));
+    assert.equal(begins.length, 2 * 20 * 5);
+    for (const tag of ["pa", "pb"]) {
+      for (let round = 0; round < 20; round++) {
+        for (let i = 0; i < 10; i++) assert.equal(text.includes(`/.vendor/${tag}-${round}-${i}\n`), i % 2 === 0, `${tag} ${round} ${i}`);
+      }
+    }
+    assert.equal(statSync(exclude).mode & 0o777, 0o644);
+    assert.equal(existsSync(`${exclude}.prism-lock`), false);
+  }, 90_000);
+
+  it("exclude_lock_timeout_fails_closed", async () => {
+    const main = repo();
+    const exclude = join(main, ".git", "info", "exclude");
+    writeFileSync(exclude, "# mine\n");
+    writeFileSync(`${exclude}.prism-lock`, "");
+    await assert.rejects(writeExcludeBlock(main, "run-busy", ["/x"]), /profile_invalid: exclude file busy/);
+    assert.equal(readFileSync(exclude, "utf8"), "# mine\n");
+    // A lock older than 30 s is stale and taken over.
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(`${exclude}.prism-lock`, old, old);
+    const block = await writeExcludeBlock(main, "run-stale", ["/x"]);
+    assert.ok(readFileSync(exclude, "utf8").includes("# prism-overlay run-stale begin"));
+    await block.dispose();
+    assert.equal(readFileSync(exclude, "utf8"), "# mine\n");
+    assert.equal(existsSync(`${exclude}.prism-lock`), false);
+  }, 10_000);
 
   it("git_file_pointing_outside_is_rejected", async () => {
     const wt = tmp();

@@ -17,6 +17,7 @@ import {
 } from "./types.js";
 
 const SALT_BYTES = 16;
+const VAULT_AAD_LABEL = "prism-keyring-vault:v2";
 const IV_BYTES = 12;
 const AUTH_TAG_BYTES = 16;
 
@@ -95,7 +96,7 @@ export function parseEncryptedEnvelope(
   if (
     !isObject(value) ||
     !hasExactKeys(value, ["version", "kdf", "cipher", "ciphertext"]) ||
-    value.version !== ENVELOPE_VERSION ||
+    (value.version !== ENVELOPE_VERSION && value.version !== 1) ||
     !isObject(value.kdf) ||
     !isObject(value.cipher) ||
     !hasExactKeys(value.kdf, ["algorithm", "N", "r", "p", "salt", "keyLength"]) ||
@@ -119,6 +120,14 @@ export function parseEncryptedEnvelope(
   return value as unknown as EncryptedEnvelope;
 }
 
+/**
+ * Version-2 associated data: the label and every KDF parameter, salt included. A version-1 envelope
+ * has none, so a version-2 ciphertext relabelled as version 1 (or moved under other parameters) fails.
+ */
+function vaultAad(kdf: EncryptedEnvelope["kdf"]): Buffer {
+  return Buffer.from([VAULT_AAD_LABEL, kdf.algorithm, kdf.N, kdf.r, kdf.p, kdf.keyLength, kdf.salt].join("\u0000"), "utf8");
+}
+
 export async function encryptBytes(
   plaintext: Buffer,
   passphrase: string,
@@ -130,14 +139,23 @@ export async function encryptBytes(
   const params = resolveScryptParameters(scryptOptions, limits.maxScryptMemoryBytes);
   const salt = randomBytes(SALT_BYTES);
   const iv = randomBytes(IV_BYTES);
+  const kdf: EncryptedEnvelope["kdf"] = {
+    algorithm: "scrypt",
+    N: params.N,
+    r: params.r,
+    p: params.p,
+    salt: salt.toString("base64"),
+    keyLength: params.keyLength,
+  };
   const key = await deriveKey(passphrase, salt, params, limits.maxScryptMemoryBytes);
   try {
     const cipher = createCipheriv("aes-256-gcm", key, iv);
+    cipher.setAAD(vaultAad(kdf));
     const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
     const ciphertext = Buffer.concat([encrypted, cipher.getAuthTag()]);
     return {
       version: ENVELOPE_VERSION,
-      kdf: { algorithm: "scrypt", N: params.N, r: params.r, p: params.p, salt: salt.toString("base64"), keyLength: params.keyLength },
+      kdf,
       cipher: { algorithm: "aes-256-gcm", iv: iv.toString("base64") },
       ciphertext: ciphertext.toString("base64"),
     };
@@ -163,6 +181,7 @@ export async function decryptBytes(
   const key = await deriveKey(passphrase, salt, params, limits.maxScryptMemoryBytes);
   try {
     const decipher = createDecipheriv("aes-256-gcm", key, iv);
+    if (envelope.version === ENVELOPE_VERSION) decipher.setAAD(vaultAad(envelope.kdf));
     decipher.setAuthTag(authTag);
     const plaintext = Buffer.concat([decipher.update(encrypted), decipher.final()]);
     if (plaintext.length > limits.maxVaultBytes) {

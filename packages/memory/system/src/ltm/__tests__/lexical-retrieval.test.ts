@@ -222,7 +222,7 @@ describe("memory.recall tool: multi-query, snippets, budget", () => {
     const recall = fabric.tools().find((definition) => definition.name === "memory.recall")!;
     const empty = (await recall.execute({ query: "kubernetes helm" } as JsonObject, toolContext)) as ToolResult;
     assert.match(okText(empty), /^mode=lookup \(inferred\)\nconfidence=none\nno matching memory/);
-    assert.deepEqual((empty.value as { unmatchedTerms: string[] }).unmatchedTerms, ["kubernete", "helm"]);
+    assert.deepEqual((empty.value as { unmatchedTerms: string[] }).unmatchedTerms, ["kubernet", "helm"]);
     // Plan 219.1 Task 8: a weak match is shown as `partial` with its matched and missing terms, so the agent rephrases
     // rather than concludes; only `none` (below the fitted floor) abstains.
     const weak = (await recall.execute({ query: "canary billing auth" } as JsonObject, toolContext)) as ToolResult;

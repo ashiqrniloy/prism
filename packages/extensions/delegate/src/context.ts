@@ -1,8 +1,8 @@
 import { type DelegateConfig } from "./config.js";
 import {
-  type Message,
   type PackageAPI,
   type ProviderEvent,
+  renderTranscript,
   selectTranscript,
   type SessionContext,
   type SessionSeedEntry,
@@ -60,10 +60,7 @@ async function summarize(
   slice: TranscriptSlice,
   session?: SessionContext,
 ): Promise<string> {
-  const transcript = [
-    ...slice.summaries.map((summary) => `Summary of earlier conversation:\n${summary}`),
-    ...slice.messages.map((message) => `${message.role}: ${messageText(message)}`),
-  ].join("\n\n");
+  const transcript = renderTranscript(slice);
   const parts: string[] = [];
   let length = 0;
   // The delegating session carries the summary call: its hooks, its event stream, its run's limits (plan 225 Task 5).
@@ -81,10 +78,6 @@ async function summarize(
     if (length >= SUMMARY_MAX_CHARS) break;
   }
   return parts.join("").slice(0, SUMMARY_MAX_CHARS);
-}
-
-function messageText(message: Message): string {
-  return message.content.map((block) => (block.type === "text" ? block.text : "")).join("");
 }
 
 /**

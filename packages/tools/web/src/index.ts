@@ -32,6 +32,7 @@ import {
   definePackage,
   type JsonObject,
   type JsonSchema,
+  type PackageAPI,
   type PackageInstance,
   type Secret,
   type ToolArgumentValidator,
@@ -41,7 +42,7 @@ import {
 import manifest from "../../package.json" with { type: "json" };
 
 import { createBraveSearch } from "./brave.js";
-import { createFetchCache, resolveFetchCache, withFetchCache } from "./cache.js";
+import { createFetchCache, resolveFetchCache } from "./cache.js";
 import { type ToolsWebConfig, toolsWebConfigSchema } from "./config.js";
 import { createDomainPolicy, type DomainPolicy } from "./domains.js";
 import { createExaSearch } from "./exa.js";
@@ -55,6 +56,7 @@ import { resolveObscuraCommand } from "./obscura/process.js";
 import { createObscuraPageFetcher, createObscuraWebTools } from "./obscura/web.js";
 import { createPromptFetch, DEFAULT_PROMPT_INPUT_CHARS, DEFAULT_PROMPT_OUTPUT_TOKENS, withOutputBudget } from "./prompt-fetch.js";
 import { createSearxngSearch } from "./searxng.js";
+import { packageFetchService } from "./service.js";
 import { createTavilySearch } from "./tavily.js";
 import { createWebTools } from "./tools.js";
 import type { PromptFetch, WebCredentialSource, WebFetchAdapter, WebFetchService, WebSearchAdapter } from "./types.js";
@@ -119,11 +121,19 @@ function extractAdapter(
   credentials: WebCredentialSource,
   limits: ReturnType<typeof resolveWebLimits>,
   validateUrl: (url: URL) => void,
+  domains: DomainPolicy | undefined,
 ) {
   if (config === undefined) return undefined;
   const schema = checkExtractSchema(config.schema);
   try {
-    return createFirecrawlExtractor({ credentials, limits, validateUrl, schema, validator: schemaValidator });
+    return createFirecrawlExtractor({
+      credentials,
+      limits,
+      validateUrl,
+      schema,
+      validator: schemaValidator,
+      ...(domains === undefined ? {} : { domains }),
+    });
   } catch (error) {
     throw new Error(`prism-tools-web: extract.schema is not supported: ${errorMessage(error)}`);
   }
@@ -144,25 +154,33 @@ function nativeFetch(
   });
 }
 
-/** The `web.fetch` service, with the host domain policy enforced before the adapter runs. */
-function fetchService(fetch: WebFetchAdapter, domains: DomainPolicy | undefined): WebFetchService {
-  return guardService({ fetch: (url, options) => fetch.fetch(url, options) }, domains);
-}
-
-/** Same guard for a service that is not built from a single adapter (Obscura's page fetcher). */
-function guardService(service: WebFetchService, domains: DomainPolicy | undefined): WebFetchService {
-  if (domains === undefined) return service;
-  return {
-    fetch: (url, options) => {
-      domains.assert(url);
-      return service.fetch(url, options);
-    },
-  };
-}
-
 /** A credential source over a secret the package already resolved from its ref. */
 function secretSource(secret: Secret): WebCredentialSource {
   return async () => secret.value;
+}
+
+/**
+ * Resolves `apiKey` to a credential source. A missing ref (when `required`) or one that does not
+ * resolve writes a `warn` note and returns `false`, so the backend registers nothing; an optional
+ * key left unset returns `undefined`.
+ */
+async function resolveApiKey(
+  prism: PackageAPI<ToolsWebConfig>,
+  backend: ToolsWebBackend,
+  required: boolean,
+): Promise<WebCredentialSource | undefined | false> {
+  const ref = prism.config.apiKey;
+  if (typeof ref !== "string" || ref.length === 0) {
+    if (!required) return undefined;
+    prism.status.note("warn", `${backend}: apiKey ref is required`);
+    return false;
+  }
+  const secret = await prism.credentials.resolve(ref);
+  if (secret === undefined) {
+    prism.status.note("warn", `${backend}: apiKey ref ${JSON.stringify(ref)} did not resolve`);
+    return false;
+  }
+  return secretSource(secret);
 }
 
 const definition = definePackage<ToolsWebConfig>({
@@ -254,8 +272,13 @@ const definition = definePackage<ToolsWebConfig>({
           if (prism.config.extract !== undefined)
             prism.status.note("warn", `${name}: extract needs the firecrawl fetch apiKey ref; skipping web_extract`);
         } else {
-          fetchAdapter = createFirecrawlFetch({ credentials: secretSource(fetchSecret), limits, validateUrl });
-          extract = extractAdapter(prism.config.extract, secretSource(fetchSecret), limits, validateUrl);
+          fetchAdapter = createFirecrawlFetch({
+            credentials: secretSource(fetchSecret),
+            limits,
+            validateUrl,
+            ...(domains === undefined ? {} : { domains }),
+          });
+          extract = extractAdapter(prism.config.extract, secretSource(fetchSecret), limits, validateUrl, domains);
         }
       } else if (prism.config.extract !== undefined) {
         prism.status.note("warn", `${name}: extract needs fetch backend firecrawl with an apiKey ref; skipping web_extract`);
@@ -268,13 +291,13 @@ const definition = definePackage<ToolsWebConfig>({
           ...toolOptions,
         }),
       );
-      if (fetchAdapter !== undefined) service = fetchService(fetchAdapter, domains);
+      if (fetchAdapter !== undefined) service = fetchAdapter;
     };
 
     if (backend === "native") {
       const fetch = nativeFetch(prism.config, limits, converter, domains);
       tools.push(...createWebTools({ fetch, ...toolOptions }));
-      service = fetchService(fetch, domains);
+      service = fetch;
     } else if (backend === "obscura") {
       const binary = prism.config.obscura?.binary ?? "obscura";
       const command = resolveObscuraCommand(binary);
@@ -315,11 +338,11 @@ const definition = definePackage<ToolsWebConfig>({
       );
       if (fetchTools) {
         // The same page path the web_fetch tool uses, so wiki and RAG URL ingestion work with Obscura.
-        service = guardService(createObscuraPageFetcher({ command, ...bounds }), domains);
+        service = createObscuraPageFetcher({ command, ...bounds });
       } else {
         const fetch = nativeFetch(prism.config, limits, converter, domains);
         tools.push(...createWebTools({ fetch, ...toolOptions }));
-        service = fetchService(fetch, domains);
+        service = fetch;
       }
     } else if (backend === "searxng") {
       const origin = prism.config.searxng?.origin;
@@ -328,16 +351,8 @@ const definition = definePackage<ToolsWebConfig>({
         return;
       }
       // The key is optional; an instance behind an authenticating proxy may need one.
-      let credentials: WebCredentialSource | undefined;
-      const keyRef = prism.config.apiKey;
-      if (typeof keyRef === "string" && keyRef.length > 0) {
-        const secret = await prism.credentials.resolve(keyRef);
-        if (secret === undefined) {
-          prism.status.note("warn", `searxng: apiKey ref ${JSON.stringify(keyRef)} did not resolve`);
-          return;
-        }
-        credentials = secretSource(secret);
-      }
+      const credentials = await resolveApiKey(prism, backend, false);
+      if (credentials === false) return;
       const search = createSearxngSearch({
         origin,
         allowLoopback: prism.config.searxng?.allowLoopback === true,
@@ -345,47 +360,30 @@ const definition = definePackage<ToolsWebConfig>({
         limits,
       });
       await registerSearch(backend, search);
-    } else if (backend !== "firecrawl") {
-      const apiKeyRef = prism.config.apiKey;
-      if (typeof apiKeyRef !== "string" || apiKeyRef.length === 0) {
-        prism.status.note("warn", `${backend}: apiKey ref is required`);
-        return;
-      }
-      const secret = await prism.credentials.resolve(apiKeyRef);
-      if (secret === undefined) {
-        prism.status.note("warn", `${backend}: apiKey ref ${JSON.stringify(apiKeyRef)} did not resolve`);
-        return;
-      }
-      const credentials = secretSource(secret);
-      const search =
-        backend === "brave"
-          ? createBraveSearch({ credentials, limits })
-          : backend === "exa"
-            ? createExaSearch({ credentials, limits })
-            : backend === "tavily"
-              ? createTavilySearch({ credentials, limits })
-              : createKagiSearch({ credentials, limits });
-      await registerSearch(backend, search);
     } else {
-      const apiKeyRef = prism.config.apiKey;
-      if (typeof apiKeyRef !== "string" || apiKeyRef.length === 0) {
-        prism.status.note("warn", `${backend}: apiKey ref is required`);
-        return;
+      const credentials = await resolveApiKey(prism, backend, true);
+      if (credentials === undefined || credentials === false) return;
+      if (backend === "firecrawl") {
+        const fetch = createFirecrawlFetch({ credentials, limits, validateUrl, ...(domains === undefined ? {} : { domains }) });
+        const extract = extractAdapter(prism.config.extract, credentials, limits, validateUrl, domains);
+        tools.push(...createWebTools({ fetch, ...(extract === undefined ? {} : { extract }), ...toolOptions }));
+        service = fetch;
+      } else {
+        const search =
+          backend === "brave"
+            ? createBraveSearch({ credentials, limits })
+            : backend === "exa"
+              ? createExaSearch({ credentials, limits })
+              : backend === "tavily"
+                ? createTavilySearch({ credentials, limits })
+                : createKagiSearch({ credentials, limits });
+        await registerSearch(backend, search);
       }
-      const secret = await prism.credentials.resolve(apiKeyRef);
-      if (secret === undefined) {
-        prism.status.note("warn", `${backend}: apiKey ref ${JSON.stringify(apiKeyRef)} did not resolve`);
-        return;
-      }
-      const credentials = secretSource(secret);
-      const fetch = createFirecrawlFetch({ credentials, limits, validateUrl });
-      const extract = extractAdapter(prism.config.extract, credentials, limits, validateUrl);
-      tools.push(...createWebTools({ fetch, ...(extract === undefined ? {} : { extract }), ...toolOptions }));
-      service = fetchService(fetch, domains);
     }
 
     for (const tool of tools) prism.tools.register(tool);
-    if (service !== undefined) prism.services.provide("web.fetch", withFetchCache(guardService(service, domains), cache));
+    // The one place the host domain policy guards the service; the adapters do not repeat it.
+    if (service !== undefined) prism.services.provide("web.fetch", packageFetchService(service, domains, cache, limits.maxMarkdownBytes));
   },
 });
 

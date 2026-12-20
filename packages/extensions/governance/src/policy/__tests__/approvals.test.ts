@@ -66,6 +66,47 @@ function decidedInput(record: ApprovalRecord, overrides: Partial<Parameters<Appr
 }
 
 describe("@arnilo/prism-extensions/governance approvals", () => {
+  it("approval_concurrent_reject_and_approve_keeps_both", async () => {
+    // Probe P7: the authority call is an await; both deciders prepared from revision 1.
+    const roles: Record<string, string> = { alice: "finance-approver", bob: "finance-approver" };
+    const slow: ApprovalAuthority = {
+      policyRevision: "v1",
+      async resolveRoles(actor) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return [{ role: roles[actor.principal.id] as string }];
+      },
+    };
+    const store = createMemoryApprovalStore({ authority: slow, now: NOW });
+    const record = await store.create(requestInput({ requirements: [{ role: "finance-approver", quorum: 1 }] }));
+    const [reject, approve] = await Promise.allSettled([
+      store.decide(decidedInput(record, { actor: identity({ principal: { kind: "user", id: "alice" } }), decision: "reject" })),
+      store.decide(decidedInput(record, { actor: identity({ principal: { kind: "user", id: "bob" } }), auditRef: "audit:decide-2" })),
+    ]);
+    assert.equal(reject.status, "fulfilled");
+    // The later decision is re-validated against the rejected record: its revision is stale.
+    assert.equal(approve.status, "rejected");
+    assert.match(String((approve as PromiseRejectedResult).reason), /revision is stale/);
+    const final = (await store.get({ tenantId: record.tenantId, requestId: record.id }))!;
+    assert.equal(final.status, "rejected");
+    assert.equal(final.revision, 2);
+    assert.deepEqual(
+      final.decisions.map((decision) => [decision.actor.principalId, decision.decision]),
+      [["alice", "reject"]],
+    );
+
+    // Approve first: the reject is refused loudly, never silently overwritten or dropped.
+    const second = await store.create(requestInput({ requirements: [{ role: "finance-approver", quorum: 1 }] }));
+    const [approved, vetoed] = await Promise.allSettled([
+      store.decide(decidedInput(second, { actor: identity({ principal: { kind: "user", id: "bob" } }) })),
+      store.decide(decidedInput(second, { actor: identity({ principal: { kind: "user", id: "alice" } }), decision: "reject" })),
+    ]);
+    assert.equal(approved.status, "fulfilled");
+    assert.equal(vetoed.status, "rejected");
+    const after = (await store.get({ tenantId: second.tenantId, requestId: second.id }))!;
+    assert.equal(after.status, "approved");
+    assert.equal(after.decisions.length, 1);
+  });
+
   it("denies the requester from deciding their own request (separation of duties)", async () => {
     const store = createMemoryApprovalStore({ authority: authority({ alice: "finance-approver" }), now: NOW });
     const requester = identity({ principal: { kind: "user", id: "alice" } });

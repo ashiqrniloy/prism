@@ -1,5 +1,18 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, closeSync, fstatSync, mkdirSync, openSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+// `fs.fsyncSync` is called through the default export so a test can spy on it.
+import fs, {
+  chmodSync,
+  closeSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { CredentialStoreError } from "./errors.js";
 import { DEFAULT_FILE_MODE, DEFAULT_LOCK_TIMEOUT_MS, LOCK_STALE_MS } from "./types.js";
@@ -17,13 +30,24 @@ export function assertCredentialFileMode(mode: number): void {
   assertRestrictiveMode(mode, "configured file mode");
 }
 
+/**
+ * Writes `data` to a temporary file, fsyncs it, renames it over `path`, then fsyncs the directory
+ * (POSIX), so a crash after the call returns leaves the new file on disk, never an empty one.
+ */
 export function atomicWriteFile(path: string, data: Buffer, mode = DEFAULT_FILE_MODE): void {
   assertCredentialFileMode(mode);
   const dir = dirname(path);
   mkdirSync(dir, { recursive: true });
   const tmp = join(dir, `.${basename(path)}.${randomBytes(16).toString("hex")}.tmp`);
   try {
-    writeFileSync(tmp, data, { flag: "wx", mode });
+    const fd = openSync(tmp, "wx", mode);
+    try {
+      let offset = 0;
+      while (offset < data.length) offset += writeSync(fd, data, offset, data.length - offset);
+      fs.fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
     if (process.platform !== "win32") chmodSync(tmp, mode);
     renameSync(tmp, path);
   } catch (error) {
@@ -33,6 +57,23 @@ export function atomicWriteFile(path: string, data: Buffer, mode = DEFAULT_FILE_
       /* nothing published */
     }
     throw error;
+  }
+  syncDirectory(dir);
+}
+
+/** Codes a file system answers when it cannot fsync a directory; the rename has landed either way. */
+const DIRECTORY_SYNC_UNSUPPORTED = new Set(["EINVAL", "ENOTSUP", "EISDIR", "EPERM"]);
+
+/** fsync a directory so a rename in it is durable. Windows cannot open a directory; skipped there. */
+function syncDirectory(dir: string): void {
+  if (process.platform === "win32") return;
+  const fd = openSync(dir, "r");
+  try {
+    fs.fsyncSync(fd);
+  } catch (error) {
+    if (!DIRECTORY_SYNC_UNSUPPORTED.has((error as NodeJS.ErrnoException).code ?? "")) throw error;
+  } finally {
+    closeSync(fd);
   }
 }
 

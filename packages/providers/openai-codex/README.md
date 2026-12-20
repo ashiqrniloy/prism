@@ -51,7 +51,9 @@ kernel runs one. Iterate `provider.auth`, read `kind === "oauth"`, and call `log
 2. The first sign-in registers the app as `dynamic_agent_client` with the host's `agent_name_hint` and a
    `ext_agent_host_id`; the callback returns the issued client ID, which every later sign-in and refresh reuses.
 3. The callback lands on `127.0.0.1:1455/auth/callback` (`callback: "paste"` takes the URL from `input`
-   instead, for a host without a loopback listener). The code is exchanged, the ID token is verified against
+   instead, for a host without a loopback listener). Any page in the person's browser can reach that port, so a
+   request without this sign-in's `state` is answered 400 and ignored; only the real callback, a pasted URL, or
+   the host's abort ends the sign-in. The code is exchanged, the ID token is verified against
    the discovery JWKS (issuer, audience, expiry, nonce), the grant must carry `chatgpt.tokens.use.direct`, and
    one record is stored.
 4. `openAICodexLogout()` revokes the refresh token at the discovery revocation endpoint and replaces the record with the registration alone (issued client and this host's ID, no token), so signing in again reuses them instead of registering a second client;
@@ -106,7 +108,10 @@ cap in ChatGPT Settings → Usage (<https://chatgpt.com/settings/usage>). Prism 
   that keeps one grant per principal under one ref stores it for the principal it was read for. When two
   processes share the ref and both refresh, the loser's `refresh_token_reused` / `invalid_grant` is followed by
   up to four re-reads (250 ms to 2 s apart, at most 3.75 s, abortable by the call) and the winner's rotation is
-  used once it is stored. A terminal refresh code that survives the re-reads (`invalid_grant`,
+  used once it is stored. Each token-endpoint request (exchange, refresh, revoke) fails after 30 s
+  (`OPENAI_CODEX_TOKEN_TIMEOUT_MS`; `tokenTimeoutMs` on the sign-in config) with `openai_codex_token_timeout`, so a
+  stalled endpoint cannot hold every turn on the shared refresh. A turn that is aborted stops waiting at once; the
+  shared refresh runs on under its own timeout for the other turns. A terminal refresh code that survives the re-reads (`invalid_grant`,
   `refresh_token_expired`, …) clears the record's usability and asks for a new sign-in.
 - **Retry-After.** A 429 with `Retry-After` is retried after the hinted delay (bounded by `maxRetryAfterMs`); the
   plan usage limit stays `quota` even with the header.

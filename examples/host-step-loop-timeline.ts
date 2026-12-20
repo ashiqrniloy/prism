@@ -26,7 +26,7 @@
  * `runId`, so no core correlation field was added. Host ids have no Prism-side identity and
  * live in the ledger envelope.
  *
- * Run: npm run build:core && node examples/host-step-loop-timeline.ts
+ * Run: bun examples/host-step-loop-timeline.ts
  */
 import { createHash } from "node:crypto";
 import { appendFileSync, mkdtempSync, readFileSync } from "node:fs";

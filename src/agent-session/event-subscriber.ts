@@ -80,7 +80,6 @@ export class EventSubscriber implements AsyncIterable<AgentEvent>, AsyncIterator
 
   return(): Promise<IteratorResult<AgentEvent>> {
     this.close();
-    this.onClose();
     return Promise.resolve({ value: undefined, done: true });
   }
 
@@ -112,12 +111,14 @@ export class EventSubscriber implements AsyncIterable<AgentEvent>, AsyncIterator
     this.progressSlots.clear();
     for (const pending of this.drainWaiters()) pending.reject(this.overflowError);
     this.close();
-    this.onClose();
   }
 
+  /** Ends the iterator and leaves the owner's subscriber set; every close path routes here, once. */
   close(): void {
+    if (this.closed) return;
     this.closed = true;
     for (const waiter of this.drainWaiters()) waiter.resolve({ value: undefined, done: true });
+    this.onClose();
   }
 
   /** Merge `event` into the queue without growing it; true when it was absorbed. */

@@ -1,12 +1,14 @@
-import { test } from "bun:test";
+import { spyOn, test } from "bun:test";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dispatchToolCall, type ToolDefinition, type ToolExecutionContext, type ToolResult } from "@arnilo/prism";
+import * as Diff from "diff";
 import type { EditOperations } from "../edit.js";
 import { createEditTool } from "../edit.js";
+import { heldFileMutationKeys } from "../file-mutation-queue.js";
 
 let counter = 0;
 function ctx(signal?: AbortSignal): ToolExecutionContext {
@@ -298,7 +300,7 @@ test("binary_file_with_nul_is_refused", async () => {
 test("custom EditOperations override is used instead of local fs", async () => {
   const cwd = await tmp();
   let writeContent: string | null = null;
-  const store = new Map<string, string>([["/virt.txt", "hello world"]]);
+  const store = new Map<string, string>([[join(cwd, "virt.txt"), "hello world"]]);
   const fakeOps: EditOperations = {
     readFile: async (p) => Buffer.from(store.get(p) ?? "", "utf-8"),
     writeFile: async (p, content) => {
@@ -310,9 +312,9 @@ test("custom EditOperations override is used instead of local fs", async () => {
   };
   try {
     const tool = createEditTool(cwd, { operations: fakeOps });
-    const r = await tool.execute({ path: "/virt.txt", edits: [{ oldText: "hello", newText: "goodbye" }] }, ctx());
+    const r = await tool.execute({ path: "virt.txt", edits: [{ oldText: "hello", newText: "goodbye" }] }, ctx());
     assert.equal(r.error, undefined);
-    assert.equal(store.get("/virt.txt"), "goodbye world");
+    assert.equal(store.get(join(cwd, "virt.txt")), "goodbye world");
     assert.equal(writeContent, "goodbye world");
   } finally {
     await rm(cwd, { recursive: true, force: true });
@@ -338,7 +340,7 @@ test("edit count/input/target bounds fail before mutation", async () => {
     const countTool = createEditTool(cwd, { operations, maxEdits: 1 });
     const countResult = await countTool.execute(
       {
-        path: "/remote",
+        path: "remote",
         edits: [
           { oldText: "a", newText: "b" },
           { oldText: "c", newText: "d" },
@@ -351,7 +353,7 @@ test("edit count/input/target bounds fail before mutation", async () => {
     const inputTool = createEditTool(cwd, { operations, maxInputBytes: 3 });
     const inputResult = await inputTool.execute(
       {
-        path: "/remote",
+        path: "remote",
         edits: [{ oldText: "☃", newText: "x" }],
       },
       ctx(),
@@ -361,7 +363,7 @@ test("edit count/input/target bounds fail before mutation", async () => {
     const targetTool = createEditTool(cwd, { operations, maxFileBytes: 10 });
     const targetResult = await targetTool.execute(
       {
-        path: "/remote",
+        path: "remote",
         edits: [{ oldText: "hello", newText: "bye" }],
       },
       ctx(),
@@ -565,6 +567,56 @@ test("tool_can_opt_out: kernel argument validation lets a JSON-string edits and 
     const legacy = await run({ path: "f.txt", oldText: "gamma", newText: "GAMMA" });
     assert.equal(legacy.error, undefined, JSON.stringify(legacy.error));
     assert.equal(await readFile(join(cwd, "f.txt"), "utf-8"), "alpha\nBETA\nGAMMA");
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("edit_runs_one_line_diff: diff, patch and preview come from one line diff", async () => {
+  const cwd = await tmp();
+  const diffLines = spyOn(Diff, "diffLines");
+  const structuredPatch = spyOn(Diff, "structuredPatch");
+  const twoFilesPatch = spyOn(Diff, "createTwoFilesPatch");
+  try {
+    await writeFile(join(cwd, "f.txt"), "alpha\nbeta\ngamma\n");
+    const r = await createEditTool(cwd).execute({ path: "f.txt", edits: [{ oldText: "beta", newText: "BETA" }] }, ctx());
+    assert.equal(r.error, undefined);
+    assert.match(meta(r)?.diff ?? "", /\+2 BETA/);
+    assert.match(meta(r)?.patch ?? "", /^\+BETA$/m);
+    assert.match(textOf(r), /^2\tBETA$/m);
+    // The spy also sees the `diffLines` call inside `structuredPatch`: exactly one line diff ran.
+    assert.equal(structuredPatch.mock.calls.length, 1);
+    assert.equal(diffLines.mock.calls.length, 1);
+    assert.equal(twoFilesPatch.mock.calls.length, 0);
+  } finally {
+    diffLines.mockRestore();
+    structuredPatch.mockRestore();
+    twoFilesPatch.mockRestore();
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("queue_is_released_before_the_diff", async () => {
+  const cwd = await tmp();
+  const held: boolean[] = [];
+  const realStructuredPatch = Diff.structuredPatch;
+  try {
+    await writeFile(join(cwd, "f.txt"), "alpha\nbeta\n");
+    const key = await realpath(join(cwd, "f.txt"));
+    const structuredPatch = spyOn(Diff, "structuredPatch").mockImplementation(((
+      ...args: [string, string, string, string, string | undefined, string | undefined, Diff.StructuredPatchOptionsNonabortable]
+    ) => {
+      held.push(heldFileMutationKeys().includes(key));
+      return realStructuredPatch(...args);
+    }) as typeof Diff.structuredPatch);
+    try {
+      const r = await createEditTool(cwd).execute({ path: "f.txt", edits: [{ oldText: "beta", newText: "BETA" }] }, ctx());
+      assert.equal(r.error, undefined);
+      assert.match(meta(r)?.patch ?? "", /^\+BETA$/m);
+    } finally {
+      structuredPatch.mockRestore();
+    }
+    assert.deepEqual(held, [false]);
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }

@@ -873,7 +873,47 @@ describeIntegration("createPostgresVectorStore integration", () => {
     await owner.close();
     const pending = await pool.query(`SELECT count(*)::int AS n FROM "${schema}".semantic_memory WHERE lex_terms IS NULL`);
     assert.equal(pending.rows[0].n, 0);
+    // Plan 221 Task 7 follow-up: fields another analyzer version wrote are cleared on open and backfilled again.
+    await pool.query(`UPDATE "${schema}".semantic_memory SET lex_body = 'deploye', lex_terms = '{deploye}'`);
+    await pool.query(`UPDATE "${schema}".semantic_memory_lex_state SET version = 1`);
+    const reread = await createPostgresVectorStore({ pool, schema });
+    await reread.close();
+    const fields = await pool.query(`SELECT lex_body, lex_terms FROM "${schema}".semantic_memory`);
+    assert.equal(fields.rows.length, 5);
+    for (const row of fields.rows) assert.deepEqual([row.lex_body, row.lex_terms], ["deploy window", ["deploy", "window"]]);
+    const state = await pool.query(`SELECT version FROM "${schema}".semantic_memory_lex_state`);
+    assert.ok(state.rows[0].version > 1);
+    // A store without migration rights leaves another version's fields alone.
+    await pool.query(`UPDATE "${schema}".semantic_memory_lex_state SET version = 1`);
+    const readOnly = await createPostgresVectorStore({ pool, schema, skipMigrations: true });
+    await readOnly.close();
+    assert.equal((await pool.query(`SELECT count(*)::int AS n FROM "${schema}".semantic_memory WHERE lex_terms IS NULL`)).rows[0].n, 0);
     await pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+  });
+
+  it("postgres_change_sequence_and_scope_marks", async () => {
+    const created = await createStore();
+    if (!created) return;
+    const { store, schema, pool } = created;
+    const scope = { tenantId: "t1", resourceId: "r1", threadId: "th1" };
+    const changes = { tenantId: "t1", resourceId: "r1", name: "changes" as const };
+    try {
+      await store.upsert([baseRecord({ id: "a", embedding: [] }), baseRecord({ id: "b", embedding: [] })]);
+      assert.equal(await store.scopeCounter!.get(changes), 1);
+      assert.equal(await store.delete({ ...scope, ids: ["missing"] }), 0);
+      assert.equal(await store.scopeCounter!.get(changes), 1);
+      assert.equal(await store.delete({ ...scope, ids: ["a"] }), 1);
+      assert.equal(await store.scopeCounter!.get(changes), 2);
+      await assert.rejects(store.scopeCounter!.increment(changes), MemoryValidationError);
+      const key = { tenantId: "t1", resourceId: "r1", name: "memory.sleep" };
+      assert.equal(await store.scopeMarks!.get(key), undefined);
+      await store.scopeMarks!.set(key, { changes: 2, sessions: 0 });
+      assert.deepEqual(await store.scopeMarks!.get(key), { changes: 2, sessions: 0 });
+      assert.equal(await store.scopeCounter!.get(changes), 2);
+    } finally {
+      await store.close();
+      await pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+    }
   });
 });
 
@@ -888,7 +928,7 @@ describeIntegration("postgres association index (plan 219.1 Task 6)", () => {
     note("dddddddddddd", { kind: "episode", sourceEntryIds: ["stm-1"] }),
     note("eeeeeeeeeeee", { sourceEntryIds: ["stm-1"] }),
   ];
-  const NODES = ["e:alice smith", "n:bbbbbbbbbbbb", "n:cccccccccccc", "n:stm-1"];
+  const NODES = ["e:alic smith", "n:bbbbbbbbbbbb", "n:cccccccccccc", "n:stm-1"];
 
   it("forget_removes_nodes_and_edges_transactionally_and_matches_the_in_memory_store", async () => {
     const pool = new Pool({ connectionString: postgresUrl, max: 5 });
@@ -930,7 +970,7 @@ describeIntegration("postgres association index (plan 219.1 Task 6)", () => {
       assert.equal((await pool.query(`SELECT count(*)::int AS n FROM "${schema}".semantic_memory_assoc`)).rows[0].n, 0);
       assert.deepEqual(await off.associations!({ ...scope, nodes: NODES, perNode: 10 }), []);
       const on = await createPostgresVectorStore({ pool, schema });
-      assert.deepEqual((await on.associations!({ ...scope, nodes: ["e:alice smith"], perNode: 10 }))[0]?.neighbours, [
+      assert.deepEqual((await on.associations!({ ...scope, nodes: ["e:alic smith"], perNode: 10 }))[0]?.neighbours, [
         "n:aaaaaaaaaaaa",
         "n:bbbbbbbbbbbb",
         "n:ffffffffffff",

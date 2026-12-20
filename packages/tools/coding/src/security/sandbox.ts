@@ -94,7 +94,8 @@ export interface SandboxCapabilities {
 }
 
 export interface SandboxAdapter {
-  exec(request: SandboxExecRequest): Promise<{ exitCode: number | null }>;
+  /** `signal` is set when a signal ended the command; the shell tool reports it as a failure. */
+  exec(request: SandboxExecRequest): Promise<{ exitCode: number | null; signal?: NodeJS.Signals }>;
   /**
    * Optional host attestation of isolation controls. Omitted metadata (or
    * malformed/non-boolean/unknown fields) resolves every capability false;

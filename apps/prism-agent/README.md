@@ -21,8 +21,8 @@ Every agent is one `createAgent` call with a package list. The host code for eac
 | Agent | Source | Why it has these packages |
 | --- | --- | --- |
 | orchestrator | [`src/host/orchestrator.ts`](src/host/orchestrator.ts) | `workflows` for the graph, `delegate` for a research child (a tool-less session linked to the calling session, stored in the shared SQLite file), and one `definePackage` that registers the host's `build` command |
-| coding | [`src/host/coding.ts`](src/host/coding.ts) | `tools-coding` to edit the workspace, `approval` to gate writes, `context-files` and `hooks-json` for repo context, `context-engineering` for accounting, and `memory-system` as the compaction system (session memory: STM on every session); with `memory` set, the same package adds long-term memory; with `compaction: "llm"`, `memory-compaction` and folding instead (and `@arnilo/prism-knowledge/wiki` when `ontology` is on, with or without `memory`) |
-| research | [`src/host/research.ts`](src/host/research.ts) | `tools-web`, `tools-browser`, `tools-research` (the citation ledger and `run.end` check), session memory as the compaction system (or `memory-compaction` with folding under `compaction: "llm"`), and accounting with a 20% block cap; `memory-rag` only when `embeddings` is set, and long-term memory only when `memory` is set. Its browser tools load with the fail-closed default and deny every navigation: to browse, `toolsBrowser(...)` in `src/host/research.ts` must be given `containedProxy` (production) or `directEgress: true` (local development) |
+| coding | [`src/host/coding.ts`](src/host/coding.ts) | `tools-coding` to edit the workspace, `approval` to gate writes, `context-files` and `hooks-json` for repo context, `context-engineering` for accounting, and `memory-system` as the compaction system (session memory: STM on every session); with `memory` set, the same package adds long-term memory; with `compaction: "llm"`, `@arnilo/prism-extensions/compaction` and folding instead (and `@arnilo/prism-knowledge/wiki` when `ontology` is on, with or without `memory`) |
+| research | [`src/host/research.ts`](src/host/research.ts) | `tools-web`, `tools-browser`, `tools-research` (the citation ledger and `run.end` check), session memory as the compaction system (or `@arnilo/prism-extensions/compaction` with folding under `compaction: "llm"`), and accounting with a 20% block cap; `memory-rag` only when `embeddings` is set, and long-term memory only when `memory` is set. Its browser tools load with the fail-closed default and deny every navigation: to browse, `toolsBrowser(...)` in `src/host/research.ts` must be given `containedProxy` (production) or `directEgress: true` (local development) |
 | external | [`src/host/external.ts`](src/host/external.ts) | a host-owned adapter over `driver-process`, for a vendor CLI the host does not control |
 | remote | [`src/host/remote.ts`](src/host/remote.ts) | `connectAgent`, reaching a worker served from a second process |
 
@@ -48,7 +48,7 @@ const agent = await createAgent({
 });
 ```
 
-One compaction system runs per agent: session memory by default, or `memory-compaction` under `compaction: "llm"`. Listing both fails `createAgent`. The orchestrator registers the build graph as a host command, not a model-visible tool:
+One compaction system runs per agent: session memory by default, or `@arnilo/prism-extensions/compaction` under `compaction: "llm"`. Listing both fails `createAgent`. The orchestrator registers the build graph as a host command, not a model-visible tool:
 
 ```ts
 import { createAgent, definePackage } from "@arnilo/prism";
@@ -71,29 +71,32 @@ const orchestrator = await createAgent({
 });
 ```
 
-Config is refs, paths, and modes only ([`src/host/config.ts`](src/host/config.ts)):
+Config is refs, paths, and modes only. Its JSON Schema is [`src/host/config-schema.ts`](src/host/config-schema.ts); `loadHostConfig` ([`src/host/config.ts`](src/host/config.ts)) checks it with the kernel's `validateJsonSchema`. Save this example as a host-owned file beside the workspace, for example `/srv/prism/prism-agent.json`. Relative paths in the file (`storePath`, `workspace`, `external.profilesRoot`, and a binary given as a path) resolve against the file's directory, not the process working directory, so the example works from any cwd. A bare binary name (`"stream-cli"`) stays a `PATH` lookup.
+
+For editor completion and checks, point `$schema` at [`prism-agent.schema.json`](prism-agent.schema.json) (the app is private, so use its repo path). The file is generated from the schema module by `bun apps/prism-agent/scripts/write-config-schema.ts`; a test fails when it is stale. The loader ignores `$schema`.
 
 ```jsonc
 {
+  "$schema": "/abs/path/to/prism/apps/prism-agent/prism-agent.schema.json",
   "models": {
     "orchestrator": { "provider": "anthropic", "model": "claude-sonnet-4" },
     "coding": { "provider": "anthropic", "model": "claude-sonnet-4" },
     "research": { "provider": "openai", "model": "gpt-5" }
   },
   "storePath": ".prism/sessions.db",
-  "workspace": ".",
+  "workspace": "./workspace",
   "approval": "ask",
   "web": { "backend": "brave", "apiKey": "env:PRISM_WEB_API_KEY" },
-  "gate": { "command": ["bun", "test"] },
-  "external": { "binary": "claude" },
+  "gate": { "command": ["bun", "test"], "timeoutMs": 900000 },
   "schedule": { "tz": "UTC", "brief": { "cron": "0 9 * * *", "prompt": "Write the morning brief." } }
 }
 ```
 
 `web.apiKey` is a reference (`env:` or `keyring:`), never a literal. The host passes a literal through so the package's own ref-only check rejects it — the config loader does not re-implement that check.
 
-`web` accepts every `tools-web` backend name (`brave`, `exa`, `firecrawl`, `obscura`, `native`, `searxng`,
-`tavily`, `kagi`), plus `searxngOrigin` for a self-hosted instance, and three optional blocks passed
+`web.backend` accepts every `tools-web` backend name (`brave`, `exa`, `firecrawl`, `obscura`, `native`, `searxng`,
+`tavily`, `kagi`): the host schema reads the enum from the package's own config schema, so a new backend needs no host
+edit. `web` also takes `searxngOrigin` for a self-hosted instance, and three optional blocks passed
 straight to the package:
 
 | Field | Type | Description |
@@ -107,6 +110,17 @@ every run of one session, on every worker, that survives a restart (`AgentConfig
 each run keeps only its own limits. It is the spend guard for long jobs, where run limits may be `null`. The loader
 checks its keys; `createAgent` validates the values and fails closed.
 
+`sandbox` (`"none" | "native" | "docker" | "e2b"`, default `"none"`) is the coding worker's shell and file backend,
+passed to `tools-coding`'s `sandbox`; `e2b` (`{ apiKey: ref, template? }`) carries the key ref for `"e2b"`. `"native"`
+needs the platform's `unshare` support; a backend the package cannot build withholds `shell` with a warning instead of
+running it on the host. `"docker"` is refused at start: it needs a host-built runner and digest-pinned image, which this
+host does not wire. `approval: "auto"` with `sandbox: "none"` runs every tool on the host without a prompt, so the
+coding worker refuses to start (`HostStartError`, exit 2) unless the config also sets `allowUnsandboxedAuto: true`:
+
+```jsonc
+{ "approval": "auto", "sandbox": "e2b", "e2b": { "apiKey": "env:E2B_API_KEY" } }
+```
+
 `hooks` (`{ allowCommands?: { [command]: pin }, env?: { [name]: ref } }`) is the trust for the workspace's
 `.prism/hooks.json`, which the coding worker reads for hook definitions only. A pin is
 `hookCommandHash(handler, { cwd: workspace })` from `@arnilo/prism-extensions/hooks-json`; it covers the argv and the
@@ -116,10 +130,13 @@ when it runs a command with no matching pin; the error names the command and the
 A cloned repository, or a model with `approval: "edits"` that writes the file, therefore cannot run a command.
 `"all"` is not accepted here.
 
-The config loader validates types and unknown keys and leaves range checks to the package, which
-fails the package load with a field-naming error. The research worker's approval allow-list stays
-`web_fetch`, `web_search`, `rag_search`, `cite`, and Obscura's native `obscura_fetch`/`obscura_scrape`
-stay unregistered (`nativeTools: false`), so a host that configures Obscura gets the same two web
+The schema refuses an unknown key at any level (a typo in `approval` or `hooks` fails the start instead of being
+ignored) and checks types and enums; errors read `prism-agent config <field> <reason>` and exit 2. `web.domains` and
+`web.cache` reuse the package's schema; other range checks stay with the package, which fails the package load with a
+field-naming error. The research worker follows the host's `approval` mode; under `ask` its allow-list
+(`web_fetch`, `web_search`, `rag_search`, `cite`, `memory.recall`, `memory.read`) runs without a prompt, and `deny` refuses
+those too. It has no shell, so the unsandboxed-`auto` acknowledgement is a coding-worker rule only. Obscura's native
+`obscura_fetch`/`obscura_scrape` stay unregistered (`nativeTools: false`), so a host that configures Obscura gets the same two web
 tools as every other backend.
 
 ## Memory
@@ -227,11 +244,11 @@ const graph = defineWorkflow({
 });
 ```
 
-The gate is a fixed argv from config, never a shell string and never model output. Exit 0 passes; a throw or a non-zero exit is a failed gate, and the `tests → coding → tests` back edge owns the retry (bounded by `maxIterations`). The host starts the graph by running its own `build` command on the orchestrator's session (`agent.commands.run("build", {}, { session })`); the graph is not a model-visible tool.
+The gate is a fixed argv from config, never a shell string and never model output. It runs asynchronously with `workspace` as its working directory, so scheduler leases, ACP stdio and the remote worker keep running while it does. `gate.timeoutMs` (default 600,000; 1,000–3,600,000) bounds it; the timeout or the run's abort kills its whole process group. Exit 0 passes; a spawn error, a non-zero exit, a timeout or an abort is a failed gate, and the `tests → coding → tests` back edge owns the retry (bounded by `maxIterations`). The host starts the graph by running its own `build` command on the orchestrator's session (`agent.commands.run("build", {}, { session })`); the graph is not a model-visible tool.
 
 ## External and remote workers
 
-The **external worker** runs a vendor CLI through a host-owned adapter. `createProfiles` must run first — a run without a lease fails `profile_invalid` — and the agent lists the store and the driver package, with no `loop:` or `store:` field:
+The **external worker** runs a vendor CLI through a host-owned adapter. That adapter ([`src/adapters/stream-cli.ts`](src/adapters/stream-cli.ts), a copy of the offline reference `examples/adapters/stream-cli.ts`) speaks the reference `stream-cli` JSONL wire, so `external.binary` must be a CLI that speaks it; it cannot drive a real vendor CLI such as `claude`, which is why the config example above leaves `external` out. The scenarios drive it with a scripted fake CLI. `createProfiles` must run first — a run without a lease fails `profile_invalid` — and the agent lists the store and the driver package, with no `loop:` or `store:` field:
 
 ```ts
 import { createProfiles } from "@arnilo/prism/driver-kit";
@@ -299,7 +316,7 @@ const scheduler = createScheduler({
 await scheduler.schedule({ id: "brief", target: "brief", cron: config.schedule.brief.cron, tz: "UTC" });
 ```
 
-Scheduler and target agents share one ownership scope; the scheduler refuses a target in another. A `schedule.build` target starts the build workflow command. Missed firings follow the configured `skip` or `run-once` policy. The `schedule` command runs until `SIGTERM` or `SIGINT` and exits 0.
+Scheduler and target agents share one ownership scope; the scheduler refuses a target in another. A `schedule.build` target starts the build workflow command. Missed firings follow the configured `skip` or `run-once` policy. Schedules persist in the store. On start, a stored schedule whose cron and zone match the config is kept as is; an edited `cron` or `tz` replaces it, with `prism-agent schedule <id> updated: <old> → <new>` on stderr. The `schedule` command runs until `SIGTERM` or `SIGINT` and exits 0.
 
 ## Entry points
 
@@ -313,9 +330,9 @@ prism-agent schedule [--config <file>]
 prism-agent recover [--agent orchestrator|coding|research] [--config <file>]
 ```
 
-`--config` defaults to `./prism-agent.json` and must name a file. Credential values stay refs in that file; they are not accepted on the command line.
+`--config` defaults to `./prism-agent.json`. Keep the file outside the configured workspace. The CLI follows symlinks and exits with code 2 if the config resolves inside the workspace or its location cannot be verified. A relative `--config` resolves from the process working directory; relative paths inside the file resolve from the file's directory. Credential values stay refs in the file.
 
-`run` writes each kernel `AgentEvent` as one JSON line, then a final `{"type":"prism-agent.exit","code":N}`. The host does no redaction or reshaping: the JSONL is the kernel's own event catalog. A research run then calls `research.verify` and folds the citation verdict into the exit code.
+`run` and `resume` write each kernel `AgentEvent` as one JSON line, then a final `{"type":"prism-agent.exit","code":N}`. Every command ends its stdout with that exit line, whatever the outcome (`acp` writes it to stderr once the editor owns stdout). The host does no redaction or reshaping: the JSONL is the kernel's own event catalog. A research run, fresh or resumed, then calls `research.verify` and folds the citation verdict into the exit code. When the reader is slower than the run, the writer waits for the pipe to drain, and the process ends by exit code, so the end of a large stream is never cut.
 
 | Code | Meaning |
 | --- | --- |
@@ -324,8 +341,12 @@ prism-agent recover [--agent orchestrator|coding|research] [--config <file>]
 | 2 | Usage or config error, including a `createAgent` rejection |
 | 3 | Suspended. The pending approval ids are in the kernel events, not a host object |
 | 4 | A completed research run whose `research.verify` verdict is `failed`. `pending` is not 4 |
+| 130 | Interrupted by `SIGINT` |
+| 143 | Interrupted by `SIGTERM` |
 
-Precedence is `2 > 3 > 1 > 4 > 0`. `resume` without `--agent` uses the session actor written at `run`.
+Precedence is `2 > 3 > 1 > 4 > 0`; a signal overrides all but 2. Any error that is not a usage or config error writes its message to stderr and exits 1.
+
+**Signals.** The first `SIGINT` or `SIGTERM` aborts the run through the kernel (the ledger records it `aborted`, and the coding worker's shell children are killed with it), disposes the agent, closes the stores, writes the exit line and exits 130 or 143. A second signal exits at once with the same code and no further output. `schedule` instead stops the scheduler, lets in-flight firings settle and exits 0. `resume` without `--agent` uses the session actor written at `run`.
 
 `recover` is the startup sweep for runs a dead process left behind. It needs the opt-in `recovery` block in the config (`{ "recovery": { "olderThanMs": 60000 } }`), which also gives every worker a SQLite run ledger on `storePath` ([`src/host/store.ts`](src/host/store.ts)). It lists the ledger's `running` rows in the agent's ownership scope with `findInterruptedRuns`, keeps the sessions whose actor is `--agent`, and calls `continueInterrupted` ([`@arnilo/prism-hosts/headless`](../../packages/hosts/headless/README.md#recovering-interrupted-runs)). It writes one `{"type":"prism-agent.recovery","sessionId","runId","status"}` line per run (`skipped` lines carry a `reason`), then the exit line. Exit codes follow the table above over the continued runs; nothing to continue exits 0. Without the block, `recover` exits 2 and no ledger is written.
 

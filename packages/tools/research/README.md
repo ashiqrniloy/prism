@@ -26,18 +26,19 @@ Every config field has a default. Set `maxRepairs` or `requireCitations` only wh
 | `maxRepairs` | integer `0`–`3` | `1` | Extra model turns used to repair unresolved citations. `0` spends none. |
 | `maxSources` | integer `1`–`5000` | `500` | Ledger size at which recording stops. |
 | `requireCitations` | boolean | `false` | A report with no `[[cite:<id>]]` markers counts as unresolved. |
+| `requireFetched` | boolean | `false` | Citing a source that only appeared as a `web_search` result counts as unresolved, and `cite` refuses it with `unfetched_source`. Fetching the URL later (any other source tool) makes the same id citable. |
 | `redactQuery` | `string[]` | `key`, `token`, `api_key`, `access_token`, `sig`, `signature` | Query parameter names stripped before a URL is stored. |
 
 Unknown keys are rejected. `maxRepairs` above 3 and `maxSources` above 5000 are rejected.
 
 ## What it changes
 
-- Tools: `cite` (`effects: []`). `cite({ id, quote? })` returns `[[cite:<id>]]` when `id` is in the ledger, or an error result `unknown_source` when it is not. `quote` is not stored.
+- Tools: `cite` (`effects: []`). `cite({ id, quote? })` returns `[[cite:<id>]]` when `id` is in the ledger, or an error result `unknown_source` when it is not (`unfetched_source` for a search-only id under `requireFetched`). `quote` is accepted and not stored.
 - Skills: `research-scoping`, `source-triage`, `research-synthesis`, `research-report`, loaded from this package and progressive by default. The report skill tells the model to cite with markers from `cite`, and declares `requiresTools: cite`, so a request without that tool does not list it. Each description opens with when to use the skill (`scripts/package-skills-conformance.mjs` holds them to the package-skill contract in [Packages](../../../docs/packages.md#writing-a-package-skill)).
 - Command: `research.verify` → `{ verdict, unresolved, ledgerSize }` for the given session. `verdict` is `pending` until a run ends, then `passed` or `failed`. With no session it returns `pending` and does not throw.
-- Hooks: `tool.result` (transform, id `ledger`) and `run.end` (decide, id `citations`). A new source appends `ledger: S<n>` to the tool result. The transcript keeps `value` and drops text content when `value` is set, so the same line is also `value.ledger`.
+- Hooks: `tool.result` (transform, id `ledger`) and `run.end` (decide, id `citations`). A new source appends `ledger: S<n>` to the tool result; a `web_search` hit appends `ledger: S<n> (search result)`, and a later fetch of that URL appends `ledger: S<n>` again for the same id. The transcript keeps `value` and drops text content when `value` is set, so the same line is also `value.ledger`.
 - Events: `research.citations.unresolved` with `{ unresolved: string[] }` when the check fails after the repair bound.
-- Session state: ledger entries `{ id, url | docId, title?, tool, toolCallId, fetchedAt }`. Ids are `S1`, `S2`, … and the same URL reuses its id. One package-state write per new source.
+- Session state: ledger entries `{ id, url | docId, title?, tool, via, toolCallId, fetchedAt }`. `via` is `search` (`web_search`), `rag` (`rag_search`) or `fetch` (any other source tool); an entry written before `via` existed reads as `fetch`. Ids are `S1`, `S2`, … and the same URL reuses its id. One package-state write per new source.
 
 The ledger reads tool results by name. It does not import `tools-web`, `tools-browser`, or `memory-rag`.
 
@@ -47,7 +48,7 @@ The ledger reads tool results by name. It does not import `tools-web`, `tools-br
 
 ## Cost, security, and failure behavior
 
-Each repair is one extra model turn, bounded by `maxRepairs` (default 1). `maxRepairs: 0` avoids it. The kernel also caps continuations (`limits.maxContinuations`, default 1). Set that ceiling at least as high as `maxRepairs`, or a repair request is dropped and the verdict stays `pending`.
+Each repair is one extra model turn, bounded by `maxRepairs` (default 1) per run: every run in a session gets its own repairs, and a run's continuations share them. `maxRepairs: 0` avoids it. The kernel also caps continuations (`limits.maxContinuations`, default 1). Set that ceiling at least as high as `maxRepairs`, or a repair request is dropped and the verdict stays `pending`.
 
 `run.end` continues while repairs remain and a marker does not resolve. The first continue wins, so do not list another `run.end` package (such as `hooks-json`) on the same agent. After the bound, the verdict is `failed` and the package emits `research.citations.unresolved`. It does not throw.
 

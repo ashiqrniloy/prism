@@ -1,34 +1,99 @@
 import { afterEach, test } from "bun:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { toolsWebConfigSchema } from "@arnilo/prism-tools/web";
+import { hostConfigSchemaFile, WEB_BACKENDS } from "../host/config-schema.js";
 import type { HostConfig } from "../host/index.js";
 import { loadHostConfig } from "../host/index.js";
 import { createResearchWorker } from "../host/research.js";
 
 const MODEL = { provider: "mock", model: "m", limits: { contextWindow: 64_000, maxOutputTokens: 0 } };
 const KEY_ENV = "PRISM_TEST_HOST_BRAVE_KEY";
+const BIN = fileURLToPath(new URL("../../bin/prism-agent.ts", import.meta.url));
 
 afterEach(() => {
   delete process.env[KEY_ENV];
 });
 
-function configFile(web: Record<string, unknown>): { path: string; root: string } {
-  const root = mkdtempSync(join(tmpdir(), "prism-agent-config-"));
+function configFile(web: Record<string, unknown>, workspaceField?: string) {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), "prism-agent-config-"));
   const path = join(root, "prism-agent.json");
+  const workspace = join(root, "workspace");
+  mkdirSync(workspace);
   writeFileSync(
     path,
     JSON.stringify({
       models: { orchestrator: MODEL, coding: MODEL, research: MODEL },
       storePath: join(root, "sessions.db"),
-      workspace: join(root, "workspace"),
+      workspace: workspaceField ?? workspace,
       approval: "ask",
       web,
     }),
   );
-  return { path, root };
+  return { path, root, workspace };
 }
+
+function cli(cwd: string, args: readonly string[]) {
+  const result = spawnSync(process.execPath, [BIN, ...args], {
+    cwd,
+    encoding: "utf8",
+    timeout: 15_000,
+    env: { ...process.env, PRISM_AGENT_MOCK: "text" },
+  });
+  if (result.error) throw result.error;
+  return result;
+}
+
+test("host_config_inside_workspace_is_refused", () => {
+  const { path, root, workspace } = configFile({ backend: "obscura" }, ".");
+  const inside = join(workspace, "prism-agent.json");
+  try {
+    renameSync(path, inside);
+    for (const args of [["run", "hello"], ["resume", "--session", "s"], ["recover"], ["schedule"], ["acp"]]) {
+      const result = cli(workspace, args);
+      assert.equal(result.status, 2, result.stderr);
+      assert.equal(result.stdout.trim(), '{"type":"prism-agent.exit","code":2}');
+      assert.equal(
+        result.stderr.trim(),
+        `prism-agent config ${inside} is inside the workspace ${workspace}; the agent can write it. Keep the host config outside the workspace.`,
+      );
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 90_000);
+
+test("host_config_beside_workspace_starts", () => {
+  const { root } = configFile({ backend: "obscura" });
+  try {
+    const result = cli(root, ["run", "hello"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim().split("\n").at(-1), '{"type":"prism-agent.exit","code":0}');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("linked_config_into_workspace_is_refused", () => {
+  const { path, root, workspace } = configFile({ backend: "obscura" });
+  try {
+    const inside = join(workspace, process.platform === "win32" ? "..settings.json" : "..host\\settings.json");
+    renameSync(path, inside);
+    symlinkSync(inside, path);
+    for (const config of ["prism-agent.json", inside]) {
+      const result = cli(root, ["run", "--config", config, "hello"]);
+      assert.equal(result.status, 2, result.stderr);
+      assert.equal(result.stdout.trim(), '{"type":"prism-agent.exit","code":2}');
+      assert.match(result.stderr, /is inside the workspace/);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("host_config_accepts_web_fetch_domains_cache", () => {
   const { path, root } = configFile({
@@ -130,4 +195,85 @@ test("host_config_keeps_model_compat_and_cache", () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("native_web_backend_is_accepted", () => {
+  const { path, root } = configFile({ backend: "native" });
+  try {
+    assert.equal(loadHostConfig(path).web.backend, "native");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("web_backends_follow_the_tools_web_schema", () => {
+  assert.deepEqual(WEB_BACKENDS, toolsWebConfigSchema.properties?.backend?.enum);
+  const { path, root } = configFile({ backend: "bogus" });
+  try {
+    assert.throws(() => loadHostConfig(path), new RegExp(`web\\.backend must be ${WEB_BACKENDS.slice(0, -1).join(", ")}, or kagi`));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("relative_paths_resolve_against_the_config_file", () => {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), "prism-agent-config-"));
+  const other = mkdtempSync(join(realpathSync(tmpdir()), "prism-agent-cwd-"));
+  const before = process.cwd();
+  try {
+    const path = join(root, "cfg.json");
+    writeFileSync(
+      path,
+      JSON.stringify({
+        $schema: "./prism-agent.schema.json",
+        models: { orchestrator: MODEL, coding: MODEL, research: MODEL },
+        storePath: "s.db",
+        workspace: "../repo",
+        approval: "ask",
+        web: { backend: "obscura", obscuraBinary: "bin/obscura" },
+        external: { binary: "claude", profilesRoot: "profiles" },
+      }),
+    );
+    process.chdir(other);
+    const config = loadHostConfig(relative(other, path));
+    assert.equal(config.storePath, join(root, "s.db"));
+    assert.equal(config.workspace, join(root, "..", "repo"));
+    assert.equal(config.web.obscuraBinary, join(root, "bin", "obscura"));
+    assert.equal(config.external?.binary, "claude", "a bare binary name stays a PATH lookup");
+    assert.equal(config.external?.profilesRoot, join(root, "profiles"));
+    assert.equal("$schema" in config, false, "the editor hint is dropped");
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), storePath: "/abs/s.db" }));
+    assert.equal(loadHostConfig(path).storePath, "/abs/s.db", "absolute paths are unchanged");
+  } finally {
+    process.chdir(before);
+    rmSync(root, { recursive: true, force: true });
+    rmSync(other, { recursive: true, force: true });
+  }
+});
+
+test("unknown_key_is_refused", () => {
+  const { path, root } = configFile({ backend: "obscura" });
+  try {
+    const base = JSON.parse(readFileSync(path, "utf8"));
+    for (const [extra, message] of [
+      [{ aproval: "auto" }, "prism-agent config has unknown key aproval"],
+      [{ hooks: { allowCommand: {} } }, "prism-agent config hooks has unknown key allowCommand"],
+      [{ models: { ...base.models, writer: MODEL } }, "prism-agent config models has unknown key writer"],
+      [{ approval: "yolo" }, "prism-agent config approval must be deny, ask, edits, or auto"],
+      [{ storePath: undefined }, "prism-agent config needs storePath"],
+      [{ gate: { command: [] } }, "prism-agent config gate.command must be a non-empty argv"],
+      [{ models: { ...base.models, coding: 3 } }, "prism-agent config models.coding must be a model ref"],
+      [{ ontologyModel: "mock/m" }, "prism-agent config ontologyModel needs ontology: true"],
+    ] as const) {
+      writeFileSync(path, JSON.stringify({ ...base, ...extra }));
+      assert.throws(() => loadHostConfig(path), { message });
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("schema_file_is_current", () => {
+  const file = fileURLToPath(new URL("../../prism-agent.schema.json", import.meta.url));
+  assert.equal(readFileSync(file, "utf8"), hostConfigSchemaFile(), "run bun apps/prism-agent/scripts/write-config-schema.ts");
 });

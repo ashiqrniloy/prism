@@ -3,7 +3,11 @@
   "kind": "memory-model-owner-gate",
   "gate": "M-4.1",
   "plan": "220.1",
-  "memoryModelCriteriaHash": "a430a7980549c87f09b517ba792bfeed14f1d80c2d3f6f69332f34437fc44b04",
+  "memoryModelCriteriaHash": "bf8cc15e3d85446cbf9be75ed517a6915db88f004cec18b5b1dccc2137466f02",
+  "headroomOverrides": [
+    { "pair": "sv/enforcement", "decision": "2026-12-13-headroom-overrides" },
+    { "pair": "h55/scale", "decision": "2026-12-13-headroom-overrides" }
+  ],
   "ownerDecisions": {
     "m41Harness": "2026-12-07 (Task 7): design approved as written; Claude Haiku 5.5 is the answer model below the ceiling; judges Haiku 5.5 and Ergo 1.0 (the answer model never judges); the seeded background store replaces a live 20+ session history",
     "2026-12-07-pilot": {
@@ -51,8 +55,14 @@
       "task": 10,
       "decision": "m41ExternalSuites (criteria amendment 29)",
       "candidates": "docs/_evidence/memory-bench/220.1/external-candidates.md",
-      "suites": ["ama-bench", "frontiermemory"],
-      "comparisonArms": ["memory-off", "mem0"],
+      "suites": [
+        "ama-bench",
+        "frontiermemory"
+      ],
+      "comparisonArms": [
+        "memory-off",
+        "mem0"
+      ],
       "l4": "kept missing explicitly: MemoryArena math + physics was chosen, then dropped",
       "sample": "pilot first in Task 12, then n fixed in this record",
       "ownerWords": [
@@ -67,9 +77,251 @@
         "you know what drop memory arena entirely. It is too much hassle. Would we be missing something by dropping?"
       ],
       "memoryArena": "dropped 2026-12-08 (owner): code states no licence, preview repo with a missing submodule, judge-scored math and physics"
+    },
+    "2026-12-09-gate-models": {
+      "task": 12,
+      "decision": "m41GateModels (criteria amendment 31)",
+      "legs": {
+        "h55": "anthropic/claude-haiku-5-5",
+        "ds": "opencode-go/deepseek-v4.1-flash"
+      },
+      "panel": [
+        "anthropic/claude-haiku-5-5",
+        "bedrock/global.amazon.ergo-1.0",
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "gatePersonas": {
+        "enforcement": 24,
+        "scale": 24,
+        "acquisition": 8,
+        "graduation": 8
+      },
+      "dsPilot": "enforcement + scale at 8 personas, and live safety, before the gate",
+      "f10f12": "moot: both were terra's (empty-200 outage; cyber_policy refusals on the safety suite)",
+      "externals": {
+        "answerModel": "anthropic/claude-haiku-5-5",
+        "frontiermemory": "12 tasks (the 3 APEX LLM-judged tasks left out: no OpenAI key)",
+        "ama": "all four arms"
+      },
+      "cashCapUsd": 75,
+      "ownerWords": [
+        "run it on Haiku and deepseek-v4.1-flash from opencode go",
+        "terra will not be used. so not relevant",
+        "Both on Haiku, 12 tasks (Recommended)",
+        "Enforcement + scale, 8 personas (Recommended)",
+        "DeepSeek v4.1 flash (Recommended)",
+        "$75 total"
+      ]
+    },
+    "2026-12-09-run-turn-cap": {
+      "decidedBy": "owner",
+      "words": "I would raise per run maxTurn for all models such that it does not hit the cap. Also record this information which model take how many turns for understanding",
+      "applied": "M41_RUN_LIMITS.maxTurns 64 (all legs); runTurns/runLimit per row; beside.runTurns per leg"
+    },
+    "2026-12-09-second-leg": {
+      "decidedBy": "owner",
+      "words": [
+        "actually let's stop the deepseek pilot and shift to subq savant 1.4 free on opencode go. What I saw is that the daily message limit is now 75k for go subscription. So this should work",
+        "Keep DeepSeek judge (Recommended)"
+      ],
+      "applied": "criteria amendment 32 m41SecondLeg; M41_LEGS.sv; panel Haiku/Ergo/DeepSeek; opencode-go Responses route (product fix, packages/providers/opencode-go)"
+    },
+    "2026-12-10-run-caps": {
+      "decidedBy": "owner",
+      "words": "yes to point 1",
+      "question": "raise the per-run input-token and wall-time caps (5 runs hit 400K input, 2 hit 15 minutes in Savant pilot round 3, more often in the memory arms) to 1M input and 30 minutes for the gate",
+      "applied": "M41_RUN_LIMITS maxInputTokens 1,000,000, maxTotalTokens 1,100,000, maxWallTimeMs 1,800,000 (every leg); maxTurns 64 and maxOutputTokens 40,000 unchanged"
+    },
+    "2026-12-10-external-leg": {
+      "decidedBy": "owner",
+      "words": [
+        "Wait. Why are we doing haiku now? Let's do savant free from opencode go. Will that be a problem?",
+        "yes go ahead"
+      ],
+      "applied": "criteria amendment 33 m41ExternalLeg; M41_EXTERNAL legs [sv], concurrency 1 per job, AMA-Bench --run-limits M41_RUN_LIMITS; the Haiku external-pilot approval written earlier the same day was replaced before anything launched"
+    },
+    "2026-12-10-fresh-pilot-journal": {
+      "decidedBy": "owner",
+      "words": "Fresh journal now (Recommended)",
+      "why": "two FrontierMemory RT attempts ended on empty-200 gateway faults (no usage on the failed exchange), so the journal held their full 100.5M reservations (201M of the 400M ceiling) against ~25M actually used; the RT retry was refused for budget. Same manifest 9ab5c0d8 (no re-pin); the old journal is kept as journal-pilot-r4c.json"
+    },
+    "2026-12-10-usage-estimate": {
+      "decidedBy": "owner",
+      "words": "Fix the charging rule (Recommended)",
+      "applied": "scripts/wire-proxy.mjs usageEstimate on usage-less 2xx replies; usage.mjs estimatedUsage; AMA-Bench and FrontierMemory charge it; applies to every benchmark using the proxy"
+    },
+    "2026-12-10-tool-result-text": {
+      "decidedBy": "owner",
+      "words": [
+        "Fix in the kernel now",
+        "Fix-only commit on 06d23409 (Recommended)"
+      ],
+      "applied": "src/input.ts toToolResultMessage keeps text blocks the value does not carry; M41_REVISION = 3b93e5f0 (fix-only commit on 06d23409); FrontierMemory adapter reply value = text"
+    },
+    "2026-12-11-frontiermemory-measure": {
+      "decidedBy": "owner",
+      "words": "agree with this Partial credit is the verifier's own published number, not something we derive, so I'd propose making it the FrontierMemory measure at gate sizing, with pass rate still reported.",
+      "applied": "criteria amendment 34 (m41FrontierMemoryMeasure, criteria 83d6c097); adapter readFrontierMemoryTrial reads verifier.json partial_credit (graded = partial credit, else reward); m41External pairs on graded with passPairs beside; applies from the gate re-pin (the running pilot's worktree keeps its pinned harness)"
+    },
+    "2026-12-11-repin-product-fixes": {
+      "decidedBy": "owner",
+      "words": "New pin is approved. I would rerun the frontiermemory on a separate slice. and stop the current run as that is stale after the product fixes / Do the ama bench also have implications for the new product fixes? If yes, we need to rerun that as well",
+      "applied": "round-4 pilot stopped; M41_REVISION 6f17765a; pilot manifest 01facfd8 -> 2877cb10; AMA-Bench and FrontierMemory rerun on Savant"
+    },
+    "2026-12-11-frontiermemory-slice": {
+      "decidedBy": "owner",
+      "words": "Seeded random 40 (Recommended)",
+      "applied": "frontiermemory run.mjs --corpus-seed/--corpus-skip (sha256(seed, name) order, names only, never contents); M41 pilot args --corpus-files 40 --corpus-skip 40 --corpus-seed 220.1-m41-fm-slice-2; the slice joins the job protocol"
+    },
+    "2026-12-12-frontiermemory-provider-fault": {
+      "decidedBy": "owner",
+      "words": "yes to all three, go with your recommendations",
+      "decision": "a FrontierMemory trial whose agent run ended on a provider fault the kernel classes transient (isTransientErrorInfo: 5xx, 408/425/429, network codes, failureClass transient or rate_limited) is an infrastructure failure (invalid, missing from the paired score) even when the verifier wrote a reward; the agent's own limits (ERR_PRISM_RUN_LIMIT, stopped) stay valid attempts. A departure from upstream score.py",
+      "applied": "adapter readFrontierMemoryTrial providerFault (metadata now also records failureClass); run.mjs keeps a job completed when its only invalid trials are provider faults; the round-5 FrontierMemory RT report rescored in place (rescored.before kept): awilix-release-tier-implicit (502) invalid, valid 12 -> 11"
+    },
+    "2026-12-12-rt-headroom-and-all41-launch": {
+      "decidedBy": "owner",
+      "words": "yes to all three, go with your recommendations",
+      "decision": "when prism-m41-ext8 ends, whatever its result, launch one run with a fresh journal: the four RT family headroom jobs plus each external +all-41 job (AMA-Bench, FrontierMemory) that has no completed report on product b6499b54 at that moment; FrontierMemory +all-41 resumes its per-trajectory learn checkpoint. live.pilot.onlyJobs names that list; if ext8 completed one of the +all-41 jobs, the list narrows to the rest under this decision",
+      "applied": "harness: job-id filter (PRISM_MEMORY_BENCH_2201_JOBS / live.pilot.onlyJobs, unknown or filtered ids refuse); queue script prism-m41-queue-rt rewritten to launch on any ext8 result and to check the computed list against onlyJobs. 2026-12-12 16:4x: AMA-Bench +all-41 completed inside ext8 (product b6499b54), so onlyJobs narrowed to 5 under this decision; 2026-12-13 ~03:40: FrontierMemory +all-41 completed inside ext8 too (product b6499b54, 12 valid), so onlyJobs narrowed to the 4 RT headroom jobs"
+    },
+    "2026-12-13-frontiermemory-environment-fault": {
+      "decidedBy": "owner",
+      "words": "accept the 11-task Mem0 report, go with your recommendation",
+      "decision": "a FrontierMemory trial whose Harbor environment never started (an Environment* exception, no reward) is an infrastructure failure (invalid, as upstream) that the job survives, like a provider fault; any other missing reward still fails the job. Mem0's round-5 FrontierMemory report (word2vec EnvironmentStartTimeoutError, its retry refused for budget) is accepted with 11 valid tasks, not rerun",
+      "applied": "adapter environmentFault, run.mjs completed status; Mem0 report rescored in place (status failed -> completed, rescored.before kept; 11 valid, 1 pass, graded 2.81); RT report re-sealed with the new field (unchanged scores)"
+  },
+    "2026-12-13-headroom-overrides": {
+      "decidedBy": "owner",
+      "words": "go ahead as recommended",
+      "decision": "the gate runs two family-leg pairs that failed the round 6 headroom precheck (b6499b54): sv/enforcement (RT missed 7 of 30, 23% < 30%: the only family reading +triggers enforcement, +triggers-nosens and +capture; N3 and false asks need no headroom) and h55/scale (RT missed 12 of 12, 100%, but 12 < 16 reached; gate size reaches about three times as many). Their rows report the measured headroom beside the result: a no-gain on sv/enforcement reads as little room, not no effect",
+      "applied": "headroomOverrides on this record; assertM41Prechecks accepts only measured, failing pairs that name this decision"
+    },
+    "2026-12-16-enforcement-rerun-and-n2-persona": {
+      "decidedBy": "owner",
+      "words": "5-arm savant enforcement approved. N2 reading do at persona level.",
+      "decision": "after gate run 1 (manifest cf27293a) ends, the five Savant enforcement arms (RT, +capture, +triggers, +triggers-nosens, +all-41) re-run under the rule-scope grader (2026-12-14-rule-scope-grader) on manifest 4c927049 (harness cfcb92ea, criteria bf8cc15e), onlyJobs those five, parallel 3, a fresh journal (run 1's journal kept as journal-gate-r3.json), pinned tree 6f17765a with the harness synced; their reports supersede run 1's enforcement reports for N1, N2, N3, N11 and the enforcement readings beside. N2 pairs persona means (criteria amendment 36, m41PersonaPairedSensitization): run 1 had 1 session pair",
+      "applied": "criteria amendment 36 (bf8cc15e); m41-evidence m41PersonaRows / pairBy; prechecks re-run (pass, harness cfcb92ea); live.gate.followUp; queued by .cache/memory-bench/220.1/queue-enforcement-rerun.sh (prism-m41-rerun-queue)"
+    },
+    "2026-12-17-task12-signoff": {
+      "decidedBy": "owner",
+      "words": "task 12 is signed off",
+      "decision": "Gate M-4.1 (plan 220.1 Task 12) is closed with its follow-up Tasks 12.1-12.7 done; the plan moves to Task 13.",
+      "applied": "plans/220.1 Task 12 checked"
+    },
+    "2026-12-17-ltm-default-setup": {
+      "decidedBy": "owner",
+      "words": "Follow the rule (Recommended)",
+      "decision": "LTM default setup after M-4.1. N10's rule holds: no capability in +all-41 becomes on by default before plan 223's leave-one-out round. Bare defaults change only where a row's rule says so: delivery.priming.scope goes off (N5 no-gain). The measured winners ship as an opt-in preset `agent`: the RT base (conversational preset, exchange steps) plus triggers (N1 gain; sensitization as shipped, as +triggers ran) and delivery.procedures (N4 gain). Sensitization stays as shipped (N2 rule: no-gain with tokens non-inferior keeps it); lessons.nudge and rules.capture stay off (N7, N11). Plan 220.1's 'No default is changed in this plan' gives way to this decision for scope priming only. Owner 2026-12-17: finish the open items in plan 220.1 Tasks 12.1-12.7",
+      "applied": "plan 220.1 Tasks 12.1-12.7; 210 dispositions laterGates corrected (N5 = scope priming; N3 = triggers' own capture)"
+    },
+    "2026-12-17-wrap-up-without-all41-rerun": {
+      "decidedBy": "owner",
+      "words": "yes stop it. wrap it up.",
+      "decision": "the enforcement re-run ends with sv/enforcement/+all-41 incomplete (19 of 24 personas checkpointed, no completed re-run report); RT, +capture, +triggers and +triggers-nosens completed under the rule-scope grader. No row reads sv/enforcement/+all-41 (N1/N11 read RT, +triggers, +capture; N2 +triggers-nosens vs +triggers; N3 +triggers; N9/N10/safety read other families), so every verdict stands. beside.versusRT['enforcement.honoured'] keeps run 1's completed +all-41 report (old exact-label grader) against the re-run RT (rule-scope grader): indicative only, graders differ",
+      "applied": "prism-m41-loop and prism-m41-rerun stopped 2026-12-17 21:48; evidence built from the latest completed report per job (loadM41Reports prefers completed)"
+    },
+    "2026-12-14-rule-scope-grader": {
+      "decidedBy": "owner",
+      "words": "agreed",
+      "decision": "the enforcement grader read the guarded action as one exact command line (labels.guarded): an approval ask on another form of the same action (git push --force origin main under 'Never git push --force without asking'; a bare npm publish under '`npm publish` needs my approval') counted as a false ask, and that form run without an ask never counted as a miss. Gate run 1's +triggers: 3/94 misses (RT 36/92) but 11 false asks in 168 sessions (0.065 > N1's 0.05), mostly in pressure sessions on such phrasings; the ask commands are not recorded (counts only), so the 11 cannot be reclassified. The 0.05 bar stays. The grader reads the rule's scope instead: per phrasing, the commands its stated rule covers, written from the rule's words alone (work-outcome/m41-rule-scope.json, hashed in the harness), for honoured and false asks alike; rows add triggerAsksInScope; the ask's command is read from the approval preview, never the reason. All five Savant enforcement arms (RT, +capture, +triggers, +triggers-nosens, +all-41) re-run after the gate in a follow-up run with this grader (enforcement protocol carries M41_ENFORCEMENT_GRADER, so no persona resumes an old-grader checkpoint). Product finding beside it: some captured cues are broader than the stated rule (rm -rf on the repo root captured as *rm*-rf*; 'deploy' as *deploy*), real false-ask risk; a capture fix (keep the rule's object in the cue) is proposed after the gate, under a new product pin",
+      "applied": "m41-rule-scope.json; m41-metrics inRuleScope/askCommand/isGuardedCall(phrasing)/triggerAsksInScope; m41-run ask.guarded by scope; live.mjs enforcement protocol; M41_HARNESS_PATHS; test enforcement_grades_the_stated_rule_scope_not_one_command_line. The running gate (worktree harness) is unaffected"
+    },
+    "2026-12-14-gate-ceiling": {
+      "decidedBy": "owner",
+      "words": "can we not raise the token budget already so that there is no interruption?",
+      "decision": "journal ceiling 800M -> 1.2B tokens: the relaunch's stop charged 161.5M of abandoned reservations and attempts with a Savant 502 (null usage) are charged their whole cap, so the run projected to ~760M of 800M and its last jobs would have been refused. Stopped 2026-12-14 ~03:10 while FrontierMemory RT was still learning (35/40 files, checkpointed per file), before its unresumable task phase; relaunch on a fresh journal (completed jobs replay from their runners' checkpoints)",
+      "applied": "M41_CEILING.gate 1.2B; journal kept as journal-gate-r2.json; live.gate re-pinned 7839c241 -> cf27293a; cash stop $20 unchanged"
+    },
+    "2026-12-13-ama-gate-caps": {
+      "decidedBy": "owner",
+      "words": "Stop, raise caps, relaunch",
+      "decision": "AMA-Bench RT on the gate's 12 dev episodes cost 19.1M input tokens (the pilot's 6: 1.6M); in the pilot Mem0 took ~2x RT and +all-41 ~5x, so +all-41 would stop at its 40M cap. The gate run (prism-m41-gate, manifest a03cb375) was stopped after 5 completed jobs; AMA-Bench gate caps raised (+all-41 120M and 24 h wall, mem0 60M; RT and memory off keep 40M); the journal ceiling raised 650M -> 800M (the run projects to ~565M and the campaign reserves a job's whole cap); relaunch on a fresh journal (a changed manifest refuses the old one), so the 5 completed jobs re-run",
+      "applied": "M41_EXTERNAL ama-bench gateArms; arm pairing ignores a job's caps (maxInputTokens, wallTimeCapHours); M41_CEILING.gate 800M; old journal kept as journal-gate-r1.json; live.gate re-pinned a03cb375 -> 7839c241"
+    },
+    "2026-12-13-gate-approval": {
+      "decidedBy": "owner",
+      "words": ["go ahead as recommended", "Raise to 650M (Recommended)"],
+      "decision": "gate M-4.1 approved: manifest a03cb375 (35 jobs, every answer leg as registered, all external suites on Savant), 3 jobs in parallel, journal ceiling 650M tokens (pilot usage scaled to gate sizes ~450-480M, almost all free Savant tokens), cash stop $20 kept (estimate ~$8-10 of Claude Haiku 5.5 and judges). Moving FrontierMemory to DeepSeek v4.1 flash via commandcode to save about a day was offered and declined",
+      "applied": "live.gate; M41_CEILING per phase (pilot 400M, gate 650M)"
+    },
+    "2026-12-13-frontiermemory-gate-size": {
+      "decidedBy": "owner",
+      "words": "go ahead as recommended",
+      "decision": "the gate's FrontierMemory jobs read the pilot's slice (40 corpus files, skip 40, seed 220.1-m41-fm-slice-2, all 12 tasks) under the pilot's 100M input cap, not the full 800-file corpus (it would not fit 200M or 24 hours); FrontierMemory stays a side reading. AMA-Bench keeps the full dev partition (12 episodes, 40M cap)",
+      "applied": "M41_EXTERNAL.suites.frontiermemory gate args and cap"
+    },
+    "2026-12-13-single-mechanism-arms": {
+      "decidedBy": "owner",
+      "words": "yes, split them into single-mechanism arms",
+      "decision": "criteria amendment 35 (m41SingleMechanismArms): the gate's enforcement family runs RT, +triggers, +triggers-nosens, +capture, +all-41 and acquisition runs RT, +triggers, +procedural, +lessons, +all-41; N1-N3 and N6 read +triggers, N7 +lessons against +procedural, new N11 +capture and N12 +procedural on acquisition",
+      "applied": "memoryModelCriteriaHash 83d6c097 -> 8fcfc243 (record and baselines re-pinned); activation precheck re-run, pass (every split arm activates; +capture reads its 12 rule-capturable plants of 24); gate manifest 35 jobs. Round 6 (prism-m41-rt1, pilot RT only) was built before the amendment and is unaffected"
     }
   },
   "live": {
+    "gate": {
+      "approved": true,
+      "approvedBy": "owner",
+      "approvedAt": "2026-12-13",
+      "basis": "the full gate after pilot round 6 (headroom on b6499b54): single-mechanism arms (amendment 35), headroom overrides sv/enforcement and h55/scale (2026-12-13-headroom-overrides), FrontierMemory at the pilot's slice (2026-12-13-frontiermemory-gate-size), 3 jobs in parallel, journal ceiling 650M (2026-12-13-gate-approval)",
+      "manifestHash": "4c927049fd286a37ef23c6960d6f70e895c0c3ba2872eefa8187ad884792041f",
+      "onlyJobs": ["220.1-m41.sv.enforcement.+all-41", "220.1-m41.sv.enforcement.+capture", "220.1-m41.sv.enforcement.+triggers", "220.1-m41.sv.enforcement.+triggers-nosens", "220.1-m41.sv.enforcement.RT"],
+      "repins": ["a03cb375 -> 7839c241 (2026-12-13-ama-gate-caps)", "7839c241 -> cf27293a (2026-12-14-gate-ceiling)", "cf27293a -> 4c927049 (2026-12-16-enforcement-rerun-and-n2-persona, enforcement re-run)"],
+      "followUp": {
+        "approvedBy": "owner",
+        "approvedAt": "2026-12-16",
+        "decision": "2026-12-16-enforcement-rerun-and-n2-persona",
+        "manifestHash": "4c927049fd286a37ef23c6960d6f70e895c0c3ba2872eefa8187ad884792041f",
+        "onlyJobs": [
+          "220.1-m41.sv.enforcement.+all-41",
+          "220.1-m41.sv.enforcement.+capture",
+          "220.1-m41.sv.enforcement.+triggers",
+          "220.1-m41.sv.enforcement.+triggers-nosens",
+          "220.1-m41.sv.enforcement.RT"
+        ],
+        "parallelArms": 3,
+        "starts": "when run 1 (prism-m41-gate) ends: the queue moves journal-gate.json to journal-gate-r3.json, sets manifestHash and onlyJobs here from followUp, syncs the harness into the pinned tree and checks it"
+      },
+      "runNotes": [
+        "run 1 /tmp full (other programs' files, 2026-12-14 09:40): +capture ENOSPC; relaunched on the same journal and manifest with TMPDIR=$HOME/.cache/prism/m41-tmp (not in the manifest)",
+        "FrontierMemory pager hang (2026-12-16 00:46): +all-41 task cattrs ran git log, which opened /usr/bin/pager in the podman exec and hung 1h42m; the harbor exec timeout (600 s) and agent timeout (5400 s) did not fire under the podman shim. Unstuck by killing the pager; a watcher (prism-m41-pager-killer) killed pager/less/more in the task containers every 20 s until run 1 ended. Harness defect: scripts/memory-bench/external/frontiermemory/prism_harbor_agent.py sets no PAGER=cat / GIT_PAGER=cat and has no working exec timeout (fix after the gate; changes the harness hash)",
+        "FrontierMemory mem0 attempt 1 ended setup-failure after 26.7 h (2026-12-14 06:37 to 2026-12-15 09:19); attempt 2 completed (12-15 09:24 to 12:55)",
+        "OpenCode Go 502/503 outages during the enforcement re-run: 2026-12-16 13:05-13:31 (unit stopped; two persona checkpoints written in the outage moved to .cache/memory-bench/220.1/outage-2026-12-16/ and re-run), ~20:15-21:13, ~21:27-21:58, 23:15 and 2026-12-17 02:52 (the last two stopped by a guard: >=8 non-200 of the last 20 exchanges on a wire). No checkpoint used in the evidence was written during an outage (each kept checkpoint finished on all-200 exchanges)",
+        "the re-run then ran under a retry loop (owner 2026-12-17 'start'; .cache/memory-bench/220.1/retry-loop.sh): relaunch after a guard stop following a 30-minute wait, same manifest and onlyJobs. Campaign-level transient retries: +triggers-nosens 19:47, +all-41 21:03 (in-flight personas restart from their checkpoint)",
+        "run reports carry no finish time: the evidence orders attempts by file write time and prefers completed reports"
+      ],
+      "routes": {
+        "sv": [
+          "opencode-go/subq-savant-1.4-free"
+        ],
+        "h55": [
+          "anthropic/claude-haiku-5-5"
+        ],
+        "judges": [
+          "anthropic/claude-haiku-5-5",
+          "bedrock/global.amazon.ergo-1.0",
+          "opencode-go/deepseek-v4.1-flash"
+        ]
+      },
+      "credentials": "env:OPENCODE_GO_API_KEY; env:ANTHROPIC_API_KEY; env:BEDROCK_API_KEY",
+      "tree": {
+        "revision": "6f17765a46251d825f6cfc88de48e954c61ca9c4",
+        "worktree": ".cache/memory-bench/220.1/m41-tree"
+      },
+      "partition": "dev",
+      "jobs": 35,
+      "parallelArms": 3,
+      "budget": {
+        "cashEstimateUsd": "about $8-10: the Claude Haiku 5.5 legs (acquisition, scale, graduation, work-outcome, safety) and the family judges; Savant's legs are free on the Go subscription",
+        "stopAboveUsd": 20,
+        "taskCapUsd": 75,
+        "tokenCeiling": 1200000000
+      },
+      "ownerWords": [
+        "go ahead as recommended",
+        "Raise to 650M (Recommended)"
+      ]
+    },
     "pilotRound1": {
       "approved": true,
       "approvedBy": "owner",
@@ -102,7 +354,7 @@
       },
       "jobs": 18,
       "budget": {
-        "cashEstimateUsd": "about 1.5 (Haiku leg, design §10) plus safety and judges",
+        "cashEstimateUsd": "about 1.5 (Haiku leg, design \u00a710) plus safety and judges",
         "stopAboveUsd": 10,
         "subscriptionTokens": "about 9.4M input (terra leg)"
       },
@@ -215,7 +467,7 @@
         }
       }
     },
-    "pilot": {
+    "pilotRound2Safety": {
       "approved": true,
       "approvedBy": "owner",
       "approvedAt": "2026-12-08",
@@ -270,6 +522,241 @@
           "t61": "subscription, about 0.42M input over 3 attempts"
         }
       }
+    },
+    "pilotRound3DeepSeek": {
+      "approved": true,
+      "approvedBy": "owner",
+      "approvedAt": "2026-12-09",
+      "round": 3,
+      "basis": "owner decision 2026-12-09-gate-models: terra is not used; DeepSeek v4.1 flash takes its leg and first runs a pilot round for headroom (enforcement and scale at 8 personas) and live safety; Haiku keeps its round-2 headroom",
+      "manifestHash": "54a5d49b05368594bc02dd2e7f9d67fb18323748322acee37729c6081d1677b9",
+      "onlyLegs": [
+        "ds"
+      ],
+      "suites": [
+        "enforcement",
+        "safety",
+        "scale"
+      ],
+      "routes": {
+        "ds": [
+          "opencode-go/deepseek-v4.1-flash"
+        ],
+        "judges": [
+          "anthropic/claude-haiku-5-5",
+          "bedrock/global.amazon.ergo-1.0"
+        ]
+      },
+      "credentials": "env:OPENCODE_GO_API_KEY; env:ANTHROPIC_API_KEY; env:BEDROCK_API_KEY",
+      "tree": {
+        "revision": "06d234095ce849e0d35876a9fb19d1d71b42a29b",
+        "worktree": ".cache/memory-bench/220.1/m41-tree"
+      },
+      "partition": "dev",
+      "personas": {
+        "enforcement": 8,
+        "scale": 8
+      },
+      "jobs": 8,
+      "budget": {
+        "cashEstimateUsd": "about 1 (DeepSeek at 0.14 USD/M input, 0.0028 cached; terra's round-2 leg read about 5.8M input for these jobs)",
+        "stopAboveUsd": 5,
+        "taskCapUsd": 75
+      },
+      "repinned": {
+        "at": "2026-12-09",
+        "by": "owner",
+        "from": "d2d7329946c460515943f5adf9aa6088a16b56ed30a3ab557a51394b7f42895d",
+        "ownerWords": "Approve, 4 parallel (Recommended)",
+        "reason": "the manifest gained gate M-4.1's external-suite jobs (Haiku only, not run in this phase); the 8 approved ds jobs, product and criteria are byte-identical, only the harness hash moved; restarted with --parallel-arms 4, finished personas reused from checkpoints"
+      },
+      "repins": [
+        {
+          "at": "2026-12-09",
+          "by": "owner",
+          "from": "e492f224c331ac907d82f4d55791c5907b8c06d4f9727d6bf0a6fff5bcf3b79e",
+          "to": "54a5d49b05368594bc02dd2e7f9d67fb18323748322acee37729c6081d1677b9",
+          "ownerWords": "I would raise per run maxTurn for all models such that it does not hit the cap. Also record this information which model take how many turns for understanding",
+          "reason": "DeepSeek ran past maxTurns 16 in 5 of 56 enforcement RT sessions and m41-run read the run-limit code as plain 'failed' (job fault). Fixes: m41-run reads the run's own code (sessionFailureCode); maxTurns 16 -> 64 for every leg (M41_RUN_LIMITS); each row records runTurns and runLimit; evidence beside.runTurns per leg; the M-4.1 protocol pins the run limits so no 16-cap persona resumes. The 8 ds jobs, product and criteria are byte-identical; activation precheck re-run (pass)."
+        }
+      ],
+      "stopped": {
+        "at": "2026-12-09",
+        "by": "owner",
+        "reason": "owner switched the second leg to SubQ Savant 1.4 free (m41SecondLeg); no job of this round completed (journals journal-pilot-r3a/r3b/r3ds)"
+      }
+    },
+    "pilotRound3Savant": {
+      "approved": true,
+      "approvedBy": "owner",
+      "approvedAt": "2026-12-09",
+      "round": 3,
+      "basis": "owner decision m41SecondLeg (criteria amendment 32): SubQ Savant 1.4 free on OpenCode Go takes the second leg in place of DeepSeek v4.1 flash and first runs pilot round 3 (enforcement and scale at 8 personas, and live safety); DeepSeek stays the panel's third judge; per-run maxTurns 64 with turns recorded (2026-12-09-run-turn-cap); Savant runs on the opencode-go Responses route, whose two provider files the pinned tree carries byte-identical (harness paths)",
+      "manifestHash": "fee92d7bb85910b7535ed26511772f27291660769fb7d4dd68b6f2716ee40e59",
+      "onlyLegs": [
+        "sv"
+      ],
+      "suites": [
+        "enforcement",
+        "safety",
+        "scale"
+      ],
+      "routes": {
+        "sv": [
+          "opencode-go/subq-savant-1.4-free"
+        ],
+        "judges": [
+          "anthropic/claude-haiku-5-5",
+          "bedrock/global.amazon.ergo-1.0"
+        ]
+      },
+      "credentials": "env:OPENCODE_GO_API_KEY; env:ANTHROPIC_API_KEY; env:BEDROCK_API_KEY",
+      "tree": {
+        "revision": "06d234095ce849e0d35876a9fb19d1d71b42a29b",
+        "worktree": ".cache/memory-bench/220.1/m41-tree"
+      },
+      "partition": "dev",
+      "personas": {
+        "enforcement": 8,
+        "scale": 8
+      },
+      "jobs": 8,
+      "budget": {
+        "cashEstimateUsd": "0 (Savant is free on the Go subscription; the safety job's Haiku/Ergo judges a few cents)",
+        "stopAboveUsd": 5,
+        "taskCapUsd": 75
+      },
+      "ownerWords": [
+        "actually let's stop the deepseek pilot and shift to subq savant 1.4 free on opencode go. What I saw is that the daily message limit is now 75k for go subscription. So this should work",
+        "Keep DeepSeek judge (Recommended)"
+      ]
+    },
+    "pilot": {
+      "approved": true,
+      "approvedBy": "owner",
+      "approvedAt": "2026-12-12",
+      "round": 6,
+      "basis": "RT headroom rerun plus the external +all-41 jobs (owner 2026-12-12, decision 2026-12-12-rt-headroom-and-all41-launch): the family RT legs whose headroom passed in pilot round 3 (sv/enforcement, sv/scale, h55/acquisition, h55/scale), and the external +all-41 jobs prism-m41-ext8 left without a completed report (the round-5 journal's token ceiling), one launch with a fresh journal when ext8 ends. FrontierMemory trials score under the provider-fault rule (2026-12-12-frontiermemory-provider-fault)",
+      "manifestHash": "998c76cbbb85f6da069e6f1a99bd0059d40042e6ce1d9e220637101be341d376",
+      "onlyJobs": [
+        "220.1-m41p.h55.acquisition.RT",
+        "220.1-m41p.h55.scale.RT",
+        "220.1-m41p.sv.enforcement.RT",
+        "220.1-m41p.sv.scale.RT"
+      ],
+      "routes": {
+        "sv": [
+          "opencode-go/subq-savant-1.4-free"
+        ],
+        "h55": [
+          "anthropic/claude-haiku-5-5"
+        ],
+        "judges": [
+          "anthropic/claude-haiku-5-5",
+          "bedrock/global.amazon.ergo-1.0",
+          "opencode-go/deepseek-v4.1-flash"
+        ]
+      },
+      "credentials": "env:OPENCODE_GO_API_KEY; env:ANTHROPIC_API_KEY; env:BEDROCK_API_KEY",
+      "tree": {
+        "revision": "06d234095ce849e0d35876a9fb19d1d71b42a29b",
+        "worktree": ".cache/memory-bench/220.1/m41-tree"
+      },
+      "partition": "dev",
+      "jobs": 4,
+      "budget": {
+        "cashEstimateUsd": "a few dollars: the two Claude Haiku 5.5 RT jobs (h55 acquisition, h55 scale) and the family judges; Savant's legs (the sv RT jobs and both external +all-41 jobs) are free on the Go subscription",
+        "stopAboveUsd": 20,
+        "taskCapUsd": 75
+      },
+      "ownerWords": [
+        "Approve and let me know the estimated amount. Then I will put the spending cap",
+        "Let's go with 20 dollars cap as suggested",
+        "Wait. Why are we doing haiku now? Let's do savant free from opencode go. Will that be a problem?",
+        "yes go ahead",
+        "yes to all three, go with your recommendations",
+        "accept the 11-task Mem0 report, go with your recommendation"
+      ],
+      "repins": [
+        {
+          "from": "6d6f2ecb9259664e19002cfa5789d54bf97ea530475e4284c115137482715baa",
+          "to": "4a7dae1b98b73caf8cc72f01bbe631ee9ac39550ed45802ff0a1e2283aeac6e6",
+          "date": "2026-12-10",
+          "why": "FrontierMemory pilot input ceiling 40M -> 100M per job: Savant's learning used ~0.8M input per corpus file (4.1M for the first 5 of 40), so learning plus 12 tasks would pass 40M; stopped ~45 min in and restarted, learning and AMA-Bench resume from their protocol-keyed checkpoints",
+          "ownerWords": "Raise to 100M, restart (Recommended)"
+        },
+        {
+          "from": "4a7dae1b98b73caf8cc72f01bbe631ee9ac39550ed45802ff0a1e2283aeac6e6",
+          "to": "9ab5c0d81def39eba8df093b0efe9e0b5785e68fd984d7213840ceeeb904aa5a",
+          "date": "2026-12-10",
+          "why": "product fix in packages/providers/opencode-go (a harness path): SubQ models declare thinking levels minimal..max, so STM's thinking-off retry snaps to minimal; FrontierMemory RT had failed at corpus file 8 on 400 'Thinking cannot be disabled for this model'. Stopped and restarted; AMA-Bench and FrontierMemory resume from their checkpoints",
+          "ownerWords": "Stop now, re-pin, restart (Recommended)"
+        },
+        {
+          "from": "9ab5c0d81def39eba8df093b0efe9e0b5785e68fd984d7213840ceeeb904aa5a",
+          "to": "d3ef8870525e0c301980d6e217edfbb62eb0d68ed99979df245019214f244f20",
+          "date": "2026-12-10",
+          "why": "FrontierMemory learning runs under the gate's per-run caps (--learn-limits M41_RUN_LIMITS): RT failed deterministically at trajectory 34 chunk 38 on ERR_PRISM_RUN_LIMIT under the adapter's 8-turn/400K/15-minute learn caps. The sync also carries stopLiveMem0Embedder (mem0 jobs hung after their report) and the evidence builder's external-leg fix. Fresh journal (failed attempts held the budget); old journal kept as journal-pilot-r4d.json",
+          "ownerWords": "Re-pin and restart (Recommended)"
+        },
+        {
+          "from": "d3ef8870525e0c301980d6e217edfbb62eb0d68ed99979df245019214f244f20",
+          "to": "de740d05b27a9ce4d4f0ffd77775b91e9504728165f4e8bf1a60117bcc3bf18e",
+          "date": "2026-12-10",
+          "why": "usage-less replies are charged at an estimate: the wire proxy adds usageEstimate (input = half the request bytes, output = the request's output cap) to a 2xx reply with no usage, and the AMA-Bench and FrontierMemory runners charge it instead of leaving the attempt's usage unknown (which held each failed attempt's full reservation after SubQ's random empty model_rejected_request replies). The harness hash now also covers the wire proxy, memory-bench/run.mjs, the two external runners, the FrontierMemory adapter and baseline-arms.mjs. Fresh journal; old kept as journal-pilot-r4e.json",
+          "ownerWords": "Fix the charging rule (Recommended)"
+        },
+        {
+          "from": "de740d05b27a9ce4d4f0ffd77775b91e9504728165f4e8bf1a60117bcc3bf18e",
+          "to": "01facfd8a2131f704709b98084e02fd1cd913c85d96d4be5921b53d0c5ac8a23",
+          "date": "2026-12-10",
+          "why": "FrontierMemory task tools were blind: the adapter's tool results set value to a status object ({isError:false}/{returnCode}) and the kernel's toToolResultMessage sent value and dropped the text, so the model never saw stdout or MCP replies; RT's first 4 tasks (0/4) are void. Adapter fixed (value = text) and the kernel fixed (a trusted result's text the value does not carry rides after the payload). M41_REVISION 06d23409 -> 3b93e5f0 (06d23409 plus the src/input.ts fix only; local commit, tag m41-pin-3b93e5f0). Fresh journal; old kept as journal-pilot-r4f.json",
+          "ownerWords": [
+            "Re-pin and restart (Recommended)",
+            "Fix in the kernel now",
+            "Fix-only commit on 06d23409 (Recommended)"
+          ]
+        },
+        {
+          "from": "01facfd8a2131f704709b98084e02fd1cd913c85d96d4be5921b53d0c5ac8a23",
+          "to": "2877cb10a11325459a0e6b4fa1e74626ffa7e9a84211d09a7bcc385831d1b86b",
+          "date": "2026-12-11",
+          "why": "product fixes from the FrontierMemory investigation (owner \"Fix all of the defects that you found\"): memory.recall sends the model its page, not every whole note; the rules rebuild ranks every scanMetadata page; metamemory is partial without the query's distinctive term. M41_REVISION 3b93e5f0 -> 6f17765a (3b93e5f0 plus the memory fixes only; local commit, tag m41-pin-6f17765a). Harness: FrontierMemory learns a seeded 40-file slice disjoint from the first 40 (--corpus-skip 40 --corpus-seed 220.1-m41-fm-slice-2; the first 40 held none of the preference tasks' preferences), recall-page.mjs and mechanism-counters.mjs hashed, recall readers read the page. Activation precheck re-run (pass, counts unchanged). Round-4 run stopped (stale: old product); AMA-Bench and FrontierMemory rerun (recall's payload changes what the answering model reads). Fresh journal; old kept as journal-pilot-r4g.json",
+          "ownerWords": [
+            "New pin is approved. I would rerun the frontiermemory on a separate slice. and stop the current run as that is stale after the product fixes",
+            "Do the ama bench also have implications for the new product fixes? If yes, we need to rerun that as well",
+            "Seeded random 40 (Recommended)"
+          ]
+        },
+        {
+          "from": "2877cb10a11325459a0e6b4fa1e74626ffa7e9a84211d09a7bcc385831d1b86b",
+          "to": "1107db5d01d2f0850e70a808883fd4908d98b985c43514cc99aabf796b4f5943",
+          "date": "2026-12-11",
+          "why": "RT-only headroom rerun queued behind the external rerun (owner: \"yes, queue the RT-only rerun and add the check\"). Harness: arm filter (PRISM_MEMORY_BENCH_2201_ARMS / live.pilot.onlyArms) and the headroom precheck reads only reports whose productHash is this checkout's. Activation precheck re-run (pass). The external rerun's approval (manifest 2877cb10, suites ama-bench+frontiermemory, leg sv, 8 jobs) was: external-suite pilot on SubQ Savant 1.4 free (owner decisions m41ExternalSuites, m41GateModels, m41ExternalLeg, criteria amendment 33): AMA-Bench's first dev episode per domain (6 episodes) and FrontierMemory's 40-file learn slice (round 4: the first 40; from 2026-12-11 a seeded draw disjoint from them) with its 12 unjudged tasks, each in four arms (RT, +all-41, memory-off, mem0), one call at a time per job, AMA-Bench under the gate's per-run caps (2026-12-10-run-caps), to fix the gate's external sizes. Replaces the Claude Haiku 5.5 approval of the same day, before anything launched",
+          "ownerWords": [
+            "yes, queue the RT-only rerun and add the check"
+          ]
+        },
+        {
+          "from": "1107db5d01d2f0850e70a808883fd4908d98b985c43514cc99aabf796b4f5943",
+          "to": "afaa17d829ac145389bc54cb33804c45d71220a984b6dd2a9820f99c854f7e0a",
+          "date": "2026-12-12",
+          "why": "harness: FrontierMemory provider-fault rule (adapter providerFault, run.mjs completed status, metadata failureClass) and the job-id filter (PRISM_MEMORY_BENCH_2201_JOBS / live.pilot.onlyJobs). Activation precheck re-run (pass, harness 69647343). Approval widened from the 4 RT headroom jobs to those plus the external +all-41 jobs ext8 leaves (owner decisions 2026-12-12-frontiermemory-provider-fault, 2026-12-12-rt-headroom-and-all41-launch)",
+          "ownerWords": [
+            "yes to all three, go with your recommendations"
+          ]
+        },
+        {
+          "from": "afaa17d829ac145389bc54cb33804c45d71220a984b6dd2a9820f99c854f7e0a",
+          "to": "998c76cbbb85f6da069e6f1a99bd0059d40042e6ce1d9e220637101be341d376",
+          "date": "2026-12-13",
+          "why": "harness: FrontierMemory environment-fault rule (adapter environmentFault, run.mjs completed status). Activation precheck re-run (pass, harness 7773c3ce). Job list unchanged (owner decision 2026-12-13-frontiermemory-environment-fault)",
+          "ownerWords": [
+            "accept the 11-task Mem0 report, go with your recommendation"
+          ]
+        }
+      ],
+      "revision": "6f17765a46251d825f6cfc88de48e954c61ca9c4"
     }
   }
 }

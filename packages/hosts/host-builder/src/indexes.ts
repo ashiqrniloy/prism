@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isAbsolute, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -94,15 +95,40 @@ export interface LoadHostBuilderIndexOptions {
 }
 
 const DEFAULT_DATA_DIR = new URL("../data/", import.meta.url);
+/** How deep `scripts/host-builder-index.mjs` breaks each index body across lines before hashing it. */
+const COMPACT_AT: Record<HostBuilderIndexName, number> = { api: 6, errors: 2, examples: 2 };
+const HEADER_KEYS = new Set(["schemaVersion", "prismVersion", "contentHash"]);
 const cache = new Map<string, unknown>();
 
 function dataDirOf(options: LoadHostBuilderIndexOptions | undefined): string {
   return options?.dataDir ?? fileURLToPath(DEFAULT_DATA_DIR);
 }
 
+/** The generator's layout: the outer `compactAt` levels broken across lines, everything deeper on one line. */
+function pretty(value: unknown, compactAt: number, level = 0): string {
+  if (level >= compactAt || value === null || typeof value !== "object") return JSON.stringify(value);
+  const pad = "  ".repeat(level + 1);
+  const end = "  ".repeat(level);
+  if (Array.isArray(value)) {
+    if (value.length === 0) return "[]";
+    return `[\n${value.map((item) => pad + pretty(item, compactAt, level + 1)).join(",\n")}\n${end}]`;
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).filter((key) => record[key] !== undefined);
+  if (keys.length === 0) return "{}";
+  return `{\n${keys.map((key) => `${pad}${JSON.stringify(key)}: ${pretty(record[key], compactAt, level + 1)}`).join(",\n")}\n${end}}`;
+}
+
+/** SHA-256 of an index body laid out as the generator hashed it (every key but the header, in file order). */
+function bodyHash(name: HostBuilderIndexName, parsed: Record<string, unknown>): string {
+  const body = Object.fromEntries(Object.entries(parsed).filter(([key]) => !HEADER_KEYS.has(key)));
+  return createHash("sha256").update(pretty(body, COMPACT_AT[name])).digest("hex");
+}
+
 /**
  * Loads one index. The file is read and parsed on the first call for a directory and cached after that.
- * Fails with `ERR_PRISM_HOST_BUILDER_INDEX` when the file is missing, is not JSON, or lacks the header.
+ * Fails with `ERR_PRISM_HOST_BUILDER_INDEX` when the file is missing, is not JSON, lacks the header, or its body
+ * does not hash to the header's `contentHash` (a hand-edited or damaged index).
  */
 export async function loadHostBuilderIndex<N extends HostBuilderIndexName>(
   name: N,
@@ -125,8 +151,31 @@ export async function loadHostBuilderIndex<N extends HostBuilderIndexName>(
   if (header?.schemaVersion !== 1 || typeof header.prismVersion !== "string" || typeof header.contentHash !== "string") {
     throw new HostBuilderError("ERR_PRISM_HOST_BUILDER_INDEX", `host-builder index "${name}" has no schemaVersion 1 header.`);
   }
+  if (bodyHash(name, parsed as Record<string, unknown>) !== header.contentHash) {
+    throw new HostBuilderError(
+      "ERR_PRISM_HOST_BUILDER_INDEX",
+      `host-builder index "${name}" at ${file} does not match its contentHash; it was edited after generation. Reinstall @arnilo/prism-hosts.`,
+    );
+  }
   cache.set(file, parsed);
   return parsed as HostBuilderIndexes[N];
+}
+
+/**
+ * The `@arnilo/prism` version all three indexes describe. Fails with `ERR_PRISM_HOST_BUILDER_INDEX` when they
+ * disagree, so a lookup never answers from an index written for another version than the one checked.
+ */
+export async function hostBuilderIndexVersion(options?: LoadHostBuilderIndexOptions): Promise<string> {
+  const names: HostBuilderIndexName[] = ["api", "errors", "examples"];
+  const versions = await Promise.all(names.map(async (name) => (await loadHostBuilderIndex(name, options)).prismVersion));
+  const [first] = versions;
+  if (first === undefined || versions.some((version) => version !== first)) {
+    throw new HostBuilderError(
+      "ERR_PRISM_HOST_BUILDER_INDEX",
+      `host-builder indexes describe different Prism versions (${names.map((name, i) => `${name} ${versions[i]}`).join(", ")}). Reinstall @arnilo/prism-hosts.`,
+    );
+  }
+  return first;
 }
 
 /**

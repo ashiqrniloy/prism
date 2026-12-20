@@ -142,6 +142,117 @@ function tsFiles(dir: string): string[] {
   });
 }
 
+/** The old `examples/cli.ts` (removed by plan 266 Task 8): it turned the child's exit status into a boolean and always exited 0. */
+const SILENT_CLI_EXAMPLE = `import { spawnSync } from "node:child_process";
+const bin = "dist/cli.js";
+export function demo() {
+  const print = spawnSync(process.execPath, [bin, "--provider", "mock", "--model", "demo", "-p", "Hi"], { encoding: "utf8" });
+  const json = spawnSync(process.execPath, [bin, "--provider", "mock", "--mode", "json", "-p", "Hi"], { encoding: "utf8" });
+  return { printOk: print.status === 0, printOut: print.stdout, jsonLines: json.stdout.trim().split("\\n").length };
+}
+export async function main() {
+  console.log(JSON.stringify(await demo()));
+}
+if (import.meta.url === \`file://\${process.argv[1]}\`) {
+  await main();
+}
+`;
+
+/**
+ * Static check that an executed example cannot report success after a failure. An example run by the
+ * docs test passes when it exits 0, so a failure must reach the exit code: a `spawnSync` child's
+ * status must feed an `assert` or a `throw`, and the entry point must not swallow `main()`'s error.
+ * Returns one message per problem.
+ */
+function silentFailures(text: string): string[] {
+  const problems: string[] = [];
+  for (const match of text.matchAll(/\b(?:const|let)\s+(\w+)\s*=\s*spawnSync\(/g)) {
+    const name = match[1] as string;
+    const checked = new RegExp(`assert[.\\w]*\\(\\s*${name}\\.status\\b|if\\s*\\(\\s*${name}\\.status\\s*!==?\\s*0\\s*\\)[\\s{]*throw\\b`);
+    if (!checked.test(text)) problems.push(`spawnSync result "${name}" has its exit status unchecked`);
+  }
+  if (/\b(?:main|demo)\([^)]*\)\s*\.catch\(/.test(text)) problems.push("the entry point catches main()'s error");
+  const entry = /try\s*\{\s*await\s+main\([^)]*\);?\s*\}\s*catch\b[^{]*\{([^}]*)\}/.exec(text);
+  if (entry && !/\b(?:throw|exitCode|exit\(\s*[1-9])/.test(entry[1] as string)) problems.push("the entry point swallows main()'s error");
+  return problems;
+}
+
+/** The examples the docs test compiles and runs (`examples_demos_run_to_completion_and_emit_no_secret`). */
+const EXECUTED_EXAMPLES = [
+  "examples/provider-registration.ts",
+  "examples/provider-resolver.ts",
+  "examples/cache-aware-prompt-assembly.ts",
+  "examples/compaction.ts",
+  "examples/coding-compaction.ts",
+  "examples/acp.ts",
+  "examples/connected-slack-mcp.ts",
+  "examples/host-builder-agent.ts",
+  "examples/open-connector-sidecar.ts",
+  "examples/memory-lifecycle.ts",
+  "examples/memory-and-wiki.ts",
+  "examples/skills-progressive-disclosure.ts",
+  "examples/package-skills.ts",
+  "examples/caveman-ponytail.ts",
+  "examples/hooks-json.ts",
+  "examples/cli-manifest.ts",
+  "examples/discover-skills.ts",
+  "examples/instruction-injection.ts",
+  "examples/system-project-prompts.ts",
+  "examples/external-app-db-backed.ts",
+  "examples/minimal-host-app.ts",
+  "examples/custom-builders.ts",
+  "examples/custom-session-store.ts",
+  "examples/custom-tools-skills-context.ts",
+  "examples/workflow-research-and-review.ts",
+  "examples/workflow-parallel-research.ts",
+  "examples/workflow-multimodal-document.ts",
+  "examples/workflow-sqlite-resume.ts",
+  "examples/workflow-postgres-resume.ts",
+  "examples/workflow-event-sink.ts",
+  "examples/workflow-loop.ts",
+  "examples/build-workflow.ts",
+  "examples/remote-agent.ts",
+  "examples/a2a-server.ts",
+  "examples/a2a-client.ts",
+  "examples/channel-slack.ts",
+  "examples/channel-discord.ts",
+  "examples/headless-host.ts",
+  "examples/host-kit-http.ts",
+  "examples/ag-ui-a2ui.ts",
+  "examples/durable-loops-and-approvals.ts",
+  "examples/continue-after-failure.ts",
+  "examples/long-running-job.ts",
+  "examples/custom-loop.ts",
+  "examples/define-package.ts",
+  "examples/session.ts",
+  "examples/parallel-tools.ts",
+  "examples/approval.ts",
+  "examples/host-hooks.ts",
+  "examples/manifest.ts",
+  "examples/openai-compatible.ts",
+  "examples/custom-provider.ts",
+  "examples/side-call.ts",
+  "examples/decision-models.ts",
+  "examples/sqlite-resume.ts",
+  "examples/session-memory.ts",
+  "examples/durable-approval.ts",
+  "examples/coding-approval.ts",
+  "examples/web-no-key.ts",
+  "examples/mcp-trust.ts",
+  "examples/mcp-oauth.ts",
+  "examples/guardrail-packs.ts",
+  "examples/guardrail-content.ts",
+  "examples/eval-judges.ts",
+  "examples/governance-deny.ts",
+  "examples/external-agent.ts",
+  "examples/serve-tools.ts",
+  "examples/custom-adapter.ts",
+  "examples/delegate.ts",
+  "examples/advisor.ts",
+  "examples/validator.ts",
+  "examples/structured-output.ts",
+] as const;
+
 describe("docs", () => {
   it("index links point to existing local markdown files", () => {
     const index = readFileSync("docs/index.md", "utf8");
@@ -1537,6 +1648,30 @@ describe("docs", () => {
     }
   });
 
+  it("executed_examples_fail_on_error", () => {
+    // Plan 266 Task 8. A forced-failure seam exists in too few examples to run each one failing, so the
+    // check is static: every executed example must let a failure reach its exit code.
+    assert.deepEqual(silentFailures(SILENT_CLI_EXAMPLE), [
+      'spawnSync result "print" has its exit status unchecked',
+      'spawnSync result "json" has its exit status unchecked',
+    ]);
+    assert.deepEqual(silentFailures("main().catch(() => undefined);"), ["the entry point catches main()'s error"]);
+    assert.deepEqual(silentFailures("try { await main(); } catch (error) { console.error(error); }"), [
+      "the entry point swallows main()'s error",
+    ]);
+    assert.deepEqual(silentFailures("try { await main(); } catch (error) { console.error(error); process.exitCode = 1; }"), []);
+    const flagged = EXECUTED_EXAMPLES.flatMap((file) => silentFailures(readFileSync(file, "utf8")).map((problem) => `${file}: ${problem}`));
+    assert.deepEqual(flagged, []);
+  });
+
+  // Plan 266 Task 10: examples run under Bun (`node examples/x.ts` fails on the workspace's TypeScript
+  // source), so no header or run list may tell a reader to use `node`.
+  it("no_example_header_says_node", () => {
+    const files = ["examples/README.md", ...tsFiles("examples").filter((file) => !file.includes("node_modules"))];
+    const offenders = files.filter((file) => /\bnode\s+(?:\.\/)?examples\//.test(readFileSync(file, "utf8")));
+    assert.deepEqual(offenders, []);
+  });
+
   it("examples_demos_run_to_completion_and_emit_no_secret", () => {
     // Compile the examples with the repo tsc so the spawned demos run as plain JS. Running the .ts
     // files directly would make every child load the amaro type-stripping WASM module, which
@@ -1584,81 +1719,8 @@ describe("docs", () => {
         renameSync(file, dest);
         written.add(dest);
       }
-      const demos = [
-        "examples/provider-registration.ts",
-        "examples/provider-resolver.ts",
-        "examples/cache-aware-prompt-assembly.ts",
-        "examples/compaction.ts",
-        "examples/coding-compaction.ts",
-        "examples/acp.ts",
-        "examples/connected-slack-mcp.ts",
-        "examples/host-builder-agent.ts",
-        "examples/open-connector-sidecar.ts",
-        "examples/memory-lifecycle.ts",
-        "examples/memory-and-wiki.ts",
-        "examples/skills-progressive-disclosure.ts",
-        "examples/package-skills.ts",
-        "examples/caveman-ponytail.ts",
-        "examples/hooks-json.ts",
-        "examples/cli.ts",
-        "examples/discover-skills.ts",
-        "examples/instruction-injection.ts",
-        "examples/system-project-prompts.ts",
-        "examples/external-app-db-backed.ts",
-        "examples/minimal-host-app.ts",
-        "examples/custom-builders.ts",
-        "examples/custom-session-store.ts",
-        "examples/custom-tools-skills-context.ts",
-        "examples/workflow-research-and-review.ts",
-        "examples/workflow-parallel-research.ts",
-        "examples/workflow-multimodal-document.ts",
-        "examples/workflow-sqlite-resume.ts",
-        "examples/workflow-postgres-resume.ts",
-        "examples/workflow-event-sink.ts",
-        "examples/workflow-loop.ts",
-        "examples/build-workflow.ts",
-        "examples/remote-agent.ts",
-        "examples/a2a-server.ts",
-        "examples/a2a-client.ts",
-        "examples/channel-slack.ts",
-        "examples/channel-discord.ts",
-        "examples/headless-host.ts",
-        "examples/ag-ui-a2ui.ts",
-        "examples/durable-loops-and-approvals.ts",
-        "examples/continue-after-failure.ts",
-        "examples/long-running-job.ts",
-        "examples/custom-loop.ts",
-        "examples/define-package.ts",
-        "examples/session.ts",
-        "examples/parallel-tools.ts",
-        "examples/approval.ts",
-        "examples/host-hooks.ts",
-        "examples/manifest.ts",
-        "examples/openai-compatible.ts",
-        "examples/custom-provider.ts",
-        "examples/side-call.ts",
-        "examples/decision-models.ts",
-        "examples/sqlite-resume.ts",
-        "examples/session-memory.ts",
-        "examples/durable-approval.ts",
-        "examples/coding-approval.ts",
-        "examples/web-no-key.ts",
-        "examples/mcp-trust.ts",
-        "examples/mcp-oauth.ts",
-        "examples/guardrail-packs.ts",
-        "examples/guardrail-content.ts",
-        "examples/eval-judges.ts",
-        "examples/governance-deny.ts",
-        "examples/external-agent.ts",
-        "examples/serve-tools.ts",
-        "examples/custom-adapter.ts",
-        "examples/delegate.ts",
-        "examples/advisor.ts",
-        "examples/validator.ts",
-        "examples/structured-output.ts",
-      ];
       const secret = /(?:sk-[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,})/;
-      for (const file of demos) {
+      for (const file of EXECUTED_EXAMPLES) {
         const jsFile = join(examplesDir, file.replace(/^examples\//, "").replace(/\.ts$/, ".js"));
         // Demos that import bun:sqlite cannot load under the branch audit's node parent.
         const result = spawnSync("bun", [jsFile], { encoding: "utf8" });
@@ -1689,6 +1751,12 @@ describe("docs", () => {
           assert.ok(out.includes('"toolRuns":1'));
           assert.ok(!out.includes("demo-discord-bot-token"), "discord demo emitted a credential");
         }
+        if (file === "examples/host-kit-http.ts") {
+          assert.ok(out.includes('"foreignHost":403,"noBearer":401,"tooLarge":413,"firstStatus":200'));
+          assert.ok(out.includes('"completed":true'));
+          assert.ok(out.includes('"openSessions":1'));
+          assert.ok(!out.includes("host-kit-demo-dummy"), "host kit demo emitted its dummy token");
+        }
         if (file === "examples/headless-host.ts") {
           assert.ok(out.includes('"status":"resumed"'));
           assert.ok(out.includes('"scheduledFirings":1'));
@@ -1701,6 +1769,15 @@ describe("docs", () => {
           // The user's message is kept word for word beside it (plan 218.5 Task 1, fix 1).
           assert.deepEqual(summary.stored, { observations: 2, memoryFacts: 3, wikiConcepts: 1 });
           assert.ok(out.includes("memory.forget: 4 claims -> 3"), "forgetting a cited memory note removed its wiki claim");
+        }
+        if (file === "examples/cli-manifest.ts") {
+          // cli_manifest_example_runs_and_asserts: the demo asserts each step itself; this pins what it reports.
+          assert.deepEqual(JSON.parse(out.trim().split("\n").at(-1) ?? "{}"), {
+            before: 0,
+            added: "@acme/greeter",
+            scope: "project",
+            enabled: true,
+          });
         }
         if (file === "examples/structured-output.ts") {
           const structured = JSON.parse(out) as { status: string; requests: number; output: unknown; repairMessage: string };

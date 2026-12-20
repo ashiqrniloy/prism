@@ -75,7 +75,7 @@ if (admitted.status !== "accepted" || admitted.operationId === undefined) {
 
 let unresolved;
 for (let attempt = 0; attempt < 200; attempt += 1) {
-  unresolved = await runtime.listUnresolved({ identity });
+  unresolved = (await runtime.listUnresolved({ identity })).items;
   if (unresolved[0]?.state === "executing") break;
   await new Promise((resolve) => setTimeout(resolve, 5));
 }

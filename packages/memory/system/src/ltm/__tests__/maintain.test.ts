@@ -1,8 +1,10 @@
-import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
+import assert from "node:assert/strict";
 import { createMemoryVectorStore, MemoryValidationError, type VectorStore } from "@arnilo/prism-memory-system/core";
+import { MemorySystemError } from "../../components.js";
 import { createLongTermMemory } from "../create.js";
 import { createMemory } from "../memory.js";
+import { forgetPass } from "./forget-pass.js";
 
 function makeMemory(store: VectorStore) {
   return createMemory({
@@ -39,14 +41,14 @@ function storeWithoutScan(): VectorStore {
 }
 
 describe("Maintenance capability gate (plan 188.4 Task 2)", () => {
-  it("maintain_without_scan_fails_closed_and_recall_still_works", async () => {
+  it("forget_without_scan_fails_closed_and_recall_still_works", async () => {
     const store = storeWithoutScan();
     const memory = makeMemory(store);
     const fabric = createLongTermMemory({ memory, vectorStore: store });
 
-    await assert.rejects(fabric.maintain(), (error: Error) => {
+    await assert.rejects(forgetPass(fabric), (error: Error) => {
       assert.ok(error instanceof MemoryValidationError);
-      assert.equal(error.message, "maintenance requires scanMetadata");
+      assert.equal(error.message, "forgetting requires scanMetadata");
       return true;
     });
 
@@ -56,10 +58,21 @@ describe("Maintenance capability gate (plan 188.4 Task 2)", () => {
     assert.ok(recalled.hits.length >= 1, "recall is unaffected by the missing scan");
   });
 
-  it("maintain_with_scan_returns_empty_counts_until_the_passes_land", async () => {
+  it("maintain_is_retired_with_a_hint", async () => {
     const store = createMemoryVectorStore();
     const fabric = createLongTermMemory({ memory: makeMemory(store), vectorStore: store });
-    assert.deepEqual(await fabric.maintain(), {
+    await assert.rejects(fabric.maintain(), (error: Error) => {
+      assert.ok(error instanceof MemorySystemError);
+      assert.equal(error.code, "maintain_retired");
+      assert.match(error.message, /sleep\(\{ jobs: \["forget"\] \}\)/);
+      return true;
+    });
+  });
+
+  it("forget_with_scan_returns_empty_counts_on_an_empty_store", async () => {
+    const store = createMemoryVectorStore();
+    const fabric = createLongTermMemory({ memory: makeMemory(store), vectorStore: store });
+    assert.deepEqual(await forgetPass(fabric), {
       archived: 0,
       merged: 0,
       evicted: 0,

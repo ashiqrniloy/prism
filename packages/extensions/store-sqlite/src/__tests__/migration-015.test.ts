@@ -8,7 +8,12 @@ import {
   createPersistenceMigrationContract,
 } from "@arnilo/prism-extensions/store-codecs";
 import { assertOwnerColumnsFollowEveryEntry, OWNER_COLUMN_CASES } from "../../../store-codecs/src/__tests__/owner-columns-cases.js";
-import { ROLLBACK_015_SESSION_OWNER_COLUMNS } from "../ddl.js";
+import {
+  ROLLBACK_015_SESSION_OWNER_COLUMNS,
+  ROLLBACK_016_STORE_SERVICES,
+  ROLLBACK_017_DROP_UNWRITTEN_TABLES,
+  ROLLBACK_018_SESSION_SEARCH_ROWID,
+} from "../ddl.js";
 import { createSqlitePersistence } from "../persistence.js";
 
 // Plan 246 Task 2: migration 015 backfills the owner columns of rows written before Task 1's append rule.
@@ -32,8 +37,11 @@ function open(db: Database) {
   return persistence;
 }
 
-/** Turns a current database into a schema-14 one: 0.14.x owner values (only `appendSession` wrote them), no 015 objects. */
+/** Turns a current database into a schema-14 one: 0.14.x owner values (only `appendSession` wrote them), no 015/016 objects. */
 function rewindTo014(db: Database, appendSessionOwners: ReadonlyMap<string, string>): void {
+  db.exec(ROLLBACK_018_SESSION_SEARCH_ROWID);
+  db.exec(ROLLBACK_017_DROP_UNWRITTEN_TABLES);
+  db.exec(ROLLBACK_016_STORE_SERVICES);
   db.exec("UPDATE prism_sessions SET tenant_id = NULL, account_id = NULL, user_id = NULL");
   const set = db.prepare("UPDATE prism_sessions SET tenant_id = ? WHERE id = ?");
   for (const [id, tenant] of appendSessionOwners) set.run(tenant, id);
@@ -122,6 +130,9 @@ describe("SQLite migration 015_session_owner_columns (plan 246 Task 2)", () => {
     open(db);
     const migrated = sessionRows(db);
     assert.notDeepEqual(migrated, before);
+    db.exec(ROLLBACK_018_SESSION_SEARCH_ROWID);
+    db.exec(ROLLBACK_017_DROP_UNWRITTEN_TABLES);
+    db.exec(ROLLBACK_016_STORE_SERVICES);
     db.exec(ROLLBACK_015_SESSION_OWNER_COLUMNS);
     assert.deepEqual(sessionRows(db), before, "every prism_sessions row is back to its pre-migration value");
     assert.equal(objectExists(db, "index", "prism_sessions_owner_updated_idx"), false);

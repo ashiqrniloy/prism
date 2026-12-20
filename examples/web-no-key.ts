@@ -18,7 +18,7 @@ import { toolsWeb } from "@arnilo/prism-tools/web";
  *    network request. A fetch is only attempted when the model calls the tool.
  *
  * Imports only public package entry points and `@arnilo/prism/testing`; no credential, no network.
- * Run: npm run build:core && node examples/web-no-key.ts
+ * Run: bun examples/web-no-key.ts
  */
 
 const MODEL = { provider: "mock", model: "demo" } as const;

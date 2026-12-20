@@ -1,9 +1,11 @@
 import { afterEach, describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { type Agent, createAgent, providerDone, providerTextDelta, type Session } from "@arnilo/prism";
+import { type Agent, createAgent, type ModelProvider, providerDone, providerTextDelta, type Session } from "@arnilo/prism";
+import { providerPackage } from "@arnilo/prism/provider-kit";
 import { mockProvider } from "@arnilo/prism/testing";
 import {
   agentNode,
+  createMemoryWorkflowCheckpoints,
   defineWorkflow,
   functionNode,
   gateNode,
@@ -24,15 +26,19 @@ function fakeWorkspace() {
   const live = new Map<string, { path: string; branch: string; sessionId: string }>();
   const files = new Map<string, string[]>();
   const creates: { sessionId: string; branch?: string; base?: string }[] = [];
+  const events: string[] = [];
   const handle = (record: { path: string; branch: string; sessionId: string }) => ({
     path: record.path,
     branch: record.branch,
     async dispose() {
+      events.push(`dispose:${record.path}`);
       live.delete(record.sessionId);
     },
   });
   return {
     creates,
+    events,
+    live,
     files,
     service: {
       worktree: {
@@ -41,6 +47,7 @@ function fakeWorkspace() {
           if (live.has(request.sessionId)) throw Object.assign(new Error("bound"), { code: "workspace_session_bound" });
           next += 1;
           const record = { path: `/wt/${next}`, branch: request.branch ?? `prism/${next}`, sessionId: request.sessionId };
+          events.push(`create:${record.path}`);
           live.set(request.sessionId, record);
           files.set(record.path, []);
           return handle(record);
@@ -196,5 +203,110 @@ describe("agentNode worktree reuse", () => {
       (error: unknown) => error instanceof WorkflowRuntimeError && error.code === "invalid_worktree_branch",
     );
     assert.equal(workspace.creates.length, 0);
+  });
+
+  it("failed_attempt_worktree_disposed_before_retry", async () => {
+    const flakyAgent = async (): Promise<Agent> => {
+      let calls = 0;
+      const provider: ModelProvider = {
+        id: "flaky",
+        async *generate() {
+          calls += 1;
+          if (calls === 1) throw new Error("transient boom");
+          yield providerTextDelta("recovered");
+          yield providerDone();
+        },
+      };
+      const agent = await createAgent({
+        id: "flaky-worker",
+        model: { provider: "flaky", model: "m" },
+        packages: [providerPackage("flaky-provider", [provider])],
+      });
+      agents.push(agent);
+      return agent;
+    };
+
+    // 1. dispose: "dispose" releases the failed attempt's worktree before the retry creates its own.
+    const wsDispose = fakeWorkspace();
+    const { prism: prismDispose } = hostPrism(wsDispose);
+    const agentDispose = await flakyAgent();
+    const wfDispose = defineWorkflow({
+      id: "retry-dispose",
+      revision: "1",
+      nodes: {
+        build: agentNode({
+          agent: agentDispose,
+          worktree: { dispose: "dispose" },
+          retries: 1,
+          retryBackoff: { stepMs: 0, maxMs: 0 },
+          input: () => "go",
+        }),
+      },
+    });
+    const resDispose = await runWorkflow(wfDispose, null, { prism: prismDispose });
+    assert.equal(resDispose.status, "succeeded");
+    assert.deepEqual(wsDispose.events, ["create:/wt/1", "dispose:/wt/1", "create:/wt/2", "dispose:/wt/2"]);
+    assert.equal(wsDispose.live.size, 0);
+    assert.equal(agentDispose.inspect().sessions.open, 0);
+
+    // 2. dispose: "keep" with a fresh session keeps the failed attempt's worktree and records it in iterations.
+    const wsKeep = fakeWorkspace();
+    const { prism: prismKeep } = hostPrism(wsKeep);
+    const agentKeep = await flakyAgent();
+    const checkpoints = createMemoryWorkflowCheckpoints();
+    const wfKeep = defineWorkflow({
+      id: "retry-keep",
+      revision: "1",
+      nodes: {
+        build: agentNode({
+          agent: agentKeep,
+          worktree: { dispose: "keep" },
+          retries: 1,
+          retryBackoff: { stepMs: 0, maxMs: 0 },
+          input: () => "go",
+        }),
+      },
+    });
+    const resKeep = await runWorkflow(wfKeep, null, { prism: prismKeep, checkpoints, runId: "keep-run" });
+    assert.equal(resKeep.status, "succeeded");
+    assert.deepEqual(wsKeep.events, ["create:/wt/1", "create:/wt/2"]);
+    assert.equal(wsKeep.live.size, 2);
+    const saved = await checkpoints.load({ workflowId: "retry-keep", runId: "keep-run" });
+    assert.ok(saved);
+    assert.deepEqual(
+      saved.value.nodes.build?.iterations?.map((record) => record.worktree),
+      [{ path: "/wt/1", branch: "prism/1" }],
+    );
+    const keepOut = resKeep.outputs.build as { output: string; worktree: { path: string; branch: string } };
+    assert.equal(keepOut.output, "recovered");
+    assert.equal(keepOut.worktree.path, "/wt/2");
+    assert.equal(agentKeep.inspect().sessions.open, 0);
+
+    // 3. dispose: "keep" with a supplied session reuses the same worktree across the retry (no extra iteration record).
+    const wsSupplied = fakeWorkspace();
+    const { prism: prismSupplied } = hostPrism(wsSupplied);
+    const agentSupplied = await flakyAgent();
+    const suppliedSession = await agentSupplied.session();
+    const cpSupplied = createMemoryWorkflowCheckpoints();
+    const wfSupplied = defineWorkflow({
+      id: "retry-supplied",
+      revision: "1",
+      nodes: {
+        build: agentNode({
+          agent: agentSupplied,
+          session: () => suppliedSession,
+          worktree: { dispose: "keep" },
+          retries: 1,
+          retryBackoff: { stepMs: 0, maxMs: 0 },
+          input: () => "go",
+        }),
+      },
+    });
+    const resSupplied = await runWorkflow(wfSupplied, null, { prism: prismSupplied, checkpoints: cpSupplied, runId: "supplied-run" });
+    assert.equal(resSupplied.status, "succeeded");
+    assert.deepEqual(wsSupplied.events, ["create:/wt/1"]);
+    const savedSupplied = await cpSupplied.load({ workflowId: "retry-supplied", runId: "supplied-run" });
+    assert.equal(savedSupplied?.value.nodes.build?.iterations, undefined);
+    assert.equal(agentSupplied.inspect().sessions.open, 1);
   });
 });

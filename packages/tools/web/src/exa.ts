@@ -41,7 +41,7 @@ export function createExaSearch(options: WebAdapterOptions): WebSearchAdapter {
           {
             provider: "exa" as const,
             query: normalized,
-            results: normalizeSearchResults("exa", normalized, response.value, count),
+            ...normalizeSearchResults("exa", normalized, response.value, count),
             metadata,
             untrusted: true as const,
           },

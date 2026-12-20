@@ -5,6 +5,9 @@ import { mockProvider } from "@arnilo/prism/testing";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { serveMcp } from "../index.js";
 
+/** Signs approval request state over HTTP (`http.requestStateKey`). */
+const STATE_KEY = new Uint8Array(32).fill(7);
+
 // Plan 247 Task 8 (HP-S3): `serveMcp({ http })` is closed by default.
 
 const open: Array<{ close(): Promise<void> }> = [];
@@ -72,7 +75,7 @@ describe("serveMcp defaults", () => {
 
   it("foreign_host_header_is_refused_by_default", async () => {
     const agent = await agentWithCommand();
-    const handler = http(agent, { http: {}, authorize: allow });
+    const handler = http(agent, { http: { requestStateKey: STATE_KEY }, authorize: allow });
     for (const host of ["evil-rebind.example", "evil-rebind.example:3000", "127.0.0.1.evil.example"]) {
       const response = await handler(rebindRequest(host));
       assert.equal(response.status, 403, host);
@@ -86,7 +89,7 @@ describe("serveMcp defaults", () => {
 
   it("explicit_allowed_hosts_replace_the_default", async () => {
     const agent = await agentWithCommand();
-    const handler = http(agent, { http: { allowedHosts: ["mcp.example.test"] }, authorize: allow });
+    const handler = http(agent, { http: { requestStateKey: STATE_KEY, allowedHosts: ["mcp.example.test"] }, authorize: allow });
     assert.notEqual((await handler(rebindRequest("mcp.example.test"))).status, 403);
     assert.equal((await handler(rebindRequest("localhost"))).status, 403, "the loopback default no longer applies");
   });
@@ -128,5 +131,45 @@ describe("serveMcp defaults", () => {
     open.push({ close: () => client.close() });
     const result = await client.callTool({ name: "prompt", arguments: { prompt: "hello" } });
     assert.match(JSON.stringify(result.content), /agent ran/);
+  });
+
+  it("internal_error_text_is_not_sent (HP-S6): a throw reaches the tool result as fixed text, the log keeps it", async () => {
+    const logged: Record<string, unknown>[] = [];
+    const log = (_message: string, data?: Readonly<Record<string, unknown>>) => void logged.push({ ...data });
+    const store = createMemorySessionStore();
+    let broken = false;
+    const failing = new Proxy(store, {
+      get(target, key, receiver) {
+        const value = Reflect.get(target, key, receiver);
+        if (typeof value !== "function") return value;
+        return (...args: unknown[]) => {
+          if (broken) throw new Error("db password=hunter2 at 10.0.0.5");
+          return (value as (...a: unknown[]) => unknown).apply(target, args);
+        };
+      },
+    });
+    const agent = await createAgent({
+      id: "mcp-hp-s6",
+      model: { provider: "mock", model: "mock" },
+      slots: { store: failing },
+      host: { log: { debug: log, info: log, warn: log, error: log } },
+      packages: [mockProvider([[providerTextDelta("agent ran"), providerDone()]])],
+    });
+    open.push({ close: () => agent.dispose() });
+    const client = new Client({ name: "defaults-client", version: "1.0.0" }, { capabilities: {} });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    // An owned session's run rethrows a store failure instead of settling it as the run's outcome.
+    open.push(serveMcp(agent, { transport: serverTransport, authorize: () => ({ allowed: true, ownership: { userId: "u" } }) }));
+    await client.connect(clientTransport);
+    open.push({ close: () => client.close() });
+    broken = true;
+    const result = await client.callTool({ name: "prompt", arguments: { prompt: "hello" } });
+    const text = JSON.stringify(result.content);
+    assert.equal(result.isError, true);
+    assert.match(text, /ERR_PRISM_MCP_RUN: Internal error \(correlation id [0-9a-f-]{36}\)/);
+    assert.doesNotMatch(text, /hunter2/);
+    const record = logged.find((entry) => entry.context === "mcp.tool");
+    assert.equal(record?.message, "db password=hunter2 at 10.0.0.5");
+    assert.match(text, new RegExp(String(record?.correlationId)));
   });
 });

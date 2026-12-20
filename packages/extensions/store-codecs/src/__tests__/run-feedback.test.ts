@@ -1,5 +1,5 @@
-import assert from "node:assert/strict";
 import { describe, test } from "bun:test";
+import assert from "node:assert/strict";
 import { createSecretRedactor } from "@arnilo/prism";
 import { createMemoryRunFeedbackStore, RunFeedbackError, type RunFeedbackRunResolver, runFeedbackConformance } from "../index.js";
 

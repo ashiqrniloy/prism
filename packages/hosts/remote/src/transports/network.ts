@@ -1,10 +1,17 @@
 import { type JsonObject, type Principal } from "@arnilo/prism";
 import { isLoopbackHostname } from "@arnilo/prism/net";
+import {
+  BodyReadError,
+  bearerMatches,
+  createSseWriter,
+  type HostOriginGate,
+  hostOriginGate,
+  readBoundedBody,
+} from "@arnilo/prism-hosts/kit";
 import { serve } from "bun";
-import { bearerMatches, resolveToken } from "../auth.js";
+import { resolveToken } from "../auth.js";
 import { createChannel } from "../channel.js";
-import { RemoteError } from "../errors.js";
-import { hostOriginRejection, readBody, rejection } from "../http-gate.js";
+import { jsonRpcCodeOf, RemoteError } from "../errors.js";
 import { closeServerSessions, type ServedAgent, type ServerState, serveConnection } from "../serve.js";
 import type { RemoteTransport } from "../transport.js";
 
@@ -17,6 +24,8 @@ export interface NetworkTransport {
   readonly maxRequestBytes?: number;
   readonly token?: string;
 }
+const rejection = (status: number, code: string) => Response.json({ error: code }, { status });
+
 export type Authenticate = (request: Request) => { principal: Principal } | undefined | Promise<{ principal: Principal } | undefined>;
 
 export function serveNetwork(state: ServerState, options: NetworkTransport, authenticate?: Authenticate): ServedAgent {
@@ -96,21 +105,21 @@ export function serveNetwork(state: ServerState, options: NetworkTransport, auth
     void connection.transport.closed.then(() => connections.delete(id));
   };
   let upgrades = 0;
+  // Built on the first request, once the bound port is known: an omitted list defaults to loopback on that port.
+  let gate: HostOriginGate | undefined;
   const start = () =>
     serve({
       hostname,
       port: options.port ?? 0,
       maxRequestBodySize: 16 * 1024 * 1024,
       async fetch(request, server) {
-        const denied = hostOriginRejection(request, {
-          allowedHosts: options.allowedHosts ?? [`127.0.0.1:${server.port}`, `localhost:${server.port}`, `[::1]:${server.port}`],
-          allowedOrigins: options.allowedOrigins ?? [
-            `http://127.0.0.1:${server.port}`,
-            `http://localhost:${server.port}`,
-            `http://[::1]:${server.port}`,
-          ],
+        gate ??= hostOriginGate({
+          ...(options.allowedHosts !== undefined ? { allowedHosts: options.allowedHosts } : {}),
+          ...(options.allowedOrigins !== undefined ? { allowedOrigins: options.allowedOrigins } : {}),
+          loopback: { port: server.port ?? 0 },
         });
-        if (denied) return denied;
+        const refused = gate(request);
+        if (refused) return rejection(403, refused);
         let identity: { principal: Principal } | undefined;
         try {
           await ready;
@@ -124,7 +133,7 @@ export function serveNetwork(state: ServerState, options: NetworkTransport, auth
               !identity.principal.kind
             )
               return rejection(401, "unauthorized");
-          } else if (!token || !bearerMatches(request, token)) return rejection(401, "unauthorized");
+          } else if (!token || !bearerMatches(request.headers.get("authorization"), token)) return rejection(401, "unauthorized");
         } catch {
           return rejection(401, "unauthorized");
         }
@@ -141,45 +150,25 @@ export function serveNetwork(state: ServerState, options: NetworkTransport, auth
         if (request.method === "GET" && url.pathname === "/events") {
           if (connections.size >= state.limits.maxConnections) return rejection(503, "busy");
           const id = crypto.randomUUID();
-          let timer: ReturnType<typeof setInterval>;
           let connection: Connection;
-          const body = new ReadableStream<Uint8Array>(
-            {
-              start(controller) {
-                const write = (text: string) => {
-                  if ((controller.desiredSize ?? 0) <= 0) {
-                    void connection.transport.close();
-                    return;
-                  }
-                  controller.enqueue(new TextEncoder().encode(text));
-                };
-                connection = make(
-                  (frame) => write(`data: ${JSON.stringify(frame)}\n\n`),
-                  () => {
-                    clearInterval(timer);
-                    try {
-                      controller.close();
-                    } catch {}
-                  },
-                  identity?.principal,
-                );
-                attach(id, connection);
-                write(": connected\n\n");
-                timer = setInterval(() => write(": keep-alive\n\n"), state.limits.keepAliveMs);
-                request.signal.addEventListener(
-                  "abort",
-                  () => {
-                    void connection.transport.close();
-                  },
-                  { once: true },
-                );
-              },
-              cancel() {
-                return connection.transport.close();
-              },
+          // Backpressure waits for the client; a client that reads nothing for maxStalledMs is closed.
+          const writer = createSseWriter({
+            highWaterMark: state.limits.maxQueuedEvents,
+            keepAliveMs: state.limits.keepAliveMs,
+            maxStalledMs: state.limits.maxStalledMs,
+            openComment: "connected",
+            signal: request.signal,
+            onClose: () => connection?.transport.close(),
+          });
+          connection = make(
+            async (frame) => {
+              if (!(await writer.write(JSON.stringify(frame)))) throw new RemoteError("disconnected", "connection closed");
             },
-            { highWaterMark: state.limits.maxQueuedEvents },
+            () => void writer.close(),
+            identity?.principal,
           );
+          attach(id, connection);
+          const body = writer.stream;
           return new Response(body, {
             headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-prism-connection": id },
           });
@@ -187,9 +176,10 @@ export function serveNetwork(state: ServerState, options: NetworkTransport, auth
         if (request.method === "POST" && url.pathname === "/rpc") {
           let text: string;
           try {
-            text = await readBody(request, cap);
-          } catch {
-            return rejection(413, "body_too_large");
+            text = new TextDecoder().decode(await readBoundedBody(request, cap, request.signal));
+          } catch (error) {
+            if (error instanceof BodyReadError && error.reason === "missing") text = "";
+            else return rejection(413, "body_too_large");
           }
           const connection = connections.get(url.searchParams.get("connection") ?? "");
           if (!connection) return rejection(404, "disconnected");
@@ -203,13 +193,22 @@ export function serveNetwork(state: ServerState, options: NetworkTransport, auth
             connection.push(text);
             return new Response(null, { status: 202 });
           }
-          if (
-            frame &&
-            typeof frame === "object" &&
-            !Array.isArray(frame) &&
-            "method" in frame &&
-            (typeof frame.id === "string" || typeof frame.id === "number")
-          ) {
+          // Checked before routing: a request the dispatcher would answer with id `null` must not wait on its own id (HP-15).
+          if (frame === null || typeof frame !== "object" || Array.isArray(frame) || frame.jsonrpc !== "2.0") {
+            return Response.json(
+              {
+                jsonrpc: "2.0",
+                id: null,
+                error: {
+                  code: jsonRpcCodeOf("invalid_frame"),
+                  message: "frame is not a JSON-RPC 2.0 object",
+                  data: { code: "invalid_frame" },
+                },
+              },
+              { status: 400 },
+            );
+          }
+          if (typeof frame.method === "string" && (typeof frame.id === "string" || typeof frame.id === "number")) {
             if (connection.pending.has(frame.id) || connection.pending.size >= state.limits.maxPendingRequests)
               return rejection(409, "busy");
             return new Promise<Response>((resolve) => {

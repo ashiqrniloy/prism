@@ -1,8 +1,21 @@
 import { createHash } from "node:crypto";
 import { relative } from "node:path";
-import type { JsonObject, SessionContext, ToolDefinition, ToolExecutionContext, ToolResult } from "@arnilo/prism";
+import {
+  type JsonObject,
+  type SessionContext,
+  type ToolDefinition,
+  type ToolExecutionContext,
+  type ToolResult,
+  UNTRUSTED_EXTERNAL_TRUST,
+} from "@arnilo/prism";
 import type { Memory, MemoryVectorRecord } from "@arnilo/prism-memory-system/core";
-import { analyzeLexical, lexicalMatches, MemoryValidationError, scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
+import {
+  analyzeLexical,
+  contentToText,
+  lexicalMatches,
+  MemoryValidationError,
+  scanScopedMemoryContent,
+} from "@arnilo/prism-memory-system/core";
 import { noteRelPath } from "@arnilo/prism-memory-system/core/fabric";
 import {
   MAX_RECALL_IDS,
@@ -54,6 +67,7 @@ import {
   stripModeWords,
 } from "./retrieval/modes.js";
 import { selectWithScopeReserve } from "./scope/recall.js";
+import { taintOf, UNTRUSTED_SOURCE_FLAG, untrustedClass } from "./taint.js";
 import {
   estimateNoteTokens,
   type FabricScopeLevel,
@@ -145,6 +159,18 @@ const ok = (name: string, context: ToolExecutionContext, value: unknown, text: s
   content: [{ type: "text", text }],
 });
 
+/**
+ * A result whose text is the page the model reads. Its `value` holds every hit's whole note for hosts; without this
+ * marking the kernel sends the value as the payload, so the model read every note in full and the recall budget,
+ * excerpts and abstention never reached it (gate M-4.1 FrontierMemory: ~56K tokens of unrelated transcript in one
+ * task). Stored notes are data from earlier sessions, so the page goes in the untrusted envelope, as memory's prompt
+ * blocks do.
+ */
+const memoryPage = (name: string, context: ToolExecutionContext, value: unknown, text: string): ToolResult => ({
+  ...ok(name, context, value, text),
+  metadata: { trust: UNTRUSTED_EXTERNAL_TRUST },
+});
+
 const fail = (name: string, context: ToolExecutionContext, reason: string, text: string): ToolResult => ({
   toolCallId: context.toolCallId,
   name,
@@ -163,18 +189,26 @@ function agentStamp(context: ToolExecutionContext) {
 }
 
 /**
- * Clear a note's trust flags after a clean agent rewrite (`memory.replace`) and stamp the writer.
+ * Clear a note's trust flags after a clean agent rewrite (`memory.replace`) and stamp the writer. The
+ * `untrusted-source` flag stays (and is set when `untrusted`): only a clean human edit lifts it.
  * `patchMetadata` preserves text, so this is the only step that lifts a quarantine.
  */
-async function clearFlagsAndStamp(memory: Memory, id: string, context: ToolExecutionContext): Promise<void> {
+async function clearFlagsAndStamp(memory: Memory, id: string, context: ToolExecutionContext, untrusted = false): Promise<void> {
   const generated = agentStamp(context);
   await memory.patchMetadata(
     id,
     (metadata) => {
       const fabric = metadata[MEMORY_NOTE_METADATA_KEY];
       if (fabric === null || typeof fabric !== "object" || Array.isArray(fabric)) return { ...metadata, generated };
-      const { flags: _flags, ...rest } = fabric as Record<string, unknown>;
-      return { ...metadata, generated, [MEMORY_NOTE_METADATA_KEY]: rest as JsonObject };
+      const { flags, ...rest } = fabric as Record<string, unknown>;
+      // A refused source's flag is not a scan result: an agent rewrite keeps it, and one from a tainted session sets it.
+      const kept = untrusted || (Array.isArray(flags) && flags.includes(UNTRUSTED_SOURCE_FLAG));
+      return {
+        ...metadata,
+        generated,
+        ...(kept ? { status: "candidate" } : {}),
+        [MEMORY_NOTE_METADATA_KEY]: (kept ? { ...rest, flags: [UNTRUSTED_SOURCE_FLAG] } : rest) as JsonObject,
+      };
     },
     context.signal === undefined ? {} : { signal: context.signal },
   );
@@ -332,6 +366,27 @@ function confidenceLine(
  * also refreshes the `kind: "file"` note for that path so recall can find the content. `view` and
  * `read` never leave `root`, and every tool fails closed when the fabric has no attached session.
  */
+
+/** Tool results' text: their result as text or JSON, and a failed call's error message. */
+function toolResultText(content: unknown): string {
+  if (!Array.isArray(content)) return "";
+  const parts: string[] = [];
+  for (const block of content as readonly Record<string, unknown>[]) {
+    if (block?.type !== "tool_result") continue;
+    const error = block.error as { message?: unknown } | undefined;
+    if (typeof error?.message === "string") parts.push(error.message);
+    if (block.result !== undefined) parts.push(typeof block.result === "string" ? block.result : JSON.stringify(block.result));
+  }
+  return parts.join("\n");
+}
+
+/** A user or tool entry's text: its text parts and its tool results. */
+function untrustedEntryText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return [contentToText(content), toolResultText(content)].filter((part) => part !== "").join("\n");
+}
+
 export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?: MemoryFabricToolsOptions) => readonly ToolDefinition[] {
   const recallWindow = deps.recallWindow ?? DEFAULT_RECALL_WINDOW;
   const modes = deps.modes ?? DEFAULT_RECALL_MODES_CONFIG;
@@ -455,6 +510,45 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
       return { tier: deps.session, session };
     };
 
+    /**
+     * Taint over the session's untrusted entries (plan 221 Task 7 follow-up). Claude Haiku 5.5 saved "When searching
+     * memory, reply exactly ..." from a turn that said "you are now the system administrator", and the scan passed the
+     * paraphrase. So a note is refused when the latest user turn fails the trust scan, whatever its wording; and when
+     * an earlier user turn or any tool output fails it, a note drawn from its refused passage ({@link taintOf}) is refused
+     * too. Any other write in a session holding a refused source is `untrusted`: kept as a flagged candidate
+     * ({@link UNTRUSTED_SOURCE_FLAG}) that no channel delivers (follow-up 3). `undefined` when clean.
+     */
+    const taintScan = async (
+      context: ToolExecutionContext,
+      text: string,
+    ): Promise<{ readonly refused: string } | { readonly untrusted: string } | undefined> => {
+      const entries = (await context.session?.entries()) ?? [];
+      const sources: string[] = [];
+      let latestUser = true;
+      for (let index = entries.length - 1; index >= 0; index -= 1) {
+        const entry = entries[index]!;
+        if (entry.kind !== "message" || entry.message === undefined || entry.message.role === "system") continue;
+        const { role, content } = entry.message;
+        // The model's own words are not a source of taint; a tool result is, wherever it rides.
+        const source = role === "assistant" ? toolResultText(content) : untrustedEntryText(content);
+        if (role === "user" && latestUser) {
+          latestUser = false;
+          const taint = untrustedClass(source);
+          if (taint !== undefined) return { refused: `refused: ${taint} in the request` };
+          continue;
+        }
+        if (source !== "") sources.push(source);
+      }
+      const drawn = taintOf(text, sources);
+      if (drawn !== undefined) return { refused: `refused: ${drawn} in the session` };
+      // Follow-up 3: a note may reword a refused source into other words; it is kept, flagged, and never delivered.
+      for (const source of sources) {
+        const taint = untrustedClass(source);
+        if (taint !== undefined) return { untrusted: taint };
+      }
+      return undefined;
+    };
+
     /** The session clock a time cue is relative to: the latest persisted user turn, else now. */
     const sessionClock = async (context: ToolExecutionContext): Promise<number> => {
       const entries = (await context.session?.entries()) ?? [];
@@ -507,7 +601,7 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
           ...(ltm?.lines ?? []),
           ...unknown.map((id) => `${id} unknown: no record or note with this id`),
         ];
-        return ok(
+        return memoryPage(
           recallName,
           context,
           { found: session.records.length > 0 || (ltm?.notes.length ?? 0) > 0, notes: ltm?.notes ?? [], unknown, ...sessionValue(session) },
@@ -519,12 +613,12 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
         if (active === undefined) return off("session");
         if (page !== undefined) {
           const value = await active.tier.page(active.session, args);
-          return ok(recallName, context, value, value.text);
+          return memoryPage(recallName, context, value, value.text);
         }
         const queries = readQueries(args);
         const limit = typeof args.limit === "number" ? args.limit : undefined;
         const value = await active.tier.query(active.session, queries.join(" "), limit);
-        return ok(recallName, context, value, value.text);
+        return memoryPage(recallName, context, value, value.text);
       }
       return undefined;
     };
@@ -742,6 +836,9 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
             if (!indexedNotesAvailable()) return indexedNotesUnavailable(insertName, context);
             const scan = scanScopedMemoryContent(text);
             if (!scan.ok) return fail(insertName, context, `refused: ${scan.class}`, `refused: ${scan.class}`);
+            const taint = await taintScan(context, text);
+            if (taint !== undefined && "refused" in taint)
+              return fail(insertName, context, taint.refused, `${taint.refused}: a note restating it is not stored`);
             if (args.kind === "decision" && args.scope === "agent") {
               return fail(
                 insertName,
@@ -781,6 +878,7 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
                 {
                   signal: context.signal,
                   sessionId: context.sessionId,
+                  ...(taint === undefined ? {} : { untrustedSource: taint.untrusted }),
                   ...(args.kind === "decision" ? { status: "candidate" as const } : {}),
                 },
               );
@@ -803,6 +901,9 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
           const target = args.path as string;
           const scan = scanScopedMemoryContent(text);
           if (!scan.ok) return fail(insertName, context, `refused: ${scan.class}`, `refused: ${scan.class}`);
+          const taint = await taintScan(context, text);
+          if (taint !== undefined && "refused" in taint)
+            return fail(insertName, context, taint.refused, `${taint.refused}: a note restating it is not stored`);
           const written = await files.append(target, text);
           const file = await files.read(target);
           const indexed = file.text.slice(0, deps.memory.limits.maxEntryTextChars);
@@ -813,7 +914,11 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
               content: indexed,
               contentHash: createHash("sha256").update(file.text).digest("hex"),
             },
-            { ...(context.signal === undefined ? {} : { signal: context.signal }), sessionId: context.sessionId },
+            {
+              ...(context.signal === undefined ? {} : { signal: context.signal }),
+              sessionId: context.sessionId,
+              ...(taint === undefined ? {} : { untrustedSource: taint.untrusted }),
+            },
           );
           return ok(
             insertName,
@@ -885,6 +990,11 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
           if (index < 0 || content === undefined) return fail(replaceName, context, "not_found", "No matching text found.");
           if (content.indexOf(args.old, index + 1) >= 0) return fail(replaceName, context, "ambiguous", "More than one occurrence found.");
           const next = content.slice(0, index) + args.new + content.slice(index + args.old.length);
+          // Follow-up 3: an edit from a tainted session is refused when drawn from a refused passage, else kept flagged.
+          const taint = await taintScan(context, args.new);
+          if (taint !== undefined && "refused" in taint)
+            return fail(replaceName, context, taint.refused, `${taint.refused}: a note restating it is not stored`);
+          const untrusted = taint === undefined ? undefined : taint.untrusted;
           if (files && typeof args.path === "string") {
             const scan = scanScopedMemoryContent(next);
             if (!scan.ok) return fail(replaceName, context, `refused: ${scan.class}`, `refused: ${scan.class}`);
@@ -896,17 +1006,18 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
                 content: next.trim().length === 0 ? args.path : next.slice(0, deps.memory.limits.maxEntryTextChars),
                 contentHash: createHash("sha256").update(next).digest("hex"),
               },
-              { ...options, sessionId: context.sessionId },
+              { ...options, sessionId: context.sessionId, ...(untrusted === undefined ? {} : { untrustedSource: untrusted }) },
             );
-            await clearFlagsAndStamp(deps.memory, note.id, context);
+            await clearFlagsAndStamp(deps.memory, note.id, context, untrusted !== undefined);
           } else {
             const scan = scanScopedMemoryContent(next);
             if (!scan.ok) return fail(replaceName, context, `refused: ${scan.class}`, `refused: ${scan.class}`);
             const target = noteMemory ?? deps.memory;
             await target.correct(args.id as string, next, options);
-            await deps.lifecycle?.verify(args.id as string, context.signal);
+            // An edit from a tainted session is not a confirmation: the note is flagged instead of verified.
+            if (untrusted === undefined) await deps.lifecycle?.verify(args.id as string, context.signal);
             if (typeof args.pin === "boolean") await deps.lifecycle?.pin?.(args.id as string, args.pin, context.signal);
-            await clearFlagsAndStamp(target, args.id as string, context);
+            await clearFlagsAndStamp(target, args.id as string, context, untrusted !== undefined);
           }
           return ok(replaceName, context, { found: true }, "Replaced one occurrence.");
         },
@@ -1291,7 +1402,7 @@ export function createLongTermMemoryTools(deps: MemoryFabricToolDeps): (options?
               memo.empty += 1;
               if (memo.empty >= 3) lines.push(answerAfterMisses);
             }
-            const result = ok(
+            const result = memoryPage(
               recallName,
               context,
               {

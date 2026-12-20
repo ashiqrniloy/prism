@@ -260,7 +260,7 @@ test("sqlite_migrates_v2_index_and_refuses_unknown", async () => {
   expect((await migrated.vectorStore.scanMetadata({ scope, limit: 5 })).rows.map((row) => row.id)).toEqual(["migrated"]);
   expect(await migrated.vectorStore.scopeCounter.increment({ tenantId: "t", resourceId: "r", name: "sessions" })).toBe(1);
   const version = new Database(file).query("PRAGMA user_version").get() as { user_version: number };
-  expect(version.user_version).toBe(6);
+  expect(version.user_version).toBe(7);
   expect(
     (await queryLexical(migrated.vectorStore, { ...scope, terms: [...analyzeLexical("routing-policy")], topK: 5 })).map((hit) => hit.id),
   ).toEqual(["migrated"]);
@@ -271,6 +271,35 @@ test("sqlite_migrates_v2_index_and_refuses_unknown", async () => {
   unknown.exec("PRAGMA user_version = 9");
   unknown.close();
   await expect(open(file)).rejects.toBeInstanceOf(MemoryValidationError);
+});
+
+test("sqlite_reanalyzes_fields_another_analyzer_version_wrote", async () => {
+  // Plan 221 Task 7 follow-up: a v6 store holds fields from the analyzer that kept a final "e" ("generated" was
+  // `generat`, "generate" stayed `generate`). Opened on v7, every row is analyzed again, so both forms meet.
+  const file = path();
+  const first = await open(file);
+  await first.vectorStore.upsert([record("old", "generate the release notes")]);
+  first.close();
+  opened.splice(opened.indexOf(first), 1);
+  const old = new Database(file);
+  old.exec(`UPDATE semantic_memory SET lex_text='generate release notes';
+    ALTER TABLE memory_config DROP COLUMN lexical_version;
+    PRAGMA user_version = 6;`);
+  old.exec("INSERT INTO semantic_memory_fts(semantic_memory_fts) VALUES ('rebuild')");
+  old.close();
+
+  const migrated = await open(file);
+  const db = new Database(file);
+  expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(7);
+  expect(db.query("SELECT lexical_version FROM memory_config").get()).toEqual({ lexical_version: 2 });
+  expect(db.query("SELECT lex_text FROM semantic_memory").get()).toEqual({
+    lex_text: [...analyzeLexical("generate the release notes")].join(" "),
+  });
+  db.close();
+  for (const query of ["generated", "generating", "generate"])
+    expect(
+      (await queryLexical(migrated.vectorStore, { ...scope, terms: [...analyzeLexical(query)], topK: 5 })).map((hit) => hit.id),
+    ).toEqual(["old"]);
 });
 
 test("sqlite_refuses_v1_schema", async () => {

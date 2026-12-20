@@ -57,7 +57,7 @@ Usage:
   prism-agent schedule [--config <file>]
   prism-agent recover [--agent orchestrator|coding|research] [--config <file>]
 
-Exit codes: 0 completed, 1 run failed, 2 usage or config, 3 suspended, 4 research citations failed.
+Exit codes: 0 completed, 1 run failed, 2 usage or config, 3 suspended, 4 research citations failed, 130 SIGINT, 143 SIGTERM.
 Precedence: 2 > 3 > 1 > 4 > 0.
 `;
 }

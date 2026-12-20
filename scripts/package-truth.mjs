@@ -215,7 +215,7 @@ const flag = (name) => {
 // are the single notes authority (one place, not per-page ad hoc lists); a
 // package without a note renders with its kind label.
 export const PACKAGE_NOTES = {
-  "@arnilo/prism": "core — runtime, CLI/RPC, templates, docs",
+  "@arnilo/prism": "core — runtime, package-manifest and relay CLI, templates, docs",
   "@arnilo/prism-hosts":
     "library bundle — host protocols, channels, evaluations, devtools, headless routing, process driver and version-exact host-builder kit",
   "@arnilo/prism-hosts/channels":

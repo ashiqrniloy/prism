@@ -1,17 +1,19 @@
 // Plan 079 Task 8: sqlite host composition, reopen, lease fence, process kill, admission timing.
+
+import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it } from "bun:test";
 import { fileURLToPath } from "node:url";
-import { type Agent, type ModelProvider, createAgent, providerDone, providerTextDelta } from "@arnilo/prism";
-import { createSqlitePersistence } from "@arnilo/prism-extensions/store-sqlite";
-import { createChannelStateStore, createChannelRuntime } from "../index.js";
-import type { ChannelAuthorization, ChannelInboundEvent, ChannelReply, ChannelRuntimeOptions } from "../types.js";
+import { type Agent, createAgent, type ModelProvider, providerDone, providerTextDelta } from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
+import { createSqlitePersistence } from "@arnilo/prism-extensions/store-sqlite";
 import { type AgentIdentity, ownershipFromIdentity } from "../identity.js";
+import { createChannelRuntime, createChannelStateStore } from "../index.js";
+import type { ChannelAuthorization, ChannelInboundEvent, ChannelReply, ChannelRuntimeOptions } from "../types.js";
+
 const CONNECTION = "e2e-1";
 const CHAT = "chat-1";
 const ACTOR = "user-1";
@@ -137,7 +139,7 @@ describe("plan 079 channel host end-to-end", () => {
       await reopened.runtime.drain();
       assert.equal(callsAfter.count, 0);
       assert.equal(reopened.delivered.length, 0);
-      assert.equal((await reopened.runtime.listUnresolved({ identity: identity() })).length, 0);
+      assert.equal((await reopened.runtime.listUnresolved({ identity: identity() })).items.length, 0);
       await reopened.runtime.stop();
       reopenedStore.close();
     } finally {
@@ -217,7 +219,7 @@ describe("plan 079 channel host end-to-end", () => {
       assert.equal(calls.count, 0);
       assert.equal((await runtime.drain()).settled, true);
       await runtime.stop();
-      assert.equal((await runtime.listUnresolved({ identity: identity() })).length, 0);
+      assert.equal((await runtime.listUnresolved({ identity: identity() })).items.length, 0);
     } finally {
       persistence.close();
       rmSync(dir, { recursive: true, force: true });
@@ -271,7 +273,7 @@ describe("plan 079 channel host end-to-end", () => {
             operationId: stopped.operationId,
           });
           lastState = stored?.record.state;
-          const unresolved = await inspect.runtime.listUnresolved({ identity: identity() });
+          const unresolved = (await inspect.runtime.listUnresolved({ identity: identity() })).items;
           assert.equal(unresolved.length, 0, `SIGTERM left ${unresolved.length} unresolved operation(s)`);
         } finally {
           await inspect.runtime.stop();
@@ -305,7 +307,7 @@ describe("plan 079 channel host end-to-end", () => {
       const killed = await runWorker(killFile, "kill-1");
       const afterKill = createSqlitePersistence({ filename: killFile });
       const inspect = await host(afterKill, textProvider({ count: 0 }));
-      const unresolved = await inspect.runtime.listUnresolved({ identity: identity() });
+      const unresolved = (await inspect.runtime.listUnresolved({ identity: identity() })).items;
       assert.equal(unresolved[0]?.state, "executing");
       assert.equal(unresolved[0]?.operationId, killed.operationId);
       const resolved = await inspect.runtime.reconcile({

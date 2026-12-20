@@ -23,6 +23,7 @@ import {
   buildMigration013Ddl,
   buildMigration014Ddl,
   buildMigration015Ddl,
+  buildMigration016Ddl,
 } from "../ddl.js";
 import { MIGRATION_LOCK_NAMESPACE, quoteIdentifier, schemaAdvisoryLockKey, validateIdentifier } from "../identifiers.js";
 import { createPostgresPersistence } from "../persistence.js";
@@ -69,7 +70,8 @@ describe("postgres ddl", () => {
       buildMigration012Ddl("prism") +
       buildMigration013Ddl("prism") +
       buildMigration014Ddl("prism") +
-      buildMigration015Ddl("prism");
+      buildMigration015Ddl("prism") +
+      buildMigration016Ddl("prism");
     for (const table of ADAPTER_TABLE_NAMES) {
       assert.match(ddl, new RegExp(`CREATE TABLE IF NOT EXISTS "prism"."${table}"`, "m"));
     }
@@ -79,6 +81,10 @@ describe("postgres ddl", () => {
     assert.match(ddl, /CREATE TABLE IF NOT EXISTS "prism"\."prism_session_search"/);
     assert.match(ddl, /prism_sessions_updated_id_idx/);
     assert.match(ddl, /CREATE UNIQUE INDEX IF NOT EXISTS prism_agent_events_run_sequence_idx/);
+    assert.match(
+      ddl,
+      /CREATE UNIQUE INDEX IF NOT EXISTS prism_tenant_quotas_owner_kind_uidx\s+ON "prism"\."prism_tenant_quotas" \(COALESCE\(tenant_id, ''\), COALESCE\(account_id, ''\), COALESCE\(user_id, ''\), resource_kind\)/,
+    );
     assert.match(ddl, /prism_agent_event_streams/);
     assertAdapterSchemaMatchesModel([...ADAPTER_TABLE_NAMES], [...ADAPTER_INDEX_NAMES], createPersistenceSchemaModel(), "postgres");
   });
@@ -103,11 +109,47 @@ describe("postgres pool error listener (plan 246 Task 5)", () => {
   const pg = createRequire(import.meta.url)("pg") as { Pool: unknown };
 
   class FakePool extends EventEmitter {
-    ended = false;
+    ends = 0;
+    async connect(): Promise<never> {
+      throw new Error("migration connection failed");
+    }
     async end(): Promise<void> {
-      this.ended = true;
+      this.ends++;
     }
   }
+
+  it("failed_migration_ends_the_owned_pool", async () => {
+    const realPool = pg.Pool;
+    const pool = new FakePool();
+    pg.Pool = function () { return pool; };
+    try {
+      await assert.rejects(createPostgresPersistence({ connectionString: "postgres://localhost/test" }), /migration connection failed/);
+      assert.equal(pool.ends, 1);
+      assert.equal(pool.listenerCount("error"), 0);
+    } finally {
+      pg.Pool = realPool;
+    }
+  });
+
+  it("caller_pool_is_not_ended_on_failure", async () => {
+    const pool = new FakePool();
+    await assert.rejects(createPostgresPersistence({ pool: pool as unknown as Pool }), /migration connection failed/);
+    assert.equal(pool.ends, 0);
+  });
+
+  it("missing_pool_and_connection_string_constructs_no_pool", async () => {
+    const realPool = pg.Pool;
+    pg.Pool = class {
+      constructor() {
+        assert.fail("unexpected pool construction");
+      }
+    };
+    try {
+      await assert.rejects(createPostgresPersistence({}), /requires pool or connectionString/);
+    } finally {
+      pg.Pool = realPool;
+    }
+  });
 
   function recordingLogger() {
     const warnings: { message: string; data?: Readonly<Record<string, unknown>> }[] = [];
@@ -142,7 +184,7 @@ describe("postgres pool error listener (plan 246 Task 5)", () => {
       assert.ok(!logged.includes("db.internal"), logged);
       await store.close();
       assert.equal(created.listenerCount("error"), 0);
-      assert.equal(created.ended, true);
+      assert.equal(created.ends, 1);
     } finally {
       pg.Pool = realPool;
     }
@@ -156,7 +198,7 @@ describe("postgres pool error listener (plan 246 Task 5)", () => {
     assert.match(warnings[0]?.message ?? "", /no 'error' listener/);
     assert.equal(pool.listenerCount("error"), 0);
     await store.close();
-    assert.equal(pool.ended, false);
+    assert.equal(pool.ends, 0);
 
     const guarded = new FakePool();
     guarded.on("error", () => {});

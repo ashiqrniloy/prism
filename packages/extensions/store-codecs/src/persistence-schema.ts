@@ -8,15 +8,21 @@ import type { PersistencePage, SessionEntry, SessionEntryQuery } from "@arnilo/p
 // adapter authors implement and test against before shipping dialect-specific DDL.
 
 /** Current shared persistence schema version for production database adapters. */
-export const PERSISTENCE_SCHEMA_VERSION = 15;
+export const PERSISTENCE_SCHEMA_VERSION = 18;
+
+/** Thrown when a persistence migration refuses to proceed (for example, a table scheduled for drop holds rows). */
+export class PersistenceMigrationError extends Error {
+  constructor(
+    message: string,
+    readonly code = "ERR_PRISM_PERSISTENCE_MIGRATION",
+  ) {
+    super(message);
+    this.name = "PersistenceMigrationError";
+  }
+}
 
 export type PersistenceTableName =
-  | "prism_tenants"
-  | "prism_accounts"
-  | "prism_users"
-  | "prism_agent_definitions"
   | "prism_sessions"
-  | "prism_branches"
   | "prism_session_entries"
   | "prism_session_append_idempotency"
   | "prism_runs"
@@ -30,6 +36,8 @@ export type PersistenceTableName =
   | "prism_retention_policies"
   | "prism_legal_holds"
   | "prism_tenant_quotas"
+  | "prism_leases"
+  | "prism_checkpoints"
   | "prism_migrations";
 
 export type PersistenceColumnType = "text" | "integer" | "bigint" | "number" | "boolean" | "json" | "timestamp";
@@ -178,56 +186,6 @@ export function createPersistenceSchemaModel(): PersistenceSchemaModel {
     version: PERSISTENCE_SCHEMA_VERSION,
     tables: [
       {
-        name: "prism_tenants",
-        primaryKey: ["id"],
-        columns: [
-          { name: "id", type: "text" },
-          { name: "name", type: "text" },
-          { name: "created_at", type: "timestamp" },
-          { name: "metadata", type: "json", nullable: true },
-        ],
-      },
-      {
-        name: "prism_accounts",
-        primaryKey: ["id"],
-        columns: [
-          { name: "id", type: "text" },
-          { name: "tenant_id", type: "text", tenantScoped: true },
-          { name: "name", type: "text" },
-          { name: "created_at", type: "timestamp" },
-          { name: "metadata", type: "json", nullable: true },
-        ],
-        foreignKeys: [{ columns: ["tenant_id"], referencesTable: "prism_tenants", referencesColumns: ["id"], tenantBound: true }],
-      },
-      {
-        name: "prism_users",
-        primaryKey: ["id"],
-        columns: [
-          { name: "id", type: "text" },
-          { name: "tenant_id", type: "text", tenantScoped: true },
-          { name: "account_id", type: "text", nullable: true, tenantScoped: true },
-          { name: "name", type: "text" },
-          { name: "created_at", type: "timestamp" },
-          { name: "metadata", type: "json", nullable: true },
-        ],
-      },
-      {
-        name: "prism_agent_definitions",
-        primaryKey: ["id"],
-        columns: [
-          { name: "id", type: "text" },
-          { name: "name", type: "text" },
-          { name: "version", type: "text" },
-          { name: "source", type: "text", nullable: true },
-          { name: "agent_definition", type: "json" },
-          ...TENANT_COLUMNS,
-          { name: "created_at", type: "timestamp" },
-          { name: "created_by", type: "text", nullable: true },
-          { name: "metadata", type: "json", nullable: true },
-        ],
-        uniqueKeys: [["name", "version"]],
-      },
-      {
         name: "prism_sessions",
         primaryKey: ["id"],
         columns: [
@@ -244,21 +202,6 @@ export function createPersistenceSchemaModel(): PersistenceSchemaModel {
           { name: "version", type: "integer", defaultValue: "0" },
           ...SESSION_LINK_COLUMNS,
         ],
-      },
-      {
-        name: "prism_branches",
-        primaryKey: ["id"],
-        columns: [
-          { name: "id", type: "text" },
-          { name: "session_id", type: "text" },
-          { name: "name", type: "text", nullable: true },
-          { name: "root_entry_id", type: "text", nullable: true },
-          { name: "parent_branch_id", type: "text", nullable: true },
-          { name: "leaf_entry_id", type: "text", nullable: true },
-          { name: "created_at", type: "timestamp" },
-          { name: "metadata", type: "json", nullable: true },
-        ],
-        foreignKeys: [{ columns: ["session_id"], referencesTable: "prism_sessions", referencesColumns: ["id"] }],
       },
       {
         name: "prism_session_entries",
@@ -494,6 +437,37 @@ export function createPersistenceSchemaModel(): PersistenceSchemaModel {
         uniqueKeys: [["tenant_id", "account_id", "user_id", "resource_kind"]],
       },
       {
+        name: "prism_leases",
+        primaryKey: ["namespace", "key"],
+        columns: [
+          { name: "namespace", type: "text" },
+          { name: "key", type: "text" },
+          { name: "owner_id", type: "text" },
+          { name: "token", type: "text" },
+          { name: "fencing_token", type: "bigint" },
+          ...TENANT_COLUMNS,
+          { name: "acquired_at", type: "timestamp" },
+          { name: "expires_at", type: "timestamp" },
+          { name: "updated_at", type: "timestamp" },
+        ],
+      },
+      {
+        name: "prism_checkpoints",
+        primaryKey: ["namespace", "key"],
+        columns: [
+          { name: "namespace", type: "text" },
+          { name: "key", type: "text" },
+          { name: "version", type: "integer" },
+          { name: "fencing_token", type: "bigint", nullable: true },
+          { name: "category", type: "text", nullable: true },
+          ...TENANT_COLUMNS,
+          { name: "value", type: "json" },
+          { name: "metadata", type: "json", nullable: true },
+          { name: "created_at", type: "timestamp" },
+          { name: "updated_at", type: "timestamp" },
+        ],
+      },
+      {
         name: "prism_migrations",
         primaryKey: ["id"],
         columns: [
@@ -572,8 +546,6 @@ export function createPersistenceSchemaModel(): PersistenceSchemaModel {
       },
       { name: "prism_sessions_expires_idx", table: "prism_sessions", columns: ["expires_at"], purpose: "retention expiry scans" },
       ...SESSION_LINK_INDEXES,
-      { name: "prism_branches_session_name_idx", table: "prism_branches", columns: ["session_id", "name"], purpose: "named branch lookup" },
-      { name: "prism_branches_leaf_idx", table: "prism_branches", columns: ["leaf_entry_id"], purpose: "leaf-to-branch resolution" },
       {
         name: "prism_session_entries_session_parent_idx",
         table: "prism_session_entries",
@@ -711,12 +683,6 @@ export function createPersistenceSchemaModel(): PersistenceSchemaModel {
         purpose: "trace feedback lookup",
       },
       {
-        name: "prism_agent_definitions_name_version_idx",
-        table: "prism_agent_definitions",
-        columns: ["name", "version"],
-        purpose: "definition lookup",
-      },
-      {
         name: "prism_legal_holds_owner_resource_idx",
         table: "prism_legal_holds",
         columns: ["tenant_id", "account_id", "user_id", "resource_kind", "resource_id"],
@@ -741,6 +707,18 @@ export function createPersistenceSchemaModel(): PersistenceSchemaModel {
         purpose: "tenant quota lookup",
       },
       {
+        name: "prism_leases_expiry_idx",
+        table: "prism_leases",
+        columns: ["namespace", "expires_at"],
+        purpose: "lease expiry cleanup and lookup",
+      },
+      {
+        name: "prism_checkpoints_list_idx",
+        table: "prism_checkpoints",
+        columns: ["namespace", "category", "tenant_id", "updated_at", "key"],
+        purpose: "checkpoint listing pagination",
+      },
+      {
         name: "prism_migrations_name_version_idx",
         table: "prism_migrations",
         columns: ["name", "version"],
@@ -750,120 +728,245 @@ export function createPersistenceSchemaModel(): PersistenceSchemaModel {
   };
 }
 
+// Historical step 001 tables and indexes dropped by migration 017, kept solely so step 001's
+// canonical checksum stays bit-identical across upgrades from shipped schemas.
+const HISTORICAL_001_TABLES_BEFORE_SESSIONS = [
+  {
+    name: "prism_tenants",
+    primaryKey: ["id"],
+    columns: [
+      { name: "id", type: "text" },
+      { name: "name", type: "text" },
+      { name: "created_at", type: "timestamp" },
+      { name: "metadata", type: "json", nullable: true },
+    ],
+  },
+  {
+    name: "prism_accounts",
+    primaryKey: ["id"],
+    columns: [
+      { name: "id", type: "text" },
+      { name: "tenant_id", type: "text", tenantScoped: true },
+      { name: "name", type: "text" },
+      { name: "created_at", type: "timestamp" },
+      { name: "metadata", type: "json", nullable: true },
+    ],
+    foreignKeys: [{ columns: ["tenant_id"], referencesTable: "prism_tenants", referencesColumns: ["id"], tenantBound: true }],
+  },
+  {
+    name: "prism_users",
+    primaryKey: ["id"],
+    columns: [
+      { name: "id", type: "text" },
+      { name: "tenant_id", type: "text", tenantScoped: true },
+      { name: "account_id", type: "text", nullable: true, tenantScoped: true },
+      { name: "name", type: "text" },
+      { name: "created_at", type: "timestamp" },
+      { name: "metadata", type: "json", nullable: true },
+    ],
+  },
+  {
+    name: "prism_agent_definitions",
+    primaryKey: ["id"],
+    columns: [
+      { name: "id", type: "text" },
+      { name: "name", type: "text" },
+      { name: "version", type: "text" },
+      { name: "source", type: "text", nullable: true },
+      { name: "agent_definition", type: "json" },
+      ...TENANT_COLUMNS,
+      { name: "created_at", type: "timestamp" },
+      { name: "created_by", type: "text", nullable: true },
+      { name: "metadata", type: "json", nullable: true },
+    ],
+    uniqueKeys: [["name", "version"]],
+  },
+] as const;
+
+const HISTORICAL_001_BRANCHES_TABLE = {
+  name: "prism_branches",
+  primaryKey: ["id"],
+  columns: [
+    { name: "id", type: "text" },
+    { name: "session_id", type: "text" },
+    { name: "name", type: "text", nullable: true },
+    { name: "root_entry_id", type: "text", nullable: true },
+    { name: "parent_branch_id", type: "text", nullable: true },
+    { name: "leaf_entry_id", type: "text", nullable: true },
+    { name: "created_at", type: "timestamp" },
+    { name: "metadata", type: "json", nullable: true },
+  ],
+  foreignKeys: [{ columns: ["session_id"], referencesTable: "prism_sessions", referencesColumns: ["id"] }],
+} as const;
+
+const HISTORICAL_001_BRANCH_INDEXES = [
+  { name: "prism_branches_session_name_idx", table: "prism_branches", columns: ["session_id", "name"], purpose: "named branch lookup" },
+  { name: "prism_branches_leaf_idx", table: "prism_branches", columns: ["leaf_entry_id"], purpose: "leaf-to-branch resolution" },
+] as const;
+
+const HISTORICAL_001_AGENT_DEFINITION_INDEX = {
+  name: "prism_agent_definitions_name_version_idx",
+  table: "prism_agent_definitions",
+  columns: ["name", "version"],
+  purpose: "definition lookup",
+} as const;
+
+function historical001Content(model: PersistenceSchemaModel): { tables: unknown[]; indexes: unknown[] } {
+  const baseTables = model.tables
+    .filter(
+      (table) =>
+        table.name !== "prism_run_feedback" &&
+        table.name !== "prism_agent_event_streams" &&
+        table.name !== "prism_evaluations" &&
+        table.name !== "prism_experiment_reports" &&
+        table.name !== "prism_leases" &&
+        table.name !== "prism_checkpoints",
+    )
+    .map((table) =>
+      table.name === "prism_usage"
+        ? { ...table, columns: table.columns.filter((column) => !["scope", "turn", "attempt"].includes(column.name)) }
+        : table.name === "prism_sessions"
+          ? {
+              ...table,
+              columns: table.columns.filter((column) => !SESSION_LINK_COLUMNS.some((link) => link.name === column.name)),
+            }
+          : table.name === "prism_session_entries"
+            ? { ...table, columns: table.columns.filter((column) => column.name !== "linear" && column.name !== "seq") }
+            : table,
+    );
+  const sessionsIndex = baseTables.findIndex((table) => table.name === "prism_sessions");
+  const tables: unknown[] = [
+    ...HISTORICAL_001_TABLES_BEFORE_SESSIONS,
+    ...baseTables.slice(0, sessionsIndex + 1),
+    HISTORICAL_001_BRANCHES_TABLE,
+    ...baseTables.slice(sessionsIndex + 1),
+  ];
+
+  const baseIndexes = model.indexes
+    .filter(
+      (index) =>
+        !index.name.startsWith("prism_usage_session_scope_") &&
+        !index.name.startsWith("prism_run_feedback_") &&
+        !index.name.startsWith("prism_evaluations_") &&
+        !index.name.startsWith("prism_experiment_reports_") &&
+        !index.name.startsWith("prism_sessions_link_") &&
+        !index.name.startsWith("prism_agent_event_streams_") &&
+        !index.name.startsWith("prism_agent_events_owner_timestamp_") &&
+        !index.name.startsWith("prism_leases_") &&
+        !index.name.startsWith("prism_checkpoints_") &&
+        index.name !== SESSION_ENTRIES_LINEAR_INDEX &&
+        index.name !== SESSION_ENTRIES_SEQ_INDEX &&
+        index.name !== LEGAL_HOLDS_RESOURCE_INDEX &&
+        index.name !== SESSIONS_OWNER_UPDATED_INDEX,
+    )
+    .map((index) =>
+      index.name === "prism_agent_events_run_sequence_idx"
+        ? (() => {
+            const { unique: _unique, ...legacy } = index;
+            return legacy;
+          })()
+        : index,
+    );
+  const expiresIdx = baseIndexes.findIndex((index) => index.name === "prism_sessions_expires_idx");
+  const legalHoldIdx = baseIndexes.findIndex((index) => index.name === "prism_legal_holds_owner_resource_idx");
+  const indexes: unknown[] = [
+    ...baseIndexes.slice(0, expiresIdx + 1),
+    ...HISTORICAL_001_BRANCH_INDEXES,
+    ...baseIndexes.slice(expiresIdx + 1, legalHoldIdx),
+    HISTORICAL_001_AGENT_DEFINITION_INDEX,
+    ...baseIndexes.slice(legalHoldIdx),
+  ];
+  return { tables, indexes };
+}
+
 function migrationStep(version: number, name: string, description: string): PersistenceMigrationStep {
   const model = createPersistenceSchemaModel();
   const content =
-    version === 15
-      ? {
-          table: "prism_sessions",
-          columns: ["tenant_id", "account_id", "user_id"],
-          backfill: "owner columns from entry metadata stamps",
-          indexes: [SESSIONS_OWNER_UPDATED_INDEX],
-        }
-      : version === 14
-        ? { indexes: [LEGAL_HOLDS_RESOURCE_INDEX] }
-        : version === 13
-          ? { table: "prism_session_entries", columns: ["seq"], indexes: [SESSION_ENTRIES_SEQ_INDEX], dialects: ["postgres"] }
-          : version === 12
-            ? { table: "prism_session_entries", columns: ["linear"], indexes: [SESSION_ENTRIES_LINEAR_INDEX] }
-            : version === 11
-              ? {
-                  tables: model.tables.filter((table) => table.name === "prism_evaluations" || table.name === "prism_experiment_reports"),
-                  indexes: model.indexes.filter(
-                    (index) => index.table === "prism_evaluations" || index.table === "prism_experiment_reports",
-                  ),
-                }
-              : version === 1
-                ? {
-                    tables: model.tables
-                      .filter(
-                        (table) =>
-                          table.name !== "prism_run_feedback" &&
-                          table.name !== "prism_agent_event_streams" &&
-                          table.name !== "prism_evaluations" &&
-                          table.name !== "prism_experiment_reports",
-                      )
-                      .map((table) =>
-                        table.name === "prism_usage"
-                          ? { ...table, columns: table.columns.filter((column) => !["scope", "turn", "attempt"].includes(column.name)) }
-                          : table.name === "prism_sessions"
+    version === 18
+      ? // Adapter-local: SQLite maps each FTS5 row to its session so a session delete finds its rows by rowid.
+        { search: ["prism_session_search"], tables: ["prism_session_search_rowid"], dialects: ["sqlite"] }
+      : version === 17
+        ? {
+            droppedTables: ["prism_branches", "prism_agent_definitions", "prism_accounts", "prism_users", "prism_tenants"],
+            droppedIndexes: ["prism_branches_session_name_idx", "prism_branches_leaf_idx", "prism_agent_definitions_name_version_idx"],
+            requireEmptyBeforeDrop: true,
+          }
+        : version === 16
+          ? {
+              tables: model.tables.filter((table) => table.name === "prism_leases" || table.name === "prism_checkpoints"),
+              indexes: model.indexes.filter((index) => index.table === "prism_leases" || index.table === "prism_checkpoints"),
+              quotaUniqueIndex: "prism_tenant_quotas_owner_kind_uidx",
+              quotaDeduplication: "coalesced owner and resource_kind with backup",
+            }
+          : version === 15
+            ? {
+                table: "prism_sessions",
+                columns: ["tenant_id", "account_id", "user_id"],
+                backfill: "owner columns from entry metadata stamps",
+                indexes: [SESSIONS_OWNER_UPDATED_INDEX],
+              }
+            : version === 14
+              ? { indexes: [LEGAL_HOLDS_RESOURCE_INDEX] }
+              : version === 13
+                ? { table: "prism_session_entries", columns: ["seq"], indexes: [SESSION_ENTRIES_SEQ_INDEX], dialects: ["postgres"] }
+                : version === 12
+                  ? { table: "prism_session_entries", columns: ["linear"], indexes: [SESSION_ENTRIES_LINEAR_INDEX] }
+                  : version === 11
+                    ? {
+                        tables: model.tables.filter(
+                          (table) => table.name === "prism_evaluations" || table.name === "prism_experiment_reports",
+                        ),
+                        indexes: model.indexes.filter(
+                          (index) => index.table === "prism_evaluations" || index.table === "prism_experiment_reports",
+                        ),
+                      }
+                    : version === 1
+                      ? historical001Content(model)
+                      : version === 7
+                        ? { indexes: ["prism_agent_events_owner_timestamp_sequence_idx"] }
+                        : version === 8
+                          ? { table: "prism_sessions", columns: ["version"] }
+                          : version === 10
                             ? {
-                                ...table,
-                                columns: table.columns.filter((column) => !SESSION_LINK_COLUMNS.some((link) => link.name === column.name)),
+                                table: "prism_sessions",
+                                columns: SESSION_LINK_COLUMNS.map((column) => column.name),
+                                indexes: SESSION_LINK_INDEXES.map((index) => index.name),
                               }
-                            : table.name === "prism_session_entries"
-                              ? { ...table, columns: table.columns.filter((column) => column.name !== "linear" && column.name !== "seq") }
-                              : table,
-                      ),
-                    indexes: model.indexes
-                      .filter(
-                        (index) =>
-                          !index.name.startsWith("prism_usage_session_scope_") &&
-                          !index.name.startsWith("prism_run_feedback_") &&
-                          !index.name.startsWith("prism_evaluations_") &&
-                          !index.name.startsWith("prism_experiment_reports_") &&
-                          !index.name.startsWith("prism_sessions_link_") &&
-                          !index.name.startsWith("prism_agent_event_streams_") &&
-                          !index.name.startsWith("prism_agent_events_owner_timestamp_") &&
-                          index.name !== SESSION_ENTRIES_LINEAR_INDEX &&
-                          index.name !== SESSION_ENTRIES_SEQ_INDEX &&
-                          index.name !== LEGAL_HOLDS_RESOURCE_INDEX &&
-                          index.name !== SESSIONS_OWNER_UPDATED_INDEX,
-                      )
-                      .map((index) =>
-                        index.name === "prism_agent_events_run_sequence_idx"
-                          ? (() => {
-                              const { unique: _unique, ...legacy } = index;
-                              return legacy;
-                            })()
-                          : index,
-                      ),
-                  }
-                : version === 7
-                  ? { indexes: ["prism_agent_events_owner_timestamp_sequence_idx"] }
-                  : version === 8
-                    ? { table: "prism_sessions", columns: ["version"] }
-                    : version === 10
-                      ? {
-                          table: "prism_sessions",
-                          columns: SESSION_LINK_COLUMNS.map((column) => column.name),
-                          indexes: SESSION_LINK_INDEXES.map((index) => index.name),
-                        }
-                      : version === 9
-                        ? { table: "prism_runs", columns: ["prompt_version"] }
-                        : version === 6
-                          ? {
-                              tables: ["prism_agent_event_streams"],
-                              indexes: ["prism_agent_events_run_sequence_idx"],
-                            }
-                          : version === 2
-                            ? {
-                                table: "prism_usage",
-                                columns: ["scope", "turn", "attempt"],
-                                indexes: ["prism_usage_session_scope_recorded_idx"],
-                              }
-                            : version === 3
-                              ? {
-                                  tables: ["prism_run_feedback"],
-                                  indexes: model.indexes
-                                    .filter((index) => index.name.startsWith("prism_run_feedback_"))
-                                    .map((index) => index.name),
-                                }
-                              : version === 4
-                                ? // Adapter-local FTS objects (SQLite FTS5 / Postgres tsvector) map to this canonical name.
-                                  { search: ["prism_session_search"], indexes: ["prism_sessions_updated_id_idx"] }
-                                : version === 5
+                            : version === 9
+                              ? { table: "prism_runs", columns: ["prompt_version"] }
+                              : version === 6
+                                ? {
+                                    tables: ["prism_agent_event_streams"],
+                                    indexes: ["prism_agent_events_run_sequence_idx"],
+                                  }
+                                : version === 2
                                   ? {
-                                      tables: ["prism_legal_holds", "prism_tenant_quotas"],
-                                      indexes: [
-                                        "prism_legal_holds_owner_resource_idx",
-                                        "prism_legal_holds_created_id_idx",
-                                        "prism_tenant_quotas_owner_kind_idx",
-                                      ],
+                                      table: "prism_usage",
+                                      columns: ["scope", "turn", "attempt"],
+                                      indexes: ["prism_usage_session_scope_recorded_idx"],
                                     }
-                                  : (() => {
-                                      throw new Error(`Unknown migration version ${version}`);
-                                    })();
+                                  : version === 3
+                                    ? {
+                                        tables: ["prism_run_feedback"],
+                                        indexes: model.indexes
+                                          .filter((index) => index.name.startsWith("prism_run_feedback_"))
+                                          .map((index) => index.name),
+                                      }
+                                    : version === 4
+                                      ? // Adapter-local FTS objects (SQLite FTS5 / Postgres tsvector) map to this canonical name.
+                                        { search: ["prism_session_search"], indexes: ["prism_sessions_updated_id_idx"] }
+                                      : version === 5
+                                        ? {
+                                            tables: ["prism_legal_holds", "prism_tenant_quotas"],
+                                            indexes: [
+                                              "prism_legal_holds_owner_resource_idx",
+                                              "prism_legal_holds_created_id_idx",
+                                              "prism_tenant_quotas_owner_kind_idx",
+                                            ],
+                                          }
+                                        : (() => {
+                                            throw new Error(`Unknown migration version ${version}`);
+                                          })();
   return {
     version,
     name,
@@ -908,6 +1011,21 @@ export function createPersistenceMigrationContract(): PersistenceMigrationContra
         15,
         "015_session_owner_columns",
         "Backfill prism_sessions tenant/account/user from the entry stamps (backed up in prism_session_owner_backup) and add a (tenant_id, account_id, user_id, updated_at, id) index.",
+      ),
+      migrationStep(
+        16,
+        "016_store_services",
+        "Create prism_leases and prism_checkpoints under the migration lock, deduplicate prism_tenant_quotas (backed up in prism_tenant_quota_backup), and enforce one quota row per owner and resource kind.",
+      ),
+      migrationStep(
+        17,
+        "017_drop_unwritten_tables",
+        "Verify prism_branches, prism_agent_definitions, prism_tenants, prism_accounts, and prism_users are empty and drop them.",
+      ),
+      migrationStep(
+        18,
+        "018_session_search_rowid",
+        "SQLite: add prism_session_search_rowid (session_id, fts_rowid), backfilled from prism_session_search_fts, so a session delete removes its search rows by rowid. PostgreSQL: no change.",
       ),
     ],
     lockGuidance:
@@ -1094,6 +1212,8 @@ function compatibleColumnType(dialect: PersistenceSchemaDialect, actual: string,
   if (expected === "bigint") return type === "BIGINT";
   if (expected === "boolean") return type === "BOOLEAN";
   if (expected === "number") return type === "DOUBLE PRECISION";
+  if (expected === "json") return type === "TEXT" || type === "JSONB";
+  if (expected === "timestamp") return type === "TEXT" || type === "TIMESTAMP WITH TIME ZONE";
   return type === "TEXT";
 }
 
@@ -1332,7 +1452,10 @@ export async function assertPersistenceBranchQueryConforms(
     await assert.rejects(fixture.queryEntries({ ...branch, cursor }), /Invalid entry pagination cursor/);
   }
   for (const limit of [0, -1, Number.MAX_SAFE_INTEGER + 1]) {
-    await assert.rejects(fixture.queryEntries({ ...branch, limit }), /positive safe integer/);
+    await assert.rejects(fixture.queryEntries({ ...branch, limit }), {
+      name: "RangeError",
+      message: /^limit must be an integer from 1 to \d+$/,
+    });
   }
   await assert.rejects(fixture.queryEntries({ leafId: "branch-e" }), /leafId requires sessionId/);
 }

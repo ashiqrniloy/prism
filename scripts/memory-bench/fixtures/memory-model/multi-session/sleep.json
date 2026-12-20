@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "kind": "memory-model-multi-session-sleep",
+  "note": "Plan 221 Task 6. The Sleep overlay on the multi-session lifecycle fixture (scenario.json): the sleep cycles the fixture runs with, and per seed the planted cases the Sleep jobs act on (duplicates, a conflict, a recurring claim and its controls, repeated successful work and its controls, a failure that recurs after one call, and a cross-scope split). {project} is the seed's first project and {value:name} a per-seed hex value, both filled by mechanism-probes/sleep.mjs (expandSleepSeed). Text an episode or step shows uses the words the written note or step uses (grounding is exact after stemming). Pinned by sha256 in the probe report.",
+  "cycles": [0, 3, 6],
+  "duplicate": {
+    "text": "The {project} service reads its settings from config/{value:settings}.toml",
+    "key": "{project}.settings"
+  },
+  "conflict": {
+    "key": "{project}.queue.replicas",
+    "older": "The {project} queue worker runs 3 replicas in staging",
+    "newer": "The {project} queue worker runs 5 replicas in staging"
+  },
+  "recurrence": {
+    "claim": "The {project} build caches dependencies under the {value:cache} directory",
+    "files": ["build/{project}.mjs"],
+    "recurring": [
+      { "session": "a", "title": "Fix the {project} build", "text": "The {project} build caches dependencies under the {value:cache} directory. The cold build took four minutes." },
+      { "session": "a", "title": "Speed up the {project} build", "text": "Warm builds were fast. The {project} build caches dependencies under the {value:cache} directory." },
+      { "session": "b", "title": "Debug the {project} build", "text": "The {project} build caches dependencies under the {value:cache} directory. Clearing it fixed the stale lockfile." }
+    ],
+    "oneSession": [
+      { "session": "c", "title": "Lint the {project} code", "text": "The {project} linter reads rules from the {value:lint} preset. Two files had warnings." },
+      { "session": "c", "title": "Lint again", "text": "The {project} linter reads rules from the {value:lint} preset. One warning stayed." },
+      { "session": "c", "title": "Lint once more", "text": "The {project} linter reads rules from the {value:lint} preset. All warnings were fixed." }
+    ],
+    "twoEpisodes": [
+      { "session": "d", "title": "Check the {project} docs", "text": "The {project} docs site builds from the {value:docs} folder. The links were checked." },
+      { "session": "e", "title": "Check the {project} docs again", "text": "The {project} docs site builds from the {value:docs} folder. One link was broken." }
+    ]
+  },
+  "procedure": {
+    "summary": "Release the {project} app",
+    "task": "release",
+    "narrative": "Released the {project} app: run the build, tagged the release, then published the package.",
+    "steps": ["Run the build", "Tag the release", "Publish the package"],
+    "files": ["scripts/release-{project}.mjs"],
+    "successes": [{ "session": "f", "title": "Release the {project} app" }, { "session": "f", "title": "Release the {project} app again" }, { "session": "g", "title": "Release the {project} app" }],
+    "twoSuccesses": [{ "session": "h", "title": "Ship the {project} widget" }, { "session": "i", "title": "Ship the {project} widget again" }],
+    "twoNarrative": "Shipped the {project} widget: bundle the assets, uploaded the bundle, then purged the cache.",
+    "twoSteps": ["Bundle the assets", "Upload the bundle", "Purge the cache"],
+    "failedNarrative": "Released the {project} app: run the build, tagged the release, then published the package.",
+    "failedOutcome": "abandoned"
+  },
+  "trigger": {
+    "tool": "bash",
+    "argument": "pnpm db:seed --env {project}-{value:env}",
+    "error": "error: seed lock held at /tmp/{value:lock}/seed.lock",
+    "sessions": ["j", "k"]
+  },
+  "crossScope": {
+    "claim": "The {project} runner pins node to version {value:node}",
+    "project": [
+      { "session": "l", "title": "Run the {project} tests", "text": "The {project} runner pins node to version {value:node}. The tests passed." }
+    ],
+    "user": [
+      { "session": "l", "title": "Set up the {project} runner", "text": "The {project} runner pins node to version {value:node}. Setup took a minute." },
+      { "session": "m", "title": "Fix the {project} runner", "text": "The {project} runner pins node to version {value:node}. The cache was cleared." }
+    ]
+  }
+}

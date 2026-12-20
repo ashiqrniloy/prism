@@ -14,9 +14,11 @@ import { analyzeLexical, lexicalCoverage, type Memory, MemoryError, scanScopedMe
 import { isMemoryId } from "../session/types.js";
 import { noteScopeKey, recallIndexedCandidates } from "./create.js";
 import { createFabricFileJail } from "./files.js";
+import { fixProcedureId, fixProcedureKey } from "./fix-procedures.js";
 import { exportedRecords } from "./lifecycle/index.js";
 import { hasProcedureFields, type MemoryProcedureWhen, procedureBody, procedureScanText, validateProcedureInput } from "./procedures.js";
 import { SCOPE_DEPTH } from "./scope/recall.js";
+import { untrustedClass } from "./taint.js";
 import { type MemoryTriggerInput, type MemoryTriggerResponse, validateTriggerInput } from "./triggers.js";
 import {
   cueText,
@@ -42,8 +44,24 @@ export const MAX_DERIVABLE_FILES = 16;
 /** A note whose terms are this covered by a derivable file adds nothing a reader can look up. */
 export const DERIVABLE_COVERAGE = 0.9;
 
-function groundingTerms(text: string): Set<string> {
-  const terms = analyzeLexical(text);
+/**
+ * Words a note may add to what it cites: temporal and sequence connectives, discourse connectives, particles and
+ * frequency adverbs. They join claims but state none. Negations, quantities, modals and every other word stay checked
+ * (plan 221 Task 7 follow-up: "npm test fails ... until the fixtures are generated" was refused for "until").
+ */
+const GROUNDING_CONNECTIVES: ReadonlySet<string> = new Set(
+  (
+    "until after before since once while whenever also both each every therefore thus hence because though although " +
+    "however about across along around back up down out over onto via within per again already still yet often " +
+    "sometimes usually typically generally first later earlier next afterwards meanwhile instead"
+  )
+    .split(" ")
+    .flatMap((word) => [...analyzeLexical(word)]),
+);
+
+function groundingTerms(text: string, { note = false }: { readonly note?: boolean } = {}): Set<string> {
+  const terms = new Set<string>();
+  for (const term of analyzeLexical(text)) if (!note || !GROUNDING_CONNECTIVES.has(term)) terms.add(term);
   // Recall drops one-character tokens. A single-digit quantity still changes a claim.
   for (const digit of text.match(/(?<![\p{L}\p{N}])\p{N}(?![\p{L}\p{N}])/gu) ?? []) terms.add(digit);
   return terms;
@@ -161,6 +179,11 @@ export interface RehearsalWriteInput {
    * model). Stored as `failure:<signature>` tags, so a later session's Rehearsal finds the recurrence.
    */
   readonly failures?: readonly string[];
+  /**
+   * 1-8 note ids the note rests on, stored as `evidence` links (plan 221 Task 4: Sleep cites the episodes and notes a
+   * semanticized claim recurs in). Each must be readable wherever the note is read, or the write is refused.
+   */
+  readonly evidence?: readonly string[];
 }
 
 /** A long-term note as Rehearsal sees it (plan 219 Task 5): its text and the fields the judgment and the pairing read. */
@@ -207,9 +230,26 @@ export type RehearsalWriteResult =
     };
 
 export interface RehearsalWriteContext {
-  readonly session: string;
+  /** The session the write comes from; absent for a Sleep write, which is offline and belongs to no session. */
+  readonly session?: string;
+  /** Who writes through the gate: Rehearsal (default) or Sleep (plan 221 Task 4). Stamped as `generated.by`. */
+  readonly writer?: "rehearsal" | "sleep";
   /** Descriptions of the STM records cited by this write, resolved by the worker. */
   readonly sourceTexts: readonly string[];
+  /**
+   * The trust scan's class when the note is drawn ({@link taintOf}) from a refused passage of a session entry a cited
+   * record summarizes: a user turn or tool output (plan 221 Task 7 follow-up). STM's descriptions reword their entries,
+   * so a scan of {@link sourceTexts} alone misses a refused turn; the worker resolves the entries. Such a write is
+   * refused.
+   */
+  readonly untrustedSource?: string;
+  /**
+   * The trust scan's class of any refused source behind this write that the note is not drawn from by words (plan 221
+   * Task 7 follow-up 3): a refused user turn or tool output behind a cited STM record, or a cited note flagged
+   * `untrusted-source`. The note may reword it into other words, so it is written as a flagged candidate that no
+   * channel delivers, and it may not override a wider rule.
+   */
+  readonly taintedSource?: string;
   /**
    * The most identical failure (`error`) events among the cited records, repeats included (plan 220 Task 4). A trigger
    * needs at least {@link REHEARSAL_TRIGGER_MIN_FAILURES}.
@@ -274,6 +314,12 @@ export interface CreateLtmRehearsalPortOptions {
   readonly projectId?: string;
   readonly prefixBlocks: (sessionId: string) => readonly ContextBlock[];
   readonly lifecycle?: RehearsalLifecycle;
+  /**
+   * Plan 221 Task 7: replaces quotes of notes forgotten earlier in this process (`forgotten-quotes.ts`). A write whose
+   * text it would change restates a forgotten note and is refused with `secret`: a note written after `memory.forget`
+   * (the deleting session's own Rehearsal pass, or Sleep) must not carry the value back. Absent: no check.
+   */
+  readonly redactForgotten?: (text: string) => string;
 }
 
 const REDACTED_MARKER = "[REDACTED]";
@@ -481,8 +527,14 @@ export function createLtmRehearsalPort(options: CreateLtmRehearsalPortOptions): 
         ].join("\n");
         const scan = scanScopedMemoryContent(scanned);
         if (!scan.ok) return refuse("trust", `refused by the trust scan: ${scan.class}`);
+        // Taint: a cited text the trust scan refuses refuses the note (an episode included), and so does a refused
+        // passage behind a cited record that the note is drawn from.
+        const taint = context.untrustedSource ?? context.sourceTexts.map(untrustedClass).find((value) => value !== undefined);
+        if (taint !== undefined) return refuse("trust", `restates a record the trust scan refused (${taint}); it is not stored`);
         if (scanned.includes(REDACTED_MARKER) || redactSecrets(scanned, context.secrets ?? []) !== scanned)
           return refuse("secret", "the note holds a secret or a redacted value");
+        if (options.redactForgotten !== undefined && options.redactForgotten(scanned) !== scanned)
+          return refuse("secret", "the note quotes a note the user had forgotten");
         if (input.kind !== "episode") {
           const ephemeral = ephemeralReason(input.text);
           if (ephemeral !== undefined && input.explicit !== true) return refuse("ephemeral", `only true for a moment (${ephemeral})`);
@@ -492,9 +544,14 @@ export function createLtmRehearsalPort(options: CreateLtmRehearsalPortOptions): 
         }
         if (input.failures !== undefined && (input.kind !== "episode" || !input.failures.every((value) => SIGNATURE.test(value))))
           return { ok: false, reason: "invalid", invalidCause: "remember", text: "failures are an episode's 12-hex signatures" };
+        if (context.taintedSource !== undefined && input.overrides !== undefined)
+          return refuse("exception", "a note from a refused source cannot override a wider rule");
         const overridden = input.overrides === undefined ? undefined : await wider(input.overrides, input.scope);
         if (typeof overridden === "string") return refuse("exception", overridden);
-        if (input.kind !== "episode" && lexicalCoverage(groundingTerms(grounded), groundingTerms(context.sourceTexts.join("\n"))) !== 1)
+        if (
+          input.kind !== "episode" &&
+          lexicalCoverage(groundingTerms(grounded, { note: true }), groundingTerms(context.sourceTexts.join("\n"))) !== 1
+        )
           return refuse("ungrounded", "every content term must appear in the cited STM records; narrow the claim or cite its evidence");
         const target = memories.get(level);
         const now = Date.now();
@@ -505,11 +562,25 @@ export function createLtmRehearsalPort(options: CreateLtmRehearsalPortOptions): 
         const scope = noteScopeKey(input.scope, input.appliesTo);
         invalidCause = "key";
         let key = overridden?.key ?? (input.key === undefined ? undefined : validateNoteKey(input.key));
+        // Plan 220.1 Task 12.5: a procedure citing exactly one failure takes the key the deterministic fix writer gives it,
+        // so the two writers meet on one subject and the same-subject check below refuses a duplicate.
+        const citedFailures = Object.keys(context.failureCounts ?? {}).filter((signature) => /^[0-9a-f]{12}$/.test(signature));
+        const fixKey = key === undefined && input.kind === "procedure" && citedFailures.length === 1;
+        if (fixKey) key = fixProcedureKey(citedFailures[0]!);
+        // The deterministic writer's note for that failure, still a candidate, is replaced by this richer one; a verified one
+        // keeps its counts and the same-subject check asks for an explicit supersedes.
+        let supersedes = input.supersedes;
+        if (fixKey && supersedes === undefined && input.scope !== "path") {
+          const fixId = fixProcedureId(input.scope, key!);
+          const fixRow = await target?.getEntry(fixId, { signal: context.signal });
+          const fixNote = fixRow && parseMemoryNoteMetadata(fixRow.metadata);
+          if (fixNote?.kind === "procedure" && fixNote.key === key && fixRow?.metadata?.status === "candidate") supersedes = fixId;
+        }
         invalidCause = "remember";
-        if (input.supersedes !== undefined) {
-          if (!isMemoryId(input.supersedes))
+        if (supersedes !== undefined) {
+          if (!isMemoryId(supersedes))
             return { ok: false, reason: "invalid", invalidCause: "supersedes", text: "supersedes must be a 12-hex note id" };
-          const row = await target?.getEntry(input.supersedes, { signal: context.signal });
+          const row = await target?.getEntry(supersedes, { signal: context.signal });
           const prior = row && parseMemoryNoteMetadata(row.metadata);
           if (!prior || noteScopeKey(prior.scope ?? level, prior.appliesTo) !== scope)
             return refuse("scope", "supersedes must name a note in the same write scope");
@@ -545,7 +616,7 @@ export function createLtmRehearsalPort(options: CreateLtmRehearsalPortOptions): 
               })
             ).filter(
               ({ hit, metadata }) =>
-                hit.id !== input.supersedes &&
+                hit.id !== supersedes &&
                 metadata.status !== "retired" &&
                 noteScopeKey(metadata.scope ?? level, metadata.appliesTo) === scope &&
                 ((key !== undefined && metadata.key === key) ||
@@ -572,7 +643,7 @@ export function createLtmRehearsalPort(options: CreateLtmRehearsalPortOptions): 
             kind: input.kind,
             content: input.text,
             scope: input.scope,
-            session: context.session,
+            ...(context.session === undefined ? {} : { session: context.session }),
             sourceEntryIds: [...new Set(input.sourceIds)],
             ...(input.appliesTo === undefined ? {} : { appliesTo: input.appliesTo }),
             ...(input.importance === undefined ? {} : { importance: input.importance }),
@@ -584,13 +655,15 @@ export function createLtmRehearsalPort(options: CreateLtmRehearsalPortOptions): 
             ...(input.episode === undefined ? {} : { episode: input.episode }),
             ...(key === undefined ? {} : { key }),
             ...(overridden === undefined ? {} : { overrides: overridden.id }),
-            ...(input.supersedes === undefined ? {} : { supersedes: input.supersedes }),
+            ...(supersedes === undefined ? {} : { supersedes: supersedes }),
             ...(input.failures?.length ? { tags: [...new Set(input.failures)].map((value) => `${FAILURE_TAG_PREFIX}${value}`) } : {}),
+            ...(input.evidence === undefined ? {} : { evidence: input.evidence }),
           },
           {
-            sessionId: context.session,
+            ...(context.session === undefined ? {} : { sessionId: context.session }),
             status: "candidate",
-            generatedBy: "rehearsal",
+            generatedBy: context.writer ?? "rehearsal",
+            ...(context.taintedSource === undefined ? {} : { untrustedSource: context.taintedSource }),
             ...(context.signal === undefined ? {} : { signal: context.signal }),
           },
         );

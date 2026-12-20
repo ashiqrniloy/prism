@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import type { ContextSource, DiscoveredContribution, PermissionPolicy, TrustPolicy } from "@arnilo/prism";
-import { assertPermission, assertTrusted, isPathInsideReal } from "@arnilo/prism";
+import { assertPermission, assertTrusted, resolveContainedPath } from "@arnilo/prism";
 
 export interface InstructionSourceOptions {
   /** Host-owned module loader for declarations with a `module` field. There is no auto-`import()`:
@@ -54,10 +54,11 @@ async function readInstructionsText(contribution: DiscoveredContribution, option
   const dir = dirname(contribution.path);
   const resource = contribution.declaration?.resource;
   const target = resource ? (isAbsolute(resource) ? resource : join(dir, resource)) : join(dir, "INSTRUCTIONS.md");
-  if (!(await isPathInsideReal(dir, target))) {
+  const contained = await resolveContainedPath(target, { roots: [dir] });
+  if (!contained.ok) {
     if (!options.resourceTrust) throw new Error(`Instruction resource escapes contribution directory: ${target}`);
     await assertTrusted(options.resourceTrust, { kind: "resource", target, capability: "instruction-resource" });
   }
   await assertPermission(options.permission, { kind: "resource", action: "load", target });
-  return await readFile(target, "utf8");
+  return await readFile(contained.ok ? contained.path : target, "utf8");
 }

@@ -337,7 +337,14 @@ describe("tools-coding hard denies", () => {
         /outside coding roots/,
       );
 
-      const read = await createReadTool(root).execute({ path: reference }, { sessionId: "s", runId: "r", toolCallId: "c3" });
+      // The tool contains on its own (plan 253 Task 4): built without the skill's directory it
+      // refuses; given it as a read root (the package passes every skill's), it reads.
+      const bare = await createReadTool(root).execute({ path: reference }, { sessionId: "s", runId: "r", toolCallId: "c3" });
+      assert.match(bare.error?.message ?? "", /escapes workspace root/);
+      const read = await createReadTool(root, { readRoots: () => [skillDir] }).execute(
+        { path: reference },
+        { sessionId: "s", runId: "r", toolCallId: "c4" },
+      );
       assert.equal(read.error, undefined);
       assert.match(JSON.stringify(read.content), /secret reference/);
     } finally {

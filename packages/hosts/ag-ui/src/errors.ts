@@ -1,3 +1,5 @@
+import { clipUtf8 } from "@arnilo/prism-hosts/kit";
+
 export type AgUiErrorCode =
   | "ERR_PRISM_AG_UI_LIMIT"
   | "ERR_PRISM_AG_UI_EVENT"
@@ -20,13 +22,6 @@ export class AgUiError extends Error {
 }
 
 function truncate(value: string, maxBytes: number): string {
-  let bytes = 0;
-  let end = 0;
-  for (const char of value) {
-    const size = Buffer.byteLength(char);
-    if (bytes + size > maxBytes) return `${value.slice(0, end)}…`;
-    bytes += size;
-    end += char.length;
-  }
-  return value;
+  const clipped = clipUtf8(value, maxBytes);
+  return clipped === value ? value : `${clipped}…`;
 }

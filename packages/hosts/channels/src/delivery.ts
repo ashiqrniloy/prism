@@ -4,7 +4,7 @@
 // neither state is resent automatically — only an authorized `reconcile` call resends.
 import type { OwnershipScope } from "@arnilo/prism";
 import type { CheckpointStore } from "./checkpoint-contract.js";
-import { CHANNEL_JOURNAL_NAMESPACES, type StoredChannelRecord } from "./state.js";
+import { CHANNEL_JOURNAL_NAMESPACES, type StoredChannelRecord, scopeOf, scopeTag } from "./state.js";
 import type { ChannelPruneResult, ChannelReplyRecord } from "./types.js";
 
 export interface ChannelReplyKeyInput {
@@ -40,20 +40,8 @@ export function emptyPruneResult(): ChannelPruneResult {
   return { scanned: 0, deleted: 0, retained: 0 };
 }
 
-function scopeTag(ownership: OwnershipScope): string {
-  return `${ownership.tenantId ?? "-"}:${ownership.accountId ?? "-"}:${ownership.userId ?? "-"}`;
-}
-
 function replyKey(input: ChannelReplyKeyInput): string {
   return ["r1", input.connectionId || "-", scopeTag(input.ownership), input.operationId].join(":");
-}
-
-function scopeOf(ownership: OwnershipScope): OwnershipScope {
-  return {
-    ...(ownership.tenantId === undefined ? {} : { tenantId: ownership.tenantId }),
-    ...(ownership.accountId === undefined ? {} : { accountId: ownership.accountId }),
-    ...(ownership.userId === undefined ? {} : { userId: ownership.userId }),
-  };
 }
 
 function asReplyRecord(value: unknown): ChannelReplyRecord {

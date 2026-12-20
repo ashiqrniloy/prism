@@ -1,8 +1,9 @@
 import type { Agent, SecretRedactor } from "@arnilo/prism";
 import { EvalError } from "./errors.js";
-import { DEFAULT_JUDGE_TIMEOUT_MS, DEFAULT_JUDGE_MAX_INPUT_BYTES, DEFAULT_JUDGE_MAX_OUTPUT_BYTES } from "./limits.js";
+import { DEFAULT_JUDGE_MAX_INPUT_BYTES, DEFAULT_JUDGE_MAX_OUTPUT_BYTES, DEFAULT_JUDGE_TIMEOUT_MS } from "./limits.js";
 import { runToollessSession } from "./toolless-session.js";
-import type { UserSimulatorSpec, UserSimulator, UserSimulation } from "./types.js";
+import type { UserSimulation, UserSimulator, UserSimulatorSpec } from "./types.js";
+import { withModelCallPolicy } from "./util.js";
 
 export const USER_SIMULATOR_TEMPLATE_VERSION = "1";
 /** @internal Change the version and snapshot when changing this prompt. */
@@ -69,27 +70,21 @@ export async function nextSimulatedUser(
   redactor?: SecretRedactor,
   signal?: AbortSignal,
 ): Promise<string> {
-  signal?.throwIfAborted();
-  const controller = new AbortController();
-  const abort = () => controller.abort(signal?.reason);
-  signal?.addEventListener("abort", abort, { once: true });
   const timeoutMs = user.timeoutMs ?? DEFAULT_JUDGE_TIMEOUT_MS;
-  const timer = setTimeout(() => controller.abort(simulatorError()), timeoutMs);
   try {
-    const data = { persona: user.persona, goal: user.goal, stop: user.stop, turns };
-    const prompt = USER_SIMULATOR_TEMPLATE + JSON.stringify(redactor ? redactor.redact(data) : data);
-    if (Buffer.byteLength(prompt) > DEFAULT_JUDGE_MAX_INPUT_BYTES) throw simulatorError();
-    const aborted = new Promise<never>((_, reject) =>
-      controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true }),
+    return await withModelCallPolicy(
+      async (attemptSignal) => {
+        const data = { persona: user.persona, goal: user.goal, stop: user.stop, turns };
+        const prompt = USER_SIMULATOR_TEMPLATE + JSON.stringify(redactor ? redactor.redact(data) : data);
+        if (Buffer.byteLength(prompt) > DEFAULT_JUDGE_MAX_INPUT_BYTES) throw simulatorError();
+        const { text } = await runToollessSession(agents.get(user)!, prompt, attemptSignal, timeoutMs);
+        if (typeof text !== "string" || !text.trim() || Buffer.byteLength(text) > DEFAULT_JUDGE_MAX_OUTPUT_BYTES) throw simulatorError();
+        return text.trim();
+      },
+      { timeoutMs, maxAttempts: 1, ...(signal ? { signal } : {}), timeoutError: simulatorError },
     );
-    const text = await Promise.race([runToollessSession(agents.get(user)!, prompt, controller.signal, timeoutMs), aborted]);
-    if (typeof text !== "string" || !text.trim() || Buffer.byteLength(text) > DEFAULT_JUDGE_MAX_OUTPUT_BYTES) throw simulatorError();
-    return text.trim();
   } catch {
     signal?.throwIfAborted();
     throw simulatorError();
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener("abort", abort);
   }
 }

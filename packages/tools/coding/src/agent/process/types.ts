@@ -263,6 +263,11 @@ export interface ProcessSessions {
   get(sessionId: string, owner?: string): ProcessSession;
   /** Kill (default) or release all sessions for `owner`. */
   cancelOwned(owner: string, options?: { release?: boolean }): Promise<void>;
+  /**
+   * Drop every finished record of `owner` and delete its spill file (plan 258 Task 3); live records stay.
+   * Returns how many were dropped. A no-op after `dispose`.
+   */
+  forgetOwned(owner: string): Promise<number>;
   /** Mark a running session unknown (backend loss); never fabricates exitCode. */
   markUnknown(sessionId: string, owner?: string): Promise<void>;
   /**
@@ -284,6 +289,8 @@ export interface ProcessSessions {
 
 export interface CreateProcessSessionsOptions {
   readonly cwd: string;
+  /** Path for a session's spill file, asked once on its first spill (default: a new file in `os.tmpdir()`). */
+  readonly spillFilePath?: (owner: string) => string;
   readonly policy?: ExecutionPolicy;
   readonly limits?: ProcessSessionLimits;
   readonly onEvent?: (event: CodingProcessEvent) => void;

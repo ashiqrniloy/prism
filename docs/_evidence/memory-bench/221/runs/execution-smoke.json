@@ -1,0 +1,77 @@
+{
+  "kind": "221-m5-run",
+  "journal": {
+    "campaignId": "campaign-66504ecfb995",
+    "status": "finished",
+    "ceiling": 40000000,
+    "spend": 1917588,
+    "attempts": [
+      {
+        "attemptId": "221-m5s.h55.acquisition.no-sleep@1",
+        "jobId": "221-m5s.h55.acquisition.no-sleep",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 8500000,
+        "confirmedInputTokens": 723822
+      },
+      {
+        "attemptId": "221-m5s.h55.scale.no-sleep@1",
+        "jobId": "221-m5s.h55.scale.no-sleep",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 8500000,
+        "confirmedInputTokens": 206041
+      },
+      {
+        "attemptId": "221-m5s.h55.acquisition.full@1",
+        "jobId": "221-m5s.h55.acquisition.full",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 8500000,
+        "confirmedInputTokens": 767249
+      },
+      {
+        "attemptId": "221-m5s.h55.scale.full@1",
+        "jobId": "221-m5s.h55.scale.full",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 8500000,
+        "confirmedInputTokens": 220476
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "221-m5s.h55.scale.no-sleep",
+      "attemptId": "221-m5s.h55.scale.no-sleep@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 206041
+    },
+    {
+      "id": "221-m5s.h55.acquisition.no-sleep",
+      "attemptId": "221-m5s.h55.acquisition.no-sleep@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 723822
+    },
+    {
+      "id": "221-m5s.h55.scale.full",
+      "attemptId": "221-m5s.h55.scale.full@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 220476
+    },
+    {
+      "id": "221-m5s.h55.acquisition.full",
+      "attemptId": "221-m5s.h55.acquisition.full@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 767249
+    }
+  ]
+}

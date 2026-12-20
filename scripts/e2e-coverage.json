@@ -619,6 +619,7 @@
       ".": {
         "suites": [
           "examples/memory-lifecycle.ts",
+          "examples/memory-sleep.ts",
           "examples/memory-system.ts",
           "packages/memory/system/src/__tests__/components.test.ts",
           "packages/memory/system/src/ltm/__tests__/consolidate.test.ts",
@@ -661,7 +662,8 @@
           "packages/memory/system/src/session/__tests__/temporal.test.ts",
           "packages/memory/system/src/session/__tests__/tokens-fixtures.test.ts",
           "packages/memory/system/src/session/__tests__/worker-split.test.ts",
-          "packages/memory/system/src/session/__tests__/workers.test.ts"
+          "packages/memory/system/src/session/__tests__/workers.test.ts",
+          "packages/memory/system/src/sleep/__tests__/sleep.test.ts"
         ],
         "mode": ""
       },

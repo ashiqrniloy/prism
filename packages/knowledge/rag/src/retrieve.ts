@@ -30,6 +30,9 @@ import {
 
 const RETRIEVED_CONTENT_TRUST: RagContentTrust = Object.freeze({ untrusted: true, inert: true, injectionCapable: true });
 const SCOPE_QUERY_CONCURRENCY = 4;
+/** A filtered query runs at most this many rounds, growing the per-leg candidate count by `FILTER_GROWTH` each round. */
+const MAX_FILTER_ROUNDS = 4;
+const FILTER_GROWTH = 4;
 
 export async function retrieveContext(query: string, options: RetrieveContextOptions): Promise<RagContextResult> {
   nonEmpty(query, "query");
@@ -40,6 +43,7 @@ export async function retrieveContext(query: string, options: RetrieveContextOpt
   const limits = resolveRagLimits({
     topK: options.topK,
     queryCandidates: options.queryCandidates,
+    maxFilterCandidates: options.maxFilterCandidates,
     maxResultBytes: options.maxResultBytes,
     maxContextTokens: options.maxContextTokens,
     maxMetadataBytes: options.maxMetadataBytes,
@@ -121,82 +125,100 @@ export async function retrieveContext(query: string, options: RetrieveContextOpt
     ) {
       throw new RagValidationError("embedder returned invalid query vector");
     }
-    const vectorLists = await span(telemetry, "retrieval.vector_search", undefined, root, async (leg) => {
-      const lists = await queryScopes(
-        scopes,
-        options.signal,
-        recheck,
-        Boolean(authorization && options.onAccessDenied),
-        async (scope, onDeniedSources) => {
-          const found = await options.store.query({
-            tenantId: scope.tenantId,
-            resourceId: scope.resourceId,
-            threadId: scope.corpusId,
-            embedding,
-            topK: limits.queryCandidates,
-            signal: options.signal,
-            ...(authorization ? { authorization } : {}),
-            ...(onDeniedSources ? { onDeniedSources } : {}),
-          });
-          return found.slice(0, limits.queryCandidates);
-        },
-      );
-      leg?.setAttribute(
-        "rag.vector_candidates",
-        lists.reduce((total, hits) => total + hits.length, 0),
-      );
-      return lists;
-    });
-
     const store = options.store;
     // The shared analyzer and BM25F scorer (memory-core, I14): analysis sees the redacted query only.
     const lexicalTerms = [...analyzeLexical(safeQuery)];
-    const lexicalLists =
-      useLexical && store.lexicalQuery
-        ? await span(telemetry, "retrieval.lexical", undefined, root, async (leg) => {
-            const lists = await queryScopes(
-              scopes,
-              options.signal,
-              recheck,
-              Boolean(authorization && options.onAccessDenied),
-              async (scope, onDeniedSources) => {
-                const found = await queryLexical(store, {
-                  tenantId: scope.tenantId,
-                  resourceId: scope.resourceId,
-                  threadId: scope.corpusId,
-                  terms: lexicalTerms,
-                  topK: limits.queryCandidates,
-                  ...(options.signal ? { signal: options.signal } : {}),
-                  ...(authorization ? { authorization } : {}),
-                  ...(onDeniedSources ? { onDeniedSources } : {}),
-                });
-                return found.slice(0, limits.queryCandidates);
-              },
-            );
-            leg?.setAttribute(
-              "rag.lexical_candidates",
-              lists.reduce((total, hits) => total + hits.length, 0),
-            );
-            return lists;
-          })
-        : [];
+    const queryLegs = async (candidates: number) => {
+      const vectorLists = await span(telemetry, "retrieval.vector_search", undefined, root, async (leg) => {
+        const lists = await queryScopes(
+          scopes,
+          options.signal,
+          recheck,
+          Boolean(authorization && options.onAccessDenied),
+          async (scope, onDeniedSources) => {
+            const found = await store.query({
+              tenantId: scope.tenantId,
+              resourceId: scope.resourceId,
+              threadId: scope.corpusId,
+              embedding,
+              topK: candidates,
+              signal: options.signal,
+              ...(authorization ? { authorization } : {}),
+              ...(onDeniedSources ? { onDeniedSources } : {}),
+            });
+            return found.slice(0, candidates);
+          },
+        );
+        leg?.setAttribute(
+          "rag.vector_candidates",
+          lists.reduce((total, hits) => total + hits.length, 0),
+        );
+        return lists;
+      });
+      const lexicalLists =
+        useLexical && store.lexicalQuery
+          ? await span(telemetry, "retrieval.lexical", undefined, root, async (leg) => {
+              const lists = await queryScopes(
+                scopes,
+                options.signal,
+                recheck,
+                Boolean(authorization && options.onAccessDenied),
+                async (scope, onDeniedSources) => {
+                  const found = await queryLexical(store, {
+                    tenantId: scope.tenantId,
+                    resourceId: scope.resourceId,
+                    threadId: scope.corpusId,
+                    terms: lexicalTerms,
+                    topK: candidates,
+                    ...(options.signal ? { signal: options.signal } : {}),
+                    ...(authorization ? { authorization } : {}),
+                    ...(onDeniedSources ? { onDeniedSources } : {}),
+                  });
+                  return found.slice(0, candidates);
+                },
+              );
+              leg?.setAttribute(
+                "rag.lexical_candidates",
+                lists.reduce((total, hits) => total + hits.length, 0),
+              );
+              return lists;
+            })
+          : [];
+      return { vectorLists, lexicalLists };
+    };
 
-    // Tombstone guard: a source deleted after the query legs read rows (or a store that
-    // never physically purged them) must not reach assembly. Empty for stores without
-    // lineage support, so this is one extra indexed read per scope.
-    const tombstones = await loadScopeInvalidations(options.store, scopes, options.signal);
+    // Plan 261 Task 13: the store query has no metadata filter, so a selective `filter` would leave
+    // nothing of the first `queryCandidates` per leg. Re-query with `queryCandidates × 4^k` (k = 0..3,
+    // capped at `maxFilterCandidates`) until `topK` fused hits pass the filter or every leg ran dry.
+    let candidates = limits.queryCandidates;
+    let rounds = 0;
+    let fused: ReturnType<typeof fuseRankings>;
+    let tombstones: Awaited<ReturnType<typeof loadScopeInvalidations>>;
+    for (;;) {
+      rounds += 1;
+      const { vectorLists, lexicalLists } = await queryLegs(candidates);
+      // Tombstone guard: a source deleted after the query legs read rows (or a store that
+      // never physically purged them) must not reach assembly. Read after each round's legs;
+      // empty for stores without lineage support, so this is one extra indexed read per scope.
+      tombstones = await loadScopeInvalidations(options.store, scopes, options.signal);
+      fused = await span(telemetry, "retrieval.fusion", undefined, root, (fusion) => {
+        const lists = [
+          ...vectorLists.map((hits) => ({ hits, leg: "vector" as const })),
+          ...lexicalLists.map((hits) => ({ hits, leg: "lexical" as const })),
+        ];
+        const fusedCandidates = fuseRankings(lists, { k: limits.rrfK });
+        fusion?.setAttribute("rag.fused_candidates", fusedCandidates.length);
+        return fusedCandidates;
+      });
+      if (!options.filter || rounds >= MAX_FILTER_ROUNDS || candidates >= limits.maxFilterCandidates) break;
+      const exhausted = [...vectorLists, ...lexicalLists].every((hits) => hits.length < candidates);
+      if (exhausted || countFilterMatches(fused, options.filter, tombstones, limits.topK) >= limits.topK) break;
+      candidates = Math.min(candidates * FILTER_GROWTH, limits.maxFilterCandidates);
+    }
+    if (options.filter) root?.setAttribute("rag.filter_rounds", rounds);
 
     const retrievedAt = new Date().toISOString();
     const retrieved: RagHit[] = [];
-    const fused = await span(telemetry, "retrieval.fusion", undefined, root, (fusion) => {
-      const lists = [
-        ...vectorLists.map((hits) => ({ hits, leg: "vector" as const })),
-        ...lexicalLists.map((hits) => ({ hits, leg: "lexical" as const })),
-      ];
-      const fusedCandidates = fuseRankings(lists, { k: limits.rrfK });
-      fusion?.setAttribute("rag.fused_candidates", fusedCandidates.length);
-      return fusedCandidates;
-    });
     for (const { hit: candidate, retrieval } of fused) {
       assertRequestedScope(scopes, candidate);
       const invalidations = tombstones.get(invalidationScopeKey(candidate));
@@ -403,8 +425,7 @@ function parseHit(hit: MemoryVectorHit, retrievalRank: number, retrievedAt: stri
   }
   if (hit.id !== citationId || !citationId.startsWith(`${sourceId}#`))
     throw new RagValidationError("vector hit has inconsistent citation identity");
-  const userMetadata: Record<string, JsonObject[string]> = {};
-  for (const [key, value] of Object.entries(metadata ?? {})) if (key !== "_rag") userMetadata[key] = value;
+  const userMetadata = userMetadataOf(metadata);
   const web = isJsonObject(userMetadata.web) ? userMetadata.web : undefined;
   const provider = typeof web?.provider === "string" && web.provider.trim() ? web.provider : "host";
   const provenance: RagProvenance = Object.freeze({
@@ -432,6 +453,31 @@ function parseHit(hit: MemoryVectorHit, retrievalRank: number, retrievedAt: stri
     trust: RETRIEVED_CONTENT_TRUST,
     ...(Object.keys(userMetadata).length ? { metadata: userMetadata } : {}),
   } as RagHit;
+}
+
+/** Metadata the caller wrote: everything but the package's own `_rag` block. `filter` matches against this. */
+function userMetadataOf(metadata: JsonObject | undefined): Record<string, JsonObject[string]> {
+  const userMetadata: Record<string, JsonObject[string]> = {};
+  for (const [key, value] of Object.entries(metadata ?? {})) if (key !== "_rag") userMetadata[key] = value;
+  return userMetadata;
+}
+
+/** Fused candidates that survive the tombstone guard and `filter`, counted up to `limit`. Same predicate as assembly. */
+function countFilterMatches(
+  fused: ReturnType<typeof fuseRankings>,
+  filter: JsonObject,
+  tombstones: ReadonlyMap<string, ReadonlyMap<string, MemoryInvalidationRecord>>,
+  limit: number,
+): number {
+  let count = 0;
+  for (const { hit } of fused) {
+    const invalidations = tombstones.get(invalidationScopeKey(hit));
+    if (invalidations && tombstoned(hit, invalidations)) continue;
+    const metadata = userMetadataOf(hit.metadata);
+    if (!matchesFilter(Object.keys(metadata).length ? metadata : undefined, filter)) continue;
+    if (++count >= limit) break;
+  }
+  return count;
 }
 
 function invalidationScopeKey(scope: { readonly tenantId: string; readonly resourceId: string; readonly threadId: string }): string {

@@ -15,7 +15,6 @@ import {
   type ToolDefinition,
 } from "../index.js";
 import { createLoadSkillTool } from "../skill-load.js";
-import { serializeDurableMark } from "../agent-session/session/tool-round.js";
 import { resolveToolConcurrency } from "../tools.js";
 import { providerPackage } from "../provider-kit/index.js";
 import { providerDone, providerTextDelta, toolCallContent } from "../testing/index.js";
@@ -292,24 +291,5 @@ describe("parallel tool rounds", () => {
       assert.equal(own.at(-1), "finished", `${call.id}: ${own.join(",")}`);
       assert.equal(own.filter((status) => status === "finished").length, 1);
     }
-  });
-
-  it("resumed_round_marks_each_pending_call_dispatched", async () => {
-    // The durable mark is a read-modify-write of one state object. Unserialized, concurrent marks
-    // all read the same snapshot and only the last write survives.
-    let stored: readonly string[] = [];
-    const owner = {};
-    const mark = (id: string) =>
-      serializeDurableMark(owner, async () => {
-        const snapshot = stored;
-        await sleep(5);
-        stored = [...snapshot, id];
-      });
-    await Promise.all(["x", "y", "z"].map(mark));
-    assert.deepEqual(stored, ["x", "y", "z"]);
-    // A failing mark rejects its own caller but does not poison the chain.
-    await assert.rejects(serializeDurableMark(owner, () => Promise.reject(new Error("store down"))));
-    await mark("after");
-    assert.equal(stored.at(-1), "after");
   });
 });

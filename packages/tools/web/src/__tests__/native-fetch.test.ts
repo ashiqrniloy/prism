@@ -1,8 +1,9 @@
+import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, it } from "bun:test";
+import { brotliCompressSync, deflateRawSync, deflateSync, gzipSync } from "node:zlib";
 import { createNativeFetch, type NativeFetchRequest } from "../native/fetch.js";
 
 const FIXTURE = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "article.html"), "utf8");
@@ -149,5 +150,120 @@ describe("native fetch", () => {
     const page = await fetch.fetch(ARTICLE_URL, { maxBytes: 40 });
     assert.equal(page.sourceTruncated, true);
     assert.ok(Buffer.byteLength(page.markdown, "utf8") <= 40);
+  });
+
+  it("not_found_page_is_an_error", async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("<html><body>secret error page</body></html>"));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const fetch = adapter(async () => new Response(body, { status: 404, headers: { "content-type": "text/html" } }));
+    await assert.rejects(
+      () => fetch.fetch("https://example.com/missing?q=1"),
+      (error: { code?: string; message?: string }) =>
+        error.code === "ERR_PRISM_WEB_HTTP_STATUS" && error.message === "native fetch got HTTP 404 from https://example.com",
+    );
+    assert.equal(cancelled, true, "the error body is cancelled, not read");
+  });
+
+  it("a_redirect_to_a_500_page_is_an_error", async () => {
+    const fetch = adapter(async (url) =>
+      url.pathname === "/start" ? redirect("https://other.example.com/x") : new Response("boom", { status: 500 }),
+    );
+    await assert.rejects(
+      () => fetch.fetch("https://example.com/start"),
+      (error: { code?: string; message?: string }) =>
+        error.code === "ERR_PRISM_WEB_HTTP_STATUS" && error.message === "native fetch got HTTP 500 from https://other.example.com",
+    );
+  });
+
+  it("native_fetch_records_status_on_the_document", async () => {
+    const fetch = adapter(async () => html("<html><body>ok</body></html>"));
+    assert.equal((await fetch.fetch(ARTICLE_URL)).status, 200);
+  });
+
+  it("native_fetch_asks_for_the_encodings_it_decodes", async () => {
+    let sent: string | null = null;
+    const fetch = adapter(async (_url, init) => {
+      sent = new Headers(init.headers).get("accept-encoding");
+      return html("<html><body>ok</body></html>");
+    });
+    await fetch.fetch(ARTICLE_URL);
+    assert.equal(sent, "gzip, deflate, br");
+  });
+
+  it("gzip_body_is_decoded", async () => {
+    for (const [encoding, encode] of [
+      ["gzip", gzipSync],
+      ["deflate", deflateSync],
+      ["br", brotliCompressSync],
+      ["deflate", deflateRawSync],
+      ["x-gzip", gzipSync],
+      ["GZIP", gzipSync],
+    ] as const) {
+      const fetch = adapter(
+        async () =>
+          new Response(encode(Buffer.from("plain text body")), {
+            status: 200,
+            headers: { "content-type": "text/plain", "content-encoding": encoding },
+          }),
+      );
+      assert.equal((await fetch.fetch(ARTICLE_URL)).markdown, "plain text body", encoding);
+    }
+  });
+
+  it("an_empty_encoded_body_is_empty", async () => {
+    const fetch = adapter(
+      async () => new Response("", { status: 200, headers: { "content-type": "text/plain", "content-encoding": "gzip" } }),
+    );
+    assert.equal((await fetch.fetch(ARTICLE_URL)).markdown, "");
+  });
+
+  it("identity_encoding_passes_through", async () => {
+    const fetch = adapter(
+      async () => new Response("plain", { status: 200, headers: { "content-type": "text/plain", "content-encoding": "identity" } }),
+    );
+    assert.equal((await fetch.fetch(ARTICLE_URL)).markdown, "plain");
+  });
+
+  it("decompression_stops_at_the_byte_cap", async () => {
+    // 64 MiB of zeros compresses to ~64 KiB; the decoded size must stop at the cap, not fill memory.
+    const bomb = gzipSync(Buffer.alloc(64 * 1024 * 1024));
+    const fetch = adapter(
+      async () => new Response(bomb, { status: 200, headers: { "content-type": "text/plain", "content-encoding": "gzip" } }),
+      { limits: { maxResponseBytes: 1024 * 1024 } },
+    );
+    await assert.rejects(
+      () => fetch.fetch(ARTICLE_URL),
+      (error: { code?: string }) => error.code === "ERR_PRISM_WEB_LIMIT",
+    );
+  });
+
+  it("a_corrupt_encoded_body_fails_with_the_encoding_code", async () => {
+    const fetch = adapter(
+      async () => new Response("not gzip at all", { status: 200, headers: { "content-type": "text/plain", "content-encoding": "gzip" } }),
+    );
+    await assert.rejects(
+      () => fetch.fetch(ARTICLE_URL),
+      (error: { code?: string }) => error.code === "ERR_PRISM_WEB_CONTENT_ENCODING",
+    );
+  });
+
+  it("unknown_encoding_is_refused", async () => {
+    for (const encoding of ["zstd", "compress", "gzip, br"]) {
+      const fetch = adapter(
+        async () => new Response("x", { status: 200, headers: { "content-type": "text/plain", "content-encoding": encoding } }),
+      );
+      await assert.rejects(
+        () => fetch.fetch(ARTICLE_URL),
+        (error: { code?: string }) => error.code === "ERR_PRISM_WEB_CONTENT_ENCODING",
+        encoding,
+      );
+    }
   });
 });

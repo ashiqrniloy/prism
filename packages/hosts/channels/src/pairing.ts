@@ -5,7 +5,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { OwnershipScope } from "@arnilo/prism";
 import type { CheckpointStore } from "./checkpoint-contract.js";
-import { CHANNEL_JOURNAL_NAMESPACES } from "./state.js";
+import { CHANNEL_JOURNAL_NAMESPACES, scopeOf, scopeTag } from "./state.js";
 
 /** Review section 6: 5 minutes, host-tightenable, never longer. */
 export const DEFAULT_PAIRING_TTL_MS = 5 * 60_000;
@@ -63,18 +63,6 @@ export interface ChannelPairingStore {
 
 export interface ChannelPairingStoreOptions {
   readonly checkpoints: CheckpointStore;
-}
-
-function scopeTag(ownership: OwnershipScope): string {
-  return `${ownership.tenantId ?? "-"}:${ownership.accountId ?? "-"}:${ownership.userId ?? "-"}`;
-}
-
-function scopeOf(ownership: OwnershipScope): OwnershipScope {
-  return {
-    ...(ownership.tenantId === undefined ? {} : { tenantId: ownership.tenantId }),
-    ...(ownership.accountId === undefined ? {} : { accountId: ownership.accountId }),
-    ...(ownership.userId === undefined ? {} : { userId: ownership.userId }),
-  };
 }
 
 function hashToken(token: string): string {

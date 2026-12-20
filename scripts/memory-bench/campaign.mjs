@@ -364,7 +364,18 @@ const gateM2Dropped = () => new GateM2Dropped();
 
 /** Per-mode evidence, journal, manifest and gate rules. 188.8 reuses 188.7's journal machinery. */
 /** The owner-gated development screens: free routes plus named paid models, re-run from checkpoint on transient faults. */
-const SCREEN_MODES = new Set(["screen208", "screen209", "campaign210", "gateM1", "gateM2", "gateM3", "gateMT", "gateM4", "gateM41"]);
+const SCREEN_MODES = new Set([
+  "screen208",
+  "screen209",
+  "campaign210",
+  "gateM1",
+  "gateM2",
+  "gateM3",
+  "gateMT",
+  "gateM4",
+  "gateM41",
+  "gateM5",
+]);
 
 function runSpec(mode) {
   // Plan 218 Task 6: gate M-2 (WM against STM-only and the pinned pre-redesign observer) was dropped with working memory
@@ -493,6 +504,41 @@ function runSpec(mode) {
       write: async () => {
         const { M41_RUNS } = await m41();
         await mkdir(M41_RUNS, { recursive: true });
+        await writeFile(
+          built.executionManifestPath,
+          `${JSON.stringify({ generatedAt: new Date().toISOString(), ...built, results: [] }, null, 2)}\n`,
+        );
+      },
+    };
+  }
+  // Plan 221 Task 7: gate M-5 (Sleep against no Sleep, sleep-gate.mjs). `--smoke` runs the owner's two-persona smoke.
+  if (mode === "gateM5") {
+    let built;
+    const m5 = () => import("./sleep-gate.mjs");
+    // `--rerun`: the gate's personas on the fixed product (plan 221 Task 7 follow-up 4), its own pin and files.
+    const phase = process.env.PRISM_MEMORY_BENCH_221_PHASE || "gate";
+    const prefixes = { smoke: "smoke-221-m5", gate: "run-221-m5", rerun: "rerun-221-m5" };
+    if (!prefixes[phase]) throw new Error(`M5Arguments: unknown phase ${phase}`);
+    return {
+      evidence: "docs/_evidence/memory-bench/221/runs",
+      logs: `.cache/memory-bench/221/logs${phase === "rerun" ? "-rerun" : ""}`,
+      outputPrefix: prefixes[phase],
+      summaryPath: `docs/_evidence/memory-bench/221/runs/execution-${phase}.json`,
+      journalPath: `.cache/memory-bench/221/journal-${phase}.json`,
+      summaryKind: "221-m5-run",
+      timeout: "172800s",
+      maxAttempts: 3,
+      freeRouteRetries: true,
+      haltOnQuotaWindow: true,
+      haltOnRouteUnavailable: true,
+      build: async () => {
+        built = await (await m5()).buildExecutableM5Manifest({ phase });
+        return built;
+      },
+      preflight: async (manifest) => (await m5()).preflightM5(manifest),
+      write: async () => {
+        const { M5_RUNS } = await m5();
+        await mkdir(M5_RUNS, { recursive: true });
         await writeFile(
           built.executionManifestPath,
           `${JSON.stringify({ generatedAt: new Date().toISOString(), ...built, results: [] }, null, 2)}\n`,
@@ -1272,7 +1318,7 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
       if (!productHashes.has(root))
         productHashes.set(
           root,
-          !cwd && (mode === "gateM3" || mode === "gateMT" || mode === "gateM4" || mode === "gateM41")
+          !cwd && (mode === "gateM3" || mode === "gateMT" || mode === "gateM4" || mode === "gateM41" || mode === "gateM5")
             ? manifest.productHash
             : memoryProductHash(root, null),
         );
@@ -1523,7 +1569,7 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
       const attemptNumber = journal.attempts.filter((item) => item.jobId === job.id).length;
       let output = resolve(spec.evidence, `${stem}${attemptNumber > 0 ? `-${attemptNumber + 1}` : ""}.json`);
       // A new journal restarts attempt numbering. Preserve the earlier report and its billing evidence.
-      if (mode === "gateM3" || mode === "gateMT" || mode === "gateM4" || mode === "gateM41" || existsSync(output))
+      if (mode === "gateM3" || mode === "gateMT" || mode === "gateM4" || mode === "gateM41" || mode === "gateM5" || existsSync(output))
         output = resolve(spec.evidence, `${stem}-${BigInt(`0x${randomBytes(8).toString("hex")}`)}.json`);
       const variants = historicalVariants(job.ablate ?? []);
       await variantProvenance(variants);
@@ -1771,6 +1817,8 @@ export const CAMPAIGN_FLAGS = Object.freeze({
   switches: Object.freeze([
     "--manifest",
     "--pilot",
+    "--smoke",
+    "--rerun",
     "--screen",
     "--baseline-202",
     "--task5",
@@ -1794,6 +1842,11 @@ export function assertCampaignArgv(argv) {
   }
   if (argv.includes("--pilot") && !(argv.includes("--gate") && argv[argv.indexOf("--gate") + 1] === "M-4.1"))
     throw new Error("MemoryBenchArguments: --pilot belongs to --gate M-4.1");
+  if (argv.includes("--smoke") && !(argv.includes("--gate") && argv[argv.indexOf("--gate") + 1] === "M-5"))
+    throw new Error("MemoryBenchArguments: --smoke belongs to --gate M-5");
+  if (argv.includes("--rerun") && !(argv.includes("--gate") && argv[argv.indexOf("--gate") + 1] === "M-5"))
+    throw new Error("MemoryBenchArguments: --rerun belongs to --gate M-5");
+  if (argv.includes("--rerun") && argv.includes("--smoke")) throw new Error("MemoryBenchArguments: --rerun and --smoke are two phases");
   return argv;
 }
 
@@ -1806,23 +1859,27 @@ if (import.meta.main) {
   }
   const planArg = process.argv.includes("--plan") ? process.argv[process.argv.indexOf("--plan") + 1] : undefined;
   const gateArg = process.argv.includes("--gate") ? process.argv[process.argv.indexOf("--gate") + 1] : undefined;
-  if (planArg === "memory-model" && !["M-1", "M-2", "M-3", "M-T", "M-4", "M-4.1"].includes(gateArg)) {
-    console.error(`MemoryBenchArguments: --plan memory-model supports --gate M-1, M-2, M-3, M-T, M-4 or M-4.1 (got ${gateArg ?? "none"})`);
+  if (planArg === "memory-model" && !["M-1", "M-2", "M-3", "M-T", "M-4", "M-4.1", "M-5"].includes(gateArg)) {
+    console.error(
+      `MemoryBenchArguments: --plan memory-model supports --gate M-1, M-2, M-3, M-T, M-4, M-4.1 or M-5 (got ${gateArg ?? "none"})`,
+    );
     process.exit(1);
   }
   const mode =
     planArg === "memory-model"
-      ? gateArg === "M-4.1"
-        ? "gateM41"
-        : gateArg === "M-4"
-          ? "gateM4"
-          : gateArg === "M-T"
-            ? "gateMT"
-            : gateArg === "M-3"
-              ? "gateM3"
-              : gateArg === "M-2"
-                ? "gateM2"
-                : "gateM1"
+      ? gateArg === "M-5"
+        ? "gateM5"
+        : gateArg === "M-4.1"
+          ? "gateM41"
+          : gateArg === "M-4"
+            ? "gateM4"
+            : gateArg === "M-T"
+              ? "gateMT"
+              : gateArg === "M-3"
+                ? "gateM3"
+                : gateArg === "M-2"
+                  ? "gateM2"
+                  : "gateM1"
       : planArg === "210"
         ? "campaign210"
         : planArg === "208"
@@ -1972,6 +2029,22 @@ if (import.meta.main) {
     if (process.argv.includes("--manifest")) {
       const { writeM41Manifest } = await import("./nondeclarative-gate-41.mjs");
       const { manifest, path } = await writeM41Manifest({ pilot });
+      console.log(`manifest ${manifest.manifestHash}; ${manifest.jobs.length} jobs; ${path}`);
+      process.exit(0);
+    }
+  }
+  if (mode === "gateM5") {
+    // Plan 221 Task 7: gate M-5 reads the development partition only; `--smoke` runs the owner's smoke first.
+    const partition = process.argv.includes("--partition") ? process.argv[process.argv.indexOf("--partition") + 1] : undefined;
+    if (partition !== "dev") {
+      console.error(`M5Partition: gate M-5 reads the dev partition only, not ${partition ?? "(none)"}`);
+      process.exit(1);
+    }
+    const phase = process.argv.includes("--rerun") ? "rerun" : process.argv.includes("--smoke") ? "smoke" : "gate";
+    process.env.PRISM_MEMORY_BENCH_221_PHASE = phase;
+    if (process.argv.includes("--manifest")) {
+      const { writeM5Manifest } = await import("./sleep-gate.mjs");
+      const { manifest, path } = await writeM5Manifest({ phase });
       console.log(`manifest ${manifest.manifestHash}; ${manifest.jobs.length} jobs; ${path}`);
       process.exit(0);
     }

@@ -100,8 +100,6 @@ export {
   type MemoryFabricExplainEntry,
   type MemoryFabricForgetInput,
   type MemoryFabricForgetResult,
-  type MemoryFabricMaintainOptions,
-  type MemoryFabricMaintenanceReport,
   type MemoryFabricObservationSource,
   type MemoryFabricRecallOptions,
   type MemoryFabricRecallResult,

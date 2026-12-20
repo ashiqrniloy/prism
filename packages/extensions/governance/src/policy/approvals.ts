@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { PersistencePage } from "@arnilo/prism";
 import { type AgentIdentity, assertIdentityActive } from "../identity/index.js";
 import { PolicyError } from "./errors.js";
+import { boundedText } from "./limits.js";
 import { assertNoUnrestrictedPayload } from "./prepare.js";
 import type { PolicyActorRef } from "./types.js";
 
@@ -541,12 +542,14 @@ function boundedInt(value: unknown, label: string, minimum: number, maximum: num
   return Number(value);
 }
 
+const APPROVAL_TEXT_CODES = { empty: "ERR_PRISM_POLICY_VALIDATION", size: "ERR_PRISM_POLICY_VALIDATION" } as const;
+
 function text(value: unknown, label: string, maxBytes: number): string {
-  if (typeof value !== "string" || !value.trim() || Buffer.byteLength(value, "utf8") > maxBytes) {
-    throw new PolicyError(`${label} is invalid`, "ERR_PRISM_POLICY_VALIDATION");
-  }
-  return value;
+  return boundedText(value, label, maxBytes, APPROVAL_TEXT_CODES);
 }
+
+/** Bound on the memory store's prepare/apply loop when the record changes during the authority call. */
+const MAX_DECIDE_ATTEMPTS = 8;
 
 export interface MemoryApprovalStoreOptions {
   readonly authority: ApprovalAuthority;
@@ -584,12 +587,19 @@ export function createMemoryApprovalStore(options: MemoryApprovalStoreOptions): 
     },
 
     async decide(input) {
-      const current = requireRecord(records, input.tenantId, input.requestId);
-      const prepared = await prepareApprovalDecision(current, input, context());
-      if (!prepared.changed) return current;
-      const record = transition(current, prepared.status, prepared.nextRevision, prepared.decision, prepared.lastActionRef);
-      records.set(recordKey(record.tenantId, record.id), record);
-      return record;
+      // The authority call is an await, so another decision may land meanwhile. Apply only if the record
+      // is still the one prepared from; otherwise prepare again from the current record, which rejects a
+      // stale `expectedRevision`. A racing write never replaces the record, so a reject is never lost.
+      for (let attempt = 0; attempt < MAX_DECIDE_ATTEMPTS; attempt++) {
+        const current = requireRecord(records, input.tenantId, input.requestId);
+        const prepared = await prepareApprovalDecision(current, input, context());
+        if (records.get(recordKey(current.tenantId, current.id)) !== current) continue;
+        if (!prepared.changed) return current;
+        const record = transition(current, prepared.status, prepared.nextRevision, prepared.decision, prepared.lastActionRef);
+        records.set(recordKey(record.tenantId, record.id), record);
+        return record;
+      }
+      throw new PolicyError("approval record changed during every attempt", "ERR_PRISM_POLICY_CONFLICT");
     },
 
     async revoke(input) {

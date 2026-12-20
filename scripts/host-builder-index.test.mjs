@@ -3,12 +3,13 @@
 
 import { describe, test } from "bun:test";
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { checkHostBuilderBudget, loadBudgets } from "./budget-gates.mjs";
-import { buildIndexes, checkIndexes, HostBuilderIndexError, writeIndexes } from "./host-builder-index.mjs";
+import { buildIndexes, checkIndexes, HostBuilderIndexError, writeExampleSources, writeIndexes } from "./host-builder-index.mjs";
 import { packStats } from "./release-gates.mjs";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -83,7 +84,7 @@ describe("host-builder index", () => {
   test("the fixture index records names, docs, examples, error classes and a content hash", () => {
     const root = makeFixture();
     try {
-      const { files } = buildIndexes({ root });
+      const { files, sources } = buildIndexes({ root });
       const api = JSON.parse(files.get("api.json"));
       assert.equal(api.prismVersion, FIXTURE_VERSION);
       assert.match(api.contentHash, /^[0-9a-f]{64}$/);
@@ -99,7 +100,8 @@ describe("host-builder index", () => {
       assert.deepEqual(second.docs, ["node_modules/@arnilo/prism/docs/index.md"]);
       const examples = JSON.parse(files.get("examples.json"));
       assert.equal(examples.examples[0].title, "Adds.");
-      assert.equal(files.get("examples/one.ts").includes("add(1, 2)"), true);
+      assert.equal(sources.get("examples/one.ts").includes("add(1, 2)"), true);
+      assert.equal(files.has("examples/one.ts"), false, "the example copies are not a committed index");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -140,8 +142,70 @@ describe("host-builder index", () => {
     const kernel = api.packages.find((pkg) => pkg.name === "@arnilo/prism");
     assert.ok(kernel.entries.length >= 5, "kernel subpaths are recorded");
     assert.ok(kernel.entries.some((entry) => entry.subpath === "./testing"));
-    assert.ok(existsSync(join(ROOT, "packages/hosts/host-builder/data/examples/define-package.ts")));
-    assert.equal(existsSync(join(ROOT, "packages/hosts/host-builder/data/examples/fixtures")), false);
+  });
+
+  test("example_sources_match_examples_dir: --sources-only copies every indexed path byte for byte and nothing else", () => {
+    const out = mkdtempSync(join(tmpdir(), "prism-host-builder-sources-"));
+    try {
+      // a stale copy of a deleted example is removed, and the committed JSON indexes are never touched
+      mkdirSync(join(out, "examples"), { recursive: true });
+      writeFileSync(join(out, "examples", "gone.ts"), "stale");
+      writeFileSync(join(out, "api.json"), "keep");
+      writeExampleSources({ root: ROOT, out });
+      assert.equal(existsSync(join(out, "examples", "gone.ts")), false);
+      assert.equal(readFileSync(join(out, "api.json"), "utf8"), "keep");
+      assert.equal(existsSync(join(out, "examples", "fixtures")), false, "fixtures stay out");
+      const index = JSON.parse(readFileSync(join(ROOT, "packages/hosts/host-builder/data/examples.json"), "utf8"));
+      const paths = [...index.examples.map((row) => row.path), ...index.support];
+      assert.ok(paths.includes("examples/define-package.ts"));
+      for (const path of paths) assert.ok(readFileSync(join(out, path)).equals(readFileSync(join(ROOT, path))), path);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+
+  test("host_builder_index_is_fresh: --check ignores the generated example copies", () => {
+    const root = makeFixture();
+    try {
+      const out = join(root, "data");
+      writeIndexes({ root, out });
+      rmSync(join(out, "examples"), { recursive: true, force: true });
+      assert.deepEqual(checkIndexes({ root, out }).stale, [], "missing copies are not stale");
+      writeExampleSources({ root, out });
+      writeFileSync(join(out, "examples", "one.ts"), "edited");
+      assert.deepEqual(checkIndexes({ root, out }).stale, [], "edited copies are not stale");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("packed_hosts_tarball_holds_example_sources: prepack writes byte-equal copies into the tarball", () => {
+    const work = mkdtempSync(join(tmpdir(), "prism-hosts-pack-"));
+    const generated = join(ROOT, "packages/hosts/host-builder/data/examples");
+    try {
+      // start from no copies, so only `prepack` can put them in the tarball
+      rmSync(generated, { recursive: true, force: true });
+      const pack = spawnSync("bun", ["pm", "pack", "--destination", work], {
+        cwd: join(ROOT, "packages/hosts"),
+        encoding: "utf8",
+        timeout: 120_000,
+      });
+      assert.equal(pack.status, 0, pack.stderr || pack.stdout);
+      const tarball = readdirSync(work).find((name) => name.endsWith(".tgz"));
+      assert.ok(tarball, "bun pm pack wrote a tarball");
+      const untar = spawnSync("tar", ["-xzf", join(work, tarball), "-C", work], { encoding: "utf8", timeout: 60_000 });
+      assert.equal(untar.status, 0, untar.stderr);
+      const index = JSON.parse(readFileSync(join(ROOT, "packages/hosts/host-builder/data/examples.json"), "utf8"));
+      const paths = [...index.examples.map((row) => row.path), ...index.support];
+      for (const path of paths) {
+        const packed = join(work, "package/host-builder/data", path);
+        assert.ok(existsSync(packed), `${path} is not in the tarball`);
+        assert.ok(readFileSync(packed).equals(readFileSync(join(ROOT, path))), `${path} differs from the source`);
+      }
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+      writeExampleSources({ root: ROOT });
+    }
   });
 
   test("the host-builder tarball is inside its budget and the budget rejects growth", () => {

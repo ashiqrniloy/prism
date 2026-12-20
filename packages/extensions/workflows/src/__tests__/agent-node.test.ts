@@ -18,8 +18,12 @@ import { providerPackage } from "@arnilo/prism/provider-kit";
 import { mockProvider } from "@arnilo/prism/testing";
 import workflows, {
   agentNode,
+  createMemoryLeaseStore,
   createMemoryWorkflowCheckpoints,
+  createWorkflowTransitionChannel,
   defineWorkflow,
+  resumeWorkflow,
+  runWorkflow,
   startWorkflow,
   type WorkflowRun,
   WorkflowRuntimeError,
@@ -200,6 +204,142 @@ describe("agentNode", () => {
     assert.equal(result.suspension?.nodeId, "build");
     assert.equal(result.suspension?.reason, "child_session_suspended");
     assert.ok((result.suspension?.data as { childSessionId?: string } | undefined)?.childSessionId);
+  });
+
+  it("agent_node_closes_opened_session", async () => {
+    const store = createMemorySessionStore();
+    const checkpoints = createMemoryWorkflowCheckpoints();
+    let turn = 0;
+    const provider: ModelProvider = {
+      id: "mock",
+      async *generate() {
+        turn += 1;
+        if (turn === 1) {
+          yield providerTextDelta("ok");
+          yield providerDone();
+          return;
+        }
+        if (turn === 2) {
+          yield { type: "tool_call" as const, call: toolCallContent("c1", "write", {}) };
+          yield providerDone();
+          return;
+        }
+        yield providerTextDelta("resumed-ok");
+        yield providerDone();
+      },
+    };
+    const worker = await createAgent({
+      id: "closing-worker",
+      slots: { store },
+      model: { provider: "mock", model: "m" },
+      hooks: askEveryTool(),
+      packages: [providerPackage("closing-provider", [provider])],
+      tools: {
+        add: [
+          {
+            name: "write",
+            parameters: {},
+            execute: (_a: unknown, c: { toolCallId: string }) => ({ toolCallId: c.toolCallId, name: "write", value: "done" }),
+          },
+        ],
+      },
+    });
+    try {
+      const wf = defineWorkflow({
+        id: "close-wf",
+        revision: "1",
+        nodes: { build: agentNode({ agent: worker, input: () => "go" }) },
+      });
+      // 1. Normal completion closes the child session.
+      const ok = await runWorkflow(wf, null, { checkpoints, runId: "close-ok" });
+      assert.equal(ok.status, "succeeded");
+      assert.equal(worker.inspect().sessions.open, 0, "opened child session must be closed after success");
+
+      // 2. Suspension also closes the child session; resume reopens by id and closes again.
+      const channel = createWorkflowTransitionChannel({ workflowId: "close-wf", runId: "close-suspend" });
+      let pending: { approvalId: string }[] = [];
+      const watching = (async () => {
+        for await (const event of channel.stream()) {
+          if (event.type === "run.suspended") pending = [...(event.interruption.pendingDecisions ?? [])];
+        }
+      })();
+      const suspended = await runWorkflow(wf, null, { checkpoints, runId: "close-suspend", transitions: channel });
+      await watching;
+      assert.equal(suspended.status, "suspended");
+      assert.equal(pending.length, 1);
+      assert.equal(worker.inspect().sessions.open, 0, "opened child session must be closed after suspend");
+
+      const resumed = await resumeWorkflow(wf, "close-suspend", {
+        checkpoints,
+        leases: createMemoryLeaseStore(),
+        resume: {
+          decision: "approve",
+          expectedVersion: suspended.version,
+          input: pending.map((item) => ({ approvalId: item.approvalId, outcome: "allow_once" })),
+        },
+      });
+      assert.equal(resumed.status, "succeeded");
+      assert.equal(resumed.outputs.build, "resumed-ok");
+      assert.equal(worker.inspect().sessions.open, 0, "reopened child session must be closed after resume");
+
+      // 3. Failure also closes the opened child session.
+      const failingProvider: ModelProvider = {
+        id: "fail",
+        async *generate() {
+          throw new Error("boom");
+        },
+      };
+      const failingWorker = await createAgent({
+        id: "failing-worker",
+        model: { provider: "fail", model: "m" },
+        packages: [providerPackage("failing-provider", [failingProvider])],
+      });
+      try {
+        const failWf = defineWorkflow({
+          id: "fail-close-wf",
+          revision: "1",
+          nodes: { build: agentNode({ agent: failingWorker, input: () => "go" }) },
+        });
+        await assert.rejects(() => runWorkflow(failWf, null), WorkflowRuntimeError);
+        assert.equal(failingWorker.inspect().sessions.open, 0, "opened child session must be closed after failure");
+      } finally {
+        await failingWorker.dispose();
+      }
+    } finally {
+      await worker.dispose();
+    }
+  });
+
+  it("agent_node_does_not_close_supplied_session", async () => {
+    const worker = await createAgent({
+      id: "supplied-worker",
+      model: { provider: "mock", model: "m" },
+      packages: [
+        mockProvider([
+          [providerTextDelta("first"), providerDone()],
+          [providerTextDelta("second"), providerDone()],
+        ]),
+      ],
+    });
+    try {
+      const supplied = await worker.session();
+      const wf = defineWorkflow({
+        id: "supplied-wf",
+        revision: "1",
+        nodes: { build: agentNode({ agent: worker, session: () => supplied, input: () => "go" }) },
+      });
+      const result = await runWorkflow(wf, null);
+      assert.equal(result.status, "succeeded");
+      assert.equal(result.outputs.build, "first");
+      assert.equal(worker.inspect().sessions.open, 1, "supplied session must stay open");
+      const after = await supplied.run("follow-up");
+      assert.equal(after.status, "completed");
+      assert.equal(after.text, "second");
+      await supplied.close();
+      assert.equal(worker.inspect().sessions.open, 0);
+    } finally {
+      await worker.dispose();
+    }
   });
 
   it("workflows_source_names_no_vendor", () => {

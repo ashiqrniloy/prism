@@ -373,14 +373,17 @@ async function resumeIsRegated(create: GateIntegrityOptions["createAgent"]): Pro
 async function disposeIsFailClosed(create: GateIntegrityOptions["createAgent"]): Promise<void> {
   const executed: JsonObject[] = [];
   let agent: Agent | undefined;
+  let disposing: Promise<void> | undefined;
   agent = await create({
     model: GATE_MODEL,
     packages: [gateProvider({})],
     tools: { add: [gatedTool(executed)] },
     hooks: (hooks) => {
-      // Dispose while the run is mid-tool-round: the call must not execute.
+      // Dispose while the run is mid-tool-round: the call must not execute. `dispose()` waits for this run (bounded,
+      // plan 255 Task 4), so the hook starts it and yields instead of awaiting it.
       hooks.on("tool.call", async () => {
-        await agent!.dispose();
+        disposing = agent!.dispose();
+        await new Promise((resolve) => setTimeout(resolve, 0));
         return undefined;
       });
     },
@@ -397,6 +400,7 @@ async function disposeIsFailClosed(create: GateIntegrityOptions["createAgent"]):
     if (executed.length > 0) throw new Error("a tool executed after dispose() was called");
     if (completed) throw new Error("a run reported success after dispose() was called mid-round");
   } finally {
+    await disposing;
     await built.dispose();
   }
 }

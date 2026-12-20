@@ -19,7 +19,7 @@ export interface SqlitePersistenceOptions {
    * bytes, and the full-text candidate rows ranked per search. Host-only; each defaults to the kernel's value.
    */
   readonly queryLimits?: SessionQueryLimits;
-  /** Largest page of a checkpoint, lifecycle or feedback listing. Default 500 (`DEFAULT_MAX_STORE_PAGE_SIZE`). */
+  /** Largest page of a checkpoint, lifecycle, feedback or ledger listing. Default 500 (`DEFAULT_MAX_STORE_PAGE_SIZE`). */
   readonly maxPageSize?: number;
   /** Bounds of one run-feedback record: comment and metadata bytes, tags, links. Defaults from `@arnilo/prism-extensions/store-codecs`. */
   readonly feedbackLimits?: Omit<RunFeedbackLimits, "maxPageSize">;

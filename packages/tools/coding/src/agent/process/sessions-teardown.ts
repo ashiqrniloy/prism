@@ -231,6 +231,25 @@ export async function cancelOwned(host: SessionsHost, owner: string, cancelOptio
   }
 }
 
+/** Finished records of `owner` leave the registry and their spill files are deleted. */
+export async function forgetOwned(host: SessionsHost, owner: string): Promise<number> {
+  if (host.disposed) return 0;
+  let dropped = 0;
+  for (const record of [...host.sessions.values()]) {
+    if (record.owner !== owner || !isTerminalState(record.state)) continue;
+    // A released process may still run; its record is the only handle that can kill it at dispose.
+    if (record.state === "released" && record.pid) continue;
+    host.sessions.delete(record.id);
+    dropped += 1;
+    try {
+      await record.accumulator.cleanupTempFile();
+    } catch {
+      // best effort: the session's spill directory goes with it
+    }
+  }
+  return dropped;
+}
+
 export async function disposeSessions(host: SessionsHost): Promise<void> {
   if (host.disposed) return;
   host.disposed = true;

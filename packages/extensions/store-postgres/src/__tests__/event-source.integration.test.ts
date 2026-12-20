@@ -63,6 +63,56 @@ describeIntegration("PostgreSQL durable agent event source", () => {
     });
   }
 
+  it("duplicate_event_id_replay_returns_the_stored_record without consuming a sequence", async () => {
+    const store = await persistence(pool(), schema());
+    const input = event("one", "run.started", "s", "r");
+    const first = await store.events.append(input);
+    const [stored] = (await store.queryEvents({})).items;
+    assert.deepEqual(await store.events.append(input), stored);
+    assert.deepEqual(await store.events.append(first), stored);
+    const later = event("two", "turn.started", "s", "r", "2026-01-02T00:00:00.000Z");
+    await assert.rejects(store.events.append({ ...later, id: input.id }), /Invalid agent event source input/);
+    await assert.rejects(store.events.append({ ...later, sequence: 3 }), /sequence mismatch/);
+    assert.equal((await store.querySessions({ id: "s" })).items[0]?.updatedAt, input.timestamp);
+    assert.equal((await store.events.append(later)).sequence, 2);
+    await store.close();
+  });
+
+  it("sweep_deletes_events_older_than_max_retention_age", async () => {
+    const store = await createPostgresPersistence({ pool: pool(), schema: schema(), eventSource: { maxRetentionAgeMs: 60_000 } });
+    const old = new Date(Date.now() - 120_000).toISOString();
+    await store.events.append(event("old", "run.started", "s", "r", old));
+    await store.appendEvent({ ...event("raw", "turn.started", "s", "r", old), tenantId: "tenant-b", redacted: false });
+    const { tenantId, accountId, userId, ...unowned } = event("unowned", "turn.started", "s", "r", old);
+    await store.appendEvent({ ...unowned, redacted: false });
+    await store.events.append(event("fresh", "turn.started", "s", "r", new Date().toISOString()));
+    assert.equal((await store.queryEvents({})).items.length, 4);
+    assert.deepEqual(await store.events.sweep({ limit: 2 }), { deleted: 3 });
+    assert.deepEqual(
+      (await store.queryEvents({})).items.map((row) => row.id),
+      ["fresh"],
+    );
+    await store.close();
+  });
+
+  it("sweep_trims_each_run_to_max_retained_events", async () => {
+    const store = await createPostgresPersistence({ pool: pool(), schema: schema(), eventSource: { maxRetainedEventsPerRun: 2 } });
+    const now = new Date().toISOString();
+    for (const [session, run] of [
+      ["a", "x"],
+      ["a", "y"],
+      ["b", "z"],
+    ] as const) {
+      for (let i = 1; i <= 4; i++) {
+        await store.appendEvent({ ...event(session + run + i, "turn.started", session, run, now), redacted: i !== 2 });
+      }
+    }
+    assert.deepEqual(await store.events.sweep({ limit: 2 }), { deleted: 6 });
+    assert.deepEqual((await store.queryEvents({})).items.map((row) => row.id).sort(), ["ax3", "ax4", "ay3", "ay4", "bz3", "bz4"]);
+    assert.deepEqual(await store.events.sweep(), { deleted: 0 });
+    await store.close();
+  });
+
   it("conforms with durable append, page, handoff, and retention behavior", async () => {
     const store = await persistence(pool(), schema());
     await assertAgentEventSourceConforms(() => store.events);
@@ -117,7 +167,7 @@ describeIntegration("PostgreSQL durable agent event source", () => {
     const index = qualifyTable(valueSchema, "prism_agent_events_run_sequence_idx");
     const retentionIndex = qualifyTable(valueSchema, "prism_agent_events_owner_timestamp_sequence_idx");
     const events = qualifyTable(valueSchema, "prism_agent_events");
-    await valuePool.query(`DELETE FROM ${migrations} WHERE name IN ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, [
+    await valuePool.query(`DELETE FROM ${migrations} WHERE name IN ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`, [
       "006_agent_event_source",
       "007_agent_event_retention_index",
       "008_session_version",
@@ -128,6 +178,9 @@ describeIntegration("PostgreSQL durable agent event source", () => {
       "013_session_entry_seq",
       "014_legal_hold_resource_index",
       "015_session_owner_columns",
+      "016_store_services",
+      "017_drop_unwritten_tables",
+      "018_session_search_rowid",
     ]);
     await valuePool.query(`DROP TABLE ${streams}`);
     await valuePool.query(`DROP INDEX ${index}`);
@@ -155,7 +208,7 @@ describeIntegration("PostgreSQL durable agent event source", () => {
     const index = qualifyTable(valueSchema, "prism_agent_events_run_sequence_idx");
     const retentionIndex = qualifyTable(valueSchema, "prism_agent_events_owner_timestamp_sequence_idx");
     const events = qualifyTable(valueSchema, "prism_agent_events");
-    await valuePool.query(`DELETE FROM ${migrations} WHERE name IN ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, [
+    await valuePool.query(`DELETE FROM ${migrations} WHERE name IN ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`, [
       "006_agent_event_source",
       "007_agent_event_retention_index",
       "008_session_version",
@@ -166,6 +219,9 @@ describeIntegration("PostgreSQL durable agent event source", () => {
       "013_session_entry_seq",
       "014_legal_hold_resource_index",
       "015_session_owner_columns",
+      "016_store_services",
+      "017_drop_unwritten_tables",
+      "018_session_search_rowid",
     ]);
     await valuePool.query(`DROP TABLE ${streams}`);
     await valuePool.query(`DROP INDEX ${index}`);

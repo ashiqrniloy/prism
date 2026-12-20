@@ -435,9 +435,9 @@ describe("tail snapshot (plan 230 Task 3)", () => {
     });
     const session = (await agent.session({ id: "cleanup", create: true })) as RuntimeAgentSession;
     await session.run("hello");
-    assert.deepEqual(session.activeRunMessages, []);
-    assert.deepEqual(session.activeRunSkills, []);
+    // Plan 255 Task 12: the run's messages, skills and tail went with its `RunScope`.
+    assert.equal(session.runScope, undefined);
     assert.equal(session.tailSegments.size, 0);
-    assert.equal(session.activeDurable, undefined);
+    assert.equal(session.durable, undefined);
   });
 });

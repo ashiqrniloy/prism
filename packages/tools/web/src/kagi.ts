@@ -59,7 +59,7 @@ export function createKagiSearch(options: WebAdapterOptions): WebSearchAdapter {
           {
             provider: "kagi" as const,
             query: normalized,
-            results: normalizeSearchResults("kagi", normalized, response.value, count),
+            ...normalizeSearchResults("kagi", normalized, response.value, count),
             metadata,
             untrusted: true as const,
           },

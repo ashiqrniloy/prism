@@ -1,6 +1,7 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import type { AgentEventRecord, RunRecord, SessionEntry, ToolCallRecord, UsageRecord } from "@arnilo/prism";
+import { createSqlitePersistence } from "../../../store-sqlite/src/persistence.js";
 import {
   assertCheckpointInput,
   assertLeaseInput,
@@ -10,6 +11,9 @@ import {
   LeaseConflictError,
 } from "../index.js";
 import { ownershipColumns } from "../query-semantics.js";
+import { entrySearchFields } from "../search.js";
+import { assertStoresAgreeThroughSharedBuilders, type BuilderParityStore } from "./builder-parity-cases.js";
+import { assertSharedStoresConform, type SharedStoreUnderTest } from "./shared-store-cases.js";
 
 const sqlite = createSessionRowMappers<number>({
   encode: (redacted) => (redacted ? 1 : 0),
@@ -179,6 +183,25 @@ describe("session codec parity (sqlite INTEGER vs postgres BOOLEAN redacted)", (
       ["user_id", "u"],
     ]);
   });
+  it("nul_in_label_is_replaced_in_both_stores", () => {
+    const entry: SessionEntry = {
+      id: "nul",
+      sessionId: "s",
+      timestamp: "2026-01-01T00:00:00.000Z",
+      kind: "label",
+      label: "a\0b\0",
+      summary: "\0cd",
+      metadata: { note: "e\0f" },
+    };
+    for (const codec of [sqlite, postgres]) {
+      const result = codec.rowToSessionEntry(codec.sessionEntryToRow(entry));
+      assert.equal(result.label, "a\ufffdb\ufffd");
+      assert.equal(result.summary, "\ufffdcd");
+      assert.deepEqual(result.metadata, entry.metadata);
+    }
+    assert.deepEqual(entrySearchFields(entry), { label: "ab", summary: "cd", body: "" });
+  });
+
   it("round-trips session entries identically on both paths", () => {
     for (const entry of entries) {
       const sqliteRow = sqlite.sessionEntryToRow(entry);
@@ -236,5 +259,29 @@ describe("session codec parity (sqlite INTEGER vs postgres BOOLEAN redacted)", (
     assert.throws(() => assertCheckpointInput({ namespace: "", key: "k", version: 1 }), CheckpointConflictError);
     assert.throws(() => assertLeaseInput("", "k", "owner"), LeaseConflictError);
     assert.equal(encodeCheckpointJson({ a: 1 }, "value"), '{"a":1}');
+  });
+});
+
+describe("shared query builders against a store (plan 261 Task 15)", () => {
+  // The live Postgres leg runs the same cases in store-postgres/src/__tests__/postgres-integration.test.ts.
+  it("stores_agree_through_shared_builders (sqlite)", async () => {
+    const store = createSqlitePersistence({ filename: ":memory:" });
+    try {
+      await assertStoresAgreeThroughSharedBuilders(store as unknown as BuilderParityStore);
+    } finally {
+      store.close();
+    }
+  });
+});
+
+describe("shared lease, checkpoint and lifecycle stores (plan 261 Task 16)", () => {
+  // The live Postgres leg runs the same suite in store-postgres/src/__tests__/postgres-integration.test.ts.
+  it("lifecycle_suite_passes_on_both_stores_through_shared_implementation (sqlite)", async () => {
+    const store = createSqlitePersistence({ filename: ":memory:" });
+    try {
+      await assertSharedStoresConform(store as unknown as SharedStoreUnderTest);
+    } finally {
+      store.close();
+    }
   });
 });

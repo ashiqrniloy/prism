@@ -12,11 +12,13 @@ import {
 } from "@agentclientprotocol/sdk";
 import type { Agent, AgentEvent, AgentFinishReason, Decision, JsonObject, PendingDecision, Session } from "@arnilo/prism";
 import { isSessionNotFound } from "@arnilo/prism";
+import { clipUtf8, elicitWith } from "@arnilo/prism-hosts/kit";
 import manifest from "../../package.json" with { type: "json" };
+import { type AcpCapabilitiesSource, resolveAcpAgentCapabilities } from "./capabilities.js";
 import { AcpError } from "./errors.js";
 import { type AcpLimitOptions, type ResolvedAcpLimits, resolveAcpLimits } from "./limits.js";
 import { createAcpEventMapper } from "./mapper.js";
-import { decisionForPermission, elicitationRequest, PERMISSION_OPTIONS } from "./permission.js";
+import { decisionForPermission, PERMISSION_OPTIONS } from "./permission.js";
 import { projectAcpPrompt } from "./prompt.js";
 import { bindAcpSession, type ElicitRequest, type ElicitResult, isAcpHost, unbindAcpSession } from "./session-map.js";
 
@@ -64,6 +66,18 @@ export function serveAcp(prism: Agent, options: ServeAcpOptions): ServeAcpHandle
   let authorized = false;
   let opened = false;
 
+  // What this server serves, as capability seams: `session/load` opens a stored id. `session/close` is
+  // always served. The advertisement is built from these, so it cannot claim a method with no handler.
+  const served = {
+    sessions: {
+      load: async ({ sessionId }: { readonly sessionId?: string }) => {
+        if (sessionId === undefined) throw RequestError.invalidParams(undefined, "sessionId is required");
+        return { session: await openStored(prism, sessionId) };
+      },
+    },
+  } satisfies AcpCapabilitiesSource;
+  const agentCapabilities = resolveAcpAgentCapabilities(served);
+
   const app = agent({ name: "prism" });
   app.onRequest(methods.agent.initialize, async (ctx) => {
     opened = true;
@@ -73,7 +87,7 @@ export function serveAcp(prism: Agent, options: ServeAcpOptions): ServeAcpHandle
     elicitation = ctx.params.clientCapabilities?.elicitation != null;
     return {
       protocolVersion: PROTOCOL_VERSION,
-      agentCapabilities: { loadSession: true },
+      agentCapabilities,
       agentInfo: { name: "prism", version: manifest.version },
     };
   });
@@ -88,7 +102,7 @@ export function serveAcp(prism: Agent, options: ServeAcpOptions): ServeAcpHandle
   app.onRequest(methods.agent.session.load, async (ctx) => {
     assertAuthorized(authorized, opened);
     rejectMcpServers(ctx.params.mcpServers);
-    const session = await openStored(prism, ctx.params.sessionId);
+    const { session } = await served.sessions.load({ sessionId: ctx.params.sessionId });
     await remember(session, ctx.client);
     await replay(ctx.client, session);
     await publishCommands(ctx.client, session);
@@ -107,6 +121,19 @@ export function serveAcp(prism: Agent, options: ServeAcpOptions): ServeAcpHandle
     }
     const stopReason = await runPrompt(session, text, ctx.client, ctx.signal);
     return { stopReason };
+  });
+  app.onRequest(methods.agent.session.close, async (ctx) => {
+    assertAuthorized(authorized, opened);
+    const session = sessions.get(ctx.params.sessionId);
+    if (!session) throw RequestError.invalidParams(undefined, "unknown session");
+    sessions.delete(session.id);
+    cancelled.delete(session.id);
+    for (const wake of cancelWaiters.get(session.id) ?? []) wake();
+    cancelWaiters.delete(session.id);
+    unbindAcpSession(host, session.id);
+    session.abort();
+    await session.close().catch(() => undefined);
+    return {};
   });
   app.onNotification(methods.agent.session.cancel, (ctx) => {
     const session = sessions.get(ctx.params.sessionId);
@@ -149,7 +176,7 @@ export function serveAcp(prism: Agent, options: ServeAcpOptions): ServeAcpHandle
         notify: async (text) => {
           await send(client, session.id, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: clip(text) } });
         },
-        elicit: (request) => elicit(client, session.id, request),
+        elicit: (request) => elicitClient(client, session.id, request),
         cancelPermission: () => cancelled.add(session.id),
       });
     }
@@ -170,8 +197,9 @@ export function serveAcp(prism: Agent, options: ServeAcpOptions): ServeAcpHandle
     let pending: readonly PendingDecision[] | undefined;
     let stop: "end_turn" | "max_tokens" | "max_turn_requests" | "refusal" | "cancelled" = "end_turn";
     let failed: string | undefined;
+    let sent = 0;
+    let truncated = false;
     const consume = async (events: AsyncIterable<AgentEvent>): Promise<void> => {
-      let sent = 0;
       for await (const event of events) {
         if (cancelled.has(session.id) || signal.aborted) {
           stop = "cancelled";
@@ -188,8 +216,15 @@ export function serveAcp(prism: Agent, options: ServeAcpOptions): ServeAcpHandle
         if (event.type === "run.completed") {
           stop = event.status === "completed" || !event.stopReason ? "end_turn" : STOP[event.stopReason];
         }
-        if (sent >= limits.maxStreamEvents) continue;
+        if (truncated) continue;
         for (const update of await mapper.map(event)) {
+          if (sent >= limits.maxStreamEvents) {
+            // One notice, then drop: the client sees that its output is incomplete, not a silent stop.
+            truncated = true;
+            const text = `output truncated at ${limits.maxStreamEvents} events`;
+            await send(client, session.id, { sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+            break;
+          }
           await send(client, session.id, update);
           sent += 1;
         }
@@ -281,42 +316,25 @@ export function serveAcp(prism: Agent, options: ServeAcpOptions): ServeAcpHandle
   }
 
   function clip(value: string): string {
-    const redacted = prism.config.redactor?.redact(value) ?? value;
-    if (Buffer.byteLength(redacted, "utf8") <= limits.maxTextBytes) return redacted;
-    return redacted.slice(0, limits.maxTextBytes);
+    return clipUtf8(prism.config.redactor?.redact(value) ?? value, limits.maxTextBytes);
   }
 
   async function send(client: AgentContext, sessionId: string, update: SessionUpdate): Promise<void> {
     await client.notify(methods.client.session.update, { sessionId, update });
   }
 
-  async function elicit(client: AgentContext, sessionId: string, request: ElicitRequest): Promise<ElicitResult> {
-    const schema =
-      request.kind === "confirm"
-        ? { type: "object" as const, properties: { approved: { type: "boolean" as const } }, required: ["approved"] }
-        : request.kind === "select"
-          ? {
-              type: "object" as const,
-              properties: { value: { type: "string" as const, enum: (request.options ?? []).map((option) => option.value) } },
-              required: ["value"],
-            }
-          : { type: "object" as const, properties: { value: { type: "string" as const } }, required: ["value"] };
-    try {
-      const response = await client.request(
-        methods.client.elicitation.create,
-        elicitationRequest(sessionId, clip(request.title), request.detail ? clip(request.detail) : undefined, schema as never),
-      );
-      if (response.action !== "accept") return { status: "dismissed" };
-      const content = response.content;
-      if (request.kind === "confirm") {
-        const approved = content && typeof content === "object" && "approved" in content ? content.approved === true : false;
-        return approved ? { status: "answered", value: true } : { status: "dismissed" };
-      }
-      const value = content && typeof content === "object" && "value" in content ? content.value : undefined;
-      return typeof value === "string" ? { status: "answered", value } : { status: "dismissed" };
-    } catch {
-      return { status: "unavailable" };
-    }
+  function elicitClient(client: AgentContext, sessionId: string, request: ElicitRequest): Promise<ElicitResult> {
+    return elicitWith(
+      request,
+      (form) =>
+        client.request(methods.client.elicitation.create, {
+          mode: "form",
+          message: form.message,
+          requestedSchema: form.requestedSchema as never,
+          sessionId,
+        }),
+      { clip },
+    );
   }
 }
 

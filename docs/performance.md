@@ -84,6 +84,49 @@ Measured 2026-11-15, Bun 1.4.4, Linux x64, load average ~30 (best-of timings; Ta
 
 Gates: `benchmark_byte_accounting_budget` (`scripts/benchmark-session-turn.test.mjs`) holds the kernel-side sized/serialized time ratio under `scripts/budgets.json#byteAccounting.ceilings.maxSizedToSerializedRatio` (0.2, the plan's ≥ 80% drop), and `sse_large_frame_in_small_chunks_is_linear` (`src/__tests__/provider-transport.test.ts`) checks that a 4× larger frame costs well under 16× (quadratic) the time.
 
+## Per-run cost on a long branch (plan 255 Task 11)
+
+A run's kernel work no longer grows with the branch the way it did. Before, every run start and every provider
+request walked the whole branch several times. Now:
+
+- **History repair.** The repair that answers unanswered tool calls in the provider view is kept on the session
+  across runs. A run start walks only the entries appended since the last run. Checkout, a tip moved by another
+  writer, a compaction, or a resume whose suspension owns calls repairs the whole branch again. Each run's
+  tool-call id set reads the kept branch ids without copying them.
+- **Capability check.** `assertMessagesSupportModelCapabilities` reads nothing when the model declares no
+  input modalities. Otherwise it walks messages and blocks in place, with no copies.
+- **Request bytes.** The `maxRequestBytes` charge reuses the previous request's part sizes for a part that is the
+  same object at the same position. Only new parts go through the identity memo.
+- **Snapshot appends.** `extendSnapshot` builds `entries` and `messages` on first read, in one copy, rather than
+  copying three arrays per append.
+- **Request assembly.** The input builder copies the history once, into the request array. The tool-declaration
+  estimate for the compaction vote is kept per `tools` array and measured only when the vote reads it. The vote's
+  branch estimate is kept per snapshot and carried across appends.
+
+Measured 2026-12-12, Bun 1.4.5, Linux x64, load average ~3–6. Probe `kernel-run/p7.ts`: an instant provider,
+compaction off, limits off, and one tool call plus one answer per run (4 entries per run).
+
+| Branch | Before (ms per run) | After (ms per run) |
+| --- | --- | --- |
+| ~400 entries (runs 1–100) | 0.99 | 0.86–1.06 |
+| ~8,000 entries (runs 1,001–2,000) | 4.39 | 0.73–0.98 |
+| ~12,000 entries (runs 2,001–3,000) | 8.85 | 1.13–1.59 |
+
+What still grows is a few linear passes per request: the request array itself, its byte charge, and the
+provider view's copy. Each is a pointer copy or an identity compare per message.
+
+Gates:
+
+- `per_run_cost_growth_is_bounded` (`src/__tests__/run-cost-growth.test.ts`) runs in the serial timing stage. It
+  holds the median run at ~8,000 entries to at most 3× the median at ~400 entries, after a JIT warm-up. Measured
+  2.05–2.35×.
+- `scripts/budgets.json#sessionTurnOverhead.ceilings.maxGrowthRatio` is 2.5 for both stores (was 10). Measured
+  memory 0.60–0.78 and SQLite 0.92–1.22.
+
+## Provider media: resolved once per session (plan 257 Task 10)
+
+The Anthropic Messages codec, the Ollama Cloud native body and the System One provider used to decode every base64 media block in the history and fetch every URL image again on every request, and again on every retry, one item after another. A 40-turn session with 20 screenshots decoded and re-encoded all 20 each turn. Each provider instance now keeps a media cache (`docs/provider-kit.md`, Media cache), so per-request media work is O(new media) instead of O(media in history). A data block resolves once while the session hands the codec the same object. In steady state that is at most twice per block per process: once in the run that appended it, and once at the next run, which reads it from the session snapshot. A URL image is fetched once per session; at most 32 URL entries are kept per provider instance. URL fetches that miss the cache run four at a time.
+
 ## Long sessions: tail snapshots (plan 230 Task 3)
 
 A session snapshot (each run, `messages()`, and the open of `agent.session({ id })`) reads the branch from its
@@ -127,8 +170,8 @@ Measured 2026-11-18, Bun 1.4.4, Linux x64 (`contextWindow: 16000`, `payloadBytes
 | JSONL (comparison) | 10 × 50 (500 turns) | 9 | 12.6933 → 13.8433 ms | 1.091× | 9.20 → 11.28 MiB (+22.68%, run 5 → 10) | 11.344 (8.417 → 17.200, 2.044×) |
 
 Compaction reads the branch from `snapshot()` rather than reading the whole branch from root to leaf,
-and run teardown clears per-run buffers (`activeRunMessages`, `activeRunSkills`, `tailSegments`, and
-`activeDurable` on terminal runs) when a run ends. The JSONL store has no `readBranchPath` and caches
+and run teardown drops the run's whole `RunScope` (its messages, skills and prompt tail), plus the session's
+`durable` state on terminal runs, when a run ends. The JSONL store has no `readBranchPath` and caches
 every entry of a session in memory, so store reads and retained heap grow linearly with session length;
 use SQLite or Postgres for long-running jobs.
 

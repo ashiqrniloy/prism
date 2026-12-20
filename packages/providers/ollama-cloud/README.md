@@ -113,6 +113,8 @@ serves them two ways:
 capabilities, context window, and thinking levels. Cost is `1 + N` free metadata requests; pass a
 static `models:` catalog in production to avoid it.
 
+A failing `/api/show` keeps that model with the `/api/tags` fields and no limits. A failed discovery (no key, an HTTP error, a `/api/tags` body over `transport.maxCatalogBytes`, default 64 KiB) answers the offline catalog (`ollamaCloudModels`) instead of an empty one.
+
 Every static and discovered model declares `limits.contextWindow` when `/api/show` provides one. A
 model whose window is unknown is left undefined (never guessed) and named in `docs/live-testing.md`'s
 live evidence when encountered.

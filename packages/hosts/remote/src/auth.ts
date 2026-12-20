@@ -1,30 +1,20 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
-import { secrets } from "bun";
+import { randomBytes } from "node:crypto";
+import { resolveTokenRef, TokenRefError } from "@arnilo/prism-hosts/kit";
 import { RemoteError } from "./errors.js";
 
+/** The server token: an omitted ref mints a random 32-byte token; a literal fails `literal_secret`. */
 export function resolveToken(ref?: string): string | Promise<string> {
   if (ref === undefined) return randomBytes(32).toString("hex");
-  if (/^env:[A-Za-z_][A-Za-z0-9_]*$/.test(ref)) {
-    const value = process.env[ref.slice(4)];
-    if (value) return value;
-    throw new RemoteError("unauthorized", "token reference unavailable");
+  try {
+    const value = resolveTokenRef(ref);
+    return typeof value === "string" ? value : value.catch((error: unknown) => Promise.reject(remoteTokenError(error)));
+  } catch (error) {
+    throw remoteTokenError(error);
   }
-  if (/^keyring:.+$/.test(ref)) {
-    return secrets.get({ service: "prism", name: ref.slice(8) }).then(
-      (value) => {
-        if (!value) throw new RemoteError("unauthorized", "token reference unavailable");
-        return value;
-      },
-      () => {
-        throw new RemoteError("unauthorized", "token reference unavailable");
-      },
-    );
-  }
-  throw new RemoteError("literal_secret", "literal_secret: token must be an env: or keyring: reference");
 }
 
-export function bearerMatches(request: Request, token: string): boolean {
-  const actual = Buffer.from(request.headers.get("authorization") ?? "");
-  const expected = Buffer.from(`Bearer ${token}`);
-  return actual.length === expected.length && timingSafeEqual(actual, expected);
+function remoteTokenError(error: unknown): RemoteError {
+  if (error instanceof TokenRefError && error.reason === "literal")
+    return new RemoteError("literal_secret", "literal_secret: token must be an env: or keyring: reference");
+  return new RemoteError("unauthorized", "token reference unavailable");
 }

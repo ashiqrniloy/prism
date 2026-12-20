@@ -230,12 +230,12 @@ describe("module specifiers", () => {
       `#!/bin/sh\nif [ "$1" = add ]; then\n  printf '%s\\n' "$@" > '${log}'\n  exec '${process.execPath}' add --ignore-scripts 'file:${packed}'\nfi\nexec '${process.execPath}' "$@"\n`,
     );
     await chmod(bun, 0o755);
-    const entry = await install("@acme/bundle/nested/two@latest", { root, scope: "project", bun });
+    const entry = await install("@acme/bundle/nested/two@^1.0.0", { root, scope: "project", bun });
     assert.deepEqual((await readFile(log, "utf8")).trim().split("\n"), [
       "add",
       "--ignore-scripts",
       "--backend=copyfile",
-      "@acme/bundle@latest",
+      "@acme/bundle@^1.0.0",
     ]);
     assert.equal(entry.name, "@acme/bundle/nested/two");
     assert.equal(entry.version, "^1.0.0");

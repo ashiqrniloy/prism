@@ -180,13 +180,23 @@ redacted `error` event (`afterOutput` does not apply). `done.stopReason` lands o
 Transience is read from the structured fields of the `ErrorInfo` the failure carries, never from its message
 (`isTransientErrorInfo`):
 
-- **Never retried:** `name: "AbortError"` (the run's own abort), and `failureClass` `quota`, `auth`, `permanent`
-  or `context_overflow`.
+- **Never retried:** `name: "AbortError"` (the run's own abort), and `failureClass` `quota`, `auth` or
+  `context_overflow`, whatever codes the host lists.
+- **Retried when the host lists the code:** a `code` in `createDefaultRetryPolicy({ transientCodes })` is
+  retried even when its class is `permanent`, so `transientCodes: [409]` retries a 409. It cannot override the
+  classes above: `transientCodes: [401]` still never retries a revoked key.
+- **Never retried otherwise:** `failureClass` `permanent` (any 4xx other than 408, 425 and 429). The default
+  code table below does not override it.
 - **Retried:** a `code` of 408, 425, 429, 500, 502, 503 or 504; a network code (`ECONNRESET`, `ECONNREFUSED`,
   `ECONNABORTED`, `ETIMEDOUT`, `EAI_AGAIN`, `ENETUNREACH`, `ENOTFOUND`, `EPIPE`, `UND_ERR_CONNECT_TIMEOUT`,
   which covers what Bun's `fetch` throws for a reset, a refused connection and a DNS failure); or `failureClass`
-  `transient` or `rate_limited`.
-- **Anything else is final**, including 409 and a failure that only *says* "timeout" or "unavailable".
+  `transient` or `rate_limited`. The classifier calls 408 (request timeout; OpenRouter answers it for an
+  upstream timeout) and 425 (too early) `transient`.
+- **Anything else is final**, including an unlisted 409 and a failure that only *says* "timeout" or "unavailable".
+
+```ts
+retry: { policy: createDefaultRetryPolicy({ transientCodes: [409] }) } // 409 retried; 401 still auth, not retried
+```
 
 Quota is excluded deliberately: the same attempt spends the same allowance and cannot succeed until the caller
 acts. A `429` is `quota` only on structured evidence: a known quota code (`insufficient_quota`, `quota_exceeded`,
@@ -201,7 +211,8 @@ backs off. Trade-off: a quota a provider reports in none of these forms is retri
 more requests before the run fails (full table in [provider-kit](provider-kit.md#provider-failure-classes)).
 
 **Cost.** A successful turn costs nothing extra. A turn that keeps failing costs at most `maxAttempts - 1`
-(by default three) more provider requests, each billed like the first. A stream that drops after output costs
+(by default three) more provider requests, each billed like the first; that includes a 408/425, and any
+status the host lists in `transientCodes`. A stream that drops after output costs
 one more request and re-bills that turn's input tokens. Usage the provider reported for a failed attempt is
 recorded once; an attempt that reported none and is retried projects no estimate (the retry is metered), while
 a final failure keeps its estimate. Set `retry: false`, `afterOutput: false`, or a lower `maxAttempts`, to cap

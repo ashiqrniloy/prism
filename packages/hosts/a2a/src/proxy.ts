@@ -6,7 +6,6 @@ import type {
   ErrorInfo,
   EventOrigin,
   HostUi,
-  HostUiRequest,
   HostUiResponse,
   JsonObject,
   Message,
@@ -15,8 +14,9 @@ import type {
   RunResult,
   Session,
 } from "@arnilo/prism";
-import type { A2ATransport } from "./connect.js";
+import { decisionForAnswer, requestForPending } from "@arnilo/prism-hosts/kit";
 import {
+  type A2AArtifact,
   type A2AMessage,
   type A2APart,
   type A2AStreamResponse,
@@ -29,6 +29,7 @@ import {
   readPendingParts,
   TERMINAL_STATES,
 } from "./codec.js";
+import type { A2ATransport } from "./connect.js";
 import { A2AClientError, A2AError } from "./errors.js";
 import type { ResolvedA2ALimits } from "./limits.js";
 
@@ -142,36 +143,6 @@ function inputParts(input: Input, maxParts: number): { parts: A2APart[]; message
   return { parts, message: { role: "user", content } };
 }
 
-function requestFor(sessionId: string, pending: PendingDecision): HostUiRequest {
-  if (pending.kind === "elicitation") {
-    return {
-      kind: "input",
-      sessionId,
-      title: pending.reason,
-      ...(pending.elicitationSchema ? { detail: JSON.stringify(pending.elicitationSchema) } : {}),
-    };
-  }
-  return { kind: "confirm", sessionId, title: `Approve ${pending.scope.toolName ?? "tool call"}`, detail: pending.reason };
-}
-
-/** A host answer as a decision, or `undefined` to leave it pending (the run then suspends). */
-function decisionFrom(pending: PendingDecision, answer: HostUiResponse): Decision | undefined {
-  if (answer.status === "unavailable") return undefined;
-  if (pending.kind === "elicitation") {
-    if (answer.status !== "answered" || typeof answer.value !== "string") return undefined;
-    try {
-      const parsed: unknown = JSON.parse(answer.value);
-      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
-      return { approvalId: pending.approvalId, outcome: "allow_once", elicitation: parsed as JsonObject };
-    } catch {
-      return undefined;
-    }
-  }
-  if (answer.status === "dismissed") return { approvalId: pending.approvalId, outcome: "reject_once" };
-  if (typeof answer.value !== "boolean") return undefined;
-  return { approvalId: pending.approvalId, outcome: answer.value ? "allow_once" : "reject_once" };
-}
-
 /**
  * The proxy `Session` for one A2A context. `run`/`stream` send one message and follow the task it starts;
  * `resume` answers a `TASK_STATE_INPUT_REQUIRED` task; `abort` sends `CancelTask`. Members with no A2A
@@ -259,18 +230,17 @@ export function createA2ASession(env: A2AProxyEnv, state: A2AContextState, onClo
 
     const appended: Message[] = kickoff.user ? [kickoff.user] : [];
     if (kickoff.user) state.messages.push(kickoff.user);
-    let text = "";
     let runId: string | undefined;
     let failure: ErrorInfo | undefined;
     const emit = (event: AgentEvent): AgentEvent => {
       for (const entry of subscribers) entry.push(event);
       return event;
     };
-    const appendText = (chunk: string): string => {
-      const clean = scrub(chunk);
-      if (text.length + clean.length <= limits.maxResponseBytes) text += clean;
-      return clean;
-    };
+    const reply = replyText(scrub, limits.maxResponseBytes);
+    // Artifacts a resumed task already had before this segment: the earlier run reported them.
+    let baseline: ReadonlySet<string> | undefined;
+    let cut = false;
+    let finalFromSnapshot = false;
 
     try {
       let frames: AsyncIterable<A2AStreamResponse> = send(kickoff.message, signal);
@@ -279,13 +249,16 @@ export function createA2ASession(env: A2AProxyEnv, state: A2AContextState, onClo
           if ("task" in frame) {
             run.taskId ??= frame.task.id;
             const status = frame.task.status;
-            if ((TERMINAL_STATES.has(status.state) || INTERRUPTED_STATES.has(status.state)) && text.length === 0) {
-              for (const artifact of frame.task.artifacts ?? []) appendText(partsText(artifact.parts));
-            }
-            if (TERMINAL_STATES.has(status.state) || INTERRUPTED_STATES.has(status.state)) {
+            const ended = TERMINAL_STATES.has(status.state) || INTERRUPTED_STATES.has(status.state);
+            baseline ??=
+              kickoff.resumed && !ended ? new Set((frame.task.artifacts ?? []).map((artifact) => artifact.artifactId)) : new Set();
+            reply.snapshot(frame.task.artifacts ?? [], baseline);
+            if (ended) {
               run.final = { state: status.state, ...(status.message ? { message: status.message } : {}) };
+              finalFromSnapshot = true;
             }
           } else if ("statusUpdate" in frame) {
+            baseline ??= new Set();
             run.taskId ??= frame.statusUpdate.taskId;
             const status = frame.statusUpdate.status;
             if (TERMINAL_STATES.has(status.state) || INTERRUPTED_STATES.has(status.state)) {
@@ -293,7 +266,7 @@ export function createA2ASession(env: A2AProxyEnv, state: A2AContextState, onClo
             }
           } else if ("message" in frame) {
             // A message-only reply: the peer answered without a task.
-            appendText(partsText(frame.message.parts));
+            reply.put("", partsText(frame.message.parts), true);
             run.final = { state: "TASK_STATE_COMPLETED" };
           }
           if (runId === undefined) {
@@ -301,7 +274,9 @@ export function createA2ASession(env: A2AProxyEnv, state: A2AContextState, onClo
             yield emit(tag({ type: "run.started", sessionId, runId, ...(kickoff.resumed ? { resumed: true } : {}) }));
           }
           if ("artifactUpdate" in frame) {
-            const chunk = appendText(partsText(frame.artifactUpdate.artifact.parts));
+            baseline ??= new Set();
+            const update = frame.artifactUpdate;
+            const chunk = reply.put(update.artifact.artifactId, partsText(update.artifact.parts), update.append === true);
             if (chunk.length > 0) yield emit(tag({ type: "message.delta", sessionId, runId, content: { type: "text", text: chunk } }));
           }
           if (run.final) break;
@@ -310,6 +285,7 @@ export function createA2ASession(env: A2AProxyEnv, state: A2AContextState, onClo
           const decisions = await askHost(env.ui, sessionId, readPendingParts(run.final.message));
           if (decisions) {
             run.final = undefined;
+            finalFromSnapshot = false;
             frames = send(decisionsMessage(randomUUID(), run.taskId, sessionId, decisions), signal);
             continue;
           }
@@ -317,7 +293,17 @@ export function createA2ASession(env: A2AProxyEnv, state: A2AContextState, onClo
         if (run.final) break;
         if (!run.taskId) throw new A2AClientError("a2a_invalid_response", "The peer ended the response before naming a task");
         signal.throwIfAborted();
+        cut = true;
         frames = recover(run.taskId, signal);
+      }
+      // After a cut the final status carried no artifacts: read the terminal snapshot once, so deltas sent while
+      // no stream was open are not missing from the final text.
+      if (cut && !finalFromSnapshot && run.taskId) {
+        const task = await transport
+          .call("GetTask", { id: run.taskId }, signal)
+          .then((value) => parseA2ATask(value, limits.maxParts))
+          .catch(() => undefined);
+        if (task) reply.snapshot(task.artifacts ?? [], baseline ?? new Set());
       }
     } catch (error) {
       if (run.canceled || run.timedOut) {
@@ -335,6 +321,7 @@ export function createA2ASession(env: A2AProxyEnv, state: A2AContextState, onClo
     }
 
     runId ??= run.taskId ?? `a2a-failed-${randomUUID()}`;
+    const text = reply.text();
     let message: Message | undefined;
     if (text.length > 0) {
       message = { role: "assistant", content: [{ type: "text", text }] };
@@ -344,7 +331,9 @@ export function createA2ASession(env: A2AProxyEnv, state: A2AContextState, onClo
     }
     const base = { sessionId, runId, text, content: message?.content ?? [], ...(message ? { message } : {}), messages: appended };
     let result: RunResult;
-    state.task = undefined;
+    // The pending task stays until the task reaches a final state (or this run canceled it), so a resume that
+    // failed in transit can be retried; an interrupted state replaces it below.
+    if (run.canceled || run.timedOut || (!failure && run.final && TERMINAL_STATES.has(run.final.state))) state.task = undefined;
     const finalState = run.canceled ? "TASK_STATE_CANCELED" : run.timedOut || failure ? undefined : run.final?.state;
     const statusText = run.final?.message ? scrub(partsText(run.final.message.parts)).slice(0, 2048) : "";
     if (finalState === "TASK_STATE_COMPLETED") {
@@ -476,6 +465,9 @@ export function createA2ASession(env: A2AProxyEnv, state: A2AContextState, onClo
       closeSubscribers(false);
       onClose();
     },
+    [Symbol.asyncDispose]() {
+      return session.close();
+    },
     async messages() {
       return [...state.messages];
     },
@@ -508,17 +500,54 @@ export function createA2ASession(env: A2AProxyEnv, state: A2AContextState, onClo
   };
 }
 
+/**
+ * The reply text, one piece per artifact id in task order. A delta appends to (or starts) its artifact; a task
+ * snapshot holds the closed artifacts in full and replaces their pieces. The whole text stays under `maxBytes`.
+ */
+function replyText(scrub: (text: string) => string, maxBytes: number) {
+  let pieces = new Map<string, string>();
+  let size = 0;
+  return {
+    put(id: string, value: string, append: boolean): string {
+      const clean = scrub(value);
+      const before = pieces.get(id) ?? "";
+      const next = append ? before + clean : clean;
+      if (size - before.length + next.length <= maxBytes) {
+        size += next.length - before.length;
+        pieces.set(id, next);
+      }
+      return clean;
+    },
+    snapshot(artifacts: readonly A2AArtifact[], baseline: ReadonlySet<string>): void {
+      const ordered = new Map<string, string>();
+      for (const artifact of artifacts) {
+        if (!baseline.has(artifact.artifactId)) ordered.set(artifact.artifactId, scrub(partsText(artifact.parts)));
+      }
+      if (ordered.size === 0) return;
+      for (const [id, piece] of pieces) if (!ordered.has(id)) ordered.set(id, piece);
+      let total = 0;
+      for (const piece of ordered.values()) total += piece.length;
+      if (total > maxBytes) return;
+      pieces = ordered;
+      size = total;
+    },
+    text(): string {
+      return [...pieces.values()].join("");
+    },
+  };
+}
+
 async function askHost(ui: HostUi, sessionId: string, pending: readonly PendingDecision[]): Promise<Decision[] | undefined> {
   if (pending.length === 0) return undefined;
   const decisions: Decision[] = [];
   for (const decision of pending) {
     let answer: HostUiResponse;
     try {
-      answer = await ui.request(requestFor(sessionId, decision));
+      answer = await ui.request(requestForPending(sessionId, decision).request);
     } catch {
       return undefined;
     }
-    const mapped = decisionFrom(decision, answer);
+    const mapped = decisionForAnswer(decision, answer);
     if (!mapped) return undefined;
     decisions.push(mapped);
   }

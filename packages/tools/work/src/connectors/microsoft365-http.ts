@@ -1,10 +1,12 @@
-import { type JsonObject, type MediaHostnameResolver } from "@arnilo/prism";
+import { type JsonObject, type MediaHostnameResolver, type ToolExecutionContext } from "@arnilo/prism";
 import { type ArtifactBodyStore } from "@arnilo/prism/artifacts";
 import type { CheckpointStore } from "@arnilo/prism-extensions/workflows";
-import { createCheckpointWorkDraftStore, createMemoryWorkDraftStore } from "./drafts.js";
+import type { WorkSandboxFilesystem } from "../tools/filesystem.js";
+import { asRecord, optInteger, optString, reqString } from "./args.js";
+import { draftMethods, selectDraftStore } from "./draft-methods.js";
 import { WorkToolError } from "./errors.js";
 import { assertContentHash, readUploadBytes } from "./file-bytes.js";
-import { createWorkHttpClient } from "./http.js";
+import { createWorkHttpClient, type WorkHttpClient } from "./http.js";
 import { type AgentIdentity, assertIdentityActive } from "./identity.js";
 import { resolveWorkLimits } from "./limits.js";
 import { DEFAULT_M365_OPS } from "./microsoft365.js";
@@ -32,6 +34,8 @@ export interface Microsoft365HttpAdapterOptions {
   readonly draftStore?: WorkDraftStore;
   readonly checkpoints?: CheckpointStore;
   readonly bodies?: ArtifactBodyStore;
+  /** The contained filesystem an upload's `filePath` is re-resolved and read through; without it `filePath` is refused. */
+  readonly filesystem?: WorkSandboxFilesystem;
   readonly ephemeralDrafts?: boolean;
 }
 
@@ -49,7 +53,7 @@ export function createMicrosoft365HttpAdapter(options: Microsoft365HttpAdapterOp
   assertIdentityActive(options.identity);
   const limits = resolveWorkLimits(options.limits);
   const allowedOps = new Set<Microsoft365Op>(options.allowedOps ?? [...DEFAULT_M365_OPS, "file.get"]);
-  const request = createWorkHttpClient({
+  const requestsFor = createWorkHttpClient({
     identity: options.identity,
     tokenProvider: options.tokenProvider,
     accessEnvVar: options.accessEnvVar,
@@ -65,22 +69,19 @@ export function createMicrosoft365HttpAdapter(options: Microsoft365HttpAdapterOp
     throw new WorkToolError("ERR_PRISM_WORK_INPUT", "downloadHosts must be an array of hostnames");
   }
   const downloadHosts = [...(options.downloadHosts ?? GRAPH_DOWNLOAD_HOSTS)];
-  const draftStore: WorkDraftStore =
-    options.draftStore ??
-    (options.checkpoints
-      ? createCheckpointWorkDraftStore({ checkpoints: options.checkpoints, bodies: options.bodies, limits: options.limits })
-      : createMemoryWorkDraftStore({ ephemeral: options.ephemeralDrafts ?? true }));
+  const draftStore = selectDraftStore(options);
   let readyVersion: string | undefined;
 
   const assertAllowed = (op: Microsoft365Op) => {
     if (!allowedOps.has(op)) throw new WorkToolError("ERR_PRISM_WORK_CAPABILITY", `Operation ${op} not allowed for this identity`);
   };
-  const ensureReady = async (signal?: AbortSignal): Promise<string> => {
-    if (readyVersion) return readyVersion;
+  const ensureReady = async (signal?: AbortSignal, caller?: ToolExecutionContext): Promise<string> => {
+    if (!caller && readyVersion) return readyVersion;
     assertAllowed("version");
-    const profile = asRecord(await request({ url: graphUrl("/me?$select=id,userPrincipalName"), signal }));
-    readyVersion = string(profile?.userPrincipalName) ?? string(profile?.id) ?? "microsoft365";
-    return readyVersion;
+    const profile = asRecord(await requestsFor(caller)({ url: graphUrl("/me?$select=id,userPrincipalName"), signal }));
+    const account = string(profile?.userPrincipalName) ?? string(profile?.id) ?? "microsoft365";
+    if (!caller) readyVersion = account;
+    return account;
   };
 
   return {
@@ -89,13 +90,15 @@ export function createMicrosoft365HttpAdapter(options: Microsoft365HttpAdapterOp
     allowedOps,
     draftStore,
     ensureReady,
-    async runOp(op, args, signal) {
+    async runOp(op, args, signal, caller) {
       assertAllowed(op);
+      const request = requestsFor(caller);
+      const list = async (url: URL) => graphPage(await request({ url, signal }), url);
       switch (op) {
         case "version":
-          return ensureReady(signal);
+          return ensureReady(signal, caller);
         case "mail.list":
-          return request({ url: listUrl(mailPath(args), args, limits.maxItemsPerPage), signal });
+          return list(listUrl(mailPath(args), args, limits.maxItemsPerPage));
         case "mail.get":
           return request({
             url: graphUrl(`${userPath(args)}/messages/${encodeURIComponent(reqString(args, "id"))}`),
@@ -112,7 +115,7 @@ export function createMicrosoft365HttpAdapter(options: Microsoft365HttpAdapterOp
             signal,
           });
         case "calendar.list":
-          return request({ url: calendarListUrl(args, limits.maxItemsPerPage), signal });
+          return list(calendarListUrl(args, limits.maxItemsPerPage));
         case "calendar.add":
           return request({
             url: calendarPath(args),
@@ -127,7 +130,7 @@ export function createMicrosoft365HttpAdapter(options: Microsoft365HttpAdapterOp
           });
         case "file.list":
           safeResourceUrl(reqString(args, "webUrl"), "webUrl");
-          return request({ url: listUrl(`${graphDriveItem(args, "folderUrl").path}/children`, args, limits.maxItemsPerPage), signal });
+          return list(listUrl(`${graphDriveItem(args, "folderUrl").path}/children`, args, limits.maxItemsPerPage));
         case "file.get":
           return request({
             url: graphUrl(`/me/drive/items/${encodeURIComponent(reqString(args, "id"))}/content`),
@@ -137,13 +140,13 @@ export function createMicrosoft365HttpAdapter(options: Microsoft365HttpAdapterOp
             signal,
           });
         case "file.add":
-          return uploadFile(request, args, limits, options.bodies, signal);
+          return uploadFile(request, args, limits, options.bodies, options.filesystem, signal);
         case "file.copy":
           return copyFile(request, args, signal);
         case "file.share":
           return createOrganizationLink(request, args, signal);
         case "todo.list":
-          return request({ url: listUrl(`${todoListPath(args)}/tasks`, args, limits.maxItemsPerPage), signal });
+          return list(listUrl(`${todoListPath(args)}/tasks`, args, limits.maxItemsPerPage));
         case "todo.add":
           return request({
             url: graphUrl(`${todoListPath(args)}/tasks`),
@@ -161,10 +164,7 @@ export function createMicrosoft365HttpAdapter(options: Microsoft365HttpAdapterOp
             signal,
           });
         case "planner.list":
-          return request({
-            url: listUrl(`/planner/plans/${encodeURIComponent(reqString(args, "planId"))}/tasks`, args, limits.maxItemsPerPage),
-            signal,
-          });
+          return list(listUrl(`/planner/plans/${encodeURIComponent(reqString(args, "planId"))}/tasks`, args, limits.maxItemsPerPage));
         case "planner.add":
           return request({
             url: graphUrl("/planner/tasks"),
@@ -191,35 +191,7 @@ export function createMicrosoft365HttpAdapter(options: Microsoft365HttpAdapterOp
         }
       }
     },
-    createDraft(op, payload, draftOpts) {
-      assertAllowed(op);
-      return draftStore.createDraft({
-        draftId: draftOpts?.draftId,
-        provider: "microsoft365",
-        op,
-        identity: options.identity,
-        payload,
-        policyRevision: draftOpts?.policyRevision,
-      });
-    },
-    getDraft(draftId) {
-      return draftStore.getDraft({ draftId, identity: options.identity, provider: "microsoft365" });
-    },
-    updateDraft(draftId, payload, draftOpts) {
-      return draftStore.updateDraft({
-        draftId,
-        identity: options.identity,
-        payload,
-        expectedRevision: draftOpts?.expectedRevision,
-        expectedConcurrencyToken: draftOpts?.concurrencyToken,
-      });
-    },
-    approveDraft(approval) {
-      return draftStore.approveDraft({ draftId: approval.draftId, identity: options.identity, approval });
-    },
-    markDraft(draftId, status, concurrencyToken) {
-      return draftStore.markDraft({ draftId, identity: options.identity, status, concurrencyToken });
-    },
+    ...draftMethods(draftStore, options.identity, "microsoft365", assertAllowed),
   };
 }
 
@@ -267,13 +239,55 @@ function calendarListUrl(args: JsonObject, maxItems: number): URL {
     url.searchParams.set("endDateTime", end);
   }
   url.searchParams.set("$top", boundedPageSize(args, maxItems));
+  setPageToken(url, args);
   return url;
 }
 
 function listUrl(path: string, args: JsonObject, maxItems: number): URL {
   const url = graphUrl(path);
   url.searchParams.set("$top", boundedPageSize(args, maxItems));
+  setPageToken(url, args);
   return url;
+}
+
+/**
+ * Graph page tokens (plan 265 Task 6): the next link's `$skiptoken` value as `t:<value>`, or its
+ * `$skip` count as `n:<digits>` (mail lists page with `$skip`). Only the token travels in a cursor;
+ * the next request is rebuilt on the Graph origin from the tool's own arguments.
+ */
+function setPageToken(url: URL, args: JsonObject): void {
+  const token = optString(args, "pageToken");
+  if (token === undefined) return;
+  if (token.startsWith("t:") && token.length > 2) url.searchParams.set("$skiptoken", token.slice(2));
+  else if (/^n:[0-9]{1,9}$/.test(token)) url.searchParams.set("$skip", token.slice(2));
+  else throw new WorkToolError("ERR_PRISM_WORK_INPUT", "cursor is not a cursor this tool returned");
+}
+
+/**
+ * A Graph list response with `@odata.nextLink` replaced by `nextPageToken`. A next link on another
+ * origin or path, or without a page token, is not followed: the page says `truncated: true` instead.
+ */
+function graphPage(raw: unknown, requestUrl: URL): unknown {
+  const rec = asRecord(raw);
+  const link = rec?.["@odata.nextLink"];
+  if (!rec || link === undefined) return raw;
+  const { "@odata.nextLink": _link, ...rest } = rec;
+  const token = typeof link === "string" ? graphPageToken(link, requestUrl) : undefined;
+  return token ? { ...rest, nextPageToken: token } : { ...rest, truncated: true };
+}
+
+function graphPageToken(link: string, requestUrl: URL): string | undefined {
+  let next: URL;
+  try {
+    next = new URL(link);
+  } catch {
+    return undefined;
+  }
+  if (next.origin !== GRAPH_ORIGIN || next.pathname !== requestUrl.pathname || next.username || next.password) return undefined;
+  const skipToken = next.searchParams.get("$skiptoken");
+  if (skipToken) return `t:${skipToken}`;
+  const skip = next.searchParams.get("$skip");
+  return skip && /^[0-9]{1,9}$/.test(skip) ? `n:${skip}` : undefined;
 }
 
 function graphMessage(args: JsonObject): Record<string, unknown> {
@@ -308,13 +322,14 @@ function graphDateTime(value: string): { dateTime: string; timeZone: string } {
 }
 
 async function uploadFile(
-  request: ReturnType<typeof createWorkHttpClient>,
+  request: WorkHttpClient,
   args: JsonObject,
   limits: ReturnType<typeof resolveWorkLimits>,
   bodies: ArtifactBodyStore | undefined,
+  filesystem: WorkSandboxFilesystem | undefined,
   signal?: AbortSignal,
 ): Promise<unknown> {
-  const source = await readUploadBytes(args, bodies, limits.maxFileBytes, signal);
+  const source = await readUploadBytes(args, bodies, limits.maxFileBytes, signal, filesystem);
   assertContentHash(args, source.contentHash);
   const folder = graphDriveItem(args, "folderUrl");
   return request({
@@ -326,7 +341,7 @@ async function uploadFile(
   });
 }
 
-async function copyFile(request: ReturnType<typeof createWorkHttpClient>, args: JsonObject, signal?: AbortSignal): Promise<unknown> {
+async function copyFile(request: WorkHttpClient, args: JsonObject, signal?: AbortSignal): Promise<unknown> {
   const source = graphDriveItem(args, "sourceUrl", true);
   const target = graphDriveItem(args, "targetUrl", true);
   return request({
@@ -338,11 +353,7 @@ async function copyFile(request: ReturnType<typeof createWorkHttpClient>, args: 
   });
 }
 
-async function createOrganizationLink(
-  request: ReturnType<typeof createWorkHttpClient>,
-  args: JsonObject,
-  signal?: AbortSignal,
-): Promise<unknown> {
+async function createOrganizationLink(request: WorkHttpClient, args: JsonObject, signal?: AbortSignal): Promise<unknown> {
   safeResourceUrl(reqString(args, "webUrl"), "webUrl");
   const type = reqString(args, "type");
   if (type !== "view" && type !== "edit") throw new WorkToolError("ERR_PRISM_WORK_INPUT", "type must be view or edit");
@@ -421,30 +432,8 @@ function safeResourceUrl(value: string, key: string): URL {
   return url;
 }
 
-function reqString(args: JsonObject, key: string): string {
-  const value = args[key];
-  if (typeof value !== "string" || !value) throw new WorkToolError("ERR_PRISM_WORK_INPUT", `${key} must be a non-empty string`);
-  return value;
-}
-
-function optString(args: JsonObject, key: string): string | undefined {
-  const value = args[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== "string" || !value) throw new WorkToolError("ERR_PRISM_WORK_INPUT", `${key} must be a non-empty string`);
-  return value;
-}
-
 function boundedPageSize(args: JsonObject, maximum: number): string {
-  const value = optString(args, "maxResults") ?? String(maximum);
-  const number = Number(value);
-  if (!Number.isSafeInteger(number) || number < 1 || number > maximum) {
-    throw new WorkToolError("ERR_PRISM_WORK_INPUT", `maxResults must be an integer from 1 to ${maximum}`);
-  }
-  return String(number);
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+  return String(optInteger(args, "maxResults", maximum) ?? maximum);
 }
 
 function string(value: unknown): string | undefined {

@@ -21,6 +21,7 @@ import { CONTENT_DETECTOR_IDS, CONTENT_DETECTORS, type ContentDetector } from ".
 import { type JudgeRunner, type JudgeVerdict, type ResolvedJudge, resolveJudge } from "./judge.js";
 import { type NormalizedText, normalizeForScan, originalSpan } from "./normalize.js";
 import { GuardrailPackError } from "./packs/errors.js";
+import { compilePattern } from "./patterns.js";
 import { boundTexts } from "./scan-bound.js";
 
 /** Content transforms run before every priority-0 handler on the same hook, whatever the load order. */
@@ -33,7 +34,6 @@ export type ContentAction = "deny" | "redact" | "flag";
 
 const MAX_DETECTORS_PER_RULE = 16;
 const MAX_ALSO_SCAN_TOOLS = 16;
-const MAX_PATTERN_BYTES = 4 * 1024;
 const MAX_VALUE_SCAN_DEPTH = 8;
 const MAX_VALUE_SCAN_STRINGS = 4096;
 const MAX_TRACKED_RUNS = 1024;
@@ -96,7 +96,7 @@ export function resolveContentRule(
   const matchers = hasJudge
     ? []
     : hasPattern
-      ? [patternMatcher(where, rule.pattern as string | RegExp)]
+      ? [{ id: "pattern", pattern: compilePattern(where, rule.pattern as string | RegExp, true) }]
       : detectorMatchers(where, rule.detector);
   if (rule.untrustedOnly !== undefined && typeof rule.untrustedOnly !== "boolean") {
     throw new GuardrailPackError(`${where} untrustedOnly must be a boolean`);
@@ -130,20 +130,6 @@ export function resolveContentRule(
     ...(alsoScanTools ? { alsoScanTools } : {}),
     ...(judge ? { judge } : {}),
   };
-}
-
-function patternMatcher(where: string, pattern: string | RegExp): ContentDetector {
-  if (pattern instanceof RegExp) return { id: "pattern", pattern: new RegExp(pattern.source, `${pattern.flags.replace(/[gy]/g, "")}g`) };
-  if (typeof pattern !== "string" || !pattern) throw new GuardrailPackError(`${where} pattern must be a non-empty string or RegExp`);
-  if (new TextEncoder().encode(pattern).length > MAX_PATTERN_BYTES) {
-    throw new GuardrailPackError(`${where} pattern exceeds ${MAX_PATTERN_BYTES} bytes`);
-  }
-  try {
-    // `redact` needs a global copy; `compileRulePattern` strips `g` for tool-call rules.
-    return { id: "pattern", pattern: new RegExp(pattern, "g") };
-  } catch (error) {
-    throw new GuardrailPackError(`${where} has an invalid pattern`, { cause: error });
-  }
 }
 
 function detectorMatchers(where: string, detector: unknown): readonly ContentDetector[] {

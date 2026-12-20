@@ -428,7 +428,7 @@ describe("../index.js", () => {
     assert.deepEqual(await state.readBudget({ key, windowMs: 60_000, now: 30 }), { tokens: 100, costUsd: 0 });
   });
 
-  it("caps and LRU-evicts rate/budget maps without dropping a held reservation's row", async () => {
+  it("caps rate/budget maps, evicting only expired windows and never a held reservation's row", async () => {
     const state = createMemoryModelRouterStateStore();
     const base = {
       tenantId: identity.tenantId,
@@ -437,13 +437,13 @@ describe("../index.js", () => {
       provider: "openai",
     };
     const key = (modelId: string, windowMs: number) => ({ ...base, model: modelId, windowMs });
-    // maxRateKeys: the oldest (first-inserted) key is evicted on the next new key.
+    // maxRateKeys: m1 and m2 have expired by now 2; the least recently used (m1) is evicted.
     await state.consumeRate({ key: key("m1", 1), maxRequests: 1, windowMs: 1, maxRateKeys: 2, now: 0 });
     await state.consumeRate({ key: key("m2", 1), maxRequests: 1, windowMs: 1, maxRateKeys: 2, now: 1 });
     await state.consumeRate({ key: key("m3", 1), maxRequests: 1, windowMs: 1, maxRateKeys: 2, now: 2 });
     // m1 was evicted: its window restarts fresh.
     assert.equal((await state.consumeRate({ key: key("m1", 1), maxRequests: 1, windowMs: 1, maxRateKeys: 2, now: 3 })).admitted, true);
-    // maxBudgetKeys with a held reservation: the held row is pinned, the LRU non-held row is evicted.
+    // maxBudgetKeys with a held reservation: the held row is pinned, the expired non-held row is evicted.
     const held = await state.reserveBudget({
       key: key("m1", 2),
       tokens: 1,
@@ -455,7 +455,7 @@ describe("../index.js", () => {
     });
     assert.ok(held.admitted);
     await state.addUsage({ key: key("m2", 2), tokens: 1, windowMs: 2, maxBudgetKeys: 2, now: 1 });
-    // m1's row is held (pinned); inserting m3 must evict m2 (the only non-held row).
+    // m1's row is held (pinned); inserting m3 once m2's window expired evicts m2 (the only non-held row).
     const third = await state.reserveBudget({
       key: key("m3", 2),
       tokens: 1,
@@ -463,7 +463,7 @@ describe("../index.js", () => {
       windowMs: 2,
       reservationTtlMs: 60_000,
       maxBudgetKeys: 2,
-      now: 2,
+      now: 3,
     });
     assert.ok(third.admitted);
     // The held reservation still commits against its pinned row.
@@ -480,7 +480,7 @@ describe("../index.js", () => {
       ).unknownUsage,
       false,
     );
-    // Rows: m1 (non-held after commit), m3 (held). Inserting m4 evicts the LRU non-held row m1.
+    // Rows: m1 (non-held after commit, window expired), m3 (held). Inserting m4 evicts m1.
     const fourth = await state.reserveBudget({
       key: key("m4", 2),
       tokens: 1,
@@ -638,5 +638,169 @@ describe("model router request caps (plan 249 Task 6)", () => {
     await assert.rejects(() => router.resolve({ model: model("openai", "gpt"), identity, maxCostUsd: 1 }), isBudget);
     const capped = await router.resolve({ model: model("openai", "gpt"), identity, maxTokens: 100 });
     assert.equal(capped.budgetReservation, undefined, "a request cap with no window reserves nothing, strict or not");
+  });
+});
+
+describe("model router window rule (plan 260 Task 2)", () => {
+  const stateKey = {
+    tenantId: identity.tenantId,
+    userId: identity.userId,
+    principalId: identity.principal.id,
+    provider: "openai",
+    model: "gpt",
+  };
+
+  it("router_reservation_survives_window_roll", async () => {
+    let clock = 0;
+    const router = createModelRouter({
+      resolver: () => provider("openai"),
+      budgets: { maxTokens: 1_000_000, windowMs: 60_000, reservationTtlMs: 120_000 },
+      now: () => clock,
+    });
+    const a = await router.resolve({ model: model("openai", "gpt"), identity, maxTokens: 1_000 });
+    assert.ok(a.budgetReservation);
+    clock = 60_001;
+    const b = await router.resolve({ model: model("openai", "gpt"), identity, maxTokens: 1_000 });
+    assert.ok(b.budgetReservation, "B opened the new window");
+    // A's reservation was carried into B's window: its actual usage commits there.
+    await router.recordUsage({ identity, provider: "openai", model: "gpt", tokens: 500, budgetReservation: a.budgetReservation });
+    assert.equal((await router.readBudget({ identity, provider: "openai", model: "gpt" })).tokens, 500);
+    // B's reservation is still held in the same window.
+    await router.recordUsage({ identity, provider: "openai", model: "gpt", tokens: 200, budgetReservation: b.budgetReservation });
+    assert.equal((await router.readBudget({ identity, provider: "openai", model: "gpt" })).tokens, 700);
+  });
+
+  it("router_carried_reservation_counts_against_new_window", async () => {
+    const state = createMemoryModelRouterStateStore();
+    const reserve = (tokens: number, now: number) =>
+      state.reserveBudget({ key: stateKey, tokens, maxTokens: 1_000, windowMs: 60_000, reservationTtlMs: 120_000, now });
+    const a = await reserve(800, 0);
+    assert.equal(a.admitted, true);
+    // The window rolls; A's live 800 still counts, so 300 more would overspend the new window.
+    assert.equal((await reserve(300, 60_001)).admitted, false);
+    assert.equal((await reserve(200, 60_002)).admitted, true);
+    // A reservation that expired before the roll is not carried.
+    const short = await state.reserveBudget({
+      key: { ...stateKey, model: "short" },
+      tokens: 800,
+      maxTokens: 1_000,
+      windowMs: 60_000,
+      reservationTtlMs: 10,
+      now: 0,
+    });
+    assert.equal(short.admitted, true);
+    const after = await state.reserveBudget({
+      key: { ...stateKey, model: "short" },
+      tokens: 1_000,
+      maxTokens: 1_000,
+      windowMs: 60_000,
+      reservationTtlMs: 10,
+      now: 60_001,
+    });
+    assert.equal(after.admitted, true);
+    // Cleanup keeps a rolled row while it carries a live reservation.
+    const owner = { tenantId: identity.tenantId, userId: identity.userId, principalId: identity.principal.id };
+    const kept = { ...stateKey, model: "kept" };
+    const held = await state.reserveBudget({
+      key: kept,
+      tokens: 10,
+      maxTokens: 1_000,
+      windowMs: 60_000,
+      reservationTtlMs: 120_000,
+      now: 0,
+    });
+    await state.cleanup({ owner, now: 61_000 });
+    const committed = await state.commitBudget({
+      key: kept,
+      reservationId: held.reservationId!,
+      fencingToken: held.fencingToken!,
+      tokens: 5,
+      windowMs: 60_000,
+      now: 61_000,
+    });
+    assert.deepEqual(await state.readBudget({ key: kept, windowMs: 60_000, now: 61_000 }), { tokens: 5, costUsd: 0 });
+    assert.equal(committed.unknownUsage, false);
+  });
+});
+
+describe("model router store capacity (plan 260 Task 3)", () => {
+  const principal = (id: string): AgentIdentity => ({ ...identity, principal: { kind: "agent", id } });
+  const stateKey = (principalId: string) => ({
+    tenantId: identity.tenantId,
+    userId: identity.userId,
+    principalId,
+    provider: "openai",
+    model: "gpt",
+  });
+  const isState = (error: unknown) => error instanceof ModelRouterError && error.code === "ERR_PRISM_MODEL_ROUTER_STATE";
+  const isBudget = (error: unknown) => error instanceof ModelRouterError && error.code === "ERR_PRISM_MODEL_ROUTER_BUDGET";
+
+  it("router_capacity_does_not_reset_live_budget", async () => {
+    let clock = 0;
+    const router = createModelRouter({
+      resolver: () => provider("openai"),
+      budgets: { maxTokens: 1_000, windowMs: 60_000 },
+      limits: { maxBudgetKeys: 4 },
+      now: () => clock,
+    });
+    for (const id of ["p1", "p2", "p3", "p4"]) {
+      const resolved = await router.resolve({ model: model("openai", "gpt"), identity: principal(id), maxTokens: 900 });
+      clock += 1;
+      await router.recordUsage({
+        identity: principal(id),
+        provider: "openai",
+        model: "gpt",
+        tokens: 900,
+        budgetReservation: resolved.budgetReservation,
+      });
+      clock += 1;
+    }
+    await assert.rejects(() => router.resolve({ model: model("openai", "gpt"), identity: principal("p5"), maxTokens: 100 }), isState);
+    // p1's 900 tokens are still counted: 200 more is over its budget.
+    await assert.rejects(() => router.resolve({ model: model("openai", "gpt"), identity: principal("p1"), maxTokens: 200 }), isBudget);
+    assert.equal((await router.readBudget({ identity: principal("p1"), provider: "openai", model: "gpt" })).tokens, 900);
+  });
+
+  it("router_capacity_does_not_reset_live_rate_count", async () => {
+    let clock = 0;
+    const router = createModelRouter({
+      resolver: () => provider("openai"),
+      rateLimit: { maxRequests: 1, windowMs: 60_000 },
+      limits: { maxRateKeys: 2 },
+      now: () => clock,
+    });
+    await router.resolve({ model: model("openai", "gpt"), identity: principal("p1") });
+    clock = 1;
+    await router.resolve({ model: model("openai", "gpt"), identity: principal("p2") });
+    clock = 2;
+    await assert.rejects(() => router.resolve({ model: model("openai", "gpt"), identity: principal("p3") }), isState);
+    // p1's count survives: its second request in the window is still rate limited.
+    await assert.rejects(
+      () => router.resolve({ model: model("openai", "gpt"), identity: principal("p1") }),
+      (error: unknown) => error instanceof ModelRouterError && error.code === "ERR_PRISM_MODEL_ROUTER_RATE_LIMIT",
+    );
+  });
+
+  it("router_expired_window_is_evicted_first", async () => {
+    const state = createMemoryModelRouterStateStore();
+    // p1 (window 10 ms) expires first; p2 and p3 (window 60 s) stay live.
+    await state.addUsage({ key: stateKey("p1"), tokens: 5, windowMs: 10, maxBudgetKeys: 3, now: 5 });
+    await state.addUsage({ key: stateKey("p2"), tokens: 5, windowMs: 60_000, maxBudgetKeys: 3, now: 0 });
+    await state.addUsage({ key: stateKey("p3"), tokens: 5, windowMs: 60_000, maxBudgetKeys: 3, now: 1 });
+    // p2 is the least recently used row, but its window is live; p1's expired window is evicted.
+    await state.addUsage({ key: stateKey("p4"), tokens: 5, windowMs: 60_000, maxBudgetKeys: 3, now: 20 });
+    assert.equal((await state.readBudget({ key: stateKey("p2"), windowMs: 60_000, now: 21 })).tokens, 5);
+    assert.equal((await state.readBudget({ key: stateKey("p3"), windowMs: 60_000, now: 21 })).tokens, 5);
+    // Rates: same rule.
+    await state.consumeRate({ key: stateKey("p1"), maxRequests: 9, windowMs: 10, maxRateKeys: 2, now: 5 });
+    await state.consumeRate({ key: stateKey("p2"), maxRequests: 1, windowMs: 60_000, maxRateKeys: 2, now: 0 });
+    assert.equal(
+      (await state.consumeRate({ key: stateKey("p3"), maxRequests: 1, windowMs: 60_000, maxRateKeys: 2, now: 20 })).admitted,
+      true,
+    );
+    assert.equal(
+      (await state.consumeRate({ key: stateKey("p2"), maxRequests: 1, windowMs: 60_000, maxRateKeys: 2, now: 21 })).admitted,
+      false,
+    );
   });
 });

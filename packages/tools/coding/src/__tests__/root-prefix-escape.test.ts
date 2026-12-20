@@ -59,10 +59,11 @@ describe("tools-coding root check resolves like the tools", () => {
       assert.match(decision.deny, /path outside coding roots/);
     }
 
-    // A dangling link is not denied at the hook (its nearest real ancestor is the root), and the
-    // `write` tool replaces the link in place instead of following it; nothing leaves the root.
+    // A dangling link is denied (plan 253 Task 4): a write through it would land at the link's
+    // target, which the kernel resolver cannot check, so it refuses `dangling_link`.
     await symlink(join(outside, "missing.txt"), join(root, "dangling"));
-    assert.equal(await decide(hook, "write", { path: "dangling", content: "x" }), undefined);
+    const dangling = await decide(hook, "write", { path: "dangling", content: "x" });
+    assert.ok(isDeny(dangling), "a write through a dangling link was not denied");
 
     // `~` alone inside a root that is `$HOME` stays allowed.
     assert.equal(await decide(hookFor(homedir()), "read", { path: "~" }), undefined);

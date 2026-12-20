@@ -1,4 +1,4 @@
-import type { Principal, SessionContext } from "@arnilo/prism";
+import type { Decision, Principal, SessionContext } from "@arnilo/prism";
 import { DelegateError, type DelegateRuntime, type DelegationOutcome } from "./runtime.js";
 
 /**
@@ -16,6 +16,13 @@ export interface DelegateService {
     readonly principal?: Principal;
     readonly signal?: AbortSignal;
   }): Promise<DelegationOutcome | { readonly delegationId: string; readonly status: "running"; readonly child: string }>;
+  /** Continues an async child recorded on the calling session. */
+  resume(input: {
+    readonly childSessionId: string;
+    readonly decisions: readonly Decision[];
+    readonly session: SessionContext;
+    readonly signal?: AbortSignal;
+  }): Promise<DelegationOutcome>;
   /** Awaits one delegation of this session. An unknown id or another session's id is `Unknown delegation`. */
   wait(delegationId: string, session: SessionContext, signal?: AbortSignal): Promise<DelegationOutcome>;
 }
@@ -39,6 +46,20 @@ export function createDelegateService(runtime: DelegateRuntime): DelegateService
         ...(input.signal === undefined ? {} : { signal: input.signal }),
         allowHidden: true,
       });
+    },
+    async resume({ childSessionId, decisions, session, signal }) {
+      if (session == null) throw new DelegateError("session_required: delegate.resume needs the calling session");
+      return runtime.resume(
+        {
+          childSessionId,
+          decisions,
+          session,
+          parentSessionId: session.id,
+          ...(session.principal && { principal: session.principal }),
+          ...(signal && { signal }),
+        },
+        "async",
+      );
     },
     wait(delegationId, session, signal) {
       if (session === undefined || session === null) throw new DelegateError("session_required: delegate.wait needs the calling session");

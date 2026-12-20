@@ -55,7 +55,7 @@ export async function demo(): Promise<{
   };
 }
 
-// Runnable smoke test: `node examples/discover-skills.ts`. Network-free.
+// Runnable smoke test: `bun examples/discover-skills.ts`. Network-free.
 export async function main(): Promise<void> {
   console.log(JSON.stringify(await demo()));
 }

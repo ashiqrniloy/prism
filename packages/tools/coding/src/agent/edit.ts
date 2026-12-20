@@ -28,14 +28,16 @@ import { Buffer } from "node:buffer";
 import { constants } from "node:fs";
 import { access as fsAccess, stat as fsStat } from "node:fs/promises";
 import type { JsonObject, ToolDefinition, ToolExecutionContext, ToolResult } from "@arnilo/prism";
+import { type CodingToolRootsOptions, linksFor, resolveToolPath } from "../paths.js";
 import { atomicWriteUtf8File } from "./atomic-write.js";
 import { readFileBounded } from "./bounded-file.js";
 import {
   applyEditsToNormalizedContent,
-  generateChangedLinePreview,
-  generateDiffString,
-  generateUnifiedPatch,
+  computeEditPatch,
   normalizeToLF,
+  renderChangedLinePreview,
+  renderDiffString,
+  renderUnifiedPatch,
   spliceReplacementsIntoOriginal,
   stripBom,
 } from "./edit-diff.js";
@@ -45,7 +47,6 @@ import { enforceExecutionPolicy } from "./execution-policy.js";
 import { withFileMutationQueue } from "./file-mutation-queue.js";
 import type { CodingLifecycleEvent } from "./lifecycle-events.js";
 import { DEFAULT_MAX_EDIT_FILE_BYTES, DEFAULT_MAX_EDIT_INPUT_BYTES, DEFAULT_MAX_EDITS, validateCodingLimit } from "./limits.js";
-import { resolveToCwd } from "./path-utils.js";
 import { type ReadBeforeWriteOptions, refuseReadBeforeWrite } from "./read-path-set.js";
 import { isBinaryBuffer } from "./repository/path.js";
 
@@ -81,7 +82,7 @@ export interface EditOperations {
   statFile: (absolutePath: string, options?: { signal?: AbortSignal }) => Promise<{ size: number }>;
 }
 
-export interface EditToolOptions extends ReadBeforeWriteOptions {
+export interface EditToolOptions extends ReadBeforeWriteOptions, CodingToolRootsOptions {
   /** Structured pre-execution policy checked before filesystem writes. */
   executionPolicy?: ExecutionPolicy;
   /** Custom operations backend (default: local filesystem). */
@@ -160,6 +161,7 @@ function validateEdits(edits: unknown, maxEdits: number, maxInputBytes: number):
 
 export function createEditTool(cwd: string, options?: EditToolOptions): ToolDefinition {
   const ops = options?.operations ?? defaultEditOperations;
+  const containment = { roots: options?.roots, links: linksFor(options?.operations) };
   const maxFileBytes = validateCodingLimit("maxFileBytes", options?.maxFileBytes ?? DEFAULT_MAX_EDIT_FILE_BYTES);
   const maxInputBytes = validateCodingLimit("maxInputBytes", options?.maxInputBytes ?? DEFAULT_MAX_EDIT_INPUT_BYTES);
   const maxEdits = validateCodingLimit("maxEdits", options?.maxEdits ?? DEFAULT_MAX_EDITS);
@@ -225,7 +227,9 @@ export function createEditTool(cwd: string, options?: EditToolOptions): ToolDefi
       const edits = editsOrError;
 
       try {
-        const absolutePath = resolveToCwd(prepared.path, cwd);
+        const resolved = await resolveToolPath("edit", prepared.path, cwd, containment);
+        if (!resolved.ok) return errorResult(toolCallId, resolved.message);
+        const absolutePath = resolved.path;
 
         const policyCheck = await enforceExecutionPolicy(
           options?.executionPolicy,
@@ -243,81 +247,87 @@ export function createEditTool(cwd: string, options?: EditToolOptions): ToolDefi
         if (!policyCheck.allowed) return policyCheck.result;
         const allowedPath = policyCheck.action.paths?.[0] ?? absolutePath;
 
-        const rbwRefusal = refuseReadBeforeWrite("edit", prepared.path, allowedPath, options, force);
+        const rbwRefusal = refuseReadBeforeWrite("edit", prepared.path, allowedPath, options, force, context.sessionId);
         if (rbwRefusal) return errorResult(toolCallId, rbwRefusal);
 
-        return await withFileMutationQueue(allowedPath, async () => {
-          if (context.signal?.aborted) return errorResult(toolCallId, "Operation aborted");
-
-          // Check the file is readable + writable.
-          try {
-            await ops.access(allowedPath, { signal: context.signal });
-          } catch (error) {
+        // The queue is held for read, splice and write only; the diff is computed after release.
+        const written = await withFileMutationQueue(
+          allowedPath,
+          async (): Promise<ToolResult | { baseContent: string; newContent: string }> => {
             if (context.signal?.aborted) return errorResult(toolCallId, "Operation aborted");
-            const err = error as NodeJS.ErrnoException;
-            const errorMessage = error instanceof Error && "code" in error ? `Error code: ${err.code}` : String(error);
-            return errorResult(toolCallId, `Could not edit file: ${prepared.path}. ${errorMessage}.`);
-          }
 
-          if (context.signal?.aborted) return errorResult(toolCallId, "Operation aborted");
+            // Check the file is readable + writable.
+            try {
+              await ops.access(allowedPath, { signal: context.signal });
+            } catch (error) {
+              if (context.signal?.aborted) return errorResult(toolCallId, "Operation aborted");
+              const err = error as NodeJS.ErrnoException;
+              const errorMessage = error instanceof Error && "code" in error ? `Error code: ${err.code}` : String(error);
+              return errorResult(toolCallId, `Could not edit file: ${prepared.path}. ${errorMessage}.`);
+            }
 
-          const { size } = await ops.statFile(allowedPath, { signal: context.signal });
-          if (size > maxFileBytes) {
-            return errorResult(toolCallId, `Edit target is ${size} bytes, exceeds ${maxFileBytes} byte limit.`);
-          }
-          if (context.signal?.aborted) return errorResult(toolCallId, "Operation aborted");
-          const buffer = await ops.readFile(allowedPath, { maxBytes: maxFileBytes, signal: context.signal });
-          if (buffer.length > maxFileBytes) {
-            return errorResult(toolCallId, `Edit target is ${buffer.length} bytes, exceeds ${maxFileBytes} byte limit.`);
-          }
-          if (context.signal?.aborted) return errorResult(toolCallId, "Operation aborted");
+            if (context.signal?.aborted) return errorResult(toolCallId, "Operation aborted");
 
-          // Refuse what a UTF-8 round trip would corrupt; nothing is written.
-          if (isBinaryBuffer(buffer)) return errorResult(toolCallId, `edit refuses binary file ${prepared.path}`);
-          let rawContent: string;
-          try {
-            rawContent = STRICT_UTF8.decode(buffer);
-          } catch {
-            return errorResult(toolCallId, `edit refuses ${prepared.path}: not valid UTF-8; use write to replace the whole file`);
-          }
-          // The model will not include an invisible BOM in oldText.
-          const { bom, text: content } = stripBom(rawContent);
-          const normalizedContent = normalizeToLF(content);
+            const { size } = await ops.statFile(allowedPath, { signal: context.signal });
+            if (size > maxFileBytes) {
+              return errorResult(toolCallId, `Edit target is ${size} bytes, exceeds ${maxFileBytes} byte limit.`);
+            }
+            if (context.signal?.aborted) return errorResult(toolCallId, "Operation aborted");
+            const buffer = await ops.readFile(allowedPath, { maxBytes: maxFileBytes, signal: context.signal });
+            if (buffer.length > maxFileBytes) {
+              return errorResult(toolCallId, `Edit target is ${buffer.length} bytes, exceeds ${maxFileBytes} byte limit.`);
+            }
+            if (context.signal?.aborted) return errorResult(toolCallId, "Operation aborted");
 
-          // Apply exact matching. Throws on no-match / duplicate / overlap / empty / no-change.
-          let applied: ReturnType<typeof applyEditsToNormalizedContent>;
-          try {
-            applied = applyEditsToNormalizedContent(normalizedContent, edits, prepared.path);
-          } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            return errorResult(toolCallId, message);
-          }
+            // Refuse what a UTF-8 round trip would corrupt; nothing is written.
+            if (isBinaryBuffer(buffer)) return errorResult(toolCallId, `edit refuses binary file ${prepared.path}`);
+            let rawContent: string;
+            try {
+              rawContent = STRICT_UTF8.decode(buffer);
+            } catch {
+              return errorResult(toolCallId, `edit refuses ${prepared.path}: not valid UTF-8; use write to replace the whole file`);
+            }
+            // The model will not include an invisible BOM in oldText.
+            const { bom, text: content } = stripBom(rawContent);
+            const normalizedContent = normalizeToLF(content);
 
-          if (context.signal?.aborted) return errorResult(toolCallId, "Operation aborted");
+            // Apply exact matching. Throws on no-match / duplicate / overlap / empty / no-change.
+            let applied: ReturnType<typeof applyEditsToNormalizedContent>;
+            try {
+              applied = applyEditsToNormalizedContent(normalizedContent, edits, prepared.path);
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error);
+              return errorResult(toolCallId, message);
+            }
 
-          const { baseContent, newContent } = applied;
-          // Only the matched spans change; every other byte (line endings, BOM) is the original.
-          const finalContent = bom + spliceReplacementsIntoOriginal(content, applied.replacements);
-          await ops.writeFile(allowedPath, finalContent, { signal: context.signal });
-          options?.onEvent?.({ type: "file_changed", path: allowedPath, op: "edit", toolCallId });
+            if (context.signal?.aborted) return errorResult(toolCallId, "Operation aborted");
 
-          const diffResult = generateDiffString(baseContent, newContent);
-          const patch = generateUnifiedPatch(prepared.path, baseContent, newContent);
-          const preview = generateChangedLinePreview(baseContent, newContent);
-          const moreNote = preview.more > 0 ? `\n(… ${preview.more} more changed lines)` : "";
-          const confirmation = `Edited ${prepared.path}: ${edits.length} block(s).${preview.text ? `\n${preview.text}` : ""}${moreNote}`;
-          return {
-            toolCallId,
-            name: "edit",
-            content: [{ type: "text", text: confirmation }],
-            metadata: {
-              path: allowedPath,
-              diff: diffResult.diff,
-              patch,
-              firstChangedLine: diffResult.firstChangedLine,
-            } satisfies EditToolDetails,
-          };
-        });
+            // Only the matched spans change; every other byte (line endings, BOM) is the original.
+            const finalContent = bom + spliceReplacementsIntoOriginal(content, applied.replacements);
+            await ops.writeFile(allowedPath, finalContent, { signal: context.signal });
+            options?.onEvent?.({ type: "file_changed", path: allowedPath, op: "edit", toolCallId });
+            return { baseContent: applied.baseContent, newContent: applied.newContent };
+          },
+        );
+        if ("toolCallId" in written) return written;
+
+        const { baseContent, newContent } = written;
+        const editPatch = computeEditPatch(prepared.path, baseContent, newContent);
+        const diffResult = renderDiffString(editPatch, baseContent, newContent);
+        const preview = renderChangedLinePreview(editPatch, newContent);
+        const moreNote = preview.more > 0 ? `\n(… ${preview.more} more changed lines)` : "";
+        const confirmation = `Edited ${prepared.path}: ${edits.length} block(s).${preview.text ? `\n${preview.text}` : ""}${moreNote}`;
+        return {
+          toolCallId,
+          name: "edit",
+          content: [{ type: "text", text: confirmation }],
+          metadata: {
+            path: allowedPath,
+            diff: diffResult.diff,
+            patch: renderUnifiedPatch(editPatch),
+            firstChangedLine: diffResult.firstChangedLine,
+          } satisfies EditToolDetails,
+        };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         return errorResult(toolCallId, message);

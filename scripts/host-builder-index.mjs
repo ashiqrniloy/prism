@@ -1,7 +1,9 @@
 // Plan 215 Task 14: generates the reference indexes that ship inside `@arnilo/prism-hosts/host-builder`.
 //
 //   bun scripts/host-builder-index.mjs            regenerate packages/hosts/host-builder/data
-//   bun scripts/host-builder-index.mjs --check    fail if the committed data is stale (writes nothing)
+//   bun scripts/host-builder-index.mjs --check    fail if the committed JSON indexes are stale (writes nothing)
+//   bun scripts/host-builder-index.mjs --sources-only   write only data/examples/** (the `prepack` and `test`
+//                  scripts of packages/hosts run this; the copies are git-ignored, plan 266 Task 9)
 //   --root <dir>   repository root (default: this checkout)
 //   --out <dir>    output directory (default: <root>/packages/hosts/host-builder/data)
 //
@@ -10,7 +12,7 @@
 //                       signature, summary, the docs that mention it and the examples that import it
 //   data/errors.json    per error code: owner, declaration, class, meaning, sample message, docs
 //   data/examples.json  per example in the execution gate: path, title, imports, credential needs
-//   data/examples/**    the example sources, verbatim
+//   data/examples/**    the example sources, verbatim: generated, never committed; `--check` ignores them
 //
 // The export model is the release gate's (`scripts/release-gates.mjs`): the same declaration emit and
 // `parseDeclarationFile`, so names and signatures move together with the compat baselines. This script never
@@ -737,11 +739,10 @@ export function buildIndexes({ root = DEFAULT_ROOT } = {}) {
       2,
     ),
   );
-  // The sources land at data/examples/<path relative to examples/>, so `examples/x.ts` is `data/examples/x.ts`.
-  for (const source of examples.sources) files.set(source.path, source.text);
   const undocumented = errors.filter((row) => row.meaning === null && row.sampleMessage === null).length;
   return {
     files,
+    sources: exampleSourceMap(examples),
     report: {
       prismVersion,
       packages: api.length,
@@ -752,22 +753,54 @@ export function buildIndexes({ root = DEFAULT_ROOT } = {}) {
   };
 }
 
-function listExisting(out) {
-  return walk(out, () => true).map((file) => posix(relative(out, file)));
+/** The sources land at data/examples/<path relative to examples/>, so `examples/x.ts` is `data/examples/x.ts`. */
+function exampleSourceMap(examples) {
+  return new Map(examples.sources.map((source) => [source.path, source.text]));
 }
 
-export function writeIndexes({ root = DEFAULT_ROOT, out = join(root, OUT_RELATIVE) } = {}) {
-  const { files, report } = buildIndexes({ root });
-  rmSync(out, { recursive: true, force: true });
+/** The generated example copies: `examples/**` under `out`, git-ignored and left out of `--check`. */
+const SOURCES_DIR = "examples";
+
+function listExisting(out) {
+  return walk(
+    out,
+    () => true,
+    (dir) => relative(out, dir) === SOURCES_DIR,
+  ).map((file) => posix(relative(out, file)));
+}
+
+function writeMap(out, files) {
   for (const [path, text] of files) {
     const target = join(out, path);
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, text);
   }
-  return { ...report, files: files.size };
 }
 
-/** Stale paths: content differs, missing, or an unexpected extra file under `out`. */
+/**
+ * Writes only `data/examples/**` from `examples/` (no declaration emit, so it runs in well under a second).
+ * The old copies are removed first, so a deleted example leaves no file behind.
+ */
+export function writeExampleSources({ root = DEFAULT_ROOT, out = join(root, OUT_RELATIVE) } = {}) {
+  needleCache = undefined;
+  const sources = exampleSourceMap(collectExamples(root));
+  rmSync(join(out, SOURCES_DIR), { recursive: true, force: true });
+  writeMap(out, sources);
+  return { sources: sources.size };
+}
+
+export function writeIndexes({ root = DEFAULT_ROOT, out = join(root, OUT_RELATIVE) } = {}) {
+  const { files, sources, report } = buildIndexes({ root });
+  rmSync(out, { recursive: true, force: true });
+  writeMap(out, files);
+  writeMap(out, sources);
+  return { ...report, files: files.size, sources: sources.size };
+}
+
+/**
+ * Stale paths among the committed JSON indexes: content differs, missing, or an unexpected extra file under
+ * `out`. The generated `examples/**` copies are not compared: they are written at pack and test time.
+ */
 export function checkIndexes({ root = DEFAULT_ROOT, out = join(root, OUT_RELATIVE) } = {}) {
   const { files, report } = buildIndexes({ root });
   const expected = files;
@@ -782,10 +815,11 @@ export function checkIndexes({ root = DEFAULT_ROOT, out = join(root, OUT_RELATIV
 }
 
 function parseArgs(argv) {
-  const options = { check: false, root: DEFAULT_ROOT, out: undefined };
+  const options = { check: false, sourcesOnly: false, root: DEFAULT_ROOT, out: undefined };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--check") options.check = true;
+    else if (arg === "--sources-only") options.sourcesOnly = true;
     else if (arg === "--root") options.root = resolve(argv[++i] ?? "");
     else if (arg === "--out") options.out = resolve(argv[++i] ?? "");
     else throw new HostBuilderIndexError(`unknown argument ${arg}`);
@@ -797,7 +831,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   try {
     const options = parseArgs(process.argv.slice(2));
     const out = options.out ?? join(options.root, OUT_RELATIVE);
-    if (options.check) {
+    if (options.check && options.sourcesOnly) throw new HostBuilderIndexError("--check and --sources-only do not combine");
+    if (options.sourcesOnly) {
+      // stderr: `prepack` runs this inside `npm pack --json`, whose stdout must stay JSON.
+      console.error(`host-builder-index: wrote ${JSON.stringify(writeExampleSources({ root: options.root, out }))}`);
+    } else if (options.check) {
       const { stale, report } = checkIndexes({ root: options.root, out });
       if (stale.length) {
         console.error(

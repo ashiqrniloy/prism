@@ -123,8 +123,15 @@ export interface ToolsCodingSandboxLimitsConfig {
   readonly maxCommands?: number;
 }
 
-/** Shared repository limits for `grep` and `glob`. */
-export type ToolsCodingRepositoryConfig = RepositoryLimitOptions;
+/** Shared repository limits for `grep` and `glob`, and the host `grep` engine. */
+export type ToolsCodingRepositoryConfig = RepositoryLimitOptions & {
+  /**
+   * `"auto"` (default): host `grep` runs `rg --json` when `rg` is on an absolute `PATH` entry at
+   * setup, honouring `.gitignore`, `.ignore` and `.rgignore`. `"off"`: the JS scan only, which in a
+   * git work tree enumerates through `git ls-files` (plan 258 Task 9).
+   */
+  readonly ripgrep?: "auto" | "off";
+};
 
 /** Validated `packageConfig` for `@arnilo/prism-tools/coding`. */
 export interface ToolsCodingConfig {
@@ -134,6 +141,11 @@ export interface ToolsCodingConfig {
   readonly roots?: readonly string[];
   /** Registers only `read`, `grep`, and `glob`. Default `false`. */
   readonly readOnly?: boolean;
+  /**
+   * `write` and `edit` refuse a path the session has not `read` first, unless the call passes
+   * `force: true` (a new file needs it too; plan 258 Task 4). Default `false`.
+   */
+  readonly requireReadBeforeWrite?: boolean;
   readonly shell?: ToolsCodingShellConfig;
   readonly repository?: ToolsCodingRepositoryConfig;
   /** Structured git tools. Default `{ enabled: true }`. */
@@ -158,11 +170,18 @@ export interface ToolsCodingConfig {
    */
   readonly sandboxLimits?: ToolsCodingSandboxLimitsConfig;
   /**
-   * The unsandboxed default gate. `"auto"` (default): with `sandbox: "none"` and no package providing
+   * With `"auto"` (default), no filesystem isolation and no package providing
    * the `tool-policy` service, `shell` asks through `tool.call` before each command. `"off"` adds no ask.
    */
   readonly guard?: "auto" | "off";
-  /** Hard-deny command rules for `shell`; a `deny` decision wins over any approval. */
+  /**
+   * Command rules for `shell`, matched on the raw line and on each simple command's lexed words
+   * (quotes and backslashes removed, `env`/`git -C` prefixes skipped). `deny` wins over any approval;
+   * `requireApproval` asks (also under `approval` `auto`); `allow` removes the guard's ask only when
+   * every simple command matched an `allow` rule. They are a policy for prompts and asks: without a
+   * sandbox they are advisory (a determined command can still be spelled another way), and the
+   * sandbox is the control.
+   */
   readonly commandRules?: readonly ToolsCodingCommandRule[];
   /** Egress allow-list for sandboxed shells. */
   readonly egress?: ToolsCodingEgressConfig;
@@ -180,6 +199,17 @@ export interface ToolsCodingConfig {
    * the defaults can not be removed, and `guard: "off"` or a policy package does not turn them off.
    */
   readonly protectedPaths?: ProtectedPathsConfig;
+  /** Host limits on what the package keeps (plan 258 Task 2). */
+  readonly limits?: ToolsCodingLimitsConfig;
+}
+
+/** Host limits on what the package keeps. */
+export interface ToolsCodingLimitsConfig {
+  /**
+   * Bytes of spilled shell output kept per session; past it the session's oldest spill files are
+   * deleted after each new one (one command still stops at its own 64 MiB). Default 268,435,456 (256 MiB).
+   */
+  readonly maxSpillBytesPerSession?: number;
 }
 
 const protectedPathEntrySchema: JsonSchema = {
@@ -211,6 +241,7 @@ const repositoryProperties: Readonly<Record<string, JsonSchema>> = {
   maxContextLines: { type: "number", minimum: 0 },
   maxTimeMs: { type: "number", minimum: 1 },
   exclude: { type: "array", items: { type: "string", minLength: 1 } },
+  ripgrep: { type: "string", enum: ["auto", "off"], default: "auto" },
 };
 
 /**
@@ -221,10 +252,18 @@ const repositoryProperties: Readonly<Record<string, JsonSchema>> = {
 export const toolsCodingConfigSchema: JsonSchema = {
   type: "object",
   properties: {
-    root: { type: "string", minLength: 1, maxLength: 4096 },
-    roots: { type: "array", items: { type: "string", minLength: 1, maxLength: 4096 }, maxItems: 64 },
-    readOnly: { type: "boolean", default: false },
+    root: { "x-prism-authority": true, examples: ["/srv/repo"], type: "string", minLength: 1, maxLength: 4096 },
+    roots: {
+      "x-prism-authority": true,
+      examples: [["/srv/repo"]],
+      type: "array",
+      items: { type: "string", minLength: 1, maxLength: 4096 },
+      maxItems: 64,
+    },
+    readOnly: { "x-prism-authority": true, type: "boolean", default: false },
+    requireReadBeforeWrite: { type: "boolean", default: false },
     shell: {
+      "x-prism-authority": true,
       type: "object",
       properties: {
         enabled: { type: "boolean", default: true },
@@ -239,6 +278,8 @@ export const toolsCodingConfigSchema: JsonSchema = {
       },
     },
     language: {
+      "x-prism-authority": true,
+      examples: [{}],
       type: "object",
       properties: {
         servers: {
@@ -273,6 +314,8 @@ export const toolsCodingConfigSchema: JsonSchema = {
       },
     },
     checks: {
+      "x-prism-authority": true,
+      examples: [{}],
       type: "object",
       additionalProperties: {
         type: "object",
@@ -309,8 +352,10 @@ export const toolsCodingConfigSchema: JsonSchema = {
         },
       },
     },
-    sandbox: { type: "string", enum: ["none", "native", "docker", "e2b"], default: "none" },
+    sandbox: { "x-prism-authority": true, type: "string", enum: ["none", "native", "docker", "e2b"], default: "none" },
     e2b: {
+      "x-prism-authority": true,
+      examples: [{ apiKey: "env:E2B_API_KEY" }],
       type: "object",
       required: ["apiKey"],
       additionalProperties: false,
@@ -326,12 +371,23 @@ export const toolsCodingConfigSchema: JsonSchema = {
       },
     },
     sandboxLimits: {
+      "x-prism-authority": true,
+      examples: [{}],
       type: "object",
       additionalProperties: false,
       properties: { maxCommands: { type: "integer", minimum: 1 } },
     },
-    guard: { type: "string", enum: ["auto", "off"], default: "auto" },
+    guard: { "x-prism-authority": true, type: "string", enum: ["auto", "off"], default: "auto" },
+    limits: {
+      "x-prism-authority": true,
+      examples: [{}],
+      type: "object",
+      additionalProperties: false,
+      properties: { maxSpillBytesPerSession: { type: "integer", minimum: 1 } },
+    },
     ceilings: {
+      "x-prism-authority": true,
+      examples: [{}],
       type: "object",
       properties: Object.fromEntries(
         [
@@ -347,6 +403,7 @@ export const toolsCodingConfigSchema: JsonSchema = {
       additionalProperties: false,
     },
     workspace: {
+      "x-prism-authority": true,
       type: "object",
       properties: {
         enabled: { type: "boolean", default: true },
@@ -362,6 +419,8 @@ export const toolsCodingConfigSchema: JsonSchema = {
       },
     },
     commandRules: {
+      "x-prism-authority": true,
+      examples: [[]],
       type: "array",
       maxItems: 256,
       items: {
@@ -374,6 +433,8 @@ export const toolsCodingConfigSchema: JsonSchema = {
       },
     },
     protectedPaths: {
+      "x-prism-authority": true,
+      examples: [{}],
       type: "object",
       properties: {
         read: { type: "array", maxItems: 128, items: protectedPathEntrySchema },
@@ -382,6 +443,8 @@ export const toolsCodingConfigSchema: JsonSchema = {
       additionalProperties: false,
     },
     egress: {
+      "x-prism-authority": true,
+      examples: [{}],
       type: "object",
       properties: {
         allow: {

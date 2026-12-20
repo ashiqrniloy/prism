@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { PackageAPI } from "@arnilo/prism";
-import type { McpPackageConfig, McpServerConfig } from "./config.js";
+import type { McpPackageConfig, McpServerConfig, McpStdioServerConfig } from "./config.js";
 
 const MAX_URL_LENGTH = 2048;
 const AMBIGUOUS_PATH_PATTERN = /\/\.\.(?:\/|$)|(?:\/|^)\.\.(?:\/|$)/;
@@ -53,15 +53,45 @@ export function parseAllowDestination(entry: string): AllowDestination | null {
   }
 }
 
+/**
+ * Each env entry as `KEY=<literal value>` or `KEY=ref:<ref name>`, sorted by key. A literal value in a config
+ * file is not a secret (secrets are refs), so the fingerprint and the trust prompt both carry it; a ref is
+ * shown by name and never resolved here.
+ */
+function envEntries(env: McpStdioServerConfig["env"], form: "display" | "fingerprint"): string[] {
+  return Object.entries(env ?? {})
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([key, value]) => {
+      // The fingerprint hashes the structured value, so a literal "ref:x" never collides with the ref x.
+      if (form === "fingerprint") return JSON.stringify([key, value]);
+      return typeof value === "string" ? `${key}=${value}` : `${key}=ref:${value.ref}`;
+    });
+}
+
 export function mcpServerFingerprint(server: McpServerConfig): string {
   const parts =
     server.transport === "stdio"
-      ? ["stdio", server.command ?? "", ...(server.args ?? []), server.cwd ?? "", ...Object.keys(server.env ?? {}).sort()]
+      ? // What the server runs with: a changed command, argument, cwd or env value (NODE_OPTIONS, PATH, …) asks again.
+        ["stdio", server.command ?? "", ...(server.args ?? []), server.cwd ?? "", ...envEntries(server.env, "fingerprint")]
       : server.transport === "raw"
         ? ["raw", server.id]
         : // An `auth` entry is part of what the person trusted, so adding one asks again.
           ["url", server.url ?? "", ...(server.auth ? ["oauth", server.auth.tokens] : [])];
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+}
+
+/** The trust prompt detail: everything the fingerprint covers, with env refs by name (never a resolved secret). */
+function mcpTrustDetail(server: McpServerConfig): string {
+  if (server.transport === "raw") return `Raw transport for server "${server.id}"`;
+  if (server.transport !== "stdio") {
+    return [`URL: ${server.url}`, ...(server.auth ? [`OAuth: yes (tokens ${server.auth.tokens})`] : [])].join("\n");
+  }
+  const env = envEntries(server.env, "display");
+  return [
+    `Command: ${[server.command, ...(server.args ?? [])].join(" ")}`,
+    ...(server.cwd ? [`Cwd: ${server.cwd}`] : []),
+    ...(env.length > 0 ? [`Env: ${env.join(", ")}`] : []),
+  ].join("\n");
 }
 
 export function isServerAllowed(
@@ -157,12 +187,7 @@ export async function checkServerTrust(
   }
 
   try {
-    const detail =
-      server.transport === "stdio"
-        ? `Command: ${server.command} ${(server.args ?? []).join(" ")}`
-        : server.transport === "raw"
-          ? `Raw transport for server "${server.id}"`
-          : `URL: ${server.url}`;
+    const detail = mcpTrustDetail(server);
 
     const response = await prism.host.ui.request({
       kind: "confirm",

@@ -5,6 +5,8 @@ export interface OpenApiLimits {
   readonly maxOperations?: number;
   readonly maxSchemaDepth?: number;
   readonly maxRefs?: number;
+  /** Serialized bytes of one operation's compiled argument schema. */
+  readonly maxSchemaBytes?: number;
   readonly maxBodyBytes?: number;
   readonly maxResponseBytes?: number;
   readonly maxPages?: number;
@@ -17,6 +19,7 @@ export interface ResolvedOpenApiLimits {
   readonly maxOperations: number;
   readonly maxSchemaDepth: number;
   readonly maxRefs: number;
+  readonly maxSchemaBytes: number;
   readonly maxBodyBytes: number;
   readonly maxResponseBytes: number;
   readonly maxPages: number;
@@ -34,6 +37,7 @@ export const DEFAULT_OPENAPI_LIMITS: ResolvedOpenApiLimits = {
   maxPages: 20,
   maxPaginationItems: 1000,
   maxRetries: 0,
+  maxSchemaBytes: 256 * 1024,
 };
 
 export function resolveOpenApiLimits(input: OpenApiLimits = {}): ResolvedOpenApiLimits {

@@ -15,9 +15,12 @@ export function entrySearchFields(entry: SessionEntry): { label: string; summary
   }
   // ponytail: 64KiB body cap keeps FTS dual-write bounded; raise if hosts need longer message search.
   return {
-    label: entry.label ?? "",
-    summary: entry.summary ?? "",
-    body: texts.join("\n").slice(0, 64 * 1024),
+    label: entry.label?.replaceAll("\0", "") ?? "",
+    summary: entry.summary?.replaceAll("\0", "") ?? "",
+    body: texts
+      .join("\n")
+      .slice(0, 64 * 1024)
+      .replaceAll("\0", ""),
   };
 }
 

@@ -7,12 +7,12 @@ import {
   type PersistencePage,
   type ProductionPersistenceStore,
   providerDone,
-  registerContextSources,
   providerTextDelta,
   providerToolCall,
   providerUsage,
   type RunLedger,
   type RunRecord,
+  registerContextSources,
   SessionAppendConflictError,
   type SessionAppendOptions,
   type SessionBranchRead,
@@ -158,12 +158,9 @@ function createDbBackedReferenceStore(): SessionStore & RunLedger & ProductionPe
       usage.push(record);
     },
 
-    // --- ProductionPersistenceStore reads (host fills sessions/branches/
-    //     definitions/retention/migrations record tables separately) ---
+    // --- ProductionPersistenceStore reads (host fills sessions/
+    //     retention/migrations record tables separately) ---
     async querySessions(): Promise<PersistencePage<never>> {
-      return { items: [] };
-    },
-    async queryBranches(): Promise<PersistencePage<never>> {
       return { items: [] };
     },
     async queryEntries(query): Promise<PersistencePage<SessionEntry>> {
@@ -198,9 +195,6 @@ function createDbBackedReferenceStore(): SessionStore & RunLedger & ProductionPe
       if (query.sessionId) rows = rows.filter((u) => u.sessionId === query.sessionId);
       if (query.runId) rows = rows.filter((u) => u.runId === query.runId);
       return { items: rows };
-    },
-    async queryAgentDefinitions(): Promise<PersistencePage<never>> {
-      return { items: [] };
     },
     async queryRetentionPolicies(): Promise<PersistencePage<never>> {
       return { items: [] };

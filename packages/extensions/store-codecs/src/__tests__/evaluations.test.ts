@@ -1,7 +1,7 @@
-import { test, expect } from "bun:test";
+import { expect, test } from "bun:test";
 import { createSecretRedactor, type EvaluationRecord, type ExperimentReportRecord } from "@arnilo/prism";
-import { createMemoryExperimentReportStore } from "../index.js";
 import { createMemoryEvaluationStore } from "@arnilo/prism-extensions/store-codecs";
+import { createMemoryExperimentReportStore } from "../index.js";
 
 const owner = { tenantId: "tenant", userId: "user" };
 const evaluation = (id: string): EvaluationRecord => ({
@@ -82,6 +82,7 @@ test("stores_validate_redact_bound_and_detach_records", async () => {
 });
 
 import { evaluationStoreConformance } from "../index.js";
+
 test("shared memory evaluation conformance", () =>
   evaluationStoreConformance(() => ({
     evaluations: createMemoryEvaluationStore(),

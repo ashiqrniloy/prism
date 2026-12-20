@@ -16,18 +16,19 @@
  *
  * The key is a ref, never a value: it resolves through the credentials slot on every request. A ref
  * that resolves to nothing records a `warn` status note and registers the provider anyway, so
- * `agent.models` still lists the offline catalog; a run then fails with `credential_unavailable`.
+ * `agent.models` still lists the offline catalog; a run then fails with `credential_unavailable`. A failed or
+ * oversize `GET /v1/models` also answers the offline catalog (the loader retries discovery after 60 s).
  * Claude Console API keys only: Anthropic does not allow third-party products to route Claude.ai
  * subscription credentials.
  */
-import type { JsonSchema, ModelConfig, PackageInstance, ProviderRequest } from "@arnilo/prism";
+import type { JsonSchema, ModelConfig, PackageInstance } from "@arnilo/prism";
 import {
   baseUrlProperty,
   defineProviderPackage,
   modelsProperty,
   type ProviderTransportConfig,
   providerPackageInstance,
-  refSource,
+  registerKeyedProvider,
   secretRefProperty,
   transportProperty,
 } from "@arnilo/prism/provider-kit";
@@ -45,7 +46,7 @@ export interface AnthropicProviderConfig {
   readonly apiKey?: string;
   /** Defaults to `https://api.anthropic.com/v1`. */
   readonly baseUrl?: string;
-  /** Static catalog. When absent, `models()` asks `GET /v1/models` (the offline catalog without a key). */
+  /** Static catalog. When absent, `models()` asks `GET /v1/models` (the offline catalog without a key or on failure). */
   readonly models?: readonly ModelConfig[];
 }
 
@@ -73,30 +74,19 @@ function definitionFor(options: AnthropicProviderPackageOptions) {
     name: "@arnilo/prism-ai/anthropic",
     description: "Anthropic Claude API provider package for Prism.",
     config: configSchema,
-    setup: async (prism) => {
+    setup: (prism) => {
       const id = options.id ?? "anthropic";
-      const ref = prism.config.apiKey ?? ANTHROPIC_DEFAULT_API_KEY_REF;
-      const resolve = (target: string, request?: ProviderRequest) => prism.credentials.resolve(target, request);
-      const apiKey = refSource(resolve, ref);
-      // Register regardless: a credential problem must not turn into `Unknown provider`.
-      if ((await resolve(ref)) === undefined) prism.status.note("warn", `anthropic: no API key at ${ref}`);
-      const baseUrl = prism.config.baseUrl;
-      const provider = createAnthropicProvider({
-        ...(prism.config.transport === undefined ? {} : { transport: prism.config.transport }),
+      // Register regardless: a credential problem must not turn into `Unknown provider`. No key, a failed or oversize
+      // `GET /v1/models` (bounded by `transport.maxCatalogBytes`): `models()` answers the offline catalog.
+      return registerKeyedProvider(prism, {
         id,
-        baseUrl,
-        apiKey,
+        ref: ANTHROPIC_DEFAULT_API_KEY_REF,
+        label: "anthropic",
+        create: ({ apiKey, baseUrl, transport }) =>
+          createAnthropicProvider({ ...(transport === undefined ? {} : { transport }), id, baseUrl, apiKey, fetch: options.fetch }),
+        list: listAnthropicModels,
+        offline: anthropicModels,
         fetch: options.fetch,
-      });
-      const configured = prism.config.models;
-      prism.providers.register({
-        ...provider,
-        async models() {
-          if (configured !== undefined) return configured;
-          if ((await resolve(ref)) === undefined)
-            return id === "anthropic" ? anthropicModels : anthropicModels.map((model) => ({ ...model, provider: id }));
-          return listAnthropicModels({ provider: id, baseUrl, apiKey, fetch: options.fetch });
-        },
       });
     },
   });

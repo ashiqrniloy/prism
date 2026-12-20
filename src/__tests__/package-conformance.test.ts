@@ -4,7 +4,8 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { definePackage } from "../index.js";
-import { type PackageConformanceResult, loopConformance, packageConformance } from "../testing/index.js";
+import { bindManifestInstance } from "../packages/define.js";
+import { loopConformance, type PackageConformanceResult, packageConformance } from "../testing/index.js";
 
 const check = (result: PackageConformanceResult, name: string) => result.checks.find((entry) => entry.name === name);
 
@@ -68,6 +69,30 @@ describe("packageConformance", () => {
     assert.equal(result.ok, true, JSON.stringify(result.checks, null, 2));
   });
 
+  it("conformance_needs_a_sample_for_each_marked_key", async () => {
+    const marked = (sampled: boolean) =>
+      definePackage<{ roots?: string[] }>({
+        name: "@acme/authority-conformance",
+        version: "1.0.0",
+        config: {
+          type: "object",
+          properties: {
+            roots: {
+              type: "array",
+              items: { type: "string" },
+              "x-prism-authority": true,
+              ...(sampled ? { examples: [["/srv"]] } : {}),
+            },
+          },
+        },
+        setup() {},
+      });
+    const missing = check(await packageConformance(marked(false)), "authority_fields_refused_from_project");
+    assert.equal(missing?.ok, false);
+    assert.match(missing?.message ?? "", /roots needs a default or examples/);
+    assert.equal(check(await packageConformance(marked(true)), "authority_fields_refused_from_project")?.ok, true);
+  });
+
   it("conformance_catches_leak", async () => {
     const result = await packageConformance(
       definePackage({
@@ -102,6 +127,111 @@ describe("packageConformance", () => {
     const capability = check(result, "capabilities_cover_usage");
     assert.equal(capability?.ok, false, JSON.stringify(result.checks, null, 2));
     assert.match(capability?.message ?? "", /slot:loop/);
+  });
+
+  it("conformance_flags_undeclared_credentials_store", async () => {
+    // Plan 256 Task 18: the recording proxy sees credentials.store/delete, models.decisions and state.log.
+    const result = await packageConformance(
+      definePackage({
+        name: "@acme/undeclared-store",
+        version: "1.0.0",
+        requires: { api: 2 },
+        capabilities: ["credentials"],
+        setup(prism) {
+          void prism.credentials.store;
+          void prism.models.decisions;
+        },
+      }),
+    );
+    const capability = check(result, "capabilities_cover_usage");
+    assert.equal(capability?.ok, false, JSON.stringify(result.checks, null, 2));
+    assert.match(capability?.message ?? "", /credentials:write/);
+    assert.match(capability?.message ?? "", /models/);
+    assert.doesNotMatch(capability?.message ?? "", /used credentials[,\s]/);
+  });
+
+  it("conformance_flags_undeclared_state_log", async () => {
+    const result = await packageConformance(
+      definePackage({
+        name: "@acme/undeclared-log",
+        version: "1.0.0",
+        requires: { api: 2 },
+        setup(prism) {
+          void prism.state.log;
+        },
+      }),
+    );
+    const capability = check(result, "capabilities_cover_usage");
+    assert.equal(capability?.ok, false, JSON.stringify(result.checks, null, 2));
+    assert.match(capability?.message ?? "", /session-state/);
+  });
+
+  it("conformance_disposes_agent_on_failure", async () => {
+    let setups = 0;
+    let disposes = 0;
+    const result = await packageConformance(
+      definePackage({
+        name: "@acme/untyped-command",
+        version: "1.0.0",
+        requires: { api: 2 },
+        setup(prism) {
+          setups++;
+          prism.onDispose(() => {
+            disposes++;
+          });
+          // An untyped throw fails the unavailable_fails_closed leg after its agent is up.
+          prism.commands.register({
+            name: "boom",
+            description: "boom",
+            run: () => {
+              throw new Error("untyped");
+            },
+          });
+        },
+      }),
+    );
+    assert.equal(check(result, "unavailable_fails_closed")?.ok, false, JSON.stringify(result.checks, null, 2));
+    assert.ok(setups > 0);
+    assert.equal(disposes, setups, "every agent conformance created was disposed");
+  });
+
+  it("conformance_tests_the_narrowed_package", async () => {
+    // Plan 256 Task 2: the conformance wrapper keeps `capabilitiesFor`, so the package runs with the narrowed set.
+    const result = await packageConformance(
+      definePackage<{ ui: boolean }>({
+        name: "@acme/narrowed",
+        version: "1.0.0",
+        requires: { api: 2 },
+        capabilities: ["credentials", "host-ui"],
+        capabilitiesFor: (config) => (config.ui ? ["credentials", "host-ui"] : ["credentials"]),
+        config: { type: "object", properties: { ui: { type: "boolean", default: false } } },
+        setup(prism) {
+          void prism.host.ui;
+        },
+      }),
+    );
+    const capability = check(result, "capabilities_cover_usage");
+    assert.equal(capability?.ok, false, JSON.stringify(result.checks, null, 2));
+    assert.match(capability?.message ?? "", /host-ui/);
+  });
+
+  it("conformance_wrapper_keeps_instance_source", async () => {
+    // Plan 256 Task 2: a manifest instance keeps its `source`, so its config resolves as the manifest layer.
+    const seen: Record<string, string>[] = [];
+    const definition = definePackage<{ greeting: string }>({
+      name: "@acme/sourced",
+      version: "1.0.0",
+      requires: { api: 2 },
+      config: { type: "object", properties: { greeting: { type: "string", default: "hello" } } },
+      setup(prism) {
+        seen.push({ ...prism.configSources });
+      },
+    });
+    const instance = bindManifestInstance(definition, { greeting: "hi" }, { optional: false, source: { kind: "manifest", scope: "user" } });
+    const result = await packageConformance(instance);
+    assert.equal(check(result, "setup_dispose_idempotent")?.ok, true, JSON.stringify(result.checks, null, 2));
+    assert.ok(seen.length > 0);
+    for (const sources of seen) assert.equal(sources.greeting, "user");
   });
 
   it("conformance_catches_secret_in_inspect", async () => {

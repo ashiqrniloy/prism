@@ -230,7 +230,10 @@ export const definition = definePackage<WikiConfig>({
   setup(prism) {
     const config = resolveWikiConfig(prism.config, process.cwd());
     // The wiki's own store. Long-term memory is resolved per call: it may be listed after this package, or absent.
-    const store = config.store === "memory" ? createMemoryWikiStore() : createMarkdownWikiStore({ root: config.root });
+    const store =
+      config.store === "memory"
+        ? createMemoryWikiStore()
+        : createMarkdownWikiStore({ root: config.root, warn: (message) => prism.status.note("warn", message) });
     const ontology = createWikiOntology({
       store,
       ltm: () => prism.services.consume<LtmPort>(MEMORY_LTM_SERVICE),

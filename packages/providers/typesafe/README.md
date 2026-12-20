@@ -30,7 +30,7 @@ The bare definition uses the schema defaults, so `packages: [typesafe]` is the s
 | `apiKey` | `env:`/`keyring:` ref | `env:TYPESAFE_API_KEY` | Resolved through the credentials slot on every request. A literal key is rejected (`secret_literal`). |
 | `baseUrl` | string | `https://api.typesafe.ai` | Official base. |
 | `path` | string | `/v1/systemone` | Endpoint path; must start with `/` (e.g. `/providers/microsoft/v1/systemone` for Foundry). |
-| `maxRetries` | number | `2` | Retries after the first attempt, forwarded to the shared System One client. |
+| `maxRetries` | number | `2` (decisions), `0` (model turns) | Retries inside the shared System One client after the first attempt. Model turns default to 0 because the agent's retry policy already retries them. |
 | `models` | `ModelConfig[]` | — | Static catalog. When absent, `models()` returns the curated Jev catalog without fetching. |
 
 Set config through the code instance (`typesafe({ apiKey: "env:TYPESAFE_API_KEY" })`) or through

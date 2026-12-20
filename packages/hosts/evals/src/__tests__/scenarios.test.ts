@@ -51,8 +51,10 @@ function makeMockAgent(replies: string[], onRun?: () => void): Agent {
             },
           };
         },
+        async close() {},
       } as never;
     },
+    async dispose() {},
   } as unknown as Agent;
 }
 
@@ -454,6 +456,7 @@ test("aborted_final_run_reports_aborted", async () => {
         subscribe() {
           return { async *[Symbol.asyncIterator]() {} };
         },
+        async close() {},
       } as never;
     },
   } as unknown as Agent;
@@ -1007,6 +1010,7 @@ test("scenario stops on failed run and forwards ownership, redaction, and run op
       subscribe() {
         return { async *[Symbol.asyncIterator]() {} };
       },
+      async close() {},
     }) as never;
   const report = await runExperiment({
     agent,
@@ -1030,4 +1034,40 @@ test("scenario stops on failed run and forwards ownership, redaction, and run op
   assert.equal(report.items[0]?.trials[0]?.status, "failed");
   assert.equal(report.items[0]?.trials[0]?.costComplete, false);
   assert.equal(report.aggregate.scorers.redactor?.mean, 1);
+});
+
+function stoppingAgent(statuses: readonly RunResult["status"][]): Agent {
+  const agent = makeMockAgent([]);
+  let call = 0;
+  return {
+    ...agent,
+    async session(options?: never) {
+      const session = await agent.session(options);
+      return {
+        ...session,
+        subscribe: session.subscribe.bind(session),
+        close: session.close.bind(session),
+        async run(...args: Parameters<typeof session.run>) {
+          const result = await session.run(...args);
+          return { ...result, status: statuses[call++] ?? "completed" };
+        },
+      } as never;
+    },
+  } as unknown as Agent;
+}
+
+test("stopped_turn_marks_scenario_incomplete", async () => {
+  for (const stop of ["stopped", "suspended"] as const) {
+    const result = await runScenario({ agent: stoppingAgent(["completed", stop]), turns: ["one", "two", "three", "four"] });
+    assert.equal(result.status, "incomplete", stop);
+    assert.equal(result.turnsCompleted, 2);
+    assert.equal(result.turnsSkipped, 2);
+  }
+  // A stop on the last scripted turn skips nothing but still did not finish.
+  const last = await runScenario({ agent: stoppingAgent(["completed", "stopped"]), turns: ["one", "two"] });
+  assert.equal(last.status, "incomplete");
+  assert.equal(last.turnsSkipped, 0);
+  const done = await runScenario({ agent: stoppingAgent([]), turns: ["one", "two"] });
+  assert.equal(done.status, "succeeded");
+  assert.equal(done.turnsSkipped, undefined);
 });

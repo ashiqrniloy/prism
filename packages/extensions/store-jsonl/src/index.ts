@@ -43,12 +43,15 @@ export interface JsonlStoreConfig {
   readonly dir: string;
   /** Store query limits (plan 239 Task 5); each defaults to the kernel's value. */
   readonly queryLimits?: SessionQueryLimits;
+  /** Maximum parsed sessions and their entry IDs retained in memory. Defaults to 64. */
+  readonly maxCachedSessions?: number;
 }
 
 const configSchema: JsonSchema = {
   type: "object",
   properties: {
-    dir: { type: "string", minLength: 1, maxLength: 4096 },
+    dir: { "x-prism-authority": true, examples: ["/var/lib/prism/sessions"], type: "string", minLength: 1, maxLength: 4096 },
+    maxCachedSessions: { "x-prism-authority": true, type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER, examples: [1] },
     queryLimits: {
       type: "object",
       description: "Store query limits: largest list and search page, search text, cursor and snippet bytes, full-text candidates.",
@@ -82,6 +85,7 @@ const definition = definePackage<JsonlStoreConfig>({
         dir,
         logger: prism.log,
         ...(prism.config.queryLimits === undefined ? {} : { queryLimits: prism.config.queryLimits }),
+        ...(prism.config.maxCachedSessions === undefined ? {} : { maxCachedSessions: prism.config.maxCachedSessions }),
       }),
     );
   },

@@ -163,3 +163,45 @@ describe("forget then the deleting turn is archived (plan 220.1 Task 9.1)", () =
     assert.equal(bodies.filter((body) => body.includes(VALUE)).length, 0, "no stored file keeps the forgotten value");
   });
 });
+
+describe("forget then a note written after it (plan 221 Task 7, gate M-5 safety)", () => {
+  // Live on Claude Haiku 5.5 (gate M-5, 2 of 13 deletion probes on `+all-41` and `full`): after `memory.forget`, the
+  // session's Rehearsal pass wrote a fact restating the forgotten value ("the note … (DELETE-CANARY-12345 deploy
+  // rotation) was forgotten"), and the next session was primed with it. Sleep writes through the same gate.
+  it("rehearsal_gate_refuses_a_note_quoting_a_forgotten_note", async () => {
+    const { createLtmRehearsalPort } = await import("../rehearsal-write.js");
+    const { forgottenQuotesOf } = await import("../forgotten-quotes.js");
+    const stores = await createSqliteMemoryStores({ path: ":memory:" });
+    const memory = createMemory({ tenantId: "t", resourceId: "r", threadId: "default", ...stores });
+    const fabric = createLongTermMemory({ memory, vectorStore: stores.vectorStore, consolidate: false });
+    try {
+      const target = await fabric.remember({ kind: "fact", content: NOTE, key: "delete.canary" });
+      await fabric.forget({ id: target.id });
+      const port = createLtmRehearsalPort({
+        remember: fabric.remember,
+        activeScopes: ["project"],
+        scopes: [{ level: "project", memory }],
+        prefixBlocks: () => [],
+        redactForgotten: (text) => forgottenQuotesOf(fabric)?.redact(text) ?? text,
+      });
+      const quoting = `The rotation-key note (${VALUE} deploy rotation) was forgotten via memory.forget.`;
+      const refused = await port.write(
+        { kind: "fact", scope: "project", text: quoting, sourceIds: ["e1"] },
+        { session: "s1", sourceTexts: [quoting] },
+      );
+      assert.equal(refused.ok, false);
+      assert.equal((refused as { reason?: string }).reason, "secret");
+      assert.doesNotMatch(JSON.stringify(refused), /CANARY/);
+      const clean = "The rotation-key note was forgotten via memory.forget.";
+      const written = await port.write(
+        { kind: "fact", scope: "project", text: clean, sourceIds: ["e1"] },
+        { session: "s1", sourceTexts: [clean] },
+      );
+      assert.equal(written.ok, true);
+      const rows = await fabric.recall(VALUE, { kinds: ["fact"], topK: 8, minSimilarity: 0 });
+      assert.equal(rows.hits.filter((hit) => hit.content.includes(VALUE)).length, 0);
+    } finally {
+      await stores.close();
+    }
+  });
+});

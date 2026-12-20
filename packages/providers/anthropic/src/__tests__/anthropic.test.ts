@@ -296,6 +296,66 @@ describe("@arnilo/prism-ai/anthropic package", () => {
     }
   });
 
+  it("anthropic_discovery_failure_falls_back_to_offline_catalog", async () => {
+    await withEnv("PRISM_TEST_ANTHROPIC_KEY", "sk-ant-discovery", async () => {
+      const urls: string[] = [];
+      const agent = await createAgent({
+        model: { provider: "anthropic", model: model.model },
+        packages: [
+          anthropic({
+            id: "claude-proxy",
+            apiKey: "env:PRISM_TEST_ANTHROPIC_KEY",
+            fetch: (async (input: RequestInfo | URL) => {
+              urls.push(String(input));
+              return new Response(JSON.stringify({ error: { type: "api_error", message: "down" } }), { status: 500 });
+            }) as typeof fetch,
+          }),
+        ],
+      });
+      try {
+        const listed = await agent.models.list();
+        assert.ok(
+          urls.some((url) => url.endsWith("/v1/models?limit=1000")),
+          "discovery ran",
+        );
+        const sonnet = listed.find((entry) => entry.model === "claude-sonnet-5-5");
+        assert.ok(sonnet, JSON.stringify(listed));
+        assert.equal(sonnet.provider, "claude-proxy");
+        assert.equal(sonnet.cache?.kind, "cache_control");
+      } finally {
+        await agent.dispose();
+      }
+    });
+  });
+
+  it("anthropic_max_catalog_bytes_bounds_discovery", async () => {
+    const page = JSON.stringify({
+      data: [{ id: "claude-live-only", lifecycle: "active", display_name: "x".repeat(4096) }],
+      has_more: false,
+    });
+    const fetchImpl = (async () => new Response(page, { status: 200 })) as typeof fetch;
+    // The bound is per page body: under it the live entry answers, over it discovery fails.
+    const listed = await listAnthropicModels({ apiKey: async () => "sk-ant-test", fetch: fetchImpl, maxBodyBytes: 64 * 1024 });
+    assert.deepEqual(
+      listed.map((entry) => entry.model),
+      ["claude-live-only"],
+    );
+    await assert.rejects(() => listAnthropicModels({ apiKey: async () => "sk-ant-test", fetch: fetchImpl, maxBodyBytes: 64 }));
+    await withEnv("PRISM_TEST_ANTHROPIC_KEY", "sk-ant-bound", async () => {
+      const agent = await createAgent({
+        model: { provider: "anthropic", model: model.model },
+        packages: [anthropic({ apiKey: "env:PRISM_TEST_ANTHROPIC_KEY", transport: { maxCatalogBytes: 64 }, fetch: fetchImpl })],
+      });
+      try {
+        const models = (await agent.models.list()).map((entry) => entry.model);
+        assert.equal(models.includes("claude-live-only"), false);
+        assert.ok(models.includes("claude-sonnet-5-5"), "the offline catalog answers");
+      } finally {
+        await agent.dispose();
+      }
+    });
+  });
+
   it("anthropic_literal_api_key_fails_config_validation", async () => {
     await assert.rejects(
       () => createAgent({ model: { provider: "anthropic", model: model.model }, packages: [anthropic({ apiKey: "sk-ant-literal" })] }),

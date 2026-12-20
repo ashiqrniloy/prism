@@ -362,3 +362,79 @@ describe("skill graduation (plan 220 Task 3)", () => {
     await rm(root, { recursive: true, force: true });
   });
 });
+
+describe("Sleep skills job (plan 221 Task 5)", () => {
+  async function seeded(prefix: string) {
+    const root = await mkdtemp(join(tmpdir(), prefix));
+    const config = { tools: { root }, scopes: { user: false, agent: false, project: { root } } };
+    const resourceId = resolveMemoryFabricConfig(config).scopes.active[0]!.resourceId;
+    const stores = await createMarkdownMemoryStores({ root: join(root, "notes") });
+    let id: string;
+    try {
+      const memory = createMemory({ tenantId: TENANT, resourceId, threadId: "default", vectorStore: stores.vectorStore });
+      ({ id } = await seed(memory, stores.vectorStore, { successes: 5, failures: 0, sessions: 3 }));
+    } finally {
+      await stores.close();
+    }
+    return { root, config, resourceId, id };
+  }
+
+  it("sleep_lists_skill_proposals_without_session", async () => {
+    const { root, config, resourceId, id } = await seeded("prism-sleep-skills-list-");
+    // An unattended agent: no host UI, so nobody can be asked.
+    const agent = await createAgent({
+      model: { provider: "mock", model: "main" },
+      packages: [mockProvider([]), memorySystem({ ltm: config, sleep: {} })],
+      slots: { store: createMemorySessionStore() },
+    });
+    try {
+      const report = (await agent.commands.run("memory:sleep", { jobs: ["skills"] })) as JsonObject;
+      assert.equal(report.ok, true);
+      assert.equal(report.calls, 0);
+      const skills = (report.jobs as JsonObject).skills as JsonObject;
+      assert.deepEqual(skills.detail, { eligible: 1, graduated: 0, proposed: 0, listed: [id] });
+      const status = (await agent.commands.run("memory:status", {})) as JsonObject;
+      assert.deepEqual(status.skillsEligible, [id]);
+      assert.match(String(status.text), new RegExp(`Ready to propose as skills \\(memory:skills:propose\\): ${id}`));
+    } finally {
+      await agent.dispose();
+    }
+    // Listing records nothing: the next interactive run can still ask.
+    const stores = await createMarkdownMemoryStores({ root: join(root, "notes") });
+    try {
+      const memory = createMemory({ tenantId: TENANT, resourceId, threadId: "default", vectorStore: stores.vectorStore });
+      assert.equal((await procedureOf(memory, id)).metadata.procedure?.skill, undefined);
+    } finally {
+      await stores.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("sleep_asks_a_person_once_and_not_again_after_no", async () => {
+    const { root, config } = await seeded("prism-sleep-skills-ask-");
+    const host = ui(() => ({ status: "answered", value: false }));
+    const agent = await createAgent({
+      model: { provider: "mock", model: "main" },
+      host: { ui: host },
+      packages: [mockProvider([]), memorySystem({ ltm: config, sleep: {} })],
+      slots: { store: createMemorySessionStore() },
+    });
+    try {
+      // Run from a session, so the person there is asked.
+      const session = await agent.session({ id: "s", create: true });
+      const first = (await agent.commands.run("memory:sleep", { jobs: ["skills"] }, { session })) as JsonObject;
+      assert.deepEqual(((first.jobs as JsonObject).skills as JsonObject).detail, { eligible: 1, graduated: 0, proposed: 1, listed: [] });
+      assert.equal(host.requests.length, 1);
+      assert.match(String((host.requests[0] as { title?: string } | undefined)?.title), /as skill "running-the-memory-suites"/);
+      // Turned down: Sleep does not ask again (memory:skills:propose still can).
+      await agent.commands.run("memory:sleep", { jobs: ["skills"] }, { session });
+      assert.equal(host.requests.length, 1);
+      // Without a session the run asks nobody, though the host has a UI.
+      await agent.commands.run("memory:sleep", { jobs: ["skills"] });
+      assert.equal(host.requests.length, 1);
+    } finally {
+      await agent.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});

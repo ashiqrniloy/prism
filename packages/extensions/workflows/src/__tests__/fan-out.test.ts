@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createAgent, type ModelProvider, providerDone, providerTextDelta } from "@arnilo/prism";
 import {
   type AuthMode,
   createPolicyGuard,
@@ -11,7 +12,8 @@ import {
   defineDriver,
   type PolicyGuard,
 } from "@arnilo/prism/driver-kit";
-import { defineWorkflow, fanOut, functionNode, runWorkflow, WorkflowDefinitionError } from "../index.js";
+import { providerPackage } from "@arnilo/prism/provider-kit";
+import { agentNode, defineWorkflow, fanOut, functionNode, runWorkflow, WorkflowDefinitionError, WorkflowRuntimeError } from "../index.js";
 
 const apiKey: AuthMode = { name: "key", kind: "api-key", deployments: ["local"], protected: { paths: [], env: [] } };
 const descriptor: DriverDescriptor = {
@@ -184,5 +186,105 @@ describe("fanOut", () => {
       runWorkflow(single(fanOut({ items: () => [1], route: () => ({ kind: "gate" }) as never })), null),
       /route\(\) must return/,
     );
+  });
+
+  it("fan_out_failure_aborts_in_flight_items", async () => {
+    // Scenario: fan-out of 8 agent items whose first item fails at once; the other 7 in-flight sessions receive an abort immediately.
+    let startedCount = 0;
+    let markAllStarted!: () => void;
+    const allSiblingsStarted = new Promise<void>((resolve) => {
+      markAllStarted = resolve;
+    });
+    const abortedItems: number[] = [];
+    let failedAt = 0;
+    const abortDelays: number[] = [];
+
+    const provider: ModelProvider = {
+      id: "mock",
+      async *generate(request) {
+        const idx = Number(request.messages.at(-1)?.content.find((b) => b.type === "text")?.text ?? "-1");
+        if (idx === 0) {
+          await allSiblingsStarted;
+          failedAt = Date.now();
+          throw new Error("item-0-failed");
+        }
+        startedCount += 1;
+        if (startedCount === 7) markAllStarted();
+        await new Promise<void>((resolve) => {
+          if (request.signal?.aborted) {
+            abortedItems.push(idx);
+            abortDelays.push(failedAt ? Date.now() - failedAt : 0);
+            return resolve();
+          }
+          const timer = setTimeout(resolve, 2_000);
+          request.signal?.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              abortedItems.push(idx);
+              abortDelays.push(failedAt ? Date.now() - failedAt : 0);
+              resolve();
+            },
+            { once: true },
+          );
+        });
+        if (request.signal?.aborted) throw request.signal.reason ?? new DOMException("Aborted", "AbortError");
+        yield providerTextDelta(`done-${idx}`);
+        yield providerDone();
+      },
+    };
+
+    const agent = await createAgent({
+      packages: [providerPackage("fanout-abort-provider", [provider])],
+      model: { provider: "mock", model: "test-model" },
+    });
+
+    const wf = single(
+      fanOut({
+        items: () => [0, 1, 2, 3, 4, 5, 6, 7],
+        maxConcurrency: 8,
+        route: (item) =>
+          agentNode({
+            agent,
+            input: () => String(item),
+          }),
+      }),
+    );
+
+    const startedAt = Date.now();
+    await assert.rejects(
+      () => runWorkflow(wf, null, { concurrency: 8 }),
+      (error: unknown) => error instanceof WorkflowRuntimeError && /item-0-failed/.test(error.message),
+    );
+    const elapsed = Date.now() - startedAt;
+    assert.equal(abortedItems.length, 7, `expected all 7 sibling agent items to be aborted, got ${abortedItems.length}`);
+    assert.ok(elapsed < 500, `expected fan-out to stop promptly, took ${elapsed} ms`);
+    assert.ok(
+      abortDelays.every((ms) => ms < 50),
+      `expected immediate abort on sibling sessions, got delays: ${abortDelays.join(", ")} ms`,
+    );
+
+    // Function items that ignore their signal still finish and their results are discarded.
+    let ignoredFinished = false;
+    const ignoredWf = single(
+      fanOut({
+        items: () => [0, 1],
+        maxConcurrency: 2,
+        route: (item) =>
+          functionNode({
+            execute: async () => {
+              if (item === 0) {
+                await sleep(10);
+                throw new Error("fn-item-0-failed");
+              }
+              await sleep(60);
+              ignoredFinished = true;
+              return "discarded";
+            },
+          }),
+      }),
+    );
+    await assert.rejects(() => runWorkflow(ignoredWf, null, { concurrency: 2 }), /fn-item-0-failed/);
+    assert.equal(ignoredFinished, true);
   });
 });

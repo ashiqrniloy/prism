@@ -12,7 +12,7 @@
  * "graduated"`), which takes it out of cue delivery. Anything else (no UI, a denial, a dismissal, a throw, no handler,
  * a refused write, a taken name) leaves the procedure as it is and records `proposed` with the reason.
  */
-import type { HostPort, JsonObject, JsonSchema, PackageCommand, Skill } from "@arnilo/prism";
+import type { HostPort, HostUi, JsonObject, JsonSchema, PackageCommand, Skill } from "@arnilo/prism";
 import { resolveRedactor } from "@arnilo/prism";
 import {
   type Memory,
@@ -238,8 +238,11 @@ export interface EligibleProcedure {
 export interface SkillGraduation {
   /** Every eligible procedure, strongest evidence first. */
   eligible(signal?: AbortSignal): Promise<readonly EligibleProcedure[]>;
-  /** Propose every eligible procedure (or only `id`): one confirm each. Plan 221's Sleep calls this too. */
-  propose(options?: { readonly id?: string; readonly signal?: AbortSignal }): Promise<readonly MemorySkillProposal[]>;
+  /**
+   * Propose every eligible procedure (or only `id`): one confirm each, through `ui` when given (plan 221's Sleep passes
+   * the run's), else the host's.
+   */
+  propose(options?: { readonly id?: string; readonly ui?: HostUi; readonly signal?: AbortSignal }): Promise<readonly MemorySkillProposal[]>;
 }
 
 export function createSkillGraduation(input: CreateSkillGraduationOptions): SkillGraduation {
@@ -277,8 +280,8 @@ export function createSkillGraduation(input: CreateSkillGraduationOptions): Skil
     return found.sort((left, right) => successes(right) - successes(left) || (left.id < right.id ? -1 : 1));
   }
 
-  async function confirm(draft: MemorySkillDraft): Promise<"approved" | "denied" | "dismissed" | "unavailable"> {
-    const ui = input.host();
+  async function confirm(draft: MemorySkillDraft, asked?: HostUi): Promise<"approved" | "denied" | "dismissed" | "unavailable"> {
+    const ui = asked ?? input.host();
     if (ui === undefined) return "unavailable";
     try {
       const answer = await ui.request({
@@ -305,7 +308,7 @@ export function createSkillGraduation(input: CreateSkillGraduationOptions): Skil
     );
   }
 
-  async function proposeOne(item: EligibleProcedure, signal?: AbortSignal): Promise<MemorySkillProposal> {
+  async function proposeOne(item: EligibleProcedure, signal?: AbortSignal, ui?: HostUi): Promise<MemorySkillProposal> {
     const [row] = await item.scope.memory.get([item.id], signal === undefined ? {} : { signal });
     const name = sanitizeSkillName(item.metadata.key ?? summaryLine(row?.text ?? ""), item.id);
     const refuse = async (reason: string): Promise<MemorySkillProposal> => {
@@ -326,7 +329,7 @@ export function createSkillGraduation(input: CreateSkillGraduationOptions): Skil
     if (!scanScopedMemoryContent(draft.content).ok) return refuse("trust_scan");
     // A taken name would fail the next assembly closed (`skill_conflict`): refuse before anyone is asked.
     if (input.skill(draft.name) !== undefined) return refuse("skill_conflict");
-    const answer = await confirm(draft);
+    const answer = await confirm(draft, ui);
     if (answer !== "approved") return refuse(answer);
     const handler = input.handler();
     if (handler === undefined) return refuse("no_handler");
@@ -348,7 +351,7 @@ export function createSkillGraduation(input: CreateSkillGraduationOptions): Skil
     async propose(options = {}) {
       const items = (await eligible(options.signal)).filter((item) => options.id === undefined || item.id === options.id);
       const proposals: MemorySkillProposal[] = [];
-      for (const item of items) proposals.push(await proposeOne(item, options.signal));
+      for (const item of items) proposals.push(await proposeOne(item, options.signal, options.ui));
       return proposals;
     },
   };

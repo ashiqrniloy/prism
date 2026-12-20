@@ -19,6 +19,11 @@ export function mockPackages(kind: string): readonly PackageInstance[] {
       }),
     ];
   }
+  // A reply over 3 MB of JSONL: enough to fill a pipe whose reader starts late.
+  if (kind === "large-text") {
+    const chunk = "x".repeat(1_024);
+    return [mockProvider([[...Array.from({ length: 3_000 }, () => providerTextDelta(chunk)), providerDone()]])];
+  }
   if (kind === "text") return [mockProvider([[providerTextDelta("ok"), providerDone()]])];
   // Scheduled firings: one reply per tick, enough for every tick a scenario drives.
   if (kind === "schedule-text") {

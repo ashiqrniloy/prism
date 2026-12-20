@@ -168,6 +168,46 @@ export async function fetchesOut() {
     assert.ok(!fetched.raw.includes("key=abc"));
   });
 
+  it("inspect_accepts_a_store_with_earlier_sessions / inspect_still_refuses_a_factory_that_runs_a_session", async () => {
+    const root = checkRoot();
+    // The store already holds a session from an earlier run of the host (an hour before this check).
+    write(
+      root,
+      "src/agent.ts",
+      `import { createAgent, createMemorySessionStore, createSessionEntry, providerDone, providerTextDelta } from "@arnilo/prism";
+import { providerPackage } from "@arnilo/prism/provider-kit";
+const provider = { id: "stub", async *generate() { yield providerTextDelta("hello"); yield providerDone(); } };
+function usedStore() {
+  const timestamp = new Date(Date.now() - 3_600_000).toISOString();
+  return createMemorySessionStore([
+    createSessionEntry({ id: "e1", sessionId: "earlier", timestamp, kind: "message", message: { role: "user", content: [{ type: "text", text: "hi" }], timestamp } }),
+  ]);
+}
+function build() {
+  return createAgent({ model: { provider: "stub", model: "m" }, packages: [providerPackage("stub-provider", [provider])], slots: { store: usedStore() } });
+}
+export async function createInspectionAgent() {
+  const agent = await build();
+  const listed = await agent.sessions.list();
+  if (listed.items.length !== 1) throw new Error("fixture: the store should hold the earlier session");
+  return agent;
+}
+export async function runsASession() {
+  const agent = await build();
+  await (await agent.session()).run("hi");
+  return agent;
+}
+`,
+    );
+    const options = { root, entries: ["src/agent.ts#createInspectionAgent", "src/agent.ts#runsASession"] };
+    const used = await call(options, "prism_inspect_host", { entry: "src/agent.ts#createInspectionAgent" });
+    assert.equal(used.json.ok, true, used.raw);
+    const ran = await call(options, "prism_inspect_host", { entry: "src/agent.ts#runsASession" });
+    assert.equal(ran.json.ok, false, ran.raw);
+    assert.equal(ran.json.error.code, "ERR_PRISM_HOST_BUILDER_CHECK_MODEL_CALL");
+    assert.match(ran.json.error.message, /ran 1 session/);
+  });
+
   it("check_package_reports_conformance_failures", async () => {
     const root = checkRoot();
     write(root, "src/good.ts", PACKAGE);
@@ -189,7 +229,7 @@ export default definePackage({
     const good = await call(options, "prism_check_package", { package: "src/good.ts#default" });
     assert.equal(good.json.ok, true, good.raw);
     assert.equal(good.json.result.ok, true, good.raw);
-    assert.equal(good.json.result.checks.length, 6);
+    assert.equal(good.json.result.checks.length, 7);
     const unknown = await call(options, "prism_check_package", { package: "src/nope.ts#default" });
     assert.equal(unknown.json.ok, false);
     assert.deepEqual(unknown.json.configured, ["src/good.ts#default", "src/bad.ts#default"]);

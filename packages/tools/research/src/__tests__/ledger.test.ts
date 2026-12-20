@@ -1,9 +1,9 @@
-import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
-import { providerDone, providerToolCall, toolCallContent } from "@arnilo/prism/testing";
+import assert from "node:assert/strict";
 import { UNTRUSTED_EXTERNAL_TRUST } from "@arnilo/prism";
+import { providerDone, providerToolCall, toolCallContent } from "@arnilo/prism/testing";
 import { withLedgerLine } from "../check.js";
-import { fetchCall, fetchTool, researchAgent, textTurn, verify, writeTool } from "./helpers.js";
+import { fetchCall, fetchTool, researchAgent, searchCall, searchTool, textTurn, verify, writeTool } from "./helpers.js";
 
 describe("research ledger", () => {
   it("ledger_records_every_fetched_source", async () => {
@@ -141,6 +141,25 @@ describe("research ledger", () => {
       assert.equal(notes.length, 1);
       assert.match(notes[0]?.message ?? "", /maxSources/);
       assert.equal((await verify(run)).ledgerSize, 1);
+    } finally {
+      await run.dispose();
+    }
+  });
+
+  it("search_hit_marked_in_ledger_line", async () => {
+    const run = await researchAgent({
+      config: { sourceTools: ["web_search", "web_fetch"] },
+      tools: [searchTool(), fetchTool()],
+      script: [[searchCall("q1", "one"), fetchCall("c2", "https://b.test/two"), providerDone()], textTurn("done")],
+    });
+    try {
+      const result = await run.session.run("search");
+      const text = JSON.stringify(result.messages);
+      assert.match(text, /ledger: S1 \(search result\)/);
+      assert.match(text, /ledger: S2(?! \(search result\))/);
+      const state = JSON.stringify((await run.store.list("s")).filter((entry) => entry.kind === "package_state"));
+      assert.match(state, /"id":"S1"[^}]*"via":"search"/);
+      assert.match(state, /"id":"S2"[^}]*"via":"fetch"/);
     } finally {
       await run.dispose();
     }

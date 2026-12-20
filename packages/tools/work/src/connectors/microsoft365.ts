@@ -1,9 +1,12 @@
-import { type JsonObject } from "@arnilo/prism";
+import { type JsonObject, type ToolExecutionContext } from "@arnilo/prism";
 import { type ArtifactBodyStore } from "@arnilo/prism/artifacts";
 import type { CheckpointStore } from "@arnilo/prism-extensions/workflows";
-import { assertSafeArgv, createCliRunner, parseCliJson } from "./cli.js";
-import { createCheckpointWorkDraftStore, createMemoryWorkDraftStore } from "./drafts.js";
+import type { WorkSandboxFilesystem } from "../tools/filesystem.js";
+import { optString, reqString } from "./args.js";
+import { assertMinVersion, assertSafeArgv, capCliList, createCliRunner, parseCliJson } from "./cli.js";
+import { draftMethods, selectDraftStore } from "./draft-methods.js";
 import { WorkToolError } from "./errors.js";
+import { withVerifiedUploadCopy } from "./file-bytes.js";
 import { type AgentIdentity, assertIdentityActive } from "./identity.js";
 import { resolveWorkLimits } from "./limits.js";
 import type { Microsoft365Adapter, Microsoft365Op, WorkCliRunner, WorkDraftStore, WorkLimits, WorkTokenProvider } from "./types.js";
@@ -33,17 +36,43 @@ const GATED_DEFAULT_EXCLUDED: ReadonlySet<Microsoft365Op> = new Set([
 /** Ops excluded from DEFAULT_M365_OPS; host must pass them in allowedOps. */
 export const GATED_M365_OPS = GATED_DEFAULT_EXCLUDED;
 
-function reqString(args: JsonObject, key: string): string {
-  const value = args[key];
-  if (typeof value !== "string" || !value) throw new WorkToolError("ERR_PRISM_WORK_INPUT", `${key} must be a non-empty string`);
-  return value;
+/**
+ * One argv token per model value: `--name=value`. The CLI for Microsoft 365 documents this form
+ * for values that start with `-`, so a value such as `--attachment=/etc/passwd` stays the value
+ * of `name` and never becomes an option of its own. Fixed tokens (command words, `--output json`)
+ * are written as literals.
+ */
+function opt(name: string, value: string): string {
+  return `--${name}=${value}`;
 }
 
-function optString(args: JsonObject, key: string): string | undefined {
-  const value = args[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== "string" || !value) throw new WorkToolError("ERR_PRISM_WORK_INPUT", `${key} must be a non-empty string`);
-  return value;
+/** Enumerated model arguments of the CLI builder, checked as the HTTP adapter checks them. */
+const M365_CLI_ENUMS = {
+  bodyContentType: ["Text", "HTML"],
+  type: ["view", "edit"],
+} as const satisfies Record<string, readonly string[]>;
+
+function enumArg<K extends keyof typeof M365_CLI_ENUMS>(key: K, value: string): (typeof M365_CLI_ENUMS)[K][number] {
+  const allowed: readonly string[] = M365_CLI_ENUMS[key];
+  if (!allowed.includes(value)) throw new WorkToolError("ERR_PRISM_WORK_INPUT", `${key} must be ${allowed.join(" or ")}`);
+  return value as (typeof M365_CLI_ENUMS)[K][number];
+}
+
+/** `--userName` / `--userId`, at most one. */
+function userOpts(args: JsonObject): string[] {
+  const userName = optString(args, "userName");
+  const userId = optString(args, "userId");
+  if (userName && userId) throw new WorkToolError("ERR_PRISM_WORK_INPUT", "Specify userName or userId, not both");
+  if (userName) return [opt("userName", userName)];
+  return userId ? [opt("userId", userId)] : [];
+}
+
+/** `--listName` / `--listId`, exactly one. */
+function todoListOpt(args: JsonObject): string {
+  const listName = optString(args, "listName");
+  const listId = optString(args, "listId");
+  if ((listName ? 1 : 0) + (listId ? 1 : 0) !== 1) throw new WorkToolError("ERR_PRISM_WORK_INPUT", "Specify listName or listId");
+  return listName ? opt("listName", listName) : opt("listId", listId!);
 }
 
 /**
@@ -52,6 +81,7 @@ function optString(args: JsonObject, key: string): string | undefined {
  * - outlook event list; outlook event add (newer CLI; draft path still requires approval)
  * - file list/add/copy; spo file sharinglink add
  * - todo task list/add/set (gated); planner task * (gated)
+ * Every model value is one `--name=value` token (`opt`); no model value is a positional argument.
  */
 export function buildMicrosoft365Argv(op: Microsoft365Op, args: JsonObject): string[] {
   switch (op) {
@@ -62,25 +92,12 @@ export function buildMicrosoft365Argv(op: Microsoft365Op, args: JsonObject): str
       const folderName = optString(args, "folderName");
       const folderId = optString(args, "folderId");
       if (folderName && folderId) throw new WorkToolError("ERR_PRISM_WORK_INPUT", "Specify folderName or folderId, not both");
-      if (folderName) argv.push("--folderName", folderName);
-      else if (folderId) argv.push("--folderId", folderId);
-      else argv.push("--folderName", "inbox");
-      const userName = optString(args, "userName");
-      const userId = optString(args, "userId");
-      if (userName && userId) throw new WorkToolError("ERR_PRISM_WORK_INPUT", "Specify userName or userId, not both");
-      if (userName) argv.push("--userName", userName);
-      if (userId) argv.push("--userId", userId);
-      return argv;
+      if (folderId) argv.push(opt("folderId", folderId));
+      else argv.push(opt("folderName", folderName ?? "inbox"));
+      return [...argv, ...userOpts(args)];
     }
-    case "mail.get": {
-      const argv = ["outlook", "message", "get", "--output", "json", "--id", reqString(args, "id")];
-      const userName = optString(args, "userName");
-      const userId = optString(args, "userId");
-      if (userName && userId) throw new WorkToolError("ERR_PRISM_WORK_INPUT", "Specify userName or userId, not both");
-      if (userName) argv.push("--userName", userName);
-      if (userId) argv.push("--userId", userId);
-      return argv;
-    }
+    case "mail.get":
+      return ["outlook", "message", "get", "--output", "json", opt("id", reqString(args, "id")), ...userOpts(args)];
     case "mail.send": {
       const argv = [
         "outlook",
@@ -88,19 +105,16 @@ export function buildMicrosoft365Argv(op: Microsoft365Op, args: JsonObject): str
         "send",
         "--output",
         "json",
-        "--to",
-        reqString(args, "to"),
-        "--subject",
-        reqString(args, "subject"),
-        "--bodyContents",
-        reqString(args, "bodyContents"),
+        opt("to", reqString(args, "to")),
+        opt("subject", reqString(args, "subject")),
+        opt("bodyContents", reqString(args, "bodyContents")),
       ];
       const cc = optString(args, "cc");
       const bcc = optString(args, "bcc");
       const bodyContentType = optString(args, "bodyContentType");
-      if (cc) argv.push("--cc", cc);
-      if (bcc) argv.push("--bcc", bcc);
-      if (bodyContentType) argv.push("--bodyContentType", bodyContentType);
+      if (cc) argv.push(opt("cc", cc));
+      if (bcc) argv.push(opt("bcc", bcc));
+      if (bodyContentType) argv.push(opt("bodyContentType", enumArg("bodyContentType", bodyContentType)));
       return argv;
     }
     case "calendar.list": {
@@ -108,17 +122,13 @@ export function buildMicrosoft365Argv(op: Microsoft365Op, args: JsonObject): str
       const calendarId = optString(args, "calendarId");
       const calendarName = optString(args, "calendarName");
       if (calendarId && calendarName) throw new WorkToolError("ERR_PRISM_WORK_INPUT", "Specify calendarId or calendarName, not both");
-      if (calendarId) argv.push("--calendarId", calendarId);
-      else argv.push("--calendarName", calendarName ?? "Calendar");
-      const userName = optString(args, "userName");
-      const userId = optString(args, "userId");
-      if (userName && userId) throw new WorkToolError("ERR_PRISM_WORK_INPUT", "Specify userName or userId, not both");
-      if (userName) argv.push("--userName", userName);
-      if (userId) argv.push("--userId", userId);
+      if (calendarId) argv.push(opt("calendarId", calendarId));
+      else argv.push(opt("calendarName", calendarName ?? "Calendar"));
+      argv.push(...userOpts(args));
       const start = optString(args, "startDateTime");
       const end = optString(args, "endDateTime");
-      if (start) argv.push("--startDateTime", start);
-      if (end) argv.push("--endDateTime", end);
+      if (start) argv.push(opt("startDateTime", start));
+      if (end) argv.push(opt("endDateTime", end));
       return argv;
     }
     case "calendar.add": {
@@ -129,48 +139,42 @@ export function buildMicrosoft365Argv(op: Microsoft365Op, args: JsonObject): str
         "add",
         "--output",
         "json",
-        "--subject",
-        reqString(args, "subject"),
-        "--start",
-        reqString(args, "start"),
-        "--end",
-        reqString(args, "end"),
+        opt("subject", reqString(args, "subject")),
+        opt("start", reqString(args, "start")),
+        opt("end", reqString(args, "end")),
       ];
       const calendarId = optString(args, "calendarId");
       const calendarName = optString(args, "calendarName");
       if (calendarId && calendarName) throw new WorkToolError("ERR_PRISM_WORK_INPUT", "Specify calendarId or calendarName, not both");
-      if (calendarId) argv.push("--calendarId", calendarId);
-      if (calendarName) argv.push("--calendarName", calendarName);
+      if (calendarId) argv.push(opt("calendarId", calendarId));
+      if (calendarName) argv.push(opt("calendarName", calendarName));
       return argv;
     }
     case "file.list":
-      return ["file", "list", "--output", "json", "--webUrl", reqString(args, "webUrl"), "--folderUrl", reqString(args, "folderUrl")];
+      return ["file", "list", "--output", "json", opt("webUrl", reqString(args, "webUrl")), opt("folderUrl", reqString(args, "folderUrl"))];
     case "file.get":
       throw new WorkToolError("ERR_PRISM_WORK_CAPABILITY", "file.get requires the Microsoft 365 HTTP adapter");
-    case "file.add":
+    case "file.add": {
+      const siteUrl = optString(args, "siteUrl");
       return [
         "file",
         "add",
         "--output",
         "json",
-        "--folderUrl",
-        reqString(args, "folderUrl"),
-        "--filePath",
-        reqString(args, "filePath"),
-        ...(optString(args, "siteUrl") ? ["--siteUrl", optString(args, "siteUrl")!] : []),
+        opt("folderUrl", reqString(args, "folderUrl")),
+        opt("filePath", reqString(args, "filePath")),
+        ...(siteUrl ? [opt("siteUrl", siteUrl)] : []),
       ];
+    }
     case "file.copy":
       return [
         "file",
         "copy",
         "--output",
         "json",
-        "--webUrl",
-        reqString(args, "webUrl"),
-        "--sourceUrl",
-        reqString(args, "sourceUrl"),
-        "--targetUrl",
-        reqString(args, "targetUrl"),
+        opt("webUrl", reqString(args, "webUrl")),
+        opt("sourceUrl", reqString(args, "sourceUrl")),
+        opt("targetUrl", reqString(args, "targetUrl")),
       ];
     case "file.share": {
       const fileUrl = optString(args, "fileUrl");
@@ -178,8 +182,7 @@ export function buildMicrosoft365Argv(op: Microsoft365Op, args: JsonObject): str
       if ((fileUrl ? 1 : 0) + (fileId ? 1 : 0) !== 1) {
         throw new WorkToolError("ERR_PRISM_WORK_INPUT", "Specify fileUrl or fileId");
       }
-      const type = reqString(args, "type");
-      if (type !== "view" && type !== "edit") throw new WorkToolError("ERR_PRISM_WORK_INPUT", "type must be view or edit");
+      const type = enumArg("type", reqString(args, "type"));
       const scope = optString(args, "scope") ?? "organization";
       if (scope === "anonymous")
         throw new WorkToolError("ERR_PRISM_WORK_POLICY", "Anonymous share denied; host must allow explicitly via policy override");
@@ -191,57 +194,22 @@ export function buildMicrosoft365Argv(op: Microsoft365Op, args: JsonObject): str
         "add",
         "--output",
         "json",
-        "--webUrl",
-        reqString(args, "webUrl"),
-        "--type",
-        type,
-        "--scope",
-        scope,
+        opt("webUrl", reqString(args, "webUrl")),
+        opt("type", type),
+        opt("scope", scope),
       ];
-      if (fileUrl) argv.push("--fileUrl", fileUrl);
-      if (fileId) argv.push("--fileId", fileId);
+      if (fileUrl) argv.push(opt("fileUrl", fileUrl));
+      if (fileId) argv.push(opt("fileId", fileId));
       return argv;
     }
-    case "todo.list": {
-      const listName = optString(args, "listName");
-      const listId = optString(args, "listId");
-      if ((listName ? 1 : 0) + (listId ? 1 : 0) !== 1) throw new WorkToolError("ERR_PRISM_WORK_INPUT", "Specify listName or listId");
-      return ["todo", "task", "list", "--output", "json", ...(listName ? ["--listName", listName] : ["--listId", listId!])];
-    }
-    case "todo.add": {
-      const listName = optString(args, "listName");
-      const listId = optString(args, "listId");
-      if ((listName ? 1 : 0) + (listId ? 1 : 0) !== 1) throw new WorkToolError("ERR_PRISM_WORK_INPUT", "Specify listName or listId");
-      return [
-        "todo",
-        "task",
-        "add",
-        "--output",
-        "json",
-        "--title",
-        reqString(args, "title"),
-        ...(listName ? ["--listName", listName] : ["--listId", listId!]),
-      ];
-    }
-    case "todo.complete": {
-      const listName = optString(args, "listName");
-      const listId = optString(args, "listId");
-      if ((listName ? 1 : 0) + (listId ? 1 : 0) !== 1) throw new WorkToolError("ERR_PRISM_WORK_INPUT", "Specify listName or listId");
-      return [
-        "todo",
-        "task",
-        "set",
-        "--output",
-        "json",
-        "--id",
-        reqString(args, "id"),
-        "--status",
-        "completed",
-        ...(listName ? ["--listName", listName] : ["--listId", listId!]),
-      ];
-    }
+    case "todo.list":
+      return ["todo", "task", "list", "--output", "json", todoListOpt(args)];
+    case "todo.add":
+      return ["todo", "task", "add", "--output", "json", opt("title", reqString(args, "title")), todoListOpt(args)];
+    case "todo.complete":
+      return ["todo", "task", "set", "--output", "json", opt("id", reqString(args, "id")), "--status", "completed", todoListOpt(args)];
     case "planner.list":
-      return ["planner", "task", "list", "--output", "json", "--planId", reqString(args, "planId")];
+      return ["planner", "task", "list", "--output", "json", opt("planId", reqString(args, "planId"))];
     case "planner.add":
       return [
         "planner",
@@ -249,15 +217,12 @@ export function buildMicrosoft365Argv(op: Microsoft365Op, args: JsonObject): str
         "add",
         "--output",
         "json",
-        "--title",
-        reqString(args, "title"),
-        "--planId",
-        reqString(args, "planId"),
-        "--bucketId",
-        reqString(args, "bucketId"),
+        opt("title", reqString(args, "title")),
+        opt("planId", reqString(args, "planId")),
+        opt("bucketId", reqString(args, "bucketId")),
       ];
     case "planner.complete":
-      return ["planner", "task", "set", "--output", "json", "--id", reqString(args, "id"), "--percentComplete", "100"];
+      return ["planner", "task", "set", "--output", "json", opt("id", reqString(args, "id")), "--percentComplete", "100"];
     default: {
       const _exhaustive: never = op;
       throw new WorkToolError("ERR_PRISM_WORK_OP", `Unknown op ${_exhaustive}`);
@@ -279,6 +244,12 @@ export interface Microsoft365CliAdapterOptions {
   readonly draftStore?: WorkDraftStore;
   readonly checkpoints?: CheckpointStore;
   readonly bodies?: ArtifactBodyStore;
+  /**
+   * The contained filesystem an upload's `filePath` is re-resolved and read through. The CLI
+   * receives a private, hash-checked copy, never the original path; without a filesystem
+   * `filePath` is refused.
+   */
+  readonly filesystem?: WorkSandboxFilesystem;
   readonly ephemeralDrafts?: boolean;
 }
 
@@ -295,15 +266,7 @@ export function createMicrosoft365CliAdapter(options: Microsoft365CliAdapterOpti
       limits: options.limits,
       env: options.env,
     });
-  const draftStore: WorkDraftStore =
-    options.draftStore ??
-    (options.checkpoints
-      ? createCheckpointWorkDraftStore({
-          checkpoints: options.checkpoints,
-          bodies: options.bodies,
-          limits: options.limits,
-        })
-      : createMemoryWorkDraftStore({ ephemeral: options.ephemeralDrafts ?? true }));
+  const draftStore = selectDraftStore(options);
   let readyVersion: string | undefined;
 
   const assertAllowed = (op: Microsoft365Op) => {
@@ -312,91 +275,74 @@ export function createMicrosoft365CliAdapter(options: Microsoft365CliAdapterOpti
 
   // Resolve the per-identity token env; a configured provider returning undefined means the
   // credential is missing/expired/revoked, so the call fails closed before any side effect.
-  const tokenEnv = async (signal?: AbortSignal): Promise<Readonly<Record<string, string>> | undefined> => {
+  const tokenEnv = async (signal?: AbortSignal, caller?: ToolExecutionContext): Promise<Readonly<Record<string, string>> | undefined> => {
     if (!options.tokenProvider) return undefined;
-    const envVars = await options.tokenProvider.tokenEnv(options.identity, signal);
+    const envVars = await options.tokenProvider.tokenEnv(options.identity, signal, caller);
     if (!envVars) throw new WorkToolError("ERR_PRISM_WORK_CREDENTIAL", "Connector credential unavailable, expired, or revoked");
     return envVars;
   };
 
-  return {
+  const checkVersion = async (signal: AbortSignal | undefined, env: Readonly<Record<string, string>> | undefined) => {
+    if (readyVersion) return readyVersion;
+    assertAllowed("version");
+    const argv = buildMicrosoft365Argv("version", {});
+    assertSafeArgv(argv);
+    const result = await runner.exec(argv, { signal, env });
+    if (result.exitCode !== 0) throw new WorkToolError("ERR_PRISM_WORK_CLI", `m365 version failed (exit ${result.exitCode})`);
+    const parsed = parseCliJson(result.stdout, limits);
+    const version =
+      typeof parsed === "string"
+        ? parsed
+        : typeof (parsed as { version?: string })?.version === "string"
+          ? (parsed as { version: string }).version
+          : String(parsed);
+    assertMinVersion(version, options.minVersion);
+    readyVersion = version;
+    return version;
+  };
+
+  const runCli = async (op: Microsoft365Op, args: JsonObject, signal?: AbortSignal, caller?: ToolExecutionContext): Promise<unknown> => {
+    // The argv is built and checked first: a refused model value starts no process, not even `version`.
+    const argv = buildMicrosoft365Argv(op, args);
+    assertSafeArgv(argv);
+    const env = await tokenEnv(signal, caller);
+    await checkVersion(signal, env);
+    // Body/request size check for send payloads.
+    const body = typeof args.bodyContents === "string" ? args.bodyContents : "";
+    if (Buffer.byteLength(body) > limits.maxRequestBytes) {
+      throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "Request body exceeds byte limit");
+    }
+    const result = await runner.exec(argv, { signal, env });
+    if (result.exitCode !== 0) {
+      throw new WorkToolError("ERR_PRISM_WORK_CLI", `m365 ${op} failed (exit ${result.exitCode})`);
+    }
+    const parsed = parseCliJson(result.stdout, limits);
+    // The m365 CLI fetches every page of a list itself, so its whole list is capped as an aggregate.
+    return op.endsWith(".list") ? capCliList(parsed, limits.maxAggregateItems) : parsed;
+  };
+
+  const adapter: Microsoft365Adapter = {
     provider: "microsoft365",
     identity: options.identity,
     allowedOps,
     draftStore,
-    async ensureReady(signal) {
+    async ensureReady(signal, caller) {
       if (readyVersion) return readyVersion;
-      assertAllowed("version");
-      const argv = buildMicrosoft365Argv("version", {});
-      assertSafeArgv(argv);
-      const result = await runner.exec(argv, { signal, env: await tokenEnv(signal) });
-      if (result.exitCode !== 0) throw new WorkToolError("ERR_PRISM_WORK_CLI", `m365 version failed: ${result.stderr.slice(0, 200)}`);
-      const parsed = parseCliJson(result.stdout, limits);
-      const version =
-        typeof parsed === "string"
-          ? parsed
-          : typeof (parsed as { version?: string })?.version === "string"
-            ? (parsed as { version: string }).version
-            : String(parsed);
-      if (options.minVersion && version.replace(/^v/, "") < options.minVersion.replace(/^v/, "")) {
-        throw new WorkToolError("ERR_PRISM_WORK_VERSION", `CLI version ${version} below required ${options.minVersion}`);
-      }
-      readyVersion = version;
-      return version;
+      return checkVersion(signal, await tokenEnv(signal, caller));
     },
-    async runOp(op, args, signal) {
+    async runOp(op, args, signal, caller) {
       assertAllowed(op);
-      await this.ensureReady(signal);
-      const argv = buildMicrosoft365Argv(op, args);
-      assertSafeArgv(argv);
-      // Body/request size check for send payloads.
-      const body = typeof args.bodyContents === "string" ? args.bodyContents : "";
-      if (Buffer.byteLength(body) > limits.maxRequestBytes) {
-        throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "Request body exceeds byte limit");
+      // The m365 CLI returns whole lists and no page token, so no cursor of its own exists.
+      if (args.pageToken !== undefined) {
+        throw new WorkToolError("ERR_PRISM_WORK_CAPABILITY", "cursor paging requires the Microsoft 365 HTTP adapter");
       }
-      const result = await runner.exec(argv, { signal, env: await tokenEnv(signal) });
-      if (result.exitCode !== 0) {
-        throw new WorkToolError("ERR_PRISM_WORK_CLI", `m365 ${op} failed (exit ${result.exitCode})`);
-      }
-      return parseCliJson(result.stdout, limits);
+      if (op !== "file.add") return runCli(op, args, signal, caller);
+      // Read, contain and hash-check the source before any CLI call; the CLI gets the verified copy.
+      return withVerifiedUploadCopy(args, options, limits.maxFileBytes, signal, (copyPath) =>
+        runCli(op, { ...args, filePath: copyPath }, signal, caller),
+      );
     },
-    createDraft(op, payload, draftOpts) {
-      assertAllowed(op);
-      return draftStore.createDraft({
-        draftId: draftOpts?.draftId,
-        provider: "microsoft365",
-        op,
-        identity: options.identity,
-        payload,
-        policyRevision: draftOpts?.policyRevision,
-      });
-    },
-    getDraft(draftId) {
-      return draftStore.getDraft({ draftId, identity: options.identity, provider: "microsoft365" });
-    },
-    updateDraft(draftId, payload, draftOpts) {
-      return draftStore.updateDraft({
-        draftId,
-        identity: options.identity,
-        payload,
-        expectedRevision: draftOpts?.expectedRevision,
-        expectedConcurrencyToken: draftOpts?.concurrencyToken,
-      });
-    },
-    approveDraft(approval) {
-      return draftStore.approveDraft({
-        draftId: approval.draftId,
-        identity: options.identity,
-        approval,
-      });
-    },
-    markDraft(draftId, status, concurrencyToken) {
-      return draftStore.markDraft({
-        draftId,
-        identity: options.identity,
-        status,
-        concurrencyToken,
-      });
-    },
+    ...draftMethods(draftStore, options.identity, "microsoft365", assertAllowed),
   };
+  return adapter;
 }

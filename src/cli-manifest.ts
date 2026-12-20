@@ -1,26 +1,12 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import type { Writable } from "node:stream";
+import { createInterface } from "node:readline";
+import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { assignSlot, configure, install, list, ManifestError, type ManifestScope, remove, setEnabled, verify } from "./manifest/index.js";
 import { splitSpecifier } from "./packages/define.js";
 import { redactSecrets } from "./redaction.js";
 import { SLOT_NAMES, type SlotName } from "./slots/index.js";
-
-/** Subcommands this module owns. `runCli` dispatches on this set and nothing else.
- *  @deprecated No replacement: nothing reads it since the 0.13 split. Removed at the next breaking
- *  cut (docs/_evidence/dead-export-verification-2026-09-03.md). */
-export const MANIFEST_COMMANDS: ReadonlySet<string> = new Set([
-  "add",
-  "remove",
-  "list",
-  "enable",
-  "disable",
-  "config",
-  "slot",
-  "verify",
-  "new",
-]);
 
 export interface ManifestCliRuntime {
   readonly stdout: Writable;
@@ -35,13 +21,15 @@ export interface ManifestCliRuntime {
   readonly env?: NodeJS.ProcessEnv;
   /** Test seam: pretend the host is not Bun. */
   readonly isBun?: boolean;
+  /** Where `prism add` reads the person's answer. Default: `process.stdin`; it asks only when this is a TTY. */
+  readonly stdin?: Readable & { readonly isTTY?: boolean };
 }
 
-export const manifestUsage = `       prism add <spec> [--user|--project] [--version <range>]   install a package and record it
+export const manifestUsage = `       prism add <spec> [--user|--project] [--version <range>] [--yes]   install, review, then record a package
        prism remove <name> [--user|--project]
        prism list [--json]                                        merged user + project view
        prism enable|disable <name> [--user|--project]
-       prism config <name> <key>=<value>... [--user|--project]    values are JSON when they parse, else text
+       prism config <name> <key>=<value>... [--user|--project] [--trust-project]   values are JSON when they parse, else text
        prism slot <slot> <owner> | --clear [--user|--project]     slots: ${SLOT_NAMES.join(", ")}
        prism verify [--json] [--trust-project]                    re-hash every install and re-check config
        prism new package [--provider] <name> [--dir <path>]      scaffold a package
@@ -56,6 +44,7 @@ interface Parsed {
   readonly json: boolean;
   readonly clear: boolean;
   readonly trustProject: boolean;
+  readonly yes: boolean;
   readonly version?: string;
   readonly dir?: string;
   readonly provider?: boolean;
@@ -67,6 +56,7 @@ function parse(args: readonly string[], allowed: readonly string[]): Parsed {
   let json = false;
   let clear = false;
   let trustProject = false;
+  let yes = false;
   let version: string | undefined;
   let dir: string | undefined;
   let provider = false;
@@ -87,6 +77,7 @@ function parse(args: readonly string[], allowed: readonly string[]): Parsed {
     } else if (arg === "--json") json = true;
     else if (arg === "--clear") clear = true;
     else if (arg === "--trust-project") trustProject = true;
+    else if (arg === "--yes") yes = true;
     else if (arg === "--provider") provider = true;
     else if (arg === "--version" || arg === "--dir") {
       const value = args[++i];
@@ -101,6 +92,7 @@ function parse(args: readonly string[], allowed: readonly string[]): Parsed {
     json,
     clear,
     trustProject,
+    yes,
     ...(version !== undefined ? { version } : {}),
     ...(dir !== undefined ? { dir } : {}),
     ...(provider ? { provider } : {}),
@@ -158,8 +150,13 @@ async function dispatch(command: string, args: readonly string[], runtime: Manif
 
   switch (command) {
     case "add": {
-      const parsed = parse(args, ["--user", "--project", "--version"]);
-      const [spec] = need(parsed, 1, "add <spec> [--user|--project] [--version <range>]");
+      const parsed = parse(args, ["--user", "--project", "--version", "--yes"]);
+      const [spec] = need(parsed, 1, "add <spec> [--user|--project] [--version <range>] [--yes]");
+      const stdin = runtime.stdin ?? process.stdin;
+      // Asked before anything is installed, so a script without a terminal fails fast instead of half-way.
+      if (!parsed.yes && stdin.isTTY !== true) {
+        throw new UsageError("prism add asks before it records a package: run it in a terminal, or pass --yes to accept.");
+      }
       const entry = await install(spec as string, {
         ...location,
         scope: parsed.scope,
@@ -167,12 +164,27 @@ async function dispatch(command: string, args: readonly string[], runtime: Manif
         ...(parsed.version !== undefined ? { version: parsed.version } : {}),
         ...(runtime.bun !== undefined ? { bun: runtime.bun } : {}),
         ...(runtime.env !== undefined ? { env: runtime.env } : {}),
-        review: (reviewed) => {
+        review: async (reviewed) => {
           const caps = reviewed.capabilities.length > 0 ? reviewed.capabilities.join(", ") : "none";
           line(
             out,
             `${reviewed.name} ${reviewed.version} trusts npm root ${splitSpecifier(reviewed.name).root}; declares capabilities: ${caps}`,
           );
+          if (parsed.yes) return;
+          out.write(`Add ${reviewed.name} ${reviewed.version} with capabilities: ${caps}? [y/N] `);
+          const prompt = createInterface({ input: stdin, terminal: false });
+          let answer: string;
+          try {
+            // The first line is the answer; end of input answers no.
+            answer = await new Promise<string>((resolveAnswer) => {
+              prompt.once("line", resolveAnswer);
+              prompt.once("close", () => resolveAnswer(""));
+            });
+          } finally {
+            prompt.close();
+          }
+          // Throwing rolls the install back; nothing was written to the manifest.
+          if (!/^\s*y(es)?\s*$/i.test(answer)) throw new Error(`Not added: ${reviewed.name} was declined; the install was rolled back.`);
         },
       });
       line(out, `Added ${entry.name} ${entry.version} to the ${parsed.scope} manifest.`);
@@ -199,9 +211,10 @@ async function dispatch(command: string, args: readonly string[], runtime: Manif
       return 0;
     }
     case "config": {
-      const parsed = parse(args, ["--user", "--project"]);
+      const parsed = parse(args, ["--user", "--project", "--trust-project"]);
       const [name, ...pairs] = parsed.positional;
-      if (name === undefined || pairs.length === 0) throw new UsageError("Usage: prism config <name> <key>=<value>... [--user|--project]");
+      if (name === undefined || pairs.length === 0)
+        throw new UsageError("Usage: prism config <name> <key>=<value>... [--user|--project] [--trust-project]");
       const patch: Record<string, unknown> = {};
       for (const pair of pairs) {
         const [key, value] = parseAssignment(pair);
@@ -210,7 +223,7 @@ async function dispatch(command: string, args: readonly string[], runtime: Manif
         if (typed.length >= 6) secrets.push(typed);
         patch[key] = value;
       }
-      await configure(name, patch as never, { ...location, scope: parsed.scope });
+      await configure(name, patch as never, { ...location, scope: parsed.scope, trustProject: () => parsed.trustProject });
       line(out, `Updated ${Object.keys(patch).join(", ")} for ${name} in the ${parsed.scope} manifest.`);
       return 0;
     }

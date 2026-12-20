@@ -58,6 +58,8 @@ export interface ChannelCursorRecord {
 
 export interface ChannelJournalEntry<T> {
   readonly key: string;
+  /** The record's own ownership scope (a cross-scope listing deletes in that scope). */
+  readonly ownership: OwnershipScope;
   readonly version: number;
   readonly record: T;
   readonly updatedAt: string;
@@ -80,11 +82,17 @@ export interface ChannelBindingKeyInput {
 }
 
 export interface ChannelStateStore {
+  /**
+   * One page, newest first. With `ownership`, only records in exactly that scope (an omitted field
+   * is not a wildcard here); without it, every scope (the host's `sweep`).
+   */
   list<T>(input: {
-    readonly ownership: OwnershipScope;
+    readonly ownership?: OwnershipScope;
     readonly namespace: ChannelJournalNamespace;
     readonly limit: number;
-  }): Promise<readonly ChannelJournalEntry<T>[]>;
+    readonly cursor?: string;
+    readonly signal?: AbortSignal;
+  }): Promise<{ readonly items: readonly ChannelJournalEntry<T>[]; readonly nextCursor?: string }>;
   remove(input: {
     readonly ownership: OwnershipScope;
     readonly namespace: ChannelJournalNamespace;
@@ -138,8 +146,18 @@ export interface ChannelStateStoreOptions {
   readonly maxJournalRecordBytes: number;
 }
 
-function scopeTag(ownership: OwnershipScope): string {
+/** The ownership scope part of every journal key (plan 263 Task 10: the one copy). */
+export function scopeTag(ownership: OwnershipScope): string {
   return `${ownership.tenantId ?? "-"}:${ownership.accountId ?? "-"}:${ownership.userId ?? "-"}`;
+}
+
+/** Only the scope fields of an ownership value, without `undefined` members. */
+export function scopeOf(ownership: OwnershipScope): OwnershipScope {
+  return {
+    ...(ownership.tenantId === undefined ? {} : { tenantId: ownership.tenantId }),
+    ...(ownership.accountId === undefined ? {} : { accountId: ownership.accountId }),
+    ...(ownership.userId === undefined ? {} : { userId: ownership.userId }),
+  };
 }
 
 function keyPart(value: string | undefined): string {
@@ -158,20 +176,32 @@ function bindingKey(input: ChannelBindingKeyInput): string {
   ].join(":");
 }
 
+/**
+ * Internal (not exported from the package): the actor of a listed binding key when it addresses this
+ * connection, scope, conversation and thread, else `undefined`. Records carry no route fields, so the actor
+ * is read back from the key and the key is rebuilt to confirm it (plan 263 Task 8, notify after a restart).
+ */
+export function bindingActorFor(
+  entryKey: string,
+  agentAlias: string | undefined,
+  input: Omit<ChannelBindingKeyInput, "externalActorId" | "agentAlias">,
+): string | undefined {
+  const prefix = `${["b1", keyPart(input.connectionId), scopeTag(input.ownership), keyPart(input.externalConversationId), keyPart(input.threadId)].join(":")}:`;
+  const suffix = `:${keyPart(agentAlias ?? "default")}`;
+  if (!entryKey.startsWith(prefix) || !entryKey.endsWith(suffix) || entryKey.length <= prefix.length + suffix.length) return undefined;
+  const actor = entryKey.slice(prefix.length, entryKey.length - suffix.length);
+  if (actor === "-") return undefined;
+  return bindingKey({ ...input, externalActorId: actor, ...(agentAlias === undefined ? {} : { agentAlias }) }) === entryKey
+    ? actor
+    : undefined;
+}
+
 function operationKey(input: ChannelOperationKeyInput): string {
   return ["o1", keyPart(input.connectionId), scopeTag(input.ownership), keyPart(input.operationId)].join(":");
 }
 
 function cursorKey(input: ChannelCursorKeyInput): string {
   return ["c1", keyPart(input.connectionId), scopeTag(input.ownership)].join(":");
-}
-
-function scopeOf(ownership: OwnershipScope): OwnershipScope {
-  return {
-    ...(ownership.tenantId === undefined ? {} : { tenantId: ownership.tenantId }),
-    ...(ownership.accountId === undefined ? {} : { accountId: ownership.accountId }),
-    ...(ownership.userId === undefined ? {} : { userId: ownership.userId }),
-  };
 }
 
 /** Defense in depth: records are stored in the caller's scope, so a foreign read can never match. */
@@ -265,19 +295,35 @@ export function createChannelStateStore(options: ChannelStateStoreOptions): Chan
   }
 
   return {
-    async list<T>(input: { ownership: OwnershipScope; namespace: ChannelJournalNamespace; limit: number }) {
+    async list<T>(input: {
+      ownership?: OwnershipScope;
+      namespace: ChannelJournalNamespace;
+      limit: number;
+      cursor?: string;
+      signal?: AbortSignal;
+    }) {
+      const scope = input.ownership === undefined ? undefined : scopeOf(input.ownership);
       const page = await checkpoints.listCheckpoints({
         namespace: input.namespace,
-        ...scopeOf(input.ownership),
+        ...(scope ?? {}),
         limit: input.limit,
         order: "desc",
+        ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+        ...(input.signal === undefined ? {} : { signal: input.signal }),
       });
-      return page.items.map((item) => ({
-        key: item.key,
-        version: item.version,
-        updatedAt: item.updatedAt,
-        record: item.value as T,
-      }));
+      const items: ChannelJournalEntry<T>[] = [];
+      for (const item of page.items) {
+        const ownership = scopeOf(item);
+        // An omitted ownership field is a wildcard in `listCheckpoints`: keep the caller's exact scope only.
+        if (
+          scope !== undefined &&
+          (ownership.tenantId !== scope.tenantId || ownership.accountId !== scope.accountId || ownership.userId !== scope.userId)
+        ) {
+          continue;
+        }
+        items.push({ key: item.key, ownership, version: item.version, updatedAt: item.updatedAt, record: item.value as T });
+      }
+      return page.nextCursor === undefined ? { items } : { items, nextCursor: page.nextCursor };
     },
 
     async remove(input) {

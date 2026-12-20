@@ -232,6 +232,7 @@ function confidenceCandidate(candidate: FabricCandidate): ConfidenceCandidate {
     id: hit.id,
     activation: hit.score,
     ...(match === undefined ? {} : { confidence: match }),
+    ...(match === undefined || hit.distinctive === undefined ? {} : { distinctive: hit.distinctive }),
     ...(candidate.associated === true ? { link: true } : {}),
     ...(candidate.activation === undefined ? {} : { relevance: candidate.activation.relevance, terms: candidate.activation.terms }),
   };
@@ -270,6 +271,7 @@ export function createFabricRecall(deps: {
       score: hit.score,
       ...(hit.coverage === undefined ? {} : { coverage: hit.coverage }),
       ...(hit.termShare === undefined ? {} : { termShare: hit.termShare }),
+      ...(hit.distinctive === undefined ? {} : { distinctive: hit.distinctive }),
       ...(hit.retrieval === undefined ? {} : { retrieval: hit.retrieval }),
       ...(hit.similarity === undefined ? {} : { similarity: hit.similarity }),
       ...(hit.recency === undefined ? {} : { recency: hit.recency }),

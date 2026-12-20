@@ -101,8 +101,12 @@ for (const pkg of packages) {
         "templates/package/package.json.tmpl",
         "templates/package/src/index.ts.tmpl",
         "templates/README.md",
+        "templates/provider/package.json.tmpl",
       ]) {
         assert.ok(files.includes(required), `${pkg.name} missing ${required} in pack`);
+      }
+      for (const dead of ["init", "business-worker", "deep-research", "personal-assistant"]) {
+        assert.ok(!files.some((f) => f.startsWith(`templates/${dead}/`)), `${pkg.name} still packs templates/${dead}`);
       }
     });
   }

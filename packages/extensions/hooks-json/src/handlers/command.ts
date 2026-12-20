@@ -10,7 +10,7 @@
  * No shell: the command string is tokenized here (quotes/escapes only, no
  * expansion, no pipes, no substitution) and spawned as an argv array.
  */
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 
 import type { CommandHookHandler } from "../schema.js";
 
@@ -40,19 +40,63 @@ export interface HookOutcome {
 
 export interface CommandHandlerOptions {
   readonly cwd?: string;
+  /** Variables added on top of `baseEnv`. */
   readonly env?: Readonly<Record<string, string>>;
+  /**
+   * The environment a hook starts from. Default: the parent's variables named in `HOOK_BASE_ENV_NAMES` (and `LC_*`),
+   * never the whole parent environment.
+   */
+  readonly baseEnv?: Readonly<Record<string, string>>;
   /** Characters of a hook's stdout, and of its stderr, kept. Default 1,048,576 (`DEFAULT_MAX_HOOK_OUTPUT_CHARS`). */
   readonly maxOutputChars?: number;
+  /** The run's abort signal (`HookContext.signal`): on abort the hook's process group is killed and no decision is taken. */
+  readonly signal?: AbortSignal;
 }
 
 /** Default timeout in seconds when a handler omits `timeout` (Claude/Codex: 600). */
 export const DEFAULT_HANDLER_TIMEOUT_SECONDS = 600;
 
-/** Captured output cap per stream — a chatty handler must not become an OOM. */
 /** Characters of a hook's stdout and stderr kept; `packageConfig["@arnilo/prism-extensions/hooks-json"].maxOutputChars`. */
 export const DEFAULT_MAX_HOOK_OUTPUT_CHARS = 1024 * 1024;
 
-function emptyOutcome(overrides: Partial<HookOutcome> = {}): HookOutcome {
+/** Parent variables a command hook inherits by default, plus every `LC_*`. A hook gets no other parent variable. */
+const BASE_ENV_NAMES = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TZ", "TERM", "TMPDIR", "PWD"] as const;
+/** Windows needs these to start most programs. */
+const WINDOWS_BASE_ENV_NAMES = [
+  "SystemRoot",
+  "windir",
+  "PATHEXT",
+  "COMSPEC",
+  "TEMP",
+  "TMP",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA",
+] as const;
+
+/**
+ * The environment a command hook starts from: the base names above, plus `inheritEnv` (`"all"` restores the whole
+ * parent environment). Host code only; a hooks file never widens it.
+ */
+export function hookBaseEnv(inheritEnv?: "all" | readonly string[], parent: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const out: Record<string, string> = {};
+  const take = (name: string) => {
+    const value = parent[name];
+    if (typeof value === "string") out[name] = value;
+  };
+  if (inheritEnv === "all") {
+    for (const name of Object.keys(parent)) take(name);
+    return out;
+  }
+  for (const name of BASE_ENV_NAMES) take(name);
+  if (process.platform === "win32") for (const name of WINDOWS_BASE_ENV_NAMES) take(name);
+  for (const name of Object.keys(parent)) if (name.startsWith("LC_")) take(name);
+  for (const name of inheritEnv ?? []) take(name);
+  return out;
+}
+
+/** An outcome with no decision; `overrides` set the fields that differ. */
+export function emptyOutcome(overrides: Partial<HookOutcome> = {}): HookOutcome {
   return { blocked: false, stopped: false, reason: "", context: "", timedOut: false, failed: false, exitCode: null, ...overrides };
 }
 
@@ -165,7 +209,37 @@ function firstString(...values: unknown[]): string {
   return "";
 }
 
-/** Run one command handler to completion (or to its timeout). Never rejects. */
+/**
+ * Kill a hook and everything it started. POSIX: the hook is spawned `detached`, so it leads its own process group and
+ * `-pid` reaches its children. Windows: `taskkill /T /F` when available, else the child only.
+ */
+function killTree(child: ChildProcess): void {
+  const pid = child.pid;
+  if (pid === undefined) return;
+  if (process.platform === "win32") {
+    try {
+      const killer = spawn("taskkill", ["/T", "/F", "/PID", String(pid)], { stdio: "ignore", windowsHide: true });
+      killer.on("error", () => child.kill("SIGKILL"));
+    } catch {
+      child.kill("SIGKILL");
+    }
+    return;
+  }
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // already gone
+    }
+  }
+}
+
+/**
+ * Run one command handler to completion, its timeout, or the run's abort. Never rejects. The timeout and the abort
+ * resolve at once and kill the whole process group, so a hook cannot hold a turn by forking a child that keeps the pipes.
+ */
 export async function runCommandHandler(
   handler: CommandHookHandler,
   input: HookHandlerInput,
@@ -173,6 +247,7 @@ export async function runCommandHandler(
 ): Promise<HookOutcome> {
   const cwd = options.cwd ?? process.cwd();
   const maxOutputChars = options.maxOutputChars ?? DEFAULT_MAX_HOOK_OUTPUT_CHARS;
+  const signal = options.signal;
   let argv: string[];
   try {
     argv = tokenizeCommand(handler.command).concat(handler.args ?? []);
@@ -181,48 +256,62 @@ export async function runCommandHandler(
   }
   const [file, ...args] = argv;
   if (file === undefined) return emptyOutcome({ failed: true, reason: "empty command" });
+  if (signal?.aborted === true) return emptyOutcome({ failed: true, reason: "aborted" });
 
   return new Promise<HookOutcome>((resolve) => {
     let settled = false;
-    let timedOut = false;
     let stdout = "";
     let stderr = "";
+    // A cut stdout cannot be parsed, and an unparsed deny must not read as "no opinion".
+    let truncated = false;
+    const timeoutSeconds = handler.timeout ?? DEFAULT_HANDLER_TIMEOUT_SECONDS;
+    const child = spawn(file, args, {
+      cwd,
+      stdio: ["pipe", "pipe", "pipe"],
+      env: { ...(options.baseEnv ?? hookBaseEnv()), ...(options.env ?? {}) },
+      shell: false,
+      // POSIX: the hook leads its own process group, so the timeout and the abort reach its children.
+      detached: process.platform !== "win32",
+      windowsHide: true,
+    });
     const finish = (outcome: HookOutcome) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       resolve(outcome);
     };
-    const timeoutMs = (handler.timeout ?? DEFAULT_HANDLER_TIMEOUT_SECONDS) * 1000;
-    const child = spawn(file, args, {
-      cwd,
-      // ponytail: SIGKILL on expiry — a hook that ignores SIGTERM must not hang a turn.
-      stdio: ["pipe", "pipe", "pipe"],
-      env: { ...process.env, ...(options.env ?? {}) },
-      shell: false,
-    });
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGKILL");
-    }, timeoutMs);
+    // Resolve on the timer, not on `close`: a forked child holding the pipes would otherwise hold the turn.
+    const stop = (outcome: HookOutcome) => {
+      if (settled) return;
+      killTree(child);
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      finish(outcome);
+    };
+    const onAbort = () => stop(emptyOutcome({ failed: true, reason: "aborted" }));
+    const timer = setTimeout(
+      () => stop(emptyOutcome({ timedOut: true, reason: `timed out after ${timeoutSeconds}s` })),
+      timeoutSeconds * 1000,
+    );
     timer.unref?.();
+    signal?.addEventListener("abort", onAbort, { once: true });
 
     child.stdout?.on("data", (chunk: Buffer) => {
       if (stdout.length < maxOutputChars) stdout += chunk.toString("utf8");
+      if (stdout.length > maxOutputChars) {
+        stdout = stdout.slice(0, maxOutputChars);
+        truncated = true;
+      }
     });
     child.stderr?.on("data", (chunk: Buffer) => {
       if (stderr.length < maxOutputChars) stderr += chunk.toString("utf8");
     });
     child.on("error", (error) => finish(emptyOutcome({ failed: true, reason: `spawn failed: ${error.message}` })));
     child.on("close", (code) => {
-      if (timedOut) {
-        finish(
-          emptyOutcome({
-            timedOut: true,
-            exitCode: code,
-            reason: `timed out after ${handler.timeout ?? DEFAULT_HANDLER_TIMEOUT_SECONDS}s`,
-          }),
-        );
+      // Exit 2 blocks whatever stdout held; any other exit with a cut stdout is a failure, not an empty decision.
+      if (truncated && code !== 2) {
+        finish(emptyOutcome({ failed: true, exitCode: code, reason: "output exceeded maxOutputChars" }));
         return;
       }
       const outcome = parseHookDecision(stdout, code, stderr);

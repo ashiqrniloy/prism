@@ -7,7 +7,7 @@ import {
   DEFAULT_JUDGE_TIMEOUT_MS,
 } from "./limits.js";
 import type { ModelJudgeOptions, Scorer } from "./types.js";
-import { validateScoreResult } from "./util.js";
+import { validateScoreResult, withModelCallPolicy } from "./util.js";
 
 /** A host-set eval limit: a positive integer. The host's value is the cap (plan 239 Task 5). */
 export function bounded(value: number | undefined, fallback: number, name: string): number {
@@ -37,14 +37,8 @@ export function createModelJudge<TInput = unknown, TExpected = unknown>(
     id: options.id,
     description: `model judge rubric ${options.rubricVersion}`,
     async score(input) {
-      let last: unknown;
-      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(new Error("model judge timeout")), timeoutMs);
-        const abort = () => controller.abort(input.signal?.reason);
-        input.signal?.addEventListener("abort", abort, { once: true });
-        try {
-          input.signal?.throwIfAborted();
+      return withModelCallPolicy(
+        async (signal) => {
           const projected = input.target
             ? { ...input.target, ...(input.timeline && !input.target.timeline ? { timeline: input.timeline } : {}) }
             : { result: input.result, ...(input.timeline ? { timeline: input.timeline } : {}) };
@@ -54,32 +48,16 @@ export function createModelJudge<TInput = unknown, TExpected = unknown>(
           if (Buffer.byteLength(JSON.stringify({ target, item })) > maxInputBytes) {
             throw new EvalError("model judge input byte limit exceeded", "ERR_PRISM_EVAL_JUDGE_BOUNDS");
           }
-          const request = options.judge({
-            rubric: options.rubric,
-            rubricVersion: options.rubricVersion,
-            target,
-            item,
-            signal: controller.signal,
-          });
-          const aborted = new Promise<never>((_, reject) =>
-            controller.signal.addEventListener("abort", () => reject(controller.signal.reason ?? new Error("model judge aborted")), {
-              once: true,
-            }),
+          const result = validateScoreResult(
+            await options.judge({ rubric: options.rubric, rubricVersion: options.rubricVersion, target, item, signal }),
           );
-          const result = validateScoreResult(await Promise.race([request, aborted]));
           if (Buffer.byteLength(JSON.stringify(result)) > maxOutputBytes) {
             throw new EvalError("model judge output byte limit exceeded", "ERR_PRISM_EVAL_JUDGE_BOUNDS");
           }
           return { ...result, metadata: { ...result.metadata, evaluatorKind: "model", rubricVersion: options.rubricVersion } };
-        } catch (error) {
-          last = error;
-          if (input.signal?.aborted || attempt === maxAttempts) throw error;
-        } finally {
-          clearTimeout(timer);
-          input.signal?.removeEventListener("abort", abort);
-        }
-      }
-      throw last;
+        },
+        { timeoutMs, maxAttempts, signal: input.signal, timeoutError: () => new Error("model judge timeout") },
+      );
     },
   };
 }

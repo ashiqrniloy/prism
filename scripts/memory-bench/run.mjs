@@ -86,11 +86,11 @@ import {
 } from "./served-model.mjs";
 import { PAIRED_ANALYSIS_VERSION } from "./stats.mjs";
 import { createGate, createTiming } from "./timing.mjs";
-import { boundedWireUsage, missingUsageCount, resolveRate, roleUsage, usageByRoute } from "./usage.mjs";
+import { boundedWireUsage, estimatedUsage, missingUsageCount, resolveRate, roleUsage, usageByRoute } from "./usage.mjs";
 import { variantProvenance } from "./variants.mjs";
 import { baselineArmConfigHash } from "./work-outcome/baseline-arms.mjs";
 
-export { missingUsageCount };
+export { estimatedUsage, missingUsageCount };
 
 export const PROVIDERS = {
   hyper: { create: "createHyperProvider", list: "listHyperModels", secret: "HYPER_API_KEY", url: "https://hyper.charm.land/v1" },

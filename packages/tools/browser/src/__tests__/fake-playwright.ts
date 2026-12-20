@@ -43,6 +43,8 @@ export interface FakeElement {
   checked?: boolean;
   options?: string[];
   files?: string[];
+  /** In-memory payloads the last `setInputFiles` sent (empty when it sent paths). */
+  payloads?: Array<{ name: string; mimeType: string; buffer: Buffer }>;
 }
 
 export class FakeLocator implements PlaywrightLocator {
@@ -107,10 +109,20 @@ export class FakeLocator implements PlaywrightLocator {
     const el = unique(this.resolve(), "scroll");
     this.page.record(`scroll:${el.ref}`);
   }
-  async setInputFiles(files: string | readonly string[]): Promise<void> {
+  async setInputFiles(
+    files:
+      | string
+      | readonly string[]
+      | { name: string; mimeType: string; buffer: Buffer }
+      | ReadonlyArray<{ name: string; mimeType: string; buffer: Buffer }>,
+  ): Promise<void> {
     const el = unique(this.resolve(), "upload");
-    const list = Array.isArray(files) ? [...files] : [files];
-    el.files = list.map(String);
+    const list: ReadonlyArray<string | { name: string; mimeType: string; buffer: Buffer }> = Array.isArray(files)
+      ? files
+      : [files as string | { name: string; mimeType: string; buffer: Buffer }];
+    // Copy each buffer, as Playwright serializes the payload when it is sent.
+    el.payloads = list.filter((f) => typeof f !== "string").map((f) => ({ ...f, buffer: Buffer.from(f.buffer) }));
+    el.files = list.map((f) => (typeof f === "string" ? `path:${f}` : `payload:${f.name}`));
     this.page.record(`upload:${el.ref}:${el.files.join(",")}`);
     this.page.bumpGeneration();
   }
@@ -492,6 +504,7 @@ export class FakeContext {
 }
 
 export class FakeBrowser implements PlaywrightBrowser {
+  private readonly emitter = new Emitter();
   readonly contexts: FakeContext[] = [];
   connected = true;
   closeCount = 0;
@@ -509,7 +522,21 @@ export class FakeBrowser implements PlaywrightBrowser {
   }
   async close(): Promise<void> {
     this.closeCount += 1;
+    if (!this.connected) return;
     this.connected = false;
+    this.emitter.emit("disconnected");
+  }
+  on(event: "disconnected", listener: () => void): void {
+    this.emitter.on(event, listener);
+  }
+  off(event: "disconnected", listener: () => void): void {
+    this.emitter.off(event, listener);
+  }
+  /** Models a browser process crash: the connection drops and "disconnected" fires. */
+  crash(): void {
+    if (!this.connected) return;
+    this.connected = false;
+    this.emitter.emit("disconnected");
   }
   async newBrowserCDPSession(): Promise<PlaywrightCdpSession> {
     const session = new FakeCdpSession();

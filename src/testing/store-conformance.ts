@@ -20,7 +20,12 @@ import {
   type SessionStoreCapability,
 } from "../contracts.js";
 import { createSessionIndex } from "../agent/sessions.js";
+import { createAgent } from "../agent-session/create-agent.js";
+import { askEveryTool } from "../hooks/ask.js";
+import { providerDone, providerTextDelta, providerToolCall, toolCallContent } from "../models/events.js";
+import { providerPackage } from "../provider-kit/package.js";
 import { entriesInScope, sessionStoreCapabilities } from "../session-stores.js";
+import { principalIsolationConformance } from "./principal-isolation-conformance.js";
 
 export type StoreConformanceFactory = () => SessionStore | Promise<SessionStore>;
 
@@ -43,6 +48,7 @@ export const STORE_CONFORMANCE_STEPS = [
   "query-limits",
   "list-and-delete",
   "owner-scope",
+  "principal-isolation",
   "session-links",
   "restart",
 ] as const;
@@ -829,6 +835,164 @@ export async function storeConformance(factory: StoreConformanceFactory, options
       if ((await store.list(ownerA)).length !== 2 || (await store.list(mixed)).length !== 2) {
         throw new Error("tenant retention must not delete another tenant's or a mixed session");
       }
+    }
+  });
+
+  await leg("principal-isolation", async () => {
+    const pendingApprovalBySession = new Map<string, string>();
+    let callSeq = 0;
+    const listLimit = Math.min(100, options.queryLimits?.maxListLimit ?? 100);
+    const searchLimit = Math.min(20, options.queryLimits?.maxSearchLimit ?? 20);
+    const mockPkg = providerPackage("store-conformance-pi-mock", [
+      {
+        id: "mock",
+        async *generate(request) {
+          const last = request.messages.at(-1);
+          if (last?.role === "tool") {
+            yield providerTextDelta("approved-done");
+            yield providerDone();
+            return;
+          }
+          const text =
+            last?.role === "user"
+              ? last.content
+                  .filter((part): part is { readonly type: "text"; readonly text: string } => part.type === "text")
+                  .map((part) => part.text)
+                  .join(" ")
+              : "";
+          if (text.startsWith("suspend:")) {
+            yield providerToolCall(toolCallContent(`pi-call-${++callSeq}`, "gated_echo", { note: text }));
+            yield providerDone();
+            return;
+          }
+          yield providerTextDelta(`reply ${text}`);
+          yield providerDone();
+        },
+      },
+    ]);
+
+    const result = await principalIsolationConformance({
+      surface: "store",
+      isNotFound: (error) => error instanceof SessionNotFoundError,
+      snapshot: (id) => store.list(id),
+      skipReasons: {
+        list: "store does not claim listSessions",
+        search: "store does not claim searchSessions",
+        delete: "store does not claim deleteSession",
+      },
+      open: async (principal) => {
+        const ownership = { tenantId: `tenant-${suffix}-pi-${principal.id}`, userId: principal.id };
+        const agent = await createAgent({
+          id: `store-pi-${principal.id}`,
+          model: { provider: "mock", model: "mock" },
+          ownership,
+          principal,
+          slots: { store },
+          packages: [mockPkg],
+          hooks: askEveryTool("approval required"),
+          tools: {
+            add: [
+              {
+                name: "gated_echo",
+                parameters: { type: "object" },
+                execute: (_args, context) => ({ toolCallId: context.toolCallId, name: "gated_echo", value: "ok" }),
+              },
+            ],
+          },
+        });
+        return {
+          async create({ marker }) {
+            const session = await agent.session({ id: `pi-${suffix}-${principal.id}-main`, create: true });
+            try {
+              const settled = await session.run(`hello ${marker}`);
+              if (settled.status !== "completed") {
+                throw new Error(`expected completed run for create(); got ${settled.status}`);
+              }
+              return session.id;
+            } finally {
+              await session.close();
+            }
+          },
+          async createSuspended({ marker }) {
+            const session = await agent.session({ id: `pi-${suffix}-${principal.id}-susp`, create: true });
+            try {
+              const settled = await session.run(`suspend:${marker}`, { interactive: false });
+              const approvalId = settled.pending?.[0]?.approvalId;
+              if (settled.status !== "suspended" || !approvalId) {
+                throw new Error(`expected suspended run with pending decision; got ${settled.status}`);
+              }
+              pendingApprovalBySession.set(session.id, approvalId);
+              return session.id;
+            } finally {
+              await session.close();
+            }
+          },
+          ...(claimed.has("listSessions")
+            ? {
+                async list() {
+                  return (await agent.sessions.list({ limit: listLimit })).items.map((item) => item.sessionId);
+                },
+              }
+            : {}),
+          async read(id) {
+            const session = await agent.session({ id });
+            try {
+              return await session.entries();
+            } finally {
+              await session.close();
+            }
+          },
+          async resume(id) {
+            const session = await agent.session({ id });
+            try {
+              const approvalId = pendingApprovalBySession.get(id) ?? "missing-approval";
+              let terminal: string | undefined;
+              for await (const event of session.resume([{ approvalId, outcome: "allow_once" }])) {
+                if (event.type === "run.completed" || event.type === "run.failed" || event.type === "run.suspended") {
+                  terminal = event.type;
+                }
+              }
+              if (terminal !== "run.completed") {
+                throw new Error(`expected completed resume for "${id}"; got ${String(terminal)}`);
+              }
+              return terminal;
+            } finally {
+              await session.close();
+            }
+          },
+          ...(claimed.has("searchSessions")
+            ? {
+                async search(query) {
+                  return (await agent.sessions.search({ query, limit: searchLimit })).items.map((item) => item.sessionId);
+                },
+              }
+            : {}),
+          async fork(id) {
+            const session = await agent.session({ id });
+            try {
+              const forked = await session.fork();
+              try {
+                return forked.id;
+              } finally {
+                await forked.close();
+              }
+            } finally {
+              await session.close();
+            }
+          },
+          ...(claimed.has("deleteSession")
+            ? {
+                async delete(id) {
+                  await agent.sessions.delete(id);
+                },
+              }
+            : {}),
+          close: () => agent.dispose(),
+        };
+      },
+    });
+    if (!result.ok) {
+      throw new Error(result.failures.map((f) => f.message ?? f.name).join("; "));
     }
   });
 

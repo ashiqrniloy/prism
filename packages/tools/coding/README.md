@@ -23,36 +23,38 @@ prism add @arnilo/prism-tools/coding
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `root` | `string` | none (required) | The workspace root every file tool resolves against. Missing `root` fails the package load with a field-naming error. |
-| `roots` | `string[]` | `[]` | Extra roots reported by the `coding.targets` service alongside `root`. |
-| `readOnly` | `boolean` | `false` | Registers only `read`, `grep`, and `glob`. |
+| `root` | `string` | none (required) | The workspace root every file tool resolves against. Missing `root` fails the package load with a field-naming error. Host or user scope only. |
+| `roots` | `string[]` | `[]` | Extra roots reported by the `coding.targets` service alongside `root`. Host or user scope only. |
+| `readOnly` | `boolean` | `false` | Registers only `read`, `grep`, and `glob`. Host or user scope only. |
+| `requireReadBeforeWrite` | `boolean` | `false` | `write` and `edit` refuse a path the session has not `read` (`Refusing write to <path>: not read in this session…`) unless the call passes `force: true`; a new file needs `force` too. The schemas gain `force` only when this is set. Each session keeps its own read set, dropped on `session.closed`. |
 | `shell.enabled` | `boolean` | `true` | When `false`, `shell` is not registered and the effect-classified `delete`/`move` substitutes take its place. |
 | `shell.timeoutMs` | `number` | tool default (600 s) | Default wall timeout for `shell`, converted to the tool's seconds option. |
 | `shell.path` | `string` | resolved (see [Which shell runs commands](#which-shell-runs-commands)) | The shell `shell` and background processes run in. Must be an executable file, or the load fails with `prism-tools-coding: invalid shell.path`. Host-authored only; never taken from a tool argument. |
 | `shell.background.maxProcesses` | `number` | `4` | Live background processes per session. At the cap, `shell({ background: true })` fails until one is killed with `shell_output({ id, kill: true })`. |
-| `repository` | `object` | tool defaults | Shared repository limits for `grep` and `glob`: `maxDepth`, `maxEntries`, `maxFiles`, `maxResults`, `maxConcurrency`, `maxScanBytes`, `maxFileBytes`, `maxMatches`, `maxPatternBytes`, `maxLineBytes`, `maxContextLines`, `maxTimeMs`, and `exclude`. |
-| `sandbox` | `"none"` \| `"native"` \| `"docker"` \| `"e2b"` | `"none"` | Shell and file-operation backend. `native` builds the in-repo `unshare` backend; `e2b` builds with the key from `e2b.apiKey` through a dynamic `import()` of the optional peer; `docker` needs a host-provided digest-pinned image and runner. A backend that cannot be built notes a warning and withholds `shell` — it never throws and never runs an unsandboxed shell. |
-| `guard` | `"auto"` \| `"off"` | `"auto"` | The unsandboxed default gate. With `"auto"`, `sandbox: "none"`, and no package providing the `tool-policy` service, `shell` asks through `tool.call` before each command (a `host.ui` confirm, or a suspension when no UI answers). `@arnilo/prism-extensions/approval` and `governance` provide `tool-policy`, so loading either hands the decision to it, whatever the package order. `"off"` adds no ask; it is an explicit host decision and shows in `inspect()`. |
-| `commandRules` | `{ match, decision, reason? }[]` | `[]` | Command rules for `shell` (max 256). `decision` is `allow`, `deny`, or `requireApproval`. Every matching rule is considered and the strictest wins: `deny`, then `requireApproval`, then `allow`, whatever the order. `match` written as `/pattern/` or `/pattern/i` is a regular expression compiled at setup (max 512 characters, no nested quantifiers such as `(a+)+`; an invalid one fails the load naming `commandRules[i]`); any other string is a substring. The built-in denies run first and no rule overrides them. |
-| `protectedPaths` | `{ read?, write? }` | shipped lists (below) | Entries added to the shipped protected-path lists (max 128 per list). An entry is a pattern string (decision `ask`) or `{ pattern, decision?: "ask" \| "deny" }`. The defaults cannot be removed, and `guard: "off"` or a policy package does not turn them off. See [Protected paths](#protected-paths). |
-| `egress` | `{ allow?, presets? }` | none | Egress allow-list for sandboxed shells, validated with `createEgressPolicy`. Without a sandbox backend it has no effect and notes a warning. |
+| `repository` | `object` | tool defaults | Shared repository limits for `grep` and `glob`: `maxDepth`, `maxEntries`, `maxFiles`, `maxResults`, `maxConcurrency`, `maxScanBytes`, `maxFileBytes`, `maxMatches`, `maxPatternBytes`, `maxLineBytes`, `maxContextLines`, `maxTimeMs`, and `exclude`, plus `ripgrep` (`"auto"` default, or `"off"`): the host `grep` engine (see [Search engines](#search-engines)). `maxConcurrency` (default 8) bounds the files the JS search reads at once. |
+| `sandbox` | `"none"` \| `"native"` \| `"docker"` \| `"e2b"` | `"none"` | Shell and file-operation backend. `native` builds the in-repo `unshare` backend; `e2b` builds with the key from `e2b.apiKey` through a dynamic `import()` of the optional peer; `docker` needs a host-provided digest-pinned image and runner. A backend that cannot be built notes a warning and withholds `shell` — it never throws and never runs an unsandboxed shell. Host or user scope only. |
+| `guard` | `"auto"` \| `"off"` | `"auto"` | With `"auto"`, no filesystem isolation (`"none"` or `"native"`), and no package providing the `tool-policy` service, `shell` asks through `tool.call` before each command (a `host.ui` confirm, or a suspension when no UI answers). `@arnilo/prism-extensions/approval` and `governance` provide `tool-policy`, so loading either hands the decision to it, whatever the package order. `"off"` adds no ask; it is an explicit host decision and shows in `inspect()`. Host or user scope only. |
+| `commandRules` | `{ match, decision, reason? }[]` | `[]` | Command rules for `shell` (max 256). `decision` is `allow`, `deny`, or `requireApproval`. Rules match the raw line and each simple command's lexed words (see [Enterprise deployment](#enterprise-deployment), item 3). Every matching rule is considered and the strictest wins: `deny`, then `requireApproval` (asks, even under `approval({ mode: "auto" })`), then `allow` (removes the guard's ask only when every simple command matched one), whatever the order. `match` written as `/pattern/` or `/pattern/i` is a regular expression compiled at setup (max 512 characters, no nested quantifiers such as `(a+)+`; an invalid one fails the load naming `commandRules[i]`); any other string is a substring. The built-in denies run first and no rule overrides them. Host or user scope only. |
+| `protectedPaths` | `{ read?, write? }` | shipped lists (below) | Entries added to the shipped protected-path lists (max 128 per list). An entry is a pattern string (decision `ask`) or `{ pattern, decision?: "ask" \| "deny" }`. The defaults cannot be removed, and `guard: "off"` or a policy package does not turn them off. See [Protected paths](#protected-paths). Host or user scope only. |
+| `egress` | `{ allow?, presets? }` | none | Egress allow-list for sandboxed shells, validated with `createEgressPolicy`. Without a sandbox backend it has no effect and notes a warning. Host or user scope only. |
 | `git.enabled` | `boolean` | `true` | When `false`, no `git_*` tool is registered. |
 | `git.commitIdentity` | `{ name, email }` | — | The author `git_commit` and workspace worktree commits use (each 1–256 characters, no newline or NUL). Without it the repository's `user.name`/`user.email` is used, else the user's global ones; with none, `git_commit` is not registered. |
-| `language.servers` | server map | none | Language servers behind the opt-in `diagnostics` tool: name → `{ command, args?, languages, env? }`, where `languages` are LSP language ids (`typescript`, `typescriptreact`, `python`, …) and the package maps file extension → language. No servers means no `diagnostics` tool and no server process. |
-| `checks` | named-check map | none | Registers `coding_check` only when at least one check is configured. Each value is `{ file, args, cwd?, env?, timeoutMs? }`. |
+| `language.servers` | server map | none | Language servers behind the opt-in `diagnostics` tool: name → `{ command, args?, languages, env? }`, where `languages` are LSP language ids (`typescript`, `typescriptreact`, `python`, …) and the package maps file extension → language. No servers means no `diagnostics` tool and no server process. The whole `language` key is host or user scope only. |
+| `checks` | named-check map | none | Registers `coding_check` only when at least one check is configured. Each value is `{ file, args, cwd?, env?, timeoutMs? }`. Host or user scope only. |
 | `todo.enabled` | `boolean` | `true` | When `false`, `todo_write` is not registered. |
 | `todo.continueOnOpen` | `boolean` | `true` | When `false`, `todo_write` stays and the `run.end` continuation is not registered. |
 | `principal.id` | `string` | none | Durable-effect tools fail closed without a host principal. When set, a different `ctx.principal.id` fails closed. |
-| `e2b.apiKey` | `env:NAME` \| `keyring:NAME` | none | Ref only; a literal fails config validation. With `sandbox: "e2b"`, resolved through `prism.credentials.resolve` and passed to `createE2BSandbox`. Without it (or when it resolves to nothing) the backend fails closed with a warning naming `e2b.apiKey`. The key never appears in a note, error, event or `inspect()`. |
+| `e2b.apiKey` | `env:NAME` \| `keyring:NAME` | none | Ref only; a literal fails config validation. With `sandbox: "e2b"`, resolved through `prism.credentials.resolve` and passed to `createE2BSandbox`. Without it (or when it resolves to nothing) the backend fails closed with a warning naming `e2b.apiKey`. The key never appears in a note, error, event or `inspect()`. The whole `e2b` key is host or user scope only. |
 | `e2b.template` | string | E2B base | E2B template id, no whitespace. |
-| `sandboxLimits.maxCommands` | integer ≥ 1 | no cap | The lifetime exec cap of the sandbox the package builds. Every file-tool exec and every `shell` command counts; past it each exec fails with `sandbox exceeded maxCommands (<n>)`. Unset means no cap: the host's value is the cap. A sandbox a host builds itself with `createNativeSandbox`/`createE2BSandbox`/`createDockerSandbox` keeps those functions' own default of 100. |
+| `sandboxLimits.maxCommands` | integer ≥ 1 | no cap | The lifetime exec cap of the sandbox the package builds. Every file-tool exec and every `shell` command counts; past it each exec fails with `sandbox exceeded maxCommands (<n>)`. Unset means no cap: the host's value is the cap. A sandbox a host builds itself with `createNativeSandbox`/`createE2BSandbox`/`createDockerSandbox` keeps those functions' own default of 100. The whole `sandboxLimits` key is host or user scope only. |
+| `limits.maxSpillBytesPerSession` | integer ≥ 1 | 268,435,456 (256 MiB) | Bytes of spilled `shell` output kept per session. After each new spill the session's oldest spill files are deleted until the rest fit; one command still stops at its own 64 MiB cap. See [Shell output spill](#shell-output-spill). The whole `limits` key is host or user scope only. |
 | `forge.token` | `env:NAME` \| `keyring:NAME` | none | Ref only. A literal fails config validation. Resolved through `prism.credentials.resolve` into the `coding.forge` service. |
-| `workspace.enabled` | `boolean` | `true` | When `false`, no `workspace` service is provided. |
+| `workspace.enabled` | `boolean` | `true` | When `false`, no `workspace` service is provided. The whole `workspace` key is host or user scope only. |
 | `workspace.worktreeRoot` | `string` | per-repository directory under the OS temp dir | Where worktrees are created. Every path is canonicalized and containment-checked under it. |
 | `workspace.maxWorktrees` | `number` | `4` | Maximum active worktrees the service creates. |
 | `workspace.diff.maxFiles` | `number` | `200` | Maximum files `workspace.diff` lists. |
 | `workspace.diff.maxBytes` | `number` | `1 MiB` | Maximum bytes of one file's `diff` text; a larger file is listed with no `diff`. |
-| `ceilings` | `object` | below | Host-only ceilings on values the model passes as tool arguments: `searchMatches` (10,000), `searchContextLines` (20), `repoResults` (10,000), `repoDepth` (128), `shellTimeoutSeconds` (3,600), `backgroundWaitSeconds` (60), `recursiveDeleteEntries` (100,000). A larger argument is refused; the model never raises one. Code: `createCodingTools(cwd, { ceilings })`. |
+| `ceilings` | `object` | below | Host-only ceilings on values the model passes as tool arguments: `searchMatches` (10,000), `searchContextLines` (20), `repoResults` (10,000), `repoDepth` (128), `shellTimeoutSeconds` (3,600), `backgroundWaitSeconds` (60), `recursiveDeleteEntries` (100,000). A larger argument is refused; the model never raises one. Code: `createCodingTools(cwd, { ceilings })`. Host or user scope only. |
 
 An unknown key fails `createAgent` with the kernel's config error naming the key.
 
@@ -65,7 +67,7 @@ Registers thirteen tools into the agent's tool registry (plus `diagnostics` when
 | `read`, `grep`, `glob`, `diagnostics` | `["read"]` | observation only; never mutate the workspace |
 | `write`, `edit` | `["write"]` | durable local mutation, classified for recovery |
 | `delete`, `move` | `["write"]` | only when `shell` is not registered (`shell.enabled: false`, or a sandbox backend that withheld the shell) |
-| `shell` | `["execute"]` | `exclusive: true`, so a provider turn containing it dispatches sequentially |
+| `shell` | `["execute"]` | `exclusive: true`, so a provider turn containing it dispatches sequentially Host or user scope only. |
 | `shell_output` | `["execute"]` | registered only with `shell`, and only when the backend can start a long-running process |
 | `git_status`, `git_diff` | `["read"]` | registered unless `git.enabled` is `false` or `readOnly` is set |
 | `git_commit` | `["write"]` | durable; needs a principal; registered only when a commit identity resolves (see below) |
@@ -91,7 +93,7 @@ One `tool.call` decide handler, id `@arnilo/prism-tools/coding:tool.call#hard-de
 - any path argument of its own tools that resolves, after realpath and symlink resolution, outside
   `root` ∪ `roots` — except a read-effect call (`read`, `glob`, `grep`, `diagnostics`) may also
   resolve inside a skill's directory, which is a read-only extra root;
-- a `shell` command matched by a configured deny `commandRules` entry (or a built-in deny pattern);
+- a `shell` command whose raw line or any simple command matches a configured deny `commandRules` entry (or a built-in deny pattern);
 - a mutating tool when `readOnly` is set — defence against a host that re-adds a tool;
 - `write`, `edit`, `delete` or `move` (either side) on a path with a `.git` segment below its root
   (`.git/config`, `sub/.git/hooks/x`, a worktree's `.git` file), reason
@@ -154,9 +156,10 @@ The handler ignores tools it did not register. The kernel's `tool.call` rule is 
 deny holds under `approval` `auto`, under a host `allow` hook, and from a custom loop. Reasons name
 the root and the tool, never file contents.
 
-The same handler is the unsandboxed default gate (plan 233 Task 3). With `guard: "auto"` (the
-default), `sandbox: "none"`, and no `tool-policy` service, it returns
-`{ ask: "shell runs on the host without a sandbox or a tool-policy package" }` for every `shell` call
+The same handler guards shell commands with host filesystem access. Docker and E2B declare
+`filesystemIsolated: true`, so this guard adds no prompt. With `guard: "auto"` (the default),
+`sandbox: "none"` or `"native"`, and no `tool-policy` service, it returns
+`{ ask: "shell has host filesystem access without a tool-policy package" }` for every `shell` call
 that is not denied. The kernel resolves the ask: a `host.ui` confirm that shows the redacted
 arguments, or a suspended run when no UI answers. The service is looked up per call, so a policy
 package listed after `coding` still takes over. A `shell` the host removed with `disable.tools` is
@@ -185,8 +188,10 @@ against the worktree, and a path inside the main `root` is outside the reported 
 the hard-deny hook pass the `tool.call` payload's `sessionId`, so both follow the session.
 
 `createCodingApprovalPolicy` and its `ExecutionPolicy` approval callback were removed in plan 154
-Task 4 — prompting is `@arnilo/prism-extensions/approval`'s job. Containment (`assertPathInsideRoots`),
-command rules (`evaluateCommandRules`), and the sandbox adapters stay as named exports.
+Task 4 — prompting is `@arnilo/prism-extensions/approval`'s job. Command rules
+(`evaluateCommandRules`) and the sandbox adapters stay as named exports. Path containment is the
+kernel's `resolveContainedPath` / `createContainedPathResolver` (`@arnilo/prism`), and `./coding`
+no longer exports `assertPathInsideRoots`, `isPathInside` or `isPathInsideReal` (plan 253 Task 4).
 
 ## Workspace service
 
@@ -224,7 +229,18 @@ A service created with `createWorkspaceService({ onEvent })` emits the frozen co
 `{ action: "remove", path }` after `dispose` removes one — through the same
 `createCodingLifecycleEmitter` cap checks as the file tools, so a host that maps coding events (the ACP
 lifecycle mapper) sees worktree movement. Events are host-wired: the package registers no listener and
-the plugin passes no sink, exactly like the tools' `onEvent`.
+the plugin passes no sink.
+
+The package does wire the file tools' `onEvent`: `write`, `edit`, `delete` and `move` (host and
+sandbox backends) publish two package events through `prism.events.emit`, which a host observes as
+`package.event` with `package: "@arnilo/prism-tools/coding"`:
+
+| Event name | Data |
+| --- | --- |
+| `coding.file_changed` (`CODING_FILE_CHANGED_EVENT`) | `{ path, op, toolCallId? }`: `op` is `write`, `edit`, `delete` or `move`; `path` is relative to the root that holds it (the session's cwd first, then `roots`) |
+| `coding.permission_denied` (`CODING_PERMISSION_DENIED_EVENT`) | `{ reason, toolName, toolCallId?, approvalId? }` when a tool's execution policy refuses a call |
+
+Events carry no file content and no absolute host path; a path under no root is not published.
 
 Merge semantics and safety:
 
@@ -245,6 +261,12 @@ Merge semantics and safety:
 Cost: package setup costs one `git rev-parse` probe. Git is spawned only on service calls, through
 the bounded `GitOperations` runner; a worktree's own instance is created on its first use and
 dropped on dispose.
+
+`GitOperations.apply` refuses a dirty worktree for both `apply` and `reverse` unless
+`createCheckpoint: true` stashes a checkpoint first. When an apply fails without a checkpoint,
+it restores only the tracked paths the patch names (never the whole tree) and reports
+`restored: false`, with the reason in `output`, when that restore fails or skips a path outside
+the worktree.
 
 ### Worktree roots for one session
 
@@ -276,7 +298,7 @@ names, descriptions, and schemas are unchanged, and no tool reads the binding.
 
 | tool | input | result |
 | --- | --- | --- |
-| `shell` | `{ command, timeout?, background? }` | Combined output + `metadata.exitCode`; 600-second default timeout and 64 MiB total-output cap. Non-zero exit is **not** an error. With `background: true` the command keeps running: the call returns `Started process <id>` plus the first output, waiting for it only until the one-second window closes, and `metadata.processId` names it. |
+| `shell` | `{ command, timeout?, background? }` | Combined output + `metadata.exitCode`; 600-second default timeout and 64 MiB total-output cap. Non-zero exit is **not** an error (the output ends `[Command exited with code N]`). A command ended by a signal (segfault, OOM kill, `kill`) **is** an error: the output ends `[Command killed by SIGSEGV]` and `metadata` holds `exitCode: null` and `signal`; the local and `native` backends report signals, while Docker and E2B report them as `128 + n` exit codes. Output past the tail cap is spilled to a file named in the result (`Full output: <path>`, `metadata.fullOutputPath`); see [Shell output spill](#shell-output-spill). With `background: true` the command keeps running: the call returns `Started process <id>` plus the first output, waiting for it only until the one-second window closes, and `metadata.processId` names it. |
 | `shell_output` | `{ id, waitSeconds?, kill? }` | Output produced since the previous call for that id (tail-capped like `shell`), whether it is still running, and its exit code once it ended. `waitSeconds` (default 0, max 60) waits for the process library's next publication — a chunk or the exit — rather than polling, and one call returns everything that accumulated in whole chunks up to twice the tail cap; `kill: true` ends it. Another session's id is an error; every process is killed on `session.closed` and on `agent.dispose()`. |
 | `read` | `{ path, offset?, limit?, findText?, findMode? }` | Streamed bounded text page with each line prefixed by its 1-based number and a tab (`12\treturn 1;`), or bounded `[note, ImageContent]`. The prefix is not part of the file; the page caps count it. |
 | `write` | `{ path, content }` (plus `force?` only when the host set `requireReadBeforeWrite`) | Full overwrite; bounded UTF-8 input. Without the guard the schema has no `force` and the description says nothing about one. |
@@ -284,14 +306,23 @@ names, descriptions, and schemas are unchanged, and no tool reads the binding.
 | `grep` | `{ pattern, literal?, path?, glob?, caseSensitive?, includeHidden?, context?, maxMatches?, outputMode?, mode? }` | Regex by default in a terminate-able worker (`literal: true` matches text); ripgrep-style output — `path:line:text`, `path-line-text` context, `--` between groups, each line once; `outputMode`: `content` \| `files_with_matches` \| `count`; `mode` only when the host enabled an indexed mode. |
 | `glob` | `{ pattern, path?, includeHidden?, maxDepth?, maxResults?, offset? }` | Filename match (`*`/`?`/`**`). Braces expand (`{ts,tsx}`, bounded to 128 alternatives / 4096 bytes; unbalanced, nested, or empty braces are errors) unless the host passed `braceExpansion: false`. Files only. |
 | `diagnostics` | `{ path }` | Only with `language.servers`. The language server's diagnostics for one file as `path:line:col severity message` (1-based), after a document refresh; a server that cannot start is a tool error naming the server plus one `status.note("warn", …)`. |
-| `delete` | `{ path, recursive? }` | Only when `shell` is absent. High-risk: file or empty dir only; **no trash**. |
+| `delete` | `{ path, recursive? }` | Only when `shell` is absent. High-risk: file or empty dir only; **no trash**. A workspace root itself (`.`, its absolute path, an extra root, a session's worktree root or a skill directory) is refused with `delete denied: path is a workspace root` before anything is touched; a link to one is deleted as the link. |
 | `move` | `{ from, to, overwrite? }` | Only when `shell` is absent. High-risk rename/move; `overwrite` default false; **no trash**. |
 
-Factories: `createCodingTools`, `createReadOnlyTools`, `createAllTools`, and the per-tool factories
+Factories: `createCodingTools`, `createReadOnlyTools`, and the per-tool factories
 `createShellTool`, `createShellOutputTool`, `createReadTool`, `createWriteTool`, `createEditTool`,
 `createGrepTool`, `createGlobTool`, `createDeleteTool`, `createMoveTool`, and `createDiagnosticsTool`; the opt-in
 `createGitTools`, `createCodingCheckTool`, and `createAskUserDecisionTool` stay out of the default
 aggregators.
+
+### Search engines
+
+Host `grep` (`sandbox: "none"`) picks one engine per call and says which in `metadata.engine`:
+
+- **`rg`.** With `repository.ripgrep: "auto"` (the default) and `rg` on an absolute `PATH` entry at setup, a search of a directory runs one `rg --json` process: argv only, never a shell, the pattern after `--`, `--no-config`, `--no-follow`, `--sort path`, `--max-filesize <maxFileBytes>`, `--max-depth`, `--hidden` only with `includeHidden`, and `--glob !<name>` for each `exclude` name. ripgrep skips files ignored by `.gitignore`, `.ignore` and `.rgignore`, so `target/`, `build/` and `vendor/` cost nothing. The `glob` argument and the protected read list are applied to `rg`'s result paths with the same matcher the JS scan uses. Regex patterns use Rust regex syntax there (no lookaround or backreferences). The match cap, the deadline and abort stop the process; `maxScanBytes` is approximated by the bytes of `rg` output read, and `maxEntries`/`maxFiles` do not apply.
+- **JS scan.** Without `rg` (or with `ripgrep: "off"`), and for a call `rg` cannot run (a pattern it rejects, a file as the start path, an `exclude` name with glob characters, a session spill directory), the JS scan runs. Inside a git work tree it enumerates through `git ls-files --cached --others --exclude-standard`, so ignored paths are excluded; outside one it walks the directory. It reads the first 8 KiB of each file before the rest, so a binary file costs 8 KiB of the scan budget, and reads up to `repository.maxConcurrency` files at once, applying results in walk order. Regex patterns use JavaScript syntax and run in a worker.
+
+Sandbox backends (`native`, `docker`, `e2b`) keep their own search inside the backend.
 
 ### Which shell runs commands
 
@@ -312,8 +343,33 @@ container.
 Long-running commands are supported through `shell({ background: true })` + `shell_output`; those
 processes run on the process-session library (the same ownership, lifetime, and output caps the
 `agent/process` API uses), inherit the shell's environment allow-list, and are killed when the
-session closes. A backend that cannot start a process (the native `unshare` sandbox) keeps the
+session closes. A foreground `shell` command does not keep children: after its shell exits, anything
+it left running in its process group (`npm run dev &`, `sleep 30 &`) gets `SIGTERM`, then `SIGKILL`
+after 2 s, and the result ends `[1 background process stopped; run the command with background: true
+to keep a process running]` (`metadata.stoppedProcesses`). This applies to the local backend; a
+container backend's exec ends with its container process. Closing the session also drops the session's process records, finished ones
+included, and deletes their spill files. A background process's output past 50 KB spills into the
+session's spill directory (below); the budget sweep counts that file but never deletes it while the
+process runs. A record's spill file descriptor is closed when the process ends, and agent dispose
+disposes every process registry (`BackgroundProcesses.dispose()`). A backend that cannot start a process (the native `unshare` sandbox) keeps the
 `background` argument out of the schema and does not register `shell_output`.
+
+### Shell output spill
+
+When a `shell` result is truncated, the full output is kept in a spill file the result names
+(`Full output: <path>`). The package puts it in a per-session directory,
+`<os.tmpdir()>/prism-coding-<random>/<session>/` (the agent's directory is created `0700` on the
+first spill), and treats that directory as a **read-only** root for its own session: `read` and
+`grep` may open the file (a `grep` match is reported by its absolute path), while `write`, `edit`,
+`delete` and `move` there are denied as outside the coding roots, and another session's directory is
+never readable. The directory is not one of the `coding.targets` roots, so `approval` counts a read
+of it as outside. Past `limits.maxSpillBytesPerSession` (default 256 MiB) the session's oldest spill
+files are deleted after each new spill. The session's directory is removed on `session.closed`
+(after `close()` returns: the event is observe-only), and the agent's on `agent.dispose()`. Under a
+`docker` or `e2b` backend the spill file is on the host, outside the container, so it is removed the
+same way but the in-container `read` cannot open it. A host calling `createShellTool` without the
+package keeps a file in `os.tmpdir()` that nothing removes, unless it passes `spillDir` (for example
+`createSessionSpillStore()`).
 
 `diagnostics` starts one language-server process per configured server, on the first call that needs
 it, and stops them when the last open session closes (so `agent.dispose()` leaves none running); a
@@ -327,9 +383,9 @@ recycle daemon, and no PTY / interactive process control in the default set. See
 
 The package also re-exports the moved module surface as named exports (the former `/agent` and
 `/security` surfaces of the retired coding-tools family package): the tool factories (`createCodingTools`,
-`createReadOnlyTools`, `createAllTools`, and the per-tool factories), the opt-in Git, check, todo, and
+`createReadOnlyTools`, and the per-tool factories), the opt-in Git, check, todo, and
 `ask_user` tools, the workspace/process/language helpers, and the sandbox adapters (native,
-Docker, E2B) and approval/egress helpers. Only the tools in the table above are registered; every other
+Docker, E2B), command-rule and egress helpers. Only the tools in the table above are registered; every other
 export is inert until a host or another package uses it.
 
 ## Git, checks, todo, ask-user, and principal
@@ -387,9 +443,9 @@ how `forge.token` resolves. The package claims no slot and makes no model call a
 In enterprise or multi-tenant deployments, executing uncontained shell commands or file operations directly on the host poses security risks. The package provides multiple layers of defense:
 
 1. **Sandbox Backends (`sandbox`):**
-   By default, `sandbox` is `"none"`, which executes shell commands on the host. When `shell` is registered without a sandbox, it asks before each command unless a policy package decides (see `guard`), and setup emits a `warn` status note (`"shell asks before each command; add @arnilo/prism-extensions/approval or a sandbox to change that"`; with `guard: "off"` the note says the guard is off). For production workloads, select an isolated backend:
+   The default (`"none"`) and `"native"` both give commands access to the host filesystem. When `shell` is registered, setup warns and the default guard asks before each command unless a policy package decides. With `guard: "off"`, the warning says the guard is off.
    - `"docker"`: Runs file operations and shell commands inside a digest-pinned container runner.
-   - `"native"`: Uses Linux namespace isolation (`unshare`) to containerize processes on the host.
+   - `"native"`: Uses a Linux network namespace (`unshare`) to block network access. Commands retain the invoking user’s filesystem access.
    - `"e2b"`: Executes operations in isolated cloud microVMs via the optional E2B peer, with the API key from `e2b.apiKey` (a credential ref).
    If a configured backend cannot be initialized, the package fails closed by withholding `shell` and noting a warning.
 
@@ -406,7 +462,14 @@ In enterprise or multi-tenant deployments, executing uncontained shell commands 
      { "match": "curl ", "decision": "requireApproval" }
    ]
    ```
-   The built-in deny list (`BUILTIN_DENY_RULES`) runs before any configured rule, so an `allow` rule cannot shadow it: `sudo`, `doas`, `pkexec`, and `su -c`; `rm` with recursive and force flags in any order aimed at `/`, `~`, or `$HOME`; a `curl`/`wget` download piped into `sh`, `bash`, `zsh`, `dash`, `ksh`, or `fish`, or run through `bash -c "$(curl …)"`, `bash <(curl …)`, or `eval`; `chmod 777`; `mkfs`; `dd if=`; and writes to `/dev/sd*`. The list is a tripwire for obvious forms, not a boundary: a shell command can always be rewritten to evade it. The sandbox is the control.
+   Rules are matched per simple command. The line is split at `;`, `&&`, `||`, `|`, `&` and newlines, and the inside of `$(…)`, backticks and `<(…)` is split the same way; each simple command is matched on its words after quote and backslash removal, joined by one space, both as written and with `VAR=x`, `env …` and `git -C <dir>`/`-c k=v` prefixes skipped. The raw line is matched too, so a rule written for the raw text keeps matching. A `git push` deny therefore catches `git  push`, `git -C . push`, `git pu''sh`, `env A=1 git push` and `ls; git push`.
+
+   The three decisions:
+   - `deny` on the raw line or any simple command denies the call, whatever any approval says.
+   - `requireApproval` asks through `tool.call` with the rule's reason. An ask outranks `approval`'s `allow`, so it asks under `approval({ mode: "auto" })` too.
+   - `allow` removes the guard's own ask (the unsandboxed shell ask) only when **every** simple command matched an `allow` rule: `git status` runs without the ask, `git status; rm x` still asks. A line the lexer cannot split (unbalanced quotes, parentheses or backticks, or over 64 KiB) is never allowed this way; deny rules still run on its raw text. `allow` never lifts a deny, a protected-path ask, or a policy package's decision.
+
+   The built-in deny list (`BUILTIN_DENY_RULES`) runs before any configured rule, on the raw line and on each simple command, so an `allow` rule cannot shadow it and `\rm -rf /` or `s''udo ls` is caught: `sudo`, `doas`, `pkexec`, and `su -c`; `rm` with recursive and force flags in any order aimed at `/`, `~`, `$HOME`, or a top-level system directory (`/etc`, `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64`, `/boot`, `/var`, `/opt`, `/home`, `/root`); a `curl`/`wget` download piped into `sh`, `bash`, `zsh`, `dash`, `ksh`, `fish`, `python`, `perl`, `ruby`, `node`, or `php`, or run through `bash -c "$(curl …)"`, `bash <(curl …)`, or `eval`; `chmod 777` (any leading zeros); `mkfs`; `dd if=` and `dd … of=/dev/…`; and redirections to `/dev/sd*`, `/dev/nvme*`, `/dev/hd*`, `/dev/vd*`, `/dev/xvd*`, or `/dev/mmcblk*`. Rules are a policy for prompts and asks. Without a sandbox they are advisory: a shell command can always be spelled another way. The sandbox is the control.
 
 4. **Network Egress Rules (`egress`):**
    When using a sandbox backend (`"docker"` or `"native"`), configure egress policies (`allow` rules and preset bundles) to restrict outbound network access from sandboxed shells:
@@ -421,14 +484,22 @@ In enterprise or multi-tenant deployments, executing uncontained shell commands 
 ## Cost, security, and failure behavior
 
 - `commandRules` and the built-in deny list are a tripwire, not a containment boundary. They catch
-  obvious destructive forms; a determined command can be rewritten past any pattern list. Use a
+  obvious destructive forms per simple command; a determined command can be rewritten past any
+  pattern list, and the lexer is not a full shell parser. Use a
   `sandbox` backend for containment. Deny reasons name the rule (`commandRules[2]` or the built-in
   id), never the command.
-- In-tool path containment stays on: `write`/`edit`/`delete`/`move` resolve through
-  `resolveContainedMutationPath`, and `read`/`grep`/`glob` go through the
-  repository operations that refuse a path outside the root and never follow symlink escapes.
-  The `tool.call` hard deny above is the outer gate, so a custom loop or a host `allow` hook cannot
-  skip it.
+- One path rule for the hook and the tools (plan 253 Task 4). Each path argument is expanded once
+  (`~/`, a leading `@`, `file://`, Unicode spaces, and the host `read` variant fallbacks) and then
+  contained by the kernel resolver; the tool acts on the path it returns. `read`, `write`, `edit`,
+  `delete` and `move` contain on their own, so a host that builds `createCodingTools(cwd)` without
+  the package hook gets the same refusal (`path escapes workspace root: <input>`). Links: `write`,
+  `edit` and `read` follow them and the target must stay inside a root; `delete` and `move` (both
+  sides) act on a link as the link, with its parent realpathed and contained; a dangling final link
+  is refused. A tool's roots are `cwd` plus its `roots` option (`ToolsOptions.roots`, filled from
+  the package's `roots`), and `read` also takes `readRoots` (each skill's directory). A tool with
+  custom `operations` (a container, an ACP client) is contained lexically. `grep`/`glob` start paths
+  go through `resolveRepoPath`, which uses the same resolver against `cwd`. The `tool.call` hard
+  deny above is the outer gate, so a custom loop or a host `allow` hook cannot skip it.
 - The hard deny and `coding.targets` resolve each path argument with the tool's own resolver
   (`~/` expansion, a leading `@`, `file://` URLs, Unicode spaces, and the host `read` variant
   fallbacks), so the check sees the path the tool will open: `read ~/.ssh/id_rsa` is denied as
@@ -439,7 +510,7 @@ In enterprise or multi-tenant deployments, executing uncontained shell commands 
   an include or a concurrent write can change the answer between calls.
 - Protected paths cost one host `ask` per protected call, and a decision is one `relative()` plus
   one pass over the path's segments and the compiled lists (no glob engine). `shell` is not
-  covered: it can read any file, so use a `sandbox` backend or keep the guard on. Protected paths
+  covered: it can read any file, so use a backend with filesystem isolation or keep the guard on. Protected paths
   do not redact tool output; for that, load `@arnilo/prism-extensions/guardrail-packs` with the
   `output-secrets` pack and `stages: ["output", "tool_result"]`, which redacts secret shapes in
   tool results.

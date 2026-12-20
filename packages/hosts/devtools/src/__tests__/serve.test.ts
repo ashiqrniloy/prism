@@ -3,8 +3,7 @@ import assert from "node:assert/strict";
 import { type Agent, createAgent, createSecretRedactor, providerDone, providerTextDelta } from "@arnilo/prism";
 import { mockProvider } from "@arnilo/prism/testing";
 import { DevtoolsError, replayPage, serveDevtools } from "../index.js";
-import { hostOriginRejection as devtoolsHostOriginRejection, resolveDevtoolsToken } from "../security.js";
-import { hostOriginRejection as remoteHostOriginRejection } from "../../../remote/src/http-gate.js";
+import { resolveDevtoolsToken } from "../security.js";
 
 const SECRET = "sk-live-devtools-canary";
 const TOKEN_ENV = "PRISM_DEVTOOLS_TEST_TOKEN";
@@ -128,6 +127,54 @@ describe("serveDevtools routes", () => {
       assert.equal((await session.entries()).length, total, "replay starts no run and appends nothing");
     } finally {
       await devtools.close();
+      await agent.dispose();
+    }
+  });
+
+  it("replay_reads_one_page: replay and /entries return at most maxPageSize entries and page with a cursor", async () => {
+    const agent = await agentReplying("reply");
+    const session = await agent.session({ id: "paged-1", create: true });
+    await session.run("hi");
+    const total = (await session.entries()).length;
+    assert.ok(total > 1, `the fixture needs more than one page (has ${total})`);
+    const devtools = serveDevtools(agent, { port: 0, maxPageSize: 1 });
+    try {
+      const over = await fetch(`${devtools.url}/api/replay?session=paged-1&limit=2`);
+      assert.equal(over.status, 400, "a limit past maxPageSize is refused");
+      const replay = (await (await fetch(`${devtools.url}/api/replay?session=paged-1`)).json()) as { items: unknown[] };
+      assert.equal(replay.items.length, 1, "the default replay page is capped by maxPageSize");
+
+      const seen: unknown[] = [];
+      let cursor: string | undefined;
+      for (;;) {
+        const query = new URLSearchParams(cursor === undefined ? {} : { cursor });
+        const page = (await (await fetch(`${devtools.url}/api/sessions/paged-1/entries?${query}`)).json()) as {
+          sessionId: string;
+          entries: unknown[];
+          nextCursor?: string;
+        };
+        assert.equal(page.sessionId, "paged-1");
+        assert.equal(page.entries.length, 1);
+        seen.push(...page.entries);
+        if (page.nextCursor === undefined) break;
+        cursor = page.nextCursor;
+      }
+      assert.deepEqual(seen, JSON.parse(JSON.stringify(await session.entries())));
+      assert.equal((await fetch(`${devtools.url}/api/sessions/paged-1/entries?limit=2`)).status, 400);
+    } finally {
+      await devtools.close();
+      await agent.dispose();
+    }
+  });
+
+  it("refuses a maxPageSize that is not a positive integer", async () => {
+    const agent = await agentReplying("ok");
+    try {
+      assert.throws(
+        () => serveDevtools(agent, { port: 0, maxPageSize: 0 }),
+        (error: unknown) => error instanceof DevtoolsError && error.code === "ERR_PRISM_DEVTOOLS_OPTIONS",
+      );
+    } finally {
       await agent.dispose();
     }
   });
@@ -385,45 +432,51 @@ describe("serveDevtools Host and Origin gates", () => {
     }
   });
 
-  it("hostOriginRejection matches @arnilo/prism-hosts/remote http-gate behavior (parity check)", async () => {
-    const options = {
-      allowedHosts: ["127.0.0.1:4311", "localhost:4311"],
-      allowedOrigins: ["http://127.0.0.1:4311", "http://localhost:4311"],
-    };
-
-    const cases: Array<{ name: string; headers: Record<string, string> }> = [
-      { name: "valid loopback host, no origin", headers: { host: "127.0.0.1:4311" } },
-      { name: "valid uppercase host, no origin", headers: { host: "LOCALHOST:4311" } },
-      { name: "valid host and valid origin", headers: { host: "127.0.0.1:4311", origin: "http://127.0.0.1:4311" } },
-      { name: "valid host and uppercase origin", headers: { host: "127.0.0.1:4311", origin: "HTTP://LOCALHOST:4311" } },
-      { name: "foreign host", headers: { host: "evil.example" } },
-      { name: "foreign origin", headers: { host: "127.0.0.1:4311", origin: "http://evil.example" } },
-      { name: "missing host", headers: {} },
-    ];
-
-    for (const testCase of cases) {
-      const request = new Request("http://127.0.0.1:4311/test", { headers: testCase.headers });
-      const devtoolsResult = devtoolsHostOriginRejection(request, options);
-      const remoteResult = remoteHostOriginRejection(request, options);
-
-      if (remoteResult === undefined) {
-        assert.equal(devtoolsResult, undefined, `expected pass for ${testCase.name}`);
-      } else {
-        assert.ok(devtoolsResult !== undefined, `expected rejection for ${testCase.name}`);
-        assert.equal(remoteResult.status, 403);
-        assert.equal(devtoolsResult.status, 403);
-
-        const remoteBody = (await remoteResult.json()) as { error: string };
-        const devtoolsBody = (await devtoolsResult.json()) as { error: { code: string; message: string } };
-
-        if (remoteBody.error === "forbidden_host") {
-          assert.equal(devtoolsBody.error.code, "ERR_PRISM_DEVTOOLS_FORBIDDEN_HOST");
-        } else if (remoteBody.error === "forbidden_origin") {
-          assert.equal(devtoolsBody.error.code, "ERR_PRISM_DEVTOOLS_FORBIDDEN_ORIGIN");
-        } else {
-          assert.fail(`unexpected remote error: ${remoteBody.error}`);
-        }
+  it("empty_allowed_hosts_denies and empty_allowed_origins_denies (HP-S5)", async () => {
+    const agent = await agentReplying("ok");
+    for (const [option, headers, code] of [
+      [{ allowedHosts: [] }, { host: "evil.example" }, "ERR_PRISM_DEVTOOLS_FORBIDDEN_HOST"],
+      [{ allowedOrigins: [] }, {}, "ERR_PRISM_DEVTOOLS_FORBIDDEN_ORIGIN"],
+    ] as const) {
+      const devtools = serveDevtools(agent, { port: 0, ...option });
+      try {
+        // Before plan 262 an empty list turned the check off and these were served.
+        const response = await fetch(`${devtools.url}/api/inspect`, { headers });
+        assert.equal(response.status, 403);
+        assert.equal(((await response.json()) as { error: { code: string } }).error.code, code);
+      } finally {
+        await devtools.close();
       }
+    }
+    await agent.dispose();
+  });
+
+  it("POST /api/compare is bounded before it is read", async () => {
+    const agent = await agentReplying("ok");
+    const devtools = serveDevtools(agent, { port: 0 });
+    try {
+      const response = await fetch(`${devtools.url}/api/compare`, { method: "POST", body: "x".repeat(65 * 1024) });
+      assert.equal(response.status, 413);
+      assert.equal(((await response.json()) as { error: { code: string } }).error.code, "ERR_PRISM_DEVTOOLS_LIMIT");
+    } finally {
+      await devtools.close();
+      await agent.dispose();
+    }
+  });
+
+  it("an idle event stream sends keep-alive comments", async () => {
+    const agent = await agentReplying("ok");
+    const devtools = serveDevtools(agent, { port: 0, keepAliveMs: 20 });
+    try {
+      const response = await fetch(`${devtools.url}/api/events`);
+      const reader = (response.body as ReadableStream<Uint8Array>).getReader();
+      let text = "";
+      while (!text.includes(": keep-alive")) text += new TextDecoder().decode((await reader.read()).value);
+      assert.ok(text.startsWith(": connected\n\n"));
+      await reader.cancel();
+    } finally {
+      await devtools.close();
+      await agent.dispose();
     }
   });
 });

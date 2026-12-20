@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  assertMediaBlocksWithinBounds,
   assertMessagesSupportModelCapabilities,
   contentBlockInputModality,
   DEFAULT_MAX_MEDIA_ITEM_BYTES,
@@ -8,6 +9,7 @@ import {
   estimateInlineMediaBytes,
   type MediaContentBlock,
   type MediaContentBounds,
+  MediaContentError,
   type ModelInputCapability,
   type ResolvedMediaContent,
   type ResolveMediaContentOptions,
@@ -102,16 +104,87 @@ export function serializePdfDocumentWireBlock(options: {
   };
 }
 
+/**
+ * A provider instance's media resolutions (plan 257 Task 10). `data` keeps a data block's resolution for as
+ * long as the session hands the codec the same block object; `urls` keeps a URL block's first fetch per
+ * session (bounded, oldest out), so a remote image is fetched once per session and keeps its first bytes.
+ */
+export interface ProviderMediaCache {
+  readonly data: WeakMap<MediaContentBlock, ResolvedMediaContent>;
+  readonly urls: BoundedUploadCache<ResolvedMediaContent>;
+}
+
+/** One cache per provider instance; `maxUrlEntries` defaults to `DEFAULT_PROVIDER_UPLOAD_CACHE_ENTRIES` (32). */
+export function createProviderMediaCache(maxUrlEntries = DEFAULT_PROVIDER_UPLOAD_CACHE_ENTRIES): ProviderMediaCache {
+  return { data: new WeakMap(), urls: createBoundedUploadCache(maxUrlEntries) };
+}
+
+export interface ResolveProviderMediaOptions extends ResolveMediaContentOptions {
+  /** Reuse resolutions across requests; without it every block resolves on every request. */
+  readonly cache?: ProviderMediaCache;
+  /** URL entries are cached only with a `sessionId`, and are keyed by it (and `tenantId`). */
+  readonly scope?: ProviderMediaScope;
+}
+
 /** Resolve every media block once and enforce aggregate request bounds before provider I/O. */
 export async function resolveProviderMediaMessages(
   messages: readonly Message[],
   model: ModelConfig,
-  options: ResolveMediaContentOptions = {},
+  options: ResolveProviderMediaOptions = {},
 ): Promise<ReadonlyMap<MediaContentBlock, ResolvedMediaContent>> {
   assertMessagesSupportModelCapabilities(model, messages);
-  const blocks = messages.flatMap((message) => message.content.filter(isMediaContentBlock));
-  const resolved = await resolveMediaContentBlocks(blocks, options);
-  return new Map(blocks.map((block, index) => [block, resolved[index]!]));
+  const { cache, scope, ...resolveOptions } = options;
+  const blocks: MediaContentBlock[] = [];
+  for (const message of messages) for (const block of message.content) if (isMediaContentBlock(block)) blocks.push(block);
+  if (!cache) {
+    const resolved = await resolveMediaContentBlocks(blocks, resolveOptions);
+    return new Map(blocks.map((block, index) => [block, resolved[index]!]));
+  }
+
+  const bounds = resolveOptions.bounds ?? {};
+  const maxItemBytes = bounds.maxItemBytes ?? DEFAULT_MAX_MEDIA_ITEM_BYTES;
+  const maxRequestBytes = bounds.maxRequestBytes ?? DEFAULT_MAX_MEDIA_REQUEST_BYTES;
+  assertMediaBlocksWithinBounds(blocks, bounds);
+  const result = new Map<MediaContentBlock, ResolvedMediaContent>();
+  const misses = new Map<MediaContentBlock, string | undefined>();
+  for (const block of blocks) {
+    if (result.has(block) || misses.has(block)) continue;
+    const urlKey = providerMediaUrlKey(block, scope);
+    const hit = isDataOnly(block) ? cache.data.get(block) : urlKey ? cache.urls.get(urlKey) : undefined;
+    if (!hit) {
+      misses.set(block, urlKey);
+      continue;
+    }
+    if (hit.bytes.byteLength > maxItemBytes) throw new MediaContentError("item_too_large", `Media item exceeded ${maxItemBytes} bytes`);
+    result.set(block, hit);
+  }
+
+  const missed = [...misses.keys()];
+  const resolved = await resolveMediaContentBlocks(missed, resolveOptions);
+  missed.forEach((block, index) => {
+    const item = resolved[index]!;
+    result.set(block, item);
+    const urlKey = misses.get(block);
+    if (urlKey) cache.urls.set(urlKey, item);
+    else if (isDataOnly(block)) cache.data.set(block, item);
+  });
+
+  let requestBytes = 0;
+  for (const block of blocks) requestBytes += result.get(block)!.bytes.byteLength;
+  if (requestBytes > maxRequestBytes) {
+    throw new MediaContentError("request_too_large", `Media request budget exceeded ${maxRequestBytes} bytes`);
+  }
+  return result;
+}
+
+function isDataOnly(block: MediaContentBlock): boolean {
+  return "data" in block && !!block.data && !("url" in block && block.url) && !("resourceUri" in block && block.resourceUri);
+}
+
+function providerMediaUrlKey(block: MediaContentBlock, scope: ProviderMediaScope | undefined): string | undefined {
+  if (!scope?.sessionId) return undefined;
+  if (!("url" in block) || !block.url || ("data" in block && block.data) || ("resourceUri" in block && block.resourceUri)) return undefined;
+  return providerUploadCacheKey({ tenantId: scope.tenantId, sessionId: scope.sessionId }, `url:${block.url}`);
 }
 
 export interface BudgetProviderMediaOptions {

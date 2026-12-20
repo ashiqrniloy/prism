@@ -98,10 +98,10 @@ export function sliceMarkdown(markdown: string, args: FetchSliceArgs): FetchSlic
 }
 
 /** The model-visible text: which characters these are, how to continue, then the slice. */
-export function fetchSliceText(slice: FetchSlice, sourceTruncated = false, cachedAgeMs?: number): string {
+export function fetchSliceText(slice: FetchSlice, sourceTruncated = false, cachedAgeMs?: number, tool = "web_fetch"): string {
   const lines = [`Showing characters ${slice.offset}–${slice.end} of ${slice.totalChars}.`];
   if (cachedAgeMs !== undefined) lines.push(`This page was cached ${formatAge(cachedAgeMs)} ago; pass refresh: true to fetch it again.`);
-  if (slice.nextOffset !== undefined) lines.push(`Call web_fetch again with offset=${slice.nextOffset} for more.`);
+  if (slice.nextOffset !== undefined) lines.push(`Call ${tool} again with offset=${slice.nextOffset} for more.`);
   if (sourceTruncated) lines.push(`The page exceeded the fetch limit and was cut at ${slice.totalChars} characters.`);
   return `${lines.join("\n")}\n\n${slice.markdown}`;
 }

@@ -1,5 +1,5 @@
-import type { EvaluationRecord, EvaluationStatus } from "@arnilo/prism";
 import { randomUUID } from "node:crypto";
+import type { EvaluationRecord, EvaluationStatus } from "@arnilo/prism";
 import { errorToErrorInfo, type OwnershipScope, type RunResult, redactSecrets, resolveRedactor, type SecretRedactor } from "@arnilo/prism";
 import { EvalError } from "./errors.js";
 import { DEFAULT_EVALUATION_PAGE_SIZE, DEFAULT_EXPERIMENT_CONCURRENCY, DEFAULT_SAMPLE_RATE } from "./limits.js";
@@ -52,10 +52,14 @@ export function resolveSampling(
   };
 }
 
-export function normalizeConcurrency(concurrency: number | undefined): number {
-  const value = concurrency ?? DEFAULT_EXPERIMENT_CONCURRENCY;
+export function normalizeConcurrency(
+  concurrency: number | undefined,
+  fallback = DEFAULT_EXPERIMENT_CONCURRENCY,
+  name = "concurrency",
+): number {
+  const value = concurrency ?? fallback;
   if (!Number.isInteger(value) || value < 1) {
-    throw new EvalError("concurrency must be an integer >= 1", "ERR_PRISM_EVAL_BOUNDS");
+    throw new EvalError(`${name} must be an integer >= 1`, "ERR_PRISM_EVAL_BOUNDS");
   }
   return value;
 }
@@ -129,6 +133,77 @@ export function statusMatches(expected: EvaluationStatus | readonly EvaluationSt
 
 export function toErrorInfo(error: unknown) {
   return errorToErrorInfo(error);
+}
+
+/** Timeout, abort and retry bounds for one host model call (plan 263 Task 12). */
+export interface ModelCallPolicy {
+  /** Per-attempt deadline; the attempt's signal aborts with `timeoutError()` past it. */
+  readonly timeoutMs: number;
+  /** Attempts in all, at least 1. */
+  readonly maxAttempts: number;
+  /** The caller's signal: its abort ends the current attempt and stops retries. */
+  readonly signal?: AbortSignal;
+  readonly timeoutError: () => unknown;
+  /** Whether a failed attempt may be retried. Default: every error. */
+  readonly retryable?: (error: unknown) => boolean;
+}
+
+/**
+ * The one timeout/abort/retry wrapper for judge and simulator model calls. Each attempt gets its own
+ * signal, aborted by the caller's signal or the per-attempt timeout, and settles as soon as that signal
+ * aborts even if `call` ignores it. A caller abort, a non-retryable error or the last attempt rethrows.
+ */
+export async function withModelCallPolicy<T>(
+  call: (signal: AbortSignal, attempt: number) => Promise<T>,
+  policy: ModelCallPolicy,
+): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    policy.signal?.throwIfAborted();
+    const controller = new AbortController();
+    const abort = () => controller.abort(policy.signal?.reason);
+    policy.signal?.addEventListener("abort", abort, { once: true });
+    const timer = setTimeout(() => controller.abort(policy.timeoutError()), policy.timeoutMs);
+    const aborted = new Promise<never>((_, reject) =>
+      controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true }),
+    );
+    try {
+      return await Promise.race([call(controller.signal, attempt), aborted]);
+    } catch (error) {
+      if (policy.signal?.aborted || attempt >= policy.maxAttempts || (policy.retryable && !policy.retryable(error))) throw error;
+    } finally {
+      clearTimeout(timer);
+      policy.signal?.removeEventListener("abort", abort);
+    }
+  }
+}
+
+/** Settle with `signal`'s reason as soon as it aborts, even when `work` ignores the signal. */
+export async function untilAborted<T>(signal: AbortSignal | undefined, work: Promise<T>): Promise<T> {
+  if (!signal) return await work;
+  let abort!: () => void;
+  const aborted = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason);
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+  });
+  try {
+    return await Promise.race([work, aborted]);
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
+const FENCED_REPLY = /^```[\w-]*[ \t]*\r?\n([\s\S]*?)\r?\n?```$/;
+
+/** Parse a model reply as JSON after stripping at most one surrounding code fence; `undefined` when it is not JSON. */
+export function parseFencedJson(text: string): { readonly value: unknown } | undefined {
+  const trimmed = text.trim();
+  const body = FENCED_REPLY.exec(trimmed)?.[1]?.trim() ?? trimmed;
+  try {
+    return { value: JSON.parse(body) };
+  } catch {
+    return undefined;
+  }
 }
 
 /**

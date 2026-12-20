@@ -1,5 +1,8 @@
 import type { Message, SessionContext } from "@arnilo/prism";
-import { estimateTextBytes, estimateTextTokens, UNTRUSTED_EXTERNAL_TRUST } from "@arnilo/prism";
+import { estimateTextBytes } from "@arnilo/prism";
+import { DEFAULT_SUMMARY_CONCURRENCY, eligibleFoldRow, type FoldRowCache } from "./fold-row.js";
+
+export { toolResultFoldText } from "./fold-row.js";
 
 export const DEFAULT_TOOL_RESULT_FOLD_MIN_AGE_TURNS = 2;
 export const DEFAULT_TOOL_RESULT_FOLD_MIN_BYTES = 4_096;
@@ -19,6 +22,7 @@ export interface ToolResultFoldInput {
 }
 
 export interface ToolResultFoldOptions {
+  readonly summaryConcurrency?: number;
   readonly minAgeTurns?: number;
   readonly minBytes?: number;
   readonly maxSummaryBytes?: number;
@@ -32,6 +36,9 @@ export interface ToolResultFoldOptions {
 }
 
 export interface ResolvedToolResultFoldOptions {
+  readonly summaryConcurrency: number;
+  /** Shared by planning and projection for a single session. */
+  readonly rowCache?: FoldRowCache;
   readonly minAgeTurns: number;
   readonly minBytes: number;
   readonly maxSummaryBytes: number;
@@ -57,12 +64,14 @@ export function resolveToolResultFold(
 ): ResolvedToolResultFoldOptions | undefined {
   const options = run ?? agent;
   if (!options?.summarize) return undefined;
+  const summaryConcurrency = options.summaryConcurrency ?? DEFAULT_SUMMARY_CONCURRENCY;
   const minAgeTurns = options.minAgeTurns ?? DEFAULT_TOOL_RESULT_FOLD_MIN_AGE_TURNS;
   const minBytes = options.minBytes ?? DEFAULT_TOOL_RESULT_FOLD_MIN_BYTES;
   const maxSummaryBytes = options.maxSummaryBytes ?? DEFAULT_TOOL_RESULT_FOLD_MAX_SUMMARY_BYTES;
   const keepLast = options.keepLast ?? DEFAULT_TOOL_RESULT_FOLD_KEEP_LAST;
   const clearAtLeastTokens = options.clearAtLeastTokens ?? DEFAULT_TOOL_RESULT_FOLD_CLEAR_AT_LEAST_TOKENS;
   // Host-set: the host's value is the cap (plan 239 Task 5).
+  assertRange(summaryConcurrency, "summaryConcurrency", 1);
   assertRange(minAgeTurns, "minAgeTurns", 1);
   assertRange(minBytes, "minBytes", 1);
   assertRange(maxSummaryBytes, "maxSummaryBytes", 1);
@@ -73,6 +82,7 @@ export function resolveToolResultFold(
     throw new TypeError("toolResultFold.excludeTools must be non-empty names of at most 256 characters");
   }
   return {
+    summaryConcurrency,
     minAgeTurns,
     minBytes,
     maxSummaryBytes,
@@ -92,15 +102,47 @@ export async function foldToolResultHistory(
   if (history.length === 0) return history;
   if (context.restrictToToolCallIds?.size === 0) return history;
   const turns = inferToolResultTurns(history);
-  const out: Message[] = [];
-  for (let index = 0; index < history.length; index += 1) {
-    const message = history[index]!;
-    const folded = await foldToolResultMessage(message, options, {
-      ...context,
-      toolResultTurn: turns[index] ?? context.turn,
-    });
-    out.push(folded);
+  const out = history.slice();
+  let next = 0;
+  async function worker() {
+    while (next < history.length) {
+      const index = next++;
+      const message = history[index]!;
+      if (message.role !== "tool") continue;
+      const block = message.content.find((part) => part.type === "tool_result");
+      if (!block || options.excludeTools.includes(block.name)) continue;
+      if (context.restrictToToolCallIds && !context.restrictToToolCallIds.has(block.toolCallId)) continue;
+      const turn = turns[index] ?? context.turn;
+      if (context.turn - turn < options.minAgeTurns) continue;
+      const row = eligibleFoldRow(message, block, options);
+      if (!row) continue;
+      throwIfAborted(context.signal);
+      if (row.stub === undefined) {
+        let summary = "";
+        try {
+          const body = await options.summarize({
+            sessionId: context.sessionId,
+            runId: context.runId,
+            turn,
+            toolCallId: block.toolCallId,
+            toolName: block.name,
+            text: row.text,
+          });
+          summary = capToolResultSummary(String(body), options.maxSummaryBytes);
+        } catch {
+          // A failed summary still clears the payload.
+        }
+        throwIfAborted(context.signal);
+        row.stub = foldedToolResultStub(block.name, block.toolCallId, summary, row.bytes);
+      }
+      out[index] = {
+        ...message,
+        content: message.content.map((part) => (part === block ? { ...block, result: row.stub, error: undefined } : part)),
+        metadata: { ...message.metadata, prismFolded: true },
+      };
+    }
   }
+  await Promise.all(Array.from({ length: Math.min(history.length, options.summaryConcurrency) }, worker));
   return out;
 }
 
@@ -119,107 +161,26 @@ export function planToolResultFoldBatch(
   context: { readonly turn: number; readonly clearedToolCallIds: ReadonlySet<string> },
 ): ToolResultFoldSelection {
   const turns = inferToolResultTurns(history);
-  const rows: { readonly toolCallId: string; readonly toolName: string; readonly text: string; readonly turn: number }[] = [];
-  for (let index = 0; index < history.length; index += 1) {
+  const pending: string[] = [];
+  let pendingTokens = 0;
+  let kept = 0;
+  for (let index = history.length - 1; index >= 0; index--) {
     const message = history[index]!;
     if (message.role !== "tool") continue;
     const block = message.content.find((part) => part.type === "tool_result");
-    if (block?.type !== "tool_result") continue;
-    rows.push({
-      toolCallId: block.toolCallId,
-      toolName: block.name,
-      text: toolResultFoldText(block.result, block.error, message.content, message.metadata),
-      turn: turns[index] ?? context.turn,
-    });
+    if (!block || kept++ < options.keepLast) continue;
+    if (context.clearedToolCallIds.has(block.toolCallId) || options.excludeTools.includes(block.name)) continue;
+    if (context.turn - (turns[index] ?? context.turn) < options.minAgeTurns) continue;
+    const row = eligibleFoldRow(message, block, options);
+    if (!row) continue;
+    pending.push(block.toolCallId);
+    pendingTokens += row.tokens;
   }
-  const excluded = new Set(options.excludeTools);
-  const kept = new Set(rows.slice(Math.max(0, rows.length - options.keepLast)).map((row) => row.toolCallId));
-  const pending = rows.filter(
-    (row) =>
-      !context.clearedToolCallIds.has(row.toolCallId) &&
-      !kept.has(row.toolCallId) &&
-      !excluded.has(row.toolName) &&
-      context.turn - row.turn >= options.minAgeTurns &&
-      estimateTextBytes(row.text) >= options.minBytes,
-  );
-  const pendingTokens = pending.reduce((sum, row) => sum + estimateTextTokens(row.text), 0);
-  const advance = pending.length > 0 && pendingTokens >= options.clearAtLeastTokens ? pending.map((row) => row.toolCallId) : [];
+  const advance = pendingTokens >= options.clearAtLeastTokens ? pending.reverse() : [];
   return {
     foldToolCallIds: new Set([...context.clearedToolCallIds, ...advance]),
     advance,
   };
-}
-
-async function foldToolResultMessage(
-  message: Message,
-  options: ResolvedToolResultFoldOptions,
-  context: FoldToolResultsContext & { readonly toolResultTurn: number },
-): Promise<Message> {
-  if (message.role !== "tool") return message;
-  const block = message.content.find((part) => part.type === "tool_result");
-  if (block?.type !== "tool_result") return message;
-  if (context.restrictToToolCallIds && !context.restrictToToolCallIds.has(block.toolCallId)) return message;
-  const text = toolResultFoldText(block.result, block.error, message.content, message.metadata);
-  if (options.excludeTools.includes(block.name)) return message;
-  const textBytes = estimateTextBytes(text);
-  const folded = await maybeFold({
-    options,
-    context,
-    toolCallId: block.toolCallId,
-    toolName: block.name,
-    text,
-    apply: (summary) => ({
-      ...message,
-      content: message.content.map((part) =>
-        part.type === "tool_result"
-          ? {
-              ...part,
-              result: foldedToolResultStub(block.name, block.toolCallId, summary, textBytes),
-              error: undefined,
-            }
-          : part,
-      ),
-      metadata: { ...message.metadata, prismFolded: true },
-    }),
-  });
-  return folded ?? message;
-}
-
-async function maybeFold<T>(input: {
-  readonly options: ResolvedToolResultFoldOptions;
-  readonly context: FoldToolResultsContext & {
-    readonly toolResultTurn: number;
-  };
-  readonly toolCallId: string;
-  readonly toolName: string;
-  readonly text: string;
-  readonly apply: (summary: string) => T;
-}): Promise<T | undefined> {
-  const age = input.context.turn - input.context.toolResultTurn;
-  if (age < input.options.minAgeTurns) return undefined;
-  if (estimateTextBytes(input.text) < input.options.minBytes) return undefined;
-  throwIfAborted(input.context.signal);
-  try {
-    const summary = await input.options.summarize({
-      sessionId: input.context.sessionId,
-      runId: input.context.runId,
-      turn: input.context.toolResultTurn,
-      toolCallId: input.toolCallId,
-      toolName: input.toolName,
-      text: input.text,
-    });
-    return input.apply(capToolResultSummary(String(summary), input.options.maxSummaryBytes));
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * @deprecated No replacement: nothing reads it since the 0.13 split. Kept for the deprecation
- * wave and removed at the next breaking cut (docs/_evidence/dead-export-verification-2026-09-03.md).
- */
-export function formatFoldedToolResult(summary: string): string {
-  return summary;
 }
 
 export function foldedToolResultHeader(toolName: string, toolCallId: string, summary: string): string {
@@ -234,24 +195,6 @@ export function foldedToolResultStub(toolName: string, toolCallId: string, summa
 
 function formatByteCount(bytes: number): string {
   return String(bytes).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-}
-
-/** Text the fold summarizes for one tool result: the payload JSON, then any text blocks.
- *  Shared with the attention compiler so both hash/summarize the same bytes. An untrusted result
- *  (`metadata.trust`) folds its wrapped payload even when it errored, so the fold never reads the
- *  raw error ahead of the envelope. */
-export function toolResultFoldText(
-  result: unknown,
-  error: unknown,
-  extra?: readonly { readonly type: string }[],
-  metadata?: Readonly<Record<string, unknown>>,
-): string {
-  const untrusted = metadata?.trust === UNTRUSTED_EXTERNAL_TRUST && result !== undefined;
-  const parts = [JSON.stringify(untrusted ? result : (error ?? result ?? null))];
-  for (const block of extra ?? []) {
-    if (block.type === "text" && "text" in block && typeof block.text === "string") parts.push(block.text);
-  }
-  return parts.join("\n");
 }
 
 /** UTF-8 cap that never splits a multi-byte character. Shared with the attention

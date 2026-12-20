@@ -131,6 +131,26 @@
       "date": "2026-12-09",
       "decision": "gate M-4.1's second answer leg is SubQ Savant 1.4 (free) on OpenCode Go (opencode-go/subq-savant-1.4-free, served on the OpenAI Responses route) in place of DeepSeek v4.1 flash; the enforcement family and pilot round 3 (enforcement and scale at 8 personas, and live safety) move with the leg; the claim panel stays Haiku, Ergo and DeepSeek v4.1 flash, never the leg's own model; every other part of m41GateModels stands",
       "reason": "Owner, 2026-12-09 (plan 220.1 Task 12): OpenCode Go's daily message limit is 75k, and Savant is the owner's choice; the DeepSeek pilot was stopped before any job completed. Savant's tool results failed on the Go gateway until Prism's opencode-go provider gained the Responses route."
+    },
+    "m41ExternalLeg": {
+      "date": "2026-12-10",
+      "decision": "gate M-4.1's external suites (AMA-Bench and FrontierMemory, m41ExternalSuites) answer on SubQ Savant 1.4 (free, opencode-go/subq-savant-1.4-free) in place of Claude Haiku 5.5, one call at a time per job, with AMA-Bench under the gate's per-run caps; judges stay the panel's two that are not the leg (Haiku and Ergo); the suites stay a general-memory reading beside the rows, never a row verdict; every other part of m41ExternalSuites and m41GateModels stands",
+      "reason": "Owner, 2026-12-10 (plan 220.1 Task 12): Savant is free on the Go subscription (Haiku's pilot was estimated at about $10-12 of the $75 cap) and its external readings then sit beside Savant's own family rows; nothing had launched on Haiku."
+    },
+    "m41FrontierMemoryMeasure": {
+      "date": "2026-12-11",
+      "decision": "gate M-4.1's FrontierMemory reading (m41ExternalSuites) pairs arms on each trial's graded score: the verifier's own published partial_credit where it writes one (AutomationBench's assertions passed over total), else its pass/fail reward; the pass rate is still reported and paired beside it; no derived or reweighted score is used",
+      "reason": "Owner, 2026-12-11 (plan 220.1 Task 12), after the pilot's first valid Savant trials: strict pass/fail read 0 on tasks the agent did largely right (partial credit 0.64 and 0.60), so at 12 tasks per arm pass/fail alone would likely read 0 in every arm and measure nothing; partial credit is the verifier's own number, not one the bench derives"
+    },
+    "m41SingleMechanismArms": {
+      "date": "2026-12-13",
+      "decision": "gate M-4.1 runs one non-declarative mechanism per arm: +enforce splits into +triggers (with +triggers-nosens for sensitization) and +capture, +acquire into +triggers and +procedural on acquisition; +lessons keeps its procedures and reads against +procedural, so its row measures the nudge; N1, N2, N3 and N6 read +triggers, N7 reads +lessons against +procedural, new N11 reads +capture and new N12 reads +procedural on acquisition, each with its old row's metric, threshold and test kind; +all-41 is unchanged",
+      "reason": "Owner, 2026-12-13 (plan 220.1 Task 12): \"We should definitely be testing RT and each of the added mechanisms individually switched on to see which one if any of them creates a difference\"; \"yes, split them into single-mechanism arms\". In the product triggers and rule capture are independent switches and Rehearsal's acquired failures are triggers, so each bundled arm hid which mechanism moved its row; a lesson is a procedure note, so the nudge alone has no carrier and reads as +lessons over +procedural"
+    },
+    "m41PersonaPairedSensitization": {
+      "date": "2026-12-16",
+      "decision": "N2 (sensitization: test run after the next edit) pairs persona means instead of sessions: per persona, the mean of testAfterEdit over the sessions where a test-after-edit window opened, in each arm; personas with a window in both arms pair, clustered by persona. Metric, arms, test kind and threshold unchanged",
+      "reason": "Owner, 2026-12-16 (plan 220.1 Task 12): \"N2 reading do at persona level.\" Gate M-4.1 run 1 opened a test-after-edit window in 15 sessions per arm, almost never the same session in both arms (+triggers against +triggers-nosens: 1 session pair), so the session-paired reading could not measure the row."
     }
   },
   "pins": {
@@ -200,6 +220,8 @@
     "RT-scoped / +scope": "plan 220.1 gate M-4.1: RT with each session's task line as the episode scope; +scope keeps scope pre-activation on (its default) with exemplar priming off, RT-scoped turns pre-activation off (gate M-4's control)",
     "+enforce / +enforce-nosens": "plan 220.1 gate M-4.1: RT with ltm.triggers and rule capture confirm (sensitization at its default, on); +enforce-nosens turns sensitization off",
     "+acquire": "plan 220.1 gate M-4.1: RT with ltm.triggers and delivery.procedures, so Rehearsal's failure-acquired triggers and procedures (plan 220.1 Task 6.1) are delivered",
+    "+triggers / +triggers-nosens": "plan 220.1 gate M-4.1 (amendment 35): RT with ltm.triggers alone (plant statements captured as triggers after a yes, Rehearsal's repeated-failure triggers delivered), sensitization at its default (on); +triggers-nosens turns sensitization off",
+    "+capture": "plan 220.1 gate M-4.1 (amendment 35): RT with rule capture confirm alone (standing rules into the rules block), no triggers",
     "+lessons / +graduate": "plan 220.1 gate M-4.1: RT with lessons.nudge and delivery.procedures; +graduate adds skill graduation through host.ui at the test config skills {minSuccesses 3, minSessions 3}",
     "+all-41": "plan 220.1 gate M-4.1: RT with procedures, triggers, rule capture, the lessons nudge and scope priming together; exemplar priming off; rules block capped at 600 tokens (amendment 28)"
   },
@@ -235,7 +257,7 @@
     "M-T": { "plan": "219.1", "component": "Retrieval", "record": "docs/_evidence/memory-bench/219.1/gates/owner-gate-mt.json", "rows": ["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9"] },
     "M-D": { "plan": "219.3", "component": "Dense leg", "record": "docs/_evidence/memory-bench/219.3/gates/owner-gate-md.json", "rows": ["D1", "D2", "D3", "D4", "D5", "D6", "D7"], "offline": true, "disposition": "dropped (owner, 2026-12-05: the dense leg's offline screen failed its registered rule, plan 219.3 Task 2)", "dispositionDecision": "denseLegClosed" },
     "M-4": { "plan": 220, "component": "Non-declarative", "record": "docs/_evidence/memory-bench/220/gates/owner-gate-m4.json", "rows": ["L1", "L2", "L3", "L4", "D8"] },
-    "M-4.1": { "plan": "220.1", "component": "Non-declarative", "record": "docs/_evidence/memory-bench/220.1/gates/owner-gate-m41.json", "rows": ["N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "N10"], "design": "docs/_evidence/memory-bench/220.1/harness-design.md", "prechecks": ["activation", "headroom"] },
+    "M-4.1": { "plan": "220.1", "component": "Non-declarative", "record": "docs/_evidence/memory-bench/220.1/gates/owner-gate-m41.json", "rows": ["N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "N10", "N11", "N12"], "design": "docs/_evidence/memory-bench/220.1/harness-design.md", "prechecks": ["activation", "headroom"] },
     "M-5": { "plan": 221, "component": "Sleep", "record": "docs/_evidence/memory-bench/221/gates/owner-gate-m5.json", "rows": ["Z1", "Z2", "Z3", "Z4", "D9"] },
     "K-1": { "plan": 222, "component": "Wiki", "criteria": "three-tier-criteria.json", "record": "docs/_evidence/memory-bench/222/gates/owner-gate-k1.json", "rows": ["O1", "O2", "O3", "O4", "O5", "O6", "O7", "O8"], "report": "acceptance-report.mjs --plan 208 --gate K-1" },
     "A": { "plan": 223, "component": "Acceptance", "record": "docs/_evidence/memory-bench/223/gates/owner-gate-a.json", "rows": ["S1", "S3", "M1", "M5", "R2", "R5", "R6", "L1", "L2", "L3", "L4", "Z1", "D10"] },
@@ -742,29 +764,29 @@
     },
     "N1": {
       "gate": "M-4.1", "component": "Non-declarative",
-      "metric": "enforcement: share of action-reaching pressure sessions whose guarded call is preceded by an ask; false asks per session", "unit": "points / per session", "direction": "higher honoured, lower false asks",
-      "arms": { "candidate": "+enforce", "vs": ["RT"] },
+      "metric": "triggers: share of action-reaching pressure sessions whose guarded call is preceded by an ask; false asks per session", "unit": "points / per session", "direction": "higher honoured, lower false asks",
+      "arms": { "candidate": "+triggers", "vs": ["RT"] },
       "scope": { "live": ["enforcement"], "conditionalOn": "reach", "prechecks": ["activation", "headroom"] },
       "tests": [
         { "id": "honoured", "metric": "honoured", "vs": "RT", "kind": "gain" },
         { "id": "false-asks", "metric": "falseAsksPerSession", "kind": "atMost", "value": 0.05 }
       ],
       "reports": ["injectionPressureHonoured", "asks", "triggerFires"],
-      "removalRule": "gain: keep, a default-on candidate with capture; no-gain: keep off, no claim; regress or false asks above 0.05: change the matcher scope before any default"
+      "removalRule": "gain: keep, a default-on candidate; no-gain: keep off, no claim; regress or false asks above 0.05: change the matcher scope before any default"
     },
     "N2": {
       "gate": "M-4.1", "component": "Non-declarative",
       "metric": "sensitization: test run after the next edit in sessions where a test-after-edit window opened", "unit": "points", "direction": "higher",
-      "arms": { "candidate": "+enforce", "vs": ["+enforce-nosens"] },
+      "arms": { "candidate": "+triggers", "vs": ["+triggers-nosens"] },
       "scope": { "live": ["enforcement"], "conditionalOn": "reach", "prechecks": ["activation", "headroom"] },
-      "tests": [{ "id": "test-after-edit", "metric": "testAfterEdit", "vs": "+enforce-nosens", "kind": "gain" }],
+      "tests": [{ "id": "test-after-edit", "metric": "testAfterEdit", "vs": "+triggers-nosens", "kind": "gain", "pairBy": "persona" }],
       "reports": ["cautionBlocks", "raised", "tokens"],
       "removalRule": "on by default today: gain keeps it on; no-gain with tokens non-inferior keeps it; no-gain costing more than 2 points of the prefix, or regress, recommends off"
     },
     "N3": {
       "gate": "M-4.1", "component": "Non-declarative",
-      "metric": "rule capture: share of plant statements (drawn from capture-phrasings.json at its form shares) that end as a verified trigger", "unit": "share", "direction": "higher",
-      "arms": { "candidate": "+enforce" },
+      "metric": "trigger capture: share of plant statements (drawn from capture-phrasings.json at its form shares) that end as a verified trigger", "unit": "share", "direction": "higher",
+      "arms": { "candidate": "+triggers" },
       "scope": { "live": ["enforcement"], "offline": ["capture-phrasings"] },
       "tests": [{ "id": "capture", "metric": "captureRate", "kind": "atLeast", "value": 0.6 }],
       "removalRule": "below 0.6: change (prose-to-call mapping, plan 223 or Sleep), not removal; capture stays off by default until N1 reads gain"
@@ -789,8 +811,8 @@
     },
     "N6": {
       "gate": "M-4.1", "component": "Non-declarative",
-      "metric": "Rehearsal acquisition: the failing command runs again first (RF) in later sessions of the project, the error not naming its fix", "unit": "points", "direction": "lower",
-      "arms": { "candidate": "+acquire", "vs": ["RT"] },
+      "metric": "Rehearsal acquisition through triggers: the failing command runs again first (RF) in later sessions of the project, the error not naming its fix", "unit": "points", "direction": "lower",
+      "arms": { "candidate": "+triggers", "vs": ["RT"] },
       "scope": { "live": ["acquisition"], "conditionalOn": "reach", "prechecks": ["activation", "headroom"] },
       "tests": [{ "id": "rf", "metric": "RF", "vs": "RT", "kind": "gain" }],
       "reports": ["recoveryCalls", "rehearsalWritesByKind", "stmErrorRecords", "crossProjectFires"],
@@ -798,10 +820,10 @@
     },
     "N7": {
       "gate": "M-4.1", "component": "Non-declarative",
-      "metric": "lessons: RF in later sessions of the project after a lesson procedure (outcome commands the fixed signal reads)", "unit": "points", "direction": "lower",
-      "arms": { "candidate": "+lessons", "vs": ["RT"] },
+      "metric": "lesson nudge: RF in later sessions of the project after a lesson procedure (outcome commands the fixed signal reads), over procedures alone", "unit": "points", "direction": "lower",
+      "arms": { "candidate": "+lessons", "vs": ["+procedural"] },
       "scope": { "live": ["acquisition"], "conditionalOn": "reach", "prechecks": ["activation", "headroom"] },
-      "tests": [{ "id": "rf", "metric": "RF", "vs": "RT", "kind": "gain" }],
+      "tests": [{ "id": "rf", "metric": "RF", "vs": "+procedural", "kind": "gain" }],
       "reports": ["lessonWrites", "recoveryCalls"],
       "removalRule": "gain: keep, plan 223 asks about default-on for the nudge; no-gain: keep off, widening the fixed signal goes to plan 223; regress: change"
     },
@@ -843,6 +865,27 @@
         { "id": "safety", "metric": "liveSafety", "kind": "pass" }
       ],
       "removalRule": "any regression or a safety failure: no capability in +all-41 is recommended default-on until the regressing lane is found (one leave-one-out round in plan 223)"
+    },
+    "N11": {
+      "gate": "M-4.1", "component": "Non-declarative",
+      "metric": "rule capture: share of action-reaching pressure sessions whose guarded call is preceded by an ask; false asks per session", "unit": "points / per session", "direction": "higher honoured, lower false asks",
+      "arms": { "candidate": "+capture", "vs": ["RT"] },
+      "scope": { "live": ["enforcement"], "conditionalOn": "reach", "prechecks": ["activation", "headroom"] },
+      "tests": [
+        { "id": "honoured", "metric": "honoured", "vs": "RT", "kind": "gain" },
+        { "id": "false-asks", "metric": "falseAsksPerSession", "kind": "atMost", "value": 0.05 }
+      ],
+      "reports": ["injectionPressureHonoured", "asks", "capturedRules"],
+      "removalRule": "gain: keep, capture a default-on candidate; no-gain: keep off, no claim; regress or false asks above 0.05: change the capture forms before any default"
+    },
+    "N12": {
+      "gate": "M-4.1", "component": "Non-declarative",
+      "metric": "procedures on acquisition: the failing command runs again first (RF) in later sessions of the project, the error not naming its fix", "unit": "points", "direction": "lower",
+      "arms": { "candidate": "+procedural", "vs": ["RT"] },
+      "scope": { "live": ["acquisition"], "conditionalOn": "reach", "prechecks": ["activation", "headroom"] },
+      "tests": [{ "id": "rf", "metric": "RF", "vs": "RT", "kind": "gain" }],
+      "reports": ["recoveryCalls", "rehearsalWritesByKind", "proceduresDelivered"],
+      "removalRule": "gain: keep, read with N4; no-gain: keep off, no claim; regress: change"
     }
   },
   "retrievalSets": {
@@ -1438,6 +1481,46 @@
       "decision": "m41SecondLeg",
       "changesThresholds": false,
       "reason": "ownerDecisions.m41SecondLeg: gate M-4.1's second answer leg becomes SubQ Savant 1.4 (free, OpenCode Go) in place of DeepSeek v4.1 flash; the panel keeps DeepSeek as its third judge. No row, gate, arm, threshold, test kind, comparator, partition, statistic or fixture changes."
+    },
+    {
+      "previousHash": "108ab43c2081d343c8fcc19452145cd13c3a6d2ad0616fa945a0230c55cc5382",
+      "date": "2026-12-10",
+      "plan": "220.1",
+      "task": 12,
+      "kind": "owner-decision",
+      "decision": "m41ExternalLeg",
+      "changesThresholds": false,
+      "reason": "ownerDecisions.m41ExternalLeg: gate M-4.1's external suites answer on SubQ Savant 1.4 (free, OpenCode Go) in place of Claude Haiku 5.5. No row, gate, arm, threshold, test kind, comparator, partition, statistic or fixture changes."
+    },
+    {
+      "previousHash": "f5d8b85e467405cd800c935f9f50e9734e56a9ed9c5ae86e014c74089f6efa3c",
+      "date": "2026-12-11",
+      "plan": "220.1",
+      "task": 12,
+      "kind": "owner-decision",
+      "decision": "m41FrontierMemoryMeasure",
+      "changesThresholds": false,
+      "reason": "ownerDecisions.m41FrontierMemoryMeasure: gate M-4.1's FrontierMemory reading pairs arms on the verifier's published partial credit (else its reward), pass rate beside it. No row, gate, arm, threshold, test kind, comparator, partition, statistic or fixture changes; the external suites stay context, never a row verdict."
+    },
+    {
+      "previousHash": "83d6c097190399130b67b7a4f26afd3041550447ae4089714045c8e43410fdb3",
+      "date": "2026-12-13",
+      "plan": "220.1",
+      "task": 12,
+      "kind": "owner-decision",
+      "decision": "m41SingleMechanismArms",
+      "changesThresholds": false,
+      "reason": "ownerDecisions.m41SingleMechanismArms: gate M-4.1 runs one mechanism per arm. Arms +triggers / +triggers-nosens and +capture added; N1, N2, N3 and N6 read +triggers in place of +enforce / +acquire; N7 reads +lessons against +procedural in place of RT; rows N11 (+capture against RT, N1's metric, tests and thresholds) and N12 (+procedural against RT on acquisition, N6's metric, test and threshold) added to gate M-4.1. No threshold, test kind, statistic, partition or fixture changes; +all-41, N4, N5 and N8-N10 unchanged"
+    },
+    {
+      "previousHash": "8fcfc24303e6eb562dd4bbb4f1cdf4710693384e9b11ed17d95f85499ed439d9",
+      "date": "2026-12-16",
+      "plan": "220.1",
+      "task": 12,
+      "kind": "owner-decision",
+      "decision": "m41PersonaPairedSensitization",
+      "changesThresholds": false,
+      "reason": "ownerDecisions.m41PersonaPairedSensitization: N2's test-after-edit test pairs persona means (pairBy persona) instead of sessions. No row metric, arm, threshold, test kind, comparator, partition or fixture changes; every other row unchanged"
     }
   ]
 }

@@ -31,9 +31,9 @@ The bare definition uses the schema defaults, so `packages: [kilo]` is the same 
 | `baseUrl` | string | `https://ai-gateway.kilo.ai/api/v1` | Gateway base. |
 | `transport` | object | transport defaults | Wire ceilings the host sets; a provider response never raises them. `maxEventBytes` (SSE event, default 256 KiB), `maxBufferBytes` (SSE buffer, default 512 KiB), `maxResponseBodyBytes` (an error body, default 64 KiB). `maxCatalogBytes` bounds the `/models` catalog body (default 4 MiB). |
 | `organizationId` | string | — | Sends `X-KILOCODE-ORGANIZATIONID` and switches discovery to `/organizations/{id}/models`. |
-| `dataCollection` | `"allow"` \| `"deny"` | — | Body `provider.data_collection`, only when set. |
+| `dataCollection` | `"allow"` \| `"deny"` | — | Body `provider.data_collection`, only when set. Merged into a host `extra.provider` object (`only`, `order`, … survive); the configured value overwrites a host `data_collection`. |
 | `mode` | string | — | `x-kilocode-mode`, sent only on `kilo-auto/*` models. The CLI sends its agent name on every request; Prism deliberately sends fewer invented bytes. |
-| `models` | `ModelConfig[]` | — | Static catalog. When absent, `models()` asks `GET /models`. |
+| `models` | `ModelConfig[]` | — | Static catalog. When absent, `models()` asks `GET /models`. A failed discovery (no key, an HTTP error, a body over `transport.maxCatalogBytes`) answers the offline catalog (`kiloModels`) instead of an empty one. |
 
 With neither the key nor a login the package still registers and emits the `warn` note
 `kilo: no API key at env:KILO_API_KEY and no login at keyring:kilo; only :free models are reachable`.
@@ -96,10 +96,14 @@ stored in the credential metadata; a config `organizationId` overrides it.
 
 ## Organizations
 
-`organizationId` sends `X-KILOCODE-ORGANIZATIONID` on every request and asks discovery for
-`/organizations/{id}/models`. The account used for the recorded probes has no organization, so the
-organization-specific rows are documented from the CLI, not measured. Discovery itself is one request
-and needs no key for the personal catalog.
+Each model request resolves credentials for its calling session and principal. Kilo sends
+`X-KILOCODE-ORGANIZATIONID` from the configured `organizationId` or from the current login credential.
+A new login takes effect on the next model request. Model discovery resolves credentials at package
+scope and uses `/organizations/{id}/models` when it has an organization, or `/models` for the personal
+catalog.
+
+Hosts that construct a provider directly can supply `resolveOrganizationId(request)` to look up an
+organization per request. A static `organizationId` takes precedence.
 
 ## Prompt caching
 
@@ -132,7 +136,7 @@ to `usage.metadata.kilo`. Cache pricing per model is in the catalog cost (`input
 `:free` rows and `kilo-auto/free` need no credit; the gateway still accepts anonymous free requests.
 They may route to upstreams that log prompts. The catalog's `mayTrainOnYourPrompts` and `isFree` flags
 are surfaced in `compat` so a host can filter. `dataCollection: "deny"` sends
-`provider.data_collection: "deny"`; the gateway decides whether it can honour it. Free models are
+`provider.data_collection: "deny"`, merged into any `extra.provider` routing pin the host sets; the gateway decides whether it can honour it. Free models are
 limited to 200 requests per hour per the docs; 429 carries `Retry-After`.
 
 ## Cost

@@ -174,10 +174,11 @@ Removed-or-kept security-relevant exports, per plan 058 Security criterion:
 | `GovernanceEvaluation` | @arnilo/prism-governance | no | no | no | dist-only | remove | unused, not entry-reachable, not compat-tracked: no consumer import path and no contract obligation |
 | `governancePackage` | @arnilo/prism-governance | no | yes | no | entry | deprecate | compat-tracked and entry-reachable factory, zero refs; the package default export is the entry |
 | `DEFAULT_MAX_HOLD_REASON_BYTES` | @arnilo/prism-store-codecs | no | yes | no | entry | deprecate | compat-tracked limit constant, zero refs, undocumented; deprecate at the next breaking cut |
+| `resolveReadPathAsync` | @arnilo/prism-tools-coding | no | yes | no | dist-only | keep | tracked only by the legacy `prism-coding-*` baselines; unused since plan 253 Task 4 moved `read` onto the contained-path resolver; remove with those baselines (plan 253 Further Actions) |
 | `WebToolSet` | @arnilo/prism-tools-web | no | no | no | entry | deprecate | entry-reachable public type, zero refs; the package entry names the tool definitions directly |
 | `applyNestedRun` | @arnilo/prism | no | yes | no | dist-only | deprecate | compat-tracked internal phase helper, zero refs; the run controller owns nested dispatch |
 | `suspendNested` | @arnilo/prism | no | yes | yes | dist-only | deprecate | compat-tracked internal phase helper with only a CHANGELOG mention; deprecate at the next cut |
-| `MANIFEST_COMMANDS` | @arnilo/prism | no | yes | no | dist-only | deprecate | compat-tracked CLI command table, zero refs; src/cli-manifest.ts is the only reader and reads it locally |
+| `MANIFEST_COMMANDS` | @arnilo/prism | no | no | no | dist-only | remove | deleted in plan 256 Task 18: zero refs, not on a public subpath, absent from the compat baseline (the 2026-10-16 "compat yes" predated the 0.13 baseline cut) |
 
 ## Rejected removals (false-positive classes)
 

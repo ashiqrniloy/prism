@@ -52,7 +52,7 @@ export function createBraveSearch(options: WebAdapterOptions): WebSearchAdapter 
           {
             provider: "brave" as const,
             query: normalized,
-            results: normalizeSearchResults("brave", normalized, response.value, count),
+            ...normalizeSearchResults("brave", normalized, response.value, count),
             metadata,
             untrusted: true as const,
           },

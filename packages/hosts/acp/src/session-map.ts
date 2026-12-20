@@ -1,4 +1,6 @@
-import type { HostPort } from "@arnilo/prism";
+import { createHostSessionMap, type ElicitRequest, type ElicitResult } from "@arnilo/prism-hosts/kit";
+
+export type { ElicitRequest, ElicitResult } from "@arnilo/prism-hosts/kit";
 
 /** One ACP session bound to the connection that owns it. */
 export interface BoundAcpSession {
@@ -9,41 +11,10 @@ export interface BoundAcpSession {
   cancelPermission(): void;
 }
 
-export interface ElicitRequest {
-  readonly kind: "confirm" | "select" | "input";
-  readonly title: string;
-  readonly detail?: string;
-  readonly options?: readonly { readonly value: string; readonly label?: string }[];
-}
+const map = createHostSessionMap<BoundAcpSession>();
 
-export type ElicitResult =
-  | { readonly status: "answered"; readonly value: boolean | string | readonly string[] }
-  | { readonly status: "dismissed" }
-  | { readonly status: "unavailable" };
-
-const branded = new WeakSet<object>();
-const tables = new WeakMap<object, Map<string, BoundAcpSession>>();
-
-export function brandAcpHost(port: HostPort): void {
-  branded.add(port);
-  tables.set(port, new Map());
-}
-
-export function isAcpHost(port: HostPort | undefined): port is HostPort {
-  return port !== undefined && branded.has(port);
-}
-
-export function bindAcpSession(port: HostPort | undefined, sessionId: string, bound: BoundAcpSession): void {
-  if (!port) return;
-  tables.get(port)?.set(sessionId, bound);
-}
-
-export function unbindAcpSession(port: HostPort | undefined, sessionId: string): void {
-  if (!port) return;
-  tables.get(port)?.delete(sessionId);
-}
-
-export function boundAcpSession(port: HostPort, sessionId: string | undefined): BoundAcpSession | undefined {
-  if (!sessionId) return undefined;
-  return tables.get(port)?.get(sessionId);
-}
+export const brandAcpHost = map.brand;
+export const isAcpHost = map.isHost;
+export const bindAcpSession = map.bind;
+export const unbindAcpSession = map.unbind;
+export const boundAcpSession = map.get;

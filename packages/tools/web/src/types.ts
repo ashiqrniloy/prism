@@ -1,4 +1,4 @@
-import type { JsonObject, JsonValue, SessionContext, SsrfPolicy, ToolArgumentValidator, ToolDefinition, Usage } from "@arnilo/prism";
+import type { JsonObject, JsonValue, SessionContext, SsrfPolicy, ToolArgumentValidator, Usage } from "@arnilo/prism";
 
 import type { DomainPolicy } from "./domains.js";
 
@@ -35,6 +35,8 @@ export interface WebSearchResponse {
   readonly results: readonly WebSearchResult[];
   /** Results dropped by the host domain policy. */
   readonly filtered?: number;
+  /** Provider rows dropped because their URL was missing, invalid, non-HTTP(S), or credentialed. */
+  readonly skipped?: number;
   readonly metadata?: WebProviderMetadata;
   readonly untrusted: true;
 }
@@ -49,6 +51,8 @@ export interface WebDocument extends WebCitation {
   readonly conversionReason?: "depth" | "elements" | "timeout" | "worker_error";
   /** Targets followed, in order; `url` is the final one. Only the `native` backend reports them. */
   readonly redirects?: readonly string[];
+  /** HTTP status of the final answer (`native` backend only); always 2xx, since any other status fails with `ERR_PRISM_WEB_HTTP_STATUS`. */
+  readonly status?: number;
   readonly retrievedAt: string;
   /** Served from the session cache; `cachedAgeMs` is how old the stored copy is. Only with `cache` config. */
   readonly cached?: true;
@@ -141,9 +145,20 @@ export interface WebFetchOptions {
   /** Fetch again even when the session has a fresh cached page. */
   readonly refresh?: boolean;
 }
+/** What the `web_fetch` tool offers, for an adapter that describes the tool itself. */
+export interface WebFetchFeatures {
+  /** The session cache is annotated, so the tool has a `refresh` argument. */
+  readonly cached: boolean;
+  /** `fetch.prompt` is configured, so the tool has a `prompt` argument. */
+  readonly prompt: boolean;
+  /** The `max_chars` ceiling. */
+  readonly maxChars: number;
+}
 export interface WebFetchAdapter {
-  readonly provider: "firecrawl" | "native";
+  readonly provider: "firecrawl" | "native" | "obscura";
   fetch(url: string, options?: WebFetchOptions): Promise<WebDocument>;
+  /** Replaces the `web_fetch` description when a backend must say more (Obscura's redirect limit). */
+  describe?(features: WebFetchFeatures): string;
 }
 export interface WebExtractAdapter {
   readonly provider: "firecrawl";
@@ -151,6 +166,8 @@ export interface WebExtractAdapter {
 }
 export interface FirecrawlTargetPolicy {
   readonly ssrf?: SsrfPolicy;
+  /** Host domain policy, applied to the URL Firecrawl reports it read (after its own redirects). */
+  readonly domains?: DomainPolicy;
   readonly validateUrl?: (url: URL, signal?: AbortSignal) => void | Promise<void>;
 }
 export interface FirecrawlExtractOptions extends WebAdapterOptions, FirecrawlTargetPolicy {
@@ -209,8 +226,3 @@ export interface WebToolsOptions {
 export interface WebFetchService {
   fetch(url: string, options?: WebFetchOptions): Promise<WebDocument>;
 }
-/**
- * @deprecated No replacement: nothing reads it since the 0.13 split. Kept for the deprecation
- * wave and removed at the next breaking cut (docs/_evidence/dead-export-verification-2026-09-03.md).
- */
-export type WebToolSet = readonly ToolDefinition[];

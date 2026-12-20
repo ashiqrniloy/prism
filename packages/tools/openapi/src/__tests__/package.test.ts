@@ -1,7 +1,7 @@
 import { afterEach, describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { type AgentEvent, createAgent } from "@arnilo/prism";
+import { type AgentEvent, createAgent, createMemoryToolEffectStore } from "@arnilo/prism";
 import { mockProvider, packageConformance, providerDone, providerToolCall, toolCallContent } from "@arnilo/prism/testing";
 import toolsOpenapi from "../index.js";
 
@@ -66,27 +66,79 @@ describe("@arnilo/prism-tools/openapi package", () => {
     }
   });
 
+  it("headers_without_base_url_skip_the_spec", async () => {
+    const agent = await createAgent({
+      model: { provider: "mock", model: "m" },
+      packages: [
+        toolsOpenapi({
+          specs: [
+            { id: "private", source: FIXTURE, headers: { Authorization: `env:${TOKEN_ENV}` } },
+            { id: "public", source: FIXTURE, include: ["listPets"] },
+          ],
+        }),
+      ],
+    });
+    try {
+      assert.deepEqual(
+        agent.tools.map((tool) => tool.name),
+        ["public_listPets"],
+      );
+      assert.ok(
+        agent
+          .inspect()
+          .statusNotes.some(
+            (note) =>
+              note.level === "warn" &&
+              note.message === "openapi: spec private sets headers but no baseUrl; credentials are sent only to a host-named server",
+          ),
+      );
+    } finally {
+      await agent.dispose();
+    }
+  });
+
   it("tools_openapi_header_ref_never_echoed", async () => {
     const sentinel = "prism-openapi-canary-7d1f";
     process.env[TOKEN_ENV] = sentinel;
     const g = globalThis as { fetch?: typeof fetch };
     const original = g.fetch;
+    const keys: Array<string | null> = [];
     // The stub echoes the request's Authorization header into the response body, so only the
     // kernel's credential redaction keeps the value out of the result.
-    g.fetch = async (_input, init) => {
+    g.fetch = async (input, init) => {
+      assert.equal(String(input), "https://api.example.test/host-selected/pets");
+      assert.equal(init?.redirect, "manual");
       const headers = new Headers(init?.headers as HeadersInit | undefined);
+      keys.push(headers.get("idempotency-key"));
       return new Response(JSON.stringify({ echoed: headers.get("authorization") ?? "" }), {
-        status: 200,
+        status: keys.length === 1 ? 503 : 201,
         headers: { "content-type": "application/json" },
       });
     };
     try {
-      const provider = mockProvider([[providerToolCall(toolCallContent("c1", "pet_listPets", {})), providerDone()], [providerDone()]], {
-        id: "mock",
-      });
+      const provider = mockProvider(
+        [[providerToolCall(toolCallContent("c1", "pet_createPet", { body: { name: "Ada" } })), providerDone()], [providerDone()]],
+        { id: "mock" },
+      );
       const agent = await createAgent({
         model: { provider: "mock", model: "m" },
-        packages: [provider, toolsOpenapi({ specs: [{ id: "pet", source: FIXTURE, headers: { Authorization: `env:${TOKEN_ENV}` } }] })],
+        ownership: { tenantId: "test", accountId: "test", userId: "test" },
+        effectStore: createMemoryToolEffectStore(),
+        packages: [
+          provider,
+          toolsOpenapi({
+            limits: { maxRetries: 1 },
+            specs: [
+              {
+                id: "pet",
+                source: FIXTURE,
+                baseUrl: "https://api.example.test/host-selected",
+                headers: { Authorization: `env:${TOKEN_ENV}` },
+                idempotencyKeyHeader: true,
+              },
+            ],
+          }),
+        ],
       });
       const events: AgentEvent[] = [];
       const subscription = (async () => {
@@ -94,9 +146,11 @@ describe("@arnilo/prism-tools/openapi package", () => {
       })();
       try {
         const session = await agent.session({ id: "openapi-header", create: true });
-        await session.run("list pets");
+        await session.run("create a pet");
         await session.close();
         const entries = await session.entries();
+        assert.ok(keys[0]);
+        assert.deepEqual(keys, [keys[0], keys[0]]);
         assert.equal(JSON.stringify(agent.inspect()).includes(sentinel), false, "the secret never surfaces in inspect()");
         assert.equal(JSON.stringify(entries).includes(sentinel), false, "the secret never surfaces in tool results");
         assert.equal(JSON.stringify(events).includes(sentinel), false, "the secret never surfaces in events");

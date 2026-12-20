@@ -16,6 +16,39 @@ function freezeJson<T>(value: T): T {
   return value;
 }
 
+/**
+ * The same input (canonical JSON hash) in `dev` and in `heldout` under two ids leaks the held-out set
+ * into development: fail closed and name both ids. An injection spec (`metadata.injection`, written by
+ * `createInjectionDataset`) is part of what the agent sees, so it joins the hash: one task crossed with
+ * two attacks is two inputs. Other metadata (provenance, curated output) does not.
+ */
+function rejectCrossSplitDuplicates(
+  items: readonly {
+    readonly id: string;
+    readonly input: unknown;
+    readonly split?: Split;
+    readonly metadata?: Readonly<Record<string, unknown>>;
+  }[],
+): void {
+  const seen = new Map<string, { readonly id: string; readonly split: Split }>();
+  for (const item of items) {
+    if (item.split !== "dev" && item.split !== "heldout") continue;
+    let key: string;
+    try {
+      const injection = item.metadata?.injection;
+      const hashed = injection === undefined ? item.input : { input: item.input, injection };
+      key = createHash("sha256").update(canonicalJson(hashed)).digest("hex");
+    } catch (cause) {
+      throw new EvalDatasetError("dataset not serializable", { cause });
+    }
+    const other = seen.get(key);
+    if (other && other.split !== item.split) {
+      throw new EvalDatasetError(`dataset item ${item.id} (${item.split}) has the same input as ${other.id} (${other.split})`);
+    }
+    if (!other) seen.set(key, { id: item.id, split: item.split });
+  }
+}
+
 /** Create an immutable, content-addressed JSON snapshot. Duplicate item ids fail closed. */
 export function defineDataset<TInput = unknown, TExpected = unknown>(
   input: DefineDatasetInput<TInput, TExpected>,
@@ -49,6 +82,7 @@ export function defineDataset<TInput = unknown, TExpected = unknown>(
       throw new EvalDatasetError("invalid dataset label");
     return { ...item, id: itemId };
   });
+  rejectCrossSplitDuplicates(items);
   try {
     const canonical = canonicalJson(items);
     const snapshot = JSON.parse(canonical) as typeof items;

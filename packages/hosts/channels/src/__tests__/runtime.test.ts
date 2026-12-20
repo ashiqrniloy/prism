@@ -25,10 +25,11 @@ import {
   type SessionStore,
   toolCallContent,
 } from "@arnilo/prism";
-import type { LeaseStore } from "../checkpoint-contract.js";
-import { createMemoryCheckpointStore, createMemoryLeaseStore } from "../memory-stores.js";
 import { providerPackage } from "@arnilo/prism/provider-kit";
-import { createChannelStateStore, createChannelRuntime } from "../index.js";
+import type { LeaseStore } from "../checkpoint-contract.js";
+import { type AgentIdentity, ownershipFromIdentity } from "../identity.js";
+import { createChannelRuntime, createChannelStateStore } from "../index.js";
+import { createMemoryCheckpointStore, createMemoryLeaseStore } from "../memory-stores.js";
 import type {
   ChannelAdmission,
   ChannelAttachmentRef,
@@ -38,7 +39,8 @@ import type {
   ChannelRuntime,
   ChannelRuntimeOptions,
 } from "../types.js";
-import { type AgentIdentity, ownershipFromIdentity } from "../identity.js";
+
+const FAILURE_NOTICE_TEXT = /^Something went wrong; the request was not completed\. Reference: [0-9a-f-]{36}$/;
 const CONNECTION = "tg-1";
 const CHAT = "chat-1";
 const ACTOR = "user-1";
@@ -204,6 +206,8 @@ describe("plan 080 Telegram draft streaming", () => {
       agent: await agentWith(provider, createMemorySessionStore()),
       checkpoints,
       redactor: createSecretRedactor(["sk-live-secret"]),
+      // Every delta previews: this test pins the cumulative text, plan 263 Task 9 pins the throttle.
+      limits: { previewIntervalMs: 0 },
       onAssistantDelta: (delta) => {
         previews.push({
           text: delta.text,
@@ -255,6 +259,7 @@ describe("plan 080 Telegram draft streaming", () => {
     };
     const { runtime, delivered } = harness({
       agent: await agentWith(provider, createMemorySessionStore()),
+      limits: { previewIntervalMs: 0 },
       onAssistantDelta: (delta) => previews.push(delta.text),
     });
     assert.equal((await runtime.admit(event({ eventId: "retry-1" }))).status, "accepted");
@@ -577,6 +582,38 @@ describe("plan 079 channel runtime", () => {
     await idle.runtime.stop();
   });
 
+  it("failure_notice_has_no_kernel_text", async () => {
+    const provider: ModelProvider = {
+      id: "mock",
+      // biome-ignore lint/correctness/useYield: the provider fails before its first chunk.
+      async *generate() {
+        throw new Error("ECONNREFUSED 10.0.0.7:5432 at pool.connect with secret-token");
+      },
+    };
+    const logged: { message: string; data?: Readonly<Record<string, unknown>> }[] = [];
+    const log = (message: string, data?: Readonly<Record<string, unknown>>) => logged.push({ message, data });
+    const agent = await createAgent({
+      id: "channel-agent",
+      model: { provider: "mock", model: "demo" },
+      packages: [providerPackage("test-provider", [provider])],
+      slots: { store: createMemorySessionStore() },
+      host: { log: { debug: () => {}, info: () => {}, warn: () => {}, error: log } },
+    });
+    const { runtime, delivered } = harness({ agent, redactor: createSecretRedactor(["secret-token"]) });
+    assert.equal((await runtime.admit(event())).status, "accepted");
+    await runtime.drain();
+
+    const notice = delivered.find((reply) => reply.kind === "notice")?.text ?? "";
+    assert.match(notice, FAILURE_NOTICE_TEXT);
+    assert.equal(/ECONNREFUSED|10\.0\.0\.7|pool|secret-token/.test(notice), false, "no kernel text reaches the chat");
+    const reference = /Reference: (\S+)$/.exec(notice)?.[1];
+    const record = logged.find((entry) => entry.data?.correlationId === reference);
+    assert.ok(record, "the host logger has the same reference");
+    assert.match(String(record.data?.message), /ECONNREFUSED/);
+    assert.equal(String(record.data?.message).includes("secret-token"), false, "the logged error is redacted");
+    await runtime.stop();
+  });
+
   it("never reuses a previous turn's text on failure and redacts the failure notice", async () => {
     const store = createMemorySessionStore();
     let turn = 0;
@@ -602,7 +639,7 @@ describe("plan 079 channel runtime", () => {
     assert.equal(failed.length, 1);
     assert.equal(failed[0]?.text.includes("answer 1"), false, "a failed run never resends the previous answer");
     assert.equal(failed[0]?.text.includes("secret-token"), false, "failure notices are redacted");
-    assert.match(failed[0]?.text ?? "", /^Request failed:/);
+    assert.match(failed[0]?.text ?? "", FAILURE_NOTICE_TEXT);
     assert.equal(runtime.diagnostics().failed, 1);
     assert.equal(runtime.diagnostics().completed, 1);
     await runtime.stop();
@@ -688,13 +725,13 @@ describe("plan 079 channel runtime", () => {
     await mismatched.runtime.drain();
     assert.equal(calls.count, 1, "the mismatched identity never reaches the provider");
     assert.equal(toolCalls.count, 0);
-    assert.match(mismatched.delivered[0]?.text ?? "", /^Request failed:/);
+    assert.match(mismatched.delivered[0]?.text ?? "", FAILURE_NOTICE_TEXT);
     assert.equal(mismatched.runtime.diagnostics().failed, 1);
     await matching.runtime.stop();
     await mismatched.runtime.stop();
   });
 
-  it("keeps controls responsive while the run queue is busy and keeps arbitrary slash input inert", async () => {
+  it("keeps controls responsive while the run queue is busy and sends unknown slash text to the agent", async () => {
     const calls = { count: 0 };
     let release: (() => void) | undefined;
     const gate = new Promise<void>((resolve) => {
@@ -715,13 +752,14 @@ describe("plan 079 channel runtime", () => {
 
     const raced = await Promise.race([runtime.admit(event({ eventId: "2", text: "/status" })), delay(50).then(() => "timeout" as const)]);
     assert.notEqual(raced, "timeout", "controls answer while the binding has an active run");
-    assert.equal((await runtime.admit(event({ eventId: "3", text: "/config set model gpt" }))).status, "unsupported");
-    assert.equal((await runtime.admit(event({ eventId: "4", text: "/model gpt" }))).status, "unsupported");
-    assert.equal((await runtime.admit(event({ eventId: "5", text: "/" }))).status, "unsupported");
+    // Plan 263 Task 1: only known command names are commands; other slash text is an ordinary turn.
+    assert.equal((await runtime.admit(event({ eventId: "3", text: "/config set model gpt" }))).status, "accepted");
+    assert.equal((await runtime.admit(event({ eventId: "4", text: "/model gpt" }))).status, "accepted");
+    assert.equal((await runtime.admit(event({ eventId: "5", text: "/" }))).status, "accepted");
     assert.equal((await runtime.admit(event({ eventId: "6", text: "/new" }))).status, "accepted");
     release?.();
     await runtime.drain();
-    assert.equal(calls.count, 1, "no slash/config input invoked a model");
+    assert.equal(calls.count, 4, "the three slash texts ran as turns; no command invoked a model");
     assert.equal(
       delivered.some((reply) => reply.text.includes("state: running")),
       true,
@@ -730,7 +768,7 @@ describe("plan 079 channel runtime", () => {
       delivered.some((reply) => reply.text.includes("Finish or cancel")),
       true,
     );
-    assert.equal(runtime.diagnostics().unsupported, 3);
+    assert.equal(runtime.diagnostics().unsupported, 0);
     await runtime.stop();
   });
 
@@ -821,6 +859,54 @@ describe("plan 079 channel runtime", () => {
     assert.equal(calls.count, 1, "slot-waiting work never reaches the provider after stop");
     assert.equal(runtime.diagnostics().cancelled, 3, "active, queued and slot-waiting turns are all cancelled");
     assert.deepEqual(await runtime.admit(event({ eventId: "a3" })), { status: "denied", reason: "stopped" });
+  });
+
+  it("run_slot_is_free_during_delivery and route_order_is_kept_across_delivery", async () => {
+    // Plan 263 Task 3 (CH-10): one slot; route A's first reply is stuck in delivery (a flood-control wait).
+    const calls = { count: 0 };
+    const runs: string[] = [];
+    const provider: ModelProvider = {
+      id: "mock",
+      async *generate(request) {
+        calls.count += 1;
+        const last = request.messages.at(-1);
+        const text = last?.content.find((block) => block.type === "text");
+        runs.push(text?.type === "text" ? text.text : "?");
+        yield providerTextDelta(`answer ${calls.count}`);
+        yield providerDone();
+      },
+    };
+    let release!: () => void;
+    const stuck = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const delivered: string[] = [];
+    let first = true;
+    const { runtime } = harness({
+      agent: await agentWith(provider, createMemorySessionStore()),
+      limits: { maxActiveSessions: 1 },
+      deliver: async (reply) => {
+        if (first) {
+          first = false;
+          await stuck;
+        }
+        delivered.push(reply.text);
+        return { delivered: true };
+      },
+    });
+    assert.equal((await runtime.admit(event({ eventId: "a1", externalActorId: "actor-a", text: "a1" }))).status, "accepted");
+    assert.equal((await runtime.admit(event({ eventId: "a2", externalActorId: "actor-a", text: "a2" }))).status, "accepted");
+    assert.equal((await runtime.admit(event({ eventId: "b1", externalActorId: "actor-b", text: "b1" }))).status, "accepted");
+    for (let attempt = 0; attempt < 200 && runs.length < 2; attempt += 1) await delay(5);
+    await delay(20);
+    assert.deepEqual(runs, ["a1", "b1"], "route B ran on the slot route A's run released before its delivery");
+    assert.equal(runtime.diagnostics().active, 0, "no run holds a slot while a reply waits on the transport");
+    assert.deepEqual(delivered, ["answer 2"], "route B delivered; route A's reply is still in delivery");
+    release();
+    await runtime.drain();
+    assert.deepEqual(runs, ["a1", "b1", "a2"], "route A's next turn started only after its reply settled");
+    assert.equal(delivered.length, 3);
+    await runtime.stop();
   });
 
   it("binds one short-lived approval control through restart and resumes exactly once", async () => {
@@ -1639,7 +1725,7 @@ describe("plan 248 Task 2: the binding follows the session's leaf", () => {
     const reply = await say(h, "t2", "two");
     assert.equal(appends, 1, "a duplicate is never appended twice");
     assert.equal(calls.model, 1, "no model call after a duplicate");
-    assert.match(reply ?? "", /Request failed/);
+    assert.match(reply ?? "", FAILURE_NOTICE_TEXT);
     await h.runtime.stop();
   });
 
@@ -1699,7 +1785,7 @@ describe("plan 248 Task 3: a preview turn whose run rejects before emitting sett
       assert.equal(calls.count, 1, "bob's run never reaches the model");
       const bobReplies = delivered.slice(1);
       assert.equal(bobReplies.length, 1, "bob gets exactly one reply");
-      assert.match(bobReplies[0]?.text ?? "", /Request failed/);
+      assert.match(bobReplies[0]?.text ?? "", FAILURE_NOTICE_TEXT);
       assert.equal(runtime.diagnostics().active, 0, "the slot is released");
       await delay(10);
       assert.deepEqual(unhandled, [], "no unhandled rejection");

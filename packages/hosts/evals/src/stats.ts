@@ -171,13 +171,35 @@ export function wilsonInterval(successes: number, n: number, confidence = 0.95):
   integer(successes, 0);
   check(successes <= n, "successes must not exceed n");
   probability(confidence);
-  const z = -normalQuantile((1 - confidence) / 2),
-    z2 = z * z,
-    p = successes / n;
+  return wilsonAt(successes / n, n, -normalQuantile((1 - confidence) / 2));
+}
+
+/** Wilson's score interval at proportion `p` and a real-valued sample size `n` (an effective size is allowed). */
+function wilsonAt(p: number, n: number, z: number): Interval {
+  const z2 = z * z;
   const denominator = 1 + z2 / n;
   const center = (p + z2 / (2 * n)) / denominator;
   const radius = (z * Math.sqrt((p * (1 - p)) / n + z2 / (4 * n * n))) / denominator;
-  return { low: successes === 0 ? 0 : Math.max(0, center - radius), high: successes === n ? 1 : Math.min(1, center + radius) };
+  return { low: p === 0 ? 0 : Math.max(0, center - radius), high: p === 1 ? 1 : Math.min(1, center + radius) };
+}
+
+/**
+ * A 95% interval for a pass proportion whose 0/1 outcomes are clustered (repeated trials of one item).
+ * Wilson's interval at the effective size `p(1-p)/SE²`, with `SE` the CR1 clustered standard error
+ * (`clusteredStandardError`), capped at the outcome count. When `SE` is 0 (every item unanimous) or
+ * there is one cluster, the effective size is the cluster count: the items, not the trials, are the evidence.
+ */
+export function clusteredProportionInterval(outcomes: readonly number[], clusterIds: readonly ClusterId[]): Interval {
+  sample(outcomes);
+  check(
+    outcomes.every((value) => value === 0 || value === 1),
+    "outcomes must be 0 or 1",
+  );
+  const clusters = groups(outcomes, clusterIds).length;
+  const p = outcomes.reduce((sum: number, value: number) => sum + value, 0) / outcomes.length;
+  const se = clusters >= 2 ? clusteredStandardError(outcomes, clusterIds) : 0;
+  const effective = se > 0 ? Math.min(outcomes.length, Math.max(1, (p * (1 - p)) / (se * se))) : clusters;
+  return wilsonAt(p, effective, -normalQuantile(0.025));
 }
 
 /** CR1: sqrt(G/(G-1) × Σ_g (Σ_i∈g (x_i-mean))² / N²). Miller (2024), §2.2 / Appendix A. */

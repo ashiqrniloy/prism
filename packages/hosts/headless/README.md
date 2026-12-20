@@ -64,7 +64,7 @@ Routes are plain `HostUi`s, tried sequentially once per request. `unavailable`, 
 
 No request title, tool arguments, answer value, secret ref, or error message is recorded. Metadata identifiers and route labels are host supplied and should not contain secrets. Returned rows are copies.
 
-With `answerLog`, each record adds one awaited checkpoint write in namespace `headless.answers`; `answers()` reads paginated checkpoint rows, so a new router can read the same log after a restart. Reads enforce exact ownership even when the store treats omitted query fields as wildcards. Persistent retention belongs to the host/store; `maxAnswers` bounds the router's memory and returned rows, not durable storage. Without `answerLog`, there is no persistence cost. Write failures reject the request; failures writing late settlements surface on `answers()`.
+With `answerLog`, each record adds one awaited checkpoint write in namespace `headless.answers`; `answers()` reads paginated checkpoint rows, so a new router can read the same log after a restart. Reads enforce exact ownership even when the store treats omitted query fields as wildcards. `maxAnswers` bounds durable storage too: the log keeps the newest `maxAnswers` rows of its ownership scope and deletes the oldest when a write passes the bound. A new router reads the scope's rows once, on its first write, and prunes them to its own bound; after that each record costs one write and at most one delete, and `answers()` reads at most `maxAnswers` rows of the scope. Rows of other scopes are never deleted. Two routers writing the same scope at once can each hold the bound until the next router starts. Without `answerLog`, there is no persistence cost. Write failures reject the request; failures writing late settlements surface on `answers()`.
 
 ## Suspension and later answers
 
@@ -136,12 +136,12 @@ const scheduler = createScheduler({
     report: { kind: "agent", agent: reporter, input: "Write today's report" },
     nightly: { kind: "workflow", agent: host, command: "nightly-build", input: { goal: "nightly" } },
     // A package command, run on its own: no model turn, no prompt.
-    maintain: { kind: "command", agent: fabric, command: "memory:maintain", input: {} },
+    sleep: { kind: "command", agent: memory, command: "memory:sleep", input: {} },
   },
 });
 await scheduler.schedule({ id: "daily-report", target: "report", cron: "0 9 * * *", tz: "UTC" });
 await scheduler.schedule({ id: "build-once", target: "nightly", at: "2026-12-01T02:00:00Z" });
-await scheduler.schedule({ id: "maintain-daily", target: "maintain", cron: "0 3 * * *", tz: "UTC" });
+await scheduler.schedule({ id: "memory-sleep", target: "sleep", cron: "0 3 * * *", tz: "UTC" });
 scheduler.start();
 const firing = await scheduler.trigger("nightly", { input: { goal: "manual" } });
 // Later, before shutting down the host:
@@ -150,7 +150,7 @@ await scheduler.stop();
 
 The workflow target's `command` must already be registered on `agent` using `workflowCommand(prism, "nightly-build", definition, { args: schema })` from `@arnilo/prism-extensions/workflows`. Declare the input properties in that command's schema. The scheduler invokes `agent.commands.run` on the schedule session; the command supplies the real package and session context to `startWorkflow`. It does not register commands or construct agents. Workflow input is a JSON object; agent input is a string, with optional `runOptions` on the target.
 
-The command target runs **one registered package command** on the schedule session and nothing else: no model turn, no prompt, no agent loop. Register the command in a package (or on the host with `prism.commands.register`) and name it; `{ kind: "command", agent, command, input: {} }` passes `input` as the command's arguments, validated by the command's own schema before it runs. The firing status comes from the command's result — a `status` from `completed`/`stopped`/`suspended`/`failed`/`aborted`/`succeeded`/`denied`, else `ok: false` ⇒ `failed`, else `completed` — and a throw records `failed` without persisting the error or the result. This is how a package with a maintenance-style pass (`memory:maintain` in `@arnilo/prism-memory-system`'s long-term memory) runs nightly without spending a model call.
+The command target runs **one registered package command** on the schedule session and nothing else: no model turn, no prompt, no agent loop. Register the command in a package (or on the host with `prism.commands.register`) and name it; `{ kind: "command", agent, command, input: {} }` passes `input` as the command's arguments, validated by the command's own schema before it runs. The firing status comes from the command's result — a `status` from `completed`/`stopped`/`suspended`/`failed`/`aborted`/`succeeded`/`denied`, else `ok: false` ⇒ `failed`, else `completed` — and a throw records `failed` without persisting the error or the result. This is how a package with an offline pass (`memory:sleep` in `@arnilo/prism-memory-system`, whose `forget` job makes no model call) runs nightly. Sleep takes its own lease per memory scope, so a manual `trigger()` (which takes no firing lease) or a second scheduler cannot run it twice at once.
 
 | `createScheduler` option | Default | Meaning |
 | --- | --- | --- |

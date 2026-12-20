@@ -9,7 +9,7 @@ import { mockProvider } from "@arnilo/prism/testing";
  * hook prints the probabilities and appends the chosen route to the state instead of asking for prose.
  * A second call with `capabilities.decisions: false` proves the kernel fails closed.
  * Imports only `@arnilo/prism` and `@arnilo/prism/testing`. Network-free.
- * Run: npm run build:core && node examples/decision-models.ts
+ * Run: bun examples/decision-models.ts
  */
 
 const decisions: DecisionsProvider = {

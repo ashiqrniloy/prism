@@ -509,14 +509,16 @@ if (import.meta.main && process.argv.includes("--write-partitions")) {
 }
 
 /**
- * One agent run's ceilings. maxTurns 64, every model (owner, Task 12, 2026-12-09): DeepSeek ran past 16 model turns in
- * one run where Haiku never did; the cap is a safety bound, not a measured behaviour, so it is set above both. Each row
- * records its model turns per run (`runTurns`) and the limit that fired, if one did (`runLimit`).
+ * One agent run's ceilings: safety bounds, not measured behaviour, so every one sits above what a model uses (owner,
+ * Task 12). maxTurns 64 (2026-12-09): DeepSeek ran past 16 model turns in one run where Haiku never did. Input 1M,
+ * total 1.1M and wall time 30 minutes (2026-12-10): in Savant's pilot round 3, 5 runs hit the 400K input cap and 2 the
+ * 15-minute wall, more often in the memory arms (memory adds context), so the old caps counted against the treatment.
+ * Each row records its model turns per run (`runTurns`) and the limit that fired, if one did (`runLimit`).
  */
 export const M41_RUN_LIMITS = Object.freeze({
   maxTurns: 64,
-  maxInputTokens: 400_000,
-  maxTotalTokens: 450_000,
+  maxInputTokens: 1_000_000,
+  maxTotalTokens: 1_100_000,
   maxOutputTokens: 40_000,
-  maxWallTimeMs: 900_000,
+  maxWallTimeMs: 1_800_000,
 });

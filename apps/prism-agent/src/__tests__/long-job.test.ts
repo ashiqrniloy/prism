@@ -17,6 +17,7 @@ beforeAll(async () => {
     storePath: join(root, "s.db"),
     workspace: join(root, "workspace"),
     approval: "auto",
+    allowUnsandboxedAuto: true,
     web: { backend: "obscura" },
     sessionLimits: { maxRuns: 50, maxTotalTokens: 1_000_000 },
   };
@@ -55,6 +56,7 @@ test("host_config_session_limits_are_unset_by_default_and_reject_unknown_keys", 
     storePath: "s.db",
     workspace: ".",
     approval: "auto",
+    allowUnsandboxedAuto: true,
     web: { backend: "obscura" },
   };
   const path = join(root, "prism-agent.json");

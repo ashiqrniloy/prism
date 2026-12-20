@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { clampTimeout } from "../deadline.js";
 import { BrowserError } from "../errors.js";
 import type { BrowserActRequest, BrowserActResult } from "../types.js";
 import type { ActionContext, BrowserSession } from "./types.js";
@@ -25,21 +26,23 @@ export async function wait(
     while (Date.now() - start < timeout) {
       ctx.throwIfAborted(signal);
       if ((await locator.count()) > 0) break;
-      await sleep(50);
+      await pause(ctx, 50, signal);
     }
     if ((await locator.count()) === 0) {
       throw new BrowserError("ERR_PRISM_BROWSER", `wait text not found within ${timeout}ms`);
     }
   } else {
-    await sleep(Math.min(timeout, ctx.limits.waitTimeoutMs));
+    await pause(ctx, Math.min(timeout, ctx.limits.waitTimeoutMs), signal);
   }
   return ctx.resultFor(session, "wait", page);
 }
 
-function clampTimeout(value: number | undefined, hard: number): number {
-  if (value === undefined) return hard;
-  if (!Number.isSafeInteger(value) || value < 1 || value > hard) {
-    throw new BrowserError("ERR_PRISM_BROWSER_LIMIT", `timeoutMs must be 1..${hard}`);
+/** Sleeps `ms`, or stops at once with the action's abort error when `signal` aborts. */
+async function pause(ctx: ActionContext, ms: number, signal: AbortSignal | undefined): Promise<void> {
+  try {
+    await sleep(ms, undefined, signal ? { signal } : undefined);
+  } catch (error) {
+    ctx.throwIfAborted(signal);
+    throw error;
   }
-  return value;
 }

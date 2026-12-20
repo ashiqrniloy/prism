@@ -142,7 +142,8 @@ export async function orchestratedWorkflow(config: HostConfig): Promise<Orchestr
     for await (const event of run.stream()) events.push(event);
     const result = await run.result();
     await command;
-    const page = await sessionIndex(ready.storePath).list({ workflowRunId: run.id });
+    const index = sessionIndex(ready.storePath);
+    const page = await index.list({ workflowRunId: run.id }).finally(() => index.close());
     const sessionAgent = new Map(
       page.items.flatMap((item) => (item.agentId === undefined ? [] : [[item.sessionId, item.agentId] as const])),
     );

@@ -1,5 +1,6 @@
 import type { HostUi, HostUiRequest, HostUiRequestKind, HostUiResponse, OwnershipScope, PendingDecision, Session } from "@arnilo/prism";
 import type { CheckpointStore } from "@arnilo/prism-extensions/workflows";
+import { validDecisionAnswer } from "@arnilo/prism-hosts/kit";
 import { type AnswerQuery, createAnswerLog, type RoutedAnswer } from "./answers.js";
 import type { ResumeAuthority } from "./authority.js";
 import { HeadlessError } from "./errors.js";
@@ -72,7 +73,7 @@ export function routeHostUi(routes: readonly HostUiRoute[], options: RouteHostUi
             if (expired) log.recordLate({ ...metadata, status: "late", at: new Date().toISOString() });
             return {
               answer,
-              status: validAnswer(request.kind, answer) && (!accept || accept(answer, route.name)) ? answer.status : "unavailable",
+              status: validDecisionAnswer(request, answer) && (!accept || accept(answer, route.name)) ? answer.status : "unavailable",
             } as const;
           },
           () => {
@@ -129,25 +130,4 @@ export function routeHostUi(routes: readonly HostUiRoute[], options: RouteHostUi
       }
     },
   };
-}
-
-function validAnswer(kind: HostUiRequestKind, answer: HostUiResponse): boolean {
-  if (!answer || typeof answer !== "object") return false;
-  if (answer.status === "dismissed" || answer.status === "unavailable") return true;
-  if (answer.status !== "answered") return false;
-  const value = answer.value;
-  switch (kind) {
-    case "confirm":
-      return typeof value === "boolean";
-    case "input":
-      return typeof value === "string";
-    case "select":
-      return typeof value === "string" || (Array.isArray(value) && value.every((item) => typeof item === "string"));
-    case "secret":
-      return value === undefined || typeof value === "string";
-    case "terminal":
-      return value !== null && typeof value === "object" && "exitCode" in value && Number.isInteger(value.exitCode);
-    default:
-      return value === undefined;
-  }
 }

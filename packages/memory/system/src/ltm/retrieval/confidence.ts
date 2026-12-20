@@ -4,7 +4,8 @@
  * A recall states what it knows about its own result, the feeling of knowing (Nelson & Narens 1990; Koriat 1993):
  *
  * - `answer`: the best lexical match clears {@link MetamemoryConfig.answer}, and the routes agree on the top hit;
- * - `partial`: the best match clears {@link MetamemoryConfig.partial} only, or the routes disagree. The hits are shown
+ * - `partial`: the best match clears {@link MetamemoryConfig.partial} only, or the routes disagree, or no match holds
+ *   the query's most distinctive (highest-IDF) term ({@link missesDistinctive}). The hits are shown
  *   with the matched and missing query terms and up to three cue terms to try, so the agent rephrases rather than
  *   concludes;
  * - `none`: nothing clears `partial`. Nothing is shown, and the line names the scopes searched and the archive state.
@@ -91,6 +92,8 @@ export interface ConfidenceCandidate {
   readonly relevance?: number;
   /** True for a neighbour the association index brought in: never a match. */
   readonly link?: boolean;
+  /** Whether the candidate holds the query's most distinctive (highest-IDF) term; absent when unknown (vector hits). */
+  readonly distinctive?: boolean;
   readonly terms?: Readonly<Partial<Record<ActivationTerm, number>>>;
 }
 
@@ -170,7 +173,17 @@ export function readConfidence(
   config: MetamemoryConfig = DEFAULT_METAMEMORY_CONFIG,
 ): ConfidenceReading {
   const routes = readRoutes(candidates);
-  return { ...routes, outcome: confidenceOutcome(routes.score, routesAgree(routes.agreement), config) };
+  const outcome = confidenceOutcome(routes.score, routesAgree(routes.agreement), config);
+  // A query whose most distinctive term no match holds asks about something the store may not know: the best match
+  // shares only the query's commoner words, so it is shown as partial, with the missing terms named (gate M-4.1:
+  // "Word2Vec NLTK Gensim preprocessing" read as an answer from notes about OCR preprocessing).
+  return { ...routes, outcome: outcome === "answer" && config.enabled && missesDistinctive(candidates) ? "partial" : outcome };
+}
+
+/** True when the matches report the distinctive term and none of them holds it. */
+function missesDistinctive(candidates: readonly ConfidenceCandidate[]): boolean {
+  const reported = candidates.filter((candidate) => matched(candidate) && candidate.distinctive !== undefined);
+  return reported.length > 0 && reported.every((candidate) => candidate.distinctive === false);
 }
 
 /** The better of two outcomes: several queries' recalls are one result, as confident as its best query. */

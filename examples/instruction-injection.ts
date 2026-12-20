@@ -116,7 +116,7 @@ export async function demo(): Promise<{
   };
 }
 
-// Runnable smoke test: `node examples/instruction-injection.ts`. Network-free.
+// Runnable smoke test: `bun examples/instruction-injection.ts`. Network-free.
 export async function main(): Promise<void> {
   const result = await demo();
   console.log(JSON.stringify(result));

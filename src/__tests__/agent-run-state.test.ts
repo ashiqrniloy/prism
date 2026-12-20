@@ -249,6 +249,54 @@ describe("durable agent runs", () => {
     );
   });
 
+  // Plan 255 Task 3 (K5): a corrupt counter or deadline fails at parse, before a resume can claim the session.
+  it("negative_counter_is_rejected_at_parse", () => {
+    const counters = {
+      turns: 1,
+      providerAttempts: 1,
+      toolRounds: 1,
+      toolCalls: 1,
+      wallTimeMs: 1,
+      requestBytes: 1,
+      responseBytes: 1,
+      inputTokens: 1,
+      outputTokens: 1,
+      totalTokens: 1,
+      cost: 0.25,
+    };
+    const state = (overrides: Record<string, unknown>) => ({
+      schemaVersion: AGENT_RUN_STATE_SCHEMA_VERSION,
+      agentId: "a",
+      definitionRevision: "1",
+      fingerprint: "fp",
+      runId: "run-1",
+      sessionId: "session-1",
+      status: "suspended",
+      counters,
+      deadlineAt: new Date().toISOString(),
+      ...overrides,
+    });
+    assert.equal(parseAgentRunState(state({})).counters.cost, 0.25);
+    assert.equal(parseAgentRunState(state({ counters: { ...counters, repeatedToolRounds: 2 } })).counters.repeatedToolRounds, 2);
+    const { wallTimeMs: _missing, ...withoutWall } = counters;
+    for (const bad of [
+      { ...counters, turns: -1 },
+      { ...counters, toolCalls: 1.5 },
+      { ...counters, inputTokens: Number.NaN },
+      { ...counters, cost: Number.POSITIVE_INFINITY },
+      { ...counters, cost: -0.5 },
+      { ...counters, requestBytes: "1" },
+      { ...counters, repeatedToolRounds: -1 },
+      withoutWall,
+      [],
+    ]) {
+      assert.throws(() => parseAgentRunState(state({ counters: bad })), /Malformed agent run counters/);
+    }
+    for (const deadlineAt of ["not-a-date", "", 7]) {
+      assert.throws(() => parseAgentRunState(state({ deadlineAt })), /Malformed agent run deadline/);
+    }
+  });
+
   it("sessionState (plan 015 Task 4): absent parses, round-trips, malformed fails closed", async () => {
     const base = (): StoredAgentRunState => ({
       schemaVersion: AGENT_RUN_STATE_SCHEMA_VERSION,
@@ -295,6 +343,46 @@ describe("durable agent runs", () => {
     ]) {
       await assert.rejects(async () => parseAgentRunState({ ...(await base()), sessionState: bad as never }), AgentRunStateError);
     }
+  });
+
+  it("stored_state_with_dispatched_status_still_parses", () => {
+    // Plan 255 Task 8: the kernel no longer writes the `dispatched` mark, but 0.14.x/0.15.x suspensions
+    // may hold it; they keep parsing.
+    const call = toolCallContent("c1", "write", { value: "ok" });
+    const state = {
+      schemaVersion: AGENT_RUN_STATE_SCHEMA_VERSION,
+      agentId: "dispatched-demo",
+      definitionRevision: "1",
+      fingerprint: "fp",
+      runId: "run-1",
+      sessionId: "session-1",
+      model: { provider: "mock", model: "demo" },
+      status: "suspended",
+      counters: {
+        turns: 1,
+        providerAttempts: 1,
+        toolRounds: 1,
+        toolCalls: 1,
+        wallTimeMs: 1,
+        requestBytes: 1,
+        responseBytes: 1,
+        inputTokens: 1,
+        outputTokens: 1,
+        totalTokens: 1,
+        cost: 0,
+      },
+      pending: { call, status: "dispatched" },
+      pendingCalls: [
+        { call, status: "dispatched", approvalId: "approval-1" },
+        { call: toolCallContent("c2", "write", {}), status: "ready", approvalId: "approval-2" },
+      ],
+    } as StoredAgentRunState;
+    const parsed = parseAgentRunState(state);
+    assert.deepEqual(
+      parsed.pendingCalls?.map((entry) => entry.status),
+      ["dispatched", "ready"],
+    );
+    assert.equal(parsed.pending?.status, "dispatched");
   });
 
   it("saveAgentRunState fails closed on an oversized sessionState (plan 015 Task 4)", async () => {

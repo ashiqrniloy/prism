@@ -1,6 +1,6 @@
-import assert from "node:assert/strict";
-import { generateKeyPairSync, sign as edSign } from "node:crypto";
 import { describe, it } from "bun:test";
+import assert from "node:assert/strict";
+import { sign as edSign, generateKeyPairSync } from "node:crypto";
 import {
   askEveryTool,
   createAgent,
@@ -13,11 +13,11 @@ import {
   toolCallContent,
 } from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
-import { ChannelTokenLiteralError, CHANNEL_TOKEN_LITERAL_CODE, createChannelRuntime } from "../index.js";
-import { createMemoryCheckpointStore } from "../memory-stores.js";
 import { chunkDiscordText, connectDiscord, createDiscordAdapter, DISCORD_GATEWAY_INTENTS, parseDiscordMessage } from "../discord.js";
 import type { DiscordSocket } from "../discord-gateway.js";
-import type { ChannelAuthorizeInput, ChannelAuthorization } from "../types.js";
+import { CHANNEL_TOKEN_LITERAL_CODE, ChannelTokenLiteralError, createChannelRuntime } from "../index.js";
+import { createMemoryCheckpointStore } from "../memory-stores.js";
+import type { ChannelAuthorization, ChannelAuthorizeInput } from "../types.js";
 
 const BOT = "discord-bot-token-0123456789abcdef";
 process.env.TEST_DISCORD_BOT = BOT;
@@ -58,6 +58,14 @@ function fakeDiscord(responder?: Responder) {
   }) as typeof globalThis.fetch;
   const posts = () => calls.filter((call) => call.method === "POST" && /^\/channels\/\d+\/messages$/.test(call.path));
   return { calls, fetch, posts };
+}
+
+async function waitFor(predicate: () => boolean, attempts = 200): Promise<void> {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error("timed out");
 }
 
 function identityFor(input: ChannelAuthorizeInput): ChannelAuthorization {
@@ -355,6 +363,20 @@ describe("plan 236 Discord channel", () => {
     await handle.close();
   });
 
+  it("oversized_interaction_is_413_before_signature_check", async () => {
+    const handle = await connectDiscord(await textAgent(), {
+      token: "env:TEST_DISCORD_BOT",
+      applicationId: APP_ID,
+      publicKey: "env:TEST_DISCORD_PUBLIC_KEY",
+      authorize,
+      fetch: fakeDiscord().fetch,
+      maxRequestBytes: 1_024,
+    });
+    const big = { id: "1", type: 1, token: "x".repeat(2_048), application_id: APP_ID };
+    assert.equal(((await handle.handleRequest(signedRequest(big))) as Response).status, 413);
+    await handle.close();
+  });
+
   it("bad_interaction_signature_is_rejected", async () => {
     const calls = { model: 0, tool: 0 };
     const discord = fakeDiscord();
@@ -366,26 +388,26 @@ describe("plan 236 Discord channel", () => {
       fetch: discord.fetch,
     });
     const ping = { id: "1", type: 1, token: "ping-token", application_id: APP_ID };
-    const pong = (await handle.handle(signedRequest(ping))) as Response;
+    const pong = (await handle.handleRequest(signedRequest(ping))) as Response;
     assert.equal(pong.status, 200);
     assert.deepEqual(await pong.json(), { type: 1 });
     const stale = Math.floor(Date.now() / 1000) - 10 * 60;
     const refused = (await Promise.all([
-      handle.handle(signedRequest(ping, { signature: null })),
-      handle.handle(signedRequest(ping, { signature: "ab".repeat(64) })),
-      handle.handle(signedRequest(ping, { timestamp: stale })),
-      handle.handle(signedRequest(interaction("p:a:".padEnd(47, "x")), { tamper: true })),
+      handle.handleRequest(signedRequest(ping, { signature: null })),
+      handle.handleRequest(signedRequest(ping, { signature: "ab".repeat(64) })),
+      handle.handleRequest(signedRequest(ping, { timestamp: stale })),
+      handle.handleRequest(signedRequest(interaction("p:a:".padEnd(47, "x")), { tamper: true })),
     ])) as Response[];
     assert.deepEqual(
       refused.map((response) => response.status),
       [401, 401, 401, 401],
     );
     // A signed click is admitted and acknowledged in the HTTP response, with no REST callback.
-    await handle.handle(message("write it"));
+    await handle.handleVerified(message("write it"));
     await handle.drain();
     const allow = buttonsOf(discord.posts()[0]).find((button) => button.label === "Allow once");
     assert.ok(allow);
-    const ack = (await handle.handle(signedRequest(interaction(allow.custom_id)))) as Response;
+    const ack = (await handle.handleRequest(signedRequest(interaction(allow.custom_id)))) as Response;
     assert.deepEqual(await ack.json(), { type: 6 });
     await handle.drain();
     assert.equal(calls.tool, 1);
@@ -400,7 +422,7 @@ describe("plan 236 Discord channel", () => {
       authorize,
       fetch: discord.fetch,
     });
-    assert.equal(((await gatewayOnly.handle(signedRequest(ping))) as Response).status, 401);
+    assert.equal(((await gatewayOnly.handleRequest(signedRequest(ping))) as Response).status, 401);
     await assert.rejects(
       connectDiscord(await textAgent(), { token: "env:TEST_DISCORD_BOT", applicationId: APP_ID, publicKey: "not-hex", authorize }),
       /64-character hex/,
@@ -425,7 +447,7 @@ describe("plan 236 Discord channel", () => {
       message("chatter without a mention", { mention: false }),
       { t: "MESSAGE_CREATE", d: { ...message("system").d, type: 7 } },
     ]) {
-      assert.equal(await handle.handle(payload), undefined);
+      assert.equal(await handle.handleVerified(payload), undefined);
     }
     await handle.drain();
     assert.equal(calls.count, 0);
@@ -449,7 +471,7 @@ describe("plan 236 Discord channel", () => {
       authorize,
       fetch: discord.fetch,
     });
-    const denied = (await handle.handle(message("let me in", { author: "9" }))) as { status: string };
+    const denied = (await handle.handleVerified(message("let me in", { author: "9" }))) as { status: string };
     await handle.drain();
     assert.equal(denied.status, "denied");
     assert.equal(calls.count, 0);
@@ -460,7 +482,7 @@ describe("plan 236 Discord channel", () => {
       applicationId: APP_ID,
       fetch: discord.fetch,
     } as unknown as Parameters<typeof connectDiscord>[1]);
-    const admission = (await open.handle(message("hello"))) as { status: string };
+    const admission = (await open.handleVerified(message("hello"))) as { status: string };
     await open.drain();
     assert.equal(admission.status, "denied", "no authorize is deny-all, never the runtime's open default");
     assert.equal(calls.count, 0);
@@ -480,9 +502,9 @@ describe("plan 236 Discord channel", () => {
       fetch: discord.fetch,
     });
     // A thread is its own channel id: two mentions in thread 700 continue one session.
-    await handle.handle(message("first", { channel: "700" }));
+    await handle.handleVerified(message("first", { channel: "700" }));
     await handle.drain();
-    await handle.handle(message("second", { channel: "700" }));
+    await handle.handleVerified(message("second", { channel: "700" }));
     await handle.drain();
     assert.equal(calls.count, 2);
     assert.equal(ids.size, 1);
@@ -491,15 +513,15 @@ describe("plan 236 Discord channel", () => {
       ["/channels/700/messages", "/channels/700/messages"],
     );
     // Another thread, and the same channel id in another guild, are other sessions.
-    await handle.handle(message("elsewhere", { channel: "701" }));
+    await handle.handleVerified(message("elsewhere", { channel: "701" }));
     await handle.drain();
-    await handle.handle(message("other guild", { channel: "700", guild: "101" }));
+    await handle.handleVerified(message("other guild", { channel: "700", guild: "101" }));
     await handle.drain();
     assert.equal(ids.size, 3);
     // `!new` starts a new generation in thread 700.
-    await handle.handle(message("!new", { channel: "700" }));
+    await handle.handleVerified(message("!new", { channel: "700" }));
     await handle.drain();
-    await handle.handle(message("after new", { channel: "700" }));
+    await handle.handleVerified(message("after new", { channel: "700" }));
     await handle.drain();
     assert.equal(ids.size, 4);
     await handle.close();
@@ -514,7 +536,7 @@ describe("plan 236 Discord channel", () => {
       authorize,
       fetch: discord.fetch,
     });
-    await handle.handle(message("long please", { guild: null }));
+    await handle.handleVerified(message("long please", { guild: null }));
     await handle.drain();
     const posts = discord.posts();
     assert.equal(posts.length, 2);
@@ -535,14 +557,14 @@ describe("plan 236 Discord channel", () => {
       authorize,
       fetch: discord.fetch,
     });
-    await handle.handle(message("write it", { channel: "700" }));
+    await handle.handleVerified(message("write it", { channel: "700" }));
     await handle.drain();
     const prompt = discord.posts()[0];
     assert.equal(prompt?.path, "/channels/700/messages");
     const allow = buttonsOf(prompt).find((button) => button.label === "Allow once");
     assert.ok(allow);
     // User 2 may talk to the bot, but the control is bound to user 1.
-    await handle.handle({ t: "INTERACTION_CREATE", d: interaction(allow.custom_id, "2", { channel: "700" }) });
+    await handle.handleVerified({ t: "INTERACTION_CREATE", d: interaction(allow.custom_id, "2", { channel: "700" }) });
     await handle.drain();
     assert.equal(calls.tool, 0);
     // Every click is acknowledged with DEFERRED_UPDATE_MESSAGE on the unauthenticated callback route.
@@ -551,11 +573,11 @@ describe("plan 236 Discord channel", () => {
     assert.deepEqual(acks[0]?.body, { type: 6 });
     assert.equal(acks[0]?.auth, null);
     const click = interaction(allow.custom_id, "1", { channel: "700" });
-    await handle.handle({ t: "INTERACTION_CREATE", d: click });
+    await handle.handleVerified({ t: "INTERACTION_CREATE", d: click });
     await handle.drain();
     assert.equal(calls.tool, 1);
     assert.equal(discord.posts().at(-1)?.body.content, "resumed after approval");
-    const replay = (await handle.handle({ t: "INTERACTION_CREATE", d: { ...click, id: "29999" } })) as { status: string };
+    const replay = (await handle.handleVerified({ t: "INTERACTION_CREATE", d: { ...click, id: "29999" } })) as { status: string };
     await handle.drain();
     assert.equal(replay.status, "denied", "a consumed control is refused");
     assert.equal(calls.tool, 1);
@@ -570,16 +592,18 @@ describe("plan 236 Discord channel", () => {
       fetch: discord2.fetch,
       limits: { approvalTtlMs: 30 },
     });
-    await short.handle(message("write it", { guild: null }));
+    await short.handleVerified(message("write it", { guild: null }));
     await short.drain();
     const late = buttonsOf(discord2.posts()[0]).find((button) => button.label === "Allow once");
     assert.ok(late);
     await new Promise((resolve) => setTimeout(resolve, 80));
-    const expired = (await short.handle({ t: "INTERACTION_CREATE", d: interaction(late.custom_id, "1", { guild: null }) })) as {
+    const expired = (await short.handleVerified({ t: "INTERACTION_CREATE", d: interaction(late.custom_id, "1", { guild: null }) })) as {
       status: string;
     };
     await short.drain();
-    assert.equal(expired.status, "denied");
+    // Plan 263 Task 1: the bound actor's expired click re-issues fresh controls instead.
+    assert.equal(expired.status, "accepted");
+    assert.equal(discord2.posts().at(-1)?.body.content, "That approval expired; here it is again.");
     assert.equal(expiring.tool, 0);
     await short.close();
   });
@@ -602,7 +626,7 @@ describe("plan 236 Discord channel", () => {
       authorize,
       fetch: discord.fetch,
     });
-    await handle.handle(message("long", { guild: null }));
+    await handle.handleVerified(message("long", { guild: null }));
     await handle.drain();
     const posts = discord.posts();
     assert.equal(posts.length, 2);
@@ -622,7 +646,7 @@ describe("plan 236 Discord channel", () => {
       authorize,
       fetch: discord2.fetch,
     });
-    await handle2.handle(message("hello", { guild: null }));
+    await handle2.handleVerified(message("hello", { guild: null }));
     await handle2.drain();
     const retried = discord2.posts();
     assert.equal(retried.length, 2);
@@ -652,7 +676,7 @@ describe("plan 236 Discord channel", () => {
     const admitted = await runtime.admit(event);
     await runtime.drain();
     const identity = identityFor({ ...event, action: "message", receivedAt: new Date().toISOString() }).identity;
-    const unresolved = await runtime.listUnresolved({ identity });
+    const unresolved = (await runtime.listUnresolved({ identity })).items;
     assert.equal(unresolved[0]?.replyState, "delivery_unknown");
     const resolved = await runtime.reconcile({
       identity,
@@ -695,7 +719,7 @@ describe("plan 236 Discord channel", () => {
       draftIntervalMs: 100,
       fetch: discord.fetch,
     });
-    await handle.handle(message("stream please", { guild: null }));
+    await handle.handleVerified(message("stream please", { guild: null }));
     await handle.drain();
     const full = "part0 part1 part2 part3 part4 part5 part6 part7 part8 part9";
     const writes = discord.calls.filter(
@@ -711,6 +735,36 @@ describe("plan 236 Discord channel", () => {
     assert.equal(discord.calls[deleteIndex]?.path, discord.calls.find((call) => call.method === "PATCH")?.path);
     assert.equal(discord.calls.slice(deleteIndex + 1).length, 0);
     await handle.close();
+  });
+
+  it("failed_reply_closes_its_preview", async () => {
+    // Plan 263 Task 3: a refused final reply still deletes the preview and frees its entry.
+    let refuse = false;
+    const discord = fakeDiscord((call) =>
+      refuse && call.method === "POST" ? Response.json({ message: "Missing Access", code: 50001 }, { status: 403 }) : undefined,
+    );
+    const adapter = createDiscordAdapter({
+      connectionId: "discord-1",
+      botToken: async () => BOT,
+      applicationId: APP_ID,
+      fetch: discord.fetch,
+      sendDrafts: true,
+      draftIntervalMs: 100,
+    });
+    const delta = { connectionId: "discord-1", externalConversationId: "dm:300", text: "partial" };
+    adapter.sendDraft(delta);
+    await waitFor(() => discord.posts().length === 1);
+    refuse = true;
+    const result = await adapter.send({ ...delta, kind: "final", text: "final answer" });
+    assert.deepEqual(result, { delivered: false, reason: "discord_forbidden" });
+    const deletes = discord.calls.filter((call) => call.method === "DELETE");
+    assert.equal(deletes.length, 1, "the preview is deleted after a failed reply");
+    assert.equal(deletes[0]?.path, "/channels/300/messages/5001");
+    refuse = false;
+    adapter.sendDraft({ ...delta, text: "next turn" });
+    await waitFor(() => discord.posts().length === 3);
+    assert.equal(discord.calls.filter((call) => call.method === "PATCH").length, 0, "a new preview, not the closed one");
+    await adapter.stop();
   });
 
   it("literal_token_fails_with_channel_token_literal_error", async () => {
@@ -760,9 +814,9 @@ describe("plan 236 Discord channel", () => {
       checkpoints,
       fetch: discord.fetch,
     });
-    events.push(await handle.handle(message("leak", { guild: null })));
+    events.push(await handle.handleVerified(message("leak", { guild: null })));
     await handle.drain();
-    events.push(await handle.handle(message("again", { guild: null })));
+    events.push(await handle.handleVerified(message("again", { guild: null })));
     await handle.drain();
     const sent = JSON.stringify(discord.calls.map((call) => call.body));
     assert.ok(JSON.stringify(saved).includes("discord_unauthorized"), "the refused send is journaled by a bounded reason only");

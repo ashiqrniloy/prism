@@ -19,6 +19,7 @@ Import only the subpath your host uses; there is no root barrel.
 | [evals](evals/README.md) | Datasets, scorers and experiments |
 | [headless](headless/README.md) | HostUi routing and durable scheduling |
 | [host-builder](host-builder/README.md) | Version-exact indexes, skill and MCP server |
+| [kit](kit/README.md) | Shared host parts: Host/Origin gate, bearer tokens, bounded bodies, SSE, error bodies |
 | [mcp-server](mcp-server/README.md) | MCP stdio and HTTP serving |
 | [remote](remote/README.md), `remote/testing` | Remote agent serving and clients |
 | [driver-process](driver-process/README.md), `driver-process/testing` | External-agent process driver and conformance |
@@ -32,4 +33,4 @@ Protocol SDKs are optional peers. Install them for the entrypoint your host uses
 | `ag-ui/renderer` | `@ag-ui/core@1.0.4` | 1.1 M |
 | `mcp-server`, host-builder MCP command | `@modelcontextprotocol/server@^2.3.0`, `zod@^4.6.6` | 7.0 M + 6.1 M |
 
-Protocol entrypoints require their peers and fail at import if they are absent. The host-builder `info`, `install` and `help` commands and devtools work without those peers. Importing `headless` loads no protocol SDK. The required extensions bundle supplies workflows, codecs and observability. The bundle has no install script.
+Protocol entrypoints require their peers and fail at import if they are absent. The host-builder `info`, `install` and `help` commands and devtools work without those peers. Importing `headless` or `kit` loads no protocol SDK. The required extensions bundle supplies workflows, codecs and observability. The bundle has no install script.

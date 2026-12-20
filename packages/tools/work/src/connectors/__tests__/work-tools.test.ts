@@ -22,6 +22,7 @@ import {
 } from "../index.js";
 import { resolveWorkLimits } from "../limits.js";
 import type { WorkCliExecResult } from "../types.js";
+import { createRecordingIdempotencyStore } from "./recording-idempotency.js";
 
 const identity: AgentIdentity = {
   tenantId: "tenant-1",
@@ -53,40 +54,26 @@ describe("microsoft365 argv templates", () => {
       "list",
       "--output",
       "json",
-      "--folderName",
-      "inbox",
+      "--folderName=inbox",
     ]);
-    assert.deepEqual(buildMicrosoft365Argv("mail.get", { id: "msg-1" }), [
-      "outlook",
-      "message",
-      "get",
-      "--output",
-      "json",
-      "--id",
-      "msg-1",
-    ]);
+    assert.deepEqual(buildMicrosoft365Argv("mail.get", { id: "msg-1" }), ["outlook", "message", "get", "--output", "json", "--id=msg-1"]);
     assert.deepEqual(buildMicrosoft365Argv("mail.send", { to: "a@contoso.com", subject: "Hi", bodyContents: "Body" }), [
       "outlook",
       "mail",
       "send",
       "--output",
       "json",
-      "--to",
-      "a@contoso.com",
-      "--subject",
-      "Hi",
-      "--bodyContents",
-      "Body",
+      "--to=a@contoso.com",
+      "--subject=Hi",
+      "--bodyContents=Body",
     ]);
     assert.deepEqual(buildMicrosoft365Argv("file.list", { webUrl: "https://contoso.sharepoint.com", folderUrl: "Shared Documents" }), [
       "file",
       "list",
       "--output",
       "json",
-      "--webUrl",
-      "https://contoso.sharepoint.com",
-      "--folderUrl",
-      "Shared Documents",
+      "--webUrl=https://contoso.sharepoint.com",
+      "--folderUrl=Shared Documents",
     ]);
     assert.throws(() => assertSafeArgv(["login"]), /Forbidden/);
     assert.throws(() => assertSafeArgv(["outlook", "mail", "send", "--debug"]), /Forbidden/);
@@ -233,15 +220,17 @@ describe("createWorkTools", () => {
     }).find((tool) => tool.name === "m365_mail_draft_send")!;
     const args = { to: "a@contoso.com", subject: "Hi", bodyContents: "Body", idempotencyKey: "concurrent-1" };
     const first = send.execute(args, ctx());
-    await Promise.resolve();
-    await assert.rejects(async () => send.execute(args, ctx()), /not available for replay/);
+    while (!release) await new Promise((resolve) => setTimeout(resolve, 1));
+    // A replay of the same call finds its own draft running and runs nothing (plan 265 Task 4).
+    const second = await send.execute(args, ctx());
+    assert.equal((second.value as { status: string }).status, "duplicate");
     release?.();
     await first;
     assert.equal(calls, 1);
   });
 
   it("marks ambiguous connector failures unknown instead of replaying", async () => {
-    const store = createMemoryIdempotencyStore();
+    const store = createRecordingIdempotencyStore();
     const adapter = createMicrosoft365CliAdapter({
       binary: "/usr/bin/m365",
       identity,
@@ -259,7 +248,9 @@ describe("createWorkTools", () => {
     }).find((tool) => tool.name === "m365_mail_draft_send")!;
     const args = { to: "a@contoso.com", subject: "Hi", bodyContents: "Body", idempotencyKey: "unknown-1" };
     await assert.rejects(async () => send.execute(args, ctx()), /transport lost/);
-    assert.equal((await store.get({ identity, key: "prism:tool-effect:v1:work-test", op: "mail.send" }))?.status, "unknown");
+    const unknown = await store.get({ identity, key: store.keys[0]!, op: "mail.send" });
+    assert.equal(unknown?.status, "unknown");
+    assert.equal(unknown?.callKey, "prism:tool-effect:v1:work-test");
     await assert.rejects(async () => send.execute(args, ctx()), /requires reconciliation/);
   });
 
@@ -284,16 +275,20 @@ describe("createWorkTools", () => {
     await assert.rejects(async () => missingStore.execute(args, ctx("core-key")), /core idempotency key and store/);
     assert.equal(calls, 0);
 
-    const store = createMemoryIdempotencyStore();
+    const store = createRecordingIdempotencyStore();
     const send = createWorkTools({
       microsoft365: adapter,
       idempotencyStore: store,
       approval: { isApproved: () => true },
       externalRecipients: { allow: () => true },
     }).find((tool) => tool.name === "m365_mail_draft_send")!;
-    await send.execute(args, ctx("core-key"));
+    const executed = (await send.execute(args, ctx("core-key"))).value as { draftId: string; revision: number };
     assert.equal(await store.get({ identity, key: "model-key", op: "mail.send" }), undefined);
-    assert.equal((await store.get({ identity, key: "core-key", op: "mail.send" }))?.status, "completed");
+    // The claim is on the draft revision; the kernel key is recorded as the call that executed.
+    assert.deepEqual(store.keys, [`draft:microsoft365:${executed.draftId}@${executed.revision}`]);
+    const record = await store.get({ identity, key: store.keys[0]!, op: "mail.send" });
+    assert.equal(record?.status, "completed");
+    assert.equal(record?.callKey, "core-key");
     assert.equal(calls, 1);
   });
 
@@ -593,8 +588,9 @@ describe("createGoogleWorkspaceCliAdapter", () => {
     await adapter.runOp("mail.list", { q: "is:unread" });
     assert.ok(calls.some((c) => c[0] === "gmail" && c[2] === "messages" && c[3] === "list"));
     await assert.rejects(() => adapter.runOp("docs.create", { title: "x" }), /not allowed/);
-    const pages = await adapter.runOp("file.list", { pageAll: "true" });
-    assert.equal(Array.isArray(pages) && pages.length, 2);
+    const listed = (await adapter.runOp("file.list", { pageAll: "true" })) as { files: unknown[]; truncated?: boolean };
+    assert.equal(listed.files.length, 2);
+    assert.equal(listed.truncated, undefined);
   });
 });
 

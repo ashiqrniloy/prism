@@ -1,10 +1,10 @@
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { test } from "bun:test";
 import {
   createFetchCache,
-  DEFAULT_CACHE_MAX_ENTRIES,
   DEFAULT_CACHE_MAX_BYTES,
+  DEFAULT_CACHE_MAX_ENTRIES,
   MEMO_MAX_ENTRIES,
   MEMO_TTL_SECONDS,
   resolveFetchCache,
@@ -159,6 +159,113 @@ test("web_fetch_exposes_refresh_only_with_cache_config", async () => {
   const plain = createWebTools({ fetch: adapter }).find((candidate) => candidate.name === "web_fetch")!;
   assert.equal((plain.parameters as { properties: Record<string, unknown> }).properties.refresh, undefined);
   assert.ok(!/refresh: true/u.test(plain.description ?? ""), "without cache config there is nothing to refresh past");
+});
+
+/** A fetch that stays pending until released, so callers can overlap; it fails on its own signal. */
+function gatedFetch() {
+  const calls: { url: string; signal?: AbortSignal; maxBytes?: number }[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const adapter: WebFetchAdapter = {
+    provider: "native",
+    fetch: async (url, options) => {
+      calls.push({
+        url,
+        ...(options?.signal === undefined ? {} : { signal: options.signal }),
+        ...(options?.maxBytes === undefined ? {} : { maxBytes: options.maxBytes }),
+      });
+      await new Promise<void>((resolve, reject) => {
+        options?.signal?.addEventListener("abort", () => reject(new WebToolError("ERR_PRISM_WEB_ABORTED", "web fetch aborted")), {
+          once: true,
+        });
+        void gate.then(resolve);
+      });
+      return page(url);
+    },
+  };
+  return { adapter, calls, release: () => release() };
+}
+
+test("parallel_fetches_share_one_request", async () => {
+  const { adapter, calls, release } = gatedFetch();
+  const cache = createFetchCache(annotated());
+  const fetch = withFetchCache(adapter, cache);
+  const first = fetch.fetch("https://example.com/doc", { sessionId: "s" });
+  const second = fetch.fetch("https://example.com/doc#part", { sessionId: "s" });
+  const otherSession = fetch.fetch("https://example.com/doc", { sessionId: "t" });
+  release();
+  const [a, b] = await Promise.all([first, second, otherSession]);
+  assert.equal(calls.length, 2, "one request for session s while in flight, one for session t");
+  assert.equal(a, b, "both waiters get the shared document");
+  assert.ok(cache.read("s", "https://example.com/doc") !== undefined, "the shared fetch fills the cache");
+});
+
+test("refresh_bypasses_the_in_flight_fetch", async () => {
+  const { adapter, calls, release } = gatedFetch();
+  const fetch = withFetchCache(adapter, createFetchCache(annotated()));
+  const first = fetch.fetch("https://example.com/doc", { sessionId: "s" });
+  const refreshed = fetch.fetch("https://example.com/doc", { sessionId: "s", refresh: true });
+  release();
+  await Promise.all([first, refreshed]);
+  assert.equal(calls.length, 2);
+});
+
+test("one_waiter_abort_does_not_fail_the_other", async () => {
+  const { adapter, calls, release } = gatedFetch();
+  const fetch = withFetchCache(adapter, createFetchCache(annotated()));
+  const leaving = new AbortController();
+  const staying = new AbortController();
+  const first = fetch.fetch("https://example.com/doc", { sessionId: "s", signal: leaving.signal });
+  const second = fetch.fetch("https://example.com/doc", { sessionId: "s", signal: staying.signal });
+  leaving.abort();
+  await assert.rejects(first, (error: unknown) => error instanceof WebToolError && error.code === "ERR_PRISM_WEB_ABORTED");
+  assert.equal(calls[0]?.signal?.aborted, false, "the shared fetch runs on while a waiter remains");
+  release();
+  assert.equal((await second).url, "https://example.com/doc");
+  assert.equal(calls.length, 1);
+});
+
+test("the_shared_fetch_aborts_when_every_waiter_has_aborted", async () => {
+  const { adapter, calls, release } = gatedFetch();
+  const cache = createFetchCache(annotated());
+  const fetch = withFetchCache(adapter, cache);
+  const a = new AbortController();
+  const b = new AbortController();
+  const first = fetch.fetch("https://example.com/doc", { sessionId: "s", signal: a.signal });
+  const second = fetch.fetch("https://example.com/doc", { sessionId: "s", signal: b.signal });
+  a.abort();
+  b.abort();
+  await assert.rejects(first);
+  await assert.rejects(second);
+  assert.equal(calls[0]?.signal?.aborted, true, "no waiter left, so the request is cancelled");
+  // The next caller starts a fresh request instead of joining the cancelled one.
+  const next = fetch.fetch("https://example.com/doc", { sessionId: "s" });
+  release();
+  await next;
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1]?.signal?.aborted, false);
+});
+
+test("max_bytes_is_part_of_the_key", async () => {
+  const { adapter, calls } = countingFetch();
+  const cache = createFetchCache(annotated());
+  const fetch = withFetchCache(adapter, cache, 1_000_000);
+  await fetch.fetch("https://example.com/doc", { sessionId: "s", maxBytes: 1000 });
+  await fetch.fetch("https://example.com/doc", { sessionId: "s" });
+  assert.equal(calls.length, 2, "a truncated page never answers a call for the full page");
+  await fetch.fetch("https://example.com/doc", { sessionId: "s", maxBytes: 1000 });
+  assert.equal(calls.length, 2, "the same maxBytes is a hit");
+  await fetch.fetch("https://example.com/doc", { sessionId: "s", maxBytes: 1_000_000 });
+  await fetch.fetch("https://example.com/doc", { sessionId: "s", maxBytes: 5_000_000 });
+  assert.equal(calls.length, 2, "absent, the ceiling, and over the ceiling are one key");
+  // Without a known ceiling, every explicit value is its own key.
+  const bare = countingFetch();
+  const unbounded = withFetchCache(bare.adapter, createFetchCache(annotated()));
+  await unbounded.fetch("https://example.com/doc", { sessionId: "s", maxBytes: 1_000_000 });
+  await unbounded.fetch("https://example.com/doc", { sessionId: "s" });
+  assert.equal(bare.calls.length, 2);
 });
 
 function page(url: string): WebDocument {

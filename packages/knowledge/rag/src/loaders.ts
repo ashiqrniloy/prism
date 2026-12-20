@@ -1,9 +1,12 @@
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
+import { extname } from "node:path";
 import type { ResourceLoadContext, ResourceLoader } from "@arnilo/prism";
 import type { WebFetchService } from "@arnilo/prism-tools/web";
 import { RagLimitError, RagValidationError } from "./errors.js";
 import { resolveRagLimits } from "./limits.js";
 import type { DocumentLoader, LoadedDocument } from "./types.js";
-import { nonEmpty } from "./util.js";
+import { nonEmpty, readCapped } from "./util.js";
 
 export interface ResourceDocumentLoaderOptions {
   readonly loader: ResourceLoader;
@@ -63,6 +66,43 @@ export function createWebFetchDocumentLoader(options: WebFetchDocumentLoaderOpti
       return loaded;
     },
   };
+}
+
+/**
+ * A {@link ResourceLoader} over local file paths, bounded before the body is in memory (plan 261 Task 14): it `stat`s
+ * the file and refuses one above `maxBytes` without opening it, then reads through a stream capped at the same limit,
+ * so a file that grows between `stat` and read is still bounded. Wrap it in {@link createResourceDocumentLoader}.
+ */
+export function createFileResourceLoader(options: { readonly maxBytes?: number } = {}): ResourceLoader {
+  const limit = resolveRagLimits({ maxDocumentBytes: options.maxBytes }).maxDocumentBytes;
+  return {
+    async load(uri, context = {}) {
+      context.signal?.throwIfAborted();
+      const info = await stat(uri);
+      if (!info.isFile()) throw new RagValidationError("document path is not a regular file");
+      if (info.size > limit) throw new RagLimitError(`document exceeds ${limit} bytes`);
+      const data = await readCapped(createReadStream(uri, context.signal ? { signal: context.signal } : {}), limit);
+      return { uri, mediaType: mediaTypeFor(uri), data };
+    },
+  };
+}
+
+function mediaTypeFor(file: string): string {
+  switch (extname(file).toLowerCase()) {
+    case ".md":
+    case ".markdown":
+    case ".mdx":
+      return "text/markdown";
+    case ".html":
+    case ".htm":
+      return "text/html";
+    case ".pdf":
+      return "application/pdf";
+    case ".json":
+      return "application/json";
+    default:
+      return "text/plain";
+  }
 }
 
 function assertDocumentBytes(document: LoadedDocument, maxBytes: number | undefined): void {

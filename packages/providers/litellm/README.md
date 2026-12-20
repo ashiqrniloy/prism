@@ -59,7 +59,7 @@ budget-capped key for local testing. Nothing in this package requires it.
 
 ## Models and discovery
 
-`models()` reads `GET /model/info` once and groups rows by `model_name`. A group is a load-balanced set
+`models()` reads `GET /model/info` once and groups rows by `model_name`. There is no offline catalog: a failed discovery fails `models()`, the kernel describes that call from the bare ref, and it asks again after 60 s. A group is a load-balanced set
 of deployments, so every claim is the conservative one:
 
 - `limits.contextWindow` / `limits.maxOutputTokens`: the **smallest** across the group;

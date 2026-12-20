@@ -17,6 +17,7 @@ import { createHashEmbedder, createMemoryVectorStore, type VectorStore } from "@
 import memorySystem, { createLongTermMemory, createMemory, encodeMemoryNoteMetadata, parseMemoryNoteMetadata } from "../../index.js";
 import { projectResourceId, resolveProjectIdentity } from "../scope/identity.js";
 import { unreadableNoteReason } from "../types.js";
+import { forgetPass } from "./forget-pass.js";
 
 const PROJECT_RESOURCE = projectResourceId(resolveProjectIdentity(process.cwd()));
 const FACTS = ["notes", "prism", ...PROJECT_RESOURCE.split("/"), "facts"];
@@ -89,7 +90,7 @@ function agentFor(root: string, script: readonly (readonly import("@arnilo/prism
     model: { provider: "mock", model: "main" },
     packages: [
       mockProvider(script, { onRequest: (request) => requests.push(request) }),
-      memorySystem({ ltm: { tools: { root }, consolidate: false } }),
+      memorySystem({ ltm: { tools: { root }, consolidate: false }, sleep: {} }),
     ],
   });
 }
@@ -115,8 +116,8 @@ describe("forward-compatible notes (plan 188.11 Task 4)", () => {
         assert.match(reindex.text, /1 unreadable \(version>1: 1;/);
         assert.equal(sha(fileFor(root, FUTURE_ID)?.text), expected, `reindex full=${full}`);
       }
-      await agent.commands.run("memory:maintain", {} as JsonObject, { session });
-      assert.equal(sha(fileFor(root, FUTURE_ID)?.text), expected, "maintain");
+      assert.equal(((await agent.commands.run("memory:sleep", {} as JsonObject, { session })) as { ok: boolean }).ok, true);
+      assert.equal(sha(fileFor(root, FUTURE_ID)?.text), expected, "sleep");
       const status = (await agent.commands.run("memory:status", {} as JsonObject, { session })) as {
         unreadable: number;
         unreadableReasons: Record<string, number>;
@@ -341,6 +342,6 @@ describe("forward-compatible notes (plan 188.11 Task 4)", () => {
     assert.ok(recalled.hits.some((hit) => hit.id === note.id));
     // Id-addressed operations name the missing capability instead of acting on nothing.
     await assert.rejects(fabric.verify(note.id), /requires a getByThread-capable vector store/);
-    await assert.rejects(fabric.maintain(), /maintenance requires scanMetadata/);
+    await assert.rejects(forgetPass(fabric), /forgetting requires scanMetadata/);
   });
 });

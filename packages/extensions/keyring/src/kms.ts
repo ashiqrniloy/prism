@@ -5,7 +5,17 @@ import { DEFAULT_MAX_VAULT_BYTES, DEFAULT_KMS_TIMEOUT_MS, resolveEncryptedCreden
 const IV_BYTES = 12;
 const AUTH_TAG_BYTES = 16;
 const DEK_BYTES = 32;
-export const KMS_ENVELOPE_VERSION = 1 as const;
+/**
+ * The KMS envelope version written today. Version 2 binds associated data (the
+ * `"prism-keyring-kms:v2"` label and the wrapped DEK) into the AES-GCM tag; version 1 had none and
+ * still decrypts.
+ */
+export const KMS_ENVELOPE_VERSION = 2 as const;
+const KMS_AAD_LABEL = "prism-keyring-kms:v2";
+
+function kmsAad(wrappedDekBase64: string): Buffer {
+  return Buffer.from(`${KMS_AAD_LABEL}\u0000${wrappedDekBase64}`, "utf8");
+}
 
 /** Host KMS / HSM wrap-unwrap seam. Never log key material. */
 export interface HostKms {
@@ -14,7 +24,8 @@ export interface HostKms {
 }
 
 export interface KmsEnvelope {
-  readonly version: typeof KMS_ENVELOPE_VERSION;
+  /** `KMS_ENVELOPE_VERSION` (2) when written; 1 is read for envelopes written before associated data. */
+  readonly version: typeof KMS_ENVELOPE_VERSION | 1;
   readonly algorithm: "aes-256-gcm";
   readonly iv: string;
   readonly tag: string;
@@ -35,20 +46,26 @@ export async function encryptWithHostKms(plaintext: Uint8Array, kms: HostKms, op
   if (!Number.isSafeInteger(maxPlaintext) || maxPlaintext < 1) throw new RangeError("maxPlaintextBytes must be a positive safe integer");
   if (plaintext.byteLength > maxPlaintext) throw new RangeError(`Plaintext exceeds ${maxPlaintext} byte limit`);
   const dek = randomBytes(DEK_BYTES);
-  const iv = randomBytes(IV_BYTES);
-  const cipher = createCipheriv("aes-256-gcm", dek, iv);
-  const ciphertext = Buffer.concat([cipher.update(Buffer.from(plaintext)), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  const wrappedDek = await withTimeout(kms.wrapKey(dek, undefined), options.timeoutMs);
-  zero(dek);
-  const envelope: KmsEnvelope = {
-    version: KMS_ENVELOPE_VERSION,
-    algorithm: "aes-256-gcm",
-    iv: iv.toString("base64"),
-    tag: tag.toString("base64"),
-    wrappedDek: Buffer.from(wrappedDek).toString("base64"),
-    ciphertext: ciphertext.toString("base64"),
-  };
+  let envelope: KmsEnvelope;
+  try {
+    // Wrap first: the wrapped DEK is part of the associated data.
+    const wrappedDek = Buffer.from(await withTimeout(kms.wrapKey(dek, undefined), options.timeoutMs)).toString("base64");
+    const iv = randomBytes(IV_BYTES);
+    const cipher = createCipheriv("aes-256-gcm", dek, iv);
+    cipher.setAAD(kmsAad(wrappedDek));
+    const ciphertext = Buffer.concat([cipher.update(Buffer.from(plaintext)), cipher.final()]);
+    envelope = {
+      version: KMS_ENVELOPE_VERSION,
+      algorithm: "aes-256-gcm",
+      iv: iv.toString("base64"),
+      tag: cipher.getAuthTag().toString("base64"),
+      wrappedDek,
+      ciphertext: ciphertext.toString("base64"),
+    };
+  } finally {
+    // A throwing or timed-out wrap leaves no key material behind.
+    zero(dek);
+  }
   if (Buffer.byteLength(JSON.stringify(envelope), "utf8") > fileCap) {
     throw new RangeError(`KMS envelope exceeds ${fileCap} byte limit`);
   }
@@ -56,7 +73,7 @@ export async function encryptWithHostKms(plaintext: Uint8Array, kms: HostKms, op
 }
 
 export async function decryptWithHostKms(envelope: KmsEnvelope, kms: HostKms, options: HostKmsCryptoOptions = {}): Promise<Buffer> {
-  if (envelope.version !== KMS_ENVELOPE_VERSION || envelope.algorithm !== "aes-256-gcm") {
+  if ((envelope.version !== KMS_ENVELOPE_VERSION && envelope.version !== 1) || envelope.algorithm !== "aes-256-gcm") {
     throw new CredentialDecryptError("Unsupported KMS envelope");
   }
   const maxPlaintext = options.maxPlaintextBytes ?? DEFAULT_MAX_VAULT_BYTES;
@@ -72,6 +89,7 @@ export async function decryptWithHostKms(envelope: KmsEnvelope, kms: HostKms, op
     dek = Buffer.from(await withTimeout(kms.unwrapKey(wrappedDek, undefined), options.timeoutMs));
     if (dek.byteLength !== DEK_BYTES) throw new CredentialDecryptError("Invalid unwrapped DEK length");
     const decipher = createDecipheriv("aes-256-gcm", dek, iv);
+    if (envelope.version === KMS_ENVELOPE_VERSION) decipher.setAAD(kmsAad(envelope.wrappedDek));
     decipher.setAuthTag(tag);
     const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
     if (plaintext.byteLength > maxPlaintext) throw new CredentialDecryptError("Plaintext exceeds limit");

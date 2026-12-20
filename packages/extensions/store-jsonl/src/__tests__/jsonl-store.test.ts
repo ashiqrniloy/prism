@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFile, mkdtemp, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, mkdtemp, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "bun:test";
@@ -477,6 +477,83 @@ describe("jsonl session store", () => {
     });
   });
 
+  describe("entry lookup cache", () => {
+    it("gets an appended or batched entry without scanning other files", async () => {
+      const dir = await tempDir();
+      const store = createJsonlSessionStore({ dir });
+      const single = entry("single", "z1");
+      const batch = entry("batch", "z2");
+      await store.append(single);
+      await store.appendMany!([batch]);
+      await mkdir(join(dir, "a.jsonl"));
+      const before = fileReads(store);
+      assert.deepEqual(await store.get!("single"), single);
+      assert.deepEqual(await store.get!("batch"), batch);
+      assert.equal(fileReads(store), before);
+      await appendFile(join(dir, "z1.jsonl"), `${JSON.stringify(entry("next", "z1"))}\n`);
+      assert.deepEqual(await store.get!("single"), single);
+      assert.equal(fileReads(store), before + 1);
+    });
+
+    it("scans for a cold ID and indexes the sessions it reads", async () => {
+      const dir = await tempDir();
+      const writer = createJsonlSessionStore({ dir });
+      const last = entry("last", "z1");
+      await writer.append(entry("first", "b1"));
+      await writer.append(last);
+      const store = createJsonlSessionStore({ dir });
+      assert.deepEqual(await store.get!("last"), last);
+      assert.equal(fileReads(store), 2);
+      await mkdir(join(dir, "a.jsonl"));
+      assert.equal((await store.get!("first"))?.sessionId, "b1");
+      assert.deepEqual(await store.get!("last"), last);
+      assert.equal(fileReads(store), 2);
+    });
+
+    it("retains 64 of 70 sessions and refreshes recency on lookup", async () => {
+      const dir = await tempDir();
+      const store = createJsonlSessionStore({ dir, maxCachedSessions: 64 });
+      for (let index = 0; index < 70; index++) {
+        const sessionId = `s${String(index).padStart(2, "0")}`;
+        await store.append(entry(sessionId, sessionId));
+        if (index === 63) assert.equal((await store.get!("s00"))?.id, "s00");
+      }
+      for (let index = 7; index < 70; index++) {
+        const id = `s${String(index).padStart(2, "0")}`;
+        assert.equal((await store.get!(id))?.id, id);
+      }
+      assert.equal((await store.get!("s00"))?.id, "s00");
+      assert.equal(fileReads(store), 0);
+      // The evicted IDs take the cold path, which encounters the earlier unreadable session.
+      await mkdir(join(dir, "a.jsonl"));
+      for (const id of ["s01", "s02", "s03", "s04", "s05", "s06"]) {
+        await assert.rejects(() => store.get!(id), /a\.jsonl/);
+      }
+    });
+
+    it("clears the cached IDs on delete and on an external rewrite", async () => {
+      const dir = await tempDir();
+      const store = createJsonlSessionStore({ dir });
+      const old = entry("old", "z1");
+      await store.append(old);
+      const updated = entry("updated", "z1");
+      await writeFile(join(dir, "z1.jsonl"), `${JSON.stringify(updated)}\n`);
+      const other = entry("old", "z2");
+      await writeFile(join(dir, "z2.jsonl"), `${JSON.stringify(other)}\n`);
+      assert.deepEqual(await store.get!("old"), other);
+      assert.equal(await deleteOne(store, "z1"), true);
+      assert.equal(await store.get!("updated"), undefined);
+      assert.deepEqual(await store.get!("old"), other);
+    });
+
+    it("validates the cache size at the factory boundary", async () => {
+      const dir = await tempDir();
+      for (const maxCachedSessions of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+        assert.throws(() => createJsonlSessionStore({ dir, maxCachedSessions }), /maxCachedSessions/);
+      }
+    });
+  });
+
   it("blocks append when the file contains shape-invalid lines", async () => {
     const dir = await tempDir();
     const badShape = JSON.stringify({
@@ -558,6 +635,35 @@ describe("jsonl session store", () => {
       (error: unknown) => isSessionAppendConflict(error) && error.conflict.idempotencyDuplicate === true,
     );
     await reopened.append(entry("e2", "s1"), { idempotencyKey: "k2" });
+  });
+
+  it("does not record an idempotency key when the entry write fails", async () => {
+    const dir = await tempDir();
+    const store = createJsonlSessionStore({ dir });
+    const path = join(dir, "s1.jsonl");
+    const parent = entry("b1", "s1");
+    const child = entry("b2", "s1", { parentId: "b1" });
+    const options = { expectedParentId: "b1", tip: true, idempotencyKey: "run-1" };
+    await store.append(parent);
+    if (process.getuid?.() === 0 || process.platform === "win32") {
+      // Where chmod cannot block the write, fail serialization before any bytes reach the file.
+      await assert.rejects(() => store.append({ ...child, data: { invalid: 1n } }, options), TypeError);
+    } else {
+      await chmod(path, 0o444);
+      try {
+        await assert.rejects(() => store.append(child, options), { code: "EACCES" });
+      } finally {
+        await chmod(path, 0o644);
+      }
+    }
+    assert.deepEqual(await store.list("s1"), [parent]);
+    assert.ok(!(await readdir(dir)).includes(".idempotency.json"));
+    await store.append(child, options);
+    assert.deepEqual(await store.list("s1"), [parent, child]);
+    await assert.rejects(
+      () => store.append(child, options),
+      (error: unknown) => isSessionAppendConflict(error) && error.conflict.idempotencyDuplicate === true,
+    );
   });
 
   it("throws SessionAppendConflictError when expectedParentId does not exist", async () => {

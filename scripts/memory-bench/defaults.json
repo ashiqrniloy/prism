@@ -72,9 +72,7 @@
             "budgetTokens": 300,
             "maxPerTurn": 2
           },
-          "scope": {
-            "maxTokens": 400
-          },
+          "scope": false,
           "exemplar": false
         },
         "probation": {

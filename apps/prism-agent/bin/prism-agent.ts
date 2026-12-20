@@ -1,14 +1,8 @@
 import { formatUsage, parseArgs, UsageError } from "../src/cli/args.js";
-import type { LineIO } from "../src/cli/jsonl.js";
+import { streamLineIO } from "../src/cli/jsonl.js";
 
-const io: LineIO = {
-  write(line) {
-    process.stdout.write(line);
-  },
-  writeError(text) {
-    process.stderr.write(text.endsWith("\n") ? text : `${text}\n`);
-  },
-};
+// stdout waits on `drain` when the pipe is full; the process ends by exit code, so nothing queued is lost.
+const io = streamLineIO(process.stdout, process.stderr);
 
 let code = 2;
 try {
@@ -19,12 +13,8 @@ try {
   else if (args.command === "schedule") code = await (await import("../src/cli/schedule.js")).scheduleCommand(args, io);
   else code = await (await import("../src/cli/acp.js")).acpCommand(args, io);
 } catch (error) {
-  if (error instanceof UsageError) {
-    io.writeError(formatUsage());
-    code = 2;
-  } else {
-    io.writeError(error instanceof Error ? error.message : String(error));
-    code = 1;
-  }
+  if (!(error instanceof UsageError)) throw error;
+  io.writeError(formatUsage());
+  code = 2;
 }
-process.exit(code);
+process.exitCode = code;

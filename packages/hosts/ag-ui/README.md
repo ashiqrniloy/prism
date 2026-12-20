@@ -62,12 +62,27 @@ await handler.close();
 - **Retried provider attempts:** a `turn.completed` with `error` is not a `RUN_ERROR` (the run may retry it; a final failure arrives as `run.failed`). The mapper ends the failed attempt's text and reasoning messages, and the retry's `turn.started` emits a `prism.retry` custom event (with `includeCustomEvents`) whose `discardMessageIds` names them, since AG-UI cannot retract text.
 - **Narrow-only session ownership:** `createAgUiHandler` passes `authorization.ownership` both when opening the session (`agent.session({ id: threadId, create, ownership: authorization.ownership })`) and on `session.stream` / `session.resume`. A session open happens before the SSE response starts.
 - **Indistinguishable `404` on absent or foreign sessions:** `SessionNotFoundError` and `OwnershipScopeError` map to `404 ERR_PRISM_AG_UI_NOT_FOUND` (`{"error":{"code":"ERR_PRISM_AG_UI_NOT_FOUND","message":"Session not found"}}`) before the SSE stream opens, so a response never distinguishes an absent thread from another user's thread.
-- **Scoped pending interrupts:** the handler's in-memory `pending` interrupt map records `authorization.ownership` alongside `threadId` and `approvalId`. A resume request from a different ownership scope is rejected before any session open as a foreign interrupt (`400 ERR_PRISM_AG_UI_INPUT`, matching a wrong `threadId`).
+- **Durable interrupts:** a resume reads its interrupts from the thread session's stored `suspended_run` entry (the kernel's `pendingSuspensionOf`, through the kit's `pendingFromSuspension`), not from handler memory. An interrupt id is `<runId>:<version>:<index>` of that suspension, so a resume works on a new handler after a restart or on another replica over the same store, and the handler keeps nothing per suspension. The thread is opened with the caller's ownership first, so a resume from another scope is the same `404 ERR_PRISM_AG_UI_NOT_FOUND` as an absent thread; an interrupt id that does not match the stored suspension (stale, foreign, repeated) is `400 ERR_PRISM_AG_UI_INPUT` "Resume does not match the pending interrupt". A resume costs one branch read, from the open handle's cached branch when the thread is open.
 - **Thread-id squatting avoidance:** because `create: true` on a `threadId` already owned by another scope fails closed with `404 ERR_PRISM_AG_UI_NOT_FOUND`, multi-user hosts should generate `threadId` values on the server or namespace client-supplied ids by principal/scope (for example `${tenantId}:${userId}:${clientThreadId}`).
 
 ## Limits and security
 
-Defaults / hard: request/event/state/activity/reasoning/raw 64 KiB / 1 MiB; input 128 / 1024 messages, 32 / 256 tools/contexts, 8 / 64 interrupts, 16 / 64 media parts; patches 128 / 4096 operations; JSON depth 16 / 64, properties 128 / 4096, arrays 512 / 8192; replay 100 / 500 records; queue 4096 / 4096 events (a lagging client's adjacent deltas are coalesced; overflow fails the stream and the run still settles); stream 10,000 / 100,000 events and 10 / 64 MiB; request wall time 120 seconds / 30 minutes. SSE only; WebSocket/protobuf/push stay undeclared. Overflow closes with a bounded error. Resume decisions are bounded to 128 entries, 8 KiB reasons, and 64 KiB payloads before the kernel re-validates them.
+Input bounds apply per message: `maxJsonProperties` (default 128) and `maxInputTextBytes` (default 64 KiB) bound each entry of `messages` on its own, and a refusal names it (`413 ERR_PRISM_AG_UI_LIMIT` "messages[2] exceeds maxJsonProperties"). `maxInputTotalBytes` (default 1 MiB) bounds all messages together and `maxInputMessages` (default 128) their count. `maxRequestBytes` (default 64 KiB) still bounds the whole body, so a host that accepts long histories raises it with `maxInputTotalBytes`:
+
+```ts
+createAgUiHandler(agent, { authorize, limits: { maxRequestBytes: 1_048_576, maxInputMessages: 128, maxInputTotalBytes: 1_048_576 } });
+```
+
+A first run and a resume use the same session-run options: non-interactive approvals (a gated tool suspends the run into an interrupt), `maxQueuedEvents`, and coalescing overflow.
+
+Every limit is host-set: the value you pass to `limits` is the cap, with no hidden ceiling above it (plan 239), and a value below the minimum (1, or 1 KiB for byte limits; 16 bytes for `maxTextBytes`/`maxErrorBytes`) throws `ERR_PRISM_AG_UI_LIMIT` at construction. Defaults:
+
+- Request: body 64 KiB; 128 messages, 64 KiB text per message, 1 MiB all messages; 32 tools and 32 contexts (16 KiB each); 8 interrupts; 16 media parts (64 KiB each); state 64 KiB, 128 patch operations; JSON depth 16, 128 properties, 512 array items; cursor 4 KiB; request wall time 120 seconds.
+- Stream: event, activity, reasoning and raw event 64 KiB; text 64 KiB, errors 8 KiB; replay 100 records; queue 4,096 events (a lagging client's adjacent deltas are coalesced; overflow fails the stream and the run still settles); 10,000 events and 10 MiB per stream. Overflow closes with a bounded `RUN_ERROR`.
+- Sessions: a thread's handle closes after 15 minutes idle; 256 open handles per handler.
+- Resume: each decision matches a distinct pending interrupt of the thread's stored suspension, so the count is bounded by the agent's `ceilings.pendingDecisions`; a payload is exactly `{ outcome }` and at most 64 KiB.
+
+SSE only; WebSocket, protobuf and push stay undeclared.
 
 Run the demos with `bun examples/ag-ui-server.ts` (approval interrupt/resume), `bun examples/ag-ui-a2ui.ts` (A2UI painting), and `bun examples/ag-ui-mcp-apps.ts` (MCP Apps proxy).
 

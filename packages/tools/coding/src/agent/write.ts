@@ -18,6 +18,7 @@ import { Buffer } from "node:buffer";
 import { mkdir as fsMkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { JsonObject, ToolDefinition, ToolExecutionContext, ToolResult } from "@arnilo/prism";
+import { type CodingToolRootsOptions, linksFor, resolveToolPath } from "../paths.js";
 import { atomicWriteUtf8File } from "./atomic-write.js";
 import { CODING_LOCAL_EFFECT } from "./effects.js";
 import type { ExecutionPolicy } from "./execution-policy.js";
@@ -25,7 +26,6 @@ import { enforceExecutionPolicy } from "./execution-policy.js";
 import { withFileMutationQueue } from "./file-mutation-queue.js";
 import type { CodingLifecycleEvent } from "./lifecycle-events.js";
 import { DEFAULT_MAX_WRITE_BYTES, validateCodingLimit } from "./limits.js";
-import { resolveToCwd } from "./path-utils.js";
 import { type ReadBeforeWriteOptions, refuseReadBeforeWrite } from "./read-path-set.js";
 
 /**
@@ -39,7 +39,7 @@ export interface WriteOperations {
   mkdir: (dir: string, options?: { signal?: AbortSignal }) => Promise<void>;
 }
 
-export interface WriteToolOptions extends ReadBeforeWriteOptions {
+export interface WriteToolOptions extends ReadBeforeWriteOptions, CodingToolRootsOptions {
   /** Structured pre-execution policy checked before filesystem writes. */
   executionPolicy?: ExecutionPolicy;
   /** Custom operations backend (default: local filesystem). */
@@ -70,6 +70,7 @@ function countLines(content: string): number {
 }
 
 export function createWriteTool(cwd: string, options?: WriteToolOptions): ToolDefinition {
+  const containment = { roots: options?.roots, links: linksFor(options?.operations) };
   const ops = options?.operations ?? defaultWriteOperations;
   const maxInputBytes = validateCodingLimit("maxInputBytes", options?.maxInputBytes ?? DEFAULT_MAX_WRITE_BYTES);
   const guard = options?.requireReadBeforeWrite === true;
@@ -116,7 +117,9 @@ export function createWriteTool(cwd: string, options?: WriteToolOptions): ToolDe
       }
 
       try {
-        const absolutePath = resolveToCwd(path, cwd);
+        const resolved = await resolveToolPath("write", path, cwd, containment);
+        if (!resolved.ok) return errorResult(toolCallId, resolved.message);
+        const absolutePath = resolved.path;
 
         const policyCheck = await enforceExecutionPolicy(
           options?.executionPolicy,
@@ -134,7 +137,7 @@ export function createWriteTool(cwd: string, options?: WriteToolOptions): ToolDe
         if (!policyCheck.allowed) return policyCheck.result;
         const allowedPath = policyCheck.action.paths?.[0] ?? absolutePath;
 
-        const rbwRefusal = refuseReadBeforeWrite("write", path, allowedPath, options, force);
+        const rbwRefusal = refuseReadBeforeWrite("write", path, allowedPath, options, force, context.sessionId);
         if (rbwRefusal) return errorResult(toolCallId, rbwRefusal);
 
         const dir = dirname(allowedPath);

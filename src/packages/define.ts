@@ -9,7 +9,7 @@ import type {
 } from "./api.js";
 import { isCapability } from "./capabilities.js";
 import { PackageLoadError } from "./errors.js";
-import { assertJsonSchemaSupported, type JsonSchema } from "./schema.js";
+import { assertJsonSchemaSupported, configAuthorityKeys, type JsonSchema } from "./schema.js";
 import { isValidVersion, parseRange } from "./semver.js";
 
 /** Owners the kernel uses for itself: `AgentConfig.hooks` is `host`, session packs are `kernel`. */
@@ -99,6 +99,7 @@ function validate(input: PackageDefinitionInput<any>): void {
     // Fails with `config_schema_unsupported` now rather than at the first load.
     try {
       assertJsonSchemaSupported(input.config as JsonSchema);
+      configAuthorityKeys(input.config as JsonSchema);
     } catch (error) {
       if (error instanceof PackageLoadError)
         throw new PackageLoadError(error.code, `Package ${name}: ${error.message}`, {
@@ -108,6 +109,35 @@ function validate(input: PackageDefinitionInput<any>): void {
       throw error;
     }
   }
+}
+
+/** Every field `definePackage` accepts except `setup`. Adding a field to the input type without listing it fails to compile. */
+const DEFINITION_FIELDS = [
+  "name",
+  "version",
+  "description",
+  "requires",
+  "capabilities",
+  "capabilitiesFor",
+  "config",
+] as const satisfies readonly Exclude<keyof PackageDefinitionInput<any>, "setup">[];
+type MissingDefinitionField = Exclude<Exclude<keyof PackageDefinitionInput<any>, "setup">, (typeof DEFINITION_FIELDS)[number]>;
+const _everyDefinitionField: [MissingDefinitionField] extends [never] ? true : never = true;
+void _everyDefinitionField;
+
+/**
+ * The definition fields of `source` (a definition from this or another copy of the kernel, or any object shaped
+ * like one), without `setup`. The kernel's rebuilders (`toPackageDefinition`, the conformance wrapper) spread it
+ * into `definePackage`, so every field is copied and `definePackage` validates them. Absent fields are omitted.
+ * Internal: not exported from the package root.
+ */
+export function definitionFields(source: object): Omit<PackageDefinitionInput<any>, "setup"> {
+  const out: Record<string, unknown> = {};
+  for (const key of DEFINITION_FIELDS) {
+    const value = (source as Record<string, unknown>)[key];
+    if (value !== undefined) out[key] = value;
+  }
+  return out as unknown as Omit<PackageDefinitionInput<any>, "setup">;
 }
 
 /**

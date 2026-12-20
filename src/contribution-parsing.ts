@@ -151,7 +151,7 @@ class FrontmatterParser {
       this.fail(`unsupported frontmatter syntax ${JSON.stringify(first)}`, line);
     }
     if (first === "|" || first === ">") return this.parseBlockScalar(text, parentIndent, line);
-    if (first === "'" || first === '"') return this.parseQuoted(text, parentIndent, line);
+    if (first === "'" || first === '"') return this.parseQuoted(text, line, parentIndent);
     if (first === "[") return this.parseFlowSequence(text, line);
     return this.parsePlain(text, parentIndent);
   }
@@ -183,7 +183,9 @@ class FrontmatterParser {
     return chompBlockScalar(text, chomp);
   }
 
-  private parseQuoted(text: string, parentIndent: number, line: number): string {
+  /** Decodes a quoted scalar. With `parentIndent` it may continue on more-indented lines (block
+   *  context); without it (a flow-sequence item) it must close on `text`. */
+  private parseQuoted(text: string, line: number, parentIndent?: number): string {
     const quote = text[0];
     let segment = text;
     let at = 1;
@@ -226,15 +228,22 @@ class FrontmatterParser {
         out += char;
         at++;
       }
-      if (this.index >= this.lines.length) this.fail("unterminated quoted scalar", line);
+      if (parentIndent === undefined || this.index >= this.lines.length) this.fail("unterminated quoted scalar", line);
       const continuation = this.lines[this.index];
-      if (this.indentation(continuation, this.index) <= parentIndent) this.fail("unterminated quoted scalar", line);
+      // Fold the line break (a blank line keeps one newline), then decode the continuation itself.
+      if (continuation.trim() === "") {
+        this.index++;
+        out += "\n";
+        segment = "";
+        at = 0;
+        continue;
+      }
+      const indent = this.indentation(continuation, this.index);
+      if (indent <= parentIndent) this.fail("unterminated quoted scalar", line);
       this.index++;
-      const trimmed = continuation.trim();
-      if (trimmed === "") out += "\n";
-      else out += out.length === 0 || out.endsWith("\n") ? trimmed : ` ${trimmed}`;
+      if (out.length > 0 && !out.endsWith("\n")) out += " ";
       segment = continuation;
-      at = this.indentation(continuation, this.index - 1);
+      at = indent;
     }
   }
 
@@ -252,52 +261,8 @@ class FrontmatterParser {
     if (first === "&" || first === "*" || first === "!" || first === "[" || first === "{" || first === "%") {
       this.fail("unsupported syntax in flow sequence", line);
     }
-    if (first === "'" || first === '"') return this.decodeQuoted(item, line);
+    if (first === "'" || first === '"') return this.parseQuoted(item, line);
     return item;
-  }
-
-  private decodeQuoted(text: string, line: number): string {
-    const quote = text[0];
-    let out = "";
-    let at = 1;
-    while (at < text.length) {
-      const char = text[at];
-      if (quote === "'") {
-        if (char === "'") {
-          if (text[at + 1] === "'") {
-            out += "'";
-            at += 2;
-            continue;
-          }
-          this.assertQuotedEnd(text.slice(at + 1), line);
-          return out;
-        }
-        out += char;
-        at++;
-        continue;
-      }
-      if (char === "\\") {
-        const next = text[at + 1];
-        if (next === undefined) this.fail("unterminated escape in quoted scalar", line);
-        if (next === "u") {
-          const hex = text.slice(at + 2, at + 6);
-          if (!/^[0-9a-fA-F]{4}$/.test(hex)) this.fail("invalid unicode escape in quoted scalar", line);
-          out += String.fromCharCode(Number.parseInt(hex, 16));
-          at += 6;
-          continue;
-        }
-        out += decodeEscape(next);
-        at += 2;
-        continue;
-      }
-      if (char === '"') {
-        this.assertQuotedEnd(text.slice(at + 1), line);
-        return out;
-      }
-      out += char;
-      at++;
-    }
-    this.fail("unterminated quoted scalar", line);
   }
 
   private parsePlain(text: string, parentIndent: number): string {
@@ -487,6 +452,15 @@ function parentDirName(path: string): string {
 }
 
 const NAME_RE = /^[A-Za-z0-9 _-]+$/;
+/** The longest skill name a `SKILL.md` or `skills.register` accepts (plan 253 Task 12). */
+const MAX_SKILL_NAME_LENGTH = 64;
+/** Why `name` is not a skill name (letters, digits, space, `_`, `-`; at most 64 characters), or `undefined`.
+ *  The echoed name is cut, so a huge name cannot flood an error line. */
+export function invalidSkillName(name: string): string | undefined {
+  if (name.length <= MAX_SKILL_NAME_LENGTH && NAME_RE.test(name)) return undefined;
+  const shown = name.length > MAX_SKILL_NAME_LENGTH ? `${name.slice(0, MAX_SKILL_NAME_LENGTH)}…` : name;
+  return `${JSON.stringify(shown)} (letters, digits, space, _ and -, at most ${MAX_SKILL_NAME_LENGTH} characters)`;
+}
 const REQUIRES_TOOLS_KEY = "prism-requires-tools";
 const MAX_REQUIRED_TOOLS = 32;
 /** A tool name as `requiresTools` accepts it: letters, digits, `_`, `-`, `.` and `:` (`memory.recall`, MCP names). */
@@ -520,9 +494,8 @@ function parseRequiresTools(front: Map<string, unknown>, path: string): readonly
 export function parseSkillFile(text: string, path: string): Skill {
   const { front, body } = splitFrontmatter(text, path);
   const name = String(front.get("name") ?? "").trim() || parentDirName(path);
-  if (!NAME_RE.test(name)) {
-    throw new Error(`Invalid skill name in ${path}: ${JSON.stringify(name)}`);
-  }
+  const invalid = invalidSkillName(name);
+  if (invalid) throw new Error(`Invalid skill name in ${path}: ${invalid}`);
   const description = front.has("description") ? String(front.get("description")) : undefined;
   const toolNamesValue = front.get("toolNames") ?? front.get("tools");
   const toolNames = Array.isArray(toolNamesValue) ? (toolNamesValue as string[]) : undefined;

@@ -23,7 +23,7 @@ import { toolsCoding } from "@arnilo/prism-tools/coding";
  * The second agent sets `disable: { tools: ["shell"] }`: `shell` is gone from the tool list and a
  * scripted call to it is blocked as an unknown tool without starting.
  * Imports only public package entry points and `@arnilo/prism/testing`; no credential, no network.
- * Run: npm run build:core && node examples/coding-approval.ts
+ * Run: bun examples/coding-approval.ts
  */
 
 const MODEL = { provider: "mock", model: "demo" } as const;

@@ -158,16 +158,24 @@ describe("redaction single-pass fast path", () => {
   // Must stay >= SINGLE_PASS_MIN_CHARS (16 KB) so the fast path is actually engaged.
   const FAST_PATH_CHARS = 16 * 1024;
   const filler = (chars: number) => "z".repeat(chars);
+  // The contract (plan 257 Task 14): deduplicated needles, longest first; a needle under 8
+  // characters only as a whole token, a longer one anywhere.
   const orderedLoop = (text: string, needles: readonly string[]) =>
-    needles.reduce((current, secret) => current.split(secret).join("[REDACTED]"), text);
+    [...new Set(needles)]
+      .sort((a, b) => b.length - a.length)
+      .reduce((current, secret) => {
+        if (secret.length >= 8) return current.split(secret).join("[REDACTED]");
+        const escaped = secret.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        return current.replace(new RegExp(`(?<![A-Za-z0-9])${escaped}(?![A-Za-z0-9])`, "g"), "[REDACTED]");
+      }, text);
 
-  it("keeps ordered split/join semantics wherever a single scan would diverge", () => {
-    // First mention wins over leftmost position: "bc" is replaced first, so the leading "a" survives.
-    assert.equal(redactSecrets("abc", ["bc", "ab"]), "a[REDACTED]");
-    // Containment: the shorter needle is replaced first, leaving the leading "x".
-    assert.equal(redactSecrets("xab", ["ab", "xab"]), "x[REDACTED]");
-    // A needle that occurs inside the placeholder is redacted again by the later pass.
-    assert.equal(redactSecrets("[REDACTED]", ["[REDACTED]", "RED"]), "[[REDACTED]ACTED]");
+  it("keeps ordered semantics wherever a single scan would diverge", () => {
+    // Longest first, whatever the input order: the overlap is one placeholder.
+    assert.equal(redactSecrets("abcdefghijkl", ["efghijklm", "abcdefghij"]), "[REDACTED]kl");
+    // Containment: the longer needle runs first, so no leading "x" survives.
+    assert.equal(redactSecrets("xabcdefgh", ["abcdefgh", "xabcdefgh"]), "[REDACTED]");
+    // A short needle inside the placeholder is not a whole token, so the placeholder stays intact.
+    assert.equal(redactSecrets("[REDACTED]", ["RED", "[REDACTED]"]), "[REDACTED]");
   });
 
   it("treats needles as literals, never as regex patterns", () => {
@@ -179,7 +187,7 @@ describe("redaction single-pass fast path", () => {
   });
 
   it("filters empty needles, keeps whitespace needles, and renumbers colliding keys", () => {
-    assert.equal(redactSecrets("a b", ["", " "]), "a[REDACTED]b");
+    assert.equal(redactSecrets("- -", ["", " "]), "-[REDACTED]-");
     assert.deepEqual(redactSecrets({ "sk-1": "v", "[REDACTED]": "w" }, ["sk-1"]), {
       "[REDACTED]": "v",
       "[REDACTED]__2": "w",
@@ -223,6 +231,40 @@ describe("redaction single-pass fast path", () => {
         const big = randomText(alphabet, FAST_PATH_CHARS + 512);
         assert.equal(redactSecrets(big, needles), orderedLoop(big, needles), `alphabet ${alphabet} round ${round}`);
       }
+    }
+  });
+});
+
+describe("redactSecrets ordering and short needles (plan 257 Task 14)", () => {
+  it("prefix_secret_does_not_leave_the_longer_tail", () => {
+    assert.equal(redactSecrets("token abcd1234wxyz", ["abcd1234", "abcd1234wxyz"]), "token [REDACTED]");
+    assert.equal(redactSecrets("token abcd1234wxyz", ["abcd1234wxyz", "abcd1234"]), "token [REDACTED]");
+    assert.equal(redactSecrets("x abcd1234wxyz and abcd1234", ["abcd1234", "abcd1234", "abcd1234wxyz"]), "x [REDACTED] and [REDACTED]");
+  });
+
+  it("short_secret_is_redacted_only_as_a_token", () => {
+    assert.equal(redactSecrets("banana a", ["a"]), "banana [REDACTED]");
+    assert.equal(redactSecrets("pin=4821;", ["4821"]), "pin=[REDACTED];");
+    assert.equal(redactSecrets("a14821 48219 4821", ["4821"]), "a14821 48219 [REDACTED]");
+    assert.deepEqual(redactSecrets({ k: "pw", note: "the pw is pw" }, ["pw"]), { k: "[REDACTED]", note: "the [REDACTED] is [REDACTED]" });
+    // 8 characters and up still match anywhere, inside words included.
+    assert.equal(redactSecrets("xxabcd1234yy", ["abcd1234"]), "xx[REDACTED]yy");
+  });
+
+  it("single_pass_and_sequential_agree", () => {
+    const filler = "z".repeat(16 * 1024 + 64);
+    const fixtures: string[][] = [
+      ["abcd1234", "abcd1234wxyz"],
+      ["sk-live-alpha-0123456789", "pw", "sk-live-beta-9876543210"],
+      ["sk-live-alpha-0123456789", "sk-live-beta-9876543210", "token=gamma"],
+      ["a", "abcd1234wxyz", "abcd1234"],
+    ];
+    for (const needles of fixtures) {
+      const body = `start abcd1234wxyz pw sk-live-alpha-0123456789 a banana sk-live-beta-9876543210 token=gamma end `;
+      const small = redactSecrets(body, needles) as string;
+      const large = redactSecrets(`${body}${filler}`, needles) as string;
+      assert.equal(large, `${small}${filler}`, needles.join(","));
+      for (const needle of needles) if (needle.length >= 8) assert.ok(!small.includes(needle), needle);
     }
   });
 });

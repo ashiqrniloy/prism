@@ -1,19 +1,19 @@
-import type { JsonObject } from "@arnilo/prism";
+import type { JsonObject, JsonValue } from "@arnilo/prism";
 import type { Pool, PoolClient, PoolConfig } from "pg";
 import { assertAccessConstraint, assertAccessGrants, assertAuthorizationTenant } from "../acl.js";
 import { ASSOCIATION_INDEX_VERSION, associationNodes, associationNoteId } from "../association.js";
 import { resolveDirectoryAsOf, resolveDirectoryLimit } from "../directory.js";
 import { MemoryLexicalIndexRebuildingError, MemoryValidationError } from "../errors.js";
-import { lexicalFieldTerms, lexicalFields, lexicalQueryTerms } from "../lexical.js";
+import { LEXICAL_ANALYZER_VERSION, lexicalFields, lexicalFieldTerms, lexicalQueryTerms } from "../lexical.js";
 import { assertInvalidationBatch, assertShareGrant, HARD_LINEAGE_EDGES } from "../lineage.js";
 import { decodeMemoryCursor, decodeMetadataCursor, encodeMemoryCursor, encodeMetadataCursor } from "../pagination.js";
 import { normalizeImportance } from "../scoring.js";
 import type {
   LexicalStats,
   MemoryConsent,
+  MemoryInvalidationRecord,
   MemoryLexicalCandidate,
   MemoryLexicalMatch,
-  MemoryInvalidationRecord,
   MemoryScope,
   MemoryShareGrant,
   MemoryVectorHit,
@@ -22,6 +22,7 @@ import type {
   MemoryVectorRecord,
   RagAccessConstraint,
   ScopeCounterKey,
+  ScopeMarkKey,
   StoreDenial,
   VectorDeleteFilter,
   VectorLexicalQuery,
@@ -35,8 +36,10 @@ import {
   assertNotAborted,
   assertRecordEmbedding,
   assertTextLimit,
+  encodeScopeMark,
   requireNonEmptyString,
   requireScope,
+  scopeMarkArgs,
 } from "../util.js";
 import { buildMemoryDdl, buildVectorSearchDdl, DEFAULT_MEMORY_SCHEMA, DEFAULT_VECTOR_TABLE } from "./postgres-ddl.js";
 import { qualifyTable, quoteIdentifier, validateIdentifier } from "./postgres-identifiers.js";
@@ -149,6 +152,7 @@ export async function createPostgresMemoryStores(options: PostgresMemoryStoresOp
     invalidationTable: `${quoteIdentifier(schema)}.${quoteIdentifier(`${DEFAULT_VECTOR_TABLE}_invalidation`)}`,
     shareGrantTable: `${quoteIdentifier(schema)}.${quoteIdentifier(`${DEFAULT_VECTOR_TABLE}_share_grant`)}`,
     scopeCounterTable: `${quoteIdentifier(schema)}.${quoteIdentifier(`${DEFAULT_VECTOR_TABLE}_scope_counter`)}`,
+    scopeMarkTable: `${quoteIdentifier(schema)}.${quoteIdentifier(`${DEFAULT_VECTOR_TABLE}_scope_mark`)}`,
     maxEntryTextChars,
     dimensions,
     ...lexical,
@@ -221,6 +225,8 @@ interface VectorTableDeps {
   readonly invalidationTable: string;
   readonly shareGrantTable: string;
   readonly scopeCounterTable: string;
+  /** Per-resource JSON marks (plan 221 Task 2). */
+  readonly scopeMarkTable: string;
   readonly maxEntryTextChars: number;
   readonly dimensions?: number;
   /** True when the analyzed lexical columns exist, including on a store opened with migrations disabled. */
@@ -478,8 +484,30 @@ function requireScanScope(query: VectorScanMetadataQuery): { readonly tenantId: 
 }
 
 function requireCounterKey(key: ScopeCounterKey): [string, string, string] {
-  if (key.name !== "sessions") throw new MemoryValidationError("unknown scope counter name");
+  if (key.name !== "sessions" && key.name !== "changes") throw new MemoryValidationError("unknown scope counter name");
   return [requireNonEmptyString(key.tenantId, "tenantId"), requireNonEmptyString(key.resourceId, "resourceId"), key.name];
+}
+
+/**
+ * The change sequence (plan 221 Task 2): one tick per write call per resource, after the write. A reader that sees the
+ * counter before the tick sees the write again on its next pass, so the order never loses a change.
+ */
+async function bumpPostgresChanges(
+  q: { query(sql: string, params?: unknown[]): Promise<unknown> },
+  counterTable: string,
+  resources: Iterable<readonly [string, string]>,
+): Promise<void> {
+  const seen = new Set<string>();
+  for (const [tenantId, resourceId] of resources) {
+    const key = `${tenantId}\u0000${resourceId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    await q.query(
+      `INSERT INTO ${counterTable} (tenant_id, resource_id, name, value) VALUES ($1, $2, 'changes', 1)
+       ON CONFLICT (tenant_id, resource_id, name) DO UPDATE SET value = ${counterTable}.value + 1`,
+      [tenantId, resourceId],
+    );
+  }
 }
 
 function idsPredicate(ids: readonly string[] | undefined, params: unknown[]): string {
@@ -660,6 +688,11 @@ function createVectorMethods(q: Queryable, deps: VectorTableDeps): PostgresVecto
         if (deps.assocTable !== undefined) await writePostgresAssociations(q, deps.assocTable, record);
       }
       deps.lexicalState.stats.clear();
+      await bumpPostgresChanges(
+        q,
+        deps.scopeCounterTable,
+        records.map((record) => [record.tenantId, record.resourceId] as const),
+      );
     },
 
     async query(query: VectorQuery) {
@@ -712,6 +745,7 @@ function createVectorMethods(q: Queryable, deps: VectorTableDeps): PostgresVecto
       if (deps.assocTable === undefined) {
         const result = await q.query(sql, params);
         deps.lexicalState.stats.clear();
+        if ((result.rowCount ?? 0) > 0) await bumpPostgresChanges(q, deps.scopeCounterTable, [[scope.tenantId, scope.resourceId]]);
         return result.rowCount ?? 0;
       }
       // One statement, so one transaction: the rows go with their edges and every edge naming them (I15).
@@ -726,7 +760,9 @@ function createVectorMethods(q: Queryable, deps: VectorTableDeps): PostgresVecto
         params,
       );
       deps.lexicalState.stats.clear();
-      return Number((result.rows[0] as { n: number } | undefined)?.n ?? 0);
+      const deleted = Number((result.rows[0] as { n: number } | undefined)?.n ?? 0);
+      if (deleted > 0) await bumpPostgresChanges(q, deps.scopeCounterTable, [[scope.tenantId, scope.resourceId]]);
+      return deleted;
     },
 
     async associations(query) {
@@ -1002,6 +1038,7 @@ function createVectorMethods(q: Queryable, deps: VectorTableDeps): PostgresVecto
            supersedes_id = COALESCE(EXCLUDED.supersedes_id, ${deps.invalidationTable}.supersedes_id)`,
         rows,
       );
+      await bumpPostgresChanges(q, deps.scopeCounterTable, [[required.tenantId, required.resourceId]]);
     },
 
     async listInvalidated(scope, listOptions = {}) {
@@ -1036,6 +1073,7 @@ function createVectorMethods(q: Queryable, deps: VectorTableDeps): PostgresVecto
            AND hold = FALSE AND reason <> 'legal_hold'`,
         [required.tenantId, required.resourceId, required.threadId, [...ids]],
       );
+      await bumpPostgresChanges(q, deps.scopeCounterTable, [[required.tenantId, required.resourceId]]);
     },
 
     async setShareGrant(scope, input, shareOptions = {}) {
@@ -1104,6 +1142,29 @@ function createVectorMethods(q: Queryable, deps: VectorTableDeps): PostgresVecto
       return Object.freeze(result.rows.map((row) => String(row.resource_id)));
     },
 
+    scopeMarks: {
+      async get(key: ScopeMarkKey, markOptions = {}) {
+        assertNotAborted(markOptions.signal);
+        const [tenantId, resourceId, name] = scopeMarkArgs(key);
+        const result = await q.query(`SELECT value FROM ${deps.scopeMarkTable} WHERE tenant_id = $1 AND resource_id = $2 AND name = $3`, [
+          tenantId,
+          resourceId,
+          name,
+        ]);
+        const row = result.rows[0] as { value: string } | undefined;
+        return row === undefined ? undefined : (JSON.parse(row.value) as JsonValue);
+      },
+      async set(key: ScopeMarkKey, value: JsonValue, markOptions = {}) {
+        assertNotAborted(markOptions.signal);
+        const [tenantId, resourceId, name] = scopeMarkArgs(key);
+        await q.query(
+          `INSERT INTO ${deps.scopeMarkTable} (tenant_id, resource_id, name, value) VALUES ($1, $2, $3, $4)
+           ON CONFLICT (tenant_id, resource_id, name) DO UPDATE SET value = EXCLUDED.value`,
+          [tenantId, resourceId, name, encodeScopeMark(value)],
+        );
+      },
+    },
+
     scopeCounter: {
       async get(key: ScopeCounterKey, counterOptions = {}) {
         assertNotAborted(counterOptions.signal);
@@ -1116,6 +1177,7 @@ function createVectorMethods(q: Queryable, deps: VectorTableDeps): PostgresVecto
       },
       async increment(key: ScopeCounterKey, counterOptions = {}) {
         assertNotAborted(counterOptions.signal);
+        if (key.name === "changes") throw new MemoryValidationError("the changes counter is advanced by the store's writes only");
         const [tenantId, resourceId, name] = requireCounterKey(key);
         const result = await q.query(
           `INSERT INTO ${deps.scopeCounterTable} (tenant_id, resource_id, name, value) VALUES ($1, $2, $3, 1)
@@ -1299,6 +1361,7 @@ async function lexicalIndex(
   table: string,
   autoBackfill: boolean,
 ): Promise<{ readonly lexical: boolean; readonly lexicalState: PostgresLexicalState }> {
+  // `autoBackfill` is the store owning migrations: only then does it reset fields another analyzer version wrote.
   const state = (pending: boolean): PostgresLexicalState => ({
     pending,
     autoBackfill,
@@ -1312,8 +1375,35 @@ async function lexicalIndex(
     )
     .catch(() => ({ rows: [] as { column_name: string }[] }));
   if (columns.rows.length < 4) return { lexical: false, lexicalState: state(false) };
+  if (autoBackfill) await resetStaleLexicalFields(pool, schema, table);
   const pending = await pool.query(`SELECT 1 FROM ${qualifyTable(schema, table)} WHERE lex_terms IS NULL LIMIT 1`);
   return { lexical: true, lexicalState: state(pending.rows.length > 0) };
+}
+
+/**
+ * Fields written by another analyzer version (or before the version was recorded) are cleared in one transaction, so
+ * the lexical backfill writes them again; lexical reads fail named (`MemoryLexicalIndexRebuildingError`) until it ends.
+ */
+async function resetStaleLexicalFields(pool: Pool, schema: string, table: string): Promise<void> {
+  const stateTable = qualifyTable(schema, `${table}_lex_state`);
+  const exists = await pool.query("SELECT to_regclass($1) IS NOT NULL AS ok", [stateTable]).catch(() => ({ rows: [{ ok: false }] }));
+  if (exists.rows[0]?.ok !== true) return;
+  const state = await pool.query(`SELECT version FROM ${stateTable} WHERE id = 1`);
+  if (state.rows.length > 0 && (state.rows[0] as { version: number | null }).version === LEXICAL_ANALYZER_VERSION) return;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`UPDATE ${qualifyTable(schema, table)} SET lex_terms = NULL WHERE lex_terms IS NOT NULL`);
+    await client.query(`INSERT INTO ${stateTable} (id, version) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET version = EXCLUDED.version`, [
+      LEXICAL_ANALYZER_VERSION,
+    ]);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 /** Standalone durable pgvector knowledge store over an existing (or newly created) pool. */
@@ -1363,6 +1453,7 @@ export async function createPostgresVectorStore(
     invalidationTable: `${quoteIdentifier(schema)}.${quoteIdentifier(`${table}_invalidation`)}`,
     shareGrantTable: `${quoteIdentifier(schema)}.${quoteIdentifier(`${table}_share_grant`)}`,
     scopeCounterTable: `${quoteIdentifier(schema)}.${quoteIdentifier(`${table}_scope_counter`)}`,
+    scopeMarkTable: `${quoteIdentifier(schema)}.${quoteIdentifier(`${table}_scope_mark`)}`,
     maxEntryTextChars,
     dimensions: dimension,
     ...lexical,

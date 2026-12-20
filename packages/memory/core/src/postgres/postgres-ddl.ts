@@ -101,6 +101,14 @@ CREATE TABLE IF NOT EXISTS ${q}.${quoteIdentifier(`${table}_scope_counter`)} (
   value BIGINT NOT NULL,
   PRIMARY KEY (tenant_id, resource_id, name)
 );
+-- Per-resource JSON marks (plan 221 Task 2: Sleep's cursor). Never a note: recall does not read them.
+CREATE TABLE IF NOT EXISTS ${q}.${quoteIdentifier(`${table}_scope_mark`)} (
+  tenant_id TEXT NOT NULL,
+  resource_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY (tenant_id, resource_id, name)
+);
 `;
 }
 
@@ -137,6 +145,11 @@ ALTER TABLE ${t} ADD COLUMN IF NOT EXISTS lex_terms TEXT[];
 CREATE INDEX IF NOT EXISTS ${table}_lex_terms_idx ON ${t} USING gin (lex_terms);
 -- Rows written before the analyzed fields existed: the backfill walks this partial index in bounded batches.
 CREATE INDEX IF NOT EXISTS ${table}_lex_pending_idx ON ${t} (tenant_id, resource_id, thread_id, id) WHERE lex_terms IS NULL;
+-- The analyzer version the fields were written by (plan 221 Task 7 follow-up): another version re-analyzes every row.
+CREATE TABLE IF NOT EXISTS ${q}.${quoteIdentifier(`${table}_lex_state`)} (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  version INTEGER
+);
 CREATE INDEX IF NOT EXISTS ${table}_lineage_source_idx ON ${t} USING gin ((metadata -> '_lineage' -> 'sourceIds'));
 `;
 }

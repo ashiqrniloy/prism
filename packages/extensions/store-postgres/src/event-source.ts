@@ -26,6 +26,7 @@ const DEFAULT_RECONNECT_MAX_MS = 5000;
 const DEFAULT_MAX_RETAINED_EVENTS_PER_RUN = 100_000;
 const DEFAULT_MAX_RETENTION_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const DEFAULT_CLEANUP_BATCH = 100;
+const DEFAULT_SWEEP_BATCH = 1_000;
 
 type Cursor = {
   readonly v: 1;
@@ -53,7 +54,12 @@ export interface PostgresAgentEventSourceOptions {
   readonly cursorSecret?: string | Uint8Array;
 }
 
-export interface ClosablePostgresAgentEventSource extends AgentEventSource {
+export interface PostgresAgentEventSource extends AgentEventSource {
+  /** Host only. Enforces retention across all tenants, including unredacted ledger events. */
+  sweep(input?: { limit?: number; signal?: AbortSignal }): Promise<{ deleted: number }>;
+}
+
+export interface ClosablePostgresAgentEventSource extends PostgresAgentEventSource {
   /** Compatibility path for legacy RunLedger records that were not redacted. */
   appendLedger(record: AgentEventRecord): Promise<void>;
   close(): Promise<void>;
@@ -63,6 +69,16 @@ const { agentEventRecordToRow, rowToAgentEventRecord } = createSessionRowMappers
   encode: (redacted) => redacted,
   decode: (redacted) => redacted,
 });
+
+// Ledger inserts bind the session id at $2 and canonical activity separately from the original timestamp.
+export function sessionActivityCte(sessions: string, activity: number): string {
+  return `WITH session_row AS (
+    INSERT INTO ${sessions} (id, created_at, updated_at)
+    VALUES ($2, $${activity}, $${activity})
+    ON CONFLICT(id) DO UPDATE SET updated_at = EXCLUDED.updated_at
+    WHERE EXCLUDED.updated_at::timestamptz > ${sessions}.updated_at::timestamptz
+  )`;
+}
 
 /** PostgreSQL durable source. Notifications only wake indexed durable reads. */
 export function createPostgresAgentEventSource(options: PostgresAgentEventSourceOptions): ClosablePostgresAgentEventSource {
@@ -74,15 +90,47 @@ export function createPostgresAgentEventSource(options: PostgresAgentEventSource
   const hub = new ListenerHub(options.pool, limits);
   let closed = false;
 
-  async function ensureSessionActivity(client: PoolClient, sessionId: string, timestamp: string): Promise<void> {
-    const activityAt = canonicalSessionTimestamp(timestamp);
-    await client.query(
-      `INSERT INTO ${sessions} (id, created_at, updated_at)
-       VALUES ($1, $2, $3)
-       ON CONFLICT(id) DO UPDATE SET updated_at = EXCLUDED.updated_at
-       WHERE EXCLUDED.updated_at::timestamptz > ${sessions}.updated_at::timestamptz`,
-      [sessionId, activityAt, activityAt],
-    );
+  // A rejected sequence must abort the entire statement. The event sequence is NOT NULL.
+  const appendStatement = `${sessionActivityCte(sessions, 14)}, seq AS (
+    INSERT INTO ${streams} (session_id, run_id, next_sequence, updated_at)
+    VALUES ($2, COALESCE($3, ''), 2, $7)
+    ON CONFLICT(session_id, run_id) DO UPDATE SET
+      next_sequence = ${streams}.next_sequence + 1,
+      updated_at = EXCLUDED.updated_at
+    RETURNING next_sequence - 1 AS sequence
+  ), inserted AS (
+    INSERT INTO ${events} (
+      id, session_id, run_id, entry_id, sequence, type, timestamp, event,
+      redacted, tenant_id, account_id, user_id, metadata
+    )
+    SELECT $1, $2, $3, $4,
+      CASE WHEN sequence > 0 AND ($5::bigint IS NULL OR sequence = $5) THEN sequence END,
+      $6, $7, $8, $9, $10, $11, $12, $13 FROM seq
+    RETURNING sequence
+  )
+  SELECT sequence, pg_notify($15, $16) FROM inserted`;
+
+  async function insertEvent(record: AgentEventRecord, expected?: number): Promise<number> {
+    const row = agentEventRecordToRow(record, expected ?? 0);
+    const result = await options.pool.query(appendStatement, [
+      row.id,
+      row.session_id,
+      row.run_id,
+      row.entry_id,
+      expected,
+      row.type,
+      row.timestamp,
+      row.event,
+      row.redacted,
+      row.tenant_id,
+      row.account_id,
+      row.user_id,
+      row.metadata,
+      canonicalSessionTimestamp(record.timestamp),
+      CHANNEL,
+      wakeKey(record.sessionId, record.runId ?? ""),
+    ]);
+    return result.rows[0].sequence;
   }
 
   const source: ClosablePostgresAgentEventSource = {
@@ -90,116 +138,27 @@ export function createPostgresAgentEventSource(options: PostgresAgentEventSource
       assertOpen();
       const record = normalizeRecord(input, limits.maxEventBytes);
       assertCursorFits(record);
-      const client = await options.pool.connect();
       try {
-        await client.query("BEGIN");
-        const existing = await selectEvent(client, events, record.id, true, limits.maxEventBytes);
-        if (existing) {
-          if (!sameRecord(existing, record)) throw inputError();
-          await client.query("COMMIT");
-          return existing;
-        }
-        await ensureSessionActivity(client, record.sessionId, record.timestamp);
-        const sequenceResult = await client.query(
-          `INSERT INTO ${streams} (session_id, run_id, next_sequence, updated_at)
-           VALUES ($1, $2, 2, $3)
-           ON CONFLICT(session_id, run_id) DO UPDATE SET
-             next_sequence = ${streams}.next_sequence + 1,
-             updated_at = EXCLUDED.updated_at
-           RETURNING next_sequence - 1 AS sequence`,
-          [record.sessionId, record.runId, record.timestamp],
-        );
-        const sequence = Number(sequenceResult.rows[0]?.sequence);
-        if (!Number.isSafeInteger(sequence) || sequence < 1) throw inputError("Invalid allocated agent event sequence");
-        if (record.sequence !== undefined && record.sequence !== sequence) throw inputError("Agent event sequence mismatch");
-        const row = agentEventRecordToRow(record, sequence);
-        await client.query(
-          `INSERT INTO ${events} (
-            id, session_id, run_id, entry_id, sequence, type, timestamp, event,
-            redacted, tenant_id, account_id, user_id, metadata
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-          [
-            row.id,
-            row.session_id,
-            row.run_id,
-            row.entry_id,
-            row.sequence,
-            row.type,
-            row.timestamp,
-            row.event,
-            row.redacted,
-            row.tenant_id,
-            row.account_id,
-            row.user_id,
-            row.metadata,
-          ],
-        );
-        await client.query("SELECT pg_notify($1, $2)", [CHANNEL, wakeKey(record.sessionId, record.runId)]);
-        await client.query("COMMIT");
+        const sequence = await insertEvent(record, record.sequence);
         return { ...record, sequence };
       } catch (error) {
-        await rollback(client);
-        if (postgresCode(error) === "23505") {
-          const existing = await selectEvent(options.pool, events, record.id, false, limits.maxEventBytes);
-          if (existing && sameRecord(existing, record)) return existing;
-          if (existing) throw inputError();
+        // A replay with an explicit sequence can fail the sequence check before the unique index.
+        const mismatch = postgresCode(error) === "23502" && (error as { column?: string }).column === "sequence";
+        if (postgresCode(error) !== "23505" && !mismatch) throw error;
+        const result = await options.pool.query(`SELECT * FROM ${events} WHERE id = $1`, [record.id]);
+        if (result.rows[0]) {
+          const existing = mapEventRow(result.rows[0], limits.maxEventBytes);
+          if (sameRecord(existing, record)) return existing;
+          throw inputError();
         }
+        if (mismatch) throw inputError("Agent event sequence mismatch");
         throw error;
-      } finally {
-        client.release();
       }
     },
 
     async appendLedger(record) {
-      if (record.redacted) {
-        await source.append(record);
-        return;
-      }
-      const client = await options.pool.connect();
-      try {
-        await client.query("BEGIN");
-        await ensureSessionActivity(client, record.sessionId, record.timestamp);
-        const sequenceResult = await client.query(
-          `INSERT INTO ${streams} (session_id, run_id, next_sequence, updated_at)
-           VALUES ($1, $2, 2, $3)
-           ON CONFLICT(session_id, run_id) DO UPDATE SET
-             next_sequence = ${streams}.next_sequence + 1,
-             updated_at = EXCLUDED.updated_at
-           RETURNING next_sequence - 1 AS sequence`,
-          [record.sessionId, record.runId ?? "", record.timestamp],
-        );
-        const sequence = Number(sequenceResult.rows[0]?.sequence);
-        if (!Number.isSafeInteger(sequence) || sequence < 1) throw inputError("Invalid allocated agent event sequence");
-        const row = agentEventRecordToRow(record, sequence);
-        await client.query(
-          `INSERT INTO ${events} (
-            id, session_id, run_id, entry_id, sequence, type, timestamp, event,
-            redacted, tenant_id, account_id, user_id, metadata
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-          [
-            row.id,
-            row.session_id,
-            row.run_id,
-            row.entry_id,
-            row.sequence,
-            row.type,
-            row.timestamp,
-            row.event,
-            row.redacted,
-            row.tenant_id,
-            row.account_id,
-            row.user_id,
-            row.metadata,
-          ],
-        );
-        await client.query("SELECT pg_notify($1, $2)", [CHANNEL, wakeKey(record.sessionId, record.runId ?? "")]);
-        await client.query("COMMIT");
-      } catch (error) {
-        await rollback(client);
-        throw error;
-      } finally {
-        client.release();
-      }
+      if (record.redacted) await source.append(record);
+      else await insertEvent(record);
     },
 
     async page(input) {
@@ -286,6 +245,32 @@ export function createPostgresAgentEventSource(options: PostgresAgentEventSource
       return { deleted: result.rowCount ?? 0 };
     },
 
+    async sweep({ limit: requested, signal } = {}) {
+      assertOpen();
+      const limit = bounded(requested, DEFAULT_SWEEP_BATCH, "sweep limit");
+      const cutoff = Date.now() - limits.maxRetentionAgeMs;
+      let deleted = 0;
+      for (const [selection, threshold] of [
+        [`SELECT ctid FROM ${events} WHERE EXTRACT(EPOCH FROM timestamp::timestamptz) * 1000 < $1`, cutoff],
+        [
+          `SELECT ctid FROM (
+             SELECT ctid, row_number() OVER (PARTITION BY session_id, run_id ORDER BY sequence DESC, id DESC) AS position
+             FROM ${events}
+           ) ranked WHERE position > $1`,
+          limits.maxRetainedEventsPerRun,
+        ],
+      ] as const) {
+        while (!signal?.aborted) {
+          assertOpen();
+          const result = await options.pool.query(`DELETE FROM ${events} WHERE ctid IN (${selection} LIMIT $2)`, [threshold, limit]);
+          const count = result.rowCount ?? 0;
+          deleted += count;
+          if (count < limit) break;
+        }
+      }
+      return { deleted };
+    },
+
     async close() {
       if (closed) return;
       closed = true;
@@ -299,7 +284,6 @@ export function createPostgresAgentEventSource(options: PostgresAgentEventSource
     assertOpen();
     const read = normalizeRead(input, limits.maxPageSize);
     const wake = await hub.open(wakeKey(read.sessionId, read.runId), read.signal);
-    const seen = new Set<string>();
     let after = read.after;
     try {
       while (true) {
@@ -313,12 +297,6 @@ export function createPostgresAgentEventSource(options: PostgresAgentEventSource
         }
         for (const item of replay.items) {
           after = item.cursor;
-          if (seen.has(item.record.id)) continue;
-          seen.add(item.record.id);
-          if (seen.size > limits.maxRetainedEventsPerRun) {
-            const oldest = seen.values().next().value;
-            if (oldest !== undefined) seen.delete(oldest);
-          }
           yield item;
         }
         if (replay.terminal) return;
@@ -637,25 +615,6 @@ const WAKE_KEY = /^[0-9a-f]{64}$/;
 /** The NOTIFY payload for a run: a hash, so a database session listening on the channel learns no ids. */
 export function wakeKey(sessionId: string, runId: string): string {
   return createHash("sha256").update(`${sessionId}\0${runId}`).digest("hex");
-}
-
-async function selectEvent(
-  source: Pick<Pool, "query"> | PoolClient,
-  events: string,
-  id: string,
-  lock: boolean,
-  maxEventBytes: number,
-): Promise<DurableAgentEventRecord | undefined> {
-  const result = await source.query(`SELECT * FROM ${events} WHERE id = $1 LIMIT 1${lock ? " FOR UPDATE" : ""}`, [id]);
-  return result.rows[0] ? mapEventRow(result.rows[0], maxEventBytes) : undefined;
-}
-
-async function rollback(client: PoolClient): Promise<void> {
-  try {
-    await client.query("ROLLBACK");
-  } catch {
-    // Original error is more useful and no transaction survives a released client.
-  }
 }
 
 async function releaseListener(client: PoolClient, destroy: boolean): Promise<void> {

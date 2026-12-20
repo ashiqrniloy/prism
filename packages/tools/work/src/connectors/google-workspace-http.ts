@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { type JsonObject } from "@arnilo/prism";
+import { type JsonObject, type ToolExecutionContext } from "@arnilo/prism";
 import { type ArtifactBodyStore } from "@arnilo/prism/artifacts";
 import type { CheckpointStore } from "@arnilo/prism-extensions/workflows";
-import { createCheckpointWorkDraftStore, createMemoryWorkDraftStore } from "./drafts.js";
+import type { WorkSandboxFilesystem } from "../tools/filesystem.js";
+import { asRecord, optInteger, optString, reqString } from "./args.js";
+import { draftMethods, selectDraftStore } from "./draft-methods.js";
 import { WorkToolError } from "./errors.js";
 import { assertContentHash, readUploadBytes } from "./file-bytes.js";
 import { DEFAULT_GWS_OPS, googleWorkspaceUpdate } from "./google-workspace.js";
-import { createWorkHttpClient } from "./http.js";
+import { createWorkHttpClient, type WorkHttpClient } from "./http.js";
 import { type AgentIdentity, assertIdentityActive } from "./identity.js";
 import { resolveWorkLimits } from "./limits.js";
 import type { GoogleWorkspaceAdapter, GoogleWorkspaceOp, WorkDraftStore, WorkLimits, WorkTokenProvider } from "./types.js";
@@ -35,6 +37,8 @@ export interface GoogleWorkspaceHttpAdapterOptions {
   readonly draftStore?: WorkDraftStore;
   readonly checkpoints?: CheckpointStore;
   readonly bodies?: ArtifactBodyStore;
+  /** The contained filesystem an upload's `filePath` is re-resolved and read through; without it `filePath` is refused. */
+  readonly filesystem?: WorkSandboxFilesystem;
   readonly ephemeralDrafts?: boolean;
 }
 
@@ -52,7 +56,7 @@ export function createGoogleWorkspaceHttpAdapter(options: GoogleWorkspaceHttpAda
   assertIdentityActive(options.identity);
   const limits = resolveWorkLimits(options.limits);
   const allowedOps = new Set<GoogleWorkspaceOp>(options.allowedOps ?? [...DEFAULT_GWS_OPS, "file.get"]);
-  const request = createWorkHttpClient({
+  const requestsFor = createWorkHttpClient({
     identity: options.identity,
     tokenProvider: options.tokenProvider,
     accessEnvVar: options.accessEnvVar,
@@ -60,22 +64,19 @@ export function createGoogleWorkspaceHttpAdapter(options: GoogleWorkspaceHttpAda
     limits,
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
   });
-  const draftStore: WorkDraftStore =
-    options.draftStore ??
-    (options.checkpoints
-      ? createCheckpointWorkDraftStore({ checkpoints: options.checkpoints, bodies: options.bodies, limits: options.limits })
-      : createMemoryWorkDraftStore({ ephemeral: options.ephemeralDrafts ?? true }));
+  const draftStore = selectDraftStore(options);
   let readyVersion: string | undefined;
 
   const assertAllowed = (op: GoogleWorkspaceOp) => {
     if (!allowedOps.has(op)) throw new WorkToolError("ERR_PRISM_WORK_CAPABILITY", `Operation ${op} not allowed for this identity`);
   };
-  const ensureReady = async (signal?: AbortSignal): Promise<string> => {
-    if (readyVersion) return readyVersion;
+  const ensureReady = async (signal?: AbortSignal, caller?: ToolExecutionContext): Promise<string> => {
+    if (!caller && readyVersion) return readyVersion;
     assertAllowed("version");
-    const profile = asRecord(await request({ url: new URL("https://gmail.googleapis.com/gmail/v1/users/me/profile"), signal }));
-    readyVersion = string(profile?.emailAddress) ?? "google-workspace";
-    return readyVersion;
+    const profile = asRecord(await requestsFor(caller)({ url: new URL("https://gmail.googleapis.com/gmail/v1/users/me/profile"), signal }));
+    const account = string(profile?.emailAddress) ?? "google-workspace";
+    if (!caller) readyVersion = account;
+    return account;
   };
 
   return {
@@ -84,11 +85,12 @@ export function createGoogleWorkspaceHttpAdapter(options: GoogleWorkspaceHttpAda
     allowedOps,
     draftStore,
     ensureReady,
-    async runOp(op, args, signal) {
+    async runOp(op, args, signal, caller) {
       assertAllowed(op);
+      const request = requestsFor(caller);
       switch (op) {
         case "version":
-          return ensureReady(signal);
+          return ensureReady(signal, caller);
         case "mail.list":
           return request({ url: gmailUrl("messages", args, limits.maxItemsPerPage), signal });
         case "mail.get":
@@ -125,7 +127,7 @@ export function createGoogleWorkspaceHttpAdapter(options: GoogleWorkspaceHttpAda
             signal,
           });
         case "file.add":
-          return uploadFile(request, args, limits, options.bodies, signal);
+          return uploadFile(request, args, limits, options.bodies, options.filesystem, signal);
         case "file.share":
           return createDrivePermission(request, args, signal);
         case "task.list":
@@ -174,35 +176,7 @@ export function createGoogleWorkspaceHttpAdapter(options: GoogleWorkspaceHttpAda
         }
       }
     },
-    createDraft(op, payload, draftOpts) {
-      assertAllowed(op);
-      return draftStore.createDraft({
-        draftId: draftOpts?.draftId,
-        provider: "google-workspace",
-        op,
-        identity: options.identity,
-        payload,
-        policyRevision: draftOpts?.policyRevision,
-      });
-    },
-    getDraft(draftId) {
-      return draftStore.getDraft({ draftId, identity: options.identity, provider: "google-workspace" });
-    },
-    updateDraft(draftId, payload, draftOpts) {
-      return draftStore.updateDraft({
-        draftId,
-        identity: options.identity,
-        payload,
-        expectedRevision: draftOpts?.expectedRevision,
-        expectedConcurrencyToken: draftOpts?.concurrencyToken,
-      });
-    },
-    approveDraft(approval) {
-      return draftStore.approveDraft({ draftId: approval.draftId, identity: options.identity, approval });
-    },
-    markDraft(draftId, status, concurrencyToken) {
-      return draftStore.markDraft({ draftId, identity: options.identity, status, concurrencyToken });
-    },
+    ...draftMethods(draftStore, options.identity, "google-workspace", assertAllowed),
   };
 }
 
@@ -227,6 +201,7 @@ function gmailUrl(path: string, args: JsonObject, maxItems?: number): URL {
   const url = new URL(`https://gmail.googleapis.com/gmail/v1/users/${encodeURIComponent(userId)}/${path}`);
   setQuery(url, "q", optString(args, "q"));
   setQuery(url, "maxResults", boundedPageSize(args, "maxResults", maxItems));
+  if (maxItems !== undefined) setQuery(url, "pageToken", optString(args, "pageToken"));
   return url;
 }
 
@@ -236,6 +211,7 @@ function calendarUrl(path: string, args: JsonObject, maxItems?: number): URL {
   setQuery(url, "timeMin", optString(args, "timeMin"));
   setQuery(url, "timeMax", optString(args, "timeMax"));
   setQuery(url, "maxResults", boundedPageSize(args, "maxResults", maxItems));
+  if (maxItems !== undefined) setQuery(url, "pageToken", optString(args, "pageToken"));
   return url;
 }
 
@@ -243,47 +219,54 @@ function tasksUrl(path: string, args: JsonObject, maxItems?: number): URL {
   const tasklist = optString(args, "tasklist") ?? "@default";
   const url = new URL(`https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(tasklist)}/${path}`);
   setQuery(url, "maxResults", boundedPageSize(args, "maxResults", maxItems));
+  if (maxItems !== undefined) setQuery(url, "pageToken", optString(args, "pageToken"));
   return url;
 }
 
-async function listFiles(
-  request: ReturnType<typeof createWorkHttpClient>,
-  args: JsonObject,
-  limits: ReturnType<typeof resolveWorkLimits>,
-  signal?: AbortSignal,
-) {
+/**
+ * One Drive page, or with `pageAll` up to `maxPaginationPages` pages as one `{ files }` result. A
+ * page over `maxItemsPerPage`, or files past `maxAggregateItems`, are cut and the result says
+ * `truncated: true`; pages left when the page cap is reached are offered as `nextPageToken`.
+ */
+async function listFiles(request: WorkHttpClient, args: JsonObject, limits: ReturnType<typeof resolveWorkLimits>, signal?: AbortSignal) {
   const pageAll = args.pageAll === true || args.pageAll === "true";
-  const pages: unknown[] = [];
-  let pageToken: string | undefined;
-  let aggregate = 0;
+  const files: unknown[] = [];
+  let pageToken = optString(args, "pageToken");
+  let pages = 0;
+  let truncated = false;
   do {
     const url = new URL("https://www.googleapis.com/drive/v3/files");
     setQuery(url, "q", optString(args, "q"));
     setQuery(url, "pageSize", boundedInteger(args, "pageSize", limits.maxItemsPerPage) ?? String(Math.min(10, limits.maxItemsPerPage)));
     setQuery(url, "pageToken", pageToken);
-    const page = await request({ url, signal });
-    const files = array(asRecord(page)?.files);
-    if (files.length > limits.maxItemsPerPage) throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "Drive page exceeds item limit");
-    aggregate += files.length;
-    if (aggregate > limits.maxAggregateItems) throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "Drive result exceeds aggregate item limit");
-    if (!pageAll) return page;
-    pages.push(page);
-    pageToken = string(asRecord(page)?.nextPageToken);
-    if (pageToken && pages.length >= limits.maxPaginationPages) {
-      throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "Drive pagination exceeds page limit");
+    const page = asRecord(await request({ url, signal })) ?? {};
+    pages += 1;
+    let pageFiles = array(page.files);
+    if (pageFiles.length > limits.maxItemsPerPage) {
+      pageFiles = pageFiles.slice(0, limits.maxItemsPerPage);
+      truncated = true;
     }
-  } while (pageToken);
-  return pages;
+    const room = limits.maxAggregateItems - files.length;
+    if (pageFiles.length > room) {
+      pageFiles = pageFiles.slice(0, room);
+      truncated = true;
+    }
+    files.push(...pageFiles);
+    pageToken = truncated ? undefined : string(page.nextPageToken);
+    if (!pageAll) break;
+  } while (pageToken && pages < limits.maxPaginationPages);
+  return { files, ...(pageToken ? { nextPageToken: pageToken } : {}), ...(truncated ? { truncated: true } : {}) };
 }
 
 async function uploadFile(
-  request: ReturnType<typeof createWorkHttpClient>,
+  request: WorkHttpClient,
   args: JsonObject,
   limits: ReturnType<typeof resolveWorkLimits>,
   bodies: ArtifactBodyStore | undefined,
+  filesystem: WorkSandboxFilesystem | undefined,
   signal?: AbortSignal,
 ): Promise<unknown> {
-  const source = await readUploadBytes(args, bodies, limits.maxFileBytes, signal);
+  const source = await readUploadBytes(args, bodies, limits.maxFileBytes, signal, filesystem);
   assertContentHash(args, source.contentHash);
   const parentId = optString(args, "parentId");
   const multipart = multipartUpload(
@@ -299,11 +282,7 @@ async function uploadFile(
   });
 }
 
-async function createDrivePermission(
-  request: ReturnType<typeof createWorkHttpClient>,
-  args: JsonObject,
-  signal?: AbortSignal,
-): Promise<unknown> {
+async function createDrivePermission(request: WorkHttpClient, args: JsonObject, signal?: AbortSignal): Promise<unknown> {
   const type = reqString(args, "type");
   if (type === "anyone") throw new WorkToolError("ERR_PRISM_WORK_POLICY", "Anonymous share denied");
   if (type !== "domain" && type !== "user") throw new WorkToolError("ERR_PRISM_WORK_INPUT", "type must be domain or user");
@@ -355,27 +334,9 @@ function multipartUpload(metadata: Record<string, unknown>, file: Buffer): { bod
   return { body, contentType: `multipart/related; boundary=${boundary}` };
 }
 
-function reqString(args: JsonObject, key: string): string {
-  const value = args[key];
-  if (typeof value !== "string" || !value) throw new WorkToolError("ERR_PRISM_WORK_INPUT", `${key} must be a non-empty string`);
-  return value;
-}
-
-function optString(args: JsonObject, key: string): string | undefined {
-  const value = args[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== "string" || !value) throw new WorkToolError("ERR_PRISM_WORK_INPUT", `${key} must be a non-empty string`);
-  return value;
-}
-
 function boundedInteger(args: JsonObject, key: string, maximum: number | undefined): string | undefined {
-  const value = optString(args, key);
-  if (value === undefined) return undefined;
-  const number = Number(value);
-  if (!Number.isSafeInteger(number) || number < 1 || (maximum !== undefined && number > maximum)) {
-    throw new WorkToolError("ERR_PRISM_WORK_INPUT", `${key} must be an integer from 1 to ${maximum}`);
-  }
-  return String(number);
+  const value = optInteger(args, key, maximum);
+  return value === undefined ? undefined : String(value);
 }
 
 function boundedPageSize(args: JsonObject, key: string, maximum: number | undefined): string | undefined {
@@ -384,10 +345,6 @@ function boundedPageSize(args: JsonObject, key: string, maximum: number | undefi
 
 function setQuery(url: URL, name: string, value: string | undefined): void {
   if (value !== undefined) url.searchParams.set(name, value);
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 }
 
 function array(value: unknown): readonly unknown[] {

@@ -2,10 +2,9 @@
  * Moved verbatim from repository.ts; public surface unchanged behind the barrel. */
 
 import type { Dirent } from "node:fs";
-import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
+import { containCodingPath, expandCodingPath } from "../../paths.js";
 import { DEFAULT_BINARY_SNIFF_BYTES } from "../limits.js";
-import { resolveToCwd } from "../path-utils.js";
 import type { RepoEntryKind } from "./types.js";
 import { RepositoryError } from "./types.js";
 
@@ -24,8 +23,9 @@ export function isPathInsideRoot(root: string, target: string): boolean {
 }
 
 /**
- * Resolve a list/search start path under the workspace root.
- * Symlink escapes fail closed after realpath when the path exists.
+ * Resolve a list/search start path under the workspace root through the kernel resolver (plan 253
+ * Task 4): the returned `absolute` is the realpath to walk, and a link that leaves the root fails
+ * closed. A missing start path is allowed, so listing it fails later with a clear error.
  */
 export async function resolveRepoPath(
   root: string,
@@ -36,33 +36,20 @@ export async function resolveRepoPath(
   rootReal: string;
 }> {
   const rootResolved = resolve(root);
-  let rootReal: string;
-  try {
-    rootReal = await realpath(rootResolved);
-  } catch {
-    throw new RepositoryError(`workspace root is missing or unreadable: ${rootResolved}`);
-  }
+  const rootResult = await containCodingPath(rootResolved, [rootResolved], "follow");
+  if (!rootResult.ok) throw new RepositoryError(`workspace root is missing or unreadable: ${rootResolved}`);
+  const rootReal = rootResult.root;
 
   if (!inputPath || inputPath === "." || inputPath === "./") {
     return { absolute: rootReal, relative: ".", rootReal };
   }
 
-  const candidate = resolveToCwd(inputPath, rootReal);
-  if (!isPathInsideRoot(rootReal, candidate)) {
+  const result = await containCodingPath(expandCodingPath("glob", inputPath, rootReal, false), [rootResolved], "follow");
+  if (!result.ok) {
+    if (result.reason === "root_unresolvable") throw new RepositoryError(`workspace root is missing or unreadable: ${rootResolved}`);
     throw new RepositoryError(`path escapes workspace root: ${inputPath}`);
   }
-
-  try {
-    const real = await realpath(candidate);
-    if (!isPathInsideRoot(rootReal, real)) {
-      throw new RepositoryError(`path resolves outside workspace root: ${inputPath}`);
-    }
-    return { absolute: real, relative: toRepoRelative(rootReal, real), rootReal };
-  } catch (error) {
-    if (error instanceof RepositoryError) throw error;
-    // ENOENT: allow listing a missing path to fail later with a clear error.
-    return { absolute: candidate, relative: toRepoRelative(rootReal, candidate), rootReal };
-  }
+  return { absolute: result.path, relative: toRepoRelative(rootReal, result.path), rootReal };
 }
 
 /**

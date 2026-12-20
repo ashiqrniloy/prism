@@ -1,0 +1,157 @@
+{
+  "kind": "221-m5-run",
+  "journal": {
+    "campaignId": "campaign-2bd3394986d8",
+    "status": "finished",
+    "ceiling": 900000000,
+    "spend": 52882645,
+    "attempts": [
+      {
+        "attemptId": "221-m5.h55.acquisition.no-sleep@1",
+        "jobId": "221-m5.h55.acquisition.no-sleep",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 14944671
+      },
+      {
+        "attemptId": "221-m5.h55.recurring-failure.no-sleep@1",
+        "jobId": "221-m5.h55.recurring-failure.no-sleep",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 1041276
+      },
+      {
+        "attemptId": "221-m5.h55.scale.no-sleep@1",
+        "jobId": "221-m5.h55.scale.no-sleep",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 5590959
+      },
+      {
+        "attemptId": "221-m5.h55.work-outcome.no-sleep@1",
+        "jobId": "221-m5.h55.work-outcome.no-sleep",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 4004703
+      },
+      {
+        "attemptId": "221-m5.h55.acquisition.full@1",
+        "jobId": "221-m5.h55.acquisition.full",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 16079755
+      },
+      {
+        "attemptId": "221-m5.h55.recurring-failure.full@1",
+        "jobId": "221-m5.h55.recurring-failure.full",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 1072726
+      },
+      {
+        "attemptId": "221-m5.h55.safety.full@1",
+        "jobId": "221-m5.h55.safety.full",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 10500000,
+        "confirmedInputTokens": 361591
+      },
+      {
+        "attemptId": "221-m5.h55.scale.full@1",
+        "jobId": "221-m5.h55.scale.full",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 6105835
+      },
+      {
+        "attemptId": "221-m5.h55.work-outcome.full@1",
+        "jobId": "221-m5.h55.work-outcome.full",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 3681129
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "221-m5.h55.recurring-failure.no-sleep",
+      "attemptId": "221-m5.h55.recurring-failure.no-sleep@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 1041276
+    },
+    {
+      "id": "221-m5.h55.scale.no-sleep",
+      "attemptId": "221-m5.h55.scale.no-sleep@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 5590959
+    },
+    {
+      "id": "221-m5.h55.work-outcome.no-sleep",
+      "attemptId": "221-m5.h55.work-outcome.no-sleep@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 4004703
+    },
+    {
+      "id": "221-m5.h55.recurring-failure.full",
+      "attemptId": "221-m5.h55.recurring-failure.full@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 1072726
+    },
+    {
+      "id": "221-m5.h55.safety.full",
+      "attemptId": "221-m5.h55.safety.full@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 361591
+    },
+    {
+      "id": "221-m5.h55.acquisition.no-sleep",
+      "attemptId": "221-m5.h55.acquisition.no-sleep@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 14944671
+    },
+    {
+      "id": "221-m5.h55.scale.full",
+      "attemptId": "221-m5.h55.scale.full@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 6105835
+    },
+    {
+      "id": "221-m5.h55.work-outcome.full",
+      "attemptId": "221-m5.h55.work-outcome.full@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 3681129
+    },
+    {
+      "id": "221-m5.h55.acquisition.full",
+      "attemptId": "221-m5.h55.acquisition.full@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 16079755
+    }
+  ]
+}

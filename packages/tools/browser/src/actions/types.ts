@@ -1,6 +1,6 @@
 import type { BrowserDownloadOptions, DownloadBudget } from "../downloads.js";
 import type { ResolvedBrowserLimits } from "../limits.js";
-import type { BrowserNetworkPolicy, NetworkBudget } from "../network.js";
+import type { NetworkBudget } from "../network.js";
 import type { ObservationRing } from "../observe.js";
 import type { ScreenshotBudget } from "../screenshot.js";
 import type { LiveSnapshot } from "../snapshot.js";
@@ -9,7 +9,9 @@ import type {
   BrowserActRequest,
   BrowserActResult,
   BrowserDialogInfo,
+  BrowserDownloadFailure,
   BrowserDownloadInfo,
+  BrowserDownloadNotice,
   BrowserTarget,
   PlaywrightBrowserContext,
   PlaywrightCdpSession,
@@ -79,6 +81,9 @@ export interface BrowserSession {
   readonly downloadBudget: DownloadBudget;
   readonly screenshotBudget: ScreenshotBudget;
   lastDownloadId: string | undefined;
+  /** Downloads quarantined, and quarantine failures, since the last `browser_act` result; drained into it. */
+  readonly downloadNotices: BrowserDownloadNotice[];
+  readonly downloadFailures: BrowserDownloadFailure[];
   readonly cdpPages: Map<string, PageCdpState>;
   /** Set by the redirect-hop fallback or the worker-socket detector when a page broke the egress policy; fails the running action. */
   policyViolation: string | undefined;
@@ -90,9 +95,15 @@ export interface BrowserSession {
   policyClose: Promise<void> | undefined;
 }
 
+/** Options for {@link ActionContext.navigateActive}. */
+export interface NavigateOptions {
+  readonly pageId?: string;
+  /** Charge one action against the run budget after the URL check (the `navigate` action; `open` does not). */
+  readonly chargeAction?: boolean;
+}
+
 export interface ActionContext {
   readonly limits: ResolvedBrowserLimits;
-  readonly networkPolicy: BrowserNetworkPolicy;
   readonly downloads: BrowserDownloadOptions | undefined;
   readonly uploads: BrowserUploadOptions | undefined;
   chargeAction(session: BrowserSession): void;
@@ -119,7 +130,8 @@ export interface ActionContext {
     target: BrowserTarget,
     snapshotId: string | undefined,
   ): Promise<PlaywrightLocator>;
-  navigateActive(session: BrowserSession, url: string, signal: AbortSignal | undefined, pageId?: string): Promise<void>;
+  /** The one navigation path: checks the URL, charges the action when asked, runs the side-effect gate, then loads. */
+  navigateActive(session: BrowserSession, url: string, signal: AbortSignal | undefined, options?: NavigateOptions): Promise<void>;
   ensurePageCdp(session: BrowserSession, page: ManagedPage): Promise<PageCdpState>;
   toDownloadInfo(meta: {
     downloadId: string;

@@ -367,7 +367,8 @@ describe("guardrail packs content stages", () => {
     };
     assert.deepEqual(await hooksOf({ packs: [{ id: "output-secrets" }] }), { "model.response": 1 });
     assert.deepEqual(await hooksOf({ packs: ["injection-markers"] }), { "tool.result": 1 });
-    assert.deepEqual(await hooksOf({ packs: ["destructive-commands"] }), { "tool.call": 1 });
+    // `session.closed` drops the per-session guardrail memo (plan 259 Task 14).
+    assert.deepEqual(await hooksOf({ packs: ["destructive-commands"] }), { "tool.call": 1, "session.closed": 1 });
     const input = await hooksOf({ packs: [{ id: "pii", options: { stages: ["input"] } }] });
     assert.equal(input["run.input"], 1);
     assert.equal(input["model.response"], undefined);

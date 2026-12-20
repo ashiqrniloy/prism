@@ -84,6 +84,9 @@ Page: `node_modules/@arnilo/prism/docs/models.md`.
 - Remote: `examples/remote-agent-server.ts` and `examples/remote-agent.ts`.
   Page: `node_modules/@arnilo/prism-hosts/remote/README.md`.
 - Chat: `examples/telegram-agent.ts`. Page: `node_modules/@arnilo/prism-hosts/channels/README.md`.
+- Your own HTTP or SSE endpoint: `examples/host-kit-http.ts` composes `@arnilo/prism-hosts/kit` (Host/Origin gate,
+  `env:`/`keyring:` bearer, bounded body, session registry, SSE writer, `hostErrorBody`). Build on the kit; do not
+  write your own copies of these. Page: `node_modules/@arnilo/prism-hosts/kit/README.md`.
 
 Every server needs authentication and an ownership mapping before it listens beyond loopback: read
 `references/security.md` first.

@@ -11,7 +11,15 @@ import { existsSync, globSync, readdirSync, readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join, relative } from "node:path";
 import { expandWorkspaceDirs, readManifest } from "./package-truth.mjs";
-import { effectiveTestChain, GATE_FILES, runParallelLeaves, runStages, SERIAL_LEAF_FILES, STAGES } from "./run-all-tests.mjs";
+import {
+  effectiveTestChain,
+  GATE_FILES,
+  runParallelLeaves,
+  runStages,
+  SERIAL_LEAF_FILES,
+  SERIAL_ROOT_FILES,
+  STAGES,
+} from "./run-all-tests.mjs";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -341,6 +349,19 @@ test("timing-ceiling leaf files run serially and are excluded from the workspace
     assert.ok(existsSync(join(ROOT, leafName, file)), `${leafName}/${file} must exist`);
     assert.equal(timing.args.filter((arg) => arg === `${leafName}/${file}`).length, 1);
     assert.ok(leaves.find((leaf) => leaf.name === leafName).args.includes(`--path-ignore-patterns=${file}`));
+  }
+});
+
+test("timing-ratio root files run serially and are ignored by the parallel root pool", () => {
+  // Plan 255 Task 11: `run-cost-growth.test.ts` compares two windows of one process; concurrent workers would
+  // measure host contention instead.
+  const timing = STAGES.find((stage) => stage.name === "timing benchmarks");
+  const root = STAGES.find((stage) => stage.name === "root suites");
+  assert.ok(SERIAL_ROOT_FILES.includes("src/__tests__/run-cost-growth.test.ts"));
+  for (const file of SERIAL_ROOT_FILES) {
+    assert.ok(existsSync(join(ROOT, file)), `${file} must exist`);
+    assert.equal(timing.args.filter((arg) => arg === file).length, 1, `${file} runs once in the timing stage`);
+    assert.ok(root.args.includes(`--path-ignore-patterns=${file}`), `${file} is ignored by the root pool`);
   }
 });
 

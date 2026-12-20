@@ -1,13 +1,12 @@
-import type { EvaluationTelemetry } from "@arnilo/prism-extensions/observability";
 import type {
   Agent,
   AgentEventRecord,
   ErrorInfo,
-  ModelConfig,
-  OwnershipScope,
   EvaluationRecord,
   EvaluationStore,
   ExperimentReportStore,
+  ModelConfig,
+  OwnershipScope,
   RunRecord,
   RunResult,
   SecretRedactor,
@@ -15,6 +14,7 @@ import type {
   Usage,
   UsageRecord,
 } from "@arnilo/prism";
+import type { EvaluationTelemetry } from "@arnilo/prism-extensions/observability";
 
 /** JSON configuration; bind an agent with createUserSimulator before execution. */
 export interface UserSimulatorSpec {
@@ -274,6 +274,11 @@ export interface ScoreRunOptions<TInput = unknown, TExpected = unknown> {
   readonly forEach?: "tool" | "workflow_node";
   /** Maximum step evaluations per run under forEach. Default 32, hard 128. */
   readonly maxStepScores?: number;
+  /**
+   * Scorers (and, under `forEach`, step × scorer pairs) scored at once. Default 4. Records keep scorer
+   * order. Each judge scorer is a model call: raising this multiplies concurrent judge spend.
+   */
+  readonly scorerConcurrency?: number;
 }
 
 export interface LiveScoreOptions<TInput = unknown, TExpected = unknown> extends Omit<ScoreRunOptions<TInput, TExpected>, "result"> {
@@ -287,6 +292,8 @@ export interface ExperimentItemResult<TInput = unknown, TExpected = unknown> {
     readonly usage?: Usage;
     readonly durationMs?: number;
     readonly status: RunResult["status"];
+    /** `item_timeout`: the item passed `itemTimeoutMs`; the trial is `failed` and its scorers are skipped. */
+    readonly reason?: "item_timeout";
     /** Every observed provider attempt was priced in the same currency. */
     readonly costComplete: boolean;
     readonly simulation?: UserSimulation;
@@ -517,7 +524,13 @@ export interface ComparisonRecord {
   readonly left: string;
   readonly right: string;
   readonly preference?: PairwisePreference;
-  readonly status: "scored" | "failed";
+  /**
+   * `forfeit`: one candidate's run threw or ended `failed`/`aborted`, so the judge was skipped.
+   * A forfeit is an infrastructure failure, not a quality judgment: it has no `preference`,
+   * `forfeitedBy` names the candidate, and `error` is its error. Both candidates failing is `failed`.
+   */
+  readonly status: "scored" | "failed" | "forfeit";
+  readonly forfeitedBy?: string;
   readonly reason?: string;
   readonly error?: ErrorInfo;
   readonly metadata?: Readonly<Record<string, unknown>>;
@@ -537,7 +550,10 @@ export interface ComparisonReport {
   readonly datasetVersion?: string;
   readonly candidates: readonly string[];
   readonly records: readonly ComparisonRecord[];
+  /** Scored wins per candidate. Forfeits count only with `countForfeitsAsLosses`. */
   readonly wins: Readonly<Record<string, number>>;
+  /** Forfeit records per candidate that forfeited (one per opponent, scorer and trial). */
+  readonly forfeits: Readonly<Record<string, number>>;
   readonly ties: number;
   readonly failures: number;
 }
@@ -552,6 +568,11 @@ export interface RunComparisonOptions<TInput = unknown, TExpected = unknown> {
   readonly maxCandidates?: number;
   readonly maxCandidateBytes?: number;
   readonly maxScorerOutputBytes?: number;
+  /**
+   * Count a forfeit as a loss for the candidate that forfeited, in `wins`, `ties` and the
+   * Bradley–Terry ranking (the ranking before 0.16). Default `false`: forfeits stay out of both.
+   */
+  readonly countForfeitsAsLosses?: boolean;
   readonly redactor?: SecretRedactor;
   readonly secrets?: readonly (string | undefined)[];
   readonly signal?: AbortSignal;
@@ -641,7 +662,24 @@ export interface RunExperimentOptions<TInput = unknown, TExpected = unknown> {
   readonly split?: Split | readonly Split[];
   readonly allowHeldout?: boolean;
   readonly scorers: readonly Scorer<TInput, TExpected>[];
+  /** Items run at once. Default 1: each item is an agent run, so raising it multiplies provider spend. */
   readonly concurrency?: number;
+  /**
+   * Scorers run at once for one trial (see `ScoreRunOptions.scorerConcurrency`). Default 4. The bound is
+   * per trial, so up to `concurrency × scorerConcurrency` judge calls can be in flight.
+   */
+  readonly scorerConcurrency?: number;
+  /**
+   * With an agent factory: dispose each agent it returns once the trial's session closes. Default `true`.
+   * Set `false` when the factory hands out agents the host built once and disposes itself.
+   */
+  readonly disposeFactoryAgents?: boolean;
+  /**
+   * Per-item deadline in ms, across all of the item's trials. Past it the trial signal aborts, the trial
+   * records `status: "failed"` with `reason: "item_timeout"`, and later trials of the item do not start.
+   * Default: none.
+   */
+  readonly itemTimeoutMs?: number;
   readonly sampling?: EvaluationSampling;
   readonly store?: EvaluationStore;
   readonly telemetry?: EvaluationTelemetrySink;

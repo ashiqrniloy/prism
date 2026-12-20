@@ -15,7 +15,7 @@ import {
  *   `store` slot, and `agent.session({ id })` plus `session.resume(decisions)` finishes it, here from a
  *   brand-new agent over the same store, as a new process would.
  * Imports only `@arnilo/prism` and `@arnilo/prism/testing`; no credential. Network-free.
- * Run: npm run build:core && node examples/approval.ts
+ * Run: bun examples/approval.ts
  */
 
 const MODEL = { provider: "mock", model: "demo" } as const;

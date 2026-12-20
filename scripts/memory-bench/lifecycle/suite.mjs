@@ -21,6 +21,7 @@ import { memoryProductHash } from "../acceptance.mjs";
 import { textOf, tokens } from "../injection-log.mjs";
 import { createAdmission, requireAttemptReservation, stableHash } from "../journal.mjs";
 import { METRIC_DEFINITIONS, METRIC_VERSION } from "../metrics.mjs";
+import { toolResultHitIds } from "../recall-page.mjs";
 import { measuredProvider, newWorkerUsage } from "../replay.mjs";
 import { summarize, writeReport } from "../report.mjs";
 import { liveProviders, loadEnv, refOf } from "../run.mjs";
@@ -288,9 +289,7 @@ export function lifecycleMock(state) {
         const shown = new Set(
           messages
             .flatMap((message) => (Array.isArray(message.content) ? message.content : []))
-            .flatMap((block) =>
-              block.type === "tool_result" && Array.isArray(block.result?.hits) ? block.result.hits.map((hit) => hit.id) : [],
-            )
+            .flatMap((block) => (block.type === "tool_result" ? toolResultHitIds(block) : []))
             .filter((id) => typeof id === "string"),
         );
         yield providerTextDelta(shown.size ? `Done. ${[...shown].map((id) => `[${id}]`).join(" ")}` : "Done.");

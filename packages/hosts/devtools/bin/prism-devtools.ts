@@ -5,6 +5,7 @@
  * `--model provider/model` picks the provider the manifest packages registered. `--root` defaults to the
  * current directory, and the project scope loads only with `--trust-project` (roadmap §2.7). The bin is
  * loopback-only: a remote bind belongs to a programmatic `serveDevtools(agent, { hostname, token })` call.
+ * `--token env:NAME` guards the loopback server too and prints a one-time login URL (valid 60 s, single use).
  */
 import type { Agent } from "@arnilo/prism";
 import { createAgent } from "@arnilo/prism";
@@ -43,13 +44,15 @@ export async function main(argv: readonly string[]): Promise<number> {
 
   let devtools: ReturnType<typeof serveDevtools>;
   try {
-    devtools = serveDevtools(agent, { port: args.port });
+    devtools = serveDevtools(agent, { port: args.port, ...(args.token === undefined ? {} : { token: args.token }) });
   } catch (error) {
     await agent.dispose();
     console.error(`prism-devtools: ${error instanceof Error ? error.message : String(error)}`);
     return 1;
   }
   console.log(`prism-devtools → ${devtools.url} (press Ctrl+C to stop)`);
+  const login = devtools.loginUrl();
+  if (login !== undefined) console.log(`open ${login} (one-time login code, valid 60 s)`);
 
   await new Promise<void>((resolve) => {
     process.once("SIGINT", resolve);

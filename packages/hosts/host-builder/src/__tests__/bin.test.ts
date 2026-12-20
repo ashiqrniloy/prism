@@ -36,4 +36,18 @@ describe("prism-host-builder bin", () => {
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /^prism \d+\.\d+\.\d+\S*: \d+ packages, \d+ exports, \d+ error codes, \d+ examples$/m);
   });
+
+  it("check_timeout_out_of_range_is_a_usage_error: --check-timeout takes 1 to 120 seconds", () => {
+    for (const value of ["0.001", "0.5", "0", "-1", "121", "abc"]) {
+      const result = run("mcp", "--check-timeout", value);
+      assert.equal(result.status, 2, value);
+      assert.match(result.stderr, /--check-timeout needs a number of seconds from 1 to 120/, value);
+    }
+  });
+
+  it("the help text says the check tools run host code", () => {
+    const { stdout } = run("--help");
+    assert.doesNotMatch(stdout, /read-only/);
+    assert.match(stdout, /prism_inspect_host, prism_check_package, prism_check_manifest\) run the host's code/);
+  });
 });

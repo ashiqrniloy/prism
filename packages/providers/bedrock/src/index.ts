@@ -15,17 +15,18 @@
  * ```
  *
  * The key is a ref, never a value. A ref that resolves to nothing records a `warn` status note and
- * registers the provider anyway; a run then fails with `credential_unavailable`. SigV4 (IAM access keys)
+ * registers the provider anyway; a run then fails with `credential_unavailable`. A `guardrail` with
+ * `endpoint: "mantle"` fails `createAgent`. SigV4 (IAM access keys)
  * is not supported: mint a short-term Bedrock API key from IAM credentials instead.
  */
-import type { JsonSchema, ModelConfig, PackageInstance, ProviderRequest } from "@arnilo/prism";
+import type { JsonSchema, ModelConfig, PackageInstance } from "@arnilo/prism";
 import {
   baseUrlProperty,
   defineProviderPackage,
   modelsProperty,
   type ProviderTransportConfig,
   providerPackageInstance,
-  refSource,
+  registerKeyedProvider,
   secretRefProperty,
   transportProperty,
 } from "@arnilo/prism/provider-kit";
@@ -49,7 +50,7 @@ export interface BedrockProviderConfig {
   readonly mantlePathPrefix?: "/v1" | "/openai/v1";
   /** Endpoint root override (VPC endpoint); defaults to `https://bedrock-runtime.{region}.amazonaws.com`. */
   readonly baseUrl?: string;
-  /** Guardrail applied to every runtime Chat or Responses request; unsupported routes fail closed. */
+  /** Guardrail applied to every runtime Chat or Responses request; with `endpoint: "mantle"` setup fails, a Claude request fails closed. */
   readonly guardrail?: BedrockGuardrail;
   /** Static catalog; replaces the offline one (`bedrockModels`). */
   readonly models?: readonly ModelConfig[];
@@ -91,27 +92,31 @@ function definitionFor(options: BedrockProviderPackageOptions) {
     name: "@arnilo/prism-ai/bedrock",
     description: "Amazon Bedrock provider package for Prism.",
     config: configSchema,
-    setup: async (prism) => {
+    setup: (prism) => {
       const id = options.id ?? "bedrock";
-      const ref = prism.config.apiKey ?? BEDROCK_DEFAULT_API_KEY_REF;
-      const resolve = (target: string, request?: ProviderRequest) => prism.credentials.resolve(target, request);
-      // Register regardless: a credential problem must not turn into `Unknown provider`.
-      if ((await resolve(ref)) === undefined) prism.status.note("warn", `bedrock: no API key at ${ref}`);
-      const provider = createBedrockProvider({
-        ...(prism.config.transport === undefined ? {} : { transport: prism.config.transport }),
+      const { region, endpoint, mantlePathPrefix, guardrail } = prism.config;
+      // Register regardless: a credential problem must not turn into `Unknown provider`. A setup error (an invalid
+      // region or guardrail, a guardrail on the mantle endpoint) fails `createAgent` instead of every request.
+      return registerKeyedProvider(prism, {
         id,
-        region: prism.config.region,
-        endpoint: prism.config.endpoint,
-        mantlePathPrefix: prism.config.mantlePathPrefix,
-        baseUrl: prism.config.baseUrl,
-        guardrail: prism.config.guardrail,
-        apiKey: refSource(resolve, ref),
-        fetch: options.fetch,
+        ref: BEDROCK_DEFAULT_API_KEY_REF,
+        label: "bedrock",
+        create: ({ apiKey, baseUrl, transport }) =>
+          createBedrockProvider({
+            ...(transport === undefined ? {} : { transport }),
+            id,
+            region,
+            endpoint,
+            mantlePathPrefix,
+            baseUrl,
+            guardrail,
+            apiKey,
+            note: (level, message) => prism.status.note(level, message),
+            fetch: options.fetch,
+          }),
+        // shortcut: offline catalog only; bedrock-runtime has no /models and ListInferenceProfiles carries no limits. Add discovery if users ask.
+        offline: bedrockModels,
       });
-      const catalog =
-        prism.config.models ?? (id === "bedrock" ? bedrockModels : bedrockModels.map((model) => ({ ...model, provider: id })));
-      // shortcut: offline catalog only; bedrock-runtime has no /models and ListInferenceProfiles carries no limits. Add discovery if users ask.
-      prism.providers.register({ ...provider, models: async () => catalog });
     },
   });
 }

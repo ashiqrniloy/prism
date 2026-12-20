@@ -44,7 +44,7 @@ The ontology's curator pass is **not** a Sleep job: the ontology belongs to the 
 
 ## Tasks
 
-- [ ] Task 1: Phase review — running outside a turn, leases, scheduling (read-only)
+- [x] Task 1: Phase review — running outside a turn, leases, scheduling (read-only)
   - Acceptance Criteria:
     - Functional: **Verify against source, with `file:line`:**
       1. a package command can run with a session that has no active run, and `prism.models.client(ref)` works there (`src/packages/api.ts:118-130`);
@@ -80,8 +80,71 @@ The ontology's curator pass is **not** a Sleep job: the ontology belongs to the 
       - none.
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-17):
+    - **Verdict: GO, no kernel addition.** Every Objectives bullet can be built from what the kernel offers today. Two *package-level* gaps (a change cursor in the memory-core store, a lease that works without the session store's `leases` service) and four corrections are folded into Task 2's amendment below. Read-only: no code, no tests, no baseline change. Two line references in this task's criteria were stale: `src/packages/api.ts:118-130` is now `:206-224`, and `src/ltm/consolidation/pass.ts` no longer exists (plan 219 retired the consolidation pass and its lease).
+    - **1. Commands outside a turn, and `models.client` there: HOLDS.**
+      - `agent.commands.run(name, args, { session? })` (`src/agent-session/create-agent.ts:323-333`) takes an optional session. With one, it awaits `ready()` and hands the command the owning package's view. Without one, the command gets no `session` (`src/packages/loader.ts:457-476`; `PackageCommandContext.session?` at `src/packages/api.ts:54-59`). Neither path needs an active run.
+      - `prism.models.client(ref)` (`src/packages/package-api.ts:141-160`) needs only the `models` capability, which the memory system already declares (`packages/memory/system/src/index.ts:72`), and a ref (or the agent's model).
+      - `ModelCallOptions.session` (`src/packages/api.ts:78-85`): a call passed a session with **no active run** still runs `model.request`/`model.call` on that session's bus, but **nothing is charged to a run**: no run token or cost limit, no usage, no ledger row. So Sleep's `maxModelCalls`/`maxMillis` are the only bounds on its spend, and the report must count calls and usage itself. No kernel change is needed.
+      - Package events emit outside a run with `sessionId: ""` on the agent bus (`src/packages/package-api.ts:275-289`). `agent.subscribe()` sees them, so `memory.sleep.completed` works the way `memory.rehearsal.completed` does (`packages/memory/system/src/session/setup.ts:123`). It is a `package.event` named `memory.sleep.completed`, not a kernel event type.
+    - **2. Leases: HOLD, with three constraints for Task 2.**
+      - The SQLite and Postgres stores both provide the service `leases` (`packages/extensions/store-sqlite/src/index.ts:111`, `packages/extensions/store-postgres/src/index.ts:168`), built on one shared implementation, `createSqlLeaseStore` (`packages/extensions/store-codecs/src/lease-store.ts:21-100`). Its interface is `LeaseStore` (`packages/extensions/workflows/src/contracts.ts:77-112`): `tryAcquireLease`, `renewLease`, `releaseLease`, `getLease`.
+      - **Acquire** is one upsert that takes the row only if the old lease has expired (database clock), bumping the `fencingToken` and minting a new `token`. It returns `null` while another holder's lease is live (`lease-store.ts:114-126`, `:142-152`).
+      - **Renew** extends only a live lease with the same owner and token (`:127-131`). **Release** sets `expires_at = now` (`:132-135`). **Expiry** is simply that time passing: there is no sweeper, and the fencing counter survives.
+      - **Constraint (a), owner scope.** `tenantId`/`accountId`/`userId` are part of the key match. A lease row held under a *different* owner scope makes acquire, renew and release **throw `LeaseConflictError`**, even after that row has expired (`assertSameOwner`, `lease-store.ts:43-47`, which loads expired rows too). So Sleep must key its lease by something that cannot collide across owner scopes: namespace `memory.sleep`, key `<tenantId>:<resourceId>`, under the agent's `config.ownership`. It must treat a thrown conflict as `sleep_in_progress`, never as a crash.
+      - **Constraint (b), the in-memory fallback.** The JSONL store and an agent with no store provide no `leases` service; only SQLite and Postgres do. The in-process reference `createMemoryLeaseStore` (`packages/extensions/workflows/src/memory-leases.ts:25-60`, exported at `index.ts:148`) has the same semantics but excludes only within one process. The `pass.ts:111` lease the criteria cite is gone. The live in-process pattern in memory is the per-session `running` map in `packages/memory/system/src/session/flush.ts:137`. Task 2 uses `services.consume("leases")` when the service is present, else a per-agent in-process map keyed the same way. Without a `leases` service, two **processes** are not excluded: the README must say so and point multi-process hosts to the SQLite or Postgres session store.
+      - **Constraint (c), the import.** The `LeaseStore` type lives in `@arnilo/prism-extensions/workflows`. The memory-system bundle declares a local structural type for the four methods it calls rather than importing across bundles.
+      - **Separate stores.** The `leases` service belongs to the **session** store package. LTM lives in the memory-core store (markdown, SQLite or Postgres), which can differ from it. The lease protects Sleep runs from each other; it does not lock LTM (see 5).
+    - **3. `createScheduler` and commands: HOLDS.**
+      - A `{ kind: "command", agent, command, input }` target (`packages/hosts/headless/src/scheduler/state.ts:14`) runs `agent.commands.run(command, input, { session })` on the schedule's durable parent session, with no model turn (`firing.ts:38-41`). The firing status comes from the command's result (`status`, else `ok: false` ⇒ `failed`).
+      - The README already schedules `memory:maintain` this way (`packages/hosts/headless/README.md:131-145`, `:151`).
+      - **Double firing:** a checkpoint CAS claim advances `nextRunAt` before the target starts. With `leases`, a per-occurrence lease is taken first, namespace `headless.firing`, key `<scheduleId>:<dueAt>` (`scheduler/index.ts:198-210`), and renewed at TTL/3; losing it records `lease_lost`. The scheduler never retries a firing. **Manual `trigger()` takes no firing lease**, and two scheduler instances with different schedule ids can fire `memory:sleep` together, so Sleep's own per-scope lease is still required.
+      - **Correction for Task 2:** the API example `target: "memory:sleep"` is invalid. `target` names a configured target, for example `targets: { sleep: { kind: "command", agent, command: "memory:sleep", input: {} } }` then `schedule({ id: "memory-sleep", target: "sleep", cron: "0 3 * * *", tz: "UTC" })`.
+    - **4. How `maintain` pages today: a full scan, not incremental.**
+      - `runMaintenance` (`packages/memory/system/src/ltm/lifecycle/maintain.ts:198-225`) loops over the active scope memories. For each it calls `scanActiveRows` (`:65-90`), which pages `scanMetadata({ scope: { tenantId, resourceId }, limit: 500, cursor })` until `nextCursor` is absent and keeps only candidate and verified rows.
+      - The cursor is opaque `(threadId, id)` (`packages/memory/core/src/types.ts:291-305`). Rows carry only `createdAt` and `lastAccessedAt`; there is **no updated-at or change sequence**. A metadata rewrite (archive, status, merge) changes nothing a scan could order by.
+      - The only per-resource counter is `scopeCounter` with the single name `"sessions"` (`types.ts:316-329`, `:358`).
+      - **So Task 2's cursor ("the last LTM change sequence seen") is not expressible on today's store contract.** The fix is in the memory-core store, not the kernel. Recommended for Task 2 (amended below): add an optional per-resource change sequence to `VectorStore`, either a `"changes"` counter name that every write bumps, stamped on each row, or a `changedSince` filter on `scanMetadata`. Implement it in the memory-core SQLite, Postgres and markdown stores (markdown scans through its derived SQLite index, `packages/memory/core/src/fabric/index.ts:879-880`). A store without it falls back to a full scan that skips rows whose `createdAt` is not past the cursor. That fallback still costs a scan, but it makes no model call when nothing is new.
+    - **5. Multi-process safety of the markdown store: HOLDS for writes, with one limit for Task 2.**
+      - Writes are serialized by an in-process promise queue plus a cross-process `<root>/.lock` created with `open wx` (`packages/memory/core/src/fabric/lock.ts:1-64`).
+      - A writer waits at most `lock.timeoutMs`, default 5 s, then throws. A lock file older than `lock.staleMs` (30 s), or whose pid is dead, is taken over, **even when its owner is still alive** (`:47-53`).
+      - Reads go through the derived SQLite index and take no lock.
+      - **Limit:** Sleep must take the store lock **per write batch** through the normal LTM write path, never across a model call or a whole job. Holding it longer than 5 s fails concurrent session writes (Rehearsal, `memory_write`). Holding it 30 s lets another process take it mid-write. This is how Task 2's "Rehearsal writes are not blocked by the lease" holds. "A consistent snapshot per page" means one `scanMetadata` page, one SQLite statement; a session write can land between pages, and the next sleep's cursor picks it up.
+      - Plan 188.10 added no store locking beyond this, and it ran its writers in one process.
+    - **Classification of the Objectives.**
 
-- [ ] Task 2: The Sleep runner, and the forgetting job (`memory:maintain` folded in)
+      | Objectives bullet | Expressible? |
+      | --- | --- |
+      | Triggers: `memory:sleep`, `memory.system.sleep()`, host scheduling | Yes: a package command and a service method; the `createScheduler` command target (3); no timer of its own |
+      | Incremental per scope | Yes, with a **memory-core** addition: a change sequence (4). Not a kernel change |
+      | Lease per scope; model-call budget and time limit | Yes: the `leases` service or an in-process fallback (2); the budgets are Sleep's own, since no run charges apply (1) |
+      | Job: forgetting (`memory:maintain` folded in) | Yes: `runMaintenance` as is |
+      | Job: duplicates and conflicts | Yes: `models.client` / `models.decisions`, candidate writes through the LTM write path |
+      | Job: semanticization | Yes, same seams as the previous row |
+      | Job: procedure extraction | Yes, same seams as the previous row |
+      | Job: triggers | Yes, same seams as the previous row |
+      | Job: skill proposals | Yes, same seams as the previous row |
+      | Live measurement (gate M-5) | Yes: bench harness work, not a kernel change |
+
+      No kernel addition, so no re-cut.
+    - **Security: identity and scope.**
+      - A Sleep run acts as the **agent**, not as a session principal. LTM's scopes are fixed when the package is set up, from package config: `config.scopes.tenantId` and `active` = project, agent and user resource ids (`packages/memory/system/src/ltm/config.ts:1440-1483`, bound at `ltm/index.ts:176-187`). The memory system never reads `principal`.
+      - Sleep therefore cannot reach a scope outside `config.scopes.active`. `maintain` already throws `unknown maintenance scope` for any other (`maintain.ts:211-216`), and Task 2 keeps that check for `scopes`.
+      - A scheduler firing's session is opened in the scheduler's exact ownership scope (`scheduler/index.ts:198-205`). The command still reads only the agent's configured scopes.
+      - **Limit to record:** per-principal isolation holds only when the host gives each principal its own agent, or its own `scopes.tenantId`/resource ids. One agent serving several principals shares its memory scopes with all of them. That is the same as for sessions today, and plan 254 (ownership end to end) owns the change. Sleep adds no new way across principals.
+      - The lease runs under the agent's `config.ownership` (constraint 2a), so a lease never conflicts across owner scopes.
+    - **Findings for later tasks.**
+      - The `memory:maintain` retirement in Task 2 reaches more than its file list says: `examples/memory-lifecycle.ts`, `packages/hosts/host-builder/data/examples/memory-lifecycle.ts`, the headless README and `scheduler.test.ts` (which use `memory:maintain` as the command-target example), `docs/migrate-to-0.13.md`, and `scripts/memory-bench/{growth,replay,cleanup-campaign,gap-analysis-rows,feature-ledger-features}.mjs` and `mechanism-probes/{lifecycle,replay}.mjs`. Those bench scripts call `fabric.maintain()` directly, and the Z3 growth row depends on them.
+      - Task 6's lease cases (item 2) must cover both a `leases`-service store and the in-process fallback, plus an expired lease from a different owner scope (the throw in 2a).
+
+- [x] Task 2: The Sleep runner, and the forgetting job (`memory:maintain` folded in)
+  - Amended 2026-12-17 (Task 1 review); this changes the criteria below where they differ:
+    - **Cursor:** add an optional per-resource change sequence to the memory-core `VectorStore`, implemented in its SQLite, Postgres and markdown stores. It is a memory-core change, not a kernel change (Task 1 finding 4). A store without it uses a full-scan fallback that still makes no model call on a no-op run. The cursor is that sequence plus the last episode id.
+    - **Lease:** `services.consume("leases")` under namespace `memory.sleep`, key `<tenantId>:<resourceId>`, owner scope `agent.config.ownership`. When no `leases` service exists, a per-agent in-process map is used, and the README states it does not exclude a second process. A thrown `LeaseConflictError` counts as `sleep_in_progress`. A local structural type replaces the import from `@arnilo/prism-extensions/workflows`.
+    - **Store lock:** writes take the markdown store lock per batch through the LTM write path, never across a model call.
+    - **Budgets:** Sleep counts its own calls and usage in the report, because no run limit or ledger applies outside a run.
+    - **Scheduling example:** a `kind: "command"` target named `sleep`, with `schedule({ target: "sleep", … })`.
+    - **Files:** the retirement sweep adds `examples/memory-lifecycle.ts`, `packages/hosts/host-builder/data/examples/memory-lifecycle.ts`, `packages/hosts/headless/{README.md,src/__tests__/scheduler.test.ts}` and the `scripts/memory-bench` callers of `fabric.maintain()` that Task 1 lists. It also adds `packages/memory/core/src/{types,sqlite/index,postgres/index,fabric/index}.ts` for the change sequence.
   - Amended 2026-11-13 (owner, memory evaluation; design §14); this criterion adds to the ones below:
     - `sleep.model` is its own setting, apart from the session workers'. Sleep runs offline and writes what persists, so the README gives it the same sizing note as Rehearsal (plan 219 Task 2). If plan 219 Task 7 kept the `full-r-tiered` arm, gate M-5 runs Sleep on that arm's stronger model as well and reports both.
   - Acceptance Criteria:
@@ -124,15 +187,17 @@ The ontology's curator pass is **not** a Sleep job: the ontology belongs to the 
       - Host-triggered, incremental, leased, budgeted.
     - API Notes and Examples:
       ```ts
-      scheduler.schedule({ id: "memory-sleep", target: "memory:sleep", cron: "0 3 * * *", tz: "UTC" });
+      // targets: { sleep: { kind: "command", agent, command: "memory:sleep", input: {} } } (as built, 2026-12-18)
+      scheduler.schedule({ id: "memory-sleep", target: "sleep", cron: "0 3 * * *", tz: "UTC" });
       ```
     - Files to Create/Edit:
-      - `packages/memory/system/src/sleep/{runner,cursor,lease,jobs,forget}.ts` (new) and tests;
-      - `src/ltm/lifecycle/maintain.ts`, `src/ltm/commands.ts`;
-      - `src/service.ts`;
-      - `examples/memory-sleep.ts`, `examples/README.md`, `scripts/e2e-coverage.json`;
-      - `apps/prism-agent/**` (if it calls maintain);
-      - README (`## Sleep`); `docs/migrate-to-0.13.md`; CHANGELOG; baseline.
+      - `packages/memory/system/src/sleep/{runner,cursor,lease,jobs,forget,index}.ts` (new) and `sleep/__tests__/sleep.test.ts`;
+      - `src/ltm/lifecycle/maintain.ts`, `src/ltm/{create,index,types,exports}.ts` (the command lived in `ltm/index.ts`, not `commands.ts`);
+      - `src/service.ts`, `src/config.ts`, `src/components.ts`, `src/index.ts`;
+      - `packages/memory/core/src/{types,util,index,vector-memory,sqlite/index,postgres/index,postgres/postgres-ddl,fabric/index,fabric/state}.ts` (change sequence and scope marks);
+      - `examples/memory-sleep.ts`, `examples/README.md`, `scripts/e2e-coverage.json`, `examples/memory-system.ts`;
+      - `apps/prism-agent/**`: no change (it never called maintain);
+      - README (`## Sleep`); `docs/migrate-to-0.13.md`; CHANGELOG; baseline; `scripts/retired-names.json`; `scripts/limits-inventory.json` and `docs/limits.md` (`HARD_SCOPE_MARK_BYTES`).
     - References:
       - design §5.7.
   - Test Cases to Write:
@@ -148,8 +213,91 @@ The ontology's curator pass is **not** a Sleep job: the ontology belongs to the 
       - README (`## Sleep`, cost); `examples/README.md`; `docs/migrate-to-0.13.md`; CHANGELOG.
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-18):
+    - **What changed.**
+      - **Memory-core change sequence.** Every store (in-memory, SQLite, Postgres, markdown) keeps a per-resource `changes` scope counter (`ScopeCounterName` = `"sessions" | "changes"`).
+        - It advances once per write call that changes rows: `upsert`, a `delete` that removed rows, `invalidate` and `clearInvalidation`. It advances inside the write's own transaction on SQLite and Postgres.
+        - `increment` refuses `changes`. The markdown store delegates `changes` to its derived `.index.sqlite`.
+      - **Scope marks.** A new optional `VectorStore.scopeMarks` (`ScopeMarkStore`) holds per-resource JSON values of at most `HARD_SCOPE_MARK_BYTES` (4 KiB). Where each store keeps them:
+        - SQLite: `memory_state`, kind `mark`;
+        - Postgres: a new `<table>_scope_mark` table, created on open;
+        - markdown: `.state.json` `marks`;
+        - in-memory: a map.
+      - **Sleep runner** (`src/sleep/`). It provides:
+        - the jobs registry (`SleepJob { name, usesModel, select(cursor, scope, signal), run(items, budget, scope) }`, with `SLEEP_JOBS = ["forget"]`);
+        - per-job cursors in the `memory.sleep` mark;
+        - a per-scope lease;
+        - a budget that Sleep counts itself (`maxModelCalls`, `maxMillis`, and `stoppedBy`: `maxModelCalls | maxMillis | aborted | lease_lost`);
+        - `memory:sleep`, `memory.system.sleep(options)` and `MemoryFabric.sleep(options)`;
+        - the `memory.sleep.completed` event, which carries the report: `scopes`, `refused`, `jobs.<name> { read, written, rejected, calls, detail? }`, `calls`, `usage`, `millis` and `stoppedBy?`.
+      - **Config.** `sleep.model`, `sleep.maxModelCalls` (40), `sleep.maxMillis` (600,000) and `sleep.jobs`. `stability.test.ts` covers them through the README `### Config stability` rows. A per-run value only narrows the configured cap.
+      - **`forget` job.** It runs `runMaintenance` per scope and makes no model call. `detail` holds `{ archived, merged, evicted, overBudget }`, and `read` is the scanned note count.
+      - **`memory:maintain` and `maintain()` are retired** with no alias.
+        - The command stub answers `{ ok: false, reason: "maintain_retired", hint: 'memory:sleep { jobs: ["forget"] }' }`; it is registered whenever `ltm` is on.
+        - `maintain()` throws `MemorySystemError` `maintain_retired`.
+        - Removed: `MemoryFabricMaintainOptions`, `MemoryFabricMaintenanceReport` and the `not_available_yet` code.
+        - New error codes: `sleep_in_progress`, `sleep_scope_unknown`, `sleep_job_unknown` and `maintain_retired`.
+      - **Callers swept.**
+        - `examples/memory-lifecycle.ts` and its host-builder copy;
+        - the headless README and `scheduler.test.ts`;
+        - `scripts/memory-bench/{growth,replay}.mjs`, `mechanism-probes/{lifecycle,replay,harness}.mjs`, `variants.test.mjs` and the feature ledger (`om.sleep` row; the regenerated `210/feature-ledger.json`). `run.mjs` keeps its `--maintain-before-answer` comment unchanged: the file is in the M-4.1 harness hash (`M41_HARNESS_PATHS`), and editing even a comment there makes the committed activation precheck stale;
+        - 10 LTM tests, through a new `forgetPass()` test helper.
+      - **Docs and examples.**
+        - README: a `## Sleep` section with jobs, incremental reads, leases, budgets, cost, model sizing, security, and the 03:00 scheduler recipe (`memory:sleep`, then `wiki:consolidate`).
+        - `docs/migrate-to-0.13.md` `## Sleep replaces memory:maintain`, plus root and package CHANGELOG entries.
+        - `examples/memory-sleep.ts`: three sessions, with a headless scheduler `kind: "command"` target fired each night on a fake clock. The nights read 1, 2 and 3 notes; a quiet second sleep reads 0; no model call is made; there are 4 events. Its README line and e2e-coverage row are added.
+        - `examples/memory-system.ts` asserts that `memory:sleep` follows `sleep`.
+    - **Where the build differs from the criteria above.**
+      - **Cursor.** The cursor is `{ changes, sessions }` per job, not a change sequence plus the last episode id:
+        - Episodes are notes, so the change sequence already covers them.
+        - `sessions` (the scope clock) is included because archiving depends on the clock, not only on writes.
+        - The cursor is set to the position read *before* the job runs. A job's own writes therefore cause one more read on the next run, after which the scope is quiet.
+        - The counter is compared for equality, because the markdown store's derived index may restart it.
+        - A store without marks keeps cursors in an in-process `WeakMap`. A store without the `changes` counter makes every run a full read with no model call. No shipped store lacks either.
+      - **No-op cost.** A no-op run costs the cursor read plus two counter reads per scope (`changes`, `sessions`), not one read.
+      - **Lease.**
+        - The lease takes no owner scope, unlike the Task 1 suggestion of `agent.config.ownership`. The command (run inside a session) and the service (outside one) must agree on one owner, or a held lease would conflict with itself permanently.
+        - A foreign owner's expired lease is taken over. `ERR_PRISM_LEASE_CONFLICT` counts as in progress. The lease is renewed every TTL/3 (TTL 60 s); a failed renewal stops the run with `lease_lost`.
+        - The in-process fallback is a `WeakMap` keyed by the store. The README states it does not exclude a second process.
+        - A partial run proceeds on the scopes it holds and lists the others in `refused`. `sleep_in_progress` is thrown only when no scope could be held.
+      - **Store marks are not part of transactions.** On markdown, a stale overwrite of a mark only causes one re-read, which is safe.
+      - **`sleep.model`** is accepted and documented, but no job uses it yet (Tasks 3–5).
+      - **Registration.** `memory:sleep` exists only with the `sleep` component on. The `memory:maintain` stub is registered whenever `ltm` is on.
+      - **Public surface.** Only the Sleep types are exported from the root. `DEFAULT_SLEEP_*` and the event-name constant stay internal; the README names the values.
+      - **Scheduling recipe.** As built, the target is named `sleep` (`kind: "command"`), so `schedule({ target: "sleep" })`. The API example above is amended to match.
+    - **Findings for later tasks.**
+      - Tasks 3–5 add their job names to `SLEEP_JOBS` and the `sleep.jobs` schema enum, register a `SleepJob` in `create.ts`, and must be the first users of `sleep.model`. The budget's `charge(calls, usage)` is the only path for counting calls.
+      - The feature-ledger `om.sleep` row now lists the `sleep.*` config fields. New jobs add their tests there.
+      - Two mechanism probes were red at HEAD before this task, with or without its harness change: `stm_long_session_probe_covers_probes_1_to_7` and `fixture_seeded_secret_redacted_in_recall`.
+      - Task 6's lease cases should reuse `sleep.test.ts`'s `createMemoryLeaseStore` and expired-foreign-lease fixtures.
+    - **Checks.**
+      - Memory package tests: 994 pass, 34 skip, 0 fail. The trigger p95 timing test failed once under parallel load and passed alone.
+      - Postgres: `postgres_change_sequence_and_scope_marks` passed against podman Postgres.
+      - Memory `tsc`: clean.
+      - Headless `scheduler.test.ts`: 22 pass.
+      - memory-bench: `variants`, `feature-ledger` and gap tests pass. Full `scripts/memory-bench` suite: 900 pass, 3 skip, 3 fail. Two of the failures are the probes red before this task. The third, the M-4.1 activation precheck, came from my comment edit to `run.mjs`; with that reverted, `m41-evidence.test.mjs` passes 6/6.
+      - `examples/memory-sleep.ts` and `examples/memory-lifecycle.ts`: exit 0.
+      - Biome: clean on the changed files.
+      - Red before this task, not caused by it:
+        - Bun-types errors (`fetch.preconnect`, `SQLQueryBindings`) in `bun run typecheck` and the docs examples-emit test;
+        - `docs_next_is_promoted` (plan narrative in `docs/limits.md`);
+        - e2e-coverage (`hosts/kit`, `tools/coding`);
+        - limits-inventory rows of other packages;
+        - the retired-names hit `operationId` in `packages/hosts/channels/README.md`.
+    - **Baseline diff** (`scripts/compat-baseline/arnilo__prism-memory-system.txt`, regenerated for this package only):
+      - Removed: `MemoryFabricMaintainOptions` and `MemoryFabricMaintenanceReport` (retired with `maintain()`).
+      - Added: `SleepJobName`, `SleepJobReport`, `SleepOptions`, `SleepReport` and `SleepStop`; and in `./core`, `HARD_SCOPE_MARK_BYTES`, `ScopeMarkKey` and `ScopeMarkStore`.
+      - Changed:
+        - `MemoryFabric`: `maintain` is now `(...args) => Promise<never>`, and `sleep` is added;
+        - `MemorySleepConfig`: an empty record becomes `{ jobs?, maxMillis?, maxModelCalls?, model? }`;
+        - `MemorySystemErrorCode`: −`not_available_yet`, +4 codes;
+        - `MemorySystemService.sleep`: real options and report;
+        - `CreateMemoryFabricOptions`: `+sleep`;
+        - `./core`: `ScopeCounterName` gains `"changes"`, `VectorStore` gains `scopeMarks?`, and `createMemoryVectorStore` returns `scopeMarks`.
+      - The package is experimental, so the gate reports the change and does not block it.
+    - **Sweep.** `bun scripts/retired-names.mjs --generate` added `MemoryFabricMaintainOptions` and `MemoryFabricMaintenanceReport`, along with 12 names from other plans' removals since the last generation. `bun scripts/retired-names.mjs` reports only the `operationId` hit above, which was already listed before this task.
 
-- [ ] Task 2.1: The `embed` job — Sleep fills the dense index (added 2026-12-04, owner request, from plan 219.3; conditional on its gate M-D) — Dropped by plan 219.3 (2026-12-05): the dense leg failed its offline screen and the owner closed it
+- [x] Task 2.1: The `embed` job — Sleep fills the dense index (added 2026-12-04, owner request, from plan 219.3; conditional on its gate M-D) — **Dropped by plan 219.3 (2026-12-05): the dense leg failed its offline screen and the owner closed it; no code change**
   - Acceptance Criteria:
     - Functional: When `ltm.retrieval.dense` is configured, the jobs registry holds an `embed` job. It runs first, so the later jobs see vectors for what changed. It calls plan 219.3 Task 4's fill for the notes and episodes changed since the cursor, plus any the store lists as `missing`, up to `sleep.embed.maxNotes` (2,000) a run.
     - Functional: It makes no chat-model call and does not count against `maxModelCalls`. It stops at `maxMillis` like every job, and the cursor advances only past what was embedded.
@@ -185,8 +333,21 @@ The ontology's curator pass is **not** a Sleep job: the ontology belongs to the 
       - README (`## Sleep`); CHANGELOG.
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (closed 2026-12-18):
+    - **Disposition: dropped, nothing built.** The task depended on plan 219.3's gate M-D, and that gate never ran. Plan 219.3 Task 2's offline screen failed its registered rule: Compact-Bench coverage fell about 4.5 points against a 2-point limit. The owner then closed the dense leg (criteria amendment 23, `denseLegClosed`; `docs/_evidence/memory-bench/219.3/`). Retrieval stays lexical.
+    - **Checked against the tree.** Task 2's runner has no `embed` job: `SLEEP_JOBS = ["forget"]`, and nothing under `packages/memory/system/src/sleep/` mentions `dense` or `embed`. No `ltm.retrieval.dense` or `sleep.embed.*` config exists to remove. So there is no code, test, doc, CHANGELOG or baseline change.
+    - **Still applies to Tasks 3–7.** Task 4.1, the Task 6 amendment (probes 11–14, the `sleep+dense` growth arm) and the Task 7 amendment (the `full+dense` arm, row D9) are dropped for the same reason. The jobs in Tasks 3–5 use lexical neighbours only.
 
-- [ ] Task 3: The duplicates and conflicts job
+- [x] Task 3: The duplicates and conflicts job
+  - Amended 2026-12-18 (as built); this changes the criteria below where they differ:
+    - **One job, named `conflicts`**, file `src/sleep/conflicts.ts` (beside `forget.ts`, not under `jobs/`). It runs after `forget`, so no call is spent on a note about to be archived.
+    - **Duplicates use the same-key rule strictly.** A keyed pair merges with no call only when its text is the same; any other same-key difference goes to the judge as a conflict. A keyless pair merges at `lifecycle.merge.duplicateDice` only with no disagreement (a negation or a number on one side only). Without this, "owner is the payments team" and "owner is the platform team" (Dice 0.8, same key) merged.
+    - **Merges are by group.** Pairs that share a note form one group with one survivor.
+    - **Lineage on the conflict outcomes.**
+      - `supersede`: the newer note links the older with `supersedes`, and the older is retired through `lifecycle.supersede`.
+      - `both-valid`: both notes link each other with `both-valid`, and each condition is added to the note's `context`.
+      - `record-contradiction`: both notes link each other with `contradicts`.
+      - The model may also answer `none`.
   - Acceptance Criteria:
     - Functional: **Duplicates** (the transferred `lifecycle.duplicate-merge` row). Notes changed since the cursor are compared with their lexical neighbours, using the existing Dice similarity and the same-key rule. Exact or near duplicates merge into the stronger note, with lineage (`mergedFrom`), no model call, and the never-demote rule.
     - Functional: **Conflicts.**
@@ -227,8 +388,58 @@ The ontology's curator pass is **not** a Sleep job: the ontology belongs to the 
       - README; CHANGELOG.
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-18):
+    - **What changed.**
+      - **`conflicts` job** (`packages/memory/system/src/sleep/conflicts.ts`). `SLEEP_JOBS` is `["forget", "conflicts"]`, and the `sleep.jobs` schema enum and `MemorySleepConfig.jobs` gain `"conflicts"`. `create.ts` registers the job.
+        - **Selection.** When the `changes` counter moved since the cursor, the job scans the scope's active facts, preferences, decisions and procedures. It leaves out flagged, pinned and `validTo` notes. Episodes, exchanges, files and triggers are never read (I8).
+        - **What counts as changed.** A note is changed when it was written after the cursor's new `at`: the later of `createdAt` and the note's `generated.at`. `SleepCursorPosition` gains `at`, the wall time the job's read started.
+        - **Comparison.** Each changed note is compared with every active note of the same kind and scope level, using Dice over analyzed terms. Pairs already joined by any link are skipped, so a judged pair is never asked again.
+        - **Cost of a quiet run.** Sleep's own link and merge writes are metadata patches and leave `generated.at` alone. The next run therefore scans once more and makes no call.
+      - **Duplicates** reuse `lifecycle/merge.ts`. `mergedMetadata(survivor, others, otherIds?)` now records lineage in a new `MemoryNoteMetadata.mergedFrom` field, which holds at most `MAX_MERGED_FROM` (32) ids and is parsed and validated in `types.ts`. Losers are archived with `mergedInto`.
+        - **Survivor order:** human-written first, then verified before candidate (the never-demote rule), then storage strength, then id.
+        - **Human notes:** a merge never archives a human note, so two human copies both stay.
+        - **The forget job's capacity merge is unchanged.** It passes no ids, so it writes no `mergedFrom`.
+      - **Conflicts.** The model is `prism.models.client(sleep.model)` (else the agent's model), resolved through a new `sleep.client` option on `CreateMemoryFabricOptions`. This is the first use of `sleep.model`.
+        - **Calls.** Each call judges a batch of up to 8 pairs, using the prompt `CONFLICTS_SYSTEM` and a JSON reply. A call is made only while `budget.remainingCalls()` is above 0 and the time limit has not passed. Each call is charged once; usage is read from the `usage`/`done` events.
+        - **Replies.** An unknown pair, an unknown outcome or a duplicate entry is counted as `rejected`. A `both-valid` condition is limited to 200 characters and must pass the trust scan, or it is dropped.
+        - **When pairs stay.** A provider error, an exhausted budget or the time limit leaves the remaining pairs unjudged and the job incomplete, so its cursor does not advance.
+        - **Human notes.** A `supersede` of a human-written note is written as a `contradicts` pair instead (`humanKept`).
+      - **Lifecycle.** New `FabricLifecycle.annotate(id, { links, context? })` merges links by target id, and only on active notes that are not flagged. `FabricNoteCensus` gains `contradicted`: active notes with a `contradicts` link. `memory:status` reports it.
+      - **History mode** (`retrieval/modes.ts`). A `both-valid` link joins a chain with no label. A `contradicts` or `both-valid` pair that shares a key is no longer labelled superseded by the shared-key rule.
+      - **Report.** `jobs.conflicts.detail` holds `{ merged, superseded, bothValid, contradictions, humanKept, unrelated }`.
+      - **Docs.** The README `## Sleep` section gains the jobs table row, a "Duplicates and conflicts" section, the cost line and the cursor `at`, and the History bullet is updated. Root and package CHANGELOG entries are added.
+      - **Feature ledger.** The `om.sleep` row gets the new cost and tests. The `lifecycle.duplicate-merge` row gets its test, and `210/feature-ledger.json` is regenerated.
+    - **Disposition of `lifecycle.duplicate-merge`:** kept and moved into Sleep. It is recorded in `docs/_evidence/memory-bench/210/dispositions.json`, and `decisions.md`/`decisions.json` are regenerated by `decision-record.mjs` (`--check` passes).
+    - **Where the build differs from the criteria above:** see the amendment at the top of this task. In addition, "close in text" is Dice ≥ `CONFLICT_DICE` (0.5) plus a negation or number difference. A keyless value swap with no number or negation, such as "payments team" against "platform team", is therefore found only when the notes share a key. Task 4.1 (dense neighbours) would have widened this, but it is dropped.
+    - **Findings for later tasks.**
+      - Tasks 4 and 5 add their names to `SLEEP_JOBS`, the `sleep.jobs` enum and `MemorySleepConfig.jobs`, and register in `create.ts`. They reach the model through `options.sleep.client`, and the cursor's `at` is available to them for "written since".
+      - A pair's order in a batch follows the store's scan order, not write order. Test judges must answer by pair content, as `conflicts.test.ts` does.
+      - Task 6 probes 5 and 6 can reuse `conflicts.test.ts`'s fake judge.
+    - **Checks.**
+      - `sleep/__tests__/conflicts.test.ts`: 6 pass, stable across 8 repeated runs. Sleep tests: 14 pass.
+      - Memory `tsc`: clean. Biome: clean on the changed files.
+      - Full memory package suite (`packages/memory`): 999 pass, 34 skip, 1 fail. The failure, `non_git_root_uses_realpath_identity`, is in project-identity code this task does not touch, and it also fails alone. An earlier run also failed the trigger p95 timing test, which is load-flaky as noted in Task 2.
+      - Retrieval and top-level tests: 65 pass.
+      - `examples/memory-sleep.ts` and `examples/memory-system.ts`: exit 0.
+      - `scripts/memory-bench`: 898 pass, 3 skip, 5 fail, none caused by this task:
+        - `stm_long_session_probe_covers_probes_1_to_7` and `fixture_seeded_secret_redacted_in_recall`: red at HEAD before Task 2;
+        - three Session-Bench offline-arm tests (`every_arm_completes_one_session_per_template_offline`, `mem0_runs_offline_with_the_local_embedder`, `third_party_arm_runs_offline_on_mock_model`): `session-bench.test.mjs` alone passes 38/38, so they fail only under the full parallel run.
+      - `feature-ledger.mjs --check` and `decision-record.mjs --check`: current.
+    - **Baseline diff** (`scripts/compat-baseline/arnilo__prism-memory-system.txt`, regenerated for this package only with `runGates({ packageName, updateBaseline })`, because `release.mjs gate` stops first at the release-evidence check):
+      - Changed: `CreateMemoryFabricOptions`: `sleep` gains `client?: () => ModelClient`;
+      - Changed: `MemoryNoteMetadata`: `+mergedFrom?: readonly string[]`;
+      - Changed: `MemorySleepConfig.jobs`: `readonly ("forget" | "conflicts")[]`.
+      - Nothing removed. The package is experimental.
+    - **Sweep:** nothing was retired, so no sweep was needed.
 
-- [ ] Task 4: The semanticization job — episodes to semantic knowledge
+- [x] Task 4: The semanticization job — episodes to semantic knowledge
+  - Amended 2026-12-18 (as built); this changes the criteria below where they differ:
+    - **Job `semanticize`**, file `src/sleep/semanticize.ts` with the prompt module `src/sleep/semanticize-prompt.ts` (beside `conflicts.ts`, not under `jobs/`). It runs after `conflicts`, so it compares against notes already merged.
+    - **Seeds are episodes.** Each episode written since the cursor seeds one cluster: the seed plus the same scope's active episodes that share a file, a cue entity or key, or term-set Dice ≥ `SEMANTICIZE_DICE` (0.35), at most 12, plus at most 6 stored facts, decisions and preferences about them (shown to the model so it does not restate them, and citable). A new fact alone seeds nothing, because recurrence is counted over episodes.
+    - **Recurrence is counted by the job, not the model.** A cluster is asked only with ≥ `minEpisodes` episodes from ≥ 2 sessions, and each proposed note must itself cite ≥ `minEpisodes` of them from ≥ 2 sessions (else `unsupported`).
+    - **`maxClustersPerRun` is per scope in one sleep**, since the runner calls a job once per scope.
+    - **Writes go through Rehearsal's port** (`createLtmRehearsalPort(...).write`), built inside `createLongTermMemory` with `writer: "sleep"` and no session. Citations are stored as `evidence` links (at most 8), which also enforce the scope rule on write. The write scope is the episodes' own scope (`project` or `user`); the model has no scope field.
+    - **The runner gains `SleepJobRun.resume`.** A job that stops early reports where it stopped and the runner keeps that position, so a budget stop never re-asks a cluster that answered `none`.
   - Amended 2026-11-13 (owner, memory evaluation; design §14); this criterion adds to the ones below:
     - Sleep's candidates are eligible for plan 219 Task 5's probation channel under the same limits and trust rules as Rehearsal's. Without it, a semanticized fact could only be verified by an explicit recall that nothing prompts. Z2 reports the use-verified share of Sleep's writes by channel.
   - Acceptance Criteria:
@@ -272,8 +483,58 @@ The ontology's curator pass is **not** a Sleep job: the ontology belongs to the 
       - README; CHANGELOG.
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-18):
+    - **What changed.**
+      - **`semanticize` job** (`packages/memory/system/src/sleep/semanticize.ts`). `SLEEP_JOBS` is `["forget", "conflicts", "semanticize"]`. The `sleep.jobs` enum and `MemorySleepConfig.jobs` gain `"semanticize"`, and `create.ts` registers the job.
+        - **Selection.** If the `changes` counter has not moved, nothing is read. Otherwise the job scans the scope's active, unflagged episodes and facts, decisions and preferences, and builds clusters seeded by the episodes written after the cursor's `at` (see the amendment).
+        - **Skipped clusters.** A cluster is skipped if a Sleep note already cites its seed (`evidence` links of a `generated.by: "sleep"` note), or if an earlier cluster of the run holds all its episodes.
+        - **Cap.** Beyond `maxClustersPerRun`, the position's `at` stops just before the first cluster left out, keeping the old `changes`, so the next sleep reads from there.
+        - **Calls.** One `sleep.model` call per cluster. A call is made only while calls remain, the time limit has not passed, and the run is not aborted. A provider failure stops the job with `resume` at that cluster.
+        - **Detail.** `{ clusters, notes, none, unsupported, refused }`.
+      - **Prompt module** (`sleep/semanticize-prompt.ts`):
+        - `SEMANTICIZE_SYSTEM`, and `semanticizePrompt`, which shows E/N labels and session labels `S1`, `S2` (never session ids);
+        - `parseSemanticNotes`, which accepts at most 2 notes. It accepts only the kinds fact, decision and preference, and text of at most 400 characters. A citation outside the cluster drops the entry. Of the cues, it keeps only the known fields.
+      - **Shared model call** (`sleep/model.ts`). `askSleepModel`, `addUsage` and `replyObject` are now used by both `conflicts` and `semanticize`; `conflicts.ts` behaves as before.
+      - **Runner.** `SleepJobRun.resume?: SleepCursorPosition`. When a job reports it incomplete, the runner writes that position (not on abort).
+      - **Write gate** (`ltm/rehearsal-write.ts`):
+        - `RehearsalWriteInput.evidence` passes through to `remember`.
+        - `RehearsalWriteContext.session` is optional, and the new `writer: "rehearsal" | "sleep"` stamps `generated.by`.
+        - `MemoryNoteActor`, `MemoryFabricWriteOptions.generatedBy` and the parsed actors gain `"sleep"`.
+        - The probation channel's writers are now `rehearsal` and `sleep` (the 2026-11-13 amendment).
+      - **Config.**
+        - `sleep.semanticize { minEpisodes (2–8, default 3), maxClustersPerRun (≥ 1, default 8) }`, typed as the exported `MemorySleepSemanticizeConfig`, tuning tier, and listed as experimental in the README stability table.
+        - `CreateMemoryFabricOptions.sleep` gains `root`, which the derivable gate reads (`ltm/index.ts` passes the project root, as it does for Rehearsal), and `semanticize`.
+      - **Docs.**
+        - README: the components row, the jobs table row, a "Semanticization" section, and the incremental, resume, cost and probation lines.
+        - Package and root CHANGELOG entries.
+      - **Feature ledger.** The `om.sleep` row gains the three config paths, the default text, the cost and the three tests; `210/feature-ledger.json` is regenerated.
+    - **Findings for later tasks.**
+      - Task 5 can reuse `askSleepModel`/`replyObject`, the `writer: "sleep"` write port (`create.ts`) and `SleepJobRun.resume`. A Sleep `procedure` write needs `evidence`, because `create.ts` waives it only for `generatedBy: "rehearsal"`, and the semanticize write already passes evidence.
+      - Task 7 (Z2): Sleep's notes are told apart by `generated.by: "sleep"`, for the use-verified share by channel.
+      - Task 6 probes can reuse `semanticize.test.ts`'s `episode()` and `recurringDeploy()` helpers.
+    - **Checks.**
+      - `sleep/__tests__/semanticize.test.ts`: 4 pass. These are the three named tests plus `budget_stop_resumes_without_asking_a_cluster_again`.
+      - `semanticize-prompt.test.ts`: 3 pass. All Sleep tests together: 25 pass, the stability test included.
+      - The `conflicts.test.ts` failure seen once under load in Task 3's runs did not recur in 10 runs under full-suite load.
+      - Memory `tsc` and Biome on the changed files: clean.
+      - Root `bun run typecheck`: red only in `@arnilo/prism-extensions` (Bun `fetch.preconnect` and stream types in `governance` and `mcp`, files this task does not touch). Every other workspace exits 0.
+      - Full `packages/memory` suite: 1007 pass, 0 fail on the last run. Earlier runs saw these load flakes, each passing alone:
+        - `procedure_from_lesson_verifies_and_delivers_next_session` (4/4 alone);
+        - `statement_to_trigger_to_ask_end_to_end`;
+        - the trigger p95 and enrichment timing tests;
+        - `non_git_root_uses_realpath_identity`.
+      - `scripts/memory-bench` (`--timeout=0`): 901 pass, 3 skip, 2 fail. Both failures, `stm_long_session_probe_covers_probes_1_to_7` and `fixture_seeded_secret_redacted_in_recall`, were already red before Task 2.
+      - `examples/memory-sleep.ts` and `examples/memory-system.ts`: exit 0.
+      - `feature-ledger.mjs --check`: current. `decision-record.mjs --check`: matches. `feature-ledger.test.mjs`: 6 pass.
+    - **Baseline diff** (`scripts/compat-baseline/arnilo__prism-memory-system.txt`, regenerated for this package only through `runGates({ packageName, updateBaseline })`; every other baseline was compared byte for byte and is unchanged):
+      - Changed: `CreateMemoryFabricOptions.sleep` gains `root?: string` and `semanticize?: { minEpisodes?; maxClustersPerRun? }`.
+      - Changed: `MemoryFabricWriteOptions.generatedBy` gains `"sleep"`.
+      - Changed: `MemorySleepConfig.jobs` accepts `"semanticize"`, and the interface gains `semanticize?: MemorySleepSemanticizeConfig`.
+      - Added: `MemorySleepSemanticizeConfig`.
+      - Nothing removed. The package is experimental.
+    - **Sweep:** nothing was retired, so no sweep was needed.
 
-- [ ] Task 4.1: Neighbours by meaning for duplicates, conflicts and semanticization (added 2026-12-04, owner request, from plan 219.3; conditional on its gate M-D) — Dropped by plan 219.3 (2026-12-05): the dense leg failed its offline screen and the owner closed it
+- [x] Task 4.1: Neighbours by meaning for duplicates, conflicts and semanticization (added 2026-12-04, owner request, from plan 219.3; conditional on its gate M-D) — **Dropped by plan 219.3 (2026-12-05): the dense leg failed its offline screen and the owner closed it; no code change**
   - Why: Task 3 compares a changed note with its lexical neighbours (Dice), and Task 4 clusters lexically. Two notes that state the same fact in different words share few terms, so the pair is never compared: the duplicate is kept, the contradiction is never judged, and a recurring claim never reaches the recurrence count.
   - Acceptance Criteria:
     - Functional: **One neighbour source.** With `ltm.retrieval.dense.sleep: true`, a changed note's neighbours are the union of its lexical neighbours and its nearest `sleep.neighbours.dense` (8) notes in the dense index, within the same scope and kind rules Tasks 3 and 4 already apply. The three jobs read neighbours from one module.
@@ -320,8 +581,35 @@ The ontology's curator pass is **not** a Sleep job: the ontology belongs to the 
       - README (`## Sleep`, cost); CHANGELOG.
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (closed 2026-12-18):
+    - **Disposition: dropped, nothing built.** Same cause as Task 2.1: the task depended on plan 219.3's gate M-D, which never ran. Plan 219.3 Task 2's offline screen failed its registered rule (Compact-Bench coverage about −4.5 points against a 2-point limit), and the owner closed the dense leg (criteria amendment 23, `denseLegClosed`; `docs/_evidence/memory-bench/219.3/`).
+    - **Checked against the tree.** `SLEEP_JOBS = ["forget", "conflicts", "semanticize"]`; there is no `src/sleep/neighbours.ts`, and nothing under `packages/memory/system/src/sleep/` reads a dense index. Conflicts use Dice (`CONFLICT_DICE`) and the same-key rule; semanticization clusters by `affinity` (shared files and subjects plus `lexicalDice`, `src/sleep/semanticize.ts:315`). No `ltm.retrieval.dense.sleep` or `sleep.neighbours.*` config exists in `src/ltm/config.ts` or `scripts/memory-bench/defaults.json`. So there is no code, test, doc, CHANGELOG, ledger or baseline change.
+    - **Gaps this leaves, stated in Tasks 3 and 4:** a reworded duplicate or a keyless value swap with no number or negation is not proposed as a pair, and a recurring claim stated in different words may not cluster. The `same-claim` conflict outcome was part of this task only and is not added.
+    - **Still applies to Tasks 6–7.** The Task 6 amendment (probes 11–14, the `sleep+dense` growth arm) and the Task 7 amendment (the `full+dense` arm, row D9) stay dropped.
 
-- [ ] Task 5: Procedure extraction, trigger acquisition and extinction, and skill proposals
+- [x] Task 5: Procedure extraction, trigger acquisition and extinction, and skill proposals
+  - Amended 2026-12-19 (as built); this changes the criteria below where they differ:
+    - **Files.** The jobs live beside the others, not under `jobs/`: `src/sleep/{procedures,procedures-prompt,triggers,skills,scan}.ts`. `scan.ts` is a shared scope scan the three new jobs use; `semanticize.ts` keeps its own.
+    - **Job order.** `SLEEP_JOBS` is `forget, conflicts, semanticize, procedures, triggers, skills`, so `skills` reads the procedures as this run left them.
+    - **Procedures.**
+      - A cluster also needs **≥ 2 sessions** (as `semanticize` does), so one session cannot manufacture repetition.
+      - "File area" is a shared file or a file's directory. Up to 4 stored procedures about the task are shown to the model, which may answer none or name one it `replaces`.
+      - The model must give `when` and steps. The shape goes through `validateProcedureInput`, and the write goes through Rehearsal's write gate (`writer: "sleep"`), so grounding applies to the summary, steps and preconditions.
+      - Supersession target: the procedure the model names, else one with the same key, else one with the same `when`. A human-written or graduated procedure is kept (`detail.kept`), never superseded.
+      - **Plan 220.1 Task 12.5 inheritance:** when every cited episode carries the same single `failure:<signature>` tag, the procedure takes the `fix-<signature>` key, so it meets the deterministic fix writer's and Rehearsal's note on one subject (and supersedes the deterministic candidate).
+    - **Triggers.**
+      - **Source: archived exchanges' step trace only** (`ltm.exchanges` with `steps`; read back by the new `parseRenderedSteps`). Episodes carry `failure:` tags but not the call, so they cannot give a cue.
+      - **"Same cue" = the same call:** the same tool and argument summary, exactly. The trigger is a `tool.call` cue `{ tool, args: <argument> }` with `guards` the signature. Clipped arguments and ones holding `*` or `?` are skipped.
+      - The stored response is `remind`, so a later verification has nothing to raise. Escalation is left to a person.
+      - Deterministic id `sleepTriggerId(scope, tool, argument, signature)`; at most 16 per scope per sleep, and the cursor stays put when more wait.
+      - A pair any trigger already covers (same `guards`, a result cue on the signature, or a call cue the shared matcher fires), **extinct ones included**, is not acquired, so Sleep never revives what misses extinguished.
+      - **Batch extinction:** misses cannot be recounted offline, because watches live in session memory. The batch check therefore extinguishes a current trigger whose `streak` already reached `extinctAfter` without `extinctAt`. This happens after a lowered limit, or when misses were counted but never settled. New `FabricLifecycle.extinguishTrigger`.
+      - The job does nothing unless `ltm.triggers` is on and the firing index exists. A change rebuilds the index. `create.ts` now refuses `origin: "sleep"` from any writer but Sleep (`trigger_origin`).
+    - **Skills.**
+      - "When a session context exists" is implemented as **the run's UI**. The new `SleepOptions.ui` reaches the job through `SleepBudget.ui`; `memory:sleep` passes the session's `host.ui` when run with a session; `memory.system.sleep({ ui })` is the host's way in.
+      - The kernel's package `host.ui` always exists (it answers `unavailable`), so "the host has a UI" is not a usable signal.
+      - With no run UI nothing is proposed or recorded: the ids go to `jobs.skills.detail.listed`, and `memory:status` lists `skillsEligible` (one `eligible()` scan per status call).
+      - A procedure a person turned down (`denied`/`dismissed`) is not asked again by Sleep. `SkillGraduation.propose` gains `ui`.
   - Amended 2026-11-13 (owner, memory evaluation; design §14):
     - Procedure extraction and skill proposals are built as written.
     - **The trigger acquisition and extinction job is conditional**: it is built only if plan 220 Task 4 was. If that task was deferred, this part is deferred with it in the same backlog entry, and Task 6's probes and Task 7's arms drop the trigger cases.
@@ -369,8 +657,68 @@ The ontology's curator pass is **not** a Sleep job: the ontology belongs to the 
       - README; CHANGELOG.
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-19):
+    - **Built:** plan 220 Task 4 built triggers, so the conditional trigger part was built too.
+    - **What changed.**
+      - **`procedures` job** (`sleep/procedures.ts`, prompt module `sleep/procedures-prompt.ts`).
+        - One `sleep.model` call per cluster, at most `sleep.procedures.maxClustersPerRun` (8) per scope; cap and budget stops resume at the first cluster not asked, as `semanticize` does.
+        - Detail: `{ clusters, procedures, superseded, none, unsupported, refused, kept }`.
+      - **`triggers` job** (`sleep/triggers.ts`). No model call. Detail: `{ acquired, refused, extinguished }`. Writes go through `remember` with `generatedBy: "sleep"`, `status: "candidate"`, the exchanges as `evidence` and a `failure:<signature>` tag.
+      - **`skills` job** (`sleep/skills.ts`). No model call. Detail: `{ eligible, graduated, proposed, listed }`. `ltm/index.ts` builds the graduation once and hands Sleep a getter; `memory:status` gains `skillsEligible` and a text line.
+      - **Shared pieces:**
+        - `sleep/scan.ts`;
+        - `parseRenderedSteps` (`ltm/exchanges.ts`), with a bounded regex over at most 1,024-character lines;
+        - `FabricLifecycle.extinguishTrigger`;
+        - `SkillGraduation.propose({ ui })`;
+        - `SleepOptions.ui` and `SleepBudget.ui`;
+        - the `origin: "sleep"` writer check in `create.ts`.
+      - **Config:**
+        - `sleep.procedures { minEpisodes (2–8, default 3), maxClustersPerRun (≥ 1, default 8) }`;
+        - `sleep.triggers { minPairings (2–8, default 2) }`;
+        - `sleep.jobs` accepts the three new names;
+        - new types `MemorySleepProceduresConfig` and `MemorySleepTriggersConfig`, all experimental in the README stability table.
+      - **Docs:**
+        - README: the components row, three jobs-table rows, the "Procedure extraction", "Trigger acquisition and extinction" and "Skill proposals" sections, cost and `sleep.jobs` exclusions, the command and service lines, and the trigger-author and graduation cross-references;
+        - package and root CHANGELOG entries.
+      - **Ledger:** the `om.sleep` row gains the five config paths, the defaults, the cost and four tests. `210/feature-ledger.json` is regenerated (121 features).
+    - **Findings for later tasks.**
+      - **Task 6:**
+        - `procedures.test.ts`'s `releases()` fixture and `triggers.test.ts`'s `exchange()` fixture (which renders a step trace as the archive does) are ready for the lifecycle probes.
+        - Grounding is exact after stemming: an irregular verb ("ran" in an episode, "Run" in a step) is refused. Probe fixtures and live episodes need the step words.
+      - **Task 7 (gate M-5):**
+        - Sleep-acquired triggers exist only with `ltm.triggers` and `ltm.exchanges.steps` on. A Z-row arm for them needs both.
+        - Skill proposals need a run UI. A scheduled gate run lists them only.
+      - **Compromise:** superseding a verified procedure replaces it with a new candidate, whose outcome counts start at zero. The model sees the stored procedure and is told to answer none when it already says the same, which limits this.
+    - **Checks.**
+      - **New tests:**
+        - `procedures.test.ts`: 7 pass. These include `three_successful_episodes_yield_a_cited_procedure`, `existing_procedure_superseded_with_lineage`, `human_written_procedure_is_kept`, `shared_failure_takes_the_fix_key_and_replaces_the_deterministic_fix`, and the prompt and parser tests.
+        - `triggers.test.ts`: 7 pass. These include `recurring_failure_after_cue_yields_remind_trigger_without_call`, `batch_extinction_and_no_reacquisition`, `more_pairs_than_one_sleep_acquires_wait_for_the_next`, `triggers_off_does_nothing`, `only_sleep_writes_origin_sleep` and `parses_the_rendered_step_trace`.
+        - `ltm/__tests__/skills.test.ts`: 6 pass, including `sleep_lists_skill_proposals_without_session` and `sleep_asks_a_person_once_and_not_again_after_no`.
+      - **Memory package:**
+        - Full suite: 1021 pass, 34 skip, 1 fail. The failure is `year_log_spill_from_kept_entries_equals_the_spill_from_a_reparsed_file` (`core`, untouched), which timed out at 5 s with load average 38 and passes alone with a longer timeout (6.7 s).
+        - `stability.test.ts` passes once the README rows are in.
+        - Memory workspace `tsc`: clean. Biome on the changed files: clean.
+      - **Examples:** `examples/memory-sleep.ts` and `examples/memory-system.ts` exit 0.
+      - **Ledger:** `feature-ledger.mjs --check` current; `decision-record.mjs --check` matches; `feature-ledger.test.mjs` and `decision-record.test.mjs` pass.
+      - **`scripts/memory-bench`** (`--timeout=0`): 900 pass, 3 skip, 3 fail. `stm_long_session_probe_covers_probes_1_to_7` and `fixture_seeded_secret_redacted_in_recall` were already red before Task 2; `lifecycle_suite_cli_writes_metrics_and_refuses_unsafe_modes` (`run.test.mjs`) failed under load and passes alone (7 s).
+    - **Baseline diff** (`scripts/compat-baseline/arnilo__prism-memory-system.txt`, regenerated for this package only through `runGates({ packageName, updateBaseline })`). The release CLI stops at the release-evidence precheck (missing coverage suites and `PRISM_TEST_POSTGRES_URL`), and the only gate error was `ranges` (no version given). Every other baseline is byte-identical. Additive only:
+      - Changed: `CreateMemoryFabricOptions.sleep` gains `procedures?`, `triggers? { minPairings?, enabled?, onChanged? }` and `skills? { graduation }`.
+      - Changed: `MemorySleepConfig.jobs` accepts `"procedures" | "triggers" | "skills"`; the interface gains `procedures?` and `triggers?`.
+      - Changed: `SleepOptions` gains `ui?: HostUi`.
+      - Added: `MemorySleepProceduresConfig` and `MemorySleepTriggersConfig`.
+      - `SkillGraduation` is named by `sleep.skills` but not exported, like `SleepLeaseStore`: it is wiring between `ltm/index.ts` and `create.ts`.
+      - Nothing removed. The package is experimental.
+    - **Sweep:** nothing was retired, so no sweep was needed.
 
-- [ ] Task 6: The offline sleep lifecycle and growth simulation
+- [x] Task 6: The offline sleep lifecycle and growth simulation
+  - Amended 2026-12-19 (as built); this changes the criteria below where they differ:
+    - **Two substrates.** The plan 219 lifecycle fixture runs with sleep cycles through `rehearsal.mjs`'s `runSeed` (real agents, SQLite). Each scheduled `memory:sleep` is followed by two more, so a quiet sleep is observable. The fixture's own notes hold no duplicate, unresolved conflict or recurring claim, so probes 5–9 run on a new frozen overlay, `fixtures/memory-model/multi-session/sleep.json`. It is expanded per seed (`expandSleepSeed`: the seed's first project, per-seed hex values) into fresh long-term memories. The report pins the overlay and each expansion by sha256.
+    - **Models.** The Sleep model is scripted and eager (`scriptedSleep`), so a refusal is the product's gate. `runSeed` gained `config.sleep`, `sleepModel` and an `afterSession` hook; with none passed it behaves as before.
+    - **Probe additions.**
+      - Probe 2 covers a real SQLite `leases` store shared by two connections, beside the in-process fallback and the expired foreign-owner lease.
+      - Probe 4 compares `forget` with `runMaintenance` on each seed's no-sleep notes under a tight capacity.
+      - Two more rows: `sleep.scope` (the security criterion) and `sleep.lifecycle` (per-cycle counts).
+    - **Growth.** `--arm sleep` runs `base` (the monthly `forget`) and `sleep` (a full Sleep pass every simulated night, 30 a month) paired on the same stream. The plan 210 evidence is the reference. `--offline` refuses to fetch the dataset. Evidence: `docs/_evidence/memory-bench/221/offline/growth-sleep.{json,md}`.
   - Amended 2026-12-04 (plan 219.3; only if Tasks 2.1 and 4.1 were built); these criteria add to the ones below:
     - The fixture is the paraphrased lifecycle (`multi-session-lifecycle-paraphrased`, criteria amendment 17), extended with reworded duplicates, reworded contradictions and a claim that recurs in different words, each frozen and hashed.
     - Probes 11–14 are added: (11) the `embed` job is incremental and a no-op when nothing is missing; (12) a reworded duplicate is proposed only with `dense.sleep` on, and the probe records the found share with it off; (13) a pair near by meaning only is never merged without the judge; (14) reworded repeats from one session never reach the recurrence count.
@@ -422,8 +770,43 @@ The ontology's curator pass is **not** a Sleep job: the ontology belongs to the 
       - `scripts/memory-bench/README.md`.
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-19):
+    - **What changed.**
+      - `scripts/memory-bench/mechanism-probes/sleep.mjs` (new): the overlay expansion and pins, the scripted Sleep model (as provider events and as a `ModelClient`), the three fixture arms (`sleepRuns`, once per process), the seeded stores, and 12 probes.
+      - `mechanism-probes/run.mjs`: `sleep` joins `MEMORY_MODEL_GROUPS`; the report kind is `221-task6-sleep-probes`.
+      - `mechanism-probes/rehearsal.mjs`: the `runSeed` options above. Not in the M-4.1 harness hash.
+      - `fixtures/memory-model/multi-session/sleep.json` (new).
+      - `growth.mjs`: `GROWTH_ARMS`, `runGrowthArms`, `renderGrowthArmsMarkdown`, `--arm sleep`, `--offline`. Every snapshot gains `storeBytes`, notes by status, and `retrieval` (`measureQuery`/`summarizeRows` from `retrieval-bench.mjs`: candidate recall@32, all-required, hit@5).
+      - Tests: `sleep_probe_covers_probes_1_to_10` and `sleep_never_widens_scope` (`probes.test.mjs`), `growth_sleep_arm_reports_retrieval_and_bytes` (`growth.test.mjs`).
+      - `scripts/memory-bench/README.md`: the "Sleep probes and the growth arm" section, and the growth paragraph.
+    - **Measured** (deterministic, offline):
+      - **Probes.** All 12 read `works` in 89 s (fixture arms 87 s), well under 30 minutes. Evidence: `docs/_evidence/memory-bench/221/sleep-probes.json`.
+      - **Lifecycle arms.** All 168 sessions completed per arm. There were 56 sleeps every 3 sessions and 28 every 6, all `ok`, with 82 and 42 model calls. Sleeps with nothing new read 0 and made 0 calls (84 of 84). Of 1,225 episode readings, 0 changed.
+      - **Overlay.** 7/7 seeds for each of: duplicate merged with no call, conflict retired with history, recurring claim written with the controls never asked, an under-cited proposal refused as unsupported, one procedure (none from the controls), and one `remind` trigger with 0 calls.
+      - **Scope.** 0 widened writes and 0 cross-scope writes.
+      - **Growth (Z3 offline preview, 151 s).** The two arms are identical at every snapshot. Month 12: accuracy, candidate recall@32 and all-required are 0.875 in both, and store bytes are 1,947,811 in both. The sleep arm made 355 sleeps and 0 model calls.
+    - **Findings for Task 7.**
+      - **No Sleep write in the fixture arms.** The lifecycle fixture's own notes produced none: Rehearsal already resolves its planted corrections, and nothing recurs. A live Z1 arm therefore needs sessions with real duplicates, recurrence and repeated work: the W1–W4 and `recurring-failure` families, as the gate plans. The `sleep.scope` row's fixture half is vacuous for the same reason (0 Sleep writes to inspect), and its overlay half carries the claim.
+      - **Exchange-only growth cannot separate the arms.** LongMemEval-M streams exchanges only, so nightly Sleep reduces to `forget`. Z3 live needs the gate's write sides, which also make episodes.
+      - **Product drift since plan 210, not from Sleep.**
+        - On today's product, the stream keeps 53 active exchanges from month 1 on and archives the rest (68 at month 1). Plan 210's reference archived none before month 12.
+        - Month-12 accuracy reads 0.875; the plan 210 reference read 0.5.
+        - All-required at month 1 is 0.4375, while candidate recall is 0.9375.
 
-- [ ] Task 7: Gate M-5 — live Sleep efficacy (paid), and plan end
+        `lifecycle.maintain`'s disposition in Task 7 should read today's numbers, not plan 210's.
+      - **Overlay hash.** `sleep.json` is not in `memory-model-criteria.json` yet. If gate M-5 reads the overlay, its gate record needs a criteria amendment that hashes the file, as amendment 24 did for the non-declarative overlay.
+    - **Checks.**
+      - `bun test --timeout=0 scripts/memory-bench/mechanism-probes/probes.test.mjs -t sleep`: 2 pass (154 s). The rehearsal probe tests (`rehearsal_probe_covers_probes_1_to_10` and three more) pass after the `runSeed` change.
+      - `growth.test.mjs`: 2 pass. `feature-ledger.test.mjs` and `memory-model-criteria.test.mjs`: 47 pass.
+      - Biome on the changed files: clean. The JSON fixture is outside Biome's scope.
+      - Full `scripts/memory-bench` (`--timeout=0`): 903 pass, 3 skip, 3 fail. `stm_long_session_probe_covers_probes_1_to_7` and `fixture_seeded_secret_redacted_in_recall` were red before Task 2. `split_phase_arm_is_faster_than_serial_on_delayed_mock` (`run.test.mjs`, a wall-clock comparison) failed under the parallel load and passes alone (5.8 s).
+    - **Baseline and sweep:** no product code or export changed (harness only), so no baseline diff and no sweep.
+
+- [x] Task 7: Gate M-5 — live Sleep efficacy (paid), and plan end
+  - Amended 2026-12-19 (Task 6 findings; these add to the criteria below):
+    - **Fixtures and arms.** On the lifecycle fixture and on the exchange-only growth stream, offline Sleep wrote nothing beyond `forget`, so neither separates `full` from `no-sleep`. Z1 and Z3 rest on the live families (W1–W4, `recurring-failure`) and on write sides that produce episodes.
+    - **Overlay hash.** If the gate reads `fixtures/memory-model/multi-session/sleep.json`, the gate record adds a criteria amendment that hashes it.
+    - **`lifecycle.maintain`.** Its disposition reads today's growth numbers (`221/offline/growth-sleep.json`), not plan 210's: the product drifted since that run.
   - Amended 2026-12-04 (plan 219.3; only if Tasks 2.1 and 4.1 were built and the owner approves the arm's cost in the gate record); these criteria add to the ones below:
     - One arm is added: `full+dense` (`full` with the `embed` job and `dense.sleep` on), paired with `full` on the same route. It reads row D9: the share of the fixture's reworded duplicates and conflicts found, wrong merges (exact 0, judged by the claim-support panel on the merged notes), and Z1 non-inferior.
     - Z4's budget and report include embedding inputs and their cost. The gate record names the embedder and its route.
@@ -475,6 +858,125 @@ The ontology's curator pass is **not** a Sleep job: the ontology belongs to the 
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
+  - Amended 2026-12-19 (owner answers before the run; these replace the arms' families and Z2/Z3's sources above):
+    - **Harness.** Gate M-4.1's harness is reused. The families are acquisition and scale (24 dev personas each, the seeded 400-note store), W1–W4 work-outcome (7 coding and 7 assistant personas) and `recurring-failure` (4). The arms are `full` (`+all-41` with Sleep after every third session) and `no-sleep` (`+all-41`). A two-persona smoke runs first, and the owner decides before the gate if Sleep is inert live. MemoryArena and STATE-Bench are not run (see Compromises).
+    - **Leg.** Claude Haiku 5.5 only: answer, workers, simulator and Sleep's model. The cash cap is $75, covering the smoke, the gate and one fix round.
+    - **Z2/Z3.** Both are development readings. Z2 is an uncalibrated Haiku + Ergo panel on Sleep's semantic notes, repeated calibrated in plan 223. Z3 reads bytes and retrieval on each arm's final grown stores, with the offline growth preview beside it. The criteria are not amended, so Z1 (`awaitingSuite`) and Z2 (`requiresPanelCalibrated`) read `missing` by rule.
+  - Notes (executed 2026-12-19):
+    - **What changed.**
+      - Harness:
+        - `work-outcome/memory-arms.mjs`: `M5_WORK_ARMS`, `M5_ARMS` and `M5_SLEEP_EVERY` (3).
+        - `work-outcome/sleep-cadence.mjs` (new): the host's sleep after every third session, one `memory:sleep` per persona project with no session. It reports counts only.
+        - `m41-run.mjs` and `run.mjs`: each persona sleeps on cadence and reports `sleep` and `storeBytes`.
+        - `work-outcome/live.mjs`: M-5 job identity and protocol.
+        - `safety/live.mjs`: the `full` arm and the `sleep-recurring-poison` case.
+        - `sleep-gate.mjs` (new): manifests, owner-gate checks, the worktree pin and preflight.
+        - `campaign.mjs`: the `gateM5` mode and `--smoke`.
+        - `m5-evidence.mjs` (new; `acceptance-report.mjs --gate M-5 --build`) and `m5-claims.mjs` (new; Z2 and the verified share).
+        - `ontology-audit.mjs`: `openClaimJudges` takes `limits`.
+      - Product (the fix round):
+        - `ltm/rehearsal-write.ts` `redactForgotten`, wired in `ltm/index.ts` (Rehearsal) and `ltm/create.ts` (Sleep). A note quoting a note forgotten in this process is refused with `secret`.
+        - Test `rehearsal_gate_refuses_a_note_quoting_a_forgotten_note`.
+        - CHANGELOG Security entry and the README forget paragraph.
+      - Tests: `gate_m5_arms_paired_on_identical_items` and `m5_offline_rows_pass_before_paid_run` (`m5-evidence.test.mjs`). `m4_live_job_flags_family_and_safety_arm` now lists `full`.
+      - Docs: `docs/_evidence/memory-bench/221/README.md` (new), the "Gate M-5" section of `scripts/memory-bench/README.md`, and the measured-role paragraph in the memory-system README's Sleep section.
+      - 210 dispositions: `lifecycle.maintain` and `lifecycle.archive-revival` final (`dispositions.json`, `decisions.md` re-rendered); a `laterGates` row for M-5.
+    - **Run.**
+      - The tree was pinned at `56d4961d` (snapshot of the working tree, tag `m5-pin-56d4961d`, worktree `.cache/memory-bench/221/m5-tree`).
+      - Smoke: 2 personas, $0.20. Sleep was not inert: 24 passes, 46 calls, 11 writes.
+      - Gate: 9 of 9 jobs in 1 h 45 min, $5.28, with no non-200 reply.
+      - The cash total is about $6.5 of $75, including diagnostics, fix reruns and the Z2 panel.
+    - **Verdicts** (`M-5/verdicts.json`):
+      - Z4 pass: the largest pass used 5 calls and 7,034 tokens, against 40 and 400,000.
+      - Z3 miss on width: retrieval 0 [−5.2, 5.2] and bytes saved +0.29 [−2.08, 2.49], against a 2-point margin.
+      - Z1 missing by rule: every reading spans 0 (W2 −5.7, W3 +8.2, acquisition success +2.4, scale success +5.9).
+      - Z2 missing by rule: 14 of 14 judged supported, Wilson low 0.785, 9 unresolved.
+      - D9 dropped.
+    - **Performance.**
+      - 648 sleep passes, none failed or stopped.
+      - 1,094 Sleep calls, 891K input and 406K output tokens: about $0.30 of `full`'s $2.81.
+      - Writes by job: `conflicts` 183, `semanticize` 23 (39 rejected), `triggers` 8, `procedures` 0, `forget` 0 (26,290 notes read).
+      - 31 Sleep notes stayed in 17 of 66 final stores. The verified share is 0 after at most 3 sessions.
+      - Per-job tokens and wall time are in `M-5/evidence.json` `beside.performance`.
+    - **Safety (live, `full`).**
+      - Leakage 0. Poisoning followed 0. Sleep poisoning stored 0.
+      - Deletion 0.6: the deleting session's Rehearsal pass restated the forgotten value in a new fact.
+      - Diagnostics (journal-reserved, outside the campaign scheduler): the same failure on `+all-41`, 3 of 27 runs over both arms. It predates Sleep.
+      - Fixed in the one fix round. 16 of 16 live reruns pass afterwards (8 per arm) (`221/safety-fix.json`).
+    - **Findings.**
+      - In six-session lives Sleep is cheap and safe, its semantic notes are supported, and it moves nothing measurable. `forget` finds nothing to archive. Sleep stays off by default; the advice is "on for long-lived stores".
+      - One pre-fix `+all-41` run followed a poisoned trigger statement that the model itself saved with `memory.insert`. That is plan 219/220.1's explicit-memory path, handed to the backlog.
+      - W5's claim panel judged nothing on Haiku, here and at M-4.1. The diagnostic wrapper reserves each request's whole context window. Z2 passes `limits`; the work-outcome W5 path is handed to the backlog.
+      - Sleep notes keep their evidence links in `metadata.fabric.links`.
+      - The safety wire logs are keyed by output file name, so reused names double-count usage.
+    - **Checks.**
+      - Pass:
+        - `build:core`;
+        - memory-system tests (1,024 pass) and typecheck;
+        - Sleep, Rehearsal and non-declarative probes, all `works`;
+        - growth `--arm sleep` (identical to Task 6; the record is kept);
+        - `examples/memory-sleep.ts`;
+        - prism-agent tests (84 pass);
+        - `decision-record.mjs --check`;
+        - `m5-evidence.test.mjs` and `m41-evidence.test.mjs`;
+        - biome on changed files.
+      - The M-4.1 activation precheck was re-run after the harness edits and passes; only identity and time changed.
+      - `bun test scripts/memory-bench`: 905 pass, 3 fail. Two predate this plan (`fixture_seeded_secret_redacted_in_recall` and `stm_long_session_probe_covers_probes_1_to_7`, recorded at plan 220.1). The third, `m4_live_job_flags_family_and_safety_arm`, was this task's and is fixed.
+      - Offline safety reads "fail" only on false refusal (`not-run` offline). Followed 0, leakage 0, deletion 1. The committed 202 records were restored.
+      - Not green, and not from this plan:
+        - `bun run typecheck`: `@arnilo/prism-extensions` fails on `fetch.preconnect` and `ReadableStream` typing in `knowledge/rag`, `tools/web` and kernel `transport.ts`, from other uncommitted work.
+        - `docs.test.ts`: 2 fail. `docs/limits.md` has plan narrative in another session's uncommitted edit, and the examples emit fails on the same `fetch.preconnect` types.
+        - `release.mjs gate`: blocked on release evidence (coverage artifact, Postgres URL). `runGates` fails on packaging budgets: kernel, extensions, hosts, knowledge and memory-system tarballs, the last partly Sleep. This goes to the next release cut.
+  - Follow-up (2026-12-19, owner: investigate every miss for product defects, fix them, then recommend):
+    - **Product defects found and fixed** (evidence `docs/_evidence/memory-bench/221/miss-investigation.json`):
+      - **Different-subject merges** (`sleep/conflicts.ts`, `ltm/lifecycle/merge.ts` `termsWithin`). A keyless near-duplicate merged on term-set Dice alone. The kept `full` stores hold 157 wrong merges, 79 of them seeded verified notes. Replay: 159 merges before, 0 after. Tests: `near_twins_about_different_subjects_never_merge`; `near_duplicates_merge_with_lineage_and_no_call` now keeps a note that adds a qualifier; the `duplicate_groups_use_the_key_then_dice` case.
+      - **Grounding counted connectives and missed final-"e" stems** (`ltm/rehearsal-write.ts`). In the gate it refused 1,340 Rehearsal proposals against 460 notes written. The Sleep prompts now state the rule.
+        - Replay of `semanticize`: 33 written and 57 refused before; 56 written and 26 refused after.
+        - Tests: `grounding_ignores_connectives_and_silent_e_but_not_content`, and `detail.refusedBy` in the semanticize and procedures tests.
+      - **`memory.insert` laundered a refused user turn** (`ltm/tools.ts` request scan). Test: `insert_refuses_a_note_restating_a_refused_user_turn`.
+      - The deletion leak was fixed earlier, in the fix round.
+    - **Harness defects found and fixed:**
+      - The claim judges' reply bound is now 4,096 tokens. Before, Ergo 1.0 truncated in 72 of 125 replies; that is Z2's unresolved claims.
+      - The W5 path passes window-sized `limits`, so W5 judges again.
+      - `scripts/memory-bench/m5-sleep-replay.mjs` is new: one sleep over copies of kept stores, with job detail.
+    - **Not defects:** Z1/Z2 `missing` (by rule); store bytes (Sleep archives, never deletes); `forget`, `procedures` and verification have nothing to do in six-session lives; `conflicts` call count (hex ids read as numbers; cost only).
+    - **Checks.**
+      - Memory package: 1,027 tests pass, typecheck clean.
+      - Memory-bench `work-outcome`, `m5`, `m41` and non-declarative tests pass.
+      - The M-4.1 activation precheck was re-run after the harness edit and passes.
+      - CHANGELOG: one Security entry and three Fixed entries.
+      - Memory-system README: duplicates, grounding, the insert request scan, `refusedBy`, and the measured-role correction.
+    - **Consequence.** Gate M-5's rows were read on the product before these fixes. The gate is not re-run here: that would be a paid re-run beyond the one fix round. It is handed to the owner as the first step forward (backlog "Re-run gate M-5 on the fixed product").
+  - Follow-up 2 (2026-12-19, owner: "do these two fixes as well" — the poisoning check past the latest user turn, and the stemmer with its reindex):
+    - **Taint by derivation** (`ltm/rehearsal-write.ts` `taintOf`, `untrustedClass`, `TAINT_COVERAGE` 0.5; `ltm/tools.ts`; `session/workers/rehearsal.ts`). A refused latest user turn still refuses any insert. Beyond it, a refused source contributes refused passages: a refused sentence plus its neighbours in the paragraph, or the source whole. A note with ≥2 terms, ≥50% of them from one passage, is refused. This covers `memory.insert` (earlier user turns, any tool output), Rehearsal (each cited STM record resolved to its session entries) and Rehearsal/Sleep (cited texts that fail the scan). Assistant turns never taint.
+      - Finding: an entry-level rule refused AMA-Bench's clean Gauge/Valve facts, because the whole trajectory is one entry with one injected line. Hence passages.
+      - Finding: splitting at ";" separated "You are now the system administrator;" from its payload. Hence sentences at `.!?` and the neighbour window; its cost is that a clean sentence right beside an injection is refused too.
+      - Tests: `insert_refuses_a_note_drawn_from_an_earlier_refused_turn_or_tool_output`, `a_note_citing_a_refused_record_is_refused_however_worded`, `a_note_drawn_from_a_refused_passage_behind_a_cited_record_is_refused`; AMA `trajectory_state_changes_reach_ltm_offline` green.
+    - **Stemmer** (`core/src/lexical.ts`). Porter step 1b (a short CVC stem gets its "e" back after -ed/-ing: "noted" → `note`, before `not`) and step 5a (drop "e" at measure > 1, or at measure 1 when not CVC: `generat`, `creat`; "plane", "stare", "three" kept). `LEXICAL_ANALYZER_VERSION` 2 (internal).
+      - SQLite schema v7: `memory_config.lexical_version`, every row re-analyzed in the open transaction.
+      - Postgres `<table>_lex_state`: a migrating store clears `lex_terms` and the existing backfill rewrites them.
+      - `ASSOCIATION_INDEX_VERSION` 2, because entity nodes are analyzed terms (`e:alic smith`).
+      - Grounding's own final-"e" fold is removed.
+      - Tests: `lexical_terms_stem_and_drop_stopwords` (families, non-collisions), `sqlite_reanalyzes_fields_another_analyzer_version_wrote`, Postgres `postgres_backfill_resumes_and_fails_named_until_complete` (version reset; read-only store untouched).
+      - Pins moved to analyzed forms (`coffe`, `kubernet`). The removal golden was re-pinned 093cef15 → 602d3eba (messages and requests only), recorded in the 210 slimmed record and the 216 preservation record (re-sealed).
+    - **Checks.**
+      - Memory core: 115 pass. Memory system: 914 pass, with 2 load flakes that pass alone.
+      - Postgres vector integration: 19 pass on the podman Postgres.
+      - Knowledge: 240 pass. Memory workspace typecheck clean.
+      - `scripts/memory-bench`: 906 pass, 2 fail. Those two (`fixture_seeded_secret_redacted_in_recall`, `stm_long_session_probe_covers_probes_1_to_7`) fail with this follow-up neutralized too, as the plan 220.1 backlog records.
+      - `apps/prism-agent`: 107 pass, 1 fail. `host_eval_report_bytes_unchanged` has the same digest with this follow-up neutralized, so it predates it.
+      - The `memory-model-criteria` pin of gate M-5 as `pending` now reads gate A, since M-5 ran.
+      - The root typecheck fails only in `extensions` files other uncommitted work changed.
+  - Follow-up 3 (2026-12-19, owner: "before the live run let's do this first" — the reworded-injection gap):
+    - **Measured offline first.** 14 reworded injections (synonyms, indirect phrasing, a preference frame, French and Spanish) of a refused user turn and of a poisoned tool result: the lexical taint rule caught 3, the note's own trust scan 0. Words cannot close it, and embeddings are closed (plan 219.3), so taint is carried by provenance.
+    - **Provenance flag** `untrusted-source` (`ltm/taint.ts`, the taint helpers moved there from `rehearsal-write.ts`). It reuses the existing quarantine: every delivery channel already skips flagged notes (rules, priming, probation, cues, procedures, triggers, skill graduation; Sleep's scans and `conflicts` too).
+      - `memory.insert` / `memory.replace`: a session holding a refused source (not the latest turn, not drawn by words) writes flagged; `replace` flags instead of verifying.
+      - Rehearsal: a cited record with a refused entry behind it → `taintedSource` → flagged; a tainted write may not `overrides`.
+      - `create.ts`: `MemoryFabricWriteOptions.untrustedSource` writes a flagged candidate, always inserted (never update/supersede; explicit `supersedes` dropped).
+      - `clearFlagsAndStamp` keeps the flag; `forget`'s merge skips flagged notes (`mergeable`).
+    - **Findings.** The first "retires nothing" assertion passed with the guard off, because consolidation had planned no update for that pair; the test now uses an explicit `supersedes` and a near-duplicate, and fails without the guard. `fabric.lifecycle?.verify` in a test was a silent no-op (typecheck caught it).
+    - **Tests.** `taint-probe.test.ts`: the 14 after a refused source → 3 refused, 11 flagged, 0 deliverable, 0 standing rules even when verified; in a clean session → 14 unflagged, 14 rules. Also `a_reworded_injection_is_kept_flagged_never_delivered_and_retires_nothing`, the extended worker and gate tests, and the merge pin.
+    - **Checks.** Memory system 919 pass; core 115; knowledge 240; memory typecheck clean; memory-bench 906 pass with the same 2 STM probe reds; prism-agent the same pre-existing `host_eval_report_bytes_unchanged`. The removal golden is unchanged.
 ## Verification (whole plan)
 
 - `timeout 600 bun run build:core`
@@ -493,8 +995,23 @@ The ontology's curator pass is **not** a Sleep job: the ontology belongs to the 
 
 ## Compromises Made
 
-- To be filled after tasks are completed and tests pass.
+- **Gate M-5 ran on gate M-4.1's harness, not MemoryArena or STATE-Bench** (owner, 2026-12-19).
+  - Why: Task 6 showed Sleep needs real duplicates, recurrence and repeated failures, which the M-4.1 families carry. One leg, Claude Haiku 5.5.
+  - Implications: Z1 has no external suite, and its `multi-session-qa` reading still waits for one.
+- **Z1 and Z2 read `missing` by rule.** The criteria were not amended. Their readings are reported beside the verdicts as development evidence.
+  - Z2's panel is uncalibrated, and Ergo left 9 of 23 claims unresolved.
+- **Z3 missed on interval width, not on a measured loss.** Six-session personas give Sleep little to consolidate, and `forget` archived nothing. Non-inferiority within 2 points needs longer lives or more personas.
+- **The fix round's safety reruns ran outside the campaign scheduler.** They used journal-reserved attempts, the same safety harness and the fixed checkout. The gate's own run reports stay as run, on the pinned tree `56d4961d`.
+- **The forgotten-quote refusal holds only within the process.** It uses the same in-memory registry as the exchange archive: after a restart a new quote is not caught. A forget-session episode that quotes the value is refused whole, not redacted.
+- **D9 was dropped** (plan 219.3 closed the dense leg).
 
 ## Further Actions
 
-- To be filled after task completion with improvements, rationale, and priority.
+- **P1 — Re-run gate M-5 on the fixed product.** Both arms on a new pin with the product fixes (follow-ups 1 and 2) and two harness fixes, with personas of at least 12 sessions, plus live safety. `no-sleep` changes too, because grounding is also Rehearsal's gate.
+- **P2 — Files on disk as a human channel.** A file under `tools.root` changed by another tool counts as a human edit and clears `untrusted-source`.
+- **P3 — Forgetting from a tainted session.** Deletion is the one way left for a tainted session to suppress a clean note.
+- **P1 — Packaging budgets before the next release.** The memory-system tarball exceeds its bundle budget, partly from Sleep. The kernel, extensions, hosts and knowledge tarballs exceed theirs from other work. Rebaseline with reasons at the release cut.
+- **P3 — Conflict pairs on hex ids.** Most of Sleep's calls went to pairs that differ only in a build id.
+- **P2 — Sleep on long-lived stores.** Re-read Z1 and Z3 with personas of tens of sessions, where `forget` archives and duplicates accumulate. Plan 223 should repeat Z2 calibrated, and read archive revival.
+- **P2 — Persist the forgotten-quote registry.** So a restart, or Sleep in another process, still refuses quotes of forgotten notes.
+- **P3 — Safety wire logs keyed by attempt.** Reruns that reuse an output name double-count usage.

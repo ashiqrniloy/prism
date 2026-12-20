@@ -5,17 +5,24 @@
  * `context.build` call behind a per-agent promise. A local source is read from disk here; a URL source
  * is fetched through the `web.fetch` service and skipped with a note when no package provides one.
  * Nothing in this module runs during `createAgent`.
+ *
+ * A pass (plan 261 Task 11) enumerates every source, indexes up to `concurrency` documents at once (commits one at a
+ * time), skips a document whose content digest is unchanged (one read, one hash, no embed), and then deletes the
+ * stored sources a fully enumerated source indexed before but no longer produces. A source that could not be
+ * enumerated, and every record it does not own, is left alone.
  */
-import { readdir, readFile, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readdir, stat } from "node:fs/promises";
 import { basename, extname, resolve } from "node:path";
 import type { Embedder } from "@arnilo/prism-memory-system/core";
 import type { WebFetchService } from "@arnilo/prism-tools/web";
 import { chunkText } from "./chunk.js";
-import { DEFAULT_RAG_GLOB, type RagSourceConfig } from "./config.js";
-import { RagLimitError, RagValidationError } from "./errors.js";
+import { DEFAULT_RAG_GLOB, DEFAULT_RAG_INDEX_CONCURRENCY, MAX_RAG_INDEX_CONCURRENCY, type RagSourceConfig } from "./config.js";
+import { RagLimitError, RagScopeError, RagValidationError } from "./errors.js";
+import { createFileResourceLoader, createResourceDocumentLoader, createWebFetchDocumentLoader } from "./loaders.js";
 import { htmlParser, markdownParser, pdfParser, textParser } from "./parsers.js";
-import { replaceDocument } from "./sources.js";
-import type { Chunker, DocumentLoader, Parser, RagScope, TransactionalVectorStore } from "./types.js";
+import { deleteSource, replaceDocument } from "./sources.js";
+import type { Chunker, DocumentLoader, LoadedDocument, Parser, RagScope, TransactionalVectorStore } from "./types.js";
 
 /**
  * Files one local source may contribute by default, so a stray glob cannot walk a filesystem. The
@@ -36,6 +43,8 @@ export interface IndexSourcesOptions {
    * that cannot be read, parsed or chunked; the reason starts with its `sourceId`). Never throws.
    */
   readonly onSkip?: (source: RagSourceConfig, reason: string) => void;
+  /** Documents indexed at once, 1..{@link MAX_RAG_INDEX_CONCURRENCY}. Default {@link DEFAULT_RAG_INDEX_CONCURRENCY}. */
+  readonly concurrency?: number;
 }
 
 export interface IndexSourcesResult {
@@ -44,8 +53,10 @@ export interface IndexSourcesResult {
   readonly skipped: number;
   /** Documents (files or URLs) skipped because they could not be read, parsed or chunked. */
   readonly skippedFiles: number;
-  /** Documents indexed. */
+  /** Documents indexed (an unchanged document counts; its replace was skipped). */
   readonly files: number;
+  /** Stored sources deleted because their configured source no longer produces them. */
+  readonly deleted: number;
 }
 
 /** Longest error message a skip reason carries. */
@@ -96,49 +107,122 @@ const skippableChunker: Chunker = (text, options) => {
   }
 };
 
+/** One document a pass plans to index, with the configured source that claims it. */
+interface PlannedDocument {
+  readonly source: RagSourceConfig;
+  /** {@link sourceMarker} of the configured source; stamped on its chunks so a later pass can prove it owns them. */
+  readonly marker: string;
+  readonly sourceId: string;
+  readonly uri: string;
+  readonly loader: DocumentLoader;
+  readonly parser: Parser;
+}
+
+/**
+ * Chunk metadata key naming the configured source that indexed a document. Its value is a digest of the source's
+ * resolved path or URL ({@link sourceMarker}), so no local path reaches a hit's metadata.
+ */
+export const RAG_INDEX_SOURCE_KEY = "ragIndexSource";
+
+/** Records one `listByThread` page reads during the purge pass. */
+const PURGE_LIST_PAGE = 256;
+
+/** A stable, path-free id for one configured source: `path:<resolved root>` or `url:<url>`, hashed. */
+function sourceMarker(kind: "path" | "url", value: string): string {
+  return createHash("sha256").update(`${kind}:${value}`).digest("hex").slice(0, 32);
+}
+
+/** SHA-256 of the marker and the loaded content: a file that moves to another source, or changes, is re-indexed. */
+function contentDigest(marker: string, document: LoadedDocument): string {
+  const hash = createHash("sha256").update(marker).update("\0");
+  if (document.data) hash.update(document.data);
+  else hash.update(document.text ?? "");
+  return hash.digest("hex");
+}
+
+/** Runs `task` over `items` with at most `limit` in flight; the first failure stops new starts and is rethrown. */
+async function runBounded<T>(items: readonly T[], limit: number, task: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  let failure: { readonly error: unknown } | undefined;
+  const worker = async (): Promise<void> => {
+    while (failure === undefined && next < items.length) {
+      const item = items[next]!;
+      next += 1;
+      try {
+        await task(item);
+      } catch (error) {
+        failure ??= { error };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  if (failure) throw failure.error;
+}
+
+/**
+ * The store with its `transaction` serialized: document work (load, parse, embed) runs in parallel, but commits run
+ * one at a time, because a store may copy and replace its whole state on commit (the memory store does).
+ */
+function serializeCommits(store: TransactionalVectorStore): TransactionalVectorStore {
+  let tail: Promise<unknown> = Promise.resolve();
+  const transaction: TransactionalVectorStore["transaction"] = (operation, transactionOptions) => {
+    const run = tail.then(() => store.transaction(operation, transactionOptions));
+    tail = run.catch(() => undefined);
+    return run;
+  };
+  return new Proxy(store, {
+    get(target, key) {
+      if (key === "transaction") return transaction;
+      const value: unknown = Reflect.get(target, key, target);
+      return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+    },
+  });
+}
+
+/** Preloaded content handed to `replaceDocument`, so a document is read once for both its digest and its chunks. */
+function preloaded(document: LoadedDocument): DocumentLoader {
+  return { load: async () => document };
+}
+
 export async function indexSources(options: IndexSourcesOptions): Promise<IndexSourcesResult> {
+  const concurrency = options.concurrency ?? DEFAULT_RAG_INDEX_CONCURRENCY;
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > MAX_RAG_INDEX_CONCURRENCY) {
+    throw new RagValidationError(`indexConcurrency must be an integer in 1..${MAX_RAG_INDEX_CONCURRENCY}`);
+  }
   let indexed = 0;
   let skipped = 0;
   let skippedFiles = 0;
   let files = 0;
-  /** Runs one document; a document-level failure skips it with a note, anything else propagates. */
-  const indexDocument = async (source: RagSourceConfig, sourceId: string, run: () => Promise<{ readonly indexed: number }>) => {
-    try {
-      const result = await run();
-      indexed += result.indexed;
-      files += 1;
-    } catch (error) {
-      if (!(error instanceof DocumentSkipError)) throw error;
+  // --- plan: enumerate every source first, so ownership and id collisions are decided before any write.
+  /** Markers of the sources whose enumeration succeeded; only their missing ids are purged. */
+  const complete = new Set<string>();
+  /** Every source id a configured source claimed this pass, indexed or skipped. */
+  const claimed = new Set<string>();
+  const planned: PlannedDocument[] = [];
+  const claim = (document: PlannedDocument): void => {
+    if (claimed.has(document.sourceId)) {
       skippedFiles += 1;
-      options.onSkip?.(source, `${sourceId}: ${error.reason}`);
+      options.onSkip?.(document.source, `${document.sourceId}: another source already indexes this source id`);
+      return;
     }
+    claimed.add(document.sourceId);
+    planned.push(document);
   };
+  // One hardened loader per source kind (plan 261 Task 14): a local file is size-checked before it is read, and a URL
+  // goes through the `web.fetch` service's public-URL and `untrusted` checks.
+  const fileLoader = createResourceDocumentLoader({ loader: createFileResourceLoader() });
+  const webLoader = options.webFetch ? createWebFetchDocumentLoader({ fetcher: options.webFetch }) : undefined;
   for (const source of options.sources) {
     options.signal?.throwIfAborted();
     if (source.url !== undefined) {
-      const fetcher = options.webFetch;
-      if (!fetcher) {
+      if (!webLoader) {
         skipped += 1;
         options.onSkip?.(source, "web.fetch is not provided by any loaded package");
         continue;
       }
-      const url = source.url;
-      await indexDocument(source, url, () =>
-        replaceDocument({
-          uri: url,
-          sourceId: url,
-          loader: skippableLoader(createWebFetchLoader(fetcher), options.signal),
-          parser: skippableParser(markdownParser, options.signal),
-          chunker: skippableChunker,
-          embedder: options.embedder,
-          store: options.store,
-          scope: options.scope,
-          // One pass indexes many sources into one scope: advancing the generation per file would hide the files
-          // indexed before it (multi-source sync, as `sync.ts` does).
-          advanceGeneration: false,
-          ...(options.signal ? { signal: options.signal } : {}),
-        }),
-      );
+      const marker = sourceMarker("url", source.url);
+      complete.add(marker);
+      claim({ source, marker, sourceId: source.url, uri: source.url, loader: webLoader, parser: markdownParser });
       continue;
     }
     if (source.path === undefined) {
@@ -146,36 +230,108 @@ export async function indexSources(options: IndexSourcesOptions): Promise<IndexS
       options.onSkip?.(source, "source needs either path or url");
       continue;
     }
-    const targets = await resolveSourceFiles(source, options.signal).catch((error: unknown) => {
+    let targets: readonly SourceFile[];
+    try {
+      targets = await resolveSourceFiles(source, options.signal);
+    } catch (error) {
+      if (options.signal?.aborted) throw error;
       skipped += 1;
       options.onSkip?.(source, error instanceof Error ? error.message : "source could not be read");
-      return [] as readonly SourceFile[];
-    });
+      continue;
+    }
+    // An enumeration that succeeded is authoritative even when empty: the last deleted file is purged too.
+    const marker = sourceMarker("path", resolve(source.path));
+    complete.add(marker);
     for (const target of targets) {
-      options.signal?.throwIfAborted();
-      await indexDocument(source, target.sourceId, () =>
-        replaceDocument({
-          uri: target.path,
-          sourceId: target.sourceId,
-          loader: skippableLoader(createFileLoader(), options.signal),
-          parser: skippableParser(parserFor(target.path), options.signal),
-          chunker: skippableChunker,
-          embedder: options.embedder,
-          store: options.store,
-          scope: options.scope,
-          // One pass indexes many sources into one scope: advancing the generation per file would hide the files
-          // indexed before it (multi-source sync, as `sync.ts` does).
-          advanceGeneration: false,
-          ...(options.signal ? { signal: options.signal } : {}),
-        }),
-      );
+      claim({ source, marker, sourceId: target.sourceId, uri: target.path, loader: fileLoader, parser: parserFor(target.path) });
     }
     if (targets.length === 0) {
       skipped += 1;
       options.onSkip?.(source, `no files matched ${JSON.stringify(source.glob ?? DEFAULT_RAG_GLOB)}`);
     }
   }
-  return Object.freeze({ indexed, skipped, skippedFiles, files });
+
+  // --- index: up to `concurrency` documents at once; commits are serialized on the shared store.
+  const store = serializeCommits(options.store);
+  await runBounded(planned, concurrency, async (document) => {
+    options.signal?.throwIfAborted();
+    try {
+      const loaded = await skippableLoader(document.loader, options.signal).load(document.uri, {
+        ...(options.signal ? { signal: options.signal } : {}),
+      });
+      const result = await replaceDocument({
+        uri: document.uri,
+        sourceId: document.sourceId,
+        loader: preloaded(loaded),
+        parser: skippableParser(document.parser, options.signal),
+        chunker: skippableChunker,
+        chunk: { metadata: { [RAG_INDEX_SOURCE_KEY]: document.marker } },
+        contentHash: contentDigest(document.marker, loaded),
+        embedder: options.embedder,
+        store,
+        scope: options.scope,
+        // One pass indexes many sources into one scope: advancing the generation per file would hide the files
+        // indexed before it (multi-source sync, as `sync.ts` does).
+        advanceGeneration: false,
+        ...(options.signal ? { signal: options.signal } : {}),
+      });
+      indexed += result.indexed;
+      files += 1;
+    } catch (error) {
+      if (!(error instanceof DocumentSkipError)) throw error;
+      skippedFiles += 1;
+      options.onSkip?.(document.source, `${document.sourceId}: ${error.reason}`);
+    }
+  });
+
+  // --- purge: only after a pass with no abort and no failure, and only ids a complete source owns.
+  options.signal?.throwIfAborted();
+  const deleted = await purgeUnclaimed(options.store, options.scope, complete, claimed, options.signal);
+  return Object.freeze({ indexed, skipped, skippedFiles, files, deleted });
+}
+
+/**
+ * Deletes the stored sources a complete configured source indexed before but did not claim this pass. A record
+ * without the {@link RAG_INDEX_SOURCE_KEY} marker of a complete source (another writer's, a skipped source's, or one
+ * no longer configured) is kept. A store without `listByThread` purges nothing. Returns the sources deleted.
+ */
+async function purgeUnclaimed(
+  store: TransactionalVectorStore,
+  scope: RagScope,
+  complete: ReadonlySet<string>,
+  claimed: ReadonlySet<string>,
+  signal: AbortSignal | undefined,
+): Promise<number> {
+  if (typeof store.listByThread !== "function" || complete.size === 0) return 0;
+  const thread = { tenantId: scope.tenantId, resourceId: scope.resourceId, threadId: scope.corpusId };
+  const gone = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const page = await store.listByThread({
+      ...thread,
+      limit: PURGE_LIST_PAGE,
+      ...(cursor ? { cursor } : {}),
+      ...(signal ? { signal } : {}),
+    });
+    for (const record of page.records) {
+      if (record.tenantId !== thread.tenantId || record.resourceId !== thread.resourceId || record.threadId !== thread.threadId) {
+        throw new RagScopeError("source listing crossed tenant/resource/corpus boundary");
+      }
+      const metadata = record.metadata as
+        | { readonly _rag?: { readonly sourceId?: unknown }; readonly [RAG_INDEX_SOURCE_KEY]?: unknown }
+        | undefined;
+      const sourceId = metadata?._rag?.sourceId;
+      const marker = metadata?.[RAG_INDEX_SOURCE_KEY];
+      if (typeof sourceId !== "string" || typeof marker !== "string") continue;
+      if (complete.has(marker) && !claimed.has(sourceId)) gone.add(sourceId);
+    }
+    cursor = page.nextCursor;
+  } while (cursor);
+  for (const sourceId of gone) {
+    signal?.throwIfAborted();
+    await deleteSource({ sourceId, store, scope, ...(signal ? { signal } : {}) });
+  }
+  return gone.size;
 }
 
 /** One local file and the URL-safe source id derived from it. */
@@ -259,53 +415,5 @@ function parserFor(file: string): Parser {
       return pdfParser;
     default:
       return textParser;
-  }
-}
-
-function createFileLoader(): DocumentLoader {
-  return {
-    async load(uri) {
-      const data = new Uint8Array(await readFile(uri));
-      return { uri, mediaType: mediaTypeFor(uri), data };
-    },
-  };
-}
-
-function createWebFetchLoader(fetcher: WebFetchService): DocumentLoader {
-  return {
-    async load(uri, loadOptions = {}) {
-      const document = await fetcher.fetch(uri, {
-        ...(loadOptions.signal ? { signal: loadOptions.signal } : {}),
-        ...(loadOptions.maxBytes ? { maxBytes: loadOptions.maxBytes } : {}),
-      });
-      return {
-        uri: document.url,
-        sourceId: document.citationId,
-        mediaType: "text/markdown",
-        text: document.markdown,
-        metadata: {
-          web: { citationId: document.citationId, provider: document.provider, url: document.url, retrievedAt: document.retrievedAt },
-          untrusted: true,
-        },
-      };
-    },
-  };
-}
-
-function mediaTypeFor(file: string): string {
-  switch (extname(file).toLowerCase()) {
-    case ".md":
-    case ".markdown":
-    case ".mdx":
-      return "text/markdown";
-    case ".html":
-    case ".htm":
-      return "text/html";
-    case ".pdf":
-      return "application/pdf";
-    case ".json":
-      return "application/json";
-    default:
-      return "text/plain";
   }
 }

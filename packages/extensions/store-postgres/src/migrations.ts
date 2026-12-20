@@ -6,6 +6,7 @@ import {
   assertPersistenceSchemaShape,
   createPersistenceMigrationContract,
   createPersistenceSchemaModel,
+  PersistenceMigrationError,
   type PersistenceSchemaShape,
 } from "@arnilo/prism-extensions/store-codecs";
 import type { Pool, PoolClient } from "pg";
@@ -26,11 +27,45 @@ import {
   buildMigration013Ddl,
   buildMigration014Ddl,
   buildMigration015Ddl,
+  buildMigration016Ddl,
+  MIGRATION_017_UNWRITTEN_TABLES,
 } from "./ddl.js";
 import { MIGRATION_LOCK_NAMESPACE, qualifyTable, schemaAdvisoryLockKey } from "./identifiers.js";
 
 const MIGRATION_CONTRACT = createPersistenceMigrationContract();
 type Queryable = Pick<Pool, "query"> | PoolClient;
+
+/**
+ * Each numbered step by name: a DDL builder for the schema, or a function for a step that checks data first.
+ * `018_session_search_rowid` is SQLite-only (its FTS5 rowid map); the tsvector table deletes by an indexed session_id.
+ */
+const POSTGRES_MIGRATION_STEPS: Readonly<Record<string, (client: PoolClient, schema: string) => Promise<unknown>>> = {
+  "001_init": (client, schema) => client.query(buildMigration001Ddl(schema)),
+  "002_usage_scope": (client, schema) => client.query(buildMigration002Ddl(schema)),
+  "003_run_feedback": (client, schema) => client.query(buildMigration003Ddl(schema)),
+  "004_session_search": (client, schema) => client.query(buildMigration004Ddl(schema)),
+  "005_lifecycle_hold_quota": (client, schema) => client.query(buildMigration005Ddl(schema)),
+  "006_agent_event_source": (client, schema) => client.query(buildMigration006Ddl(schema)),
+  "007_agent_event_retention_index": (client, schema) => client.query(buildMigration007Ddl(schema)),
+  "008_session_version": (client, schema) => client.query(buildMigration008Ddl(schema)),
+  "009_run_prompt_version": (client, schema) => client.query(buildMigration009Ddl(schema)),
+  "010_session_links": (client, schema) => client.query(buildMigration010Ddl(schema)),
+  "011_evaluations": (client, schema) => client.query(buildMigration011Ddl(schema)),
+  "012_session_entry_linear": (client, schema) => client.query(buildMigration012Ddl(schema)),
+  "013_session_entry_seq": (client, schema) => client.query(buildMigration013Ddl(schema)),
+  "014_legal_hold_resource_index": (client, schema) => client.query(buildMigration014Ddl(schema)),
+  "015_session_owner_columns": (client, schema) => client.query(buildMigration015Ddl(schema)),
+  "016_store_services": (client, schema) => client.query(buildMigration016Ddl(schema)),
+  "017_drop_unwritten_tables": applyMigration017,
+  "018_session_search_rowid": async () => {},
+};
+
+/** Runs one migration step by name; a name with no step throws, so a contract step never applies silently. */
+export async function runPostgresMigrationStep(client: PoolClient, schema: string, name: string): Promise<void> {
+  const step = Object.hasOwn(POSTGRES_MIGRATION_STEPS, name) ? POSTGRES_MIGRATION_STEPS[name] : undefined;
+  if (step === undefined) throw new Error(`Unknown migration step: ${name}`);
+  await step(client, schema);
+}
 
 export async function applyPostgresMigrations(pool: Pool, schema: string): Promise<readonly AppliedPersistenceMigration[]> {
   const client = await pool.connect();
@@ -45,22 +80,7 @@ export async function applyPostgresMigrations(pool: Pool, schema: string): Promi
       applied = await listAppliedMigrations(client, schema);
     }
     for (const step of MIGRATION_CONTRACT.steps.slice(applied.length)) {
-      if (step.name === "001_init") await client.query(buildMigration001Ddl(schema));
-      else if (step.name === "002_usage_scope") await client.query(buildMigration002Ddl(schema));
-      else if (step.name === "003_run_feedback") await client.query(buildMigration003Ddl(schema));
-      else if (step.name === "004_session_search") await client.query(buildMigration004Ddl(schema));
-      else if (step.name === "005_lifecycle_hold_quota") await client.query(buildMigration005Ddl(schema));
-      else if (step.name === "006_agent_event_source") await client.query(buildMigration006Ddl(schema));
-      else if (step.name === "007_agent_event_retention_index") await client.query(buildMigration007Ddl(schema));
-      else if (step.name === "008_session_version") await client.query(buildMigration008Ddl(schema));
-      else if (step.name === "009_run_prompt_version") await client.query(buildMigration009Ddl(schema));
-      else if (step.name === "010_session_links") await client.query(buildMigration010Ddl(schema));
-      else if (step.name === "011_evaluations") await client.query(buildMigration011Ddl(schema));
-      else if (step.name === "012_session_entry_linear") await client.query(buildMigration012Ddl(schema));
-      else if (step.name === "013_session_entry_seq") await client.query(buildMigration013Ddl(schema));
-      else if (step.name === "014_legal_hold_resource_index") await client.query(buildMigration014Ddl(schema));
-      else if (step.name === "015_session_owner_columns") await client.query(buildMigration015Ddl(schema));
-      else throw new Error(`Unknown migration step: ${step.name}`);
+      await runPostgresMigrationStep(client, schema, step.name);
       await client.query(
         `INSERT INTO ${qualifyTable(schema, "prism_migrations")} (id, name, version, applied_at, applied_by, checksum)
          VALUES ($1, $2, $3, $4, $5, $6)`,
@@ -84,6 +104,42 @@ export async function applyPostgresMigrations(pool: Pool, schema: string): Promi
     throw error;
   } finally {
     client.release();
+  }
+}
+
+/**
+ * Migration 017 (Phase 21 Part I Task 5): inside the advisory-locked migration transaction, lock all
+ * existing target tables against concurrent writes in deterministic order, verify every table is empty
+ * before dropping any of them, then drop all five in FK-safe order (`prism_accounts` before
+ * `prism_tenants`) without `CASCADE` so host-owned dependent objects are never dropped silently.
+ */
+async function applyMigration017(client: PoolClient, schema: string): Promise<void> {
+  const existingResult = await client.query("SELECT tablename FROM pg_tables WHERE schemaname = $1 AND tablename = ANY($2::text[])", [
+    schema,
+    [...MIGRATION_017_UNWRITTEN_TABLES],
+  ]);
+  const existing = new Set(existingResult.rows.map((row) => String(row.tablename)));
+  const targets = MIGRATION_017_UNWRITTEN_TABLES.filter((table) => existing.has(table));
+  if (targets.length === 0) return;
+
+  for (const table of targets) {
+    await client.query(`LOCK TABLE ${qualifyTable(schema, table)} IN ACCESS EXCLUSIVE MODE`);
+  }
+
+  const nonEmpty: string[] = [];
+  for (const table of targets) {
+    const row = await client.query(`SELECT 1 FROM ${qualifyTable(schema, table)} LIMIT 1`);
+    if (row.rowCount && row.rowCount > 0) nonEmpty.push(table);
+  }
+  if (nonEmpty.length > 0) {
+    throw new PersistenceMigrationError(
+      `Cannot apply migration 017_drop_unwritten_tables: table(s) not empty (${nonEmpty.join(", ")}). Export and empty these tables before retrying the migration.`,
+      "ERR_PRISM_PERSISTENCE_MIGRATION",
+    );
+  }
+
+  for (const table of targets) {
+    await client.query(`DROP TABLE IF EXISTS ${qualifyTable(schema, table)}`);
   }
 }
 

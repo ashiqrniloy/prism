@@ -1,19 +1,21 @@
+import { randomUUID } from "node:crypto";
 import {
   type Agent,
-  type AgentEvent,
   type ContentBlock,
   type Decision,
+  isSessionNotFound,
   type Message,
   type OwnershipScope,
   type PendingDecision,
   type RunResult,
   SESSION_CONFLICT_CODE,
   type Session,
-  isSessionNotFound,
 } from "@arnilo/prism";
+import { assertIdentityMatchesOwnership, ownershipFromIdentity } from "./identity.js";
 import type { RuntimeCore } from "./runtime-core.js";
+import { createTurnPreview, type TurnPreview } from "./runtime-preview.js";
 import {
-  GENERIC_FAILURE,
+  FAILURE_NOTICE,
   MAX_ERROR_BYTES,
   type RouteState,
   type RuntimeContext,
@@ -23,14 +25,13 @@ import {
 import type {
   ChannelAction,
   ChannelApprovalControl,
-  ChannelAssistantDelta,
   ChannelInboundEvent,
   ChannelOperationState,
   ChannelReply,
   ChannelReplyControl,
   ChannelSendResult,
 } from "./types.js";
-import { assertIdentityMatchesOwnership, ownershipFromIdentity } from "./identity.js";
+
 export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
   const { approvals, counters, journal, limits, options, replies } = ctx;
   const {
@@ -154,10 +155,21 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
     await sendReply(turn, text, "notice", controls);
   }
 
-  function failureNotice(message: string | undefined): string {
+  /** Fixed chat text with a reference; the redacted error reaches only the host logger, under the same id. */
+  function failureNotice(turn: Turn, message: string | undefined): string {
+    const correlationId = randomUUID();
     const redacted = message === undefined ? "" : redact(message).trim();
-    if (redacted.length === 0) return GENERIC_FAILURE;
-    return `Request failed: ${boundText(redacted, MAX_ERROR_BYTES)}`;
+    try {
+      ctx.agent.config?.host?.log?.error("channel turn failed", {
+        correlationId,
+        connectionId: turn.event.connectionId,
+        operationId: turn.operationId,
+        ...(redacted.length === 0 ? {} : { message: boundText(redacted, MAX_ERROR_BYTES) }),
+      });
+    } catch {
+      // A failing logger must not stop the notice.
+    }
+    return `${FAILURE_NOTICE} Reference: ${correlationId}`;
   }
 
   function operationStateFor(status: RunResult["status"]): ChannelOperationState {
@@ -177,7 +189,7 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
       if (
         typeof control?.token === "string" &&
         /^[A-Za-z0-9_-]{32,64}$/.test(control.token) &&
-        (control.outcome === "allow_once" || control.outcome === "reject_once" || control.outcome === "allow_for_run")
+        (control.outcome === "allow_once" || control.outcome === "reject_once")
       ) {
         return control;
       }
@@ -194,6 +206,45 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
     return detail.length === 0 ? `Approval required for ${target}.` : `Approval required for ${target}: ${detail}`;
   }
 
+  /** Fresh one-use controls for one pending decision, bound to the turn's actor, conversation, thread, principal and grant. */
+  async function createApprovalControls(turn: Turn, route: RouteState, approvalId: string): Promise<ChannelReplyControl[]> {
+    const suspended = route.suspendedRun;
+    if (approvals === undefined || suspended === undefined) throw new Error("No suspended run to approve");
+    const controls: ChannelReplyControl[] = [];
+    for (const outcome of ["allow_once", "reject_once"] as const) {
+      const created = await approvals.create({
+        ownership: turn.ownership,
+        identity: turn.authorization.identity,
+        connectionId: turn.event.connectionId,
+        externalConversationId: turn.event.externalConversationId,
+        externalActorId: turn.event.externalActorId,
+        ...(turn.event.threadId === undefined ? {} : { threadId: turn.event.threadId }),
+        grantRevision: turn.authorization.grantRevision,
+        agentAlias: route.alias,
+        sessionId: suspended.sessionId,
+        runId: suspended.runId,
+        approvalId,
+        outcome,
+        ttlMs: limits.approvalTtlMs,
+      });
+      controls.push({
+        label: outcome === "allow_once" ? "Allow once" : "Deny",
+        value: `p:${outcome === "allow_once" ? "a" : "d"}:${created.token}`,
+      });
+    }
+    return controls;
+  }
+
+  /** Expired-approval re-issue (plan 263 Task 1): new controls for the same pending decision, or `undefined` on a storage failure. */
+  async function reissueApprovalControls(turn: Turn, route: RouteState, approvalId: string): Promise<ChannelReplyControl[] | undefined> {
+    try {
+      return await createApprovalControls(turn, route, approvalId);
+    } catch {
+      counters.storageFailures += 1;
+      return undefined;
+    }
+  }
+
   async function stageApprovalControls(
     turn: Turn,
     route: RouteState,
@@ -207,28 +258,7 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
     try {
       const pending = pendingDecisions?.find((entry) => entry.kind === "tool_approval") ?? pendingDecisions?.[0];
       if (pending === undefined) return { text: "This request requires an authenticated host decision." };
-      const controls: ChannelReplyControl[] = [];
-      for (const outcome of ["allow_once", "reject_once"] as const) {
-        const created = await approvals.create({
-          ownership: turn.ownership,
-          identity: turn.authorization.identity,
-          connectionId: turn.event.connectionId,
-          externalConversationId: turn.event.externalConversationId,
-          externalActorId: turn.event.externalActorId,
-          ...(turn.event.threadId === undefined ? {} : { threadId: turn.event.threadId }),
-          grantRevision: turn.authorization.grantRevision,
-          agentAlias: route.alias,
-          sessionId: suspended.sessionId,
-          runId: suspended.runId,
-          approvalId: pending.approvalId,
-          outcome,
-          ttlMs: limits.approvalTtlMs,
-        });
-        controls.push({
-          label: outcome === "allow_once" ? "Allow once" : "Deny",
-          value: `p:${outcome === "allow_once" ? "a" : "d"}:${created.token}`,
-        });
-      }
+      const controls = await createApprovalControls(turn, route, pending.approvalId);
       return { text: approvalText(pending.reason, pending.scope?.toolName), controls };
     } catch {
       counters.storageFailures += 1;
@@ -302,48 +332,59 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
       }
       const sessionId = approval?.sessionId ?? route.sessionId ?? route.suspendedRun?.sessionId;
       if (!sessionId) return;
-      const session = await ctx.agent.session({ id: sessionId });
       let finalText = "";
-      let status: "succeeded" | "failed" | "cancelled" | "suspended" | "denied" = "succeeded";
+      // Assigned inside the session callback: the cast keeps TypeScript from narrowing it to the initial value.
+      let status = "succeeded" as "succeeded" | "failed" | "cancelled" | "suspended" | "denied";
       let errorMsg: string | undefined;
       let newPending: readonly PendingDecision[] | undefined;
       const preview = createPreview(route, () => turn.controller?.signal.aborted !== true);
 
+      // Plan 263 Task 8: a resume is a run, so it holds one `maxActiveSessions` slot like a new turn; the slot
+      // is released when the resumed run settles, before delivery (as in `runTurn`).
+      const releaseSlot = await acquireSlot();
       try {
-        const stream = session.resume(decisions, {
-          signal: turn.controller?.signal,
-          principal: authorized.identity.principal,
-          ownership,
-        });
-        for await (const event of stream) {
-          preview(event);
-          if (event.type === "message.completed" && event.message.role === "assistant") {
-            finalText = event.message.content
-              .filter((c) => c.type === "text")
-              .map((c) => (c as { text: string }).text)
-              .join("");
-          } else if (event.type === "run.completed") {
-            status = "succeeded";
-          } else if (event.type === "run.failed") {
-            status = "failed";
-          } else if (event.type === "run.suspended") {
-            status = "suspended";
-            newPending = event.interruption?.pendingDecisions;
-          } else if (event.type === "decision.resolved") {
-            if (event.decisions.some((d) => d.outcome === "deny")) {
-              status = "denied";
+        await withTurnSession({ sessionId }, false, async (session) => {
+          try {
+            const stream = session.resume(decisions, {
+              signal: turn.controller?.signal,
+              principal: authorized.identity.principal,
+              ownership,
+            });
+            for await (const event of stream) {
+              preview.push(event);
+              if (event.type === "message.completed" && event.message.role === "assistant") {
+                finalText = event.message.content
+                  .filter((c) => c.type === "text")
+                  .map((c) => (c as { text: string }).text)
+                  .join("");
+              } else if (event.type === "run.completed") {
+                status = "succeeded";
+              } else if (event.type === "run.failed") {
+                status = "failed";
+              } else if (event.type === "run.suspended") {
+                status = "suspended";
+                newPending = event.interruption?.pendingDecisions;
+              } else if (event.type === "decision.resolved") {
+                if (event.decisions.some((d) => d.outcome === "deny")) {
+                  status = "denied";
+                }
+              }
             }
+          } catch (err) {
+            status = "failed";
+            errorMsg = err instanceof Error ? err.message : undefined;
+          } finally {
+            preview.close();
           }
-        }
-      } catch (err) {
-        status = "failed";
-        errorMsg = err instanceof Error ? err.message : undefined;
+          recordLeaf(route, session);
+        });
+      } finally {
+        releaseSlot();
       }
       if (turn.controller?.signal.aborted) {
         status = "cancelled";
       }
 
-      recordLeaf(route, session);
       if (status === "suspended") {
         route.suspended = true;
         if (route.suspendedRun !== undefined) {
@@ -376,7 +417,7 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
         await notify(resumedTurn, "Request cancelled.");
       } else {
         counters.failed += 1;
-        await notify(resumedTurn, failureNotice(errorMsg));
+        await notify(resumedTurn, failureNotice(resumedTurn, errorMsg));
       }
     } catch {
       counters.failed += 1;
@@ -389,49 +430,8 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
     }
   }
 
-  /**
-   * Assistant-text preview accumulator for one turn: cumulative, redacted, never journaled and
-   * never allowed to fail the turn. Resets on each new run. A provider attempt that ends with
-   * `error` drops its text (plan 227 Task 4: the run may retry it), so the next delta's cumulative
-   * preview replaces the failed attempt's.
-   */
-  function createPreview(route: RouteState, isLive: () => boolean): (event: AgentEvent) => void {
-    const onDelta = options.onAssistantDelta;
-    if (onDelta === undefined) return () => undefined;
-    let runId: string | undefined;
-    let text = "";
-    let attemptStart = "";
-    return (event) => {
-      // A new run resets the preview: `run.started` replaces the retired message-start event.
-      if (event.type === "run.started") {
-        runId = event.runId;
-        text = "";
-        attemptStart = "";
-        return;
-      }
-      if ((event.type === "turn.started" || event.type === "turn.completed") && (runId === undefined || event.runId === runId)) {
-        if (event.type === "turn.started") attemptStart = text;
-        else if (event.error) text = attemptStart;
-        return;
-      }
-      if (event.type !== "message.delta" || event.content.type !== "text") return;
-      if (runId !== undefined && event.runId !== runId) return;
-      text += event.content.text;
-      if (!isLive()) return;
-      const preview = redact(text);
-      if (preview.trim().length === 0) return;
-      const delta: ChannelAssistantDelta = {
-        connectionId: route.connectionId,
-        externalConversationId: route.externalConversationId,
-        ...(route.threadId === undefined ? {} : { threadId: route.threadId }),
-        text: preview,
-      };
-      try {
-        onDelta(delta);
-      } catch {
-        // Preview only: a throwing host callback must never fail the turn.
-      }
-    };
+  function createPreview(route: RouteState, isLive: () => boolean): TurnPreview {
+    return createTurnPreview({ onDelta: options.onAssistantDelta, intervalMs: limits.previewIntervalMs, redact, route, isLive });
   }
 
   /**
@@ -461,6 +461,36 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
       });
     }
     return { role: "user", content };
+  }
+
+  /**
+   * Plan 263 Task 8: the one owner of a per-turn session handle. It opens the bound session (a fresh one when
+   * `create` is set and the stored id is gone, which also rebinds `binding.sessionId`), runs `fn`, and closes the
+   * handle in `finally`, so open handles are bounded by active turns. With plan 247 Task 2, the close ends the
+   * session's state only when this was its last open handle. A failing close never replaces `fn`'s outcome.
+   */
+  async function withTurnSession<T>(
+    binding: { sessionId: string; readonly leafId?: string },
+    create: boolean,
+    fn: (session: Session) => Promise<T>,
+  ): Promise<T> {
+    let session: Session;
+    try {
+      session = await ctx.agent.session({
+        id: binding.sessionId,
+        ...(binding.leafId === undefined ? {} : { leafId: binding.leafId }),
+        ...(create ? { create: true } : {}),
+      });
+    } catch (err) {
+      if (!create || !isSessionNotFound(err)) throw err;
+      session = await ctx.agent.session();
+      binding.sessionId = session.id;
+    }
+    try {
+      return await fn(session);
+    } finally {
+      await session.close().catch(() => undefined);
+    }
   }
 
   /** Plan 248 Task 2: the binding follows the session's leaf after every run, suspended and resumed ones included. */
@@ -497,9 +527,10 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
     const preview = createPreview(route, () => !controller.signal.aborted && !turn.cancelled);
     try {
       // `return()` closes without dropping queued events, so the loop still sees every event the run emitted.
-      for (let next = await iterator.next(); next.done !== true; next = await iterator.next()) preview(next.value);
+      for (let next = await iterator.next(); next.done !== true; next = await iterator.next()) preview.push(next.value);
     } finally {
       close();
+      preview.close();
     }
     return await runPromise;
   }
@@ -516,7 +547,15 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
       await settleOperation(turn, "failed", { errorCode: "identity_revoked" });
       return;
     }
-    const release = await acquireSlot();
+    // Plan 263 Task 3: the slot bounds runs, not deliveries. It is released when the run settles, so a
+    // slow or rate-limited send holds only its own route (`pumpRoute` awaits this whole turn).
+    const releaseSlot = await acquireSlot();
+    let held = true;
+    const release = (): void => {
+      if (!held) return;
+      held = false;
+      releaseSlot();
+    };
     let session: Session | undefined;
     try {
       if (turn.cancelled) {
@@ -533,6 +572,7 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
       assertIdentityMatchesOwnership(turn.authorization.identity, agent.config?.ownership);
       const input = await mediaTurnInput(agent, turn);
       if (input === "unsupported") {
+        release();
         counters.unsupported += 1;
         await settleOperation(turn, "failed", { errorCode: "unsupported_media" });
         await notify(turn, UNSUPPORTED_MEDIA_NOTICE);
@@ -551,49 +591,38 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
         }
         return;
       }
-      try {
-        session = await agent.session({
-          id: binding.sessionId,
-          ...(binding.leafId === undefined ? {} : { leafId: binding.leafId }),
-          create: true,
-        });
-      } catch (err) {
-        if (isSessionNotFound(err)) {
-          session = await agent.session();
-          (binding as { sessionId: string }).sessionId = session.id;
-        } else {
-          throw err;
+      const result = await withTurnSession(binding as { sessionId: string; readonly leafId?: string }, true, async (opened) => {
+        session = opened;
+        // A host-supplied leaf is a branch point: its first append branches instead of tip-checking.
+        if (hostLeaf && binding.leafId !== undefined && opened.leafId === binding.leafId) await opened.checkout(binding.leafId);
+        const openedLeaf = opened.leafId;
+        const controller = new AbortController();
+        turn.controller = controller;
+        const runOnce = (): Promise<RunResult> =>
+          options.onAssistantDelta === undefined
+            ? opened.run(input, {
+                interactive: false,
+                principal: turn.authorization.identity.principal,
+                ownership: ownershipFromIdentity(turn.authorization.identity),
+                signal: controller.signal,
+                idempotencyKey: turn.operationId,
+              })
+            : runWithPreview(agent, opened, input, turn, route, controller);
+        try {
+          let settled = await runOnce();
+          // A stale binding leaf (another writer, or a 0.14.x record) conflicts at the run's first append, before
+          // any model call. The session then adopts the store's tip at its next run (plan 230 Task 2): retry once.
+          // An idempotency duplicate carries another code and is never retried.
+          if (settled.status === "failed" && settled.error?.code === SESSION_CONFLICT_CODE && opened.leafId === openedLeaf) {
+            settled = await runOnce();
+          }
+          return settled;
+        } finally {
+          turn.controller = undefined;
+          release();
         }
-      }
-      // A host-supplied leaf is a branch point: its first append branches instead of tip-checking.
-      if (hostLeaf && binding.leafId !== undefined && session.leafId === binding.leafId) await session.checkout(binding.leafId);
-      const opened: Session = session;
-      const openedLeaf = session.leafId;
-      const controller = new AbortController();
-      turn.controller = controller;
-      const runOnce = (): Promise<RunResult> =>
-        options.onAssistantDelta === undefined
-          ? opened.run(input, {
-              interactive: false,
-              principal: turn.authorization.identity.principal,
-              ownership: ownershipFromIdentity(turn.authorization.identity),
-              signal: controller.signal,
-              idempotencyKey: turn.operationId,
-            })
-          : runWithPreview(agent, opened, input, turn, route, controller);
-      let result: RunResult;
-      try {
-        result = await runOnce();
-        // A stale binding leaf (another writer, or a 0.14.x record) conflicts at the run's first append, before
-        // any model call. The session then adopts the store's tip at its next run (plan 230 Task 2): retry once.
-        // An idempotency duplicate carries another code and is never retried.
-        if (result.status === "failed" && result.error?.code === SESSION_CONFLICT_CODE && session.leafId === openedLeaf) {
-          result = await runOnce();
-        }
-      } finally {
-        turn.controller = undefined;
-      }
-      recordLeaf(route, session);
+      });
+      recordLeaf(route, session as Session);
       route.suspended = result.status === "suspended";
       route.suspendedRun =
         result.status === "suspended"
@@ -628,8 +657,9 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
         return;
       }
       counters.failed += 1;
-      await notify(turn, failureNotice(result.error?.message));
+      await notify(turn, failureNotice(turn, result.error?.message));
     } catch (error) {
+      release();
       counters.failed += 1;
       if (session !== undefined) {
         recordLeaf(route, session);
@@ -638,7 +668,7 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
       await settleOperation(turn, "failed", {
         errorCode: "runtime_error",
       });
-      await notify(turn, failureNotice(error instanceof Error ? error.message : undefined));
+      await notify(turn, failureNotice(turn, error instanceof Error ? error.message : undefined));
     } finally {
       release();
     }
@@ -699,7 +729,7 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
     track(resumeSuspended(route, turn, decisions, action, approval));
   }
 
-  return { approvalFromEvent, commandNotice, enqueue, notify, sameOwnership, startResume, stageApprovalControls };
+  return { approvalFromEvent, commandNotice, enqueue, notify, reissueApprovalControls, sameOwnership, startResume, stageApprovalControls };
 }
 
 export type RuntimeTurn = ReturnType<typeof createRuntimeTurn>;

@@ -12,16 +12,17 @@ import manifest from "../../package.json" with { type: "json" };
 
 import { citationDecision, citationIds, citeMarker, lastAssistantText, unresolvedIds, withLedgerLine } from "./check.js";
 import { DEFAULT_MAX_REPAIRS, DEFAULT_MAX_SOURCES, type ToolsResearchConfig, toolsResearchConfigSchema } from "./config.js";
-import { EMPTY_STATE, ledgerLine, type ResearchState, recordSources, sourcesIn } from "./ledger.js";
+import { EMPTY_STATE, isSearchOnly, ledgerLine, type ResearchState, recordSources, sourcesIn } from "./ledger.js";
 
 const PACKAGE = "@arnilo/prism-tools/research";
 
 interface Flags {
-  readonly missingNoted: boolean;
+  /** The registered-source-tool check ran (once per agent, whether or not a tool was missing). */
+  readonly missingChecked: boolean;
   readonly capNoted: boolean;
 }
 
-const EMPTY_FLAGS: Flags = { missingNoted: false, capNoted: false };
+const EMPTY_FLAGS: Flags = { missingChecked: false, capNoted: false };
 
 const definition = definePackage<ToolsResearchConfig>({
   name: PACKAGE,
@@ -35,15 +36,14 @@ const definition = definePackage<ToolsResearchConfig>({
     const research = prism.state.session("research", EMPTY_STATE as unknown as JsonValue);
     const flags = prism.state.agent("flags", EMPTY_FLAGS);
     const sourceTools = new Set(prism.config.sourceTools ?? []);
+    const requireFetched = prism.config.requireFetched === true;
 
     const noteMissing = (): void => {
-      const current = flags.get();
-      if (current.missingNoted) return;
+      if (flags.get().missingChecked) return;
+      flags.set({ ...flags.get(), missingChecked: true });
       const registered = new Set(prism.tools.list().map((tool) => tool.name));
       const missing = [...sourceTools].filter((name) => !registered.has(name));
-      if (missing.length === 0) return;
-      prism.status.note("info", `source tools not registered: ${missing.join(", ")}`);
-      flags.set({ ...flags.get(), missingNoted: true });
+      if (missing.length > 0) prism.status.note("info", `source tools not registered: ${missing.join(", ")}`);
     };
 
     const read = (session: SessionContext): ResearchState => (research.get(session) as unknown as ResearchState | undefined) ?? EMPTY_STATE;
@@ -79,8 +79,11 @@ const definition = definePackage<ToolsResearchConfig>({
         const current = read(context.session);
         const decision = citationDecision(
           current,
-          unresolvedIds(citationIds(lastAssistantText(payload.history)), current.entries, prism.config.requireCitations === true),
-          prism.config.maxRepairs ?? DEFAULT_MAX_REPAIRS,
+          unresolvedIds(citationIds(lastAssistantText(payload.history)), current.entries, {
+            requireCitations: prism.config.requireCitations === true,
+            requireFetched,
+          }),
+          { runId: payload.runId, maxRepairs: prism.config.maxRepairs ?? DEFAULT_MAX_REPAIRS, requireFetched },
         );
         research.set(context.session, decision.state as unknown as JsonValue);
         if (decision.state.verdict === "failed") {
@@ -94,7 +97,7 @@ const definition = definePackage<ToolsResearchConfig>({
     prism.tools.register({
       name: "cite",
       description:
-        "Return a [[cite:<id>]] marker for a source already in this session's ledger. Fails with unknown_source when the id was not fetched.",
+        "Return a [[cite:<id>]] marker for a source already in this session's ledger. Fails with unknown_source when the id is not in the ledger.",
       effects: [],
       parameters: {
         type: "object",
@@ -107,13 +110,15 @@ const definition = definePackage<ToolsResearchConfig>({
       },
       execute(args, context): ToolResult {
         const id = typeof args.id === "string" ? args.id : "";
-        const known = context.session !== undefined && read(context.session).entries.some((entry) => entry.id === id);
-        if (!known) {
+        const entry = context.session === undefined ? undefined : read(context.session).entries.find((candidate) => candidate.id === id);
+        const code = entry === undefined ? "unknown_source" : requireFetched && isSearchOnly(entry) ? "unfetched_source" : undefined;
+        if (code !== undefined) {
+          const message = code === "unknown_source" ? `unknown source ${id}` : `source ${id} is a search result; fetch it before citing`;
           return {
             toolCallId: context.toolCallId,
             name: "cite",
-            error: { code: "unknown_source", message: `unknown source ${id}` },
-            content: [{ type: "text", text: `unknown_source: ${id}` }],
+            error: { code, message },
+            content: [{ type: "text", text: `${code}: ${id}` }],
           };
         }
         return {

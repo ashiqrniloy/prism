@@ -9,7 +9,10 @@ const DEFAULT_MAX_LINE_BYTES = 1_048_576;
 export interface JsonRpcPeerOptions {
   readonly readable: Readable;
   readonly writable: Writable;
-  /** Answers a server→client request. A throw becomes a JSON-RPC error response. */
+  /**
+   * Answers a server→client request. Runs off the read loop, so a handler may await `peer.request()`
+   * or a slow approval while replies keep being read. A throw becomes a JSON-RPC error response.
+   */
   readonly onRequest?: (method: string, params: JsonValue | undefined) => Promise<JsonValue> | JsonValue;
   /**
    * Handles a server notification. A returned promise is awaited before the next line is read, so a
@@ -23,8 +26,12 @@ export interface JsonRpcPeerOptions {
   readonly onRequestError?: (method: string, error: unknown) => void;
   /** Malformed JSON or non-object frames, for capture accounting. */
   readonly onInvalid?: (item: JsonlItem) => void;
-  /** Defaults to one; excess requests receive an error without blocking response reads. */
+  /**
+   * Requests handled at once; defaults to one. Every request runs off the read loop; one past the limit
+   * gets a `-32000 too many concurrent requests` error.
+   */
   readonly maxConcurrentRequests?: number;
+  /** Longest line kept, default 1 MiB. A longer line is discarded and reported through `onInvalid`. */
   readonly maxLineBytes?: number;
 }
 
@@ -104,13 +111,16 @@ export function createJsonRpcPeer(options: JsonRpcPeerOptions): JsonRpcPeer {
 
   const closed = (async () => {
     try {
-      for await (const item of readJsonl(options.readable, { maxLineBytes: options.maxLineBytes ?? DEFAULT_MAX_LINE_BYTES })) {
+      for await (const item of readJsonl(options.readable, {
+        maxLineBytes: options.maxLineBytes ?? DEFAULT_MAX_LINE_BYTES,
+        oversize: "skip",
+      })) {
         if (item.kind !== "value" || !isObj(item.value)) {
           options.onInvalid?.(item);
           continue;
         }
         const message = item.value;
-        if (typeof message.method === "string" && message.id !== undefined && concurrency > 1) {
+        if (typeof message.method === "string" && message.id !== undefined) {
           if (active >= concurrency) {
             const error = new JsonRpcError(-32000, "too many concurrent requests");
             await respond(message.id, { error: { code: error.code, message: error.message } });

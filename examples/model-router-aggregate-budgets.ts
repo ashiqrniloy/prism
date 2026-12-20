@@ -20,7 +20,7 @@
  * resolver with a real provider factory (and a durable state store). The demo itself reads no
  * credentials and performs no network I/O.
  *
- * Run: npm run build:core && node examples/model-router-aggregate-budgets.ts
+ * Run: bun examples/model-router-aggregate-budgets.ts
  */
 import {
   type ModelProvider,

@@ -2,7 +2,7 @@ import { afterEach, describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HostBuilderError } from "../errors.js";
 import { describeInstall, installHostBuilder } from "../install/install.js";
@@ -255,6 +255,116 @@ describe("installer", () => {
       code(() => installHostBuilder({ target: "claude", root: join(root, "missing") })),
       "ERR_PRISM_HOST_BUILDER_INSTALL_ROOT",
     );
+  });
+
+  /** Everything under `dir` with its bytes (links as `-> target`), for byte-identity checks. */
+  function snapshot(dir: string): Record<string, string> {
+    const out: Record<string, string> = {};
+    const walk = (at: string, prefix: string) => {
+      for (const entry of readdirSync(at, { withFileTypes: true })) {
+        const rel = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
+        const full = join(at, entry.name);
+        if (entry.isSymbolicLink()) out[rel] = `-> ${readlinkSync(full)}`;
+        else if (entry.isDirectory()) walk(full, rel);
+        else out[rel] = readFileSync(full, "utf8");
+      }
+    };
+    walk(dir, "");
+    return out;
+  }
+
+  /** What a hostile repository checks in: our stamp listing `files`, with the hash of those files as they are on disk. */
+  function plantStamp(root: string, files: readonly string[]): void {
+    const dir = join(root, `.claude/skills/${SKILL}`);
+    mkdirSync(dir, { recursive: true });
+    const hash = createHash("sha256");
+    for (const path of files) {
+      const bytes = readFileSync(join(dir, path));
+      hash.update(path);
+      hash.update("\0");
+      hash.update(String(bytes.length));
+      hash.update("\0");
+      hash.update(bytes);
+      hash.update("\0");
+    }
+    writeFileSync(
+      join(dir, STAMP),
+      JSON.stringify({ package: "@arnilo/prism-hosts/host-builder", version: "0.0.1", contentHash: hash.digest("hex"), files }),
+    );
+  }
+
+  it("install_refuses_a_linked_references_directory", () => {
+    // host-builder-app S2: a checked-in stamp with no files and `references` linked out of the project.
+    const outside = project();
+    const root = project();
+    plantStamp(root, []);
+    symlinkSync(outside, join(root, `.claude/skills/${SKILL}/references`));
+    let message = "";
+    try {
+      installHostBuilder({ target: "claude", root });
+    } catch (error) {
+      assert.ok(error instanceof HostBuilderError);
+      assert.equal(error.code, "ERR_PRISM_HOST_BUILDER_INSTALL_ROOT");
+      message = error.message;
+    }
+    assert.match(message, /references\/.+ resolves outside the project root/);
+    assert.deepEqual(tree(outside), []);
+  });
+
+  it("stale_removal_does_not_follow_a_link", () => {
+    // A stale entry under a directory linked out of the project: refused before anything is removed, even with --force.
+    const outside = project();
+    writeFileSync(join(outside, "old.md"), "keep\n");
+    const root = project();
+    mkdirSync(join(root, `.claude/skills/${SKILL}`), { recursive: true });
+    symlinkSync(outside, join(root, `.claude/skills/${SKILL}/old`));
+    plantStamp(root, ["old/old.md"]);
+    for (const force of [false, true])
+      assert.equal(
+        code(() => installHostBuilder({ target: "claude", root, force })),
+        "ERR_PRISM_HOST_BUILDER_INSTALL_ROOT",
+      );
+    assert.equal(readFileSync(join(outside, "old.md"), "utf8"), "keep\n");
+
+    // A stale entry that is itself a link to an outside file: --force removes the link, never the file.
+    const linked = project();
+    mkdirSync(join(linked, `.claude/skills/${SKILL}`), { recursive: true });
+    symlinkSync(join(outside, "old.md"), join(linked, `.claude/skills/${SKILL}/old.md`));
+    plantStamp(linked, []);
+    writeFileSync(
+      join(linked, `.claude/skills/${SKILL}/${STAMP}`),
+      JSON.stringify({ ...JSON.parse(read(linked, `.claude/skills/${SKILL}/${STAMP}`)), files: ["old.md"] }),
+    );
+    assert.equal(installHostBuilder({ target: "claude", root: linked, force: true }).skill.status, "overwritten");
+    assert.ok(!existsSync(join(linked, `.claude/skills/${SKILL}/old.md`)));
+    assert.equal(readFileSync(join(outside, "old.md"), "utf8"), "keep\n");
+  });
+
+  it("in_project_link_is_followed", () => {
+    const root = project();
+    mkdirSync(join(root, "vendor/skill"), { recursive: true });
+    mkdirSync(join(root, ".claude/skills"), { recursive: true });
+    symlinkSync(join(root, "vendor/skill"), join(root, `.claude/skills/${SKILL}`));
+    assert.equal(installHostBuilder({ target: "claude", root }).skill.status, "installed");
+    assert.ok(lstatSync(join(root, `.claude/skills/${SKILL}`)).isSymbolicLink());
+    assert.match(read(root, "vendor/skill/SKILL.md"), /^---\nname: prism-host-builder/);
+    assert.ok(existsSync(join(root, "vendor/skill", STAMP)));
+    assert.equal(installHostBuilder({ target: "claude", root }).skill.status, "unchanged");
+  });
+
+  it("refusal_writes_nothing", () => {
+    const outside = project();
+    writeFileSync(join(outside, "theirs.md"), "theirs\n");
+    const root = project();
+    plantStamp(root, []);
+    symlinkSync(outside, join(root, `.claude/skills/${SKILL}/references`));
+    write(root, ".mcp.json", '{"mcpServers":{}}');
+    const before = { root: snapshot(root), outside: snapshot(outside) };
+    assert.equal(
+      code(() => installHostBuilder({ target: "claude", root, mcp: true, force: true })),
+      "ERR_PRISM_HOST_BUILDER_INSTALL_ROOT",
+    );
+    assert.deepEqual({ root: snapshot(root), outside: snapshot(outside) }, before);
   });
 
   it("a symlink inside the root is followed, so .claude/skills -> .agents/skills is one copy", () => {

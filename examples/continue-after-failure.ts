@@ -5,7 +5,7 @@ import { providerPackage } from "@arnilo/prism/provider-kit";
  * Network-free demo (plan 231 Task 2): a run fails partway, after a tool round, when its provider goes
  * down. A second agent over the same store picks the session up with `session.continue()`: no new user
  * message, the tool is not run again, and the model finishes the task.
- * Run: npm run build:core && node examples/continue-after-failure.ts
+ * Run: bun examples/continue-after-failure.ts
  */
 export async function demo(): Promise<Record<string, unknown>> {
   const store = createMemorySessionStore();

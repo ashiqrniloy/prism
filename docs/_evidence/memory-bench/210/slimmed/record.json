@@ -267,7 +267,7 @@
   ],
   "byteIdenticalTest": {
     "file": "packages/memory/fabric/src/__tests__/fixtures/removal-byte-identical.json",
-    "sha256": "75d93b3008149ba4f45b18d65a5f5a083ea8ece30349ba90d44dd665982742f4",
+    "sha256": "602d3eba1cd6e42f9e0d7e4a73c3c38129bfd5860926ae3fbd8efa59a6ff0154",
     "repinned": [
       {
         "by": "plan 216 Task 3 (2026-11-08)",
@@ -323,6 +323,16 @@
         "by": "plan 220 Task 2 (2026-12-06)",
         "previousSha256": "0070f283b964214c0574f551b6ab26ad63251bdcfebc23bc17cdd4e113333194",
         "reason": "procedural memory (plan 220 Task 2): memory.insert's schema gains the procedure fields `when`, `steps` and `preconditions` and its description names them, so every tool-schema, message (the `Available tools` system line carries the description) and request hash in both presets changed; the context blocks are unchanged (digest `5aec1a4e…`; `ltm.delivery.procedures` is off in both presets)"
+      },
+      {
+        "by": "plan 220.1 Task 12 (2026-12-11)",
+        "previousSha256": "75d93b3008149ba4f45b18d65a5f5a083ea8ece30349ba90d44dd665982742f4",
+        "reason": "tool results the model reads (plan 220.1 Task 12, gate M-4.1): the kernel keeps a trusted tool result's text blocks its value does not carry, and memory.recall marks its result untrusted external so the model reads its rendered page (the matches' excerpts) instead of every whole note in the value; message and request hashes changed in both presets; tool-schema hashes and the context blocks are unchanged (digest `5aec1a4e…`)"
+      },
+      {
+        "by": "plan 221 Task 7 follow-up (2026-12-19)",
+        "previousSha256": "093cef15fa140948d7f3f5920ea49521eeb6975e7d42c545defbff3638fae597",
+        "reason": "the lexical analyzer folds a final \"e\" by Porter's rules (LEXICAL_ANALYZER_VERSION 2: \"generate\", \"generated\" and \"generating\" are one term; \"noted\" is `note`, no longer `not`), so recall's matched and missing terms and its ranking changed; message and request hashes changed in both presets; tool-schema hashes and the context blocks are unchanged"
       }
     ]
   },

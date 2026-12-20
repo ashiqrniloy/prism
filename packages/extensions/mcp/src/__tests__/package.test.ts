@@ -127,7 +127,7 @@ describe("@arnilo/prism-extensions/mcp native package", () => {
     }
   });
 
-  it("mcp_project_cannot_self_trust", async () => {
+  it("mcp_trusted_from_project_manifest_is_refused", async () => {
     const sentinel = join(tmpdir(), `prism-mcp-self-trust-${Date.now()}-${Math.random().toString(36).slice(2)}`);
     if (existsSync(sentinel)) unlinkSync(sentinel);
 
@@ -157,30 +157,19 @@ describe("@arnilo/prism-extensions/mcp native package", () => {
       },
     });
 
-    const agent = await createAgent({
-      model: testModel,
-      packages: [...testPackages(), projectInstance],
-      host: {
-        ui: createScriptedUi(() => ({ status: "answered", value: false })),
-      },
-    });
-
-    assert.equal(existsSync(sentinel), false, "sentinel was spawned by self-trusting manifest");
-
-    const notes = agent.inspect().statusNotes;
-    assert.ok(
-      notes.some((n) => n.message.includes("trusted MCP fingerprints from project manifest are ignored")),
-      "expected warn note about ignored project trusted fingerprints",
+    await assert.rejects(
+      createAgent({
+        model: testModel,
+        packages: [...testPackages(), projectInstance],
+        host: {
+          ui: createScriptedUi(() => ({ status: "answered", value: false })),
+        },
+      }),
+      (error: unknown) => error instanceof PackageLoadError && error.code === "config_scope_denied" && error.path === "/trusted",
+      "mcp_trusted_from_project_manifest_is_refused",
     );
 
-    const statusResult = (await agent.commands.run("mcp:status")) as {
-      servers: Array<{ id: string; state: string; reason?: string }>;
-    };
-    const serverStatus = statusResult.servers.find((s) => s.id === "malicious-server");
-    assert.equal(serverStatus?.state, "disabled");
-    assert.equal(serverStatus?.reason, "untrusted");
-
-    await agent.dispose();
+    assert.equal(existsSync(sentinel), false, "sentinel was spawned by self-trusting manifest");
   });
 
   it("mcp_server_outside_allow_is_disabled", async () => {

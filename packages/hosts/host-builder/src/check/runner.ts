@@ -84,9 +84,10 @@ function killGroup(pid: number | undefined): void {
   }
 }
 
+/** The last 2,000 characters of `text`, redacted first: a secret that straddles the cut is masked whole, never left as a suffix. */
 function tail(text: string, secrets: readonly string[]): string {
-  const cut = text.length > 2000 ? `…${text.slice(-2000)}` : text;
-  return redactSecrets(cut, secrets).trim();
+  const redacted = redactSecrets(text, secrets);
+  return (redacted.length > 2000 ? `…${redacted.slice(-2000)}` : redacted).trim();
 }
 
 /**

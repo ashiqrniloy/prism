@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { summarizeRequests } from "../prefix-probe.mjs";
 import { withPrimingFields } from "../priming-config.mjs";
+import { pageHitIds } from "../recall-page.mjs";
 
 export const VERDICTS = ["works", "never-fires", "no-effect", "wrong-effect"];
 export const PROBE_EPOCH = "2026-01-01T00:00:00.000Z";
@@ -233,7 +234,7 @@ export async function fabricAgent(
   };
   const agent = await prism.createAgent({
     model: "mock/main",
-    packages: [main, workers, ...extraPackages, fabric.default({ ltm: withPrimingFields(fabricConfig) }), ...afterPackages],
+    packages: [main, workers, ...extraPackages, fabric.default({ ltm: withPrimingFields(fabricConfig), sleep: {} }), ...afterPackages],
     ...agentOptions,
   });
   const stream = agent.subscribe();
@@ -314,7 +315,7 @@ export async function fabricAgent(
 /** Note ids the agent was shown in the newest message (tool JSON or rendered `[id]` lines). */
 export function shownIds(request) {
   const text = receivedText({ messages: request.messages.slice(-1) });
-  return [...new Set([...text.matchAll(/\[([0-9a-f]{12})\]|"id":"([0-9a-f]{12})"/g)].map((m) => m[1] ?? m[2]))];
+  return [...new Set([...[...text.matchAll(/\[([0-9a-f]{12})\]|"id":"([0-9a-f]{12})"/g)].map((m) => m[1] ?? m[2]), ...pageHitIds(text)])];
 }
 
 /** Text of a tool result, for in-process assertions only (never emitted). */

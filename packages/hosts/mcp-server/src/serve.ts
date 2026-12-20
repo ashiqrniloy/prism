@@ -1,17 +1,34 @@
-import { randomUUID } from "node:crypto";
-import type { Agent, ApprovalOutcome, Decision, JsonObject, Message, PendingDecision, RunResult, Session } from "@arnilo/prism";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import {
+  type Agent,
+  type ApprovalOutcome,
+  type Decision,
+  isSessionNotFound,
+  type JsonObject,
+  type Message,
+  type OwnershipScope,
+  type PendingDecision,
+  type RunResult,
+  resolveCeilings,
+  runStateBounds,
+  type Session,
+  SessionNotFoundError,
+} from "@arnilo/prism";
 import { McpBridgeError } from "@arnilo/prism-extensions/mcp";
+import { elicitWith, hostErrorBody, hostOriginGate, pendingFromSuspension, resolveTokenRef, TokenRefError } from "@arnilo/prism-hosts/kit";
 import {
   acceptedContent,
   type CallToolResult,
   CLIENT_CAPABILITIES_META_KEY,
   type ClientCapabilities,
+  createRequestStateCodec,
   type ElicitRequestFormParams,
   type InputRequest,
   type InputRequiredResult,
   inputRequired,
   type McpRequestContext,
   McpServer,
+  type RequestStateCodec,
   type ServerContext,
   type Transport,
 } from "@modelcontextprotocol/server";
@@ -20,14 +37,18 @@ import * as z from "zod/v4";
 import manifest from "../../package.json" with { type: "json" };
 import { bounded, truncateUtf8 } from "./bounds.js";
 import { createPrismMcpWebHandler, servePrismMcpStdio } from "./server.js";
-import { bindMcpSession, type ElicitRequest, type ElicitResult, isMcpHost, unbindMcpSession } from "./session-map.js";
+import { bindMcpSession, isMcpHost, unbindMcpSession } from "./session-map.js";
 import type { PrismMcpAuthorization, ServeMcpHandle, ServeMcpOptions } from "./types.js";
 
 const DEFAULT_TOOL_NAME = "prompt";
 const DEFAULT_MAX_PROMPT_BYTES = 64 * 1024;
 const DEFAULT_MAX_RESULT_BYTES = 1024 * 1024;
-/** Host names `{ http }` accepts when the host sets no `allowedHosts` (any port): a DNS-rebound name is refused. */
-const LOOPBACK_HOSTNAMES: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "[::1]"]);
+/** How long an approval's `requestState` stays valid (the SDK codec's own default). */
+const REQUEST_STATE_TTL_SECONDS = 600;
+/** The SDK codec refuses a shorter HMAC key. */
+const MIN_REQUEST_STATE_KEY_BYTES = 32;
+/** `{ http }` without `allowedHosts`: a Host naming localhost, 127.0.0.1 or [::1] on any port; a DNS-rebound name is refused. */
+const LOOPBACK_GATE = hostOriginGate({ loopback: "any-port", hostFromUrl: true });
 const APPROVAL_OUTCOMES: readonly ApprovalOutcome[] = ["allow_once", "allow_for_run", "reject_once", "reject_for_run"];
 const APPROVAL_SCHEMA: ElicitRequestFormParams["requestedSchema"] = {
   type: "object",
@@ -40,8 +61,11 @@ const APPROVAL_SCHEMA: ElicitRequestFormParams["requestedSchema"] = {
  * Serve an existing agent over MCP. One tool (`options.toolName`, default `prompt`) runs
  * `session.run(prompt)` on the session bound to the MCP session id; the agent commands named in
  * `options.prompts` are listed as MCP prompts (none by default). `{ http }` requires `authorize`
- * and, without `allowedHosts`, accepts only a loopback Host header. Approvals suspend (`interactive: false`) and resume through the
- * tool result's `input_required` round trip when the client advertised `elicitation.form`.
+ * and, without `allowedHosts`, accepts only a loopback Host header. Approvals suspend (`interactive: false`)
+ * and resume through the tool result's `input_required` round trip when the client advertised
+ * `elicitation.form`: the result carries a signed `requestState` naming the suspended session and its
+ * pending decisions, and the follow-up call resumes from the session's stored suspension, on any request or
+ * server instance. `{ http }` signs with `http.requestStateKey` (required unless `approvals: "deny"`).
  * Tool serving is `serveTools` (Phase 14): it bridges a `ToolDefinition[]` onto the run's
  * `tool.call` gate. This server runs the agent, never a bare tool.
  */
@@ -57,10 +81,14 @@ export function serveMcp(agent: Agent, options: ServeMcpOptions): ServeMcpHandle
   const maxPromptBytes = bounded(options.maxPromptBytes, DEFAULT_MAX_PROMPT_BYTES, "maxPromptBytes");
   const maxResultBytes = bounded(options.maxResultBytes, DEFAULT_MAX_RESULT_BYTES, "maxResultBytes");
   const redactor = options.redactor ?? agent.config.redactor;
+  const logger = options.http?.logger ?? agent.config.host?.log;
   const host = isMcpHost(agent.config.host) ? agent.config.host : undefined;
-  // One open per key, cached while in flight, so concurrent calls on one MCP session share one handle.
-  const sessions = new Map<string, Promise<Session>>();
-  const pending = new Map<string, readonly PendingDecision[]>();
+  const bounds = runStateBounds(resolveCeilings(agent.config.ceilings));
+  // One open per transport session key, bound to its first authorized scope, cached while in flight.
+  const sessions = new Map<string, BoundSession>();
+  // The approval codec: absent with `approvals: "deny"`; over HTTP it is set once the key resolves.
+  const stateKey = approvalKey(options);
+  let approvals: ApprovalCodec | undefined = stateKey instanceof Uint8Array ? approvalCodec(stateKey) : undefined;
   let resolveClosed!: () => void;
   const closed = new Promise<void>((resolve) => {
     resolveClosed = resolve;
@@ -68,9 +96,10 @@ export function serveMcp(agent: Agent, options: ServeMcpOptions): ServeMcpHandle
 
   const factory = (request: McpRequestContext): McpServer => {
     const instanceId = `mcp-${randomUUID()}`;
+    const codec = approvals?.codec;
     const server = new McpServer(
       { name: options.serverName ?? "prism-mcp-server", version: options.serverVersion ?? manifest.version },
-      { capabilities: { tools: {}, prompts: {} } },
+      { capabilities: { tools: {}, prompts: {} }, ...(codec ? { requestState: { verify: codec.verify } } : {}) },
     );
     server.registerTool(
       toolName,
@@ -84,8 +113,15 @@ export function serveMcp(agent: Agent, options: ServeMcpOptions): ServeMcpHandle
         (args, ctx) =>
           releasingStateless(ctx, instanceId, async () => {
             const name = command.name;
-            if (!(await authorize("prompt", name, jsonObject(args), ctx))) throw new McpBridgeError("ERR_PRISM_MCP_FORBIDDEN: Forbidden");
-            const session = await sessionFor(sessionKey(ctx, instanceId), ctx);
+            const auth = await authorize("prompt", name, jsonObject(args), ctx);
+            if (!auth) throw new McpBridgeError("ERR_PRISM_MCP_FORBIDDEN: Forbidden");
+            let session: Session;
+            try {
+              session = await sessionFor(sessionKey(ctx, instanceId), ctx, auth);
+            } catch (error) {
+              if (isSessionNotFound(error)) throw new McpBridgeError("ERR_PRISM_MCP_SESSION_NOT_FOUND: MCP session not found");
+              throw error;
+            }
             const result = await agent.commands.run(name, jsonObject(args), { session });
             return { messages: [{ role: "user" as const, content: { type: "text" as const, text: clip(stringify(result)) } }] };
           }),
@@ -97,16 +133,22 @@ export function serveMcp(agent: Agent, options: ServeMcpOptions): ServeMcpHandle
   if (options.http) {
     let ready: Promise<Awaited<ReturnType<typeof createPrismMcpWebHandler>>> | undefined;
     const http = options.http;
+    const logger = http.logger ?? agent.config.host?.log;
+    const { requestStateKey: _key, ...web } = http;
     const init = () =>
-      (ready ??= createPrismMcpWebHandler(factory, {
-        ...http,
-        onSessionEnd: async (sessionId) => {
-          try {
-            await http.onSessionEnd?.(sessionId);
-          } finally {
-            await release(sessionId);
-          }
-        },
+      (ready ??= Promise.resolve(stateKey).then((key) => {
+        if (key && !approvals) approvals = approvalCodec(key);
+        return createPrismMcpWebHandler(factory, {
+          ...web,
+          ...(logger ? { logger } : {}),
+          onSessionEnd: async (sessionId) => {
+            try {
+              await http.onSessionEnd?.(sessionId);
+            } finally {
+              await release(sessionId);
+            }
+          },
+        });
       }));
     const loopbackOnly = http.allowedHosts === undefined;
     return {
@@ -116,7 +158,7 @@ export function serveMcp(agent: Agent, options: ServeMcpOptions): ServeMcpHandle
         await releaseAll();
         resolveClosed();
       },
-      handler: (request) => (loopbackOnly && !loopbackHost(request) ? Promise.resolve(invalidHost()) : init().then((web) => web(request))),
+      handler: (request) => (loopbackOnly && LOOPBACK_GATE(request) ? Promise.resolve(invalidHost()) : init().then((web) => web(request))),
     };
   }
   const wire = options.stdio === true ? new StdioServerTransport() : (options.transport as Transport);
@@ -137,8 +179,8 @@ export function serveMcp(agent: Agent, options: ServeMcpOptions): ServeMcpHandle
 
   /**
    * A call on stateless HTTP (no MCP session id) has a key of its own, which no later request can
-   * reach: its handle closes when the call returns. A suspended run's pending decisions go with it;
-   * the retry already fails closed (HP-07's stateless resume is plan 262).
+   * reach: its handle closes when the call returns. A suspended run stays in the store; the follow-up
+   * call reopens it from the signed `requestState`.
    */
   async function releasingStateless<T>(ctx: ServerContext, instanceId: string, call: () => Promise<T>): Promise<T> {
     try {
@@ -149,10 +191,9 @@ export function serveMcp(agent: Agent, options: ServeMcpOptions): ServeMcpHandle
   }
 
   async function release(key: string): Promise<void> {
-    const opening = sessions.get(key);
+    const bound = sessions.get(key);
     sessions.delete(key);
-    pending.delete(key);
-    const session = await opening?.catch(() => undefined);
+    const session = await bound?.opening.catch(() => undefined);
     if (!session) return;
     unbindMcpSession(host, session.id);
     await session.close().catch(() => undefined);
@@ -160,7 +201,6 @@ export function serveMcp(agent: Agent, options: ServeMcpOptions): ServeMcpHandle
 
   async function releaseAll(): Promise<void> {
     await Promise.all([...sessions.keys()].map(release));
-    pending.clear();
   }
 
   async function runTool(
@@ -170,79 +210,129 @@ export function serveMcp(agent: Agent, options: ServeMcpOptions): ServeMcpHandle
     instanceId: string,
     era: "legacy" | "modern",
   ): Promise<CallToolResult | InputRequiredResult> {
-    if (!(await authorize("tool", toolName, { prompt: typeof prompt === "string" ? prompt : "" }, ctx)))
-      return errorResult("Forbidden", "ERR_PRISM_MCP_FORBIDDEN");
+    const auth = await authorize("tool", toolName, { prompt: typeof prompt === "string" ? prompt : "" }, ctx);
+    if (!auth) return errorResult("Forbidden", "ERR_PRISM_MCP_FORBIDDEN");
     if (typeof prompt !== "string" || prompt.length === 0 || Buffer.byteLength(prompt, "utf8") > maxPromptBytes)
       return errorResult(`prompt must be a non-empty string <= ${maxPromptBytes} bytes`, "ERR_PRISM_MCP_INPUT");
     const key = sessionKey(ctx, instanceId);
-    const stored = pending.get(key);
-    const responses = ctx.mcpReq.inputResponses;
-    if (responses !== undefined && Object.keys(responses).length > 0) {
-      // A retry without a matching pending decision (a new server instance on a
-      // stateless transport) must never re-run the prompt: fail closed.
-      if (!stored) return errorResult("Approval cannot be resumed on this MCP session", "ERR_PRISM_MCP_APPROVAL_REQUIRED");
-      pending.delete(key);
-      const decisions = decisionsFor(stored, responses);
-      return settleStream(await sessionFor(key, ctx), ctx, server, key, decisions);
+    const state = approvals ? approvalStateOf(ctx) : undefined;
+    const responses = ctx.mcpReq.inputResponses ?? {};
+    // A follow-up (signed state or input responses) never runs the prompt again: it resumes or fails closed.
+    if (state !== undefined || Object.keys(responses).length > 0) return resumeTool(ctx, server, key, auth, responses, state);
+    let session: Session;
+    try {
+      session = await sessionFor(key, ctx, auth);
+    } catch (error) {
+      return sessionErrorResult(error);
     }
-    const session = await sessionFor(key, ctx);
     if (host) {
       bindMcpSession(host, session.id, {
         elicitation: era === "legacy" && elicitationAvailable(server, ctx),
-        elicit: (request) => elicit(ctx, request),
+        elicit: (request) => elicitClient(ctx, request),
       });
     }
     try {
-      const result = await session.run(prompt, { interactive: false, signal: ctx.mcpReq.signal });
-      return settleResult(result, ctx, server, key);
+      const result = await session.run(prompt, {
+        interactive: false,
+        signal: ctx.mcpReq.signal,
+        ...(auth.metadata !== undefined ? { metadata: auth.metadata } : {}),
+      });
+      return await settleResult(result, ctx, server, session, auth);
     } catch (error) {
-      return errorResult(clip(errorMessage(error)), "ERR_PRISM_MCP_RUN");
+      return sessionErrorResult(error);
     } finally {
       unbindMcpSession(host, session.id);
     }
+  }
+
+  /**
+   * Resume a suspended run from its stored suspension. With a signed `state` (any transport), the state names
+   * the session and the decisions it was minted for; without one, only the session already bound to this
+   * transport key (a 2025-era session or a stdio connection) can be resumed. Anything else fails closed.
+   */
+  async function resumeTool(
+    ctx: ServerContext,
+    server: McpServer,
+    key: string,
+    auth: PrismMcpAuthorization,
+    responses: Record<string, unknown>,
+    state: ApprovalState | undefined,
+  ): Promise<CallToolResult | InputRequiredResult> {
+    const cannotResume = () => errorResult("Approval cannot be resumed on this MCP session", "ERR_PRISM_MCP_APPROVAL_REQUIRED");
+    if (!approvals) return cannotResume();
+    // The state was minted for one ownership scope; another scope's caller is told the session does not exist.
+    if (state && state.scope !== approvals.scopeTag(auth.ownership))
+      return errorResult("MCP session not found", "ERR_PRISM_MCP_SESSION_NOT_FOUND");
+    if (!state && !sessions.has(key)) return cannotResume();
+    let session: Session;
+    try {
+      session = await sessionFor(key, ctx, auth, state?.sessionId);
+    } catch (error) {
+      return sessionErrorResult(error);
+    }
+    if (state && session.id !== state.sessionId) return cannotResume();
+    const suspension = pendingFromSuspension(await session.entries(), bounds);
+    // Already resumed (a replay), resumed elsewhere, or suspended again since: the state no longer matches.
+    if (!suspension || (state && !sameIds(suspension.pending, state.decisionIds))) return cannotResume();
+    return settleStream(session, ctx, server, auth, decisionsFor(suspension.pending, responses));
   }
 
   async function settleStream(
     session: Session,
     ctx: ServerContext,
     server: McpServer,
-    key: string,
+    auth: PrismMcpAuthorization,
     decisions: readonly Decision[],
   ): Promise<CallToolResult | InputRequiredResult> {
     let text = "";
     let failed: string | undefined;
     let suspended: readonly PendingDecision[] | undefined;
     try {
-      for await (const event of session.resume(decisions, { interactive: false, signal: ctx.mcpReq.signal })) {
+      for await (const event of session.resume(decisions, {
+        interactive: false,
+        signal: ctx.mcpReq.signal,
+        ...(auth.metadata !== undefined ? { metadata: auth.metadata } : {}),
+      })) {
         if (event.type === "message.completed") text = textOf(event.message);
         else if (event.type === "run.failed") failed = event.error.message;
         else if (event.type === "run.suspended") suspended = event.interruption.pendingDecisions ?? [];
       }
     } catch (error) {
-      return errorResult(clip(errorMessage(error)), "ERR_PRISM_MCP_RUN");
+      return sessionErrorResult(error);
     }
     if (failed !== undefined) return errorResult(clip(failed), "ERR_PRISM_MCP_RUN");
-    if (suspended) return suspend(suspended, ctx, server, key);
+    if (suspended) return suspend(suspended, ctx, server, session, auth);
     return textResult(clip(text));
   }
 
-  function settleResult(result: RunResult, ctx: ServerContext, server: McpServer, key: string): CallToolResult | InputRequiredResult {
+  async function settleResult(
+    result: RunResult,
+    ctx: ServerContext,
+    server: McpServer,
+    session: Session,
+    auth: PrismMcpAuthorization,
+  ): Promise<CallToolResult | InputRequiredResult> {
     if (result.status === "failed") return errorResult(clip(result.error?.message ?? "Run failed"), "ERR_PRISM_MCP_RUN");
     if (result.status === "aborted") return errorResult(clip(result.abortReason ?? "Run aborted"), "ERR_PRISM_MCP_ABORTED");
-    if (result.status === "suspended") return suspend(result.pending ?? [], ctx, server, key);
+    if (result.status === "suspended") return suspend(result.pending ?? [], ctx, server, session, auth);
     return textResult(clip(result.text));
   }
 
-  function suspend(
+  async function suspend(
     decisions: readonly PendingDecision[],
     ctx: ServerContext,
     server: McpServer,
-    key: string,
-  ): CallToolResult | InputRequiredResult {
+    session: Session,
+    auth: PrismMcpAuthorization,
+  ): Promise<CallToolResult | InputRequiredResult> {
     if (decisions.length === 0) return errorResult("Run suspended without a pending decision", "ERR_PRISM_MCP_APPROVAL_REQUIRED");
-    if (!elicitationAvailable(server, ctx))
+    if (!approvals || !elicitationAvailable(server, ctx))
       return errorResult(`Approval required: ${decisions.map(approvalLabel).join(", ")}`, "ERR_PRISM_MCP_APPROVAL_REQUIRED");
-    pending.set(key, decisions);
+    // One seal per round trip; the run's pending decisions stay in the store, not in this process.
+    const requestState = await approvals.codec.mint(
+      { sessionId: session.id, decisionIds: decisions.map((decision) => decision.approvalId), scope: approvals.scopeTag(auth.ownership) },
+      ctx,
+    );
     const inputRequests: Record<string, InputRequest> = {};
     for (const decision of decisions) {
       inputRequests[decision.approvalId] = inputRequired.elicit({
@@ -250,11 +340,16 @@ export function serveMcp(agent: Agent, options: ServeMcpOptions): ServeMcpHandle
         requestedSchema: APPROVAL_SCHEMA,
       });
     }
-    return inputRequired({ inputRequests });
+    return inputRequired({ inputRequests, requestState });
   }
 
-  async function authorize(kind: "tool" | "prompt", name: string, args: JsonObject, ctx: ServerContext): Promise<boolean> {
-    if (!options.authorize) return true;
+  async function authorize(
+    kind: "tool" | "prompt",
+    name: string,
+    args: JsonObject,
+    ctx: ServerContext,
+  ): Promise<PrismMcpAuthorization | undefined> {
+    if (!options.authorize) return { allowed: true };
     let decision: false | PrismMcpAuthorization;
     try {
       decision = await options.authorize({
@@ -266,21 +361,47 @@ export function serveMcp(agent: Agent, options: ServeMcpOptions): ServeMcpHandle
         signal: ctx.mcpReq.signal,
       });
     } catch {
-      return false;
+      return undefined;
     }
-    return decision !== false;
+    if (!decision || decision.allowed !== true) return undefined;
+    const ownership = cloneOwnership(decision.ownership);
+    return {
+      allowed: true,
+      ...(ownership !== undefined ? { ownership } : {}),
+      ...(decision.metadata !== undefined ? { metadata: { ...decision.metadata } } : {}),
+    };
   }
 
-  function sessionFor(key: string, ctx: ServerContext): Promise<Session> {
+  /** The session bound to `key`; `id` reopens a stored session (a stateless approval follow-up) instead of creating one. */
+  function sessionFor(key: string, ctx: ServerContext, auth: PrismMcpAuthorization, id?: string): Promise<Session> {
+    const scopeKey = ownershipKey(auth.ownership);
     const existing = sessions.get(key);
-    if (existing) return existing;
-    const opening = ctx.sessionId ? agent.session({ id: key, create: true }) : agent.session();
-    sessions.set(key, opening);
+    if (existing) {
+      if (existing.scopeKey !== scopeKey) return Promise.reject(new SessionNotFoundError(key));
+      return existing.opening;
+    }
+    const scope = auth.ownership ? { ownership: auth.ownership } : {};
+    const opening =
+      id !== undefined
+        ? agent.session({ id, ...scope })
+        : ctx.sessionId
+          ? agent.session({ id: key, create: true, ...scope })
+          : agent.session(auth.ownership ? { ownership: auth.ownership } : undefined);
+    const bound: BoundSession = { scopeKey, opening };
+    sessions.set(key, bound);
     // A failed open is forgotten, so the next call opens again; the kernel already dropped the handle.
     opening.catch(() => {
-      if (sessions.get(key) === opening) sessions.delete(key);
+      if (sessions.get(key) === bound) sessions.delete(key);
     });
     return opening;
+  }
+
+  function sessionErrorResult(error: unknown): CallToolResult {
+    if (isSessionNotFound(error)) return errorResult("MCP session not found", "ERR_PRISM_MCP_SESSION_NOT_FOUND");
+    // A throw is not the run's outcome: its text (a store, a provider, a bug) goes to the host's log only (HP-S6).
+    const body = hostErrorBody(error, { ...(logger ? { logger } : {}), context: "mcp.tool" });
+    const text = body.correlationId ? `${body.message} (correlation id ${body.correlationId})` : body.message;
+    return errorResult(clip(text), "ERR_PRISM_MCP_RUN");
   }
 
   function clip(value: string): string {
@@ -295,6 +416,18 @@ export function serveMcp(agent: Agent, options: ServeMcpOptions): ServeMcpHandle
   function errorResult(message: string, code: string): CallToolResult {
     return { isError: true, content: [{ type: "text", text: truncateUtf8(`${code}: ${message}`, maxResultBytes) }] };
   }
+
+  function elicitClient(ctx: ServerContext, request: Parameters<typeof elicitWith>[0]) {
+    return elicitWith(
+      request,
+      (form) =>
+        ctx.mcpReq.elicitInput({
+          message: form.message,
+          requestedSchema: form.requestedSchema as ElicitRequestFormParams["requestedSchema"],
+        }),
+      { clip },
+    );
+  }
 }
 
 /** The agent commands served as MCP prompts: only the names the host listed, each one checked at construction. */
@@ -307,22 +440,117 @@ function promptCommands(agent: Agent, names: readonly string[] | undefined) {
   });
 }
 
-/**
- * The Host header (or, when a web-standard request carries none, the URL's host, which servers
- * build from it) names a loopback host on any port. Anything unparsable is refused.
- */
-function loopbackHost(request: Request): boolean {
-  let host = request.headers.get("host");
-  try {
-    host ??= new URL(request.url).host;
-    return LOOPBACK_HOSTNAMES.has(new URL(`http://${host}`).hostname);
-  } catch {
-    return false;
-  }
-}
-
 function invalidHost(): Response {
   return Response.json({ error: { message: "Invalid Host header" } }, { status: 403 });
+}
+
+interface BoundSession {
+  readonly scopeKey: string;
+  readonly opening: Promise<Session>;
+}
+
+/** What an approval's `requestState` carries. Signed, not encrypted: the client can read it, so it holds no secret. */
+interface ApprovalState {
+  readonly sessionId: string;
+  readonly decisionIds: readonly string[];
+  /** An HMAC tag of the ownership scope the run was suspended under, never the scope itself. */
+  readonly scope: string;
+}
+
+interface ApprovalCodec {
+  readonly codec: RequestStateCodec<ApprovalState>;
+  scopeTag(ownership: OwnershipScope | undefined): string;
+}
+
+/**
+ * The approval-state key. Stdio and a host transport keep one connection in one process, so a per-process random
+ * key is enough. `{ http }` follow-ups may reach another request, instance or process, so the host supplies the
+ * key (`http.requestStateKey`, a token ref or 32+ bytes) unless it turns approvals off.
+ */
+function approvalKey(options: ServeMcpOptions): Uint8Array | Promise<Uint8Array> | undefined {
+  if (options.approvals === "deny") return undefined;
+  if (!options.http) return randomBytes(MIN_REQUEST_STATE_KEY_BYTES);
+  const key = options.http.requestStateKey;
+  if (key === undefined)
+    throw new McpBridgeError(
+      'ERR_PRISM_MCP_CONFIG: serveMcp({ http }) requires http.requestStateKey to sign approval requestState (or approvals: "deny")',
+    );
+  if (key instanceof Uint8Array) return checkedKey(key);
+  let resolved: string | Promise<string>;
+  try {
+    resolved = resolveTokenRef(key);
+  } catch (error) {
+    throw keyError(error);
+  }
+  if (typeof resolved === "string") return checkedKey(Buffer.from(resolved, "utf8"));
+  const pending = resolved.then(
+    (secret) => checkedKey(Buffer.from(secret, "utf8")),
+    (error: unknown) => Promise.reject(keyError(error)),
+  );
+  // Surfaced by the first request (the handler awaits it); never an unhandled rejection.
+  pending.catch(() => undefined);
+  return pending;
+}
+
+function checkedKey(key: Uint8Array): Uint8Array {
+  if (key.byteLength < MIN_REQUEST_STATE_KEY_BYTES)
+    throw new McpBridgeError(`ERR_PRISM_MCP_CONFIG: http.requestStateKey must be at least ${MIN_REQUEST_STATE_KEY_BYTES} bytes`);
+  return Uint8Array.from(key);
+}
+
+function keyError(error: unknown): McpBridgeError {
+  // The reason only (literal, unset, unsupported): never the ref's value.
+  const reason = error instanceof TokenRefError ? error.reason : "unresolved";
+  return new McpBridgeError(`ERR_PRISM_MCP_CONFIG: http.requestStateKey must be an env: or keyring: ref (${reason})`);
+}
+
+/**
+ * The SDK's HMAC-SHA256 codec, bound to the method and the caller's `authInfo.clientId`, so a state minted for one
+ * client fails verification (`-32602` "Invalid or expired requestState") for another. The ownership scope rides in
+ * the payload as a keyed tag and is checked against the `authorize` result in the handler.
+ */
+function approvalCodec(key: Uint8Array): ApprovalCodec {
+  return {
+    codec: createRequestStateCodec<ApprovalState>({
+      key,
+      ttlSeconds: REQUEST_STATE_TTL_SECONDS,
+      bind: (ctx) => `${ctx.mcpReq.method}\0${ctx.http?.authInfo?.clientId ?? ""}`,
+    }),
+    scopeTag: (ownership) =>
+      createHmac("sha256", key)
+        .update(`prism.mcp.scope\0${ownershipKey(ownership)}`)
+        .digest("base64url")
+        .slice(0, 22),
+  };
+}
+
+/** The verified approval state of this request, or `undefined` (none sent, or not one this server minted). */
+function approvalStateOf(ctx: ServerContext): ApprovalState | undefined {
+  const value = ctx.mcpReq.requestState<unknown>();
+  if (!value || typeof value !== "object") return undefined;
+  const state = value as Partial<ApprovalState>;
+  if (typeof state.sessionId !== "string" || typeof state.scope !== "string" || !Array.isArray(state.decisionIds)) return undefined;
+  if (!state.decisionIds.every((id) => typeof id === "string")) return undefined;
+  return state as ApprovalState;
+}
+
+function sameIds(pending: readonly PendingDecision[], ids: readonly string[]): boolean {
+  if (pending.length !== ids.length) return false;
+  const expected = new Set(ids);
+  return pending.every((decision) => expected.has(decision.approvalId));
+}
+
+function cloneOwnership(ownership: OwnershipScope | undefined): OwnershipScope | undefined {
+  if (!ownership) return undefined;
+  const copy: { tenantId?: string; accountId?: string; userId?: string } = {};
+  if (ownership.tenantId !== undefined) copy.tenantId = ownership.tenantId;
+  if (ownership.accountId !== undefined) copy.accountId = ownership.accountId;
+  if (ownership.userId !== undefined) copy.userId = ownership.userId;
+  return Object.keys(copy).length > 0 ? Object.freeze(copy) : undefined;
+}
+
+function ownershipKey(ownership: OwnershipScope | undefined): string {
+  return JSON.stringify([ownership?.tenantId ?? null, ownership?.accountId ?? null, ownership?.userId ?? null]);
 }
 
 function sessionKey(ctx: ServerContext, instanceId: string): string {
@@ -335,35 +563,6 @@ function elicitationAvailable(server: McpServer, ctx: ServerContext): boolean {
     | ClientCapabilities
     | undefined;
   return capabilities?.elicitation?.form !== undefined;
-}
-
-async function elicit(ctx: ServerContext, request: ElicitRequest): Promise<ElicitResult> {
-  const requestedSchema: ElicitRequestFormParams["requestedSchema"] =
-    request.kind === "confirm"
-      ? { type: "object", properties: { approved: { type: "boolean" } }, required: ["approved"] }
-      : request.kind === "select"
-        ? {
-            type: "object",
-            properties: { value: { type: "string", enum: (request.options ?? []).map((option) => option.value) } },
-            required: ["value"],
-          }
-        : { type: "object", properties: { value: { type: "string" } }, required: ["value"] };
-  try {
-    const response = await ctx.mcpReq.elicitInput({
-      message: request.detail ? `${request.title}\n${request.detail}` : request.title,
-      requestedSchema,
-    });
-    if (response.action !== "accept") return { status: "dismissed" };
-    const content = response.content;
-    if (request.kind === "confirm") {
-      const approved = content && typeof content === "object" && "approved" in content ? content.approved === true : false;
-      return approved ? { status: "answered", value: true } : { status: "dismissed" };
-    }
-    const value = content && typeof content === "object" && "value" in content ? content.value : undefined;
-    return typeof value === "string" ? { status: "answered", value } : { status: "dismissed" };
-  } catch {
-    return { status: "unavailable" };
-  }
 }
 
 function decisionsFor(stored: readonly PendingDecision[], responses: Record<string, unknown>): Decision[] {
@@ -400,8 +599,4 @@ function stringify(value: unknown): string {
   } catch {
     return "[unserializable result]";
   }
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

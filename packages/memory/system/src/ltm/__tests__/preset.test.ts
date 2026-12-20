@@ -7,7 +7,7 @@ import { createAgent, createMemorySessionStore, type ProviderRequest, validateJs
 import { mockProvider, providerDone, providerTextDelta } from "@arnilo/prism/testing";
 import { MemoryValidationError } from "@arnilo/prism-memory-system/core";
 import memorySystem from "../../index.js";
-import { CONVERSATIONAL_PRESET_REVISION, memoryFabricConfigSchema, resolveMemoryFabricConfig } from "../config.js";
+import { AGENT_PRESET_REVISION, CONVERSATIONAL_PRESET_REVISION, memoryFabricConfigSchema, resolveMemoryFabricConfig } from "../config.js";
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -56,7 +56,8 @@ describe("the conversational preset (plan 188.11 Task 3)", () => {
     assert.equal(validateJsonSchema(memoryFabricConfigSchema, { preset: "coding" }).ok, true);
     assert.throws(
       () => resolveMemoryFabricConfig({ preset: "unknown" as "conversational" }),
-      (error: unknown) => error instanceof MemoryValidationError && /preset must be one of conversational, coding/.test(error.message),
+      (error: unknown) =>
+        error instanceof MemoryValidationError && /preset must be one of conversational, coding, agent/.test(error.message),
     );
     await assert.rejects(
       createAgent({
@@ -157,5 +158,32 @@ describe("the conversational preset (plan 188.11 Task 3)", () => {
     assert.equal("preset" in status, false);
     await session.close();
     await agent.dispose();
+  });
+});
+
+describe("the agent preset (plan 220.1 Task 12.2)", () => {
+  it("agent_preset_is_the_measured_setup", () => {
+    // Gate M-4.1's RT base (the conversational preset with step traces) plus the two lanes that gained over it:
+    // conditioned responses (N1, sensitization as shipped) and cue-delivered procedures (N4).
+    const preset = resolveMemoryFabricConfig({ preset: "agent" });
+    const measured = resolveMemoryFabricConfig({
+      preset: "conversational",
+      exchanges: { steps: true },
+      triggers: true,
+      delivery: { procedures: true },
+    });
+    assert.deepEqual(withoutPreset(preset), withoutPreset(measured));
+    assert.deepEqual(preset.preset, { name: "agent", revision: AGENT_PRESET_REVISION, overridden: [] });
+    assert.notEqual(preset.triggers, false, "conditioned responses on");
+    assert.notEqual(preset.sensitization, false, "sensitization as shipped");
+    assert.notEqual(preset.delivery.procedures, false, "procedures delivered by cue");
+    assert.equal(preset.lessons.nudge, false, "the lesson nudge stays off (N7)");
+    assert.equal(
+      preset.delivery.priming.rules === false ? "off" : preset.delivery.priming.rules.capture,
+      "off",
+      "rule capture stays off (N11)",
+    );
+    assert.equal(preset.delivery.priming.scope, false, "scope priming off (N5)");
+    assert.equal(validateJsonSchema(memoryFabricConfigSchema, { preset: "agent" }).ok, true);
   });
 });

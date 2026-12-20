@@ -20,8 +20,25 @@ export function registerRagContext(hooks: HookRegistrar, options: RagContextProv
           ? options.query({ messages: draft.messages })
           : (options.query ?? latestUserText(draft.messages));
       if (!query?.trim()) return undefined;
+      const { resolve, scope: defaultScope, scopes: defaultScopes, authorization: defaultAuthorization, ...rest } = options;
+      let scope = defaultScope;
+      let scopes = defaultScopes;
+      let authorization = defaultAuthorization;
+      if (resolve) {
+        const target = await resolve(context);
+        if (!target) return undefined;
+        scope = target.scope;
+        scopes = undefined;
+        authorization = target.authorization;
+      }
       if (options.prepare) await options.prepare(context.signal);
-      const result = await retrieveContext(query, { ...options, signal: context.signal });
+      const result = await retrieveContext(query, {
+        ...rest,
+        ...(scope !== undefined ? { scope } : {}),
+        ...(scopes !== undefined ? { scopes } : {}),
+        ...(authorization !== undefined ? { authorization } : {}),
+        signal: context.signal,
+      });
       if (!result.text) return undefined;
       const blocks: readonly ContextBlock[] = [
         {

@@ -1,6 +1,7 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { assignSlot, configure, install, list, ManifestError, scopeDirs, setEnabled, verify, writeManifest } from "../manifest/index.js";
@@ -47,6 +48,85 @@ async function codeOf(run: () => Promise<unknown>): Promise<ManifestError> {
   }
   return assert.fail("expected a ManifestError");
 }
+
+/** A package whose module writes `marker` each time it is imported. */
+async function markerPackage(name: string, marker: string): Promise<string> {
+  const dir = await tmp("marker-pkg");
+  await mkdir(join(dir, "src"), { recursive: true });
+  await writeFile(
+    join(dir, "package.json"),
+    JSON.stringify({ name, version: "1.0.0", type: "module", exports: { ".": "./src/index.ts" } }),
+  );
+  await writeFile(
+    join(dir, "src", "index.ts"),
+    `import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(marker)}, "imported");
+export default { name: ${JSON.stringify(name)}, version: "1.0.0", capabilities: [],
+  config: { type: "object", properties: { level: { type: "number" } } }, setup() {} };\n`,
+  );
+  return dir;
+}
+
+describe("configure needs project trust (plan 253 Task 11)", () => {
+  async function projectInstall(): Promise<{ root: string; home: string; marker: string; path: string }> {
+    const root = await tmp("trust-root");
+    const home = await tmp("trust-home");
+    const marker = join(await tmp("trust-marker"), "imported");
+    await install(`file:${await markerPackage("@acme/marked", marker)}`, { scope: "project", root, home });
+    await rm(marker, { force: true }); // the install review ran it; start clean
+    return { root, home, marker, path: scopeDirs({ scope: "project", root, home }).manifestPath };
+  }
+
+  it("config_on_project_entry_without_trust_imports_nothing", async () => {
+    const { root, home, marker, path } = await projectInstall();
+    const before = await readFile(path, "utf8");
+    for (const trustProject of [undefined, () => false, async () => false]) {
+      const error = await codeOf(() =>
+        configure("@acme/marked", { level: 2 }, { scope: "project", root, home, ...(trustProject ? { trustProject } : {}) }),
+      );
+      assert.equal(error.code, "trust_required");
+      assert.match(error.message, /--trust-project/);
+    }
+    const threw = await codeOf(() =>
+      configure(
+        "@acme/marked",
+        { level: 2 },
+        {
+          scope: "project",
+          root,
+          home,
+          trustProject: () => {
+            throw new Error("no");
+          },
+        },
+      ),
+    );
+    assert.equal(threw.code, "trust_failed");
+    assert.equal(existsSync(marker), false, "the project module never ran");
+    assert.equal(await readFile(path, "utf8"), before);
+  });
+
+  it("config_with_trust_project_writes", async () => {
+    const { root, home, marker, path } = await projectInstall();
+    await configure("@acme/marked", { level: 2 }, { scope: "project", root, home, trustProject: () => true });
+    assert.equal(existsSync(marker), true, "trusted: imported to read the schema");
+    assert.deepEqual(JSON.parse(await readFile(path, "utf8")).packages[0].config, { level: 2 });
+  });
+
+  it("config_on_user_entry_needs_no_trust", async () => {
+    const home = await tmp("trust-user-home");
+    const root = await tmp("trust-user-root");
+    const marker = join(await tmp("trust-user-marker"), "imported");
+    await install(`file:${await markerPackage("@acme/marked", marker)}`, { scope: "user", home });
+    // A project-scope override of a user install imports the user's code: no project trust asked.
+    await configure("@acme/marked", { level: 3 }, { scope: "project", root, home, trustProject: () => assert.fail("not asked") });
+    await configure("@acme/marked", { level: 4 }, { scope: "user", root, home });
+    assert.deepEqual(JSON.parse(await readFile(scopeDirs({ scope: "project", root, home }).manifestPath, "utf8")).packages[0], {
+      name: "@acme/marked",
+      config: { level: 3 },
+    });
+  });
+});
 
 describe("manifest maintenance", () => {
   it("configure_validates_against_package_schema_without_setup", async () => {

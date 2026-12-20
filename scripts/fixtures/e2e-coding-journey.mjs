@@ -20,9 +20,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createMemoryToolEffectStore, createSecretRedactor, createToolRegistry, dispatchToolCall } from "@arnilo/prism";
 import {
-  assertPathInsideRoots,
+  createMemoryToolEffectStore,
+  createSecretRedactor,
+  createToolRegistry,
+  dispatchToolCall,
+  resolveContainedPath,
+} from "@arnilo/prism";
+import {
   createDeleteTool,
   createGitAwareRepositoryOperations,
   createGitHubForge,
@@ -36,7 +41,7 @@ import {
 const containmentPolicy = (roots) => ({
   check: async (action) => {
     for (const path of action.paths ?? []) {
-      if (!(await assertPathInsideRoots(roots, path))) return { allowed: false, reason: `path outside trusted roots: ${path}` };
+      if (!(await resolveContainedPath(path, { roots })).ok) return { allowed: false, reason: `path outside trusted roots: ${path}` };
     }
     return { allowed: true, exclusive: action.kind === "shell" };
   },
@@ -206,7 +211,8 @@ try {
     ownership,
     redactor,
   });
-  assert.match(JSON.stringify(denied), /outside trusted roots|denied/i, "path outside trusted roots must be denied");
+  // The write tool contains its own paths (plan 253 Task 4), so it refuses before the policy runs.
+  assert.match(JSON.stringify(denied), /outside trusted roots|denied|escapes workspace root/i, "path outside trusted roots must be denied");
 
   // 3. Sandboxed process session.
   const sessions2 = createProcessSessions({

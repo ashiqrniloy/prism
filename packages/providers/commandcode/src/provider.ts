@@ -3,8 +3,7 @@ import {
   anthropicAdaptiveThinking,
   createRoutedProvider,
   type ProviderTransportConfig,
-  parseRetryAfterMs,
-  providerHttpError,
+  providerHttpErrorMapper,
   type RoutedProviderRoute,
   resolveReasoningEffort,
   type SecretSource,
@@ -91,22 +90,25 @@ export interface CommandCodeProviderOptions {
  * Maps a failed Provider API response through the shared classifier, with the vendor's
  * own remediation in front of the recorded body (plan 205 Task 2, error table).
  */
+const COMMAND_CODE_HTTP_ERROR = providerHttpErrorMapper({
+  name: "Command Code",
+  hints: {
+    401: "Check the COMMAND_CODE_API_KEY ref and that the key is active. ",
+    403: (body) =>
+      /upgrade_required/i.test(body) ? "This plan has no Provider API access; upgrade the plan or use another provider. " : "",
+    422: (body) =>
+      /cmd_zdr_no_providers/i.test(body)
+        ? "The zdr flag requires a zero-data-retention upstream this model does not have: set zdr: false or choose a model that declares one. "
+        : "",
+    400: (body) =>
+      /must be called via|is not supported on this endpoint/i.test(body)
+        ? "The model is served by a different route; compat.route or routeForCommandCodeModel picks the wire. "
+        : "",
+  },
+});
+
 export function commandCodeHttpError(response: Response, bodyText: string, secrets: readonly (string | undefined)[]): Error {
-  let hint = "";
-  if (response.status === 401) hint = "Check the COMMAND_CODE_API_KEY ref and that the key is active. ";
-  if (response.status === 403 && /upgrade_required/i.test(bodyText))
-    hint = "This plan has no Provider API access; upgrade the plan or use another provider. ";
-  if (response.status === 422 && /cmd_zdr_no_providers/i.test(bodyText))
-    hint =
-      "The zdr flag requires a zero-data-retention upstream this model does not have: set zdr: false or choose a model that declares one. ";
-  if (response.status === 400 && /must be called via|is not supported on this endpoint/i.test(bodyText))
-    hint = "The model is served by a different route; compat.route or routeForCommandCodeModel picks the wire. ";
-  return providerHttpError(
-    "Command Code",
-    { status: response.status, code: response.status, retryAfterMs: parseRetryAfterMs(response.headers) },
-    hint + bodyText,
-    secrets,
-  );
+  return COMMAND_CODE_HTTP_ERROR(response, bodyText, secrets);
 }
 
 export function createCommandCodeProvider(options: CommandCodeProviderOptions = {}): ModelProvider {

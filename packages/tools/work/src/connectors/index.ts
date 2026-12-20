@@ -11,7 +11,7 @@ export {
   validateApproval,
   WORK_DRAFT_CHECKPOINT_NAMESPACE,
 } from "./drafts.js";
-export { WorkToolError } from "./errors.js";
+export { WorkToolError, type WorkToolErrorDetails } from "./errors.js";
 export {
   buildGoogleWorkspaceArgv,
   createGoogleWorkspaceCliAdapter,
@@ -46,6 +46,7 @@ export {
   normalizeMailPage,
   normalizeTaskItem,
   normalizeTaskPage,
+  type WorkPageInfo,
 } from "./normalize.js";
 export { createWorkTools } from "./tools.js";
 export type {

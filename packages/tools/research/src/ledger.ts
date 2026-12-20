@@ -3,9 +3,14 @@ import { redactUrl } from "./urls.js";
 const MAX_TITLE = 200;
 const MAX_DOC_ID = 256;
 
+/** How a source reached the ledger. `search` is a result listing the model has not read. */
+export type LedgerVia = "search" | "fetch" | "rag";
+
 export interface LedgerEntry {
   readonly id: string;
   readonly tool: string;
+  /** Absent on entries written before this field existed; read as `fetch`. */
+  readonly via?: LedgerVia;
   readonly toolCallId: string;
   readonly fetchedAt: string;
   readonly url?: string;
@@ -18,6 +23,8 @@ export interface ResearchState {
   readonly entries: readonly LedgerEntry[];
   readonly capped: boolean;
   readonly repairs: number;
+  /** The run whose repairs `repairs` counts. A new run id starts the count again. */
+  readonly repairsRunId?: string;
   readonly verdict: "pending" | "passed" | "failed";
   readonly unresolved: readonly string[];
 }
@@ -70,6 +77,18 @@ function pushHit(out: SourceHit[], seen: Set<string>, hit: SourceHit | undefined
   out.push(hit);
 }
 
+/** The tool that produced a source decides its kind. */
+export function viaOf(tool: string): LedgerVia {
+  if (tool === "web_search") return "search";
+  if (tool === "rag_search") return "rag";
+  return "fetch";
+}
+
+/** Search-only entries are citable unless `requireFetched` is set. */
+export function isSearchOnly(entry: LedgerEntry): boolean {
+  return entry.via === "search";
+}
+
 /** Named fields only. Result bodies, snippets, and arguments are never read. */
 export function sourcesIn(tool: string, value: unknown, redactQuery: readonly string[]): readonly SourceHit[] {
   if (!isRecord(value)) return [];
@@ -115,25 +134,36 @@ export function recordSources(
   hits: readonly SourceHit[],
   meta: { readonly tool: string; readonly toolCallId: string; readonly fetchedAt: string; readonly maxSources: number },
 ): { readonly state: ResearchState; readonly added: readonly LedgerEntry[]; readonly cappedNow: boolean } {
-  if (state.capped || hits.length === 0) return { state, added: [], cappedNow: false };
-  const byKey = new Map<string, string>();
-  for (const entry of state.entries) byKey.set(entry.url ?? `doc:${entry.docId ?? ""}`, entry.id);
+  if (hits.length === 0) return { state, added: [], cappedNow: false };
+  const via = viaOf(meta.tool);
+  const byKey = new Map<string, number>();
+  for (const [index, entry] of state.entries.entries()) byKey.set(entry.url ?? `doc:${entry.docId ?? ""}`, index);
   const entries = [...state.entries];
+  // `added` holds new entries and search hits now fetched; both get a ledger line.
   const added: LedgerEntry[] = [];
   let next = state.next;
   let cappedNow = false;
   for (const hit of hits) {
     const existing = byKey.get(hit.key);
-    if (existing !== undefined) continue;
-    if (entries.length >= meta.maxSources) {
-      cappedNow = true;
-      break;
+    if (existing !== undefined) {
+      const entry = entries[existing];
+      if (entry !== undefined && isSearchOnly(entry) && via !== "search") {
+        const upgraded: LedgerEntry = { ...entry, via, tool: meta.tool, toolCallId: meta.toolCallId, fetchedAt: meta.fetchedAt };
+        entries[existing] = upgraded;
+        added.push(upgraded);
+      }
+      continue;
+    }
+    if (state.capped || entries.length >= meta.maxSources) {
+      cappedNow = !state.capped;
+      continue;
     }
     const id = `S${next}`;
     next += 1;
     const entry: LedgerEntry = {
       id,
       tool: meta.tool,
+      via,
       toolCallId: meta.toolCallId,
       fetchedAt: meta.fetchedAt,
       ...(hit.url === undefined ? {} : { url: hit.url }),
@@ -142,7 +172,7 @@ export function recordSources(
     };
     entries.push(entry);
     added.push(entry);
-    byKey.set(hit.key, id);
+    byKey.set(hit.key, entries.length - 1);
   }
   if (added.length === 0 && !cappedNow) return { state, added, cappedNow: false };
   return {
@@ -153,5 +183,5 @@ export function recordSources(
 }
 
 export function ledgerLine(added: readonly LedgerEntry[]): string {
-  return added.map((entry) => `ledger: ${entry.id}`).join("\n");
+  return added.map((entry) => `ledger: ${entry.id}${isSearchOnly(entry) ? " (search result)" : ""}`).join("\n");
 }

@@ -34,7 +34,10 @@ export interface ComputerUseLinuxToolsOptions {
   readonly device: DeviceAdapter;
   /** Shared run accounting required by DeviceAdapter admission. */
   readonly runLimits: RunLimits;
-  /** Host approval for mutating desktop calls. Defaults to false. */
+  /**
+   * Host approval for mutating desktop calls. Defaults to false. A static flag: per-call approval comes from
+   * the approval package, which asks for every call because these tools declare external effects.
+   */
   readonly approved?: boolean;
   readonly includeSetupTools?: boolean;
   readonly redactor?: SecretRedactor;
@@ -42,13 +45,26 @@ export interface ComputerUseLinuxToolsOptions {
   readonly platform?: NodeJS.Platform;
   /** Test/host seam; production dynamically imports `connectMcpTools` from `@arnilo/prism-extensions/mcp`. */
   readonly connect?: ComputerUseLinuxConnect;
+  /** Test/host clock seam for idle release and run wall time; defaults to `Date.now`. */
+  readonly now?: () => number;
 }
 
 export interface ComputerUseLinuxTools {
   readonly tools: readonly ToolDefinition[];
   /** Whether the MCP bridge to the binary has closed; the package then supplies no tools (plan 234 Task 4). */
   readonly isClosed?: boolean;
+  /** Free the session's device seat (the package calls it on `session.closed`). Unknown ids are ignored. */
+  release(sessionId: string): void;
   close(): Promise<void>;
+}
+
+/** A session holding a device seat, with its current run's device use. */
+interface DeviceHolder {
+  runId: string;
+  calls: number;
+  runStartedAt: number;
+  lastUsedAt: number;
+  inFlight: number;
 }
 
 export async function createComputerUseLinuxTools(options: ComputerUseLinuxToolsOptions): Promise<ComputerUseLinuxTools> {
@@ -78,6 +94,42 @@ export async function createComputerUseLinuxTools(options: ComputerUseLinuxTools
     namePrefix: "",
   });
 
+  const now = options.now ?? Date.now;
+  const holders = new Map<string, DeviceHolder>();
+
+  /**
+   * Admit one device call against live counts: seats held by other sessions (idle seats are freed first)
+   * and this run's device calls and wall time. Admission takes the seat, so the check and the claim are
+   * one synchronous step.
+   */
+  function admit(kind: "read" | "mutating", context: ToolExecutionContext): DeviceHolder {
+    const at = now();
+    for (const [sessionId, holder] of holders) {
+      if (sessionId !== context.sessionId && holder.inFlight === 0 && at - holder.lastUsedAt >= policy.sessionIdleMs) {
+        holders.delete(sessionId);
+      }
+    }
+    const held = holders.get(context.sessionId);
+    const sameRun = held !== undefined && held.runId === context.runId;
+    assertDeviceAdmit(policy, {
+      approved: kind === "read" || options.approved === true,
+      activeSessions: holders.size - (held === undefined ? 0 : 1),
+      run: sameRun ? { calls: held.calls, elapsedMs: at - held.runStartedAt } : { calls: 0, elapsedMs: 0 },
+    });
+    const holder = held ?? { runId: context.runId, calls: 0, runStartedAt: at, lastUsedAt: at, inFlight: 0 };
+    if (!sameRun) {
+      // A new run in a holding session starts its own device count and clock.
+      holder.runId = context.runId;
+      holder.calls = 0;
+      holder.runStartedAt = at;
+    }
+    holder.calls += 1;
+    holder.lastUsedAt = at;
+    holder.inFlight += 1;
+    holders.set(context.sessionId, holder);
+    return holder;
+  }
+
   let mutationTail = Promise.resolve();
   const includeSetupTools = options.includeSetupTools === true;
   const tools = bridge.tools
@@ -85,9 +137,15 @@ export async function createComputerUseLinuxTools(options: ComputerUseLinuxTools
     .map((remote) => {
       const kind = classifyComputerUseLinuxTool(remote.name)!;
       const execute = async (args: JsonObject, context: ToolExecutionContext): Promise<ToolResult> => {
-        const operation = () => executeRemote(remote, kind, args, context, policy, options);
-        if (kind === "read") return operation();
-        return enqueueMutation(operation);
+        context.signal?.throwIfAborted();
+        const holder = admit(kind, context);
+        const operation = () => executeRemote(remote, args, context, policy, options);
+        try {
+          return await (kind === "read" ? operation() : enqueueMutation(operation));
+        } finally {
+          holder.inFlight -= 1;
+          holder.lastUsedAt = now();
+        }
       };
       return {
         ...remote,
@@ -105,6 +163,9 @@ export async function createComputerUseLinuxTools(options: ComputerUseLinuxTools
     tools,
     get isClosed() {
       return bridge.isClosed === true;
+    },
+    release: (sessionId) => {
+      holders.delete(sessionId);
     },
     close: () => bridge.close(),
   };
@@ -126,18 +187,12 @@ export async function createComputerUseLinuxTools(options: ComputerUseLinuxTools
 
 async function executeRemote(
   remote: ToolDefinition,
-  kind: "read" | "mutating",
   args: JsonObject,
   context: ToolExecutionContext,
   policy: ReturnType<typeof resolveDevicePolicy>,
   options: ComputerUseLinuxToolsOptions,
 ): Promise<ToolResult> {
   context.signal?.throwIfAborted();
-  assertDeviceAdmit(policy, {
-    approved: kind === "read" || options.approved === true,
-    activeSessions: 0,
-  });
-
   const raw = await remote.execute(args, context);
   if (!raw.error && SCREENSHOT_TOOLS.has(remote.name)) {
     const chunk = acceptDeviceChunk(policy, resultBytes(raw));

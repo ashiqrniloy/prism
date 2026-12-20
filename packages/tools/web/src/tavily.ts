@@ -50,7 +50,7 @@ export function createTavilySearch(options: WebAdapterOptions): WebSearchAdapter
           {
             provider: "tavily" as const,
             query: normalized,
-            results: normalizeSearchResults("tavily", normalized, response.value, count),
+            ...normalizeSearchResults("tavily", normalized, response.value, count),
             metadata,
             untrusted: true as const,
           },

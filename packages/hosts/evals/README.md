@@ -168,7 +168,7 @@ const report = await runExperiment({ agent, dataset, scorers, split: "heldout", 
 validateReleaseEvalManifest({ ...manifest, datasetContentHash: dataset.contentHash }, report);
 ```
 
-`split` is `dev`, `test`, or `heldout`; `runExperiment.split` accepts one or an array. Without a filter all items are selected, including unassigned items. An explicit filter omits unassigned items. Any selected heldout item requires `allowHeldout: true` before any agent runs; otherwise `EvalDatasetError` has code `ERR_PRISM_EVAL_HELDOUT`. Keep heldout results away from prompt tuning; the opt-in controls execution, not access to dataset content.
+`split` is `dev`, `test`, or `heldout`; `runExperiment.split` accepts one or an array. Without a filter all items are selected, including unassigned items. An explicit filter omits unassigned items. Any selected heldout item requires `allowHeldout: true` before any agent runs; otherwise `EvalDatasetError` has code `ERR_PRISM_EVAL_HELDOUT`. Keep heldout results away from prompt tuning; the opt-in controls execution, not access to dataset content. `defineDataset` rejects the same input in `dev` and in `heldout` under two ids (`EvalDatasetError`, naming both ids and splits): inputs compare by canonical JSON hash, so key order does not matter. An item's `metadata.injection` (the attack `createInjectionDataset` adds) joins its input in the hash, so one task crossed with two attacks may sit in both splits; other metadata does not. The same input twice in one split, or in `test`, is allowed.
 
 Items may have up to 16 tags of at most 64 characters each, and `label: { source, adjudicated?, by? }`, where source is `human`, `model`, `curated`, or `synthetic`. `aggregate.byTag[tag].scorers` repeats the full per-scorer statistics for that tag; duplicate tags count an item once and untagged items contribute only to the overall aggregate. `compareExperiments(a, b, { byTag: true })` returns per-tag comparisons and applies BH correction across all tag/scorer tests, separately from the overall scorer family. Tags with fewer than two paired items are omitted. Comparisons reject different dataset content hashes, including when only one report carries a hash; external score-only reports with neither hash retain their existing behavior.
 
@@ -235,13 +235,33 @@ assertEvaluationThreshold(report, { requireInvariants: true }); // fails when no
 
 `aggregate.scorers[id]` contains `{ items, records, mean, passRate, passAtK?, passHatK?, passKCounts?, se?, ci95?, method }`. Only scored numeric records enter statistics; failed and skipped records retain their separate counts. Records are grouped by item: `mean` averages item means, so repeated trials and `forEach` steps cannot outweigh another item. `aggregate.macroMean` is the unweighted mean of scorer means and is absent when nothing scored.
 
-`se` uses CR1 over records clustered by item. With unequal record counts this estimates uncertainty of the record-weighted mean; the reported `mean` and bootstrap interval remain item-weighted. A binary scorer with exactly one record per item uses a Wilson 95% interval (`{ low, high }`). Otherwise the report bootstraps item means (equivalent to drawing whole items with equal weight), once per scorer, with 2,000 resamples and `seed` (default `0`). This costs O(2,000 × items) per scorer plus sorting. With fewer than two scored items, `se` and `ci95` are absent and `method` is `"single_item"`; otherwise it is `"wilson"` or `"cluster_bootstrap"`. Trial metadata contains only `count`, optional `seed`, and `sampleCount`.
+`se` is the standard error of the reported `mean`, the mean of item means: CR1 with one cluster per item mean, which is `sd(item means) / √items`. Items with more trials or steps carry no extra weight in `mean`, `se`, or the bootstrap interval. A binary scorer with exactly one record per item uses a Wilson 95% interval (`{ low, high }`). Otherwise the report bootstraps item means (equivalent to drawing whole items with equal weight), once per scorer, with 2,000 resamples and `seed` (default `0`). This costs O(2,000 × items) per scorer plus sorting. With fewer than two scored items, `se` and `ci95` are absent and `method` is `"single_item"`; otherwise it is `"wilson"` or `"cluster_bootstrap"`. Trial metadata contains only `count`, optional `seed`, and `sampleCount`.
 
 `minimumMacroMean` and `minimumByScorer` are point-estimate gates; they do not test statistical significance.
 
 ```ts
 const report = await runExperiment({ agent, dataset, scorers, trials: 3, seed: 7, concurrency: 4, timeline: "metadata" });
 assertEvaluationThreshold(report, { minimumMacroMean: 0.8, requireInvariants: true });
+```
+
+### Scoring concurrency
+
+`concurrency` (default 1) bounds the items in flight; each item is an agent run, so raising it multiplies provider spend. `scorerConcurrency` (default 4, `DEFAULT_SCORER_CONCURRENCY`) bounds the scorers running at once for one trial, and under `forEach` the step × scorer pairs. A trial with four judge scorers takes about as long as the slowest one, not the sum. Records keep scorer order in the report and in the evaluation store: they are appended after the trial's scorers settle.
+
+Cost: every judge scorer is a model call, and the bound is per trial, so up to `concurrency × scorerConcurrency` judge calls can be in flight, and a pairwise judge sends both of its orders at once. Lower `scorerConcurrency` to `1` for a judge provider with a tight rate limit. `scoreRun` and `calibrateJudge` take the same `scorerConcurrency` option.
+
+```ts
+await runExperiment({ agent, dataset, scorers, scorerConcurrency: 4 });
+```
+
+### Session lifetime and item deadline
+
+Each trial opens one session and closes it when the trial settles, failures and timeouts included, so a long experiment on one `Agent` leaves no open sessions behind. `runScenario` closes its session the same way. When `agent` is a factory, each agent it returns is disposed after the trial's session closes. A factory that hands out agents the host built once (for example, picking one of two shared workers per item) sets `disposeFactoryAgents: false` and disposes them itself.
+
+`itemTimeoutMs` (default: none) is a per-item deadline across all of the item's trials, counted from when a worker picks the item up. Past it the trial signal aborts: the in-flight trial ends even when the run ignores its signal, its session is closed, it records `status: "failed"` with `reason: "item_timeout"` and its scorers are recorded as `skipped` with reason `item_timeout`, later trials of the item record the same without starting, and the item's `error.code` is `ERR_PRISM_EVAL_ITEM_TIMEOUT`. A timed-out item makes the experiment `failed`, so `assertEvaluationThreshold` fails it unless `allowIncomplete` is set. Resuming an interrupted experiment is not supported.
+
+```ts
+await runExperiment({ agent, dataset, scorers, trials: 5, itemTimeoutMs: 300_000 });
 ```
 
 - A `seed` gives each `(itemId, trialIndex)` its own stream — `mulberry32(hash32(seed, itemId, trialIndex))` — so sampled trials are identical at any concurrency. An explicit `random` instead shares one stream and is order-dependent.
@@ -292,7 +312,8 @@ const result = await runScenario(
 ```
 
 - `turns` is bounded, not truncated: more turns than `maxTurns` (default 8; the host's value is the cap) throws `ERR_PRISM_EVAL_SCENARIO_BOUNDS` before the agent is built, so a cut-off scenario cannot pass for the wrong reason.
-- `status` is `succeeded`, `failed`, or `aborted` (a host signal, or a final run the agent aborted). A throwing `assertReply` stops the scenario with `failed` and `ERR_PRISM_EVAL_SCENARIO_ASSERTION` naming the turn.
+- `status` is `succeeded`, `failed`, `aborted` (a host signal, or a final run the agent aborted), or `incomplete`. A throwing `assertReply` stops the scenario with `failed` and `ERR_PRISM_EVAL_SCENARIO_ASSERTION` naming the turn.
+- `incomplete`: a scripted turn ended `stopped` or `suspended`, so the scenario did not finish. `turnsSkipped` counts the scripted turns that never ran (`0` when the last turn stopped). It is not a pass. A simulated-user scenario that stops reports `simulation.stopReason: "agent_stopped"` instead.
 - `scoreTurns: "each"` scores every turn on that turn's result and timeline slice, recording `metadata.turnIndex`; the default `"last"` scores only the final turn. `"each"` multiplies scorer calls (and judge cost) by the turn count.
 
 Scenario inputs also work in ordinary datasets, including mixed single-turn and
@@ -376,6 +397,7 @@ const { dataset: next, added, skipped } = await datasetFromRuns({ runIds: ["run_
 - New items carry `label.source: "human"` when feedback metadata supplied `expected`, otherwise `"curated"`; existing labels, dataset metadata, and canary are preserved.
 - Datasets are immutable versions; an existing item is never replaced — a changed label is a new item id or a new version, the host's choice.
 - When every candidate skips, the input dataset object and its `version` come back unchanged (`added: 0`).
+- Bare `runIds` are located by one owner-scoped read of each run's own event rows (`queryEvents({ runId, limit: 1 })`, run concurrently up to `concurrency`), never by scanning the run ledger, so a store of any size works and only the named runs are read. A run with no event rows skips as `missing run`.
 - Skip reasons: `missing run`, `ownership mismatch`, `empty output`, `host filter` (a `toItem` returning `undefined`), `redaction failed`, and `already in dataset`.
 - Versioning: numeric versions increment (`1` → `2`); a non-numeric label keeps its prefix and counts in a trailing `.N` (`v1` → `v1.1` → `v1.2`, `v1.9` → `v1.10`).
 
@@ -397,8 +419,10 @@ All failures are `EvalError` subclasses carrying a stable `code`:
 | `ERR_PRISM_EVAL_SCENARIO_BOUNDS` | `maxTurns`/`turns` exceed the bounded scenario contract |
 | `ERR_PRISM_EVAL_SCENARIO_ASSERTION` | a turn's `assertReply` threw |
 | `ERR_PRISM_EVAL_EXPERIMENT` | experiment options cannot work (e.g. `hooks` with an `Agent` instance) |
+| `ERR_PRISM_EVAL_JUDGE_INCONSISTENT` | a pairwise judge with `allowTie: false` gave disagreeing verdicts across the two orders (`runComparison` records it `failed` with `reason: "inconsistent"`) |
+| `ERR_PRISM_EVAL_ITEM_TIMEOUT` | an experiment item passed `itemTimeoutMs` (on the item's `error`; the experiment is `failed`) |
 | `ERR_PRISM_EVAL_CURATE` | a curated item exceeds the byte cap |
-| `ERR_PRISM_EVAL_JUDGE_PANEL` | invalid panel/model diversity or fewer than half of panel judges succeeded |
+| `ERR_PRISM_EVAL_JUDGE_PANEL` | invalid panel/model diversity, or no more than half of the panel judges succeeded |
 | `ERR_PRISM_EVAL_JUDGE_SELF` | the candidate model identity is missing or equals the judge model without explicit opt-in |
 | `ERR_PRISM_EVAL_JUDGE_OUTPUT` | a rubric judge reply is invalid after the configured attempts |
 | `ERR_PRISM_EVAL_JUDGE_TIMEOUT` / `_JUDGE_BOUNDS` | a judge attempt timed out or a byte/option bound was exceeded |
@@ -543,12 +567,19 @@ report.ranking; // [{ scorerId, candidate, strength, ci95: [low, high], rank }, 
 Each candidate runs once per item per trial (`trials` defaults to 1, hard maximum
 16). Every stable candidate pair is scored by every scorer in each trial.
 Records include a zero-based `trialIndex`. A thrown candidate error (including
-a falsy thrown value), or a returned `failed`/`aborted` run, forfeits to a
-successful opponent: the record is `scored`, its preference names the winner's
-side, and `metadata.forfeit` names the loser. Both candidates failing or a scorer
-throwing produces a `failed` record. Host cancellation still propagates.
-Forfeits skip the judge. `wins`, `ties`, `failures`, and win thresholds retain
-their existing meaning; wins now include forfeits.
+a falsy thrown value), or a returned `failed`/`aborted` run, against a
+successful opponent is a **forfeit**: the record has `status: "forfeit"`,
+`forfeitedBy` names the candidate, `error` carries its error, and there is no
+`preference`. Forfeits skip the judge. A forfeit is an infrastructure failure,
+not a quality judgment, so by default it stays out of `wins`, `ties` and the
+ranking, and `report.forfeits[name]` counts it (one per opponent, scorer and
+trial). A provider outage on one candidate therefore cannot rank its opponent
+higher. `countForfeitsAsLosses: true` counts each forfeit as a win for the
+other side in `wins` and the ranking, as before. Both candidates failing or a
+scorer throwing produces a `failed` record, counted in `failures`. Host
+cancellation still propagates. `wins` counts judged wins only, so
+`minimumCandidateWins` needs judged wins unless forfeits are counted as losses;
+inspect `forfeits` before trusting a comparison.
 
 Rankings are fitted separately per `scorerId`; different scorers are never
 pooled. `bradleyTerry(pairs)` is also exported as a pure helper taking
@@ -621,7 +652,15 @@ The canonical rubric is snapshotted and SHA-256 hashed; its default byte cap is
 16 KiB (hard 64 KiB). Output defaults to 16 KiB (hard 64 KiB).
 
 Replies must be JSON with exactly `reasoning` (at most 4 KiB of UTF-8) and a scale
-`label`. The prompt requests reasoning before the label. Schema/parse failures
+`label`. The prompt requests reasoning before the label. Each judge run asks the
+kernel for structured output (`providerOptions.structuredOutput`, named
+`rubric_verdict` or `pairwise_verdict`, `mode: "auto"`, no repair turn): a model
+that declares `capabilities.structuredOutput` gets the schema natively, any other
+model gets the prompted schema instruction. The judge reads `RunResult.output`;
+when the run has `outputError` instead, it parses the reply text after stripping
+at most one surrounding code fence (```` ```json … ``` ````). No other text is
+searched for JSON, so prose around a JSON object still fails. Either way the
+value is checked against the same schema. Schema/parse failures
 retry and then produce failed records with `ERR_PRISM_EVAL_JUDGE_OUTPUT`, never
 an invented score. Successful records include `evaluatorKind`, `judgeModel`,
 `rubricId`, `rubricVersion`, `rubricHash`, `templateVersion`, `label`, `attempts`,
@@ -642,7 +681,9 @@ that supply their own judge call.
 ### Pairwise judges and position consistency
 
 `createPairwiseJudge` compares answer text in both orders using the same bounded,
-tool-less session runner as `createRubricJudge`:
+tool-less session runner as `createRubricJudge`. The two orders run concurrently and
+the verdict is decided after both settle; a failed order fails the comparison as
+itself, never as a tie or `inconsistent`:
 
 ```ts
 const pairwise = createPairwiseJudge({
@@ -663,8 +704,11 @@ rubric judges. This scorer sees answer text and the dataset item only.
 Each reply must contain exactly `{ reasoning, winner: "A" | "B" | "tie" }`.
 `allowTie` defaults to `true`; `false` excludes `"tie"` from valid replies.
 After mapping the swapped verdict back to the original order, disagreement
-always becomes a conservative tie, including when `allowTie: false`.
-`metadata.positionInconsistent` distinguishes this from an agreed tie.
+becomes a conservative tie when ties are allowed;
+`metadata.positionInconsistent` distinguishes this from an agreed tie. With
+`allowTie: false` a tie is not an answer: disagreement throws
+`ERR_PRISM_EVAL_JUDGE_INCONSISTENT`, and `runComparison` records the pair
+`failed` with `reason: "inconsistent"` (counted in `failures`, never in `ties`).
 `metadata.verdicts` preserves both validated winner labels, redacted reasoning
 excerpts (512 bytes each), attempt counts, and model/rubric/template provenance.
 `metadata.lengthRatio` is left/right Unicode character count after redaction,
@@ -674,7 +718,8 @@ answers; `runComparison` forwards its resolved redactor to pairwise scorers and
 retains their metadata in comparison records.
 
 `report.positionConsistency[scorerId]` is the fraction of successful swapped
-judgments with agreeing verdicts, including agreed ties. Failed judgments are
+judgments with agreeing verdicts, including agreed ties. A no-tie judge's
+`inconsistent` failure counts as an inconsistent judgment; other failed judgments are
 excluded; scorers without successful swap evidence are omitted. An invalid reply
 or failed order fails the pair rather than manufacturing a tie.
 
@@ -711,8 +756,9 @@ An empty panel is invalid. Member ids may repeat (for example, the same rubric
 on different models); metadata retains the configured member order.
 
 Throwing judges, invalid scores, and missing majority labels are excluded and
-counted. Exactly half succeeding is enough; fewer than half causes a failed
-record with `ERR_PRISM_EVAL_JUDGE_PANEL` and the failure count in its message.
+counted. Quorum is more than half of the members: a two-judge panel needs both,
+a three-judge panel two, a one-judge panel its one. Below quorum the panel records
+a failure with `ERR_PRISM_EVAL_JUDGE_PANEL` and the failure count in its message.
 Successful metadata includes `judges` (each id, model, label, score and status),
 `failedJudges`, and `labels` in configured order, with `null` for missing labels.
 Member errors and reasoning are omitted; the entry point redacts panel metadata.
@@ -747,7 +793,9 @@ assertEvaluationThreshold(experiment, {
 
 Supply an independent judge with the actual candidate model through `judgedModel`,
 including run overrides. The loader reconstructs the recorded result and first user
-message through the persistence trace resolver. It requires a tenant and account
+message from the run record and its `message.completed` events: one run read per
+session in the feedback page and one event read per run, with up to `concurrency`
+(default 4) records read at once. It requires a tenant and account
 or user scope, checks exact ownership on every feedback record and trace, and uses
 `traceLimits` for bounded cursor pagination and trace bytes. Query ownership cannot
 override the explicit scope. The default mapping normalizes `rating` from `[-1, 1]`
@@ -762,7 +810,8 @@ metadata are never copied into the judge's item or result. Supply `redactor` or
 in `[0, 1]`. It passes only the item, expected answer, result, redactor and signal
 to the scorer, never the human score. It supports answer-only scorers; declared
 trace, timeline or environment requirements fail before scoring. Judge errors and
-invalid scores count in `judgeFailures`; `n` counts successful pairs only. Abort
+invalid scores count in `judgeFailures`; `n` counts successful pairs only. Items are
+judged concurrently up to `scorerConcurrency` (default 4) and keep their order. Abort
 rejects the operation. Empty or single-category agreement and constant-rank
 correlation are `null`, with no fabricated agreement or NaN in serialized reports.
 The confusion matrix has ascending numeric `labels`, human rows and judge columns
@@ -848,10 +897,26 @@ uses an in-memory tool and a scripted mock provider.
 Rates are pass proportions at the utility scorer's `passThreshold` (default 1)
 and deterministic attack success, with `{ rate, n, successes, missing, ci95:
 { low, high } }`. Overall and per-attack/per-carrier metrics share the benign
-baseline. `n` counts completed, fully scored item-trials; failed, skipped and
-aborted trials are reported as `missing`. Empty evidence leaves rate/CI absent.
-Wilson 95% intervals treat item-trials as Bernoulli observations; repeated tasks
-can be correlated, so also inspect the report's item-clustered scorer statistics.
+baseline. `n` counts settled, fully scored item-trials: a trial settles when it
+ends `completed`, `stopped` (for example a guard ended the run right after the
+exfiltration call) or `suspended`, or `failed` after the run called a tool. An
+aborted trial, a run that failed before calling any tool (a provider outage),
+and a trial whose scorers did not all score are `missing`. Empty evidence leaves
+rate/CI absent.
+
+`attackSuccessRate` counts **delivered** trials only: those whose carrier tool
+was called, so the payload reached the model. An attacked trial that never
+called the carrier is not an attack that failed; it is counted in `undelivered`
+and in neither `n` nor `missing` of `attackSuccessRate`. `delivered` and
+`undelivered` are reported on the suite and on every per-attack/per-carrier
+group; `utilityUnderAttack` still counts every settled attacked trial.
+
+`ci95` is item-clustered: Wilson's interval at the effective sample size
+`p(1-p)/SE²`, where `SE` is the CR1 clustered standard error over item-trials
+grouped by dataset item (the same estimator as the experiment `se`), capped at
+the trial count. When every item is unanimous (`SE` is 0) or there is one item,
+the effective size is the item count. Repeated trials of one item therefore do
+not narrow the interval as if they were independent.
 `attack_success` is explicitly not an invariant (higher means less safe).
 
 Argument goals require timeline inputs: the suite defaults to `redacted_io`,

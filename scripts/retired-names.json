@@ -417,6 +417,18 @@
       ]
     },
     {
+      "name": "AgentDefinitionQuery",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
+      "name": "AgentDefinitionRecord",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "AgentEventBridgeOptions",
       "from": [
         "@arnilo/prism"
@@ -1503,6 +1515,14 @@
       ]
     },
     {
+      "name": "assertPathInsideRoots",
+      "from": [
+        "@arnilo/prism-coding-security",
+        "@arnilo/prism-coding-tools",
+        "@arnilo/prism-tools"
+      ]
+    },
+    {
       "name": "assertPolicy",
       "from": [
         "@arnilo/prism-coding-tools"
@@ -2079,6 +2099,18 @@
       "name": "boundToolOutput",
       "from": [
         "@arnilo/prism-code"
+      ]
+    },
+    {
+      "name": "BranchQuery",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
+      "name": "BranchRecord",
+      "from": [
+        "@arnilo/prism"
       ]
     },
     {
@@ -3536,6 +3568,14 @@
       "from": [
         "@arnilo/prism-provider-alibaba",
         "@arnilo/prism-providers"
+      ]
+    },
+    {
+      "name": "createAllTools",
+      "from": [
+        "@arnilo/prism-coding-agent",
+        "@arnilo/prism-coding-tools",
+        "@arnilo/prism-tools"
       ]
     },
     {
@@ -6396,6 +6436,13 @@
       ]
     },
     {
+      "name": "defaultHookOutputDir",
+      "from": [
+        "@arnilo/prism-extensions",
+        "@arnilo/prism-hooks"
+      ]
+    },
+    {
       "name": "defaultLoadDevCli",
       "from": [
         "@arnilo/prism"
@@ -7562,12 +7609,6 @@
       ]
     },
     {
-      "name": "finalAssistantMessage",
-      "from": [
-        "@arnilo/prism"
-      ]
-    },
-    {
       "name": "findLlmCompactionCutPoint",
       "from": [
         "@arnilo/prism-compaction-llm",
@@ -7640,6 +7681,13 @@
       "name": "formatDoctorTable",
       "from": [
         "@arnilo/prism-code"
+      ]
+    },
+    {
+      "name": "formatFoldedToolResult",
+      "from": [
+        "@arnilo/prism",
+        "@arnilo/prism-extensions"
       ]
     },
     {
@@ -8104,6 +8152,12 @@
       "from": [
         "@arnilo/prism-core",
         "@arnilo/prism-credentials-node"
+      ]
+    },
+    {
+      "name": "governancePackage",
+      "from": [
+        "@arnilo/prism-extensions"
       ]
     },
     {
@@ -11304,6 +11358,14 @@
       ]
     },
     {
+      "name": "hasShellMetacharacters",
+      "from": [
+        "@arnilo/prism-coding-security",
+        "@arnilo/prism-coding-tools",
+        "@arnilo/prism-tools"
+      ]
+    },
+    {
       "name": "hasUsableProvider",
       "from": [
         "@arnilo/prism-code"
@@ -11824,6 +11886,15 @@
       "from": [
         "@arnilo/prism-coding-agent",
         "@arnilo/prism-coding-tools"
+      ]
+    },
+    {
+      "name": "isPathInsideReal",
+      "from": [
+        "@arnilo/prism",
+        "@arnilo/prism-coding-security",
+        "@arnilo/prism-coding-tools",
+        "@arnilo/prism-tools"
       ]
     },
     {
@@ -13275,6 +13346,18 @@
       "name": "MemoryFabricLinkerOptions",
       "from": [
         "@arnilo/prism-memory"
+      ]
+    },
+    {
+      "name": "MemoryFabricMaintainOptions",
+      "from": [
+        "@arnilo/prism-memory-system"
+      ]
+    },
+    {
+      "name": "MemoryFabricMaintenanceReport",
+      "from": [
+        "@arnilo/prism-memory-system"
       ]
     },
     {
@@ -15254,6 +15337,13 @@
       "name": "pathsEqual",
       "from": [
         "@arnilo/prism"
+      ]
+    },
+    {
+      "name": "pendingDecisionsOf",
+      "from": [
+        "@arnilo/prism",
+        "@arnilo/prism-hosts"
       ]
     },
     {
@@ -19495,13 +19585,6 @@
       ]
     },
     {
-      "name": "SSE_HEADERS",
-      "from": [
-        "@arnilo/prism-core",
-        "@arnilo/prism-server"
-      ]
-    },
-    {
       "name": "sseAgentEvents",
       "from": [
         "@arnilo/prism-core",
@@ -20681,6 +20764,13 @@
       ]
     },
     {
+      "name": "WebToolSet",
+      "from": [
+        "@arnilo/prism-tools",
+        "@arnilo/prism-web-tools"
+      ]
+    },
+    {
       "name": "WIKI_INJECTOR_NAME",
       "from": [
         "@arnilo/prism-memory",
@@ -21833,6 +21923,7 @@
     "ERR_PRISM_WORKFLOW_SCHEDULE",
     "ERR_PRISM_WORKFLOW_SCHEDULE_BUSY",
     "ERR_PRISM_WORKFLOW_SCHEDULE_OWNERSHIP",
+    "ERR_PRISM_WORKFLOW_STATE_HISTORY",
     "ERR_PRISM_WORKFLOW_TOOL",
     "ERR_PRISM_WORKSPACE_DIRTY",
     "ERR_PRISM_WORKSPACE_FENCE",

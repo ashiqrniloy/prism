@@ -29,6 +29,20 @@ describe("limit inventory", () => {
     expect(scanMs).toBeLessThan(2_000);
   });
 
+  test("limits_inventory_lists_ask_preview_chars", () => {
+    // Plan 255 Task 10: the kernel confirm preview bound is a host ceiling, not a fixed constant.
+    const row = inventory.entries.find((entry) => entry.name === "DEFAULT_ASK_PREVIEW_CHARS");
+    expect(row).toMatchObject({
+      file: "src/run-limits.ts",
+      class: "ceiling",
+      default: 32768,
+      config: "AgentConfig.ceilings.askPreviewChars",
+    });
+    expect(scanned.entries.some((entry) => entry.name === "DEFAULT_ASK_PREVIEW_CHARS" && entry.file === "src/run-limits.ts")).toBe(true);
+    expect(inventory.entries.some((entry) => entry.name === "ASK_PREVIEW_MAX_CHARS")).toBe(false);
+    expect(readFileSync(join(ROOT, DOCS_FILE), "utf8")).toContain("`AgentConfig.ceilings.askPreviewChars` (host only)");
+  });
+
   test("every_limit_constant_is_inventoried", () => {
     const errors = check({
       inventory,

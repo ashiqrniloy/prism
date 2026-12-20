@@ -1,4 +1,5 @@
-import type { JsonObject, JsonValue } from "@arnilo/prism";
+import type { JsonObject, JsonValue, Logger } from "@arnilo/prism";
+import { hostErrorBody } from "@arnilo/prism-hosts/kit";
 import { isRemoteErrorCode, jsonRpcCodeOf, RemoteError, type RemoteErrorCode } from "./errors.js";
 import { MIN_FRAME_BYTES, type RemoteLimitOptions, resolveRemoteLimits } from "./limits.js";
 import {
@@ -34,6 +35,8 @@ export interface DispatcherOptions {
   ) => Promise<Omit<InitializeResult, "protocol" | "capabilities">> | Omit<InitializeResult, "protocol" | "capabilities">;
   readonly requests?: Readonly<Record<string, RemoteHandler>>;
   readonly notifications?: Readonly<Record<string, RemoteNotificationHandler>>;
+  /** Receives the text of an error the peer is not sent (the peer gets `Internal error` and a correlation id). */
+  readonly logger?: Logger;
 }
 
 export interface Dispatcher {
@@ -74,6 +77,8 @@ export function createDispatcher(options: DispatcherOptions): Dispatcher {
   let inFlight = 0;
   let negotiated: RemoteCapabilities = {};
   let initialized = false;
+  /** Server: set from the first `initialize` that passes validation until it fails, so a second one is refused even mid-flight (HP-04). */
+  let initializing = false;
   let ended = false;
   /** Every outbound frame fits this: the own `maxFrameBytes`, lowered by a server to the client's announced inbound limit at `initialize`. */
   let outboundBytes = limits.maxFrameBytes;
@@ -131,6 +136,11 @@ export function createDispatcher(options: DispatcherOptions): Dispatcher {
   }
 
   async function handleInitialize(id: JsonValue, params: JsonObject): Promise<void> {
+    // One `initialize` per connection: a repeat would rebind host UI, agent events and re-run `authorize` (HP-04).
+    if (initialized || initializing) {
+      await sendError(id, "invalid_request", "already initialized");
+      return;
+    }
     if (!isSupportedProtocol(params.protocol)) {
       await sendError(id, "protocol_unsupported", `supported protocol: ${REMOTE_PROTOCOL}`, { supported: REMOTE_PROTOCOL });
       return;
@@ -140,12 +150,18 @@ export function createDispatcher(options: DispatcherOptions): Dispatcher {
       await sendError(id, "invalid_params", `maxFrameBytes must be a safe integer of at least ${MIN_FRAME_BYTES}`);
       return;
     }
-    // The client's limit can only lower the server's bound.
-    if (typeof announced === "number") outboundBytes = Math.min(outboundBytes, announced);
     const peer = knownCapabilities(params.capabilities);
     const agreed: Record<string, boolean> = {};
     for (const name of Object.keys(peer)) if ((offered as Record<string, boolean | undefined>)[name]) agreed[name] = true;
-    const body = await options.onInitialize?.(params as unknown as InitializeParams, agreed as RemoteCapabilities);
+    initializing = true;
+    let body: Omit<InitializeResult, "protocol" | "capabilities"> | undefined;
+    try {
+      body = await options.onInitialize?.(params as unknown as InitializeParams, agreed as RemoteCapabilities);
+    } finally {
+      initializing = false;
+    }
+    // The client's limit can only lower the server's bound.
+    if (typeof announced === "number") outboundBytes = Math.min(outboundBytes, announced);
     negotiated = agreed as RemoteCapabilities;
     initialized = true;
     await send({
@@ -157,12 +173,14 @@ export function createDispatcher(options: DispatcherOptions): Dispatcher {
 
   async function respondError(id: JsonValue, error: unknown): Promise<void> {
     try {
-      if (error instanceof RemoteError) await sendError(id, error.code, error.message);
-      else {
-        const message = error instanceof Error ? error.message.slice(0, 500) : "request failed";
-        const code = (error as { code?: unknown } | null)?.code;
-        await sendError(id, "internal_error", message, typeof code === "string" ? { cause: code.slice(0, 100) } : undefined);
-      }
+      // A RemoteError carries caller text; anything else (a store, a hook, a bug) is logged, not sent (HP-S6).
+      const body = hostErrorBody(error, {
+        ...(options.logger ? { logger: options.logger } : {}),
+        context: "remote.request",
+        expose: (value) => (value instanceof RemoteError ? { code: value.code, message: value.message } : undefined),
+      });
+      const code = isRemoteErrorCode(body.code) ? body.code : "internal_error";
+      await sendError(id, code, body.message, body.correlationId ? { correlationId: body.correlationId } : undefined);
     } catch {
       // The transport is gone; the peer sees the disconnect.
     }

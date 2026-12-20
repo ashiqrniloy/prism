@@ -6,7 +6,7 @@ import { mockProvider, providerDone, providerTextDelta, providerToolCall, toolCa
  * bus as any package. Three of them: a `tool.call` deny on `network` effects, a `turn.before` budget stop,
  * and a `disable` of one tool. `agent.inspect().hooks` lists every registration in execution order.
  * Imports only `@arnilo/prism` and `@arnilo/prism/testing`. Network-free.
- * Run: npm run build:core && node examples/host-hooks.ts
+ * Run: bun examples/host-hooks.ts
  */
 
 const allowNetwork = false;

@@ -94,6 +94,41 @@ describe("datasetFromRuns", () => {
     assert.equal(Object.isFrozen(result.dataset), true);
   });
 
+  it("curate_by_run_ids_past_2000_runs", async () => {
+    // 2,100 runs in a ledger that pages for real (limit + cursor): a full scan hits the 20 × 100 page cap.
+    const runs = Array.from({ length: 2100 }, (_, i) => run(`run_${String(i).padStart(4, "0")}`, `s${i}`));
+    const wanted = ["run_2099", "run_0003"];
+    const events = wanted.flatMap((id, i) => {
+      const sessionId = `s${Number(id.slice(4))}`;
+      return [userEvent(`u${i}`, id, sessionId), assistantEvent(`a${i}`, id, sessionId, `answer ${id}`)];
+    });
+    const runQueries: { sessionId?: string }[] = [];
+    const paged = store(runs, events);
+    const fake = {
+      ...paged,
+      queryRuns: async (query: { sessionId?: string; cursor?: string; limit?: number }) => {
+        runQueries.push(query);
+        const matching = runs.filter((candidate) => !query.sessionId || candidate.sessionId === query.sessionId);
+        const start = Number(query.cursor ?? "0");
+        const end = start + (query.limit ?? 100);
+        return { items: matching.slice(start, end), ...(end < matching.length ? { nextCursor: String(end) } : {}) };
+      },
+    } as ProductionPersistenceStore;
+    const result = await datasetFromRuns({ runIds: wanted, dataset: defineDataset({ id: "d", items: [] }), store: fake, ownership: OWN });
+    assert.equal(result.added, 2);
+    assert.deepEqual(result.skipped, []);
+    assert.deepEqual(
+      result.dataset.items.map((item) => item.id),
+      ["run_0003", "run_2099"],
+    );
+    // Only the named runs' sessions were read: no unscoped scan of the run ledger.
+    assert.equal(
+      runQueries.every((query) => query.sessionId !== undefined),
+      true,
+    );
+    assert.equal(runQueries.length, 2);
+  });
+
   it("redacts secrets before items are stored", async () => {
     const fake = store([run("run_1", "s1")], [userEvent("e1", "run_1", "s1"), assistantEvent("e2", "run_1", "s1", `answer ${SECRET}`)]);
     const result = await datasetFromRuns({

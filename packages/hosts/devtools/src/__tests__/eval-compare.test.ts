@@ -18,6 +18,9 @@ import {
 } from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
 import { mockProvider } from "@arnilo/prism/testing";
+import { type AgentIdentity } from "@arnilo/prism-extensions/governance";
+import type { ExecutionStep, ExecutionTimeline } from "@arnilo/prism-extensions/observability";
+import { summarizeTimeline } from "@arnilo/prism-extensions/observability";
 import {
   createApprovalBeforeEffectScorer,
   createCitationIntegrityScorer,
@@ -32,9 +35,6 @@ import {
   validateEvalManifest,
   validateReleaseEvalManifest,
 } from "@arnilo/prism-hosts/evals";
-import { type AgentIdentity } from "@arnilo/prism-extensions/governance";
-import type { ExecutionStep, ExecutionTimeline } from "@arnilo/prism-extensions/observability";
-import { summarizeTimeline } from "@arnilo/prism-extensions/observability";
 import { createMemoryWorkDraftStore, validateApproval } from "@arnilo/prism-tools/work/connectors";
 import { compareInspectorRuns, parseInspectorCompareBody, serveDevtools } from "../index.js";
 
@@ -264,6 +264,7 @@ describe("host-journey gates over plan 072 evals", () => {
               async *[Symbol.asyncIterator]() {},
             };
           },
+          async close() {},
         };
       },
     } as unknown as import("@arnilo/prism").Agent;
@@ -349,6 +350,7 @@ function countingAgent(onRun: () => void): Agent {
           onRun();
           return { sessionId: "s", runId: "r", status: "completed", text: "ok", content: [], messages: [] } as RunResult;
         },
+        async close() {},
       };
     },
   } as unknown as Agent;

@@ -1,0 +1,693 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "prism-agent.json",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Editor hint; ignored."
+    },
+    "models": {
+      "type": "object",
+      "properties": {
+        "orchestrator": {
+          "title": "a model ref",
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "title": "a non-empty string"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "displayName": {
+                  "type": "string"
+                },
+                "capabilities": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "limits": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "cost": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "cache": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "compat": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "parameters": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "metadata": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "options": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "baseUrl": {
+                  "type": "string"
+                },
+                "credential": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "provider",
+                "model"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "coding": {
+          "title": "a model ref",
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "title": "a non-empty string"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "displayName": {
+                  "type": "string"
+                },
+                "capabilities": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "limits": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "cost": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "cache": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "compat": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "parameters": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "metadata": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "options": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "baseUrl": {
+                  "type": "string"
+                },
+                "credential": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "provider",
+                "model"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "research": {
+          "title": "a model ref",
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "title": "a non-empty string"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "displayName": {
+                  "type": "string"
+                },
+                "capabilities": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "limits": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "cost": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "cache": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "compat": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "parameters": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "metadata": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "options": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "baseUrl": {
+                  "type": "string"
+                },
+                "credential": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "provider",
+                "model"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "orchestrator",
+        "coding",
+        "research"
+      ],
+      "additionalProperties": false
+    },
+    "storePath": {
+      "type": "string",
+      "minLength": 1,
+      "title": "a non-empty string",
+      "description": "SQLite session store. Relative to this file."
+    },
+    "workspace": {
+      "type": "string",
+      "minLength": 1,
+      "title": "a non-empty string",
+      "description": "The workers' workspace. Relative to this file."
+    },
+    "approval": {
+      "type": "string",
+      "enum": [
+        "deny",
+        "ask",
+        "edits",
+        "auto"
+      ]
+    },
+    "sandbox": {
+      "type": "string",
+      "enum": [
+        "none",
+        "native",
+        "docker",
+        "e2b"
+      ],
+      "description": "The coding worker's shell and file backend (tools-coding `sandbox`). Default \"none\"."
+    },
+    "e2b": {
+      "type": "object",
+      "required": [
+        "apiKey"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "apiKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "An `env:` or `keyring:` ref the credentials slot resolves. A literal key is rejected."
+        },
+        "template": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^\\S+$"
+        }
+      },
+      "description": "For sandbox \"e2b\": apiKey is an env: or keyring: ref; template is optional."
+    },
+    "allowUnsandboxedAuto": {
+      "type": "boolean",
+      "description": "Accept approval \"auto\" with sandbox \"none\": every tool runs on the host without a prompt."
+    },
+    "web": {
+      "type": "object",
+      "properties": {
+        "backend": {
+          "type": "string",
+          "enum": [
+            "brave",
+            "exa",
+            "firecrawl",
+            "native",
+            "obscura",
+            "searxng",
+            "tavily",
+            "kagi"
+          ]
+        },
+        "apiKey": {
+          "type": "string"
+        },
+        "obscuraBinary": {
+          "type": "string",
+          "description": "A bare name resolves on PATH; a path is relative to this file."
+        },
+        "searxngOrigin": {
+          "type": "string",
+          "description": "Exact origin of the SearXNG instance; required when backend is \"searxng\"."
+        },
+        "fetch": {
+          "type": "object",
+          "properties": {
+            "backend": {
+              "type": "string",
+              "enum": [
+                "native",
+                "firecrawl",
+                "off"
+              ]
+            },
+            "apiKey": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "backend"
+          ],
+          "additionalProperties": false
+        },
+        "domains": {
+          "type": "object",
+          "properties": {
+            "allow": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 253
+              },
+              "maxItems": 256
+            },
+            "block": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 253
+              },
+              "maxItems": 256
+            }
+          },
+          "additionalProperties": false
+        },
+        "cache": {
+          "type": "object",
+          "properties": {
+            "ttlSeconds": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxEntries": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maxBytes": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "ttlSeconds"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "backend"
+      ],
+      "additionalProperties": false
+    },
+    "embeddings": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "title": "a model ref",
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "title": "a non-empty string"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "displayName": {
+                  "type": "string"
+                },
+                "capabilities": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "limits": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "cost": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "cache": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "compat": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "parameters": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "metadata": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "options": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
+                "baseUrl": {
+                  "type": "string"
+                },
+                "credential": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "provider",
+                "model"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "model"
+      ],
+      "additionalProperties": false
+    },
+    "memory": {
+      "type": "string",
+      "enum": [
+        "conversational",
+        "coding"
+      ]
+    },
+    "compaction": {
+      "type": "string",
+      "enum": [
+        "llm",
+        "session-memory"
+      ]
+    },
+    "ontology": {
+      "type": "boolean"
+    },
+    "ontologyModel": {
+      "title": "a model ref",
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "title": "a non-empty string"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "provider": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "displayName": {
+              "type": "string"
+            },
+            "capabilities": {
+              "type": "object",
+              "additionalProperties": true
+            },
+            "limits": {
+              "type": "object",
+              "additionalProperties": true
+            },
+            "cost": {
+              "type": "object",
+              "additionalProperties": true
+            },
+            "cache": {
+              "type": "object",
+              "additionalProperties": true
+            },
+            "compat": {
+              "type": "object",
+              "additionalProperties": true
+            },
+            "parameters": {
+              "type": "object",
+              "additionalProperties": true
+            },
+            "metadata": {
+              "type": "object",
+              "additionalProperties": true
+            },
+            "options": {
+              "type": "object",
+              "additionalProperties": true
+            },
+            "baseUrl": {
+              "type": "string"
+            },
+            "credential": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "provider",
+            "model"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "description": "Needs ontology: true."
+    },
+    "maxRepairs": {
+      "type": "integer"
+    },
+    "gate": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "title": "a non-empty string"
+          },
+          "minItems": 1,
+          "title": "a non-empty argv",
+          "description": "Fixed argv; never a shell string. Runs in workspace."
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 3600000,
+          "description": "Kill the gate after this many ms. Default 600000."
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "additionalProperties": false
+    },
+    "external": {
+      "type": "object",
+      "description": "The external worker's driver binary (a Phase 15 reference adapter). args are argv, never a shell string.",
+      "properties": {
+        "binary": {
+          "type": "string",
+          "minLength": 1,
+          "title": "a non-empty string",
+          "description": "A bare name resolves on PATH; a path is relative to this file."
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "title": "an array of strings"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "profilesRoot": {
+          "type": "string",
+          "description": "Default <dirname(storePath)>/profiles. Relative to this file."
+        }
+      },
+      "required": [
+        "binary"
+      ],
+      "additionalProperties": false
+    },
+    "schedule": {
+      "type": "object",
+      "description": "Scheduled firings. Targets are the fixed research and build agents.",
+      "properties": {
+        "tz": {
+          "type": "string"
+        },
+        "missed": {
+          "type": "string",
+          "enum": [
+            "skip",
+            "run-once"
+          ]
+        },
+        "brief": {
+          "type": "object",
+          "properties": {
+            "cron": {
+              "type": "string"
+            },
+            "prompt": {
+              "type": "string",
+              "minLength": 1,
+              "title": "a non-empty string"
+            }
+          },
+          "required": [
+            "cron",
+            "prompt"
+          ],
+          "additionalProperties": false
+        },
+        "build": {
+          "type": "object",
+          "properties": {
+            "cron": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cron"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "recovery": {
+      "type": "object",
+      "properties": {
+        "olderThanMs": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "sessionLimits": {
+      "type": "object",
+      "properties": {
+        "maxCost": {},
+        "maxTotalTokens": {},
+        "maxRuns": {},
+        "deadline": {}
+      },
+      "additionalProperties": false
+    },
+    "hooks": {
+      "type": "object",
+      "properties": {
+        "allowCommands": {
+          "type": "object",
+          "title": "an object of strings",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "env": {
+          "type": "object",
+          "title": "an object of strings",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "models",
+    "storePath",
+    "workspace",
+    "approval",
+    "web"
+  ],
+  "additionalProperties": false
+}

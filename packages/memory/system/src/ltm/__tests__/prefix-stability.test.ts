@@ -88,7 +88,10 @@ it("scope_preactivation_prefix_is_identical_within_an_epoch", async () => {
     packages: [
       mockProvider(script, { onRequest: (request) => requests.push(request) }),
       // Rules off, so the note is not already shown by the rules block (the priming block de-duplicates against it).
-      memorySystem({ ltm: { tools: { root }, delivery: { priming: { rules: false } } }, scope: { text: "plan the canary rollouts" } }),
+      memorySystem({
+        ltm: { tools: { root }, delivery: { priming: { rules: false, scope: true } } },
+        scope: { text: "plan the canary rollouts" },
+      }),
     ],
   });
   try {

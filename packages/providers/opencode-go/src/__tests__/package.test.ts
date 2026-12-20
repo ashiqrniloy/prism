@@ -1,9 +1,9 @@
-import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
+import assert from "node:assert/strict";
 import { createAgent, type ModelConfig, type ProviderRequest } from "@arnilo/prism";
-import { packageConformance } from "@arnilo/prism/testing";
 import { providerConformance } from "@arnilo/prism/provider-kit";
-import opencodeGoDefinition, { opencodeGo, createOpenCodeGoProvider, openCodeGoModels, OPENCODE_GO_DEFAULT_API_KEY_REF } from "../index.js";
+import { packageConformance } from "@arnilo/prism/testing";
+import opencodeGoDefinition, { createOpenCodeGoProvider, OPENCODE_GO_DEFAULT_API_KEY_REF, openCodeGoModels, opencodeGo } from "../index.js";
 
 const UNSET_REF = "env:PRISM_TEST_UNSET_OPENCODE_GO_KEY";
 

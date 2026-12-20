@@ -4,7 +4,7 @@
   "task": 2,
   "file": "scripts/memory-bench/memory-model-criteria.json",
   "frozen": "2026-11-08",
-  "memoryModelCriteriaHash": "108ab43c2081d343c8fcc19452145cd13c3a6d2ad0616fa945a0230c55cc5382",
+  "memoryModelCriteriaHash": "bf8cc15e3d85446cbf9be75ed517a6915db88f004cec18b5b1dccc2137466f02",
   "pins": {
     "robustness-criteria.json": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
     "three-tier-criteria.json": "3d5a5c10fddda0931d00003aad8f2fccf5bdef2a829fa0b09bfac004b2bd263f",
@@ -291,6 +291,46 @@
       "kind": "owner-decision",
       "decision": "m41SecondLeg",
       "reason": "owner decision m41SecondLeg (plan 220.1 Task 12): gate M-4.1's second leg is SubQ Savant 1.4 free on OpenCode Go (Responses route) in place of DeepSeek v4.1 flash; panel Haiku/Ergo/DeepSeek; no row, gate, arm, threshold or fixture changes"
+    },
+    {
+      "previousHash": "108ab43c2081d343c8fcc19452145cd13c3a6d2ad0616fa945a0230c55cc5382",
+      "hash": "f5d8b85e467405cd800c935f9f50e9734e56a9ed9c5ae86e014c74089f6efa3c",
+      "plan": "220.1",
+      "task": 12,
+      "date": "2026-12-10",
+      "kind": "owner-decision",
+      "decision": "m41ExternalLeg",
+      "reason": "owner decision m41ExternalLeg (plan 220.1 Task 12): gate M-4.1's external suites (AMA-Bench, FrontierMemory) answer on SubQ Savant 1.4 free on OpenCode Go in place of Claude Haiku 5.5; no row, gate, arm, threshold or fixture moves"
+    },
+    {
+      "previousHash": "f5d8b85e467405cd800c935f9f50e9734e56a9ed9c5ae86e014c74089f6efa3c",
+      "hash": "83d6c097190399130b67b7a4f26afd3041550447ae4089714045c8e43410fdb3",
+      "plan": "220.1",
+      "task": 12,
+      "date": "2026-12-11",
+      "kind": "owner-decision",
+      "decision": "m41FrontierMemoryMeasure",
+      "reason": "owner decision m41FrontierMemoryMeasure (plan 220.1 Task 12): gate M-4.1's FrontierMemory reading pairs arms on the verifier's own published partial credit (AutomationBench), else its pass/fail reward, with the pass rate reported beside it. No row, gate, arm, threshold or fixture changes."
+    },
+    {
+      "previousHash": "83d6c097190399130b67b7a4f26afd3041550447ae4089714045c8e43410fdb3",
+      "hash": "8fcfc24303e6eb562dd4bbb4f1cdf4710693384e9b11ed17d95f85499ed439d9",
+      "plan": "220.1",
+      "task": 12,
+      "date": "2026-12-13",
+      "kind": "owner-decision",
+      "decision": "m41SingleMechanismArms",
+      "reason": "owner decision m41SingleMechanismArms (plan 220.1 Task 12): gate M-4.1 runs one mechanism per arm. +enforce splits into +triggers (with +triggers-nosens) and +capture, +acquire into +triggers and +procedural; N1, N2, N3 and N6 read +triggers, N7 reads +lessons against +procedural, new rows N11 (+capture) and N12 (+procedural on acquisition) take their old rows' metrics, tests and thresholds. No threshold, test kind or fixture changes."
+    },
+    {
+      "previousHash": "8fcfc24303e6eb562dd4bbb4f1cdf4710693384e9b11ed17d95f85499ed439d9",
+      "hash": "bf8cc15e3d85446cbf9be75ed517a6915db88f004cec18b5b1dccc2137466f02",
+      "plan": "220.1",
+      "task": 12,
+      "date": "2026-12-16",
+      "kind": "owner-decision",
+      "decision": "m41PersonaPairedSensitization",
+      "reason": "owner decision m41PersonaPairedSensitization (plan 220.1 Task 12): N2 pairs persona means of testAfterEdit (pairBy persona) instead of sessions; gate M-4.1 run 1 opened a test-after-edit window in almost no session shared by +triggers and +triggers-nosens (1 pair). No threshold, test kind, comparator, partition or fixture changes; the run reports keep pinning 8fcfc243 (the data is unchanged, only the reading)"
     }
   ],
   "rule": "An amendment adds an `amendments` entry with `previousHash` to the criteria file, then replaces memoryModelCriteriaHash here and appends {previousHash, hash, plan, task, date} to `amendments`. Amendments add hashes or fitted values and change no row, except by a recorded owner decision (`kind` owner-decision, `decision`), as amendment 6 does."

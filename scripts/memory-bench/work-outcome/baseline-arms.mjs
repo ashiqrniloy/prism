@@ -390,7 +390,18 @@ export function offlineMem0Chat() {
 
 let liveEmbedder;
 /** The live embedder, started once per process (one llama-server) and shared by every unit of the run. */
-export const liveMem0Embedder = () => (liveEmbedder ??= localEmbedder());
+export const liveMem0Embedder = (start = localEmbedder) => (liveEmbedder ??= start());
+/**
+ * Stops the live embedder if this process started one. Its llama-server child keeps the event loop alive, and its own
+ * stop runs only on process `exit`, which never comes while the child lives: a live runner calls this when it finishes,
+ * or the process hangs after writing its report (gate M-4.1 external pilot, AMA-Bench mem0, 2026-12-10).
+ */
+export async function stopLiveMem0Embedder() {
+  const pending = liveEmbedder;
+  liveEmbedder = undefined;
+  const embedder = await pending?.catch(() => undefined);
+  embedder?.stop?.();
+}
 
 /**
  * Mem0's model and embedder settings for one unit. Offline: the deterministic mocks. Live: the run's worker route

@@ -1,28 +1,24 @@
 import { serveAcp } from "@arnilo/prism-hosts/acp";
-import { HostStartError } from "../host/start.js";
-import { mockPackages } from "./agents.js";
 import type { AcpArgs } from "./args.js";
-import { exitLine, type LineIO, writeEvent } from "./jsonl.js";
-import { agentFor, configFile, type RunDeps, readHostConfig } from "./run.js";
+import type { LineIO } from "./jsonl.js";
+import { openAgent, type RunDeps, withAgent } from "./with-agent.js";
 
-/** ACP over stdio only. The editor owns the other half of the stream. */
+/** ACP over stdio only. The editor owns the other half of the stream, so a late exit line goes to stderr. */
 export async function acpCommand(args: AcpArgs, io: LineIO, deps: RunDeps = {}): Promise<number> {
-  let agent: Awaited<ReturnType<typeof agentFor>> | undefined;
-  try {
-    const config = readHostConfig(configFile(args, deps.cwd ?? process.cwd()));
-    const packages = [...(deps.packages ?? []), ...(await mockPackages())];
-    agent = await agentFor(args.agent, config, packages);
-    const server = serveAcp(agent, { stdio: true });
-    await server.closed;
-    return 0;
-  } catch (error) {
-    if (error instanceof HostStartError) {
-      io.writeError(error.message);
-      writeEvent(io, exitLine(2));
-      return 2;
-    }
-    throw error;
-  } finally {
-    await agent?.dispose();
-  }
+  return withAgent(
+    args,
+    io,
+    deps,
+    ({ config }) => openAgent(args.agent, config, deps),
+    async ({ agent, signal, defer }) => {
+      const server = serveAcp(agent, { stdio: true });
+      defer(() => server.close());
+      await Promise.race([
+        server.closed,
+        new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true })),
+      ]);
+      return 0;
+    },
+    { exitLineTo: "stderr-once-open" },
+  );
 }

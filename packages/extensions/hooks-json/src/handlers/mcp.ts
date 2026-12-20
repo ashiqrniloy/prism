@@ -4,7 +4,7 @@
  * substitution here (no shell, no expressions).
  */
 import type { McpToolHookHandler } from "../schema.js";
-import { type HookHandlerInput, type HookOutcome, parseHookDecision } from "./command.js";
+import { emptyOutcome as empty, type HookHandlerInput, type HookOutcome, parseHookDecision } from "./command.js";
 
 /** Minimal MCP client surface the adapter needs. The host owns transport, auth, and trust. */
 export interface McpToolClient {
@@ -71,10 +71,6 @@ function contentText(content: unknown): string {
     )
     .join("\n")
     .trim();
-}
-
-function empty(overrides: Partial<HookOutcome> = {}): HookOutcome {
-  return { blocked: false, stopped: false, reason: "", context: "", timedOut: false, failed: false, exitCode: null, ...overrides };
 }
 
 /** Run one MCP handler. Never rejects. */

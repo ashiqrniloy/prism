@@ -17,7 +17,7 @@
  * rides package session state, which is what keeps an `ask` rule enforced after the suspend/resume
  * in step 3.
  *
- * Run: npm run build:core && node examples/guardrail-packs.ts
+ * Run: bun examples/guardrail-packs.ts
  */
 import assert from "node:assert/strict";
 import {

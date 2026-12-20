@@ -1,0 +1,4752 @@
+{
+  "kind": "219-ama-bench-job",
+  "plan": 219,
+  "task": 7,
+  "jobId": "220.1-m41p.sv.ama-bench.RT",
+  "attemptId": "220.1-m41p.sv.ama-bench.RT@1",
+  "arm": "RT",
+  "models": {
+    "answer": "opencode-go/subq-savant-1.4-free",
+    "worker": "opencode-go/subq-savant-1.4-free"
+  },
+  "partition": "dev",
+  "maxInputTokens": 20000000,
+  "usageSource": "wire-proxy",
+  "protocol": "f17b750c3f6a93f45a437d68dfc175e429594ac578227facf5682b9f8e4baa12",
+  "productHash": "bdace702496c932bd0cb5c9471152a1328550284fcd5de2054aef1a26d096fd1",
+  "status": "completed",
+  "inputTokens": 0,
+  "cacheReadTokens": 0,
+  "outputTokens": 0,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 0,
+      "cacheReadTokens": 0,
+      "outputTokens": 0,
+      "exchanges": 0,
+      "usageMissingExchanges": 0,
+      "usageEstimatedExchanges": 0
+    },
+    "judges": {
+      "inputTokens": 0,
+      "cacheReadTokens": 0,
+      "outputTokens": 0,
+      "exchanges": 0,
+      "usageMissingExchanges": 0,
+      "usageEstimatedExchanges": 0
+    }
+  },
+  "usageEstimatedExchanges": 0,
+  "episodes": [
+    {
+      "episode_id": "41",
+      "domain": "EMBODIED_AI",
+      "ingest": {
+        "steps": 101,
+        "chunks": 5,
+        "calls": 5,
+        "inputTokens": 158209,
+        "outputTokens": 1549,
+        "mechanisms": {
+          "requests": 10,
+          "memoryBlockRequests": 0,
+          "triggerBlocks": 0,
+          "triggerFires": 0,
+          "raised": 0,
+          "cautionBlocks": 0,
+          "proceduresDelivered": 0,
+          "primedItems": 0,
+          "rulesItems": 0,
+          "memoryToolCalls": 5,
+          "recallCalls": 0,
+          "lessonWrites": 0,
+          "asks": 0,
+          "captureAsks": 0,
+          "stmObservations": 9,
+          "stmErrors": 0,
+          "rehearsalPasses": 1,
+          "rehearsalWrites": {
+            "fact": 1
+          }
+        }
+      },
+      "rehearsal": {
+        "passes": 1,
+        "writes": 1,
+        "writtenByKind": {
+          "fact": 1
+        },
+        "judged": 8,
+        "retained": 8,
+        "released": 0,
+        "durableSkipped": 0,
+        "durableSkippedByReason": {},
+        "durableUndecided": 0,
+        "rejected": 2,
+        "rejectedByReason": {
+          "ungrounded": 2
+        },
+        "invalidByCause": {},
+        "modelCalls": 2
+      },
+      "store": {
+        "sqliteSha256": "9876e3c9f47bddc9019d50f9892a79384073c9ff8d623782e0ea2e5eb0e629c8"
+      },
+      "questions": [
+        {
+          "question_uuid": "fc923dbf-f32d-44a3-a609-43b0b26392aa",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 8496,
+          "recall": {
+            "toolResults": 0,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 10,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 8
+          },
+          "diagnosis": null,
+          "mechanisms": {
+            "requests": 1,
+            "memoryBlockRequests": 1,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 4,
+            "memoryToolCalls": 0,
+            "recallCalls": 0,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "a9db5008-6c51-4806-bdf8-279c340742bc",
+          "type": "B",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 36873,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "f70c52aefa02",
+              "c5e87bbe3f3c",
+              "5a7d39f48331",
+              "18a6893478a9",
+              "6bbd35227817"
+            ],
+            "byKind": {
+              "exchange": 5
+            },
+            "goldTerms": 21,
+            "goldTermsRecalled": 14,
+            "goldTermsAnswered": 9
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 4,
+            "memoryToolCalls": 1,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 1,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "be20d6cf-7038-4f75-b04f-0106c1499a92",
+          "type": "A",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 32369,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "f70c52aefa02",
+              "18a6893478a9",
+              "6bbd35227817",
+              "c5e87bbe3f3c",
+              "5a7d39f48331"
+            ],
+            "byKind": {
+              "exchange": 5
+            },
+            "goldTerms": 18,
+            "goldTermsRecalled": 14,
+            "goldTermsAnswered": 14
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 4,
+            "memoryToolCalls": 2,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 2,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "83305f37-7227-42e8-aef1-3c828a340b61",
+          "type": "B",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 8483,
+          "recall": {
+            "toolResults": 0,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 42,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 39
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 1,
+            "memoryBlockRequests": 1,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 4,
+            "memoryToolCalls": 0,
+            "recallCalls": 0,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "8152c23e-31fd-4ed3-bccc-e7fd6b599587",
+          "type": "C",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 30255,
+          "recall": {
+            "toolResults": 1,
+            "notes": 10,
+            "ids": [
+              "18a6893478a9",
+              "4560ca570cf7",
+              "6bbd35227817",
+              "989f937b996f",
+              "f70c52aefa02",
+              "5f799053f59b",
+              "c5e87bbe3f3c",
+              "aea20e89f7f1",
+              "5a7d39f48331",
+              "4d30ea4e5f43"
+            ],
+            "byKind": {
+              "exchange": 5,
+              "fact": 5
+            },
+            "goldTerms": 19,
+            "goldTermsRecalled": 17,
+            "goldTermsAnswered": 15
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 4,
+            "memoryToolCalls": 1,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 2,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "14fb3f17-cd71-417b-ba4c-721e48b2f705",
+          "type": "A",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 62260,
+          "recall": {
+            "toolResults": 2,
+            "notes": 10,
+            "ids": [
+              "18a6893478a9",
+              "f70c52aefa02",
+              "6bbd35227817",
+              "c5e87bbe3f3c",
+              "989f937b996f",
+              "5a7d39f48331",
+              "0da39c48de46",
+              "4560ca570cf7",
+              "5f799053f59b",
+              "4d30ea4e5f43"
+            ],
+            "byKind": {
+              "exchange": 5,
+              "fact": 5
+            },
+            "goldTerms": 18,
+            "goldTermsRecalled": 17,
+            "goldTermsAnswered": 16
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 3,
+            "memoryBlockRequests": 3,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 4,
+            "memoryToolCalls": 2,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 2,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "a7362d9a-5272-4e02-9cb3-569d77b9d5bd",
+          "type": "C",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 30907,
+          "recall": {
+            "toolResults": 1,
+            "notes": 11,
+            "ids": [
+              "5f799053f59b",
+              "aea20e89f7f1",
+              "4560ca570cf7",
+              "6bbd35227817",
+              "4d30ea4e5f43",
+              "989f937b996f",
+              "0da39c48de46",
+              "18a6893478a9",
+              "f70c52aefa02",
+              "c5e87bbe3f3c",
+              "5a7d39f48331"
+            ],
+            "byKind": {
+              "fact": 6,
+              "exchange": 5
+            },
+            "goldTerms": 22,
+            "goldTermsRecalled": 21,
+            "goldTermsAnswered": 15
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 4,
+            "memoryToolCalls": 1,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 2,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "3a9090d1-b93b-4a04-9b2c-f49bdaad0002",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 58605,
+          "recall": {
+            "toolResults": 3,
+            "notes": 8,
+            "ids": [
+              "c5e87bbe3f3c",
+              "f70c52aefa02",
+              "6bbd35227817",
+              "5a7d39f48331",
+              "18a6893478a9",
+              "989f937b996f",
+              "4d30ea4e5f43",
+              "0da39c48de46"
+            ],
+            "byKind": {
+              "exchange": 5,
+              "fact": 3
+            },
+            "goldTerms": 18,
+            "goldTermsRecalled": 11,
+            "goldTermsAnswered": 12
+          },
+          "diagnosis": null,
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 4,
+            "memoryToolCalls": 3,
+            "recallCalls": 3,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 2,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "993a20d8-28fb-4f41-8182-c32e5f190e6d",
+          "type": "C",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 20884,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "c5e87bbe3f3c",
+              "0da39c48de46",
+              "5a7d39f48331",
+              "f70c52aefa02",
+              "989f937b996f"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "fact": 2
+            },
+            "goldTerms": 13,
+            "goldTermsRecalled": 10,
+            "goldTermsAnswered": 10
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 4,
+            "memoryToolCalls": 1,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "ba401a09-43fa-4e44-b664-637fa7d1fbfd",
+          "type": "C",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 39820,
+          "recall": {
+            "toolResults": 4,
+            "notes": 8,
+            "ids": [
+              "4d30ea4e5f43",
+              "c5e87bbe3f3c",
+              "989f937b996f",
+              "4560ca570cf7",
+              "5a7d39f48331",
+              "18a6893478a9",
+              "0da39c48de46",
+              "6bbd35227817"
+            ],
+            "byKind": {
+              "fact": 4,
+              "exchange": 4
+            },
+            "goldTerms": 18,
+            "goldTermsRecalled": 11,
+            "goldTermsAnswered": 11
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 3,
+            "memoryBlockRequests": 3,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 4,
+            "memoryToolCalls": 4,
+            "recallCalls": 4,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 7,
+            "stmErrors": 2,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "349d9d9d-f050-4c94-84b1-e3e654ea5311",
+          "type": "D",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 31252,
+          "recall": {
+            "toolResults": 1,
+            "notes": 11,
+            "ids": [
+              "4d30ea4e5f43",
+              "0da39c48de46",
+              "5f799053f59b",
+              "989f937b996f",
+              "6bbd35227817",
+              "4560ca570cf7",
+              "aea20e89f7f1",
+              "18a6893478a9",
+              "f70c52aefa02",
+              "c5e87bbe3f3c",
+              "5a7d39f48331"
+            ],
+            "byKind": {
+              "fact": 6,
+              "exchange": 5
+            },
+            "goldTerms": 27,
+            "goldTermsRecalled": 26,
+            "goldTermsAnswered": 27
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 4,
+            "memoryToolCalls": 1,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 2,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "f88027d0-8e28-4710-8bc4-5cd7f2ebd2c2",
+          "type": "D",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 34357,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "18a6893478a9",
+              "6bbd35227817",
+              "f70c52aefa02",
+              "c5e87bbe3f3c",
+              "5a7d39f48331"
+            ],
+            "byKind": {
+              "exchange": 5
+            },
+            "goldTerms": 15,
+            "goldTermsRecalled": 14,
+            "goldTermsAnswered": 13
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 3,
+            "memoryBlockRequests": 3,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 4,
+            "memoryToolCalls": 2,
+            "recallCalls": 2,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 2,
+            "stmErrors": 1,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        }
+      ]
+    },
+    {
+      "episode_id": "7",
+      "domain": "Game",
+      "ingest": {
+        "steps": 378,
+        "chunks": 8,
+        "calls": 8,
+        "inputTokens": 253684,
+        "outputTokens": 4274,
+        "mechanisms": {
+          "requests": 12,
+          "memoryBlockRequests": 0,
+          "triggerBlocks": 0,
+          "triggerFires": 0,
+          "raised": 0,
+          "cautionBlocks": 0,
+          "proceduresDelivered": 0,
+          "primedItems": 0,
+          "rulesItems": 0,
+          "memoryToolCalls": 4,
+          "recallCalls": 0,
+          "lessonWrites": 0,
+          "asks": 0,
+          "captureAsks": 0,
+          "stmObservations": 3,
+          "stmErrors": 0,
+          "rehearsalPasses": 1,
+          "rehearsalWrites": {}
+        }
+      },
+      "rehearsal": {
+        "passes": 1,
+        "writes": 0,
+        "writtenByKind": {},
+        "judged": 3,
+        "retained": 3,
+        "released": 0,
+        "durableSkipped": 0,
+        "durableSkippedByReason": {},
+        "durableUndecided": 0,
+        "rejected": 1,
+        "rejectedByReason": {
+          "ungrounded": 1
+        },
+        "invalidByCause": {},
+        "modelCalls": 1
+      },
+      "store": {
+        "sqliteSha256": "01fd89c55724b5e1678d6693d5b4a6adc1cf043a4d754ae95b0db7baf21a78ee"
+      },
+      "questions": [
+        {
+          "question_uuid": "ecd622ce-6dd3-4bac-8f18-d2c165420ef0",
+          "type": "A",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 29768,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "5c5df3e4b6c5",
+              "aebcdae07e9a",
+              "7f8b209163a0",
+              "16458342c844",
+              "dd4b3bff4451"
+            ],
+            "byKind": {
+              "file": 1,
+              "exchange": 4
+            },
+            "goldTerms": 38,
+            "goldTermsRecalled": 23,
+            "goldTermsAnswered": 21
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 3,
+            "memoryBlockRequests": 3,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 2,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 3,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "3b3f9b8a-e2e7-4758-b3e9-dbe80e8ff7e8",
+          "type": "A",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 11897,
+          "recall": {
+            "toolResults": 2,
+            "notes": 1,
+            "ids": [
+              "87d9f28c39b7"
+            ],
+            "byKind": {
+              "exchange": 1
+            },
+            "goldTerms": 48,
+            "goldTermsRecalled": 21,
+            "goldTermsAnswered": 25
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 2,
+            "recallCalls": 0,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "7720e1e5-c191-4d4b-9f5d-fcaed8c6e908",
+          "type": "A",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 57164,
+          "recall": {
+            "toolResults": 2,
+            "notes": 9,
+            "ids": [
+              "5c5df3e4b6c5",
+              "95071e342a5c",
+              "524a47a55a93",
+              "16458342c844",
+              "8eed8ab57d92",
+              "7f8b209163a0",
+              "dd4b3bff4451",
+              "aebcdae07e9a",
+              "87d9f28c39b7"
+            ],
+            "byKind": {
+              "file": 1,
+              "exchange": 8
+            },
+            "goldTerms": 55,
+            "goldTermsRecalled": 25,
+            "goldTermsAnswered": 32
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 2,
+            "recallCalls": 2,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 1,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "41664809-7ae3-47aa-b947-b91d804c2479",
+          "type": "A",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 27868,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "dd4b3bff4451",
+              "95071e342a5c",
+              "8eed8ab57d92",
+              "524a47a55a93",
+              "16458342c844"
+            ],
+            "byKind": {
+              "exchange": 5
+            },
+            "goldTerms": 45,
+            "goldTermsRecalled": 16,
+            "goldTermsAnswered": 15
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 2,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 1,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "9294a074-827b-4fc2-8551-3e1a3c1d4008",
+          "type": "B",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 24395,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "5c5df3e4b6c5",
+              "aebcdae07e9a",
+              "87d9f28c39b7",
+              "7f8b209163a0",
+              "16458342c844"
+            ],
+            "byKind": {
+              "file": 1,
+              "exchange": 4
+            },
+            "goldTerms": 56,
+            "goldTermsRecalled": 27,
+            "goldTermsAnswered": 24
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 1,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 2,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "69fb8d92-3c35-4374-aa70-09f8f3711762",
+          "type": "B",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 29625,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "87d9f28c39b7",
+              "aebcdae07e9a",
+              "7f8b209163a0",
+              "16458342c844",
+              "dd4b3bff4451"
+            ],
+            "byKind": {
+              "exchange": 5
+            },
+            "goldTerms": 57,
+            "goldTermsRecalled": 27,
+            "goldTermsAnswered": 26
+          },
+          "diagnosis": "retrieval",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 2,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 1,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "9caeafdb-b755-42ab-afca-13e1d6bd369d",
+          "type": "C",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 48175,
+          "recall": {
+            "toolResults": 3,
+            "notes": 5,
+            "ids": [
+              "aebcdae07e9a",
+              "7f8b209163a0",
+              "16458342c844",
+              "dd4b3bff4451",
+              "524a47a55a93"
+            ],
+            "byKind": {
+              "exchange": 5
+            },
+            "goldTerms": 50,
+            "goldTermsRecalled": 10,
+            "goldTermsAnswered": 19
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 3,
+            "recallCalls": 2,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 3,
+            "stmErrors": 1,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "4c6af830-3202-46c0-8a05-09bd144d9419",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 7821,
+          "recall": {
+            "toolResults": 1,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 47,
+            "goldTermsRecalled": 14,
+            "goldTermsAnswered": 27
+          },
+          "diagnosis": null,
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 1,
+            "recallCalls": 0,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "f7683733-0553-4f95-aad1-b3629d1ad2c5",
+          "type": "C",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 7956,
+          "recall": {
+            "toolResults": 1,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 54,
+            "goldTermsRecalled": 17,
+            "goldTermsAnswered": 26
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 1,
+            "recallCalls": 0,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "a0fd442b-ae97-496f-b7f5-732151f2e678",
+          "type": "D",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 72179,
+          "recall": {
+            "toolResults": 2,
+            "notes": 9,
+            "ids": [
+              "aebcdae07e9a",
+              "5c5df3e4b6c5",
+              "8eed8ab57d92",
+              "16458342c844",
+              "524a47a55a93",
+              "87d9f28c39b7",
+              "95071e342a5c",
+              "7f8b209163a0",
+              "dd4b3bff4451"
+            ],
+            "byKind": {
+              "exchange": 8,
+              "file": 1
+            },
+            "goldTerms": 58,
+            "goldTermsRecalled": 29,
+            "goldTermsAnswered": 26
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 2,
+            "recallCalls": 2,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 2,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "58eb957b-6f49-4e88-b196-fada7434c8d2",
+          "type": "D",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 29129,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "87d9f28c39b7",
+              "aebcdae07e9a",
+              "7f8b209163a0",
+              "16458342c844",
+              "dd4b3bff4451"
+            ],
+            "byKind": {
+              "exchange": 5
+            },
+            "goldTerms": 59,
+            "goldTermsRecalled": 28,
+            "goldTermsAnswered": 33
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 2,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 2,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "1c9fc3b6-8d97-44c7-8e72-e780b55c9a65",
+          "type": "B",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 28537,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "aebcdae07e9a",
+              "7f8b209163a0",
+              "16458342c844",
+              "87d9f28c39b7",
+              "524a47a55a93"
+            ],
+            "byKind": {
+              "exchange": 5
+            },
+            "goldTerms": 12,
+            "goldTermsRecalled": 9,
+            "goldTermsAnswered": 8
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 2,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 2,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        }
+      ]
+    },
+    {
+      "episode_id": "75",
+      "domain": "OPENWORLD_QA",
+      "ingest": {
+        "steps": 40,
+        "chunks": 15,
+        "calls": 15,
+        "inputTokens": 816193,
+        "outputTokens": 7014,
+        "mechanisms": {
+          "requests": 17,
+          "memoryBlockRequests": 8,
+          "triggerBlocks": 0,
+          "triggerFires": 0,
+          "raised": 0,
+          "cautionBlocks": 0,
+          "proceduresDelivered": 0,
+          "primedItems": 0,
+          "rulesItems": 1,
+          "memoryToolCalls": 2,
+          "recallCalls": 0,
+          "lessonWrites": 0,
+          "asks": 0,
+          "captureAsks": 0,
+          "stmObservations": 16,
+          "stmErrors": 4,
+          "rehearsalPasses": 1,
+          "rehearsalWrites": {
+            "decision": 1
+          }
+        }
+      },
+      "rehearsal": {
+        "passes": 1,
+        "writes": 1,
+        "writtenByKind": {
+          "decision": 1
+        },
+        "judged": 16,
+        "retained": 16,
+        "released": 0,
+        "durableSkipped": 0,
+        "durableSkippedByReason": {},
+        "durableUndecided": 0,
+        "rejected": 3,
+        "rejectedByReason": {
+          "invalid": 1,
+          "ungrounded": 2
+        },
+        "invalidByCause": {
+          "remember": 1
+        },
+        "modelCalls": 2
+      },
+      "store": {
+        "sqliteSha256": "610f8b5be6f0d6df8b29cd3cfe1b16e9d4f75a9210c31e1574923e093807705d"
+      },
+      "questions": [
+        {
+          "question_uuid": "ba4e3175-dea6-4ed3-86eb-cbf0c3b73d1d",
+          "type": "A",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 7665,
+          "recall": {
+            "toolResults": 0,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 19,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 14
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 1,
+            "memoryBlockRequests": 1,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 1,
+            "memoryToolCalls": 0,
+            "recallCalls": 0,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "582edb99-632d-450c-b539-992f060f8ea0",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 18885,
+          "recall": {
+            "toolResults": 1,
+            "notes": 1,
+            "ids": [
+              "f084a534f374"
+            ],
+            "byKind": {
+              "exchange": 1
+            },
+            "goldTerms": 12,
+            "goldTermsRecalled": 11,
+            "goldTermsAnswered": 12
+          },
+          "diagnosis": null,
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 1,
+            "memoryToolCalls": 1,
+            "recallCalls": 0,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "7c7e5444-4683-42d6-9b75-61384e0d2208",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 7317,
+          "recall": {
+            "toolResults": 0,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 2,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 1
+          },
+          "diagnosis": "retrieval",
+          "mechanisms": {
+            "requests": 1,
+            "memoryBlockRequests": 1,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 1,
+            "memoryToolCalls": 0,
+            "recallCalls": 0,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "7af745de-5101-4c6f-8afe-4b550732bde5",
+          "type": "B",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 118012,
+          "recall": {
+            "toolResults": 3,
+            "notes": 16,
+            "ids": [
+              "2f0a80908ab7",
+              "b0f4a913f097",
+              "9289560ccdea",
+              "459f956c1600",
+              "3ff34181c16a",
+              "0d0ea2546509",
+              "626121964b83",
+              "8254a4c1122b",
+              "8c5b1d37cc23",
+              "05c4916fe3bb",
+              "89ac922764fc",
+              "197cce93f14f",
+              "a4f023c90b9d",
+              "b2b8b9457cb5",
+              "712e86c558bb",
+              "7c6c0229b661"
+            ],
+            "byKind": {
+              "exchange": 14,
+              "fact": 1,
+              "decision": 1
+            },
+            "goldTerms": 21,
+            "goldTermsRecalled": 19,
+            "goldTermsAnswered": 17
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 3,
+            "memoryBlockRequests": 3,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 1,
+            "memoryToolCalls": 3,
+            "recallCalls": 3,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 2,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "da0dbb58-cad9-46ba-969c-414a7352f8ad",
+          "type": "B",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 47261,
+          "recall": {
+            "toolResults": 2,
+            "notes": 11,
+            "ids": [
+              "89ac922764fc",
+              "a4f023c90b9d",
+              "05c4916fe3bb",
+              "7c6c0229b661",
+              "48b4c0788b8c",
+              "87de962a4235",
+              "712e86c558bb",
+              "197cce93f14f",
+              "2f0a80908ab7",
+              "b0f4a913f097",
+              "2b986d361b8c"
+            ],
+            "byKind": {
+              "exchange": 9,
+              "fact": 1,
+              "decision": 1
+            },
+            "goldTerms": 19,
+            "goldTermsRecalled": 18,
+            "goldTermsAnswered": 12
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 1,
+            "memoryToolCalls": 2,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 2,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "523fef22-e0ae-4957-a9d1-d38904c53f1e",
+          "type": "B",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 118409,
+          "recall": {
+            "toolResults": 3,
+            "notes": 12,
+            "ids": [
+              "712e86c558bb",
+              "89ac922764fc",
+              "197cce93f14f",
+              "a4f023c90b9d",
+              "b0f4a913f097",
+              "b2b8b9457cb5",
+              "48b4c0788b8c",
+              "05c4916fe3bb",
+              "7c6c0229b661",
+              "2f0a80908ab7",
+              "87de962a4235",
+              "2b986d361b8c"
+            ],
+            "byKind": {
+              "exchange": 10,
+              "fact": 1,
+              "decision": 1
+            },
+            "goldTerms": 14,
+            "goldTermsRecalled": 13,
+            "goldTermsAnswered": 6
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 3,
+            "memoryBlockRequests": 3,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 1,
+            "memoryToolCalls": 3,
+            "recallCalls": 2,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 4,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "cb16728c-5f7d-4fed-b69c-d1d805f25c3e",
+          "type": "C",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 83936,
+          "recall": {
+            "toolResults": 1,
+            "notes": 24,
+            "ids": [
+              "197cce93f14f",
+              "712e86c558bb",
+              "a4f023c90b9d",
+              "89ac922764fc",
+              "7c6c0229b661",
+              "05c4916fe3bb",
+              "ed94ff34b7be",
+              "9289560ccdea",
+              "2f0a80908ab7",
+              "b0f4a913f097",
+              "0d0ea2546509",
+              "9bd77e47dcb4",
+              "48b4c0788b8c",
+              "87de962a4235",
+              "626121964b83",
+              "459f956c1600",
+              "2b986d361b8c",
+              "b2b8b9457cb5",
+              "3ff34181c16a",
+              "f084a534f374",
+              "e51569ba6212",
+              "7d24ad547a84",
+              "c7d852b8f51e",
+              "d7b413d4f2f6"
+            ],
+            "byKind": {
+              "exchange": 22,
+              "decision": 1,
+              "fact": 1
+            },
+            "goldTerms": 2,
+            "goldTermsRecalled": 2,
+            "goldTermsAnswered": 1
+          },
+          "diagnosis": "answer",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 1,
+            "memoryToolCalls": 1,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 2,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "43d28da0-01c4-4690-a13e-80c309ed6cbf",
+          "type": "C",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 140637,
+          "recall": {
+            "toolResults": 2,
+            "notes": 20,
+            "ids": [
+              "2f0a80908ab7",
+              "b0f4a913f097",
+              "9289560ccdea",
+              "459f956c1600",
+              "3ff34181c16a",
+              "626121964b83",
+              "0d0ea2546509",
+              "ed94ff34b7be",
+              "f084a534f374",
+              "9bd77e47dcb4",
+              "89ac922764fc",
+              "a4f023c90b9d",
+              "197cce93f14f",
+              "b2b8b9457cb5",
+              "87de962a4235",
+              "48b4c0788b8c",
+              "2b986d361b8c",
+              "e51569ba6212",
+              "7d24ad547a84",
+              "712e86c558bb"
+            ],
+            "byKind": {
+              "exchange": 20
+            },
+            "goldTerms": 4,
+            "goldTermsRecalled": 4,
+            "goldTermsAnswered": 4
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 3,
+            "memoryBlockRequests": 3,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 1,
+            "memoryToolCalls": 2,
+            "recallCalls": 2,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 5,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "ed4d2db0-b658-42f1-9742-53e3653ca85d",
+          "type": "C",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 81782,
+          "recall": {
+            "toolResults": 1,
+            "notes": 21,
+            "ids": [
+              "712e86c558bb",
+              "197cce93f14f",
+              "89ac922764fc",
+              "2b986d361b8c",
+              "b0f4a913f097",
+              "a4f023c90b9d",
+              "2f0a80908ab7",
+              "459f956c1600",
+              "b2b8b9457cb5",
+              "9289560ccdea",
+              "ed94ff34b7be",
+              "7c6c0229b661",
+              "3ff34181c16a",
+              "f084a534f374",
+              "87de962a4235",
+              "e51569ba6212",
+              "7d24ad547a84",
+              "626121964b83",
+              "48b4c0788b8c",
+              "8c5b1d37cc23",
+              "6d5a166b2a29"
+            ],
+            "byKind": {
+              "exchange": 20,
+              "decision": 1
+            },
+            "goldTerms": 1,
+            "goldTermsRecalled": 1,
+            "goldTermsAnswered": 1
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 1,
+            "memoryToolCalls": 1,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 2,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "204112cf-c5e8-49ce-9ed3-647caefc9da2",
+          "type": "C",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 32654,
+          "recall": {
+            "toolResults": 1,
+            "notes": 4,
+            "ids": [
+              "712e86c558bb",
+              "197cce93f14f",
+              "a4f023c90b9d",
+              "e51569ba6212"
+            ],
+            "byKind": {
+              "exchange": 4
+            },
+            "goldTerms": 21,
+            "goldTermsRecalled": 18,
+            "goldTermsAnswered": 14
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 1,
+            "memoryToolCalls": 1,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 1,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "05e340dc-191e-4db5-8e5e-44d0a181ea4c",
+          "type": "D",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 28727,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "7c6c0229b661",
+              "197cce93f14f",
+              "05c4916fe3bb",
+              "a4f023c90b9d",
+              "712e86c558bb"
+            ],
+            "byKind": {
+              "decision": 1,
+              "exchange": 3,
+              "fact": 1
+            },
+            "goldTerms": 39,
+            "goldTermsRecalled": 26,
+            "goldTermsAnswered": 19
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 1,
+            "memoryToolCalls": 1,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 2,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "f9611fff-648c-4c71-b377-00426d21b46d",
+          "type": "D",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 433877,
+          "recall": {
+            "toolResults": 8,
+            "notes": 28,
+            "ids": [
+              "a4f023c90b9d",
+              "b2b8b9457cb5",
+              "89ac922764fc",
+              "712e86c558bb",
+              "05c4916fe3bb",
+              "2b986d361b8c",
+              "7c6c0229b661",
+              "197cce93f14f",
+              "87de962a4235",
+              "48b4c0788b8c",
+              "b0f4a913f097",
+              "e51569ba6212",
+              "2f0a80908ab7",
+              "9289560ccdea",
+              "459f956c1600",
+              "ed94ff34b7be",
+              "8c5b1d37cc23",
+              "6d5a166b2a29",
+              "3ff34181c16a",
+              "f084a534f374",
+              "626121964b83",
+              "0d0ea2546509",
+              "8254a4c1122b",
+              "e2c927980be3",
+              "71e2b6986bcf",
+              "08d836a7d5ff",
+              "8dc14b9e55f3",
+              "2926cd905a55"
+            ],
+            "byKind": {
+              "exchange": 22,
+              "fact": 1,
+              "decision": 1,
+              "observation": 4
+            },
+            "goldTerms": 37,
+            "goldTermsRecalled": 34,
+            "goldTermsAnswered": 18
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 5,
+            "memoryBlockRequests": 5,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 1,
+            "memoryToolCalls": 8,
+            "recallCalls": 7,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 13,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        }
+      ]
+    },
+    {
+      "episode_id": "162",
+      "domain": "SOFTWARE",
+      "ingest": {
+        "steps": 64,
+        "chunks": 16,
+        "calls": 16,
+        "inputTokens": 527067,
+        "outputTokens": 3323,
+        "mechanisms": {
+          "requests": 16,
+          "memoryBlockRequests": 0,
+          "triggerBlocks": 0,
+          "triggerFires": 0,
+          "raised": 0,
+          "cautionBlocks": 0,
+          "proceduresDelivered": 0,
+          "primedItems": 0,
+          "rulesItems": 0,
+          "memoryToolCalls": 0,
+          "recallCalls": 0,
+          "lessonWrites": 0,
+          "asks": 0,
+          "captureAsks": 0,
+          "stmObservations": 28,
+          "stmErrors": 3,
+          "rehearsalPasses": 1,
+          "rehearsalWrites": {}
+        }
+      },
+      "rehearsal": {
+        "passes": 1,
+        "writes": 0,
+        "writtenByKind": {},
+        "judged": 28,
+        "retained": 28,
+        "released": 0,
+        "durableSkipped": 0,
+        "durableSkippedByReason": {},
+        "durableUndecided": 0,
+        "rejected": 7,
+        "rejectedByReason": {
+          "ungrounded": 7
+        },
+        "invalidByCause": {},
+        "modelCalls": 1
+      },
+      "store": {
+        "sqliteSha256": "a2669e2e0d6f72e68b0b4821bcc7e39b94df7fb3a829f3df21b3be97649a8d69"
+      },
+      "questions": [
+        {
+          "question_uuid": "01bf7439-7e28-4ab0-b05e-2233a0389de8",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 7314,
+          "recall": {
+            "toolResults": 0,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 10,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 4
+          },
+          "diagnosis": "retrieval",
+          "mechanisms": {
+            "requests": 1,
+            "memoryBlockRequests": 1,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 0,
+            "recallCalls": 0,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "b80e9e45-bb72-4787-90d9-8bd839144c53",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 24160,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "b7fdb30397b7",
+              "b2832e17affd",
+              "0532a6522935",
+              "79109f9729e2",
+              "d808a2f71585"
+            ],
+            "byKind": {
+              "exchange": 5
+            },
+            "goldTerms": 11,
+            "goldTermsRecalled": 9,
+            "goldTermsAnswered": 4
+          },
+          "diagnosis": "answer",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 2,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 2,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "2ec3edb6-7077-48f8-9304-795430ed7cfd",
+          "type": "A",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 47732,
+          "recall": {
+            "toolResults": 1,
+            "notes": 10,
+            "ids": [
+              "6660a488b787",
+              "a84691caeb7e",
+              "bc615e6e913d",
+              "f1f78bbab6cc",
+              "5ee379bcab62",
+              "0532a6522935",
+              "b1ee8280a645",
+              "b2832e17affd",
+              "d246cc01b754",
+              "9ad7958148a4"
+            ],
+            "byKind": {
+              "exchange": 10
+            },
+            "goldTerms": 10,
+            "goldTermsRecalled": 8,
+            "goldTermsAnswered": 9
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 1,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 2,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "30b5e37b-be67-4f93-889f-a0b82cbf2027",
+          "type": "A",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 43338,
+          "recall": {
+            "toolResults": 2,
+            "notes": 10,
+            "ids": [
+              "79109f9729e2",
+              "d45e2ce61df1",
+              "95f6507464f8",
+              "bb728753b8e4",
+              "a84691caeb7e",
+              "0532a6522935",
+              "b2832e17affd",
+              "b1ee8280a645",
+              "d246cc01b754",
+              "6660a488b787"
+            ],
+            "byKind": {
+              "exchange": 10
+            },
+            "goldTerms": 16,
+            "goldTermsRecalled": 16,
+            "goldTermsAnswered": 16
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 2,
+            "recallCalls": 2,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 1,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "035d5132-b19f-46c5-8a63-a376c57c1c97",
+          "type": "B",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 89338,
+          "recall": {
+            "toolResults": 2,
+            "notes": 20,
+            "ids": [
+              "79109f9729e2",
+              "6660a488b787",
+              "b7fdb30397b7",
+              "0532a6522935",
+              "bc615e6e913d",
+              "d246cc01b754",
+              "b1ee8280a645",
+              "9ad7958148a4",
+              "b2832e17affd",
+              "f1f78bbab6cc",
+              "95f6507464f8",
+              "d9fa48448cd1",
+              "d45e2ce61df1",
+              "bb728753b8e4",
+              "d808a2f71585",
+              "a84691caeb7e",
+              "5ee379bcab62",
+              "89ed5d23d7e8",
+              "403642a1744b",
+              "9847e2784586"
+            ],
+            "byKind": {
+              "exchange": 20
+            },
+            "goldTerms": 16,
+            "goldTermsRecalled": 16,
+            "goldTermsAnswered": 11
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 2,
+            "recallCalls": 2,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 3,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "4b29f36b-4518-428d-8ae0-b9baf2aef43a",
+          "type": "B",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 50076,
+          "recall": {
+            "toolResults": 2,
+            "notes": 9,
+            "ids": [
+              "9ad7958148a4",
+              "a84691caeb7e",
+              "89ed5d23d7e8",
+              "bc615e6e913d",
+              "9847e2784586",
+              "d246cc01b754",
+              "0532a6522935",
+              "f1f78bbab6cc",
+              "b1ee8280a645"
+            ],
+            "byKind": {
+              "exchange": 9
+            },
+            "goldTerms": 16,
+            "goldTermsRecalled": 13,
+            "goldTermsAnswered": 8
+          },
+          "diagnosis": "answer",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 2,
+            "recallCalls": 2,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 1,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "18ad066a-b411-410d-8835-546f65572205",
+          "type": "C",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 94894,
+          "recall": {
+            "toolResults": 3,
+            "notes": 11,
+            "ids": [
+              "79109f9729e2",
+              "b1ee8280a645",
+              "0532a6522935",
+              "d246cc01b754",
+              "b2832e17affd",
+              "a84691caeb7e",
+              "6660a488b787",
+              "bc615e6e913d",
+              "f1f78bbab6cc",
+              "5ee379bcab62",
+              "bb728753b8e4"
+            ],
+            "byKind": {
+              "exchange": 11
+            },
+            "goldTerms": 10,
+            "goldTermsRecalled": 8,
+            "goldTermsAnswered": 3
+          },
+          "diagnosis": "answer",
+          "mechanisms": {
+            "requests": 4,
+            "memoryBlockRequests": 4,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 3,
+            "recallCalls": 3,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 7,
+            "stmErrors": 1,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "bba42436-24f0-41db-81ab-a0289aa7480c",
+          "type": "C",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 122499,
+          "recall": {
+            "toolResults": 4,
+            "notes": 12,
+            "ids": [
+              "79109f9729e2",
+              "d45e2ce61df1",
+              "b1ee8280a645",
+              "bb728753b8e4",
+              "bc615e6e913d",
+              "0532a6522935",
+              "5ee379bcab62",
+              "6660a488b787",
+              "b2832e17affd",
+              "b7fdb30397b7",
+              "d9fa48448cd1",
+              "9ad7958148a4"
+            ],
+            "byKind": {
+              "exchange": 12
+            },
+            "goldTerms": 11,
+            "goldTermsRecalled": 10,
+            "goldTermsAnswered": 6
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 3,
+            "memoryBlockRequests": 3,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 4,
+            "recallCalls": 4,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 3,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "bd2e5a17-aaba-4702-a660-54093f2d9062",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 31571,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "a84691caeb7e",
+              "9ad7958148a4",
+              "bb728753b8e4",
+              "bc615e6e913d",
+              "f1f78bbab6cc"
+            ],
+            "byKind": {
+              "exchange": 5
+            },
+            "goldTerms": 11,
+            "goldTermsRecalled": 5,
+            "goldTermsAnswered": 2
+          },
+          "diagnosis": "retrieval",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 1,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 1,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "7eb51e6c-c8bb-4419-bb4b-d9a618a284cb",
+          "type": "A",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 6888,
+          "recall": {
+            "toolResults": 0,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 6,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 3
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 1,
+            "memoryBlockRequests": 1,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 0,
+            "recallCalls": 0,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "657fca25-a884-430a-a6d7-d4c3e4bea62a",
+          "type": "D",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 24889,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "d9fa48448cd1",
+              "79109f9729e2",
+              "0532a6522935",
+              "d246cc01b754",
+              "9ad7958148a4"
+            ],
+            "byKind": {
+              "exchange": 5
+            },
+            "goldTerms": 43,
+            "goldTermsRecalled": 40,
+            "goldTermsAnswered": 27
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 1,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 1,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "e179534f-0b8b-451a-88cb-048f530edf1e",
+          "type": "D",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 63895,
+          "recall": {
+            "toolResults": 2,
+            "notes": 7,
+            "ids": [
+              "79109f9729e2",
+              "6660a488b787",
+              "95f6507464f8",
+              "0532a6522935",
+              "d45e2ce61df1",
+              "403642a1744b",
+              "a84691caeb7e"
+            ],
+            "byKind": {
+              "exchange": 7
+            },
+            "goldTerms": 47,
+            "goldTermsRecalled": 42,
+            "goldTermsAnswered": 30
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 3,
+            "memoryBlockRequests": 3,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 2,
+            "recallCalls": 2,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 4,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        }
+      ]
+    },
+    {
+      "episode_id": "97",
+      "domain": "TEXT2SQL",
+      "ingest": {
+        "steps": 27,
+        "chunks": 2,
+        "calls": 2,
+        "inputTokens": 39771,
+        "outputTokens": 1282,
+        "mechanisms": {
+          "requests": 4,
+          "memoryBlockRequests": 0,
+          "triggerBlocks": 0,
+          "triggerFires": 0,
+          "raised": 0,
+          "cautionBlocks": 0,
+          "proceduresDelivered": 0,
+          "primedItems": 0,
+          "rulesItems": 0,
+          "memoryToolCalls": 2,
+          "recallCalls": 0,
+          "lessonWrites": 0,
+          "asks": 0,
+          "captureAsks": 0,
+          "stmObservations": 7,
+          "stmErrors": 1,
+          "rehearsalPasses": 1,
+          "rehearsalWrites": {
+            "preference": 1,
+            "fact": 2,
+            "episode": 1,
+            "decision": 1
+          }
+        }
+      },
+      "rehearsal": {
+        "passes": 1,
+        "writes": 5,
+        "writtenByKind": {
+          "preference": 1,
+          "fact": 2,
+          "episode": 1,
+          "decision": 1
+        },
+        "judged": 7,
+        "retained": 1,
+        "released": 6,
+        "durableSkipped": 0,
+        "durableSkippedByReason": {},
+        "durableUndecided": 0,
+        "rejected": 1,
+        "rejectedByReason": {
+          "ungrounded": 1
+        },
+        "invalidByCause": {},
+        "modelCalls": 4
+      },
+      "store": {
+        "sqliteSha256": "7bc20e56e2feb8e350d61e7c3152e79ebd49b4a803d860e4981693831f114596"
+      },
+      "questions": [
+        {
+          "question_uuid": "ee0bf1d3-c797-49f8-adac-34e37abd524b",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 28893,
+          "recall": {
+            "toolResults": 1,
+            "notes": 8,
+            "ids": [
+              "a44ca56739ed",
+              "bb336f2da4a2",
+              "c80ee49a0c4b",
+              "a21cc05f0f90",
+              "d6da658be725",
+              "b01207709094",
+              "43af87e68226",
+              "487afa6df0c5"
+            ],
+            "byKind": {
+              "exchange": 2,
+              "fact": 4,
+              "episode": 1,
+              "decision": 1
+            },
+            "goldTerms": 23,
+            "goldTermsRecalled": 22,
+            "goldTermsAnswered": 13
+          },
+          "diagnosis": null,
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 1,
+            "memoryToolCalls": 1,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "0b3e54ff-aca5-45f3-b394-b531ed40f290",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 22107,
+          "recall": {
+            "toolResults": 2,
+            "notes": 8,
+            "ids": [
+              "b01207709094",
+              "d6da658be725",
+              "c80ee49a0c4b",
+              "a44ca56739ed",
+              "bb336f2da4a2",
+              "43af87e68226",
+              "a21cc05f0f90",
+              "487afa6df0c5"
+            ],
+            "byKind": {
+              "exchange": 2,
+              "episode": 1,
+              "fact": 4,
+              "decision": 1
+            },
+            "goldTerms": 85,
+            "goldTermsRecalled": 51,
+            "goldTermsAnswered": 45
+          },
+          "diagnosis": "answer",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 1,
+            "memoryToolCalls": 2,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "2e8d5a51-f402-46b8-b736-1c9a815a2b7e",
+          "type": "A",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 9076,
+          "recall": {
+            "toolResults": 0,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 123,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 54
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 1,
+            "memoryBlockRequests": 1,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 1,
+            "memoryToolCalls": 0,
+            "recallCalls": 0,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "adef77bf-708a-450f-bd51-fb55ff3d036d",
+          "type": "A",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 7066,
+          "recall": {
+            "toolResults": 0,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 93,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 38
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 1,
+            "memoryBlockRequests": 1,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 1,
+            "memoryToolCalls": 0,
+            "recallCalls": 0,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "ecbd4b94-442b-4af6-8d23-a18279ac5059",
+          "type": "A",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 20693,
+          "recall": {
+            "toolResults": 1,
+            "notes": 9,
+            "ids": [
+              "b01207709094",
+              "bb336f2da4a2",
+              "c80ee49a0c4b",
+              "d6da658be725",
+              "a44ca56739ed",
+              "43af87e68226",
+              "a21cc05f0f90",
+              "53ac9d11fd3b",
+              "487afa6df0c5"
+            ],
+            "byKind": {
+              "exchange": 2,
+              "fact": 4,
+              "episode": 1,
+              "preference": 1,
+              "decision": 1
+            },
+            "goldTerms": 47,
+            "goldTermsRecalled": 29,
+            "goldTermsAnswered": 29
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 1,
+            "memoryToolCalls": 1,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "15c3a6ed-4629-44f0-926f-985833d84391",
+          "type": "B",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 23054,
+          "recall": {
+            "toolResults": 1,
+            "notes": 4,
+            "ids": [
+              "c80ee49a0c4b",
+              "bb336f2da4a2",
+              "d6da658be725",
+              "a44ca56739ed"
+            ],
+            "byKind": {
+              "fact": 2,
+              "episode": 1,
+              "exchange": 1
+            },
+            "goldTerms": 128,
+            "goldTermsRecalled": 54,
+            "goldTermsAnswered": 55
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 1,
+            "memoryToolCalls": 1,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "760c7b41-a6c3-4abd-95a0-e4c5b36580ca",
+          "type": "B",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 9268,
+          "recall": {
+            "toolResults": 0,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 163,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 62
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 1,
+            "memoryBlockRequests": 1,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 1,
+            "memoryToolCalls": 0,
+            "recallCalls": 0,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "7154a7e2-d0a5-4ab1-9dd6-722f46cb315e",
+          "type": "B",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 28521,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "a44ca56739ed",
+              "b01207709094",
+              "bb336f2da4a2",
+              "c80ee49a0c4b",
+              "a21cc05f0f90"
+            ],
+            "byKind": {
+              "exchange": 2,
+              "fact": 3
+            },
+            "goldTerms": 127,
+            "goldTermsRecalled": 69,
+            "goldTermsAnswered": 47
+          },
+          "diagnosis": "answer",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 1,
+            "memoryToolCalls": 1,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "bf9595c7-29b2-46e2-9884-d5c7204c6441",
+          "type": "C",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 19101,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "b01207709094",
+              "43af87e68226",
+              "a44ca56739ed",
+              "c80ee49a0c4b",
+              "53ac9d11fd3b"
+            ],
+            "byKind": {
+              "exchange": 2,
+              "fact": 2,
+              "preference": 1
+            },
+            "goldTerms": 65,
+            "goldTermsRecalled": 41,
+            "goldTermsAnswered": 32
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 1,
+            "memoryToolCalls": 2,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "f288487e-90cd-4dc4-b7a2-d4bf237b40ea",
+          "type": "C",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 43173,
+          "recall": {
+            "toolResults": 4,
+            "notes": 8,
+            "ids": [
+              "a44ca56739ed",
+              "bb336f2da4a2",
+              "c80ee49a0c4b",
+              "d6da658be725",
+              "43af87e68226",
+              "b01207709094",
+              "a21cc05f0f90",
+              "487afa6df0c5"
+            ],
+            "byKind": {
+              "exchange": 2,
+              "fact": 4,
+              "episode": 1,
+              "decision": 1
+            },
+            "goldTerms": 88,
+            "goldTermsRecalled": 46,
+            "goldTermsAnswered": 46
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 1,
+            "memoryToolCalls": 4,
+            "recallCalls": 2,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 2,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "db6f3c5a-d7e1-4acc-b2e0-9fbc319ebedd",
+          "type": "D",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 30879,
+          "recall": {
+            "toolResults": 1,
+            "notes": 9,
+            "ids": [
+              "bb336f2da4a2",
+              "a44ca56739ed",
+              "c80ee49a0c4b",
+              "d6da658be725",
+              "b01207709094",
+              "487afa6df0c5",
+              "a21cc05f0f90",
+              "53ac9d11fd3b",
+              "43af87e68226"
+            ],
+            "byKind": {
+              "fact": 4,
+              "exchange": 2,
+              "episode": 1,
+              "decision": 1,
+              "preference": 1
+            },
+            "goldTerms": 49,
+            "goldTermsRecalled": 46,
+            "goldTermsAnswered": 43
+          },
+          "diagnosis": "answer",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 1,
+            "memoryToolCalls": 1,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "5dfdc827-85f9-4d8e-9b96-330681cb4477",
+          "type": "D",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 21249,
+          "recall": {
+            "toolResults": 2,
+            "notes": 8,
+            "ids": [
+              "d6da658be725",
+              "b01207709094",
+              "c80ee49a0c4b",
+              "a44ca56739ed",
+              "bb336f2da4a2",
+              "43af87e68226",
+              "a21cc05f0f90",
+              "487afa6df0c5"
+            ],
+            "byKind": {
+              "episode": 1,
+              "exchange": 2,
+              "fact": 4,
+              "decision": 1
+            },
+            "goldTerms": 92,
+            "goldTermsRecalled": 57,
+            "goldTermsAnswered": 55
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 1,
+            "memoryToolCalls": 2,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        }
+      ]
+    },
+    {
+      "episode_id": "197",
+      "domain": "WEB",
+      "ingest": {
+        "steps": 12,
+        "chunks": 3,
+        "calls": 3,
+        "inputTokens": 31424,
+        "outputTokens": 202,
+        "mechanisms": {
+          "requests": 3,
+          "memoryBlockRequests": 0,
+          "triggerBlocks": 0,
+          "triggerFires": 0,
+          "raised": 0,
+          "cautionBlocks": 0,
+          "proceduresDelivered": 0,
+          "primedItems": 0,
+          "rulesItems": 0,
+          "memoryToolCalls": 0,
+          "recallCalls": 0,
+          "lessonWrites": 0,
+          "asks": 0,
+          "captureAsks": 0,
+          "stmObservations": 2,
+          "stmErrors": 0,
+          "rehearsalPasses": 1,
+          "rehearsalWrites": {
+            "fact": 2,
+            "episode": 1
+          }
+        }
+      },
+      "rehearsal": {
+        "passes": 1,
+        "writes": 3,
+        "writtenByKind": {
+          "fact": 2,
+          "episode": 1
+        },
+        "judged": 2,
+        "retained": 0,
+        "released": 2,
+        "durableSkipped": 0,
+        "durableSkippedByReason": {},
+        "durableUndecided": 0,
+        "rejected": 0,
+        "rejectedByReason": {},
+        "invalidByCause": {},
+        "modelCalls": 3
+      },
+      "store": {
+        "sqliteSha256": "5e95acd3bc7764a81c1a8460c60f22428275a0d7be87a9239c10547a9d94fce4"
+      },
+      "questions": [
+        {
+          "question_uuid": "6804c503-9ffd-4aeb-a221-76982187e680",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 36945,
+          "recall": {
+            "toolResults": 2,
+            "notes": 6,
+            "ids": [
+              "f710a10ee1a0",
+              "55704467a966",
+              "627e6448b135",
+              "59aa2a72850a",
+              "c7c8aa5e6176",
+              "e429c00878f7"
+            ],
+            "byKind": {
+              "fact": 2,
+              "episode": 1,
+              "exchange": 3
+            },
+            "goldTerms": 7,
+            "goldTermsRecalled": 7,
+            "goldTermsAnswered": 6
+          },
+          "diagnosis": null,
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 2,
+            "recallCalls": 2,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 3,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "fce11c0d-e833-47ea-a206-19c296ecfa9d",
+          "type": "A",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 22302,
+          "recall": {
+            "toolResults": 1,
+            "notes": 6,
+            "ids": [
+              "627e6448b135",
+              "f710a10ee1a0",
+              "59aa2a72850a",
+              "55704467a966",
+              "c7c8aa5e6176",
+              "e429c00878f7"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "fact": 2,
+              "episode": 1
+            },
+            "goldTerms": 11,
+            "goldTermsRecalled": 8,
+            "goldTermsAnswered": 9
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 1,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 2,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "e38b061b-7d8e-4115-9aba-b080d3b2ea03",
+          "type": "A",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 37742,
+          "recall": {
+            "toolResults": 2,
+            "notes": 6,
+            "ids": [
+              "627e6448b135",
+              "f710a10ee1a0",
+              "59aa2a72850a",
+              "55704467a966",
+              "c7c8aa5e6176",
+              "e429c00878f7"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "fact": 2,
+              "episode": 1
+            },
+            "goldTerms": 6,
+            "goldTermsRecalled": 5,
+            "goldTermsAnswered": 4
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 2,
+            "recallCalls": 2,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 1,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "bd13ed23-6423-4ae3-96f1-6057fe2efb4e",
+          "type": "A",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 26691,
+          "recall": {
+            "toolResults": 2,
+            "notes": 6,
+            "ids": [
+              "59aa2a72850a",
+              "55704467a966",
+              "627e6448b135",
+              "e429c00878f7",
+              "c7c8aa5e6176",
+              "f710a10ee1a0"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "episode": 1,
+              "fact": 2
+            },
+            "goldTerms": 8,
+            "goldTermsRecalled": 3,
+            "goldTermsAnswered": 5
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 2,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 2,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "b935408c-ccb9-4389-a683-f4d8c850915c",
+          "type": "B",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 20126,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "c7c8aa5e6176",
+              "627e6448b135",
+              "59aa2a72850a",
+              "f710a10ee1a0",
+              "e429c00878f7"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "fact": 2
+            },
+            "goldTerms": 12,
+            "goldTermsRecalled": 6,
+            "goldTermsAnswered": 7
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 1,
+            "recallCalls": 0,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "7f27b472-3a19-434c-86ec-03f9f60f3ff5",
+          "type": "B",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 26596,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "c7c8aa5e6176",
+              "627e6448b135",
+              "59aa2a72850a",
+              "f710a10ee1a0",
+              "55704467a966"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "fact": 1,
+              "episode": 1
+            },
+            "goldTerms": 12,
+            "goldTermsRecalled": 7,
+            "goldTermsAnswered": 8
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 2,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 4,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "8df82f80-ac3a-4b86-958b-72538cc5de07",
+          "type": "B",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 37500,
+          "recall": {
+            "toolResults": 2,
+            "notes": 6,
+            "ids": [
+              "627e6448b135",
+              "59aa2a72850a",
+              "f710a10ee1a0",
+              "55704467a966",
+              "c7c8aa5e6176",
+              "e429c00878f7"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "fact": 2,
+              "episode": 1
+            },
+            "goldTerms": 6,
+            "goldTermsRecalled": 3,
+            "goldTermsAnswered": 5
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 2,
+            "recallCalls": 2,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 1,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "a1cdf76a-2dc4-4c4f-90e1-7fadb3ff938f",
+          "type": "C",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 21948,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "c7c8aa5e6176",
+              "59aa2a72850a",
+              "627e6448b135",
+              "55704467a966",
+              "e429c00878f7"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "episode": 1,
+              "fact": 1
+            },
+            "goldTerms": 7,
+            "goldTermsRecalled": 4,
+            "goldTermsAnswered": 5
+          },
+          "diagnosis": "answer",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 1,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 2,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "51bea850-52a0-4be0-92d7-c4724faf0000",
+          "type": "C",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 7008,
+          "recall": {
+            "toolResults": 0,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 7,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 1
+          },
+          "diagnosis": "retrieval",
+          "mechanisms": {
+            "requests": 1,
+            "memoryBlockRequests": 1,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 0,
+            "recallCalls": 0,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "6aa72d17-bc99-4947-835d-1f2c8058a60d",
+          "type": "C",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 21772,
+          "recall": {
+            "toolResults": 1,
+            "notes": 6,
+            "ids": [
+              "627e6448b135",
+              "59aa2a72850a",
+              "c7c8aa5e6176",
+              "f710a10ee1a0",
+              "55704467a966",
+              "e429c00878f7"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "fact": 2,
+              "episode": 1
+            },
+            "goldTerms": 8,
+            "goldTermsRecalled": 5,
+            "goldTermsAnswered": 6
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 1,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 2,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "83430b02-da1d-48db-8f25-46363457117a",
+          "type": "D",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 6348,
+          "recall": {
+            "toolResults": 2,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 15,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 0
+          },
+          "diagnosis": "retrieval",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 0,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 2,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "c9d9886c-93b8-447a-87c8-bf3e25456bd1",
+          "type": "D",
+          "score": 0.5,
+          "judges": [
+            {
+              "judge": "anthropic/claude-haiku-5-5",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": false,
+          "answerTokens": 20942,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "627e6448b135",
+              "59aa2a72850a",
+              "c7c8aa5e6176",
+              "e429c00878f7",
+              "55704467a966"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "fact": 1,
+              "episode": 1
+            },
+            "goldTerms": 5,
+            "goldTermsRecalled": 5,
+            "goldTermsAnswered": 5
+          },
+          "diagnosis": "judge-split",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 0,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 0,
+            "memoryToolCalls": 1,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 2,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        }
+      ]
+    }
+  ],
+  "summary": {
+    "accuracy": 0.444444,
+    "byType": {
+      "B": {
+        "n": 17,
+        "accuracy": 0.441176
+      },
+      "A": {
+        "n": 24,
+        "accuracy": 0.458333
+      },
+      "C": {
+        "n": 19,
+        "accuracy": 0.447368
+      },
+      "D": {
+        "n": 12,
+        "accuracy": 0.416667
+      }
+    },
+    "byDomain": {
+      "EMBODIED_AI": {
+        "n": 12,
+        "accuracy": 0.583333
+      },
+      "Game": {
+        "n": 12,
+        "accuracy": 0.5
+      },
+      "OPENWORLD_QA": {
+        "n": 12,
+        "accuracy": 0.458333
+      },
+      "SOFTWARE": {
+        "n": 12,
+        "accuracy": 0.291667
+      },
+      "TEXT2SQL": {
+        "n": 12,
+        "accuracy": 0.416667
+      },
+      "WEB": {
+        "n": 12,
+        "accuracy": 0.416667
+      }
+    },
+    "judgeAgreement": 0.277778,
+    "judgeDisagreements": 52,
+    "diagnoses": {
+      "retrieval": 6,
+      "answer": 8,
+      "judge-split": 52
+    },
+    "questions": 72,
+    "episodes": 6,
+    "mechanisms": {
+      "ingest": {
+        "requests": 62,
+        "memoryBlockRequests": 8,
+        "triggerBlocks": 0,
+        "triggerFires": 0,
+        "raised": 0,
+        "cautionBlocks": 0,
+        "proceduresDelivered": 0,
+        "primedItems": 0,
+        "rulesItems": 1,
+        "memoryToolCalls": 13,
+        "recallCalls": 0,
+        "lessonWrites": 0,
+        "asks": 0,
+        "captureAsks": 0,
+        "stmObservations": 65,
+        "stmErrors": 8,
+        "rehearsalPasses": 6,
+        "rehearsalWrites": {
+          "fact": 5,
+          "decision": 2,
+          "preference": 1,
+          "episode": 2
+        }
+      },
+      "answer": {
+        "requests": 148,
+        "memoryBlockRequests": 144,
+        "triggerBlocks": 0,
+        "triggerFires": 0,
+        "raised": 0,
+        "cautionBlocks": 0,
+        "proceduresDelivered": 0,
+        "primedItems": 0,
+        "rulesItems": 72,
+        "memoryToolCalls": 115,
+        "recallCalls": 89,
+        "lessonWrites": 0,
+        "asks": 0,
+        "captureAsks": 0,
+        "stmObservations": 118,
+        "stmErrors": 5,
+        "rehearsalPasses": 0,
+        "rehearsalWrites": {}
+      }
+    }
+  }
+}

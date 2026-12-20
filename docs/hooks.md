@@ -86,7 +86,7 @@ Catalog (roadmap §2.4). `payload → result` is the handler's value; the error 
 | `model.request` | transform | request → request | ordered; throw fails closed. Also fires for a package's `models.client(...).generate` call, where `request.origin` is `{ kind: "package", package }` |
 | `model.call` | around | request, `next` → event stream | nested by priority; throw fails the operation. Also fires for package calls (`request.origin` names the package). `context.sessionId` and `context.runId` are set. `context.call(request)` is present on this hook only: it streams a request to ANY model's provider with no hooks and no metering, so a handler that picks another model (a router) does not re-enter itself; the enclosing call accounts for it |
 | `model.response` | transform | assistant message → message | ordered; throw fails closed |
-| `tool.call` | decide | call → allow / deny / ask / rewrite / respond | deny wins; a rewrite is applied and the gate runs again on the final arguments (see below); throw is a deny |
+| `tool.call` | decide | call → allow / deny / ask / rewrite / respond | deny wins; a rewrite is applied and the gate runs again on the final arguments (see below); throw is a deny with the fixed reason `<owner>:tool.call failed`, and the error goes to a `hook.error` event, never to the model or the transcript |
 | `tool.execute` | around | call, `next` → tool result | nested by priority; throw fails the operation |
 | `tool.result` | transform | result → result | ordered; throw fails closed |
 | `message.append` | transform | message → message | ordered; throw fails closed |
@@ -192,6 +192,9 @@ const agent = await createAgent({
 - `RunController.emit(name, data)` and `HookContext.emit(name, data)` emit a `package.event` and nothing else. The
   loop's emit is owned by the loop slot's owner; a hook's emit is owned by its registering package. A catalog event
   name throws `emit_reserved_name`. The bus emits `hook.error`. Both are observe hooks.
+- `HookContext.signal` is the run's abort signal on the hooks dispatched inside a run: `run.input`, `tool.call`,
+  `tool.result`, and `run.end`. A hook that does slow work (a subprocess, a network call) stops when it aborts.
+  It is absent on `session.opened` and other hooks dispatched outside a run.
 - The catalog and slot contracts are frozen; new hooks are added to the catalog table,
   not to control flow.
 

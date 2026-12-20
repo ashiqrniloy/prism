@@ -45,6 +45,48 @@ export function createDownloadBudget(): DownloadBudget {
   return { count: 0, aggregateBytes: 0, items: new Map() };
 }
 
+/**
+ * One download's reservation on a {@link DownloadBudget}: its slot counts against `maxDownloads`
+ * from before the first byte, and its bytes count against `maxDownloadAggregateBytes` as they
+ * stream, so concurrent downloads share one live total.
+ */
+interface DownloadSlot {
+  /** Adds streamed bytes to the shared total; throws `ERR_PRISM_BROWSER_LIMIT` over the aggregate cap. */
+  addBytes(n: number): void;
+  /** Keeps the slot and its bytes (the download is quarantined). */
+  commit(): void;
+  /** Returns the slot and its bytes to the budget. Idempotent; a no-op after commit. */
+  release(): void;
+}
+
+function reserveDownload(budget: DownloadBudget, limits: ResolvedBrowserLimits): DownloadSlot {
+  if (budget.count >= limits.maxDownloads) {
+    throw new BrowserError("ERR_PRISM_BROWSER_LIMIT", `maxDownloads ${limits.maxDownloads} exceeded`);
+  }
+  budget.count += 1;
+  let reserved = 0;
+  let settled = false;
+  return {
+    addBytes(n) {
+      if (budget.aggregateBytes + n > limits.maxDownloadAggregateBytes) {
+        throw new BrowserError("ERR_PRISM_BROWSER_LIMIT", `download exceeds maxDownloadAggregateBytes ${limits.maxDownloadAggregateBytes}`);
+      }
+      budget.aggregateBytes += n;
+      reserved += n;
+    },
+    commit() {
+      settled = true;
+    },
+    release() {
+      if (settled) return;
+      settled = true;
+      // A run boundary (count) or a session cleanup (both) may have reset the totals meanwhile.
+      budget.count = Math.max(0, budget.count - 1);
+      budget.aggregateBytes = Math.max(0, budget.aggregateBytes - reserved);
+    },
+  };
+}
+
 export function sanitizeDownloadName(name: string): string {
   const base = basename(name || "download.bin").replace(/[\u0000-\u001f\u007f]/g, "");
   const cleaned = base.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^\.+/, "");
@@ -55,7 +97,8 @@ export function sanitizeDownloadName(name: string): string {
   return trimmed;
 }
 
-function sniffMime(buf: Buffer): string | undefined {
+/** Sniff a MIME type from a file's first bytes; `undefined` when unknown. */
+export function sniffMime(buf: Buffer): string | undefined {
   if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
     return "image/png";
   }
@@ -69,8 +112,7 @@ async function* boundedChunks(
   source: AsyncIterable<unknown>,
   caps: {
     perFileCap: number;
-    aggregateCap: number;
-    aggregateUsed: number;
+    slot: DownloadSlot;
     signal?: AbortSignal;
     onHead: (buf: Buffer) => void;
     onBytes: (n: number) => void;
@@ -88,9 +130,7 @@ async function* boundedChunks(
     if (bytes > caps.perFileCap) {
       throw new BrowserError("ERR_PRISM_BROWSER_LIMIT", `download exceeds maxDownloadBytes ${caps.perFileCap}`);
     }
-    if (caps.aggregateUsed + bytes > caps.aggregateCap) {
-      throw new BrowserError("ERR_PRISM_BROWSER_LIMIT", `download exceeds maxDownloadAggregateBytes ${caps.aggregateCap}`);
-    }
+    caps.slot.addBytes(buf.byteLength);
     if (!sawHead) {
       caps.onHead(buf.subarray(0, Math.min(buf.byteLength, 16)));
       sawHead = true;
@@ -111,17 +151,25 @@ export async function quarantineDownload(
   if (!isAbsolute(options.quarantine)) {
     throw new BrowserError("ERR_PRISM_BROWSER_INPUT", "downloads.quarantine must be absolute");
   }
-  if (budget.count >= limits.maxDownloads) {
+  let slot: DownloadSlot;
+  try {
+    slot = reserveDownload(budget, limits);
+  } catch (error) {
     try {
       await download.cancel?.();
     } catch {
       /* ignore */
     }
-    throw new BrowserError("ERR_PRISM_BROWSER_LIMIT", `maxDownloads ${limits.maxDownloads} exceeded`);
+    throw error;
   }
 
   const perFileCap = Math.min(options.maxBytes ?? limits.maxDownloadBytes, limits.maxDownloadBytes);
-  await mkdir(options.quarantine, { recursive: true, mode: 0o700 });
+  try {
+    await mkdir(options.quarantine, { recursive: true, mode: 0o700 });
+  } catch (error) {
+    slot.release();
+    throw new BrowserError("ERR_PRISM_BROWSER_ARTIFACT", "download quarantine failed", foreignErrorText(error));
+  }
 
   const downloadId = `dl_${randomBytes(8).toString("hex")}`;
   const suggested = sanitizeDownloadName(download.suggestedFilename?.() ?? "download.bin");
@@ -129,6 +177,7 @@ export async function quarantineDownload(
   const quarantineRoot = resolve(options.quarantine);
   const quarantinePath = resolve(join(quarantineRoot, safeName));
   if (!quarantinePath.startsWith(`${quarantineRoot}/`) && quarantinePath !== quarantineRoot) {
+    slot.release();
     throw new BrowserError("ERR_PRISM_BROWSER_ARTIFACT", "quarantine path escaped root");
   }
 
@@ -150,8 +199,7 @@ export async function quarantineDownload(
         Readable.from(
           boundedChunks(stream as AsyncIterable<unknown>, {
             perFileCap,
-            aggregateCap: limits.maxDownloadAggregateBytes,
-            aggregateUsed: budget.aggregateBytes,
+            slot,
             signal,
             onHead: (buf) => {
               head = buf;
@@ -170,10 +218,10 @@ export async function quarantineDownload(
       try {
         const stat = await handle.stat();
         bytes = stat.size;
-        if (bytes > perFileCap || budget.aggregateBytes + bytes > limits.maxDownloadAggregateBytes) {
-          await rm(quarantinePath, { force: true });
-          throw new BrowserError("ERR_PRISM_BROWSER_LIMIT", "download exceeds byte budget");
+        if (bytes > perFileCap) {
+          throw new BrowserError("ERR_PRISM_BROWSER_LIMIT", `download exceeds maxDownloadBytes ${perFileCap}`);
         }
+        slot.addBytes(bytes);
         const buf = Buffer.alloc(64 * 1024);
         let remaining = bytes;
         while (remaining > 0) {
@@ -190,6 +238,7 @@ export async function quarantineDownload(
       throw new BrowserError("ERR_PRISM_BROWSER", "Download stream API unavailable");
     }
   } catch (error) {
+    slot.release();
     await rm(quarantinePath, { force: true }).catch(() => undefined);
     try {
       await download.cancel?.();
@@ -211,8 +260,7 @@ export async function quarantineDownload(
     mimeType: head ? sniffMime(head) : undefined,
     released: false,
   };
-  budget.count += 1;
-  budget.aggregateBytes += bytes;
+  slot.commit();
   budget.items.set(downloadId, { ...meta, released: false });
   return meta;
 }

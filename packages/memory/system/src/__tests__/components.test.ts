@@ -91,7 +91,7 @@ describe("memory-system components", () => {
       assert.equal((defaults.value as Record<string, unknown>)[component], null);
     for (const [config, path] of [
       [{ stm: { bogus: 1 } }, "/stm"],
-      [{ sleep: { maxModelCalls: 40 } }, "/sleep"],
+      [{ sleep: { bogus: 1 } }, "/sleep"],
       [{ ltm: { bogus: 1 } }, "/ltm"],
       // Working memory was removed by plan 218.4: the key is unknown to the schema.
       [{ wm: {} }, "/"],
@@ -167,7 +167,7 @@ describe("memory-system components", () => {
     }
   });
 
-  it("sleep_not_yet_available_answers_named_error", async () => {
+  it("sleep_off_answers_component_off", async () => {
     const { probe, seen } = serviceProbe();
     const agent = await createAgent({ model: MODEL, packages: [memorySystem({ ltm: {} }), probe] });
     try {
@@ -175,11 +175,10 @@ describe("memory-system components", () => {
       const service = seen.system;
       assert.ok(service);
       assert.deepEqual(service.status().components, { stm: true, rehearsal: true, ltm: true, sleep: false });
-      // setScope answers since plan 218 Task 1 (session/__tests__/scope.test.ts); endEpisode and rehearse since plan 219
-      // Task 2 (session/__tests__/rehearsal.test.ts). Only sleep waits for its plan.
+      // Sleep answers since plan 221 Task 2 (sleep/__tests__/sleep.test.ts) when its component is on.
       await assert.rejects(
-        (service.sleep as (...args: readonly unknown[]) => Promise<unknown>)(),
-        (error: unknown) => error instanceof MemorySystemError && error.code === "not_available_yet" && error.message.includes("plan 221"),
+        service.sleep(),
+        (error: unknown) => error instanceof MemorySystemError && error.code === "component_off" && error.message.includes("sleep"),
       );
     } finally {
       await agent.dispose();

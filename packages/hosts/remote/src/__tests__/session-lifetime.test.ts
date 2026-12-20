@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Agent, Principal, Session } from "@arnilo/prism";
+import { principalKeyOf } from "@arnilo/prism-hosts/kit";
 import { createDispatcher, createMemoryTransportPair, RemoteError, serveAgent } from "../index.js";
 import type { RemoteLimitOptions } from "../limits.js";
 import { createServerState, serveConnection } from "../serve.js";
@@ -126,11 +127,13 @@ describe("remote session lifetime (plan 247 Task 4)", () => {
     expect(open()).toBe(2);
     expect(await codeOf(client.call("sessions.messages", { sessionId: "c2" }))).toBe("session_not_found");
     // Every held handle running: no room, and the fresh handle is not kept.
-    state.active.add("c1");
-    state.active.add("c3");
+    const carol = principalKeyOf({ kind: "user", id: "carol" });
+    state.sessions.hold("c1", carol);
+    state.sessions.hold("c3", carol);
     expect(await codeOf(client.call("sessions.open", { id: "c4", create: true }))).toBe("overloaded");
     expect(open()).toBe(2);
-    state.active.clear();
+    state.sessions.release("c1");
+    state.sessions.release("c3");
     await client.disconnect();
     await agent.dispose();
   });

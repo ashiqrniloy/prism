@@ -9,8 +9,9 @@
  * is added here and Puppeteer is out of scope.
  */
 import { isIP } from "node:net";
+import { isLoopbackHostname } from "@arnilo/prism/net";
+import type { PlaywrightBrowser } from "@arnilo/prism-tools/browser";
 import { ObscuraError } from "./errors.js";
-import type { PlaywrightBrowser } from "./playwright.js";
 import { spawnObscuraProcess } from "./process.js";
 import type { ObscuraProcessOptions, OwnedObscuraProcess } from "./types.js";
 
@@ -54,13 +55,6 @@ export interface ObscuraCdpSession {
   close(): Promise<void>;
 }
 
-function isLoopbackHost(host: string): boolean {
-  const normalized = host.toLowerCase();
-  if (normalized === "localhost") return true;
-  if (isIP(normalized) === 4) return normalized.startsWith("127.");
-  return normalized === "::1";
-}
-
 /** Loopback-only, credential-free, ws(s)/http(s)-only endpoint validation. */
 export function validateObscuraEndpoint(raw: string, allowRemote: boolean): URL {
   let url: URL;
@@ -75,7 +69,7 @@ export function validateObscuraEndpoint(raw: string, allowRemote: boolean): URL 
   if (url.username || url.password) {
     throw new ObscuraError("ERR_OBSCURA_INPUT", "endpoint must not carry credentials; use an authenticated tunnel/proxy");
   }
-  if (!isLoopbackHost(url.hostname)) {
+  if (!isLoopbackHostname(url.hostname)) {
     if (!allowRemote) {
       throw new ObscuraError(
         "ERR_OBSCURA_INSECURE_FLAG",
@@ -109,7 +103,9 @@ export function endpointFromServeArgs(args: readonly string[]): string {
   if (port === undefined) {
     throw new ObscuraError("ERR_OBSCURA_INPUT", "managed mode needs --port in args or an explicit endpoint");
   }
-  return `ws://${host}:${port}`;
+  // An IPv6 literal needs brackets in a URL authority (`ws://[::1]:9222`).
+  const authorityHost = isIP(host) === 6 ? `[${host}]` : host;
+  return `ws://${authorityHost}:${port}`;
 }
 
 async function loadPlaywright(): Promise<ObscuraPlaywright> {
@@ -154,8 +150,14 @@ export async function connectObscuraCdp(options: ConnectObscuraCdpOptions): Prom
   let endpointRaw: string | undefined = options.endpoint;
   let process: OwnedObscuraProcess | undefined;
 
+  if (options.command === undefined && endpointRaw === undefined) {
+    throw new ObscuraError("ERR_OBSCURA_INPUT", "connectObscuraCdp requires endpoint or command");
+  }
+  if (endpointRaw === undefined) endpointRaw = endpointFromServeArgs(options.args ?? []);
+  // Validate the endpoint before spawning: a refused connect leaves no server behind.
+  const endpoint = validateObscuraEndpoint(endpointRaw, options.allowRemoteEndpoint ?? false);
+
   if (options.command !== undefined) {
-    if (endpointRaw === undefined) endpointRaw = endpointFromServeArgs(options.args ?? []);
     process = spawnObscuraProcess({
       command: options.command,
       ...(options.args === undefined ? {} : { args: options.args }),
@@ -165,11 +167,7 @@ export async function connectObscuraCdp(options: ConnectObscuraCdpOptions): Prom
       ...(options.allowInsecureFlags === undefined ? {} : { allowInsecureFlags: options.allowInsecureFlags }),
       ...(options.limits === undefined ? {} : { limits: options.limits }),
     });
-  } else if (endpointRaw === undefined) {
-    throw new ObscuraError("ERR_OBSCURA_INPUT", "connectObscuraCdp requires endpoint or command");
   }
-
-  const endpoint = validateObscuraEndpoint(endpointRaw, options.allowRemoteEndpoint ?? false);
 
   try {
     if (process !== undefined) {

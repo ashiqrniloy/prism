@@ -1,3 +1,16 @@
+export type {
+  PlaywrightBrowser,
+  PlaywrightBrowserContext,
+  PlaywrightCdpSession,
+  PlaywrightDialog,
+  PlaywrightDownload,
+  PlaywrightLocator,
+  PlaywrightPage,
+  PlaywrightRequest,
+  PlaywrightRoute,
+  PlaywrightWebSocket,
+  PlaywrightWebSocketRoute,
+} from "@arnilo/prism-tools/browser";
 export type { ObscuraCdpSession, ObscuraChromium, ObscuraPlaywright } from "./cdp.js";
 export { connectObscuraCdp, endpointFromServeArgs, validateObscuraEndpoint } from "./cdp.js";
 export { isObscuraReadTool } from "./classify.js";
@@ -33,19 +46,6 @@ export {
   type ObscuraMcpTools,
   type ObscuraMcpToolsOptions,
 } from "./mcp.js";
-export type {
-  PlaywrightBrowser,
-  PlaywrightBrowserContext,
-  PlaywrightCdpSession,
-  PlaywrightDialog,
-  PlaywrightDownload,
-  PlaywrightLocator,
-  PlaywrightPage,
-  PlaywrightRequest,
-  PlaywrightRoute,
-  PlaywrightWebSocket,
-  PlaywrightWebSocketRoute,
-} from "./playwright.js";
 export { resolveObscuraCommand, spawnObscuraProcess, validateObscuraCommand } from "./process.js";
 export { DEFAULT_OBSCURA_SEARCH_PROFILE, type ObscuraSearchProfile, resolveObscuraSearchProfile } from "./search-profile.js";
 export type {

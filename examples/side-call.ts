@@ -8,7 +8,7 @@ import { mockProvider } from "@arnilo/prism/testing";
  * `PackageAPI.models.client("side/side")` from inside the `ask_side` tool. The package declares the `models`
  * capability; the main provider emits the tool call, the tool streams the side model's text, and the side
  * provider is called exactly once. The tool passes its `context.session` so the side call is charged to the run. Imports only `@arnilo/prism` and `@arnilo/prism/testing`. Network-free.
- * Run: npm run build:core && node examples/side-call.ts
+ * Run: bun examples/side-call.ts
  */
 
 export async function demo(): Promise<Record<string, unknown>> {

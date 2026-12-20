@@ -160,7 +160,7 @@ try {
         text: `iteration ${summary.iterations}`,
       });
       if (repeat.duplicate === true) summary.duplicates += 1;
-      for (const record of await runtime.listUnresolved({ identity })) {
+      for (const record of (await runtime.listUnresolved({ identity })).items) {
         summary.unresolvedSeen += 1;
         const outcome = await runtime.reconcile({
           identity,
@@ -183,14 +183,19 @@ try {
     if (summary.iterations % 16 === 0) await new Promise((resolve) => setImmediate(resolve));
   }
 
-  const remaining = await runtime.listUnresolved({ identity });
+  const remaining = (await runtime.listUnresolved({ identity })).items;
   summary.unresolvedAtEnd = remaining.length;
   // Future cutoff: prove the delete path on a short run (a real soak ages records by wall clock).
   const agedCutoff = new Date(Date.now() + (RETENTION_DAYS + 1) * 24 * 60 * 60_000).toISOString();
-  const finalSweep = await runtime.prune({ identity, now: agedCutoff });
-  summary.pruned.scanned += finalSweep.scanned;
-  summary.pruned.deleted += finalSweep.deleted;
-  summary.pruned.retained += finalSweep.retained;
+  // Page on by cursor (plan 263 Task 6) until every namespace is read to the end.
+  let pruneCursor;
+  do {
+    const finalSweep = await runtime.prune({ identity, now: agedCutoff, ...(pruneCursor === undefined ? {} : { cursor: pruneCursor }) });
+    summary.pruned.scanned += finalSweep.scanned;
+    summary.pruned.deleted += finalSweep.deleted;
+    summary.pruned.retained += finalSweep.retained;
+    pruneCursor = finalSweep.nextCursor;
+  } while (pruneCursor !== undefined);
   summary.delivered = deliveredCount;
   summary.uniqueReplies = deliveredTexts.size;
   await runtime.stop();

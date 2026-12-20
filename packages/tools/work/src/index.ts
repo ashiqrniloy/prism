@@ -3,7 +3,7 @@
  *
  * The default export registers the `office_*` document tools, `work_exec` inside the host-injected
  * `work.sandbox` service, and the `m365_*` / `gws_*` connector tools when a ref-only credential
- * resolves; a connector write tool registers only when the host provides the `work.idempotency`,
+ * is available at setup or can resolve for the caller; a connector write tool registers only when the host provides the `work.idempotency`,
  * `work.approval` or `work.drafts`, and (for mail send and file share) `work.recipients` services. The bounded document reader is provided as the `work.reader` service, and the vendored
  * Hermes productivity skills are added from `vendor/`. A missing optional parser, an unresolved
  * connector credential, or a missing sandbox writes a `warn` status note and registers less.
@@ -25,13 +25,15 @@
  */
 
 import { isAbsolute } from "node:path";
-import { definePackage, type JsonObject, type PackageAPI, type PackageInstance, type Secret, type ToolDefinition } from "@arnilo/prism";
+import { definePackage, type JsonObject, type PackageAPI, type PackageInstance, type ToolDefinition } from "@arnilo/prism";
 import manifest from "../../package.json" with { type: "json" };
 import { resolveCommand } from "./command.js";
 import { type ToolsWorkConfig, toolsWorkConfigSchema } from "./config.js";
 import { createGoogleWorkspaceCliAdapter } from "./connectors/google-workspace.js";
+import { createGoogleWorkspaceHttpAdapter } from "./connectors/google-workspace-http.js";
 import { type AgentIdentity } from "./connectors/identity.js";
 import { createMicrosoft365CliAdapter } from "./connectors/microsoft365.js";
+import { createMicrosoft365HttpAdapter } from "./connectors/microsoft365-http.js";
 import { createWorkTools, writeToolRequirements } from "./connectors/tools.js";
 import type {
   ExternalRecipientPolicy,
@@ -54,9 +56,10 @@ import {
   type DocumentReader,
 } from "./document-reader/index.js";
 import { createMistralOcrParser } from "./document-reader/mistral-ocr.js";
-import { closeWorkerPool } from "./runtime/worker-pool.js";
+import { acquireWorkerPool } from "./runtime/worker-pool.js";
 import { createWorkComposition, type WorkSandbox } from "./sandbox/composition.js";
 import { loadWorkSkills } from "./skills/index.js";
+import type { WorkSandboxFilesystem } from "./tools/filesystem.js";
 import { createLocalWorkFilesystem } from "./tools/local-filesystem.js";
 import { createOfficeTools } from "./tools/office.js";
 
@@ -78,6 +81,9 @@ export { createOfficeTools, type OfficeToolsOptions } from "./tools/office.js";
 
 const READER_FORMATS = ["pdf", "docx", "xlsx", "pptx"] as const;
 
+/** The env name a non-JSON credential value is placed under; the HTTP adapters read the token from it. */
+const ACCESS_ENV_VAR = { microsoft365: "M365_ACCESSTOKEN", "google-workspace": "GOOGLE_ACCESS_TOKEN" } as const;
+
 function identityFrom(json: JsonObject): AgentIdentity {
   return { ...json, verified: true } as unknown as AgentIdentity;
 }
@@ -87,10 +93,16 @@ function identityFrom(json: JsonObject): AgentIdentity {
  * inject; any other value becomes the provider's default access-token variable. The value is never
  * logged, returned, or placed in argv.
  */
-function tokenProviderFrom(provider: "microsoft365" | "google-workspace", secret: Secret): WorkTokenProvider {
-  const fallback = provider === "microsoft365" ? "M365_ACCESSTOKEN" : "GOOGLE_ACCESS_TOKEN";
+function tokenProviderFrom(
+  provider: "microsoft365" | "google-workspace",
+  prism: PackageAPI<ToolsWorkConfig>,
+  ref: string,
+): WorkTokenProvider {
+  const fallback = ACCESS_ENV_VAR[provider];
   return {
-    tokenEnv: () => {
+    tokenEnv: async (_identity, _signal, caller) => {
+      const secret = await prism.credentials.resolve(ref, caller);
+      if (!secret) return undefined;
       try {
         const parsed: unknown = JSON.parse(secret.value);
         if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
@@ -165,11 +177,25 @@ async function buildReader(prism: PackageAPI<ToolsWorkConfig>): Promise<Document
     ...(config.maxBytes !== undefined ? { maxBytes: config.maxBytes } : {}),
     ...(config.maxPages !== undefined ? { maxPages: config.maxPages } : {}),
     ...(config.maxTextBytes !== undefined ? { maxTextBytes: config.maxTextBytes } : {}),
+    ...(config.extractTimeoutMs !== undefined ? { extractTimeoutMs: config.extractTimeoutMs } : {}),
   });
 }
 
-/** Build the connector adapters. A provider registers only when its credential resolves. */
-async function buildConnectors(prism: PackageAPI<ToolsWorkConfig>, services: ConnectorServices): Promise<WorkToolsOptions | undefined> {
+/** Check the unscoped ref once. A keyring slot may resolve it only for a live caller. */
+async function connectorCredentialAvailable(prism: PackageAPI<ToolsWorkConfig>, name: string, ref: string): Promise<boolean> {
+  if (await prism.credentials.resolve(ref)) return true;
+  const canResolveForCaller = ref.startsWith("keyring:");
+  const action = canResolveForCaller ? "the credential must resolve for the caller" : `registering no ${name} tools`;
+  prism.status.note("warn", `work: ${name} credential did not resolve; ${action}`);
+  return canResolveForCaller;
+}
+
+/** Build the connector adapters from host config. */
+async function buildConnectors(
+  prism: PackageAPI<ToolsWorkConfig>,
+  services: ConnectorServices,
+  filesystem: WorkSandboxFilesystem,
+): Promise<WorkToolsOptions | undefined> {
   const config = prism.config.connectors;
   if (config === undefined) return undefined;
 
@@ -177,12 +203,22 @@ async function buildConnectors(prism: PackageAPI<ToolsWorkConfig>, services: Con
   let googleWorkspace: GoogleWorkspaceAdapter | undefined;
 
   const m365 = config.microsoft365;
-  if (m365) {
-    const secret = await prism.credentials.resolve(m365.credential);
-    if (!secret) {
-      prism.status.note("warn", "work: microsoft365 credential did not resolve; registering no microsoft365 tools");
-    } else if (!m365.configDir || !m365.identity) {
-      prism.status.note("warn", "work: microsoft365 needs configDir and identity; registering no microsoft365 tools");
+  if (m365 && (await connectorCredentialAvailable(prism, "microsoft365", m365.credential))) {
+    const http = m365.transport === "http";
+    if (!m365.identity || (!http && !m365.configDir)) {
+      prism.status.note(
+        "warn",
+        `work: microsoft365 needs ${http ? "identity" : "configDir and identity"}; registering no microsoft365 tools`,
+      );
+    } else if (http) {
+      microsoft365 = createMicrosoft365HttpAdapter({
+        identity: identityFrom(m365.identity),
+        tokenProvider: tokenProviderFrom("microsoft365", prism, m365.credential),
+        accessEnvVar: ACCESS_ENV_VAR.microsoft365,
+        ...(m365.allowedOps ? { allowedOps: m365.allowedOps as readonly Microsoft365Op[] } : {}),
+        ...(services.drafts ? { draftStore: services.drafts } : {}),
+        filesystem,
+      });
     } else {
       const binary = resolveCommand(m365.binary ?? "m365");
       if (!binary) {
@@ -193,23 +229,31 @@ async function buildConnectors(prism: PackageAPI<ToolsWorkConfig>, services: Con
       } else {
         microsoft365 = createMicrosoft365CliAdapter({
           binary,
-          configDir: m365.configDir,
+          configDir: m365.configDir as string,
           identity: identityFrom(m365.identity),
           ...(m365.allowedOps ? { allowedOps: m365.allowedOps as readonly Microsoft365Op[] } : {}),
           ...(services.drafts ? { draftStore: services.drafts } : {}),
-          tokenProvider: tokenProviderFrom("microsoft365", secret),
+          filesystem,
+          tokenProvider: tokenProviderFrom("microsoft365", prism, m365.credential),
         });
       }
     }
   }
 
   const google = config.google;
-  if (google) {
-    const secret = await prism.credentials.resolve(google.credential);
-    if (!secret) {
-      prism.status.note("warn", "work: google credential did not resolve; registering no google tools");
-    } else if (!google.configDir || !google.identity) {
-      prism.status.note("warn", "work: google needs configDir and identity; registering no google tools");
+  if (google && (await connectorCredentialAvailable(prism, "google", google.credential))) {
+    const http = google.transport === "http";
+    if (!google.identity || (!http && !google.configDir)) {
+      prism.status.note("warn", `work: google needs ${http ? "identity" : "configDir and identity"}; registering no google tools`);
+    } else if (http) {
+      googleWorkspace = createGoogleWorkspaceHttpAdapter({
+        identity: identityFrom(google.identity),
+        tokenProvider: tokenProviderFrom("google-workspace", prism, google.credential),
+        accessEnvVar: ACCESS_ENV_VAR["google-workspace"],
+        ...(google.allowedOps ? { allowedOps: google.allowedOps as readonly GoogleWorkspaceOp[] } : {}),
+        ...(services.drafts ? { draftStore: services.drafts } : {}),
+        filesystem,
+      });
     } else {
       const binary = resolveCommand(google.binary ?? "gws");
       if (!binary) {
@@ -217,11 +261,12 @@ async function buildConnectors(prism: PackageAPI<ToolsWorkConfig>, services: Con
       } else {
         googleWorkspace = createGoogleWorkspaceCliAdapter({
           binary,
-          configDir: google.configDir,
+          configDir: google.configDir as string,
           identity: identityFrom(google.identity),
           ...(google.allowedOps ? { allowedOps: google.allowedOps as readonly GoogleWorkspaceOp[] } : {}),
           ...(services.drafts ? { draftStore: services.drafts } : {}),
-          tokenProvider: tokenProviderFrom("google-workspace", secret),
+          filesystem,
+          tokenProvider: tokenProviderFrom("google-workspace", prism, google.credential),
         });
       }
     }
@@ -314,7 +359,7 @@ const definition = definePackage<ToolsWorkConfig>({
       recipients: prism.services.consume<ExternalRecipientPolicy>("work.recipients"),
       drafts: prism.services.consume<WorkDraftStore>("work.drafts"),
     };
-    const connectors = await buildConnectors(prism, connectorServices);
+    const connectors = await buildConnectors(prism, connectorServices, filesystem);
     let officeEnabled = officeConfig?.enabled !== false;
     const officePeers = ["@office-open/docx", "@office-open/pptx", "@office-open/xlsx", "@office-open/xml", "ajv", "fast-xml-parser"];
     const missingPeers = officePeers.filter((peer) => {
@@ -364,7 +409,9 @@ const definition = definePackage<ToolsWorkConfig>({
     const skillsRoot = prism.config.work?.skillsRoot;
     for (const skill of loadWorkSkills(skillsRoot !== undefined ? { skillsRoot } : {})) prism.skills.register(skill);
 
-    prism.onDispose(() => closeWorkerPool());
+    // One hold per package instance: disposing this agent releases it, and the pool closes only
+    // when no other agent in the process still holds it (plan 265 Task 10).
+    prism.onDispose(acquireWorkerPool());
   },
 });
 

@@ -1,0 +1,28 @@
+{
+  "kind": "220.1-frontiermemory-job",
+  "plan": "220.1",
+  "task": 12,
+  "offline": false,
+  "jobId": "220.1-m41p.sv.frontiermemory.RT",
+  "attemptId": "220.1-m41p.sv.frontiermemory.RT@2",
+  "arm": "RT",
+  "models": {
+    "answer": "opencode-go/subq-savant-1.4-free",
+    "worker": "opencode-go/subq-savant-1.4-free"
+  },
+  "maxInputTokens": 100000000,
+  "usageSource": "wire-proxy",
+  "protocol": "88d10d180e00740c7492993a8a0a6fad2f1646c39edbdf6be170c3e385172934",
+  "productHash": "bdace702496c932bd0cb5c9471152a1328550284fcd5de2054aef1a26d096fd1",
+  "status": "failed",
+  "inputTokens": 23248636,
+  "cacheReadTokens": 4946048,
+  "outputTokens": 695786,
+  "usageComplete": false,
+  "usageMissingExchanges": 1,
+  "failure": {
+    "name": "Error",
+    "message": "Observational memory worker failed"
+  },
+  "seconds": 9524
+}

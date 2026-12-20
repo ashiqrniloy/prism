@@ -253,10 +253,13 @@ test("T4: NUL bytes are rejected in exec commands and execFile paths/args", () =
       assert.equal(execFile.exitCode, 0);
       const failed = await sb.exec({ command: "exit 7", cwd: root });
       assert.equal(failed.exitCode, 7, "exit codes pass through");
+      // plan 258 Task 1: `exec "$@"` hands the signal to the parent, so a killed command reports it.
+      const killed = await sb.exec({ command: "kill -SEGV $$", cwd: root });
+      assert.deepEqual(killed, { exitCode: null, signal: "SIGSEGV" });
       const status = await sb.status();
       assert.equal(status.state, "running");
       assert.equal(status.image, "native:linux");
-      assert.equal(status.commandCount, 3);
+      assert.equal(status.commandCount, 4);
       // export parity: bounded tar of the workspace root with metadata
       const metadata = await sb.close({
         export: async (stream) => {

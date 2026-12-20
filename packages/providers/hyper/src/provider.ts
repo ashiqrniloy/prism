@@ -3,10 +3,9 @@ import {
   createRoutedProvider,
   mapOpenAIChatUsage,
   normalizeUsage,
-  parseErrorBody,
-  parseRetryAfterMs,
-  providerHttpError,
   type ProviderTransportConfig,
+  parseErrorBody,
+  providerHttpErrorMapper,
   RETRYABLE_STATUSES,
   type RoutedProvider,
   type RoutedProviderRoute,
@@ -82,31 +81,23 @@ export function withHyperCost(raw: unknown): Usage | undefined {
  * Classifies Hyper HTTP error responses into redacted errors with HTTP status codes.
  * Treats 402 `billing_error` as a permanent, non-retryable error.
  */
-function hyperHttpError(response: Response, bodyText: string, secrets: readonly (string | undefined)[]): Error {
-  let parsedBody: unknown;
-  try {
-    parsedBody = JSON.parse(bodyText);
-  } catch {
-    parsedBody = undefined;
-  }
-  const errorBody = parseErrorBody(parsedBody);
-  const errorCode = typeof errorBody?.error?.code === "string" ? errorBody.error.code : undefined;
-  const retryAfterMs = parseRetryAfterMs(response.headers);
-  const status = response.status;
-  const retryable = RETRYABLE_STATUSES.has(status);
-
-  return providerHttpError(
-    "Hyper",
-    {
-      status,
-      code: status,
-      errorCode,
-      retryAfterMs: retryable ? retryAfterMs : undefined,
-    },
-    bodyText,
-    secrets,
-  );
-}
+const hyperHttpError = providerHttpErrorMapper({
+  name: "Hyper",
+  decide: (response, bodyText) => {
+    let parsedBody: unknown;
+    try {
+      parsedBody = JSON.parse(bodyText);
+    } catch {
+      parsedBody = undefined;
+    }
+    const errorBody = parseErrorBody(parsedBody);
+    return {
+      errorCode: typeof errorBody?.error?.code === "string" ? errorBody.error.code : undefined,
+      // Only a retried status keeps the server's Retry-After.
+      ...(RETRYABLE_STATUSES.has(response.status) ? {} : { retryAfterMs: undefined }),
+    };
+  },
+});
 
 export function createHyperProvider(options: HyperProviderOptions = {}): RoutedProvider {
   return createRoutedProvider({

@@ -1,12 +1,13 @@
-import { type CodingArgCeilings, resolveCodingArgCeilings, validateCodingLimit } from "./limits.js";
-import { lstat, readdir, rmdir, unlink } from "node:fs/promises";
+import { lstat, readdir, realpath, rmdir, unlink } from "node:fs/promises";
+import { resolve } from "node:path";
 import type { JsonObject, ToolDefinition, ToolExecutionContext, ToolResult } from "@arnilo/prism";
+import { type CodingToolRootsOptions, linksFor, type ReadRootsFn, resolveToolPath } from "../paths.js";
 import { CODING_LOCAL_EFFECT } from "./effects.js";
 import type { ExecutionPolicy } from "./execution-policy.js";
 import { enforceExecutionPolicy } from "./execution-policy.js";
 import { withFileMutationQueue } from "./file-mutation-queue.js";
 import type { CodingLifecycleEvent } from "./lifecycle-events.js";
-import { resolveContainedMutationPath } from "./mutation-path.js";
+import { type CodingArgCeilings, resolveCodingArgCeilings, validateCodingLimit } from "./limits.js";
 
 export interface MutationStat {
   isFile(): boolean;
@@ -22,7 +23,7 @@ export interface DeleteOperations {
   readdir: (absolutePath: string, options?: { signal?: AbortSignal }) => Promise<readonly string[]>;
 }
 
-export interface DeleteToolOptions {
+export interface DeleteToolOptions extends CodingToolRootsOptions {
   executionPolicy?: ExecutionPolicy;
   operations?: DeleteOperations;
   /** Optional consumer-gated lifecycle listener (file_changed / permission_denied). */
@@ -31,7 +32,15 @@ export interface DeleteToolOptions {
   maxEntries?: number;
   /** Ceiling on the model's `maxEntries` (`recursiveDeleteEntries`, default 100,000; plan 239 Task 5). */
   ceilings?: CodingArgCeilings;
+  /**
+   * Read-only roots (skill directories) that `delete` refuses as a target, like `cwd` and `roots`
+   * (plan 258 Task 4). `delete` never acts outside `cwd` and `roots`.
+   */
+  readRoots?: ReadRootsFn;
 }
+
+/** The refusal for a target that is a workspace root: `cwd`, an extra root, or a skill root. */
+export const DELETE_ROOT_DENIED = "delete denied: path is a workspace root";
 
 /** Per-call recursive-delete fan-out when neither the model nor the host sets one. */
 export const DEFAULT_MAX_RECURSIVE_DELETE_ENTRIES = 10_000;
@@ -64,6 +73,18 @@ export function createDeleteTool(cwd: string, options?: DeleteToolOptions): Tool
   const ceilings = resolveCodingArgCeilings(options?.ceilings);
   const defaultMaxEntries = validateCodingLimit("maxEntries", options?.maxEntries ?? DEFAULT_MAX_RECURSIVE_DELETE_ENTRIES);
   const ops = options?.operations ?? defaultDeleteOperations;
+  const containment = { roots: options?.roots, links: linksFor(options?.operations) };
+  // A nested root (a worktree or skill directory inside `cwd`) resolves relative to the outer root,
+  // so each root is compared by its own resolved path too.
+  const isRoot = async (target: string, context: ToolExecutionContext): Promise<boolean> => {
+    const roots = [cwd, ...(options?.roots ?? []), ...(options?.readRoots?.({ sessionId: context.sessionId }) ?? [])];
+    for (const root of roots) {
+      const lexical = resolve(root);
+      if (target === lexical) return true;
+      if (containment.links === "follow" && target === (await realpath(lexical).catch(() => lexical))) return true;
+    }
+    return false;
+  };
 
   return {
     name: "delete",
@@ -109,14 +130,13 @@ export function createDeleteTool(cwd: string, options?: DeleteToolOptions): Tool
       }
 
       try {
-        let absolutePath: string;
-        try {
-          absolutePath = await resolveContainedMutationPath(cwd, path);
-        } catch (error) {
-          const err = error as NodeJS.ErrnoException;
-          if (err.code === "ENOENT") return errorResult(toolCallId, `No such file or directory: ${path}`);
-          throw error;
+        // A link is deleted as the link (`final: "nofollow"`), never its target.
+        const resolved = await resolveToolPath("delete", path, cwd, containment, { final: "nofollow", mustExist: true });
+        if (!resolved.ok) {
+          return errorResult(toolCallId, resolved.reason === "not_found" ? `No such file or directory: ${path}` : resolved.message);
         }
+        const absolutePath = resolved.path;
+        if (resolved.relative === "" || (await isRoot(absolutePath, context))) return errorResult(toolCallId, DELETE_ROOT_DENIED);
 
         const policyCheck = await enforceExecutionPolicy(
           options?.executionPolicy,

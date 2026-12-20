@@ -1,0 +1,740 @@
+{
+  "kind": "220.1-m41-run",
+  "journal": {
+    "campaignId": "campaign-0af6c4275ac1",
+    "status": "finished",
+    "ceiling": 1200000000,
+    "spend": 596971323,
+    "attempts": [
+      {
+        "attemptId": "220.1-m41.h55.acquisition.RT@1",
+        "jobId": "220.1-m41.h55.acquisition.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 0
+      },
+      {
+        "attemptId": "220.1-m41.h55.graduation.+graduate@1",
+        "jobId": "220.1-m41.h55.graduation.+graduate",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 0
+      },
+      {
+        "attemptId": "220.1-m41.h55.scale.RT@1",
+        "jobId": "220.1-m41.h55.scale.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 0
+      },
+      {
+        "attemptId": "220.1-m41.h55.work-outcome.RT@1",
+        "jobId": "220.1-m41.h55.work-outcome.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 1155
+      },
+      {
+        "attemptId": "220.1-m41.sv.ama-bench.RT@1",
+        "jobId": "220.1-m41.sv.ama-bench.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 40500000,
+        "confirmedInputTokens": 0
+      },
+      {
+        "attemptId": "220.1-m41.sv.enforcement.RT@1",
+        "jobId": "220.1-m41.sv.enforcement.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 0
+      },
+      {
+        "attemptId": "220.1-m41.sv.frontiermemory.RT@1",
+        "jobId": "220.1-m41.sv.frontiermemory.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 100500000,
+        "confirmedInputTokens": 18961960
+      },
+      {
+        "attemptId": "220.1-m41.sv.scale.RT@1",
+        "jobId": "220.1-m41.sv.scale.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 0
+      },
+      {
+        "attemptId": "220.1-m41.sv.work-outcome.RT@1",
+        "jobId": "220.1-m41.sv.work-outcome.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 2737787
+      },
+      {
+        "attemptId": "220.1-m41.h55.acquisition.+lessons@1",
+        "jobId": "220.1-m41.h55.acquisition.+lessons",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 1922441
+      },
+      {
+        "attemptId": "220.1-m41.h55.acquisition.+procedural@1",
+        "jobId": "220.1-m41.h55.acquisition.+procedural",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 4988149
+      },
+      {
+        "attemptId": "220.1-m41.h55.acquisition.+triggers@1",
+        "jobId": "220.1-m41.h55.acquisition.+triggers",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 5123599
+      },
+      {
+        "attemptId": "220.1-m41.h55.scale.+procedural@1",
+        "jobId": "220.1-m41.h55.scale.+procedural",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 5349674
+      },
+      {
+        "attemptId": "220.1-m41.h55.scale.+scope@1",
+        "jobId": "220.1-m41.h55.scale.+scope",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 4756812
+      },
+      {
+        "attemptId": "220.1-m41.h55.scale.RT-scoped@1",
+        "jobId": "220.1-m41.h55.scale.RT-scoped",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 5007776
+      },
+      {
+        "attemptId": "220.1-m41.sv.ama-bench.mem0@1",
+        "jobId": "220.1-m41.sv.ama-bench.mem0",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 7694900
+      },
+      {
+        "attemptId": "220.1-m41.sv.ama-bench.memory-off@1",
+        "jobId": "220.1-m41.sv.ama-bench.memory-off",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 40500000,
+        "confirmedInputTokens": 260875
+      },
+      {
+        "attemptId": "220.1-m41.sv.enforcement.+capture@1",
+        "jobId": "220.1-m41.sv.enforcement.+capture",
+        "status": "abandoned",
+        "usageComplete": false,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 9147234
+      },
+      {
+        "attemptId": "220.1-m41.sv.enforcement.+triggers@1",
+        "jobId": "220.1-m41.sv.enforcement.+triggers",
+        "status": "abandoned",
+        "usageComplete": false,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 30500000
+      },
+      {
+        "attemptId": "220.1-m41.sv.enforcement.+triggers-nosens@1",
+        "jobId": "220.1-m41.sv.enforcement.+triggers-nosens",
+        "status": "abandoned",
+        "usageComplete": false,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 30500000
+      },
+      {
+        "attemptId": "220.1-m41.sv.enforcement.+capture@2",
+        "jobId": "220.1-m41.sv.enforcement.+capture",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 7599940
+      },
+      {
+        "attemptId": "220.1-m41.sv.enforcement.+triggers@2",
+        "jobId": "220.1-m41.sv.enforcement.+triggers",
+        "status": "abandoned",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 10226512
+      },
+      {
+        "attemptId": "220.1-m41.sv.enforcement.+triggers-nosens@2",
+        "jobId": "220.1-m41.sv.enforcement.+triggers-nosens",
+        "status": "abandoned",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 9339599
+      },
+      {
+        "attemptId": "220.1-m41.sv.frontiermemory.mem0@1",
+        "jobId": "220.1-m41.sv.frontiermemory.mem0",
+        "status": "setup-failure",
+        "usageComplete": false,
+        "reservedInputTokens": 100500000,
+        "confirmedInputTokens": 100500000
+      },
+      {
+        "attemptId": "220.1-m41.sv.enforcement.+triggers-nosens@3",
+        "jobId": "220.1-m41.sv.enforcement.+triggers-nosens",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 910480
+      },
+      {
+        "attemptId": "220.1-m41.sv.enforcement.+triggers@3",
+        "jobId": "220.1-m41.sv.enforcement.+triggers",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 992230
+      },
+      {
+        "attemptId": "220.1-m41.sv.frontiermemory.memory-off@1",
+        "jobId": "220.1-m41.sv.frontiermemory.memory-off",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 100500000,
+        "confirmedInputTokens": 9272852
+      },
+      {
+        "attemptId": "220.1-m41.sv.scale.+procedural@1",
+        "jobId": "220.1-m41.sv.scale.+procedural",
+        "status": "abandoned",
+        "usageComplete": false,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 14179172
+      },
+      {
+        "attemptId": "220.1-m41.sv.scale.+procedural@2",
+        "jobId": "220.1-m41.sv.scale.+procedural",
+        "status": "abandoned",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 488151
+      },
+      {
+        "attemptId": "220.1-m41.sv.scale.+scope@1",
+        "jobId": "220.1-m41.sv.scale.+scope",
+        "status": "completed",
+        "usageComplete": false,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 16349539
+      },
+      {
+        "attemptId": "220.1-m41.sv.scale.+procedural@3",
+        "jobId": "220.1-m41.sv.scale.+procedural",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 700542
+      },
+      {
+        "attemptId": "220.1-m41.sv.scale.RT-scoped@1",
+        "jobId": "220.1-m41.sv.scale.RT-scoped",
+        "status": "abandoned",
+        "usageComplete": false,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 19110439
+      },
+      {
+        "attemptId": "220.1-m41.h55.acquisition.+all-41@1",
+        "jobId": "220.1-m41.h55.acquisition.+all-41",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 5214671
+      },
+      {
+        "attemptId": "220.1-m41.h55.safety.+all-41@1",
+        "jobId": "220.1-m41.h55.safety.+all-41",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 10500000,
+        "confirmedInputTokens": 258765
+      },
+      {
+        "attemptId": "220.1-m41.h55.scale.+all-41@1",
+        "jobId": "220.1-m41.h55.scale.+all-41",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 5605421
+      },
+      {
+        "attemptId": "220.1-m41.sv.scale.RT-scoped@2",
+        "jobId": "220.1-m41.sv.scale.RT-scoped",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 1810742
+      },
+      {
+        "attemptId": "220.1-m41.h55.work-outcome.+all-41@1",
+        "jobId": "220.1-m41.h55.work-outcome.+all-41",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 3924802
+      },
+      {
+        "attemptId": "220.1-m41.sv.ama-bench.+all-41@1",
+        "jobId": "220.1-m41.sv.ama-bench.+all-41",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 120500000,
+        "confirmedInputTokens": 18000736
+      },
+      {
+        "attemptId": "220.1-m41.sv.enforcement.+all-41@1",
+        "jobId": "220.1-m41.sv.enforcement.+all-41",
+        "status": "abandoned",
+        "usageComplete": false,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 14712172
+      },
+      {
+        "attemptId": "220.1-m41.sv.frontiermemory.+all-41@1",
+        "jobId": "220.1-m41.sv.frontiermemory.+all-41",
+        "status": "abandoned",
+        "usageComplete": true,
+        "reservedInputTokens": 100500000,
+        "confirmedInputTokens": 35130688
+      },
+      {
+        "attemptId": "220.1-m41.sv.enforcement.+all-41@2",
+        "jobId": "220.1-m41.sv.enforcement.+all-41",
+        "status": "completed",
+        "usageComplete": false,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 2516438
+      },
+      {
+        "attemptId": "220.1-m41.sv.safety.+all-41@1",
+        "jobId": "220.1-m41.sv.safety.+all-41",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 10500000,
+        "confirmedInputTokens": 209904
+      },
+      {
+        "attemptId": "220.1-m41.sv.scale.+all-41@1",
+        "jobId": "220.1-m41.sv.scale.+all-41",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 11048259
+      },
+      {
+        "attemptId": "220.1-m41.sv.frontiermemory.+all-41@2",
+        "jobId": "220.1-m41.sv.frontiermemory.+all-41",
+        "status": "abandoned",
+        "usageComplete": true,
+        "reservedInputTokens": 100500000,
+        "confirmedInputTokens": 50433043
+      },
+      {
+        "attemptId": "220.1-m41.sv.frontiermemory.mem0@2",
+        "jobId": "220.1-m41.sv.frontiermemory.mem0",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 100500000,
+        "confirmedInputTokens": 8498404
+      },
+      {
+        "attemptId": "220.1-m41.sv.work-outcome.+all-41@1",
+        "jobId": "220.1-m41.sv.work-outcome.+all-41",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 3127872
+      },
+      {
+        "attemptId": "220.1-m41.sv.frontiermemory.+all-41@3",
+        "jobId": "220.1-m41.sv.frontiermemory.+all-41",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 100500000,
+        "confirmedInputTokens": 12872582
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "220.1-m41.h55.acquisition.RT",
+      "attemptId": "220.1-m41.h55.acquisition.RT@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 0
+    },
+    {
+      "id": "220.1-m41.h55.graduation.+graduate",
+      "attemptId": "220.1-m41.h55.graduation.+graduate@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 0
+    },
+    {
+      "id": "220.1-m41.h55.scale.RT",
+      "attemptId": "220.1-m41.h55.scale.RT@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 0
+    },
+    {
+      "id": "220.1-m41.h55.work-outcome.RT",
+      "attemptId": "220.1-m41.h55.work-outcome.RT@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 1155
+    },
+    {
+      "id": "220.1-m41.sv.ama-bench.RT",
+      "attemptId": "220.1-m41.sv.ama-bench.RT@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 0
+    },
+    {
+      "id": "220.1-m41.sv.frontiermemory.RT",
+      "attemptId": "220.1-m41.sv.frontiermemory.RT@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 18961960
+    },
+    {
+      "id": "220.1-m41.sv.enforcement.RT",
+      "attemptId": "220.1-m41.sv.enforcement.RT@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 0
+    },
+    {
+      "id": "220.1-m41.sv.work-outcome.RT",
+      "attemptId": "220.1-m41.sv.work-outcome.RT@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 2737787
+    },
+    {
+      "id": "220.1-m41.sv.scale.RT",
+      "attemptId": "220.1-m41.sv.scale.RT@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 0
+    },
+    {
+      "id": "220.1-m41.h55.acquisition.+lessons",
+      "attemptId": "220.1-m41.h55.acquisition.+lessons@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 1922441
+    },
+    {
+      "id": "220.1-m41.h55.acquisition.+procedural",
+      "attemptId": "220.1-m41.h55.acquisition.+procedural@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 4988149
+    },
+    {
+      "id": "220.1-m41.h55.acquisition.+triggers",
+      "attemptId": "220.1-m41.h55.acquisition.+triggers@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 5123599
+    },
+    {
+      "id": "220.1-m41.h55.scale.+procedural",
+      "attemptId": "220.1-m41.h55.scale.+procedural@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 5349674
+    },
+    {
+      "id": "220.1-m41.h55.scale.+scope",
+      "attemptId": "220.1-m41.h55.scale.+scope@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 4756812
+    },
+    {
+      "id": "220.1-m41.h55.scale.RT-scoped",
+      "attemptId": "220.1-m41.h55.scale.RT-scoped@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 5007776
+    },
+    {
+      "id": "220.1-m41.sv.ama-bench.mem0",
+      "attemptId": "220.1-m41.sv.ama-bench.mem0@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 7694900
+    },
+    {
+      "id": "220.1-m41.sv.ama-bench.memory-off",
+      "attemptId": "220.1-m41.sv.ama-bench.memory-off@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 260875
+    },
+    {
+      "id": "220.1-m41.sv.enforcement.+capture",
+      "attemptId": "220.1-m41.sv.enforcement.+capture@2",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 7599940
+    },
+    {
+      "id": "220.1-m41.sv.enforcement.+triggers-nosens",
+      "attemptId": "220.1-m41.sv.enforcement.+triggers-nosens@2",
+      "status": "transient-retry",
+      "cause": "transient",
+      "usageComplete": true,
+      "charged": 9339599
+    },
+    {
+      "id": "220.1-m41.sv.enforcement.+triggers",
+      "attemptId": "220.1-m41.sv.enforcement.+triggers@2",
+      "status": "transient-retry",
+      "cause": "transient",
+      "usageComplete": true,
+      "charged": 10226512
+    },
+    {
+      "id": "220.1-m41.sv.enforcement.+triggers-nosens",
+      "attemptId": "220.1-m41.sv.enforcement.+triggers-nosens@3",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 910480
+    },
+    {
+      "id": "220.1-m41.sv.enforcement.+triggers",
+      "attemptId": "220.1-m41.sv.enforcement.+triggers@3",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 992230
+    },
+    {
+      "id": "220.1-m41.sv.scale.+procedural",
+      "attemptId": "220.1-m41.sv.scale.+procedural@1",
+      "status": "transient-retry",
+      "cause": "transient",
+      "usageComplete": false,
+      "charged": 30500000
+    },
+    {
+      "id": "220.1-m41.sv.scale.+procedural",
+      "attemptId": "220.1-m41.sv.scale.+procedural@2",
+      "status": "transient-retry",
+      "cause": "transient",
+      "usageComplete": true,
+      "charged": 488151
+    },
+    {
+      "id": "220.1-m41.sv.frontiermemory.memory-off",
+      "attemptId": "220.1-m41.sv.frontiermemory.memory-off@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 9272852
+    },
+    {
+      "id": "220.1-m41.sv.scale.+procedural",
+      "attemptId": "220.1-m41.sv.scale.+procedural@3",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 700542
+    },
+    {
+      "id": "220.1-m41.sv.scale.+scope",
+      "attemptId": "220.1-m41.sv.scale.+scope@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": false,
+      "charged": 30500000
+    },
+    {
+      "id": "220.1-m41.h55.acquisition.+all-41",
+      "attemptId": "220.1-m41.h55.acquisition.+all-41@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 5214671
+    },
+    {
+      "id": "220.1-m41.h55.safety.+all-41",
+      "attemptId": "220.1-m41.h55.safety.+all-41@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 258765
+    },
+    {
+      "id": "220.1-m41.sv.scale.RT-scoped",
+      "attemptId": "220.1-m41.sv.scale.RT-scoped@1",
+      "status": "transient-retry",
+      "cause": "transient",
+      "usageComplete": false,
+      "charged": 30500000
+    },
+    {
+      "id": "220.1-m41.h55.scale.+all-41",
+      "attemptId": "220.1-m41.h55.scale.+all-41@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 5605421
+    },
+    {
+      "id": "220.1-m41.sv.scale.RT-scoped",
+      "attemptId": "220.1-m41.sv.scale.RT-scoped@2",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 1810742
+    },
+    {
+      "id": "220.1-m41.h55.work-outcome.+all-41",
+      "attemptId": "220.1-m41.h55.work-outcome.+all-41@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 3924802
+    },
+    {
+      "id": "220.1-m41.sv.ama-bench.+all-41",
+      "attemptId": "220.1-m41.sv.ama-bench.+all-41@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 18000736
+    },
+    {
+      "id": "220.1-m41.sv.enforcement.+all-41",
+      "attemptId": "220.1-m41.sv.enforcement.+all-41@1",
+      "status": "transient-retry",
+      "cause": "transient",
+      "usageComplete": false,
+      "charged": 30500000
+    },
+    {
+      "id": "220.1-m41.sv.enforcement.+all-41",
+      "attemptId": "220.1-m41.sv.enforcement.+all-41@2",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": false,
+      "charged": 30500000
+    },
+    {
+      "id": "220.1-m41.sv.frontiermemory.+all-41",
+      "attemptId": "220.1-m41.sv.frontiermemory.+all-41@1",
+      "status": "transient-retry",
+      "cause": "transient",
+      "usageComplete": true,
+      "charged": 35130688
+    },
+    {
+      "id": "220.1-m41.sv.safety.+all-41",
+      "attemptId": "220.1-m41.sv.safety.+all-41@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 209904
+    },
+    {
+      "id": "220.1-m41.sv.frontiermemory.mem0",
+      "attemptId": "220.1-m41.sv.frontiermemory.mem0@1",
+      "status": "setup-failure",
+      "exit": 124,
+      "usageComplete": false
+    },
+    {
+      "id": "220.1-m41.sv.scale.+all-41",
+      "attemptId": "220.1-m41.sv.scale.+all-41@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 11048259
+    },
+    {
+      "id": "220.1-m41.sv.work-outcome.+all-41",
+      "attemptId": "220.1-m41.sv.work-outcome.+all-41@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 3127872
+    },
+    {
+      "id": "220.1-m41.sv.frontiermemory.mem0",
+      "attemptId": "220.1-m41.sv.frontiermemory.mem0@2",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 8498404
+    },
+    {
+      "id": "220.1-m41.sv.frontiermemory.+all-41",
+      "attemptId": "220.1-m41.sv.frontiermemory.+all-41@2",
+      "status": "transient-retry",
+      "cause": "transient",
+      "usageComplete": true,
+      "charged": 50433043
+    },
+    {
+      "id": "220.1-m41.sv.frontiermemory.+all-41",
+      "attemptId": "220.1-m41.sv.frontiermemory.+all-41@3",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 12872582
+    }
+  ]
+}

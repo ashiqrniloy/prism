@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import * as nodeFs from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
@@ -28,7 +29,7 @@ export interface ProfileRecord {
 }
 
 /** The slice of `node:fs/promises` the kit uses, injectable so tests can spy on every access. */
-export type ProfileFs = Pick<typeof nodeFs, "mkdir" | "readFile" | "writeFile" | "rm" | "readdir">;
+export type ProfileFs = Pick<typeof nodeFs, "mkdir" | "readFile" | "writeFile" | "rename" | "rm" | "readdir">;
 
 export interface ProfilesOptions {
   /** Host-chosen root; default `~/.prism/profiles`. The driver's directory is `<root>/<driver>`. */
@@ -55,6 +56,11 @@ export interface Profiles {
   ensure(name: string, options?: CreateProfileOptions): Promise<ProfileRecord>;
   login(name: string): Promise<ProfileRecord>;
   status(name: string): Promise<ProfileRecord>;
+  /**
+   * Records `auth: { signedIn: false }` without running the status command, so the next run checks status before
+   * it spawns the vendor. Keeps the last `method`. Fails `auth_required` when the profile does not exist.
+   */
+  markSignedOut(name: string): Promise<ProfileRecord>;
   bind(name: string, principal: string): Promise<ProfileRecord>;
   remove(name: string): Promise<void>;
   /** `undefined` when the profile does not exist. */
@@ -128,8 +134,16 @@ export function createProfiles(options: ProfilesOptions): Profiles {
     }
     return JSON.parse(text) as ProfileRecord;
   };
+  /** Temp file, then rename: a reader sees the old record or the new one, never a torn one. */
   const write = async (record: ProfileRecord): Promise<ProfileRecord> => {
-    await fs.writeFile(safeJoin(record.name, RECORD_FILE), `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
+    const temp = safeJoin(record.name, `${RECORD_FILE}.${randomBytes(6).toString("hex")}.tmp`);
+    await fs.writeFile(temp, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
+    try {
+      await fs.rename(temp, safeJoin(record.name, RECORD_FILE));
+    } catch (error) {
+      await fs.rm(temp, { force: true });
+      throw error;
+    }
     return record;
   };
   const require = async (name: string): Promise<ProfileRecord> => {
@@ -237,6 +251,11 @@ export function createProfiles(options: ProfilesOptions): Profiles {
     modeOf,
     status,
     login,
+    async markSignedOut(name) {
+      const record = await require(name);
+      const method = record.auth?.method;
+      return write({ ...record, auth: { signedIn: false, ...(method === undefined ? {} : { method }), checkedAt: now().toISOString() } });
+    },
     async ensure(name, createOptions) {
       if ((await read(name)) === undefined) await create(name, createOptions);
       const record = await status(name);

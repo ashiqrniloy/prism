@@ -28,6 +28,7 @@ import {
 
 const IDEMPOTENCY_SEEN_MAX = 4_096;
 const IDEMPOTENCY_FILE = ".idempotency.json";
+const DEFAULT_MAX_CACHED_SESSIONS = 64;
 const EDGE_CHUNK_BYTES = 64 * 1024;
 /**
  * Session ids are file names, so the accepted alphabet is deliberately narrow: it starts with an
@@ -62,6 +63,8 @@ export interface JsonlSessionStoreOptions {
   readonly logger?: Pick<Logger, "warn">;
   /** Store query limits (plan 239 Task 5): list and search page sizes, search text, cursor and snippet bytes. Host-only. */
   readonly queryLimits?: SessionQueryLimits;
+  /** Maximum parsed sessions and their entry IDs retained in memory. Defaults to 64. */
+  readonly maxCachedSessions?: number;
 }
 
 export interface SessionEntryParseError {
@@ -132,13 +135,16 @@ interface SessionEdges {
  * Reads of one session parse that session's file; `listSessions` samples the first and last line of
  * each file, and `deleteSession` removes one file. `searchSessions` scans the whole directory.
  *
- * ponytail: single-process only. Appends are serialized by one in-process chain and the idempotency
- * set is in memory, so two processes writing the same directory can still race and a restart forgets
- * exact retries. Multi-writer safety is host-owned (a database adapter or an external lock). The tip
+ * ponytail: single-process only. Appends are serialized by one in-process chain, so two processes
+ * writing the same directory can still race. Multi-writer safety is host-owned. The tip
  * check (`tipCheck`) holds within one store instance only: it does not coordinate across processes.
  */
 export function createJsonlSessionStore(options: JsonlSessionStoreOptions): SessionStore {
   const queryLimits = resolveSessionQueryLimits(options.queryLimits);
+  const { maxCachedSessions = DEFAULT_MAX_CACHED_SESSIONS } = options;
+  if (!Number.isSafeInteger(maxCachedSessions) || maxCachedSessions < 1) {
+    throw new RangeError("maxCachedSessions must be a positive safe integer");
+  }
   const dir = options.dir;
   let appendChain = Promise.resolve();
   const idempotencySeen = new Set<string>();
@@ -148,6 +154,7 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
   // Plan 246 Task 7: the cache keeps the parse errors with the entries, so an append served from it still refuses a
   // corrupt file and still repairs a torn tail (a torn last line is one of the errors).
   const cache = new Map<string, SessionFileState>();
+  const sessionByEntryId = new Map<string, string>();
   let fileReads = 0;
   let bytesRead = 0;
 
@@ -157,11 +164,26 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
     bytesRead += bytes;
   };
 
-  async function readParsed(path: string): Promise<SessionEntryReadResult> {
-    fileReads++;
-    const result = await readJsonlSessionEntries(path, countBytes);
-    warnFutureSchema(result.entries);
-    return result;
+  function forgetSession(sessionId: string): void {
+    const cached = cache.get(sessionId);
+    if (!cached) return;
+    for (const { id } of cached.entries) {
+      if (sessionByEntryId.get(id) === sessionId) sessionByEntryId.delete(id);
+    }
+    cache.delete(sessionId);
+  }
+
+  function rememberSession(sessionId: string, state: SessionFileState, previousEntries?: SessionEntry[]): void {
+    const retained = previousEntries !== undefined && cache.get(sessionId)?.entries === previousEntries;
+    if (retained) cache.delete(sessionId);
+    else forgetSession(sessionId);
+    cache.set(sessionId, state);
+    const start = retained ? previousEntries.length : 0;
+    for (let index = start; index < state.entries.length; index++) {
+      sessionByEntryId.set(state.entries[index].id, sessionId);
+    }
+    const oldest = cache.keys().next().value;
+    if (cache.size > maxCachedSessions && oldest !== undefined) forgetSession(oldest);
   }
 
   function warnFutureSchema(entries: readonly SessionEntry[]): void {
@@ -193,7 +215,7 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
       // Sidecar first: a crash between the two writes repeats the copy on the next append, never loses the bytes.
       await appendFile(join(dir, `${sessionId}${TORN_FILE_SUFFIX}`), `${torn.fragment}\n`, { encoding: "utf8", mode });
       await truncate(path, torn.keepBytes);
-      cache.delete(sessionId);
+      forgetSession(sessionId);
       options.logger?.warn("session store repaired a torn last line; the fragment was kept beside the session", {
         sessionId,
         bytes: Buffer.byteLength(torn.fragment),
@@ -213,7 +235,7 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
    * One session file through the `(size, mtimeMs)` cache: a stat per call, and a read and parse only when the file
    * changed since the last one. `undefined` is a missing file.
    */
-  async function readSession(sessionId: string): Promise<SessionFileState | undefined> {
+  async function readSession(sessionId: string, refresh = false): Promise<SessionFileState | undefined> {
     const path = sessionPath(dir, sessionId);
     let size: number;
     let mtimeMs: number;
@@ -223,19 +245,23 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
       mtimeMs = info.mtimeMs;
     } catch (error) {
       if (isNodeErrorCode(error, "ENOENT")) {
-        cache.delete(sessionId);
+        forgetSession(sessionId);
         return undefined;
       }
       throw new Error(`Failed to read session store ${path}: ${errorMessage(error)}`);
     }
     const cached = cache.get(sessionId);
-    if (cached && cached.size === size && cached.mtimeMs === mtimeMs) return cached;
+    if (!refresh && cached && cached.size === size && cached.mtimeMs === mtimeMs) {
+      cache.delete(sessionId);
+      cache.set(sessionId, cached);
+      return cached;
+    }
     let text: string;
     try {
       text = await readFile(path, "utf8");
     } catch (error) {
       if (isNodeErrorCode(error, "ENOENT")) {
-        cache.delete(sessionId);
+        forgetSession(sessionId);
         return undefined;
       }
       throw new Error(`Failed to read session store ${path}: ${errorMessage(error)}`);
@@ -253,8 +279,8 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
       endsWithNewline: text.length === 0 || text.endsWith("\n"),
     };
     // A file that changed between the stat and the read is not cached under the stat's key.
-    if (bytes === size) cache.set(sessionId, state);
-    else cache.delete(sessionId);
+    if (bytes === size) rememberSession(sessionId, state);
+    else forgetSession(sessionId);
     return state;
   }
 
@@ -296,8 +322,8 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
   async function readAllEntries(): Promise<SessionEntry[]> {
     const entries: SessionEntry[] = [];
     for (const sessionId of await sessionIds()) {
-      const result = await readParsed(sessionPath(dir, sessionId));
-      entries.push(...result.entries);
+      const state = await readSession(sessionId, true);
+      if (state) entries.push(...state.entries);
     }
     return entries;
   }
@@ -424,26 +450,33 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
           if (entries.some((existing) => existing.id === entry.id)) {
             throw new Error(`Duplicate session entry id: ${entry.id}`);
           }
-          if (dedupKey !== undefined) {
-            rememberIdempotencyKey(idempotencySeen, dedupKey);
-            await persistIdempotencyKeys();
-          }
           // A complete last line without its newline (hand-written files) gets one, so the new line stays its own.
           const separator = endsWithNewline ? "" : "\n";
-          const line = `${separator}${JSON.stringify(linear ? { ...entry, [LINEAR_FIELD]: true } : entry)}\n`;
-          await appendFile(path, line, "utf8");
+          const line = JSON.stringify(linear ? { ...entry, [LINEAR_FIELD]: true } : entry);
+          const parsed = parseEntry(line, 1);
+          if (parsed.ok) warnFutureSchema([parsed.entry]);
+          const text = `${separator}${line}\n`;
+          await appendFile(path, text, "utf8");
           const info = await stat(path);
-          if (info.size === beforeSize + Buffer.byteLength(line)) {
-            if (linear) linearEntries.add(entry);
-            cache.set(entry.sessionId, {
-              size: info.size,
-              mtimeMs: info.mtimeMs,
-              entries: entries.concat(entry),
-              errors: [],
-              endsWithNewline: true,
-            });
+          if (info.size === beforeSize + Buffer.byteLength(text)) {
+            // Cache the disk representation, including independent objects across entries.
+            if (parsed.ok) {
+              rememberSession(entry.sessionId, {
+                size: info.size,
+                mtimeMs: info.mtimeMs,
+                entries: entries.concat(parsed.entry),
+                errors: [],
+                endsWithNewline: true,
+              }, entries);
+            } else {
+              forgetSession(entry.sessionId);
+            }
+            if (dedupKey !== undefined) {
+              rememberIdempotencyKey(idempotencySeen, dedupKey);
+              await persistIdempotencyKeys();
+            }
           } else {
-            cache.delete(entry.sessionId);
+            forgetSession(entry.sessionId);
           }
         });
       appendChain = operation.catch(() => undefined);
@@ -469,15 +502,31 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
           // Plan 230 Task 5: the whole file is written beside the session and renamed over it, so a reader or a crash
           // sees the old file or the new one, never part of the batch. Copies are not linear.
           const separator = before.length > 0 && !before.endsWith("\n") ? "\n" : "";
+          const lines = batchEntries.map((entry) => `${JSON.stringify(entry)}\n`).join("");
+          const parsed = parseJsonlSessionText(lines);
+          warnFutureSchema(parsed.entries);
           const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
+          let info;
           try {
-            await writeFile(temp, `${before}${separator}${batchEntries.map((entry) => `${JSON.stringify(entry)}\n`).join("")}`, "utf8");
+            await writeFile(temp, `${before}${separator}${lines}`, "utf8");
+            info = await stat(temp);
             await rename(temp, path);
           } catch (error) {
             await unlink(temp).catch(() => undefined);
             throw error;
           }
-          cache.delete(batch.sessionId);
+          // A later full parse supplies the original file's line numbers for malformed batch data.
+          if (parsed.errors.length > 0) {
+            forgetSession(batch.sessionId);
+          } else {
+            rememberSession(batch.sessionId, {
+              size: info.size,
+              mtimeMs: info.mtimeMs,
+              entries: current.concat(parsed.entries),
+              errors: [],
+              endsWithNewline: true,
+            });
+          }
         });
       appendChain = operation.catch(() => undefined);
       return operation;
@@ -487,7 +536,13 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
       return entries.filter((entry) => entry.sessionId === sessionId);
     },
     async get(id) {
+      const indexedSession = sessionByEntryId.get(id);
+      if (indexedSession !== undefined) {
+        const found = (await readEntries(indexedSession)).find((entry) => entry.id === id);
+        if (found) return found;
+      }
       for (const sessionId of await sessionIds()) {
+        if (sessionId === indexedSession) continue;
         const found = (await readEntries(sessionId)).find((entry) => entry.id === id);
         if (found) return found;
       }
@@ -539,10 +594,10 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
       // Fail closed and non-enumerating: an absent session and another scope's session answer alike.
       if (!edges || !edgesInScope(edges.entries, scope)) return false;
       await unlink(path);
+      forgetSession(sessionId);
       await unlink(join(dir, `${sessionId}${TORN_FILE_SUFFIX}`)).catch((error: unknown) => {
         if (!isNodeErrorCode(error, "ENOENT")) throw error;
       });
-      cache.delete(sessionId);
       return true;
     },
   };

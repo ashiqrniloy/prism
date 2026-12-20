@@ -4,7 +4,8 @@
 import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { sniffMime } from "./downloads.js";
 import { BrowserError } from "./errors.js";
 import type { ResolvedBrowserLimits } from "./limits.js";
 
@@ -18,6 +19,10 @@ export interface BrowserUploadOptions {
 export interface ApprovedUploadFile {
   readonly path: string;
   readonly name: string;
+  /** Sniffed from the first bytes, else `application/octet-stream`. */
+  readonly mimeType: string;
+  /** The bytes read from the validated descriptor: exactly what was hashed, and what is uploaded. */
+  readonly buffer: Buffer;
   readonly bytes: number;
   readonly sha256: string;
 }
@@ -87,19 +92,12 @@ export async function approveUploadPaths(
       throw new BrowserError("ERR_PRISM_BROWSER_INPUT", "upload path must be a non-empty string");
     }
     const abs = isAbsolute(raw) ? raw : resolve(raw);
-    // Reject symlink escapes: lstat the leaf; realpath for containment of final target.
+    // lstat the leaf; the realpath containment check below decides where a symlink may point.
     let leafStat: Stats;
     try {
       leafStat = await lstat(abs);
     } catch {
       throw new BrowserError("ERR_PRISM_BROWSER_ARTIFACT", `upload path not found: ${basename(abs)}`);
-    }
-    if (leafStat.isSymbolicLink()) {
-      // Allow only if the resolved target stays inside roots.
-      const parentReal = await realpath(dirname(abs)).catch(() => undefined);
-      if (!parentReal) {
-        throw new BrowserError("ERR_PRISM_BROWSER_ARTIFACT", "upload symlink parent is unresolvable");
-      }
     }
     if (!leafStat.isFile() && !leafStat.isSymbolicLink()) {
       throw new BrowserError("ERR_PRISM_BROWSER_ARTIFACT", "upload path must be a regular file");
@@ -135,28 +133,32 @@ export async function approveUploadPaths(
       throw e;
     }
 
-    const hash = createHash("sha256");
+    // One read from the validated descriptor: these bytes are hashed, approved and uploaded,
+    // so a path swapped after approval cannot change what the browser sends.
+    // The per-file and aggregate caps above bound the buffer.
+    const buffer = Buffer.alloc(st.size);
+    let filled = 0;
     try {
-      const buf = Buffer.alloc(64 * 1024);
-      let remaining = st.size;
-      while (remaining > 0) {
-        const { bytesRead } = await handle.read(buf, 0, Math.min(buf.length, remaining), null);
+      while (filled < buffer.length) {
+        const { bytesRead } = await handle.read(buffer, filled, buffer.length - filled, null);
         if (bytesRead <= 0) break;
-        hash.update(buf.subarray(0, bytesRead));
-        remaining -= bytesRead;
+        filled += bytesRead;
       }
     } finally {
       await handle.close();
     }
+    const payload = filled === buffer.length ? buffer : buffer.subarray(0, filled);
 
     approved.push({
       path: real,
       name: basename(real),
-      bytes: st.size,
-      sha256: hash.digest("hex"),
+      mimeType: sniffMime(payload) ?? "application/octet-stream",
+      buffer: payload,
+      bytes: payload.length,
+      sha256: createHash("sha256").update(payload).digest("hex"),
     });
     budget.count += 1;
-    budget.aggregateBytes += st.size;
+    budget.aggregateBytes += payload.length;
   }
 
   return approved;

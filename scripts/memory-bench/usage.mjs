@@ -21,8 +21,22 @@ export function usageByRoute(rows, prior = {}) {
 }
 
 /** Shared wire-usage checks for the public and lifecycle harnesses (plan 188.7 Task 2). */
+const usageMissing = (row) => row.status >= 200 && row.status < 300 && !row.rawUsage?.input_tokens && !row.rawUsage?.prompt_tokens;
 export function missingUsageCount(rows) {
-  return rows.filter((row) => row.status >= 200 && row.status < 300 && !row.rawUsage?.input_tokens && !row.rawUsage?.prompt_tokens).length;
+  return rows.filter(usageMissing).length;
+}
+
+/**
+ * Plan 220.1 Task 12: the missing-usage exchanges the wire proxy estimated (`usageEstimate`), summed. A budget charges
+ * these at the estimate; only a missing exchange without one leaves the usage unknown.
+ */
+export function estimatedUsage(rows) {
+  const estimated = rows.filter((row) => usageMissing(row) && row.usageEstimate);
+  return {
+    exchanges: estimated.length,
+    inputTokens: estimated.reduce((n, row) => n + (row.usageEstimate.inputTokens ?? 0), 0),
+    outputTokens: estimated.reduce((n, row) => n + (row.usageEstimate.outputTokens ?? 0), 0),
+  };
 }
 
 export function sumUsage(rows) {

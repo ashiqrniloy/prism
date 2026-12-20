@@ -28,8 +28,8 @@ const agent = await createAgent({
 | --- | --- | --- | --- |
 | `apiKey` | `env:`/`keyring:` ref | `env:ANTHROPIC_API_KEY` | Resolved per request. A literal key is rejected (`secret_literal`). |
 | `baseUrl` | string | `https://api.anthropic.com/v1` | API base. |
-| `transport` | object | transport defaults | Wire ceilings the host sets. A provider response never raises them. |
-| `models` | `ModelConfig[]` | none | Static catalog. When absent, `models()` asks `GET /v1/models`. Without a key it returns the offline catalog (`anthropicModels`). |
+| `transport` | object | transport defaults | Wire ceilings the host sets. A provider response never raises them. `maxCatalogBytes` bounds each `GET /v1/models` page (default 64 KiB). |
+| `models` | `ModelConfig[]` | none | Static catalog. When absent, `models()` asks `GET /v1/models`. Without a key, or when discovery fails (an HTTP error, a page over `transport.maxCatalogBytes`), it returns the offline catalog (`anthropicModels`), so the model keeps its limits, cache and thinking fields; the agent asks again after 60 s. |
 
 Factory-only options: `id` (default `anthropic`) and `fetch` (test seam).
 

@@ -8,6 +8,7 @@ import {
   replayWorkflow,
   runWorkflow,
   suspend,
+  WorkflowCheckpointError,
   WorkflowRuntimeError,
   workflowNode,
 } from "../index.js";
@@ -115,7 +116,7 @@ describe("workflow composition and state", () => {
     );
   });
 
-  test("enforces inherited nesting and state-history ceilings", async () => {
+  test("enforces inherited nesting and state ceilings", async () => {
     const leaf = defineWorkflow({ revision: "1", id: "leaf", nodes: { done: functionNode({ execute: () => true }) } });
     const child = defineWorkflow({ revision: "1", id: "middle", nodes: { leaf: workflowNode({ workflow: leaf }) } });
     const parent = defineWorkflow({
@@ -127,24 +128,6 @@ describe("workflow composition and state", () => {
     await assert.rejects(
       runWorkflow(parent, null),
       (error: unknown) => error instanceof WorkflowRuntimeError && error.code === "ERR_PRISM_WORKFLOW_NESTED_DEPTH",
-    );
-
-    const stateful = defineWorkflow({
-      revision: "1",
-      id: "history",
-      limits: { maxStateHistory: 2 },
-      nodes: {
-        update: functionNode({
-          execute: async (ctx) => {
-            await ctx.updateState({ one: true });
-            await ctx.updateState({ two: true });
-          },
-        }),
-      },
-    });
-    await assert.rejects(
-      runWorkflow(stateful, null),
-      (error: unknown) => error instanceof WorkflowRuntimeError && error.code === "ERR_PRISM_WORKFLOW_STATE_HISTORY",
     );
 
     const bounded = defineWorkflow({
@@ -213,6 +196,61 @@ describe("workflow replay", () => {
     assert.equal(replay.lineage?.sourceRunId, source.runId);
     assert.equal(replay.lineage?.fromNodeId, "review");
     assert.deepEqual(after, before);
+  });
+
+  test("state_history_keeps_version_zero", async () => {
+    const checkpoints = createMemoryWorkflowCheckpoints();
+    const workflow = defineWorkflow({
+      revision: "1",
+      id: "history-window",
+      limits: { maxStateHistory: 2 },
+      nodes: {
+        update: functionNode({
+          execute: async (ctx) => {
+            for (let step = 1; step <= 5; step += 1) await ctx.updateState({ step });
+          },
+        }),
+      },
+    });
+    const run = await runWorkflow(workflow, null, { checkpoints, ownership, initialState: { start: true } });
+    assert.equal(run.status, "succeeded");
+    assert.deepEqual(run.state, { start: true, step: 5 });
+    const saved = await checkpoints.load({ workflowId: workflow.id, runId: run.runId, ownership });
+    assert.equal(saved?.value.stateVersion, 5);
+    assert.deepEqual(Object.keys(saved?.value.stateHistory ?? {}).sort(), ["0", "4", "5"]);
+    assert.deepEqual(saved?.value.stateHistory?.["0"], { start: true });
+    assert.deepEqual(saved?.value.stateHistory?.["4"], { start: true, step: 4 });
+  });
+
+  test("replay_from_evicted_version_fails_closed", async () => {
+    const checkpoints = createMemoryWorkflowCheckpoints();
+    const workflow = defineWorkflow({
+      revision: "1",
+      id: "evicted-replay",
+      limits: { maxStateHistory: 1 },
+      nodes: {
+        first: functionNode({ execute: (ctx) => ctx.updateState({ first: true }) }),
+        second: functionNode({ execute: (ctx) => ctx.updateState({ second: true }) }),
+        third: functionNode({ execute: (ctx) => ctx.updateState({ third: true }) }),
+      },
+      edges: [
+        ["first", "second"],
+        ["second", "third"],
+      ],
+    });
+    const source = await runWorkflow(workflow, null, { checkpoints, ownership });
+    assert.equal(source.status, "succeeded");
+    // `second` started at version 1, which the window (version 0 and the newest one) no longer keeps.
+    await assert.rejects(
+      replayWorkflow(workflow, { sourceRunId: source.runId, fromNodeId: "second" }, { checkpoints, ownership }),
+      (error: unknown) =>
+        error instanceof WorkflowCheckpointError &&
+        error.code === "ERR_PRISM_WORKFLOW_STATE_EVICTED" &&
+        error.message === "state version 1 is no longer kept (maxStateHistory 1)",
+    );
+    // Version 0 is pinned: replay from the first node still restores the initial state.
+    const replay = await replayWorkflow(workflow, { sourceRunId: source.runId, fromNodeId: "first" }, { checkpoints, ownership });
+    assert.deepEqual(replay.state, { first: true, second: true, third: true });
   });
 
   test("rejects replay across ownership", async () => {

@@ -88,6 +88,22 @@ function sse(events: readonly object[]): ReadableStream<Uint8Array> {
 }
 
 describe("@arnilo/prism/provider-kit (anthropic-messages)", () => {
+  it("transform_body_runs_last_and_sees_extra", async () => {
+    const withExtra: ProviderRequest = { ...request, options: { ...request.options, extra: { provider: { only: ["a"] } } } };
+    let seen: ProviderRequest | undefined;
+    const body = await anthropicMessagesBody(withExtra, {
+      ...hooks,
+      transformBody: (input, req) => {
+        seen = req;
+        return { ...input, provider: { ...(input.provider as JsonObject), data_collection: "deny" } };
+      },
+    });
+    assert.deepEqual(body.provider, { only: ["a"], data_collection: "deny" });
+    assert.equal(seen?.model, withExtra.model, "the hook receives the request");
+    const plain = await anthropicMessagesBody(withExtra, hooks);
+    assert.deepEqual(plain.provider, { only: ["a"] }, "no hook leaves the body unchanged");
+  });
+
   it("shared_anthropic_body_serializes_messages_system_tools_and_drops_owned_compat", async () => {
     const body = await anthropicMessagesBody(request, hooks);
     assert.equal(body.model, "test-model");
@@ -832,5 +848,169 @@ describe("Anthropic thinking provenance (plan 245 Task 5)", () => {
       { type: "redacted_thinking", data: "old_blob" },
       { type: "text", text: "a" },
     ]);
+  });
+});
+
+describe("Anthropic Messages parallel tool results (plan 257 Task 12)", () => {
+  // The default breakpoints `applyDefaultProviderRequestOptions` fills (`provider-request-policy.ts`).
+  const DEFAULT_BREAKPOINTS = [{ location: "system_prompt" }, { location: "last_message" }] as const;
+  const cached: ModelConfig = { ...model, compat: undefined };
+
+  function round(r: number, calls: number): ProviderRequest["messages"] {
+    return [
+      {
+        role: "assistant",
+        content: [
+          { type: "text", text: `round ${r}` },
+          ...Array.from({ length: calls }, (_, i) => ({
+            type: "tool_call" as const,
+            id: `r${r}c${i}`,
+            name: "lookup",
+            arguments: { i },
+          })),
+        ],
+      },
+      ...Array.from({ length: calls }, (_, i) => ({
+        role: "tool" as const,
+        content: [{ type: "tool_result" as const, toolCallId: `r${r}c${i}`, name: "lookup", result: `result ${r}.${i}` }],
+      })),
+    ];
+  }
+
+  function session(rounds: number, calls: number): ProviderRequest["messages"] {
+    return [
+      { role: "system", content: [{ type: "text", text: "be brief" }] },
+      { role: "user", content: [{ type: "text", text: "go" }] },
+      ...Array.from({ length: rounds }, (_, r) => round(r, calls)).flat(),
+    ];
+  }
+
+  function encode(messages: ProviderRequest["messages"]): Promise<JsonObject> {
+    return anthropicMessagesBody({ model: cached, messages, options: { cache: { breakpoints: DEFAULT_BREAKPOINTS } } });
+  }
+
+  function blocks(body: JsonObject): JsonObject[] {
+    return (body.messages as { content: JsonObject[] }[]).flatMap((message) => message.content);
+  }
+
+  function lastMarked(list: readonly JsonObject[]): number {
+    for (let index = list.length - 1; index >= 0; index -= 1) if (list[index]!.cache_control !== undefined) return index;
+    return -1;
+  }
+
+  /** Lookback positions in `(from, to]`; a run of `tool_use` blocks counts as one, and so does a run of `tool_result` blocks. */
+  function lookbackPositions(list: readonly JsonObject[], from: number, to: number): number {
+    let positions = 0;
+    for (let index = from + 1; index <= to; index += 1) {
+      const type = list[index]!.type;
+      const continuesRun = (type === "tool_use" || type === "tool_result") && list[index - 1]?.type === type && index - 1 > from;
+      if (!continuesRun) positions += 1;
+    }
+    return positions;
+  }
+
+  it("parallel_tool_results_share_one_user_message", async () => {
+    const body = await encode(session(1, 3));
+    const wire = body.messages as { role: string; content: JsonObject[] }[];
+    assert.deepEqual(
+      wire.map((m) => m.role),
+      ["user", "assistant", "user"],
+    );
+    assert.deepEqual(
+      wire[2]!.content.map((block) => [block.type, block.tool_use_id]),
+      [
+        ["tool_result", "r0c0"],
+        ["tool_result", "r0c1"],
+        ["tool_result", "r0c2"],
+      ],
+    );
+  });
+
+  it("single_tool_result_body_is_unchanged", async () => {
+    const body = await encode([...session(2, 1), { role: "user", content: [{ type: "text", text: "thanks" }] }]);
+    assert.equal(
+      JSON.stringify(body.messages),
+      JSON.stringify([
+        { role: "user", content: [{ type: "text", text: "go" }] },
+        {
+          role: "assistant",
+          content: [
+            { type: "text", text: "round 0" },
+            { type: "tool_use", id: "r0c0", name: "lookup", input: { i: 0 } },
+          ],
+        },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "r0c0", content: "result 0.0" }] },
+        {
+          role: "assistant",
+          content: [
+            { type: "text", text: "round 1" },
+            { type: "tool_use", id: "r1c0", name: "lookup", input: { i: 0 } },
+          ],
+        },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "r1c0", content: "result 1.0" }] },
+        { role: "user", content: [{ type: "text", text: "thanks", cache_control: { type: "ephemeral" } }] },
+      ]),
+    );
+  });
+
+  it("cache_marker_survives_the_merge", async () => {
+    const body = await encode(session(1, 3));
+    const results = (body.messages as { content: JsonObject[] }[])[2]!.content;
+    assert.deepEqual(
+      results.map((block) => block.cache_control),
+      [undefined, undefined, { type: "ephemeral" }],
+      "last_message marks the last result, inside the merged message",
+    );
+    const middle = await anthropicMessagesBody({
+      model: cached,
+      messages: session(1, 3),
+      options: { cache: { breakpoints: [{ location: "last_stable_message" }] } },
+    });
+    assert.deepEqual(
+      (middle.messages as { content: JsonObject[] }[])[2]!.content.map((block) => block.cache_control),
+      [undefined, { type: "ephemeral" }, undefined],
+      "a marker on a result that is not last stays on that block",
+    );
+  });
+
+  it("twelve_call_round_adds_fewer_than_twenty_lookback_positions", async () => {
+    for (let rounds = 1; rounds <= 3; rounds += 1) {
+      const previous = await encode(session(rounds, 12));
+      const next = await encode(session(rounds + 1, 12));
+      assertWireSegmentsStable(anthropicSegments(previous), anthropicSegments(next));
+      const before = blocks(previous);
+      const after = blocks(next);
+      const from = lastMarked(before);
+      const to = lastMarked(after);
+      assert.ok(from >= 0 && to > from, "both requests carry a last_message breakpoint");
+      assert.equal(to - from, 25, "the round itself is 25 blocks: text, 12 tool_use, 12 tool_result");
+      const positions = lookbackPositions(after, from, to);
+      assert.equal(positions, 3);
+      assert.ok(positions < 20, "the previous breakpoint is inside the 20-position lookback");
+    }
+  });
+
+  it("prefix_stability_holds_over_a_session_with_parallel_rounds", async () => {
+    // Append-only history: round r makes r + 1 parallel calls, then the user speaks.
+    let history = session(0, 0);
+    let previous = await encode(history);
+    for (let r = 0; r < 5; r += 1) {
+      for (const turn of [round(r, r + 1), [{ role: "user" as const, content: [{ type: "text" as const, text: `more ${r}` }] }]]) {
+        history = [...history, ...turn];
+        const next = await encode(history);
+        assertWireSegmentsStable(anthropicSegments(previous), anthropicSegments(next));
+        previous = next;
+      }
+    }
+  });
+
+  it("anthropic_events_take_options_only", () => {
+    // The `AbortSignal` overload is gone (plan 257 Task 17); the signal rides in the options.
+    const body = new Response("").body!;
+    // @ts-expect-error an AbortSignal is not AnthropicMessagesEventsOptions
+    const typeOnly = () => anthropicMessagesEvents(body, new AbortController().signal);
+    void typeOnly;
+    const events: AsyncIterable<ProviderEvent> = anthropicMessagesEvents(body, { signal: new AbortController().signal });
+    assert.ok(events);
   });
 });

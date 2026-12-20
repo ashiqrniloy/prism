@@ -19,6 +19,9 @@ import manifest from "../../../package.json" with { type: "json" };
 import { mcpHost, serveMcp } from "../index.js";
 import { bindMcpSession, brandMcpHost, type ElicitRequest } from "../session-map.js";
 
+/** Signs approval request state over HTTP (`http.requestStateKey`). */
+const STATE_KEY = new Uint8Array(32).fill(7);
+
 const open: Array<{ close(): Promise<void> }> = [];
 afterEach(async () => {
   while (open.length > 0) await open.pop()?.close();
@@ -233,6 +236,7 @@ describe("serveMcp", () => {
     const agent = await textAgent();
     const handle = serveMcp(agent, {
       http: {
+        requestStateKey: STATE_KEY,
         allowedOrigins: ["https://example.test"],
         sessionIdGenerator: () => "session-1",
         resolveIdentity: () => ({ id: "principal-1" }),

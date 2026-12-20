@@ -9,17 +9,17 @@ export const BEDROCK_DEFAULT_REGION = "us-east-1";
  */
 export type BedrockRoute = "openai" | "anthropic" | "responses";
 
-// Commercial (`us-east-1`), GovCloud (`us-gov-west-1`) and ISO-style ids; the value lands in a host name.
+// Commercial (`us-east-1`), GovCloud (`us-gov-west-1`), China (`cn-north-1`) and ISO-style ids; the value lands in a host name.
 const REGION = /^[a-z]{2}(?:-[a-z]+)+-\d{1,2}$/;
 
 /**
- * `bedrock-runtime` root for a Region. Every wire hangs off it: `/anthropic/v1/messages`,
+ * `bedrock-runtime` root for a Region: `amazonaws.com`, or `amazonaws.com.cn` for the China Regions (`cn-*`). Every wire hangs off it: `/anthropic/v1/messages`,
  * `/openai/v1/chat/completions`, `/openai/v1/responses`.
  * @see https://docs.aws.amazon.com/bedrock/latest/userguide/endpoints.html
  */
 export function bedrockRuntimeBaseUrl(region: string = BEDROCK_DEFAULT_REGION): string {
   if (!REGION.test(region)) throw new Error(`Invalid AWS Region for Bedrock: ${JSON.stringify(region)}`);
-  return `https://bedrock-runtime.${region}.amazonaws.com`;
+  return `https://bedrock-runtime.${region}.amazonaws.com${region.startsWith("cn-") ? ".cn" : ""}`;
 }
 
 /**

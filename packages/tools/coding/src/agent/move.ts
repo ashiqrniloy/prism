@@ -3,13 +3,13 @@ import { lstat, rename, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 import { promisify } from "node:util";
 import type { JsonObject, ToolDefinition, ToolExecutionContext, ToolResult } from "@arnilo/prism";
+import { type CodingToolRootsOptions, linksFor, resolveToolPath } from "../paths.js";
 import type { MutationStat } from "./delete.js";
 import { CODING_LOCAL_EFFECT } from "./effects.js";
 import type { ExecutionPolicy } from "./execution-policy.js";
 import { enforceExecutionPolicy } from "./execution-policy.js";
 import { withFileMutationQueue } from "./file-mutation-queue.js";
 import type { CodingLifecycleEvent } from "./lifecycle-events.js";
-import { resolveContainedMutationPath } from "./mutation-path.js";
 
 const accessAsync = promisify(access);
 
@@ -20,7 +20,7 @@ export interface MoveOperations {
   access: (absolutePath: string, options?: { signal?: AbortSignal }) => Promise<void>;
 }
 
-export interface MoveToolOptions {
+export interface MoveToolOptions extends CodingToolRootsOptions {
   executionPolicy?: ExecutionPolicy;
   operations?: MoveOperations;
   /** Optional consumer-gated lifecycle listener (file_changed / permission_denied). */
@@ -58,6 +58,7 @@ async function withDualFileMutationQueue<T>(pathA: string, pathB: string, fn: ()
 
 export function createMoveTool(cwd: string, options?: MoveToolOptions): ToolDefinition {
   const ops = options?.operations ?? defaultMoveOperations;
+  const containment = { roots: options?.roots, links: linksFor(options?.operations) };
 
   return {
     name: "move",
@@ -89,15 +90,13 @@ export function createMoveTool(cwd: string, options?: MoveToolOptions): ToolDefi
       if (to.length === 0) return errorResult(toolCallId, "to is required and must be a non-empty string.");
 
       try {
-        let fromPath: string;
-        try {
-          fromPath = await resolveContainedMutationPath(cwd, from);
-        } catch (error) {
-          const err = error as NodeJS.ErrnoException;
-          if (err.code === "ENOENT") return errorResult(toolCallId, `Source does not exist: ${from}`);
-          throw error;
-        }
-        const toPath = await resolveContainedMutationPath(cwd, to, { allowMissing: true });
+        // Both sides act on a link as the link (`final: "nofollow"`); the parents are realpathed and contained.
+        const source = await resolveToolPath("move", from, cwd, containment, { final: "nofollow", mustExist: true });
+        if (!source.ok) return errorResult(toolCallId, source.reason === "not_found" ? `Source does not exist: ${from}` : source.message);
+        const destination = await resolveToolPath("move", to, cwd, containment, { final: "nofollow" });
+        if (!destination.ok) return errorResult(toolCallId, destination.message);
+        const fromPath = source.path;
+        const toPath = destination.path;
 
         const policyCheck = await enforceExecutionPolicy(
           options?.executionPolicy,

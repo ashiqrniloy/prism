@@ -10,7 +10,7 @@
  * count, never the matched text. Text streamed as `message.delta` before `model.response` runs cannot
  * be recalled: render from `message.completed`, which carries the checked message.
  *
- * Run: npm run build:core && node examples/guardrail-content.ts
+ * Run: bun examples/guardrail-content.ts
  */
 import assert from "node:assert/strict";
 import {

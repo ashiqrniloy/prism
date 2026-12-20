@@ -994,6 +994,7 @@ describe("session context", () => {
       name: "pkg-b",
       version: "1.0.0",
       requires: { api: 2 },
+      capabilities: ["packages"],
       config: {
         type: "object",
         properties: { bar: { type: "string" } },
@@ -1006,6 +1007,7 @@ describe("session context", () => {
       name: "pkg-c",
       version: "1.0.0",
       requires: { api: 2 },
+      capabilities: ["packages"],
       setup(prism) {
         cApi = prism;
       },
@@ -1093,7 +1095,7 @@ describe("session context", () => {
       name: "custom-loop-pkg",
       version: "1.0.0",
       requires: { api: 2 },
-      capabilities: ["slot:loop"],
+      capabilities: ["slot:loop", "packages"],
       setup(prism) {
         prism.slots.loop.provide({
           name: "custom-loop",
@@ -1137,6 +1139,7 @@ describe("session context", () => {
       name: "consumer-pkg",
       version: "1.0.0",
       requires: { api: 2 },
+      capabilities: ["packages"],
       setup(prism) {
         consumerApi = prism;
       },

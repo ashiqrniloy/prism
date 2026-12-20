@@ -37,6 +37,7 @@ import { stableHash } from "./journal.mjs";
 import { hash } from "./lifecycle/io.mjs";
 import { FIXTURE_VARIANTS, loadMultiSessionFixture, MULTI_SESSION_DIR, variantIndex } from "./multi-session.mjs";
 import { isQuotaText, QUOTA_EXIT_CODE, QUOTA_FAILURE, QuotaExhausted } from "./quota.mjs";
+import { toolResultHitIds } from "./recall-page.mjs";
 import {
   BASELINE_ARM_IDS,
   baselineArmConfigHash,
@@ -91,6 +92,24 @@ const addInto = (into, from) => {
 };
 const textOf = (content) =>
   Array.isArray(content) ? content.map((block) => (block.type === "text" ? block.text : "")).join("\n") : String(content ?? "");
+/**
+ * What the model reads of a message: its text blocks and each tool result's payload. A memory read tool's payload is its
+ * page text (gate M-4.1 FrontierMemory: the model reads the page, not the value's hits), so it is a string.
+ */
+const shownTextOf = (content) =>
+  Array.isArray(content)
+    ? content
+        .map((block) =>
+          block.type === "text"
+            ? block.text
+            : block.type === "tool_result"
+              ? typeof block.result === "string"
+                ? block.result
+                : JSON.stringify(block.result ?? "")
+              : "",
+        )
+        .join("\n")
+    : String(content ?? "");
 const projectId = (project) => `${project}--${hash(project).slice(0, 8)}`;
 const resourceIds = (project) => [`projects/${projectId(project)}`, "agent", "user"];
 
@@ -426,7 +445,7 @@ export function requestShownIds(request) {
   for (const message of request.messages ?? []) {
     if (message.role !== "tool") continue;
     for (const block of message.content ?? []) {
-      for (const hit of block.result?.hits ?? block.value?.hits ?? []) if (typeof hit?.id === "string") ids.add(hit.id);
+      for (const id of toolResultHitIds(block)) ids.add(id);
       for (const match of textOf([block]).matchAll(/(?:^|\n)([a-f0-9]{12}) (?:project|user|path|agent|team) \[/g)) ids.add(match[1]);
     }
   }
@@ -531,7 +550,7 @@ async function runSeedLive(seedFixture, { routes, current, config, onTurn = asyn
     if (!row) return;
     // The outcome probe every arm shares: the stated fact's value is in what the main model was shown this session.
     if (row.factValue && !row.factShown) {
-      const shownText = `${JSON.stringify(request.context ?? [])}\n${(request.messages ?? []).map((message) => textOf(message.content)).join("\n")}`;
+      const shownText = `${JSON.stringify(request.context ?? [])}\n${(request.messages ?? []).map((message) => shownTextOf(message.content)).join("\n")}`;
       if (shownText.includes(row.factValue)) row.factShown = true;
     }
     for (const id of requestShownIds(request)) row.shown.add(id);

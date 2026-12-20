@@ -17,7 +17,8 @@ export function effectsForMethod(method: string): readonly ToolCapabilityKind[] 
  *
  * Only the explicitly listed `operationIds` compile; the pinned `server` origin must
  * match every document/path/operation `servers` entry; schemas are resolved with
- * depth/ref bounds and no external refs; mutating methods carry
+ * per-operation depth/ref/byte bounds and no external refs (a recursive `$ref` becomes an open
+ * schema); with `onOperationError`, an operation that fails to compile is skipped and reported; mutating methods carry
  * `{ kind: "external_mutation", idempotency: "required" }` so the core run loop gates
  * approval and deduplicates via the effect store. Responses are untrusted data.
  */
@@ -31,6 +32,7 @@ export function createOpenApiTools(options: OpenApiToolsOptions): readonly ToolD
     server: options.server,
     limits,
     pagination: options.pagination,
+    onOperationError: options.onOperationError,
   });
   return compiled.map((operation) => {
     const toolName = `${prefix}${operation.toolName}`;

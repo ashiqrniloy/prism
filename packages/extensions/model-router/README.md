@@ -31,13 +31,13 @@ const agent = await createAgent({
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `candidates` | `ModelRef[]` | (required) | Ordered candidate models to route turns between (at least 1). |
+| `candidates` | `ModelRef[]` | (required) | Ordered candidate models to route turns between (at least 1). Host or user scope only. |
 | `select` | `"ordered" \| "cost-latency"` | `"ordered"` | Selection policy to rank candidates. `cost-latency` computes cost unit pricing and exponential moving average (EMA) latencies. |
-| `allow` | `ModelRef[]` | `undefined` | Allow-list of models and providers. Candidates not listed are denied. |
-| `budgets` | `ModelRouterBudgets` | `undefined` | Token and cost window budgets (`maxTokens`, `maxCostUsd`, `windowMs`, `reservationTtlMs`, `strict`). Only a configured `maxTokens` or `maxCostUsd` is a budget; without one, nothing accumulates across calls. |
+| `allow` | `ModelRef[]` | `undefined` | Allow-list of models and providers. Candidates not listed are denied. Host or user scope only. |
+| `budgets` | `ModelRouterBudgets` | `undefined` | Token and cost window budgets (`maxTokens`, `maxCostUsd`, `windowMs`, `reservationTtlMs`, `strict`). Only a configured `maxTokens` or `maxCostUsd` is a budget; without one, nothing accumulates across calls. Host or user scope only. |
 | `rateLimit` | `ModelRouterRateLimit` | `undefined` | Rate limit (`maxRequests`, `windowMs`). |
 | `circuit` | `ModelRouterCircuitConfig` | `undefined` | Circuit breaker (`failureThreshold`, `cooldownMs`). |
-| `residency` | `string` | `undefined` | Required residency tag for model candidates. |
+| `residency` | `string` | `undefined` | Required residency tag for model candidates. Host or user scope only. |
 | `openRouterRouting` | `boolean` | `undefined` | Switch for OpenRouter routing transform on `model.request`. |
 
 ## What it changes
@@ -49,6 +49,9 @@ The router registers an `around` handler on the catalog hook `model.call`:
 - If a candidate errors before emitting any output event (`message_start`, `content_delta`, `tool_call_delta`), the router records the failure, updates circuit state, releases the reservation, and falls through to the next eligible candidate. An error occurring after output has begun is treated as the turn's error and does not trigger fallback.
 - Only a provider error counts against a candidate's circuit: an error the call or stream raises, including the provider's own timeout. A turn the caller aborts (its request signal fired) and a stream the consumer stops reading early record no circuit outcome and no latency sample, and an aborted turn never falls through to another candidate. A half-open probe whose call is aborted keeps its probe token until it expires after `cooldownMs`; the next call after that is admitted as a new probe.
 - Budgets reserve capacity atomically at admission and commit on turn completion based on actual usage. Aborted runs release their reservations.
+- One window rule: when a budget window rolls (`budgets.windowMs`), the new window starts at zero spend but carries every reservation that is still live (younger than `budgets.reservationTtlMs`). A carried reservation counts against the new window's capacity, so a roll cannot be used to double-spend, and the call that holds it still commits its actual usage there. A reservation that expired before its commit is charged at the reserved amount as unknown usage.
+- State capacity: the in-memory state store tracks at most `limits.maxRateKeys` rate rows and `limits.maxBudgetKeys` budget rows (default 4,096 each), per process. A new key evicts only a row whose window has expired, least recently used first; a budget row that holds a live reservation is never evicted. With no such row the new key fails closed with `ERR_PRISM_MODEL_ROUTER_STATE`, so creating keys (one per principal or `taskId`) cannot reset another principal's rate count or spend. A host with more principals per window sets the limit higher (`modelRouter({ limits: { maxBudgetKeys: 50_000 } })`) or passes a durable `stateStore`.
+- A served response is never turned into an error at settle. If the router cannot record a successful call's usage (for example, the state store fails the commit), it charges the reserved amount as unknown usage on a best-effort basis, adds a `warn` status note (`model router could not record usage for <provider>/<model>: <code>`), and the response still reaches the caller.
 - A per-request cap (`extra.maxTokens`, else the candidate's `limits.maxOutputTokens`; `extra.maxCostUsd`) is checked per request and is never a budget. With a window budget configured for that dimension, the cap is the amount each call reserves against the window. With no window budget it reserves nothing: a model whose `limits.maxOutputTokens` is 1,000 serves any number of 500-token turns. A window budget with no request cap falls back to read-then-compare admission, which lets concurrent calls overshoot. A cap of 0 always denies; a negative or non-finite cap fails with `ERR_PRISM_MODEL_ROUTER_BUDGET`.
 - A package's own model call (`request.origin.kind === "package"`, a compactor's or advisor's summary) is metered like a turn (budgets, rate limits, circuit state) but never rerouted: its only candidate is the model the package asked for, with no fallbacks.
 - Every candidate decision emits a `package.event` named `router.decision` recording the candidate, outcome, and attempt index.

@@ -1,7 +1,9 @@
 // Plan 236 Task 5: a minimal Discord Gateway v10 client. It is a small state machine over one
 // WebSocket: Hello → jittered heartbeat → Identify or Resume → dispatches, with ACK-loss (zombie)
 // detection, op 7 / op 9 handling, and reconnect with backoff. It knows nothing about the runtime.
+import { safeReport } from "./adapter-kit.js";
 import type { ChannelSecretSource } from "./secret-ref.js";
+import type { ChannelReceiverReport } from "./types.js";
 
 const DEFAULT_READY_TIMEOUT_MS = 30_000;
 
@@ -18,6 +20,8 @@ export interface DiscordSocket {
 /** `GUILD_MESSAGES | DIRECT_MESSAGES | MESSAGE_CONTENT` (privileged: enable it in the developer portal). */
 export const DISCORD_GATEWAY_INTENTS = (1 << 9) | (1 << 12) | (1 << 15);
 
+/** Close code for a refused token. */
+const AUTHENTICATION_FAILED_CLOSE_CODE = 4004;
 /** Close codes after which reconnecting cannot succeed (bad token, shard or intents). */
 const FATAL_CLOSE_CODES = new Set([4004, 4010, 4011, 4012, 4013, 4014]);
 /** Close codes that invalidate the session: the next connection identifies afresh. */
@@ -41,8 +45,16 @@ export interface DiscordGatewayOptions {
   readonly random?: () => number;
   /** First reconnect delay, doubled per failed attempt up to 30 s (default 1,000 ms). */
   readonly reconnectBaseMs?: number;
-  /** How long `start` waits for READY (default 30,000 ms). */
+  /**
+   * How long one connection waits for Hello and READY/RESUMED (default 30,000 ms): the first `start`
+   * rejects; a reconnect that times out is dropped and retried (plan 263 Task 5).
+   */
   readonly readyTimeoutMs?: number;
+  /**
+   * State after the first READY: `degraded` while reconnecting, `running` on READY/RESUMED, `stopped` on a
+   * fatal close (the close code is in the message).
+   */
+  readonly onStateChange?: ChannelReceiverReport;
 }
 
 export interface DiscordGatewayState {
@@ -92,6 +104,15 @@ export function createDiscordGateway(options: DiscordGatewayOptions): DiscordGat
   let started = false;
   let stopped = false;
   let ready = false;
+  /** Hello/READY deadline of the current reconnect (the first connection uses `pendingStart.timer`). */
+  let connectTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const report = safeReport(options.onStateChange);
+
+  function clearConnectTimer(): void {
+    if (connectTimer !== undefined) clearTimeout(connectTimer);
+    connectTimer = undefined;
+  }
   let pendingStart: { resolve(): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> } | undefined;
 
   function settleStart(error?: Error): void {
@@ -221,7 +242,9 @@ export function createDiscordGateway(options: DiscordGatewayOptions): DiscordGat
     if (type === "READY" || type === "RESUMED") {
       reconnectAttempts = 0;
       ready = true;
+      clearConnectTimer();
       settleStart();
+      report("running");
     }
     try {
       void Promise.resolve(options.onDispatch(type, frame.d)).catch(() => undefined);
@@ -234,10 +257,17 @@ export function createDiscordGateway(options: DiscordGatewayOptions): DiscordGat
     if (socket !== current) return;
     socket = undefined;
     clearHeartbeat();
+    clearConnectTimer();
     if (stopped) return;
     if (code !== undefined && FATAL_CLOSE_CODES.has(code)) {
       stopped = true;
-      settleStart(new Error(`Discord Gateway refused the connection (close ${code})`));
+      const message = `Discord Gateway refused the connection (close ${code})`;
+      settleStart(new Error(message));
+      if (ready)
+        report("stopped", {
+          code: code === AUTHENTICATION_FAILED_CLOSE_CODE ? "ERR_PRISM_CHANNEL_AUTH" : "ERR_PRISM_CHANNEL_DISCONNECTED",
+          message,
+        });
       return;
     }
     if (code !== undefined && SESSION_CLOSE_CODES.has(code)) {
@@ -250,6 +280,10 @@ export function createDiscordGateway(options: DiscordGatewayOptions): DiscordGat
       settleStart(new Error("Discord Gateway connection failed"));
       return;
     }
+    report("degraded", {
+      code: "ERR_PRISM_CHANNEL_DISCONNECTED",
+      message: `Discord Gateway connection closed${code === undefined ? "" : ` (close ${code})`}; reconnecting`,
+    });
     scheduleReconnect();
   }
 
@@ -269,6 +303,24 @@ export function createDiscordGateway(options: DiscordGatewayOptions): DiscordGat
     if (stopped) return;
     const current = options.webSocket(url);
     socket = current;
+    if (pendingStart === undefined) {
+      // A reconnect gets the same Hello/READY deadline as the first `start`.
+      clearConnectTimer();
+      connectTimer = setTimeout(() => {
+        connectTimer = undefined;
+        if (socket !== current || stopped) return;
+        socket = undefined;
+        clearHeartbeat();
+        try {
+          current.close(RESUME_CLOSE_CODE, "ready timeout");
+        } catch {
+          // Already closed.
+        }
+        report("degraded", { code: "ERR_PRISM_CHANNEL_DISCONNECTED", message: "Discord Gateway did not become ready; reconnecting" });
+        scheduleReconnect();
+      }, readyTimeoutMs);
+      connectTimer.unref?.();
+    }
     current.addEventListener("message", (event) => onFrame(current, event.data));
     current.addEventListener("close", (event) => onClose(current, typeof event.code === "number" ? event.code : undefined));
     current.addEventListener("error", () => {
@@ -331,6 +383,7 @@ export function createDiscordGateway(options: DiscordGatewayOptions): DiscordGat
       stopped = true;
       settleStart(new Error("Discord Gateway is stopped"));
       clearHeartbeat();
+      clearConnectTimer();
       if (reconnectTimer !== undefined) clearTimeout(reconnectTimer);
       reconnectTimer = undefined;
       const current = socket;

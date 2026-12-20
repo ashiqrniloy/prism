@@ -17,17 +17,25 @@ export const DEFAULT_CHANNEL_LIMITS: ResolvedChannelLimits = {
   leaseTtlMs: 30_000,
   approvalTtlMs: 5 * 60_000,
   maxAttachmentBytes: 1024 * 1024,
+  maxRetryAfterMs: 60_000,
+  previewIntervalMs: 250,
 };
 
 export function resolveChannelLimits(input: ChannelLimits = {}): ResolvedChannelLimits {
-  const out = {} as Record<keyof ResolvedChannelLimits, number>;
+  const out = {} as Record<string, number>;
+  // `retentionSweepMs` has no default, so the loop never visits it.
   for (const key of Object.keys(DEFAULT_CHANNEL_LIMITS) as (keyof ResolvedChannelLimits)[]) {
-    const value = input[key] ?? DEFAULT_CHANNEL_LIMITS[key];
-    // Host-set: the host's value is the cap (plan 239 Task 5).
-    if (!Number.isFinite(value) || value < 1) {
+    const value = (input[key] ?? DEFAULT_CHANNEL_LIMITS[key]) as number;
+    // Host-set: the host's value is the cap (plan 239 Task 5). `previewIntervalMs: 0` previews every delta.
+    const floor = key === "previewIntervalMs" ? 0 : 1;
+    if (!Number.isFinite(value) || value < floor) {
       throw new TypeError(`Channel limit ${key} must be a positive number`);
     }
     out[key] = value;
   }
-  return out as ResolvedChannelLimits;
+  // Off unless the host sets it (plan 263 Task 6): a host may keep journal records for audit.
+  const sweepMs = input.retentionSweepMs;
+  if (sweepMs === undefined) return out as unknown as ResolvedChannelLimits;
+  if (!Number.isFinite(sweepMs) || sweepMs < 1) throw new TypeError("Channel limit retentionSweepMs must be a positive number");
+  return { ...(out as unknown as ResolvedChannelLimits), retentionSweepMs: sweepMs };
 }

@@ -1,5 +1,5 @@
-import assert from "node:assert/strict";
 import { test } from "bun:test";
+import assert from "node:assert/strict";
 import type { ToolDefinition, ToolEffectDeclaration, ToolExecutionContext, ToolResult } from "@arnilo/prism";
 import type { ConnectMcpToolsOptions, McpToolBridge } from "@arnilo/prism-extensions/mcp";
 import { isObscuraReadTool } from "../classify.js";

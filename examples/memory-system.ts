@@ -34,7 +34,8 @@ import memorySystem, {
  *   recall. A turn is observed; the only `memory.*` tool is the session tier's read-only `memory.recall` (plan 219
  *   Task 4), and no `memory.ltm` service exists.
  * - **`full`** (every component): observed and rehearsed (Rehearsal's backstop at 1 token with the `lowest-relevance`
- *   policy, so it releases without a model call), plus a long-term note. `sleep` is on and still a no-op.
+ *   policy, so it releases without a model call), plus a long-term note. `sleep` is on, so `memory:sleep` is registered
+ *   (`examples/memory-sleep.ts` runs it).
  *
  * For each profile the demo asserts which tools, commands, slot claim and capabilities the package holds, and reads the
  * `memory.system` service's `status()`. A component turned off loads and registers nothing. The worker models are
@@ -209,6 +210,7 @@ export function checkProfile(report: ProfileReport): void {
   // retired into memory.recall.
   assert.equal(report.tools.includes("recall"), false, `${profile}: no session recall tool`);
   assert.equal(report.commands.includes("memory:session"), on("stm"), `${profile}: memory:session follows stm`);
+  assert.equal(report.commands.includes("memory:sleep"), on("sleep"), `${profile}: memory:sleep follows sleep`);
   assert.equal(report.compactionOwner === PACKAGE, on("stm"), `${profile}: the compaction slot follows stm`);
   assert.equal(report.capabilities.includes("slot:compaction"), on("stm"), `${profile}: slot:compaction follows stm`);
   assert.equal(report.capabilities.includes("credentials"), on("ltm"), `${profile}: credentials follows ltm`);

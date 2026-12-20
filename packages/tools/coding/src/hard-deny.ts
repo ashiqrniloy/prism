@@ -3,17 +3,19 @@
  *
  * The kernel's combination rule for `tool.call` is any-deny-wins, so these holds under
  * `approval` `auto`, under a host `allow` hook, and from a custom loop. Reasons name the root
- * and the tool, never file contents. Protected paths (plan 242 Task 3) are matched after the
- * containment check, on the realpath it computed: a protected read or write asks (an ask also
+ * and the tool, never file contents. Containment uses the kernel resolver through `containCodingPath`,
+ * the function every tool calls at execution (plan 253 Task 4), so the hook and the tool see one path.
+ * Protected paths (plan 242 Task 3) are matched after the containment check, on the path it returned: a protected read or write asks (an ask also
  * outranks an approval `allow`), and a `.git/` write is denied. Tools this package did not register are ignored. For
  * read-effect tools, `targets.roots` also carries each skill directory; mutating tools never do.
+ * For `shell`, configured `commandRules` decide per simple command (plan 258 Task 7): `deny` denies,
+ * `requireApproval` asks, and `allow` on every simple command removes the guard's ask.
  */
-import { realpath } from "node:fs/promises";
-import { isAbsolute, posix, relative, resolve, sep } from "node:path";
+import { isAbsolute, relative, sep } from "node:path";
 import type { ToolCallDecision, ToolCallHookPayload } from "@arnilo/prism";
+import { containCodingPath } from "./paths.js";
 import { compileProtectedPaths, type ProtectedPathMatch, type ProtectedPaths } from "./protected-paths.js";
 import { type CommandRule, evaluateCommandRules } from "./security/command-rules.js";
-import { realpathNearest } from "./security/path-containment.js";
 import { CODING_TOOL_NAMES, type CodingTargetsFn } from "./targets.js";
 
 /** Tools that change state; denied when `readOnly` is set. */
@@ -29,8 +31,8 @@ export interface HardDenyOptions {
   readonly readOnly: boolean;
   readonly commandRules?: readonly CommandRule[];
   /**
-   * The unsandboxed default gate (plan 233 Task 3), read per call: `true` when `shell` should ask
-   * because no `tool-policy` package is loaded. Absent when the guard is off or a sandbox runs the shell.
+   * The host filesystem guard (plan 233 Task 3), read per call: `true` when `shell` should ask
+   * because no `tool-policy` package is loaded. Absent when the guard is off or the sandbox isolates the filesystem.
    */
   readonly shouldAsk?: () => boolean;
   /**
@@ -41,84 +43,60 @@ export interface HardDenyOptions {
   /**
    * How a path is checked against the roots (plan 242 Task 5). `"host"` (default) realpaths the
    * roots and each path on the host. `"sandbox"`, for a container backend whose root (`/workspace`)
-   * exists only inside the container, resolves each path with `posix.resolve` and compares strings:
-   * no host filesystem call. The in-sandbox operations still refuse any path outside their root.
+   * exists only inside the container, contains each path lexically (the kernel resolver's
+   * `links: "lexical"`): no host filesystem call. The in-sandbox operations still refuse any path outside their root.
    */
   readonly containment?: "host" | "sandbox";
+  /**
+   * Read-only roots for `read` and `grep` only, per session (plan 258 Task 2: the session's shell
+   * spill directory). They are not in `coding.targets` roots, so `approval` keeps treating them as outside.
+   */
+  readonly sessionReadRoots?: (sessionId: string | undefined) => readonly string[];
 }
+
+/** Tools that may read a session's read-only roots (its shell spill directory). */
+const SESSION_READ_TOOLS: ReadonlySet<string> = new Set(["read", "grep"]);
 
 /** The ask reason for a guarded `shell` call; the kernel's confirm adds the redacted arguments. */
-export const UNGUARDED_SHELL_ASK = "shell runs on the host without a sandbox or a tool-policy package";
+export const UNGUARDED_SHELL_ASK = "shell has host filesystem access without a tool-policy package";
 
-function isPathInside(root: string, target: string): boolean {
-  const rel = relative(root, target);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-}
+/** `delete` and `move` act on a link as the link; every other tool follows it. */
+const NOFOLLOW_TOOLS: ReadonlySet<string> = new Set(["delete", "move"]);
 
-/** What a containment check found: outside (`false`), or the realpath's `/`-separated path below each root that holds it. */
+/** What a containment check found: outside (`false`), or the path's `/`-separated form below each root that holds it. */
 type Containment = false | { readonly relativePaths: readonly string[] };
 
-/**
- * A containment check that realpaths the roots once and then costs one `realpath` per path
- * argument, with no directory walk. Fails closed when a root or the target cannot be resolved.
- */
-function createContainmentChecker(roots: readonly string[]): (target: string) => Promise<Containment> {
-  let realRoots: Promise<readonly string[]> | undefined;
-  const loadRoots = () => {
-    realRoots ??= Promise.all(
-      roots.map(async (root) => {
-        try {
-          return await realpath(resolve(root));
-        } catch {
-          return undefined;
-        }
-      }),
-    ).then((resolved) => resolved.filter((root): root is string => root !== undefined));
-    return realRoots;
-  };
-  return async (target: string) => {
-    const resolved = await loadRoots();
-    if (resolved.length === 0) return false;
-    const to = await realpathNearest(target);
-    if (to === undefined) return false;
-    const relativePaths: string[] = [];
-    for (const root of resolved) {
-      if (isPathInside(root, to)) relativePaths.push(relative(root, to).split(sep).join("/"));
-    }
-    return relativePaths.length === 0 ? false : { relativePaths };
-  };
-}
+const MAX_CACHED_ROOT_SETS = 64;
 
-/**
- * The container check: string work only. A path is inside a root when it equals it or starts with
- * the root plus `/`; symlinks are the sandbox's own business, so nothing on the host is read.
- */
-function createLexicalChecker(roots: readonly string[]): (target: string) => Promise<Containment> {
-  const resolvedRoots = roots.map((root) => posix.resolve("/", root));
-  return async (target: string) => {
-    const relativePaths: string[] = [];
-    for (const root of resolvedRoots) {
-      const path = posix.resolve(root, target);
-      if (path === root) relativePaths.push("");
-      else if (path.startsWith(root === "/" ? "/" : `${root}/`)) relativePaths.push(posix.relative(root, path));
-    }
-    return relativePaths.length === 0 ? false : { relativePaths };
-  };
-}
-
-/** The `tool.call` decide handler. Returns `{ deny }` or `undefined`; never throws. */
+/** The `tool.call` decide handler. Returns `{ deny }`, `{ ask }` or `undefined`; never throws. */
 export function createHardDenyHook(options: HardDenyOptions) {
   const protectedPaths = options.protectedPaths ?? compileProtectedPaths();
-  // Targets hand back the same frozen roots array while worktree and skill roots are unchanged, so
-  // the roots are realpathed once per array instead of once per decision.
-  const checkers = new WeakMap<readonly string[], (target: string) => Promise<Containment>>();
-  const checkerFor = (roots: readonly string[]) => {
-    let checker = checkers.get(roots);
-    if (checker === undefined) {
-      checker = options.containment === "sandbox" ? createLexicalChecker(roots) : createContainmentChecker(roots);
-      checkers.set(roots, checker);
+  const links = options.containment === "sandbox" ? "lexical" : "follow";
+  // Nested roots each see the path, so the protected lists are matched below every root that holds
+  // it. The roots' own resolved forms are computed once per roots list (keyed on the joined list:
+  // targets build a new array for worktree and skill roots).
+  const resolvedRoots = new Map<string, Promise<readonly string[]>>();
+  const rootsOf = (roots: readonly string[]): Promise<readonly string[]> => {
+    const key = roots.join("\0");
+    let found = resolvedRoots.get(key);
+    if (found === undefined) {
+      if (resolvedRoots.size >= MAX_CACHED_ROOT_SETS) resolvedRoots.delete(resolvedRoots.keys().next().value as string);
+      found = Promise.all(roots.map((root) => containCodingPath(root, [root], links))).then((results) =>
+        results.flatMap((result) => (result.ok ? [result.root] : [])),
+      );
+      resolvedRoots.set(key, found);
     }
-    return checker;
+    return found;
+  };
+  const contained = async (name: string, path: string, roots: readonly string[]): Promise<Containment> => {
+    const result = await containCodingPath(path, roots, links, NOFOLLOW_TOOLS.has(name) ? { final: "nofollow" } : {});
+    if (!result.ok) return false;
+    const relativePaths: string[] = [];
+    for (const root of await rootsOf(roots)) {
+      const rel = relative(root, result.path);
+      if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))) relativePaths.push(rel.split(sep).join("/"));
+    }
+    return relativePaths.length === 0 ? { relativePaths: [result.relative.split(sep).join("/")] } : { relativePaths };
   };
   return async (payload: ToolCallHookPayload): Promise<ToolCallDecision | undefined> => {
     if (!CODING_TOOL_NAMES.has(payload.name)) return undefined;
@@ -130,7 +108,8 @@ export function createHardDenyHook(options: HardDenyOptions) {
     }
 
     if (targets.paths.length > 0) {
-      const contained = checkerFor(targets.roots);
+      const sessionRoots = SESSION_READ_TOOLS.has(payload.name) ? (options.sessionReadRoots?.(payload.sessionId) ?? []) : [];
+      const roots = sessionRoots.length === 0 ? targets.roots : [...targets.roots, ...sessionRoots];
       const list = PROTECTED_WRITE_TOOLS.has(payload.name)
         ? { name: "write", paths: protectedPaths.write }
         : PROTECTED_READ_TOOLS.has(payload.name)
@@ -138,7 +117,7 @@ export function createHardDenyHook(options: HardDenyOptions) {
           : undefined;
       let ask: ProtectedPathMatch | undefined;
       for (const path of targets.paths) {
-        const containment = await contained(path);
+        const containment = await contained(payload.name, path, roots);
         if (containment === false) {
           return { deny: `${payload.name} denied: path outside coding roots (${targets.roots.join(", ")}): ${path}` };
         }
@@ -161,12 +140,15 @@ export function createHardDenyHook(options: HardDenyOptions) {
 
     if (payload.name === "shell") {
       const command = typeof payload.args.command === "string" ? payload.args.command : "";
-      const evaluation = evaluateCommandRules(command, options.commandRules, { denyMetacharacters: false });
+      const evaluation = evaluateCommandRules(command, options.commandRules);
       if (evaluation.action === "deny") {
         return { deny: `shell denied: ${evaluation.reason ?? "command matches a deny rule"}` };
       }
+      // An ask outranks an approval `allow` in the `tool.call` combination, so this asks under `approval` `auto` too.
+      if (evaluation.action === "requireApproval") return { ask: evaluation.reason ?? "command matches a requireApproval rule" };
+      // `allow` (every simple command matched an allow rule) removes only the guard's own ask.
       // Out-of-root writes were denied above, so `shell` is the one call left to ask about.
-      if (options.shouldAsk?.() === true) return { ask: UNGUARDED_SHELL_ASK };
+      if (evaluation.action !== "allow" && options.shouldAsk?.() === true) return { ask: UNGUARDED_SHELL_ASK };
     }
 
     return undefined;

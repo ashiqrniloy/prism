@@ -94,8 +94,8 @@ function failedResult(call: ToolCallContent, record: ToolEffectRecord): ToolResu
  * because the effect key includes the run that dispatched it. Nothing is re-dispatched.
  */
 async function settleCall(session: SessionHost, runId: string, call: ToolCallContent): Promise<ToolResult> {
-  const store = session.activeEffectStore;
-  const ownership = session.activeOwnership;
+  const store = session.runScope?.effectStore;
+  const ownership = session.runScope?.ownership;
   if (!store || !ownership?.tenantId) return interruptedResult(call);
   let key: ToolEffectKey;
   try {

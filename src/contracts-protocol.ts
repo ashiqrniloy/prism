@@ -23,6 +23,7 @@ import type {
   ModelRef,
   ModelSpec,
   OwnershipScope,
+  Principal,
   ProviderRequestOptions,
   ProviderStopReason,
   RetryOptions,
@@ -386,6 +387,8 @@ export type AgentEventPayload =
       readonly runId: string;
       readonly decisions: readonly { readonly toolCallId: string; readonly outcome: "allow" | "deny" }[];
       readonly via: "inline" | "resume";
+      /** Kernel-set principal of the caller that resolved the decision, when known. */
+      readonly principal?: Principal;
     }
   // --- compaction --------------------------------------------------------------------------
   | { readonly type: "compaction.started"; readonly sessionId: string; readonly runId?: string }

@@ -37,16 +37,35 @@ The returned handle carries `closed`, `close()`, and — for `{ http }` — a we
 - **Loopback Host by default.** Without `http.allowedHosts`, the Host header (or, when a web-standard
   request carries none, the request URL's host) must be `localhost`, `127.0.0.1` or `[::1]`, on any
   port; anything else answers 403 `Invalid Host header`, so a DNS-rebound page cannot reach a local
-  server. An explicit `allowedHosts` replaces the default (exact `host[:port]` match).
+  server. An explicit `allowedHosts` replaces the default (exact `host[:port]` match); an empty list
+  refuses every request.
+- **`http.requestStateKey` is required** unless `approvals: "deny"`. It signs the `requestState` that lets an
+  approval resume on a later request (see [Sessions and approvals](#sessions-and-approvals)). Pass an `env:` or
+  `keyring:` ref (a literal string is refused) or the key bytes, at least 32 bytes. Without it `serveMcp` throws
+  `ERR_PRISM_MCP_CONFIG` at construction. Every instance that can receive a follow-up needs the same key.
+- **Streams hold their slot.** A request holds one of `maxConcurrentRequests` (default 32) until its response body
+  ends or the client cancels it, so an open event stream (a 2025-era `GET` stream, a `subscriptions/listen`
+  stream) counts against the cap, and a request over the cap answers 503 `MCP server is busy`. A stream is
+  ended at `requestTimeoutMs` (default 60,000) like any other request; the client reconnects.
 
 ```ts
-serveMcp(agent, { http: {}, authorize: ({ authInfo }) => (verify(authInfo) ? { allowed: true } : false), prompts: ["summarize"] });
+serveMcp(agent, {
+  http: { requestStateKey: "env:PRISM_MCP_STATE_KEY" },
+  authorize: ({ authInfo }) => {
+    const claims = verify(authInfo);
+    return claims
+      ? { allowed: true, ownership: { tenantId: claims.tenantId, userId: claims.userId }, metadata: { clientId: authInfo?.clientId } }
+      : false;
+  },
+  prompts: ["summarize"],
+});
 ```
 
 `prompts` lists the agent commands served as MCP prompts. The default is none: a command is host
 functionality a client sees only when the host names it. A name that is not an agent command throws
 `ERR_PRISM_MCP_UNKNOWN_PROMPT` at construction. Both transport helpers stay public and can be used
-directly with any `McpServer` factory.
+directly with any `McpServer` factory. `createPrismMcpWebHandler` takes a factory, not an instance: it
+serves one fresh `McpServer` per stateless request or per stateful session.
 
 ## Serving tools and permissions to an external agent
 
@@ -183,40 +202,77 @@ bypass `tool.call` — it only asks, so nothing runs without the gate's own answ
 
 ## Sessions and approvals
 
-One Prism session per MCP session: `ctx.sessionId` selects `agent.session({ id, create: true })`,
-and a transport without session ids (stdio, in-process) gets one anonymous session per connection.
-Concurrent calls on one MCP session share one handle.
+One Prism session per MCP session: `ctx.sessionId` selects `agent.session({ id, create: true, ownership })`,
+and a transport without session ids (stdio, in-process, stateless HTTP) opens `agent.session({ ownership })`
+using the `ownership` returned by `authorize`. Concurrent calls on one MCP session share one handle.
+Each stateful or connection-scoped transport session binds its cached handle and pending approvals to its
+first authorized ownership scope; a later request on the same transport whose authorized scope differs, or
+a persisted session owned by another scope, fails closed with `ERR_PRISM_MCP_SESSION_NOT_FOUND` without
+reusing the handle or consuming pending decisions. Returned `metadata` is forwarded as run metadata to
+`session.run` and `session.resume`.
 
 The library closes every handle it opens:
 
-- **Stateless HTTP** (no MCP session id): each call has its own session, closed when the call returns.
-  A run that suspends there cannot be resumed (the retry reaches a new server instance and fails
-  closed), so its handle closes too.
-- **Stateful HTTP:** the handle closes when the MCP session ends with a successful `DELETE`.
-  `createPrismMcpWebHandler` reports that through `onSessionEnd(sessionId)`, which `serveMcp` wraps.
-  It calls the host's own `onSessionEnd` first.
+- **Stateless HTTP** (no MCP session id): each call has its own handle, closed when the call returns. A
+  run that suspends stays in the store, and the approval follow-up reopens it by id (below).
+- **Stateful HTTP:** each MCP session gets its own transport and `McpServer` from the factory, and
+  the handle closes when the MCP session ends: a successful `DELETE`, `idleSessionMs` without a request
+  (default 900,000, 15 minutes), or eviction when a new `initialize` finds `maxSessions` (default 32)
+  open, which closes the least recently used idle session. A session with a request in flight is never
+  evicted; with every session in use the `initialize` answers 503 `ERR_PRISM_MCP_SESSION_LIMIT`. A
+  request with a closed session id gets 404, which tells the client to initialize again. Memory is
+  bounded by `maxSessions` transports, servers and Prism handles. `createPrismMcpWebHandler` reports each
+  end through `onSessionEnd(sessionId)`, which `serveMcp` wraps. It calls the host's own `onSessionEnd`
+  first. An open `GET` event stream counts as use until it ends, so a listening session is not idle; it
+  ends at `requestTimeoutMs`, and the session idles out `idleSessionMs` after its last request or stream.
 - **stdio / in-process:** the handle closes when the connection closes.
 - `close()` closes every handle still open.
 `session.run` always runs with `interactive: false`, so a kernel ask suspends instead of prompting.
 
 A suspended run answers the tool call with the SDK's multi-round-trip `input_required` result when
-the client advertised `elicitation.form`; the client's retry arrives as `inputResponses`, which map
-to `session.resume(decisions)`. The `requestedSchema` is `{ outcome: "allow_once" | "allow_for_run" |
-"reject_once" | "reject_for_run" }`; anything missing or unrecognized resumes as `reject_once`.
-Without elicitation the tool result is `isError: true` naming the pending approval and **no gated
-tool runs**.
+the client advertised `elicitation.form`. The result carries a `requestState` sealed with the SDK's
+`createRequestStateCodec`: the suspended session id, its pending decision ids and a keyed tag of the
+ownership scope, signed with HMAC-SHA256, valid for 600 seconds, and bound to the method and the caller's
+`authInfo.clientId`. The client's follow-up echoes it with `inputResponses`. On any request, server instance
+or process with the same key, the follow-up reopens the session by id, reads its stored suspension
+(`pendingFromSuspension` from the [kit](../kit/README.md)), and maps the answers to
+`session.resume(decisions)`. Nothing is kept in memory between the two calls. The `requestedSchema` is
+`{ outcome: "allow_once" | "allow_for_run" | "reject_once" | "reject_for_run" }`; anything missing or
+unrecognized resumes as `reject_once`.
+
+A follow-up never runs the prompt again. It fails closed in these cases:
+
+- A forged, expired, or another client's `requestState` gets the SDK's JSON-RPC `-32602` "Invalid or
+  expired requestState".
+- A state minted under another ownership scope answers `ERR_PRISM_MCP_SESSION_NOT_FOUND`.
+- A state whose decisions are no longer pending (already resumed, or replayed) answers
+  `ERR_PRISM_MCP_APPROVAL_REQUIRED`.
+- `inputResponses` without a state resume only the session already bound to this MCP session or
+  connection (2025-era sessions, stdio). Anywhere else they answer `ERR_PRISM_MCP_APPROVAL_REQUIRED`.
+
+stdio and a host `transport` sign with a per-process random key, since one process serves the connection.
+Without elicitation, or with `approvals: "deny"`, the tool result is `isError: true` naming the pending
+approval, and **no gated tool runs**.
 
 `mcpHost()` is the `HostPort` passed to `createAgent`. It answers `unavailable` for `terminal` requests and for kernel asks
 (`package` absent), `secret` requests, unbound sessions, and every notification; package
 `confirm`/`select`/`input` reach the client only through the 2025-era `elicitInput` channel bound
-while a run is in flight. On the 2026 era `elicitInput` throws, so mid-run package elicitation
-answers `unavailable` (a Phase 14+ gap).
+while a run is in flight (the kit's `elicitWith`, which redacts and clips the title and detail as ACP does). On
+the 2026 era `elicitInput` throws, so mid-run package elicitation answers `unavailable`; approvals are not
+affected, since they suspend and use `input_required`.
 
 ## Security
 
-- `authorize` runs before any session is opened and before any run. It is required with `{ http }`;
-  on stdio or a host transport, absent allows the peer. A throwing callback denies. `PrismMcpAuthorization.ownership` is passed through unchanged — identity
-  enforcement belongs to the agent's own governance hooks.
+- `authorize` runs before any session is opened and before any run or prompt. It is required with `{ http }`;
+  on stdio or a host transport, absent allows the peer. A throwing callback denies. `PrismMcpAuthorization.ownership`
+  scopes the opened session (both stateful and stateless), and `PrismMcpAuthorization.metadata` reaches `session.run`
+  and `session.resume`. Each stateful or connection-scoped transport session stays bound to its first authorized scope;
+  a changed scope or foreign persisted session answers `ERR_PRISM_MCP_SESSION_NOT_FOUND`. Identity enforcement still
+  belongs to the agent's own governance hooks.
+- `http.requestStateKey` is a secret: keep it in `env:` or `keyring:`, never in config or argv. It is never logged
+  or sent. The `requestState` the client holds is signed, not encrypted: it names the session id and decision
+  ids, and carries only keyed tags of the client id and ownership scope. Rotate the key with a restart. Follow-ups
+  minted under the old key then fail verification, and their runs stay suspended in the store.
 - Results and errors are redacted with `options.redactor` (default `agent.config.redactor`) and
   truncated to `maxResultBytes` (default 1 MiB). `maxPromptBytes` bounds one prompt
   (default 64 KiB). The host's values are the caps.
@@ -225,6 +281,13 @@ answers `unavailable` (a Phase 14+ gap).
   served verbatim, so **never put a secret in a `resources` entry**.
 - The HTTP helper keeps exact `allowedHosts`/`allowedOrigins` checks ahead of body parsing, bounded
   request/response bytes, per-principal session binding, and RFC 9728 protected-resource challenges.
+  An empty `allowedHosts` or `allowedOrigins` refuses every request (the host kit's `hostOriginGate`,
+  [kit](../kit/README.md)).
+- Internal error text does not reach the caller. An unexpected HTTP failure answers 500
+  `{ error: { message: "MCP request failed", correlationId } }`, and a tool call that throws (rather than
+  failing as a run) answers `ERR_PRISM_MCP_RUN: Internal error (correlation id …)`. The original message
+  and cause go to `http.logger`, which `serveMcp` defaults to the agent's `host.log`. A failed run keeps
+  its redacted, clipped error as the tool result.
   `serveTools` sets no Host/Origin allowlist: the broker's no-`Origin` 403 and bearer 401 already
   gate every relayed frame.
 

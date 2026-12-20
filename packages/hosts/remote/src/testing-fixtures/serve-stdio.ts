@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { pendingDecisionsOf, remoteHostUi, serveAgent } from "../index.js";
+import { pendingFromSuspension } from "@arnilo/prism-hosts/kit";
+import { remoteHostUi, serveAgent } from "../index.js";
 import type { RemoteAgentFactory } from "../testing.js";
 
 const modulePath = process.argv[2];
@@ -22,7 +23,7 @@ while (Date.now() < end) {
   let suspended = false;
   for (const item of sessions.items) {
     const session = await agent.session({ id: item.sessionId });
-    if (pendingDecisionsOf(await session.entries()).length) suspended = true;
+    if (pendingFromSuspension(await session.entries())) suspended = true;
   }
   if (suspended) break;
   await new Promise((resolve) => setTimeout(resolve, 10));

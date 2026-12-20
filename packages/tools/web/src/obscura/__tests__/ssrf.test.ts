@@ -1,5 +1,5 @@
-import assert from "node:assert/strict";
 import { test } from "bun:test";
+import assert from "node:assert/strict";
 import { obscuraVersionIsGuarded, parseObscuraVersion, probeObscuraVersion, runObscuraCli, validateObscuraWebUrl } from "../cli.js";
 import { ObscuraError } from "../errors.js";
 import { fakeObscuraCliPath } from "./fake-cli.js";

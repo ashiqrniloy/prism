@@ -1,21 +1,29 @@
 import {
-  resolveRedactor,
+  type AgentEventRecord,
   type Message,
   type OwnershipScope,
   type ProductionPersistenceStore,
   type RunFeedbackQuery,
   type RunFeedbackRecord,
   type RunFeedbackStore,
+  type RunRecord,
   type RunResult,
+  resolveRedactor,
   type SecretRedactor,
 } from "@arnilo/prism";
 import { EvalError } from "./errors.js";
-import { DEFAULT_REPORT_MAX_BYTES, DEFAULT_TRACE_PAGE_SIZE, DEFAULT_TRACE_PAGES } from "./limits.js";
+import {
+  DEFAULT_REPORT_MAX_BYTES,
+  DEFAULT_SCORER_CONCURRENCY,
+  DEFAULT_TRACE_MAX_BYTES,
+  DEFAULT_TRACE_PAGE_SIZE,
+  DEFAULT_TRACE_PAGES,
+} from "./limits.js";
 import { checkRequirements } from "./score.js";
 import { bootstrapInterval, cohensKappa, krippendorffAlpha, spearman } from "./stats.js";
-import { createPersistenceTraceResolver, limit, pages } from "./trace.js";
+import { limit, pages } from "./trace.js";
 import type { CalibrationItem, CalibrationReport, Scorer, TraceLimits } from "./types.js";
-import { assertFiniteUnitInterval, exactOwnershipMatches, validateScoreResult } from "./util.js";
+import { assertFiniteUnitInterval, exactOwnershipMatches, mapPool, normalizeConcurrency, validateScoreResult } from "./util.js";
 
 export interface CalibrateJudgeOptions<TInput = unknown, TExpected = unknown> {
   readonly judge: Scorer<TInput, TExpected>;
@@ -25,6 +33,8 @@ export interface CalibrateJudgeOptions<TInput = unknown, TExpected = unknown> {
   readonly signal?: AbortSignal;
   readonly redactor?: SecretRedactor;
   readonly secrets?: readonly (string | undefined)[];
+  /** Items judged at once. Default 4. Each is a judge model call, so this multiplies concurrent judge spend. */
+  readonly scorerConcurrency?: number;
 }
 
 /** Score labels once, then bootstrap paired items without additional judge calls. */
@@ -39,19 +49,31 @@ export async function calibrateJudge<TInput = unknown, TExpected = unknown>(
   checkRequirements([judge], { timeline: false, trace: false, environment: false });
   for (const row of items) assertFiniteUnitInterval(row.humanScore, "humanScore");
   const redactor = resolveRedactor(options.redactor, options.secrets);
+  const concurrency = normalizeConcurrency(options.scorerConcurrency, DEFAULT_SCORER_CONCURRENCY, "scorerConcurrency");
+  // Judge concurrently; pairs keep item order, so the bootstrap draws the same resamples.
+  const verdicts = await mapPool(
+    items,
+    concurrency,
+    async ({ item, result }) => {
+      try {
+        return validateScoreResult(await judge.score({ item, result, expected: item.expected, redactor, signal })).score;
+      } catch {
+        return undefined;
+      }
+    },
+    signal,
+  );
+  signal?.throwIfAborted();
   const human: number[] = [],
     judged: number[] = [];
   let judgeFailures = 0;
-  for (const { item, result, humanScore } of items) {
-    signal?.throwIfAborted();
-    try {
-      const verdict = validateScoreResult(await judge.score({ item, result, expected: item.expected, redactor, signal }));
-      human.push(humanScore);
-      judged.push(verdict.score);
-    } catch {
+  for (const [index, score] of verdicts.entries()) {
+    if (score === undefined) {
       judgeFailures++;
+      continue;
     }
-    signal?.throwIfAborted();
+    human.push(items[index]!.humanScore);
+    judged.push(score);
   }
   const labels = [...new Set([...human, ...judged])].sort((a, b) => a - b);
   const indices = new Map(labels.map((label, i) => [label, i]));
@@ -98,6 +120,8 @@ export interface LabeledItemsFromFeedbackOptions {
   readonly signal?: AbortSignal;
   readonly redactor?: SecretRedactor;
   readonly secrets?: readonly (string | undefined)[];
+  /** Feedback records whose traces are read at once. Default 4. */
+  readonly concurrency?: number;
 }
 
 /** Read bounded owner-scoped feedback and traces; never include feedback in the judge's item/result. */
@@ -122,50 +146,94 @@ export async function labeledItemsFromFeedback(
     (cursor) => options.feedbackStore.query({ ...query, ...ownership, limit: pageSize, cursor, signal }),
     maxPages,
   );
-  const resolver = createPersistenceTraceResolver(options.persistence);
+  const maxBytes = limit(options.traceLimits?.maxBytes, DEFAULT_TRACE_MAX_BYTES, "maxBytes");
   const redactor = resolveRedactor(options.redactor, options.secrets);
-  const output: CalibrationItem<Message | undefined>[] = [];
+  const labeled: { readonly record: RunFeedbackRecord; readonly humanScore: number }[] = [];
   for (const record of records) {
-    signal?.throwIfAborted();
     if (!exactOwnershipMatches(ownership, record)) throw new EvalError("feedback ownership mismatch", "ERR_PRISM_EVAL_TRACE_OWNERSHIP");
     const humanScore = options.toScore ? options.toScore(record) : record.rating === undefined ? undefined : (record.rating + 1) / 2;
     if (humanScore === undefined) continue;
     assertFiniteUnitInterval(humanScore, "humanScore");
-    const trace = await resolver({
-      ...ownership,
-      sessionId: record.sessionId,
-      runId: record.runId,
-      limits: options.traceLimits,
-      redactor,
-      signal,
-    });
-    const messages = trace.events.flatMap((row) => (row.event.type === "message.completed" ? [row.event.message] : []));
-    const message = [...messages].reverse().find((row) => row.role === "assistant");
-    const content = message?.content ?? [];
-    const run = trace.run;
-    if (!["succeeded", "failed", "aborted", "suspended", "denied"].includes(run.status ?? "")) {
-      throw new EvalError("calibration requires a settled run", "ERR_PRISM_EVAL_CALIBRATION");
-    }
-    const result: RunResult = {
-      sessionId: run.sessionId,
-      runId: run.id,
-      status:
-        run.status === "succeeded"
-          ? run.stopReason
-            ? "stopped"
-            : "completed"
-          : run.status === "denied"
-            ? "stopped"
-            : (run.status as "failed" | "aborted" | "suspended"),
-      text: content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join(""),
-      content,
-      message,
-      messages,
-      error: run.error,
-      abortReason: run.abortReason,
-      stopReason: run.status === "denied" ? "denied" : run.stopReason,
-    };
-    output.push({ item: { id: record.id, input: messages.find((row) => row.role === "user") }, result, humanScore });
+    labeled.push({ record, humanScore });
   }
-  return output;
+  // Calibration needs a run's record and its completed messages, nothing else: one run read per session
+  // (shared by every feedback record in it) and one message read per run, all under one bound.
+  const sessionRuns = new Map<string, Promise<RunRecord[]>>();
+  const runsOf = (sessionId: string) => {
+    let runs = sessionRuns.get(sessionId);
+    if (!runs) {
+      runs = pages<RunRecord>(
+        (cursor) => options.persistence.queryRuns({ sessionId, cursor, order: "asc", limit: pageSize, ...ownership }),
+        maxPages,
+      );
+      sessionRuns.set(sessionId, runs);
+    }
+    return runs;
+  };
+  const concurrency = normalizeConcurrency(options.concurrency, DEFAULT_SCORER_CONCURRENCY);
+  return mapPool(
+    labeled,
+    concurrency,
+    async ({ record, humanScore }) => {
+      const [runs, rows] = await Promise.all([
+        runsOf(record.sessionId),
+        pages<AgentEventRecord>(
+          (cursor) =>
+            options.persistence.queryEvents({
+              sessionId: record.sessionId,
+              runId: record.runId,
+              type: "message.completed",
+              order: "asc",
+              limit: pageSize,
+              cursor,
+              ...ownership,
+            }),
+          maxPages,
+        ),
+      ]);
+      signal?.throwIfAborted();
+      const found = runs.find((candidate) => candidate.id === record.runId);
+      if (!found) throw new EvalError("evaluation trace run not found", "ERR_PRISM_EVAL_TRACE_NOT_FOUND");
+      if (found.sessionId !== record.sessionId || [found, ...rows].some((row) => !exactOwnershipMatches(ownership, row))) {
+        throw new EvalError("evaluation trace ownership mismatch", "ERR_PRISM_EVAL_TRACE_OWNERSHIP");
+      }
+      if (rows.some((row) => row.sessionId !== record.sessionId || row.runId !== record.runId)) {
+        throw new EvalError("evaluation trace identity mismatch", "ERR_PRISM_EVAL_TRACE_IDENTITY");
+      }
+      // A store that ignores the type filter still yields only completed messages here.
+      const raw = { run: found, events: rows.filter((row) => row.event.type === "message.completed") };
+      const trace = redactor ? redactor.redact(raw) : raw;
+      if (Buffer.byteLength(JSON.stringify(trace)) > maxBytes) {
+        throw new EvalError("evaluation trace byte limit exceeded", "ERR_PRISM_EVAL_TRACE_BOUNDS");
+      }
+      const messages = trace.events.flatMap((row) => (row.event.type === "message.completed" ? [row.event.message] : []));
+      const message = [...messages].reverse().find((row) => row.role === "assistant");
+      const content = message?.content ?? [];
+      const run = trace.run;
+      if (!["succeeded", "failed", "aborted", "suspended", "denied"].includes(run.status ?? "")) {
+        throw new EvalError("calibration requires a settled run", "ERR_PRISM_EVAL_CALIBRATION");
+      }
+      const result: RunResult = {
+        sessionId: run.sessionId,
+        runId: run.id,
+        status:
+          run.status === "succeeded"
+            ? run.stopReason
+              ? "stopped"
+              : "completed"
+            : run.status === "denied"
+              ? "stopped"
+              : (run.status as "failed" | "aborted" | "suspended"),
+        text: content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join(""),
+        content,
+        message,
+        messages,
+        error: run.error,
+        abortReason: run.abortReason,
+        stopReason: run.status === "denied" ? "denied" : run.stopReason,
+      };
+      return { item: { id: record.id, input: messages.find((row) => row.role === "user") }, result, humanScore };
+    },
+    signal,
+  );
 }

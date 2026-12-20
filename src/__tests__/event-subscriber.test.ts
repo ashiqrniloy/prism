@@ -290,3 +290,46 @@ describe("stream overflow and abort (plan 228 Task 3)", () => {
     await agent.dispose();
   });
 });
+
+describe("closed subscribers leave their set (plan 255 Task 2)", () => {
+  it("close_calls_onClose_once", () => {
+    let calls = 0;
+    const sub = new EventSubscriber("s1", {}, () => (calls += 1));
+    sub.close();
+    sub.close();
+    void sub.return();
+    assert.equal(calls, 1);
+  });
+
+  it("overflowed_subscriber_is_removed_once", async () => {
+    let calls = 0;
+    const sub = new EventSubscriber("s1", { maxQueuedEvents: 1, overflow: "close" }, () => (calls += 1));
+    sub.push(turnStarted);
+    sub.push(turnStarted);
+    assert.equal(sub.overflowed, true);
+    assert.equal(calls, 1, "overflow releases the subscriber");
+    await sub.return();
+    assert.equal(calls, 1, "return() after overflow does not release it again");
+  });
+
+  it("agent_subscriber_close_releases_it", async () => {
+    const { agent } = await sessionWith(streamingProvider(["x"]), "agent-release");
+    const closed = agent.subscribe() as EventSubscriber;
+    const live = agent.subscribe()[Symbol.asyncIterator]();
+    closed.close();
+    const pushedTo = new Set<EventSubscriber>();
+    const original = EventSubscriber.prototype.push;
+    EventSubscriber.prototype.push = function (this: EventSubscriber, event: AgentEvent) {
+      pushedTo.add(this);
+      original.call(this, event);
+    };
+    try {
+      await (await agent.session({ id: "agent-release-2", create: true })).close();
+    } finally {
+      EventSubscriber.prototype.push = original;
+    }
+    assert.equal(pushedTo.has(closed), false, "a closed agent subscriber is no longer fanned out to");
+    assert.equal(pushedTo.has(live as EventSubscriber), true, "a live one still is");
+    await agent.dispose();
+  });
+});

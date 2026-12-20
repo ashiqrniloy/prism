@@ -1,4 +1,5 @@
-import type { Decision, HostUi, HostUiRequest, HostUiRequestKind, HostUiResponse, JsonObject, PendingDecision } from "@arnilo/prism";
+import type { HostUi, HostUiRequest, HostUiRequestKind, HostUiResponse } from "@arnilo/prism";
+import { validDecisionAnswer } from "@arnilo/prism-hosts/kit";
 import type { HostUiRequestParams } from "./protocol.js";
 
 /** One attached client, as `remoteHostUi` sees it. */
@@ -54,7 +55,7 @@ export function remoteHostUi(): HostUi {
       } catch {
         return UNAVAILABLE as HostUiResponse<K>;
       }
-      return (validAnswer(request.kind, answer) ? answer : UNAVAILABLE) as HostUiResponse<K>;
+      return (validDecisionAnswer(request, answer) ? answer : UNAVAILABLE) as HostUiResponse<K>;
     },
   };
   bindings.set(ui, binding);
@@ -93,60 +94,4 @@ export function bindRemoteHostUi(ui: HostUi, connection: RemoteUiConnection): ()
       if (opIndex >= 0) binding.operators.splice(opIndex, 1);
     }
   };
-}
-
-function validAnswer(kind: HostUiRequestKind, answer: unknown): answer is HostUiResponse {
-  if (answer === null || typeof answer !== "object") return false;
-  const status = (answer as { status?: unknown }).status;
-  if (status === "dismissed" || status === "unavailable") return true;
-  if (status !== "answered") return false;
-  const value = (answer as { value?: unknown }).value;
-  switch (kind) {
-    case "confirm":
-      return typeof value === "boolean";
-    case "input":
-      return typeof value === "string";
-    case "select":
-      return typeof value === "string" || (Array.isArray(value) && value.every((item) => typeof item === "string"));
-    case "terminal":
-      return value !== null && typeof value === "object" && Number.isInteger((value as { exitCode?: unknown }).exitCode);
-    case "secret":
-      return value === undefined || typeof value === "string";
-    default:
-      return true;
-  }
-}
-
-/** The request a pending decision becomes when a client reconnects. */
-export function requestForPending(sessionId: string, pending: PendingDecision): HostUiRequest {
-  if (pending.kind === "elicitation") {
-    return {
-      kind: "input",
-      sessionId,
-      title: pending.reason,
-      ...(pending.elicitationSchema ? { detail: JSON.stringify(pending.elicitationSchema) } : {}),
-    };
-  }
-  return { kind: "confirm", sessionId, title: `Approve ${pending.scope.toolName ?? "tool call"}`, detail: pending.reason };
-}
-
-/**
- * Maps a client's answer to a `Decision`, or `undefined` to leave the decision pending. `dismissed` rejects
- * an approval; an elicitation answer must be a JSON object (the kernel validates it against the schema).
- */
-export function decisionFromAnswer(pending: PendingDecision, answer: HostUiResponse): Decision | undefined {
-  if (answer.status === "unavailable") return undefined;
-  if (pending.kind === "elicitation") {
-    if (answer.status !== "answered" || typeof answer.value !== "string") return undefined;
-    try {
-      const parsed: unknown = JSON.parse(answer.value);
-      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
-      return { approvalId: pending.approvalId, outcome: "allow_once", elicitation: parsed as JsonObject };
-    } catch {
-      return undefined;
-    }
-  }
-  if (answer.status === "dismissed") return { approvalId: pending.approvalId, outcome: "reject_once" };
-  if (typeof answer.value !== "boolean") return undefined;
-  return { approvalId: pending.approvalId, outcome: answer.value ? "allow_once" : "reject_once" };
 }

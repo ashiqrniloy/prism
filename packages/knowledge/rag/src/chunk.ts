@@ -89,7 +89,11 @@ function chunkDocument(text: string, options: ChunkOptions, markdown: boolean): 
       if (chunks.length > limits.maxChunks) throw new RagLimitError(`chunk count exceeds ${limits.maxChunks}`);
     }
     if (end >= text.length) break;
-    start = Math.max(start + 1, end - limits.chunkOverlap);
+    // Advance by at least the non-overlapping window, capped at half a window: preferredEnd never
+    // ends before the midpoint, so the next start stays at or before `end` (no gap) and the
+    // chunk count stays bounded even when a separator cut the window short.
+    const minAdvance = Math.max(1, Math.min(limits.chunkSize - limits.chunkOverlap, Math.floor(limits.chunkSize / 2)));
+    start = Math.max(start + minAdvance, end - limits.chunkOverlap);
   }
   return Object.freeze(chunks);
 }

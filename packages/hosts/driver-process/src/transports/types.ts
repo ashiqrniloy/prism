@@ -9,3 +9,7 @@ export interface Transport {
   readonly frames: AsyncIterable<TransportItem>;
   close(): Promise<void>;
 }
+
+/** Default and host ceiling for `ProcessDriverConfig.maxLineBytes`. */
+export const DEFAULT_MAX_LINE_BYTES = 1_048_576;
+export const MAX_LINE_BYTES_CEILING = 64 * 1_048_576;

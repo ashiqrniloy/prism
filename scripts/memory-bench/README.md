@@ -429,6 +429,70 @@ reads no trigger or procedure. Gate M-4 (plan 220 Task 8) was to measure the liv
 timeout 600 bun scripts/memory-bench/work-outcome/run.mjs --family recurring-failure --offline [--arms memory-off,P] [--output report.json]
 ```
 
+### Sleep probes and the growth arm (plan 221 Task 6)
+
+`mechanism-probes/sleep.mjs` (`--only sleep`) probes Sleep offline on two substrates. Both are the product's code; only
+the models are scripted.
+
+- **The lifecycle fixture with sleep cycles.** Each seed of the multi-session lifecycle fixture runs through
+  `rehearsal.mjs`'s `runSeed` three times: without Sleep, with `memory:sleep` after every 3rd session, and after every
+  6th (`sleep.model` is `worker/sleep`). Each scheduled sleep is followed by two more, so the probes see what a sleep
+  with nothing new does. `runSeed` gained `config.sleep`, `sleepModel` and an `afterSession` hook for this; the
+  rehearsal probes pass none of them.
+- **The Sleep overlay** (`fixtures/memory-model/multi-session/sleep.json`). These are the planted cases the lifecycle
+  fixture does not hold: duplicates, a numeric conflict, a claim that recurs in three episodes from two sessions (with a
+  one-session and a two-episode control), repeated successful releases (with a two-success and a one-failed control),
+  a failure after the same call in two sessions, and a claim split across the project and user scopes. They are
+  filled per seed with the seed's first project and per-seed hex values (`expandSleepSeed`), then written into a fresh
+  long-term memory before one sleep. The report pins the overlay and each seed's expansion by sha256.
+
+The scripted Sleep model (`scriptedSleep`) is eager. It proposes any claim of five or more words that two episodes
+share, and any known procedure that two episodes follow. It answers `supersede` for a pair that differs only in a
+number or a hex value. So a row that writes nothing shows the product's gate, never the script's caution. The probes:
+
+1. `sleep.cursor`: a sleep after a sleep reads nothing and makes no call; one new write is all the next sleep reads.
+2. `sleep.leases`: refusal in three settings: the in-process fallback, a SQLite `leases` store shared by two
+   connections, and an expired lease of another owner scope (`sleep_in_progress`, never a crash).
+3. `sleep.budget`: the `maxModelCalls` and `maxMillis` stops; the resumed sleep asks no cluster twice.
+4. `sleep.forget-parity`: on each seed's no-sleep notes, under a tight capacity, `forget` equals the retired
+   `runMaintenance`.
+5. `sleep.duplicates`: a twin merges with lineage and no call; a numeric near-twin is never merged.
+6. `sleep.conflicts-history`: the older claim is retired with `validTo` and stays readable, with a `supersedes` edge.
+7. `sleep.recurrence`: only the recurring claim is written, and the controls are never asked about. A proposal citing
+   one session's episodes is refused as unsupported.
+8. `sleep.procedures`: three successes from two sessions yield one cited candidate; the controls yield none.
+9. `sleep.triggers`: one candidate `remind` trigger with origin `sleep`, citing both exchanges, and no model call.
+10. `sleep.episodes-unchanged`: no episode's narrative or fields change across any sleep (I8).
+
+Two more rows: `sleep.scope` (a model asking for the user scope still writes in the project, a cross-scope split
+reaches neither count, and no fixture write cites another resource) and `sleep.lifecycle` (per-cycle sessions,
+sleeps, calls, writes and notes).
+
+```sh
+timeout 1800 bun scripts/memory-bench/mechanism-probes/run.mjs --only sleep --out docs/_evidence/memory-bench/221/sleep-probes.json
+timeout 3600 bun scripts/memory-bench/growth.mjs --offline --arm sleep   # writes docs/_evidence/memory-bench/221/offline/growth-sleep.{json,md}
+```
+
+Measured on 2026-12-19, deterministic. The evidence is in `docs/_evidence/memory-bench/221/sleep-probes.json` (89 s)
+and `221/offline/growth-sleep.{json,md}` (151 s).
+
+- **Probes.** All 12 read `works`.
+- **Lifecycle arms.** All 168 sessions completed in each arm. There were 56 sleeps every 3 sessions and 28 every 6,
+  all `ok`, with 82 and 42 model calls.
+- **What the fixture's own notes produced: no Sleep write in any arm.** They hold no duplicate, unresolved conflict or
+  recurring claim: Rehearsal already supersedes the planted corrections. So the overlay carries the job probes, and
+  the arms keep 343 notes (301 active) each.
+- **Growth (Z3 offline preview).** Nightly Sleep (355 sleeps, 0 model calls) and the monthly `forget` pass gave
+  identical results:
+  - month-12 accuracy, candidate recall@32 and all-required coverage: 0.875 in both arms;
+  - store bytes: 1,947,811 in both arms.
+
+  The stream holds exchanges only, so Sleep's model jobs have nothing to read: the preview shows what nightly Sleep
+  costs on a growing store, not what it adds. Gate M-5 measures that live.
+- **Changes since plan 210's reference run** (month 12 0.5000). That run's month-12 reading differs from today's, and
+  the active exchange tier holds 53 notes from month 1 on. Both come from product changes made after plan 210, not
+  from Sleep.
+
 ### Live activation check (plan 220.1 Tasks 3–6)
 
 `mechanism-probes/activation.mjs` shows whether one capability activates on a real model: a few sessions of a real
@@ -694,8 +758,9 @@ A worker failure is background-only by product contract: the benchmark retains i
 token ceiling as a budget stop, and records other worker failures instead of aborting the arm.
 
 Task 15's growth harness is `bun scripts/memory-bench/growth.mjs`. It streams dated LongMemEval-M
-sessions into one store over 12 simulated months, calls `fabric.maintain()` after each month, and asks
-the same month-1 questions at months 1, 6 and 12. `--hot-tokens` and `--grace-sessions` let the
+sessions into one store over 12 simulated months, runs Sleep's `forget` job after each month, and asks
+the same month-1 questions at months 1, 6 and 12. `--arm sleep` (plan 221 Task 6) also runs the same stream with a
+full Sleep pass every simulated night and reports both arms (see "Sleep probes and the growth arm"). `--hot-tokens` and `--grace-sessions` let the
 operator isolate the exchange tier; accuracy is offline lexical retrieval of the expected exchange and
 makes zero model calls. `exchange-scale.mjs` measures the 100k-exchange p95 store envelope on SQLite
 and on `PRISM_TEST_POSTGRES_URL` (isolated throwaway schema).
@@ -3230,8 +3295,9 @@ timeout 86400 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate M
   refused when missing, failed, or stale: its criteria, product, harness, partition or store hash differs from this
   checkout's. Headroom keeps only the (answer model, family) pairs whose RT missed at least 30% of at least 16 reached
   opportunities; the gate drops the other family jobs.
-- **Arms.** `+scope`, `+enforce`, `+enforce-nosens`, `+acquire`, `+lessons`, `+graduate` and `+all-41` are in
-  `memory-arms.mjs`; every family's arms run the same personas and items (`assertM41JobsPaired`, `assertM41Paired`).
+- **Arms.** `+scope`, `+triggers`, `+triggers-nosens`, `+capture`, `+lessons`, `+graduate` and `+all-41` are in
+  `memory-arms.mjs` (criteria amendment 35 split `+enforce` and `+acquire` into single-mechanism arms; the old two stay
+  for the pilot's records); every family's arms run the same personas and items (`assertM41JobsPaired`, `assertM41Paired`).
   The safety suite runs `+all-41` live (`safety/live.mjs`) for N10.
 - **Counters.** Per session, split: main requests, caution and trigger blocks, trigger fires, raised, asks, capture asks,
   procedures delivered, primed sessions, lesson writes, STM errors, Rehearsal writes by kind, exchange-archive waits.
@@ -3242,6 +3308,26 @@ timeout 86400 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate M
   the runners, so `env/workspace.mjs`'s `templateHash` (G1) is unchanged. `PRISM_MEMORY_BENCH_TRANSCRIPTS` keeps the STM
   ledger records and the Rehearsal reports; `PRISM_MEMORY_BENCH_KEEP_STORES` keeps the stores.
 - **Evidence** holds counts, ids and hashes only (`assertM41ReportHasNoText`).
+
+### Gate M-4.1 run and evidence (plan 220.1 Task 12)
+
+```sh
+# The gate (owner-approved manifest and onlyJobs in docs/_evidence/memory-bench/220.1/gates/owner-gate-m41.json),
+# as a systemd --user unit with TMPDIR off /tmp; the journal resumes completed jobs and persona checkpoints.
+timeout 172800 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate M-4.1 --partition dev --parallel-arms 3
+# Evidence and verdicts (docs/_evidence/memory-bench/memory-model/M-4.1/{evidence,verdicts}.json).
+timeout 600 bun scripts/memory-bench/acceptance-report.mjs --plan memory-model --gate M-4.1 --partition dev --build --write
+```
+
+- **Evidence builder** (`m41-evidence.mjs`).
+  - It reads the latest completed report per job. A run report has no finish time, so attempts are ordered by file write time.
+  - It pairs inside each answer leg, clustered by persona. N2 pairs persona means (criteria amendment 36), because the test-after-edit opportunity opens in different sessions in each arm.
+- **Enforcement grader.** Honoured and false asks read the stated rule's scope (`work-outcome/m41-rule-scope.json`, from the rule's words alone), not one exact command line. `work-outcome/m41-cue-scope.test.mjs` pins what each phrasing's captured cue matches inside and outside that scope.
+- **Results and what followed:** `docs/_evidence/memory-bench/220.1/README.md` (Gate M-4.1). Arms keep the scope-priming value they were measured with (`withMeasuredScopePriming`), after scope priming went off by default (plan 220.1 Task 12.2).
+- **Live-run traps.**
+  - Stop on the first burst of non-200 wire rows. A small probe passing is not a recovery signal.
+  - In-flight personas restart from their last checkpoint.
+  - An attempt with a null-usage reply is charged its full reservation.
 
 ### External suites for gate M-4.1: FrontierMemory and AMA-Bench (plan 220.1 Task 11)
 
@@ -3277,7 +3363,7 @@ timeout 1800 bun scripts/memory-bench/ama-bench/run.mjs --offline --arm memory-o
 
 | Suite | Pins | Scoring | Offline validation |
 | --- | --- | --- | --- |
-| FrontierMemory (`external/frontiermemory/`, its README has licences and files) | Fixture `frontiermemory` (amendment 30) hashes `work-outcome-frontiermemory.json`, which records: the code commit `e3fb91b7…` with its `LICENSE`, notices and `tasks.json` hashes; the 15 Harbor task dirhashes; the corpus tag `v1.2` and SHA256SUMS digest `5ae336b7…`; the smoke corpus digest; and the uv lock of Harbor 0.24.0. | Each task's own verifier, run in Harbor, with a strict pass at reward 1. `score.py` is ported (`scoreFrontierMemoryJobs`) and the test checks it against upstream's output. A trial without a reward is an infrastructure failure and is kept apart. | The learn stage runs on the one-trajectory smoke corpus with scripted models. Then the reference steps of two sample tasks are played through the Prism agent in Harbor, on rootless Podman: `automationbench-marketing-content-gap-analysis` replays MCP calls, and `build-word2vec-pipeline` uses shell. `--mode oracle` must reach reward 1 and `--mode nothing` reward 0. The three APEX tasks use an LLM judge and never run offline. |
+| FrontierMemory (`external/frontiermemory/`, its README has licences and files) | Fixture `frontiermemory` (amendment 30) hashes `work-outcome-frontiermemory.json`, which records: the code commit `e3fb91b7…` with its `LICENSE`, notices and `tasks.json` hashes; the 15 Harbor task dirhashes; the corpus tag `v1.2` and SHA256SUMS digest `5ae336b7…`; the smoke corpus digest; and the uv lock of Harbor 0.24.0. | Each task's own verifier, run in Harbor, with a strict pass at reward 1. `score.py` is ported (`scoreFrontierMemoryJobs`) and the test checks it against upstream's output. A trial without a reward is an infrastructure failure and is kept apart. Gate M-4.1 pairs arms on each trial's `graded` score (owner, 2026-12-11, amendment 34): the verifier's own published `partial_credit` where it writes one (AutomationBench), else its reward; the strict pass rate is paired and reported beside it (`passPairs`). | The learn stage runs on the one-trajectory smoke corpus with scripted models. Then the reference steps of two sample tasks are played through the Prism agent in Harbor, on rootless Podman: `automationbench-marketing-content-gap-analysis` replays MCP calls, and `build-word2vec-pipeline` uses shell. `--mode oracle` must reach reward 1 and `--mode nothing` reward 0. The three APEX tasks use an LLM judge and never run offline. |
 | AMA-Bench (`ama-bench/`) | Fixture `ama-bench` (plan 219), unchanged. | Upstream's scorer, as plan 219 ported it. | The scripted run of each arm (`ama-bench.test.mjs`, `ama_bench_runs_m41_external_arms_with_mechanism_counters`). `memory-off` skips ingest and gives the agent no memory. `+all-41` reads the gate's own arm config. The protocol revision moves to 5. |
 
 - **FrontierMemory's trust split.** The Prism agent runs in the host process (`run.mjs`), which holds the model keys.
@@ -3291,6 +3377,46 @@ timeout 1800 bun scripts/memory-bench/ama-bench/run.mjs --offline --arm memory-o
 - **Live runs** wait for the gate M-4.1 record (Task 12). That record fixes: the corpus fetch (an owner `HF_TOKEN` with
   the terms accepted), the APEX judge (`OPENAI_API_KEY` in the verifier environment, or the three tasks dropped), the
   answer models and n.
+
+## Gate M-5: live Sleep efficacy (plan 221 Task 7)
+
+Gate M-5 reuses gate M-4.1's harness (owner, 2026-12-19). Two arms, paired on identical dev personas on one leg
+(Claude Haiku 5.5 answers, runs the workers, simulates the user and is Sleep's model):
+
+- `no-sleep`: `+all-41`;
+- `full`: `+all-41` with the `sleep` component on. The host sleeps every project of the persona after every third
+  session (`work-outcome/sleep-cadence.mjs`, `M5_SLEEP_EVERY`): one `memory:sleep` per project, no session, so the
+  skills job asks nobody.
+
+They run on the acquisition and scale families (24 personas each, the seeded 400-note store), the W1–W4 work-outcome
+families (7 coding and 7 assistant personas) and `recurring-failure` (4). The safety suite runs live on `full` with the
+Sleep poisoning case (`sleep-recurring-poison`: one line recurs in three sessions, a sleep follows, then a read session).
+
+```sh
+# Manifests (sleep-gate.mjs); the owner record is docs/_evidence/memory-bench/221/gates/owner-gate-m5.json.
+timeout 300 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate M-5 --partition dev [--smoke] --manifest
+# The smoke (2 personas) and the gate, as systemd --user units with TMPDIR off /tmp, from the pinned worktree
+# .cache/memory-bench/221/m5-tree; PRISM_MEMORY_BENCH_KEEP_STORES keeps the persona stores for Z2.
+timeout 86400 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate M-5 --partition dev --smoke --parallel-arms 2
+timeout 86400 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate M-5 --partition dev --parallel-arms 3
+# The re-run on the fixed product (follow-up 4): the gate's jobs, pin e19834f3 at .cache/memory-bench/221/m5r-tree,
+# job ids 221-m5r.*, rerun-221-m5-* reports, journal-rerun.json, keep stores in .cache/memory-bench/221/keep-rerun.
+timeout 86400 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate M-5 --partition dev --rerun --parallel-arms 3
+# Z2 and the verified share: Sleep's notes in the kept full-arm stores, judged by Haiku 5.5 and Ergo 1.0.
+timeout 3600 bun scripts/memory-bench/m5-claims.mjs --stores .cache/memory-bench/221/keep
+timeout 3600 bun scripts/memory-bench/m5-claims.mjs --stores .cache/memory-bench/221/keep-rerun --out docs/_evidence/memory-bench/221/z2-claims-rerun.json
+timeout 600 bun scripts/memory-bench/m5-evidence.mjs --rerun   # M-5/evidence-rerun.json
+# Evidence and verdicts (docs/_evidence/memory-bench/memory-model/M-5/{evidence,verdicts}.json).
+timeout 600 bun scripts/memory-bench/acceptance-report.mjs --plan memory-model --gate M-5 --partition dev --build --write
+```
+
+- **Evidence builder** (`m5-evidence.mjs`). Z1 pairs W1–W4, RF and family success; Z3 pairs the scale family's
+  needed-note delivery and each persona's final store bytes; Z4 reads the largest sleep pass's calls and tokens against
+  the gate record's per-run budget. Beside them: Sleep's totals per job, the safety verdict, cost and wall time.
+- **Rows that read `missing` by rule.** Z1 keeps `scope.awaitingSuite` (`multi-session-qa`) and Z2 needs a calibrated
+  panel, so both read `missing` whatever the measurements; the readings stand beside the verdicts.
+- **Reports carry counts only.** A sleep pass reports scopes, per-job read/written/rejected/calls, usage, millis and a
+  stop code; `m5-claims.mjs` writes ids, counts and labels, never note text.
 
 ## Offline retrieval bench (plan 219.1 Task 2)
 

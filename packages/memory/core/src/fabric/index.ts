@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, opendir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import type { JsonValue } from "@arnilo/prism";
 import { MemoryValidationError } from "../errors.js";
 import { type MemoryLimitsInput, resolveMemoryLimits } from "../limits.js";
 import { recordBlocked } from "../lineage.js";
@@ -10,6 +11,7 @@ import type {
   MemoryScope,
   MemoryVectorRecord,
   ScopeCounterKey,
+  ScopeMarkKey,
   VectorDeleteFilter,
   VectorLexicalQuery,
   VectorListResourcesQuery,
@@ -17,7 +19,7 @@ import type {
   VectorScanMetadataQuery,
   VectorStore,
 } from "../types.js";
-import { assertNotAborted, requireNonEmptyString, requireScope } from "../util.js";
+import { assertNotAborted, encodeScopeMark, requireNonEmptyString, requireScope, scopeMarkArgs } from "../util.js";
 import {
   assertInsideRoot,
   directoryForKind,
@@ -882,10 +884,35 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
     async listResources(query: VectorListResourcesQuery) {
       return sqlite.vectorStore.listResources(query);
     },
+    // Marks are canonical in `.state.json` too, written under the store lock (plan 221 Task 2).
+    scopeMarks: {
+      async get(key: ScopeMarkKey, opts = {}) {
+        assertNotAborted(opts.signal);
+        const [tenantId, resourceId, name] = scopeMarkArgs(key);
+        // The file is canonical, so a read sees another process's mark.
+        const onDisk = await readResourceState(join(root, stateRelPath(tenantId, resourceId)));
+        const text = onDisk?.marks?.[name] ?? resourceState(tenantId, resourceId).marks?.[name];
+        return text === undefined ? undefined : (JSON.parse(text) as JsonValue);
+      },
+      async set(key: ScopeMarkKey, value: JsonValue, opts = {}) {
+        assertNotAborted(opts.signal);
+        const [tenantId, resourceId, name] = scopeMarkArgs(key);
+        const text = encodeScopeMark(value);
+        await locked(async () => {
+          const state = resourceState(tenantId, resourceId);
+          const onDisk = await readResourceState(join(root, stateRelPath(tenantId, resourceId)));
+          state.marks = { ...onDisk?.marks, ...state.marks, [name]: text };
+          await persistState(tenantId, resourceId);
+        });
+      },
+    },
     // The counter is canonical in `.state.json`: the derived index cannot rebuild it from files.
     scopeCounter: {
       async get(key: ScopeCounterKey, opts = {}) {
         assertNotAborted(opts.signal);
+        // The change sequence lives in the shared derived index, which every process writes through; a rebuild may
+        // restart it, so a reader compares it for inequality, never order.
+        if (key.name === "changes") return sqlite.vectorStore.scopeCounter.get(key, opts);
         const tenantId = requireCounterTenant(key);
         const resourceId = requireCounterResource(key);
         // The file is canonical, so a read also sees another process's ticks (the map may lag).
@@ -894,6 +921,7 @@ export async function createMarkdownMemoryStores(options: CreateMarkdownMemorySt
       },
       async increment(key: ScopeCounterKey, opts = {}) {
         assertNotAborted(opts.signal);
+        if (key.name === "changes") throw new MemoryValidationError("the changes counter is advanced by the store's writes only");
         if (key.name !== "sessions") throw new MemoryValidationError("unknown scope counter name");
         return locked(async () => {
           const tenantId = requireCounterTenant(key);

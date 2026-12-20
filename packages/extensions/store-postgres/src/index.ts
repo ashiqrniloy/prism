@@ -38,10 +38,14 @@ export {
   buildMigration009Ddl,
   buildMigration010Ddl,
   buildRollback015Ddl,
+  buildRollback016Ddl,
+  buildRollback017Ddl,
+  buildRollback018Ddl,
 } from "./ddl.js";
 export {
   type ClosablePostgresAgentEventSource,
   createPostgresAgentEventSource,
+  type PostgresAgentEventSource,
   type PostgresAgentEventSourceOptions,
 } from "./event-source.js";
 export { MIGRATION_LOCK_NAMESPACE, qualifyTable, quoteIdentifier, schemaAdvisoryLockKey, validateIdentifier } from "./identifiers.js";

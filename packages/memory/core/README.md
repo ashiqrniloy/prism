@@ -83,8 +83,18 @@ The Postgres store allows a NULL embedding column for lexical-only rows.
 **One analyzer.** `analyzeLexical(text)` NFKC-normalises and lower-cases the text, then splits it into
 words with `Intl.Segmenter` (word granularity), so Chinese, Japanese and Thai text splits into words; where
 the segmenter is missing it falls back to Unicode letter/number runs. A Latin-script token needs two or more
-characters, drops English stopwords, and is stemmed conservatively; any other script's word is kept whole,
-single characters included. Every store indexes, and every caller queries, these terms.
+characters, drops English stopwords, and is stemmed conservatively (plurals, `-ing`, `-ed`, `-ly`, and a final `e` by
+Porter's rules: "generate", "generated" and "generating" are `generat`; "noted" is `note`; "plane" never meets
+"plan"); any other script's word is kept whole, single characters included. Every store indexes, and every caller
+queries, these terms.
+
+**Analyzer version.** Stores keep analyzed fields, so a change to what `analyzeLexical` writes carries a version
+(currently 2, the final-`e` rule). A store opened on fields another version wrote analyzes them again: SQLite (schema
+v7, `memory_config.lexical_version`) re-analyzes every row inside the open transaction; PostgreSQL
+(`<table>_lex_state`) clears `lex_terms` in one transaction when the store runs migrations and lets the lexical backfill
+below write them again, failing lexical reads by name until it ends. A store opened with `skipMigrations` leaves
+another version's fields as they are. The association index's term nodes come from the same analyzer, so its version
+moved with it and it rebuilds on open.
 
 **Three fields.** `lexicalFields(record)` analyzes a note into `body` (the text), `keys` (the fabric note's
 keywords, tags, context, path, key, and an episode's title and files) and `cues` (its `cues.entities`,

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createMemoryCheckpointStore, type CheckpointStore } from "@arnilo/prism-extensions/workflows";
+import { type CheckpointStore, createMemoryCheckpointStore } from "@arnilo/prism-extensions/workflows";
 import { policyDefault, routeHostUi } from "../index.js";
 
 test("answer_log_has_no_values_and_survives_restart", async () => {
@@ -50,3 +50,42 @@ test("answer_log_write_failure_is_surfaced", async () => {
   const router = routeHostUi([policyDefault()], { answerLog: store });
   await expect(router.request({ kind: "confirm", title: "?" })).rejects.toThrow("disk failed");
 });
+
+test("answered_offer_checkpoint_is_deleted", async () => {
+  // Durable rows keep the newest `maxAnswers` of the scope: each later answer deletes the oldest row.
+  const store = createMemoryCheckpointStore({ maxPageSize: 1 });
+  let deletes = 0;
+  const counted: CheckpointStore = {
+    ...store,
+    deleteCheckpoint: (input) => {
+      deletes += 1;
+      return store.deleteCheckpoint(input);
+    },
+  };
+  const theirs = routeHostUi([policyDefault()], { answerLog: counted, ownership: { tenantId: "theirs" } });
+  await theirs.request({ kind: "confirm", title: "?", sessionId: "foreign" });
+  const router = routeHostUi([policyDefault()], { answerLog: counted, ownership: { tenantId: "ours" }, limits: { maxAnswers: 2 } });
+  for (const sessionId of ["a", "b", "c", "d"]) await router.request({ kind: "confirm", title: "?", sessionId });
+  expect(deletes).toBe(2);
+  expect(await storedCount(store, "ours")).toBe(2);
+  expect((await router.answers()).map((row) => row.sessionId)).toEqual(["c", "d"]);
+  // Another scope's row is never pruned by this log.
+  expect((await theirs.answers()).map((row) => row.sessionId)).toEqual(["foreign"]);
+
+  // A restarted log with a lower bound prunes the stored rows once, on its first write.
+  const restarted = routeHostUi([policyDefault()], { answerLog: counted, ownership: { tenantId: "ours" }, limits: { maxAnswers: 1 } });
+  await restarted.request({ kind: "confirm", title: "?", sessionId: "e" });
+  expect((await restarted.answers()).map((row) => row.sessionId)).toEqual(["e"]);
+  expect(await storedCount(store, "ours")).toBe(1);
+});
+
+async function storedCount(store: CheckpointStore, tenantId: string): Promise<number> {
+  let count = 0;
+  let cursor: string | undefined;
+  do {
+    const page = await store.listCheckpoints({ namespace: "headless.answers", tenantId, ...(cursor === undefined ? {} : { cursor }) });
+    count += page.items.length;
+    cursor = page.nextCursor;
+  } while (cursor !== undefined);
+  return count;
+}

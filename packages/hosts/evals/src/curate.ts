@@ -53,7 +53,7 @@ export const defaultCurateToItem: CurateToItem = (run) => ({
 });
 
 export interface DatasetFromRunsInput<TInput = unknown, TExpected = unknown> {
-  /** Bare run ids; resolved by one ownership-bounded scan of the run ledger. */
+  /** Bare run ids; each is located by one owner-scoped read of its own event rows (no run-ledger scan). */
   readonly runIds?: readonly string[];
   /** Whole sessions: every run recorded under each session id is curated. */
   readonly sessionIds?: readonly string[];
@@ -128,16 +128,21 @@ export async function datasetFromRuns<TInput = unknown, TExpected = unknown>(
     if (runs.length === 0) skipped.push({ id: sessionId, reason: "missing run" });
   }
 
-  // Bare run ids need a session id for the resolver: one ownership-bounded scan.
-  const bare = (input.runIds ?? []).filter((runId) => !targets.has(runId));
-  if (bare.length > 0) {
-    const wanted = new Set(bare);
-    const scanned = await pages((cursor) => input.store.queryRuns({ cursor, order: "asc", limit: pageSize, ...ownership }), maxPages);
-    for (const run of scanned) if (wanted.has(run.id)) targets.set(run.id, run.sessionId);
-    for (const runId of bare) {
-      if (!targets.has(runId)) skipped.push({ id: runId, reason: "missing run" });
-    }
-  }
+  // Bare run ids need a session id for the resolver. The run contract has no read by id, so each id
+  // reads one owner-scoped row of its own event ledger (`runId` filter); the resolver then checks the
+  // run record itself. Reads only the named runs, never a scan of the run ledger.
+  const bare = [...new Set(input.runIds ?? [])].filter((runId) => !targets.has(runId));
+  const located = await mapPool(
+    bare,
+    concurrency,
+    async (runId) => (await input.store.queryEvents({ runId, order: "asc", limit: 1, ...ownership })).items[0]?.sessionId,
+    input.signal,
+  );
+  bare.forEach((runId, index) => {
+    const sessionId = located[index];
+    if (sessionId) targets.set(runId, sessionId);
+    else skipped.push({ id: runId, reason: "missing run" });
+  });
 
   const redactor = resolveRedactor(input.redactor, input.secrets);
   const toItem = input.toItem ?? defaultCurateToItem;

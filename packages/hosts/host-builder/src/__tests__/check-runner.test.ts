@@ -144,6 +144,29 @@ export async function createInspectionAgent() {
     assert.ok(!(outcome.error?.message ?? "").includes("tok-abcdef-123456"));
   });
 
+  it("secret_straddling_the_cut_is_fully_redacted: the stderr tail is redacted before it is cut to 2,000 characters", async () => {
+    const root = checkRoot();
+    const secret = "tok-abcdef-123456";
+    // console.error adds "\n": the last 2,000 characters hold the secret's last 10 characters and 1,990 more.
+    write(
+      root,
+      "src/dies.ts",
+      `export async function createInspectionAgent() {\n  console.error("boom " + process.env.TOKEN_FOR_TEST + "x".repeat(1989));\n  process.exit(3);\n}\n`,
+    );
+    const outcome = await runCheck({
+      kind: "inspect",
+      root,
+      file: join(root, "src/dies.ts"),
+      exportName: "createInspectionAgent",
+      passEnv: ["TOKEN_FOR_TEST"],
+      env: { ...process.env, TOKEN_FOR_TEST: secret },
+    });
+    const message = outcome.error?.message ?? "";
+    assert.match(message, /code 3 before it reported/);
+    assert.match(message, /x{1000}/);
+    assert.ok(!message.includes("123456"), "no suffix of the secret survives the cut");
+  });
+
   it("a result over the cap is dropped and marked truncated", async () => {
     const root = checkRoot();
     write(

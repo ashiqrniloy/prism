@@ -1,7 +1,7 @@
 import type { JsonObject, SecretRedactor } from "@arnilo/prism";
 import { MemoryValidationError } from "./errors.js";
-import { HARD_LINEAGE_EDGES } from "./lineage.js";
 import { LEXICAL_FIELD_NAMES } from "./lexical.js";
+import { HARD_LINEAGE_EDGES } from "./lineage.js";
 import type {
   LexicalFieldWeights,
   LexicalStats,
@@ -207,6 +207,7 @@ interface ScoredCandidate<T extends MemoryLexicalMatch = MemoryLexicalCandidate>
   readonly score: number;
   readonly coverage: number;
   readonly termShare: number;
+  readonly distinctive: boolean;
 }
 
 /** Relevance, then sequence, then id: the order every store's lexical leg returns. */
@@ -214,9 +215,9 @@ function byLexicalRank(a: ScoredCandidate, b: ScoredCandidate): number {
   return b.score - a.score || a.candidate.sequence - b.candidate.sequence || a.candidate.id.localeCompare(b.candidate.id);
 }
 
-function toLexicalHit({ candidate, score, coverage, termShare }: ScoredCandidate): MemoryVectorHit {
+function toLexicalHit({ candidate, score, coverage, termShare, distinctive }: ScoredCandidate): MemoryVectorHit {
   const { fields: _fields, ...record } = candidate;
-  return { ...record, score, coverage, termShare, retrieval: "lexical" };
+  return { ...record, score, coverage, termShare, distinctive, retrieval: "lexical" };
 }
 
 /** BM25F relevance and confidence of each candidate that matches a term, unsorted. A candidate's score depends on the statistics alone, never on the other candidates. */
@@ -241,6 +242,9 @@ function scoreCandidates<T extends MemoryLexicalMatch>(
       return { members, weight: idf[members[0] ?? -1] ?? 0 };
     });
   const groupWeight = confidenceGroups.reduce((sum, group) => sum + group.weight, 0);
+  // The most distinctive groups: the highest IDF weight (a term the store never saw has the highest of all).
+  const topWeight = confidenceGroups.reduce((top, group) => Math.max(top, group.weight), 0);
+  const distinctiveGroups = confidenceGroups.filter((group) => group.weight >= topWeight - 1e-12);
   const mean = Object.fromEntries(LEXICAL_FIELD_NAMES.map((name) => [name, stats.n > 0 ? stats.length[name] / stats.n : 0])) as Record<
     (typeof LEXICAL_FIELD_NAMES)[number],
     number
@@ -273,6 +277,7 @@ function scoreCandidates<T extends MemoryLexicalMatch>(
       score: bound > 0 ? relevance / bound : 0,
       coverage: groupWeight > 0 ? matchedWeight / groupWeight : termShare,
       termShare,
+      distinctive: distinctiveGroups.some((group) => group.members.some((member) => hit[member])),
     });
   }
   return scored;

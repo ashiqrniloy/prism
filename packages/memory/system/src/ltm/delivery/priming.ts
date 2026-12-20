@@ -48,7 +48,11 @@ export interface MemoryFabricPrimingConfig {
   readonly cues?: false | MemoryFabricCuesConfig;
   /** The passive tail: recall over the user turn, injected after the transcript. Default off. */
   readonly inject?: false | MemoryFabricInjectConfig;
-  /** Scope pre-activation: the `memory-priming` prefix block at episode start. Default on; `false` runs no query. */
+  /**
+   * Scope pre-activation: the `memory-priming` prefix block at episode start. Default off (gate M-4.1 row N5: no gain,
+   * owner decision 2026-12-17-ltm-default-setup); `true` or an object turns it on, and so does `exemplar: true` when
+   * `scope` is unset (the exemplar's line rides this block).
+   */
   readonly scope?: boolean | MemoryFabricPrimingScopeConfig;
   /** Exemplar priming: one past successful episode for a similar scope, as a pointer line. Default `false`. */
   readonly exemplar?: boolean;
@@ -93,9 +97,14 @@ function resolveInject(input: false | MemoryFabricInjectConfig | undefined): fal
   return input;
 }
 
-function resolveScope(input: boolean | MemoryFabricPrimingScopeConfig | undefined): false | { readonly maxTokens: number } {
-  if (input === false) return false;
-  const maxTokens = (input === true || input === undefined ? undefined : input.maxTokens) ?? DEFAULT_PRIMING_SCOPE_TOKENS;
+/** An unset `scope` is off, except under `exemplar: true`, whose pointer line rides the scope block. */
+function resolveScope(
+  input: boolean | MemoryFabricPrimingScopeConfig | undefined,
+  exemplar: boolean,
+): false | { readonly maxTokens: number } {
+  if (input === false || (input === undefined && !exemplar)) return false;
+  if (input === undefined) return { maxTokens: DEFAULT_PRIMING_SCOPE_TOKENS };
+  const maxTokens = (input === true ? undefined : input.maxTokens) ?? DEFAULT_PRIMING_SCOPE_TOKENS;
   if (!Number.isSafeInteger(maxTokens) || maxTokens < 1)
     throw new MemoryValidationError("delivery.priming.scope.maxTokens must be a positive integer");
   return { maxTokens };
@@ -121,7 +130,7 @@ export function resolveFabricPrimingOptions(
     rules: resolveFabricRulesOptions(config.rules, true),
     // Path cues are on by default: no model call, and a turn with no new touched path does no work.
     cues: resolveFabricCuesOptions(config.cues, true),
-    scope: resolveScope(config.scope),
+    scope: resolveScope(config.scope, config.exemplar === true),
     exemplar: config.exemplar === true,
   };
 }

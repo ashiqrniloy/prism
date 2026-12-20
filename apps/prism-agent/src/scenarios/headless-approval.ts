@@ -4,10 +4,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Agent, createAgent, type HostUi } from "@arnilo/prism";
 import { createScriptedHostUi, mockProvider, providerDone, providerTextDelta } from "@arnilo/prism/testing";
-import { type ChannelConnectionHandle, channelHostUi, connectTelegram, createChannelPairingStore } from "@arnilo/prism-hosts/channels";
-import { createResumeAuthority, type RoutedAnswer } from "@arnilo/prism-hosts/headless";
 import { createSqlitePersistence } from "@arnilo/prism-extensions/store-sqlite";
 import type { CheckpointStore } from "@arnilo/prism-extensions/workflows";
+import { type ChannelConnectionHandle, channelHostUi, connectTelegram, createChannelPairingStore } from "@arnilo/prism-hosts/channels";
+import { createResumeAuthority, type RoutedAnswer } from "@arnilo/prism-hosts/headless";
 import { exitCode } from "../cli/exit-codes.js";
 import { buildHostUi, createCodingWorker, type HostConfig, loadHostConfig } from "../host/index.js";
 import { mockPackages } from "./mock-seam.js";
@@ -92,7 +92,7 @@ async function scriptedChannel(agent: Agent, checkpoints: CheckpointStore): Prom
     sent,
     requests,
     callback: (data, from = PAIRED_FROM) =>
-      connection.handle({
+      connection.handleVerified({
         update_id: ++id,
         callback_query: {
           id: `cb-${id}`,

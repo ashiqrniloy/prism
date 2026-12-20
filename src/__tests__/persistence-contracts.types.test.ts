@@ -1,10 +1,8 @@
 import { describe, it } from "bun:test";
 import type {
-  AgentDefinitionQuery,
   AgentEventQuery,
   AgentEventRecord,
   AgentEventSource,
-  BranchQuery,
   BranchReader,
   MigrationQuery,
   OwnershipScope,
@@ -40,10 +38,6 @@ describe("production persistence contracts (compile only)", () => {
         void query.userId;
         return { items: [] };
       },
-      async queryBranches(query) {
-        void query.sessionId;
-        return { items: [] };
-      },
       async queryEntries(query) {
         void query.sessionId;
         return { items: [] };
@@ -65,10 +59,6 @@ describe("production persistence contracts (compile only)", () => {
       },
       async queryUsage(query) {
         void query.entryId;
-        return { items: [] };
-      },
-      async queryAgentDefinitions(query) {
-        void query.version;
         return { items: [] };
       },
       async queryRetentionPolicies(query) {
@@ -150,17 +140,6 @@ describe("production persistence contracts (compile only)", () => {
       fromRecordedAt: "2024-01-01T00:00:00Z",
       toRecordedAt: "2024-12-31T23:59:59Z",
     };
-    const branchQuery: BranchQuery = {
-      sessionId: "s1",
-      name: "main",
-      parentBranchId: "parent",
-      hasLeaf: true,
-    };
-    const agentDefinitionQuery: AgentDefinitionQuery = {
-      name: "greeter",
-      version: "v1",
-      source: "registry",
-    };
     const migrationQuery: MigrationQuery = {
       name: "init",
       version: "1",
@@ -172,8 +151,6 @@ describe("production persistence contracts (compile only)", () => {
     void eventQuery;
     void toolCallQuery;
     void usageQuery;
-    void branchQuery;
-    void agentDefinitionQuery;
     void migrationQuery;
   });
 
@@ -327,9 +304,6 @@ describe("atomic append contracts (compile only)", () => {
       async querySessions() {
         return { items: [] };
       },
-      async queryBranches() {
-        return { items: [] };
-      },
       async queryRuns() {
         return { items: [] };
       },
@@ -340,9 +314,6 @@ describe("atomic append contracts (compile only)", () => {
         return { items: [] };
       },
       async queryUsage() {
-        return { items: [] };
-      },
-      async queryAgentDefinitions() {
         return { items: [] };
       },
       async queryRetentionPolicies() {

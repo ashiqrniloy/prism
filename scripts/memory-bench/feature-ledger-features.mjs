@@ -728,15 +728,16 @@ export const FEATURES = [
   {
     id: "lifecycle.duplicate-merge",
     group: "lifecycle",
-    name: "Duplicate merging (Dice)",
+    name: "Duplicate merging (Dice; Sleep's conflicts job and the forget job's capacity step)",
     owner: FABRIC,
     config: ["fabric:lifecycle.merge", "fabric:lifecycle.merge.duplicateDice"],
     defaultRef: "fabric.lifecycle.merge.duplicateDice",
     cost: free,
     roles: ["cost"],
     evidence: [],
+    tests: [t("packages/memory/system/src/sleep/__tests__/conflicts.test.ts", "near_duplicates_merge_with_lineage_and_no_call")],
     status: "unmeasured",
-    statusBasis: "No development row.",
+    statusBasis: "No development row. Plan 221 Task 3 runs it in Sleep's conflicts job on every changed note, with lineage (mergedFrom).",
   },
   {
     id: "lifecycle.episode-merge",
@@ -767,14 +768,14 @@ export const FEATURES = [
   {
     id: "lifecycle.maintain",
     group: "lifecycle",
-    name: "memory:maintain and memory:lifecycle (lifecycle passes and report)",
+    name: "memory:sleep's forget job (the retired memory:maintain) and memory:lifecycle (lifecycle passes and report)",
     owner: FABRIC,
-    commands: ["memory:maintain", "memory:lifecycle"],
+    commands: ["memory:sleep", "memory:maintain", "memory:lifecycle"],
     defaultText: "host-invoked",
     cost: { modelCalls: "0 (1 per episode cluster when episode merge is on)", writes: "lifecycle flags", tokens: "0" },
     roles: ["cost", "inspectability"],
     evidence: [e(EV.growth202, "maintain() ran monthly in the growth stream")],
-    tests: [t(`${FT}/maintain.test.ts`, "maintain_without_scan_fails_closed_and_recall_still_works")],
+    tests: [t(`${FT}/maintain.test.ts`, "forget_without_scan_fails_closed_and_recall_still_works")],
     status: "unmeasured",
     statusBasis:
       "The cost role is measured only through the growth stream; the report's inspectability is tested but its cost role has no row, so it stays a candidate.",
@@ -1636,15 +1637,52 @@ export const FEATURES = [
   {
     id: "om.sleep",
     group: "om",
-    name: "Sleep component (no-op until plan 221)",
+    name: "Sleep component: the offline runner (memory:sleep, memory.system.sleep), cursors, leases, budgets",
     owner: OM,
-    config: ["om:sleep"],
-    defaultText: "off (plan 216 Task 6: a no-op component with no fields)",
-    cost: free,
+    config: [
+      "om:sleep",
+      "om:sleep.model",
+      "om:sleep.maxModelCalls",
+      "om:sleep.maxMillis",
+      "om:sleep.jobs",
+      "om:sleep.semanticize",
+      "om:sleep.semanticize.minEpisodes",
+      "om:sleep.semanticize.maxClustersPerRun",
+      "om:sleep.procedures",
+      "om:sleep.procedures.minEpisodes",
+      "om:sleep.procedures.maxClustersPerRun",
+      "om:sleep.triggers",
+      "om:sleep.triggers.minPairings",
+    ],
+    commands: ["memory:sleep"],
+    defaultText:
+      "off; on: every job (forget, conflicts, semanticize, procedures, triggers, skills), maxModelCalls 40, maxMillis 600000, the agent's model; semanticize and procedures minEpisodes 3, maxClustersPerRun 8; triggers minPairings 2 (needs ltm.triggers)",
+    cost: {
+      modelCalls:
+        "0 for the forget, triggers and skills jobs and for duplicates; 1 per batch of up to 8 conflicting pairs; 1 per qualifying episode cluster for semanticize and for procedures, at most 8 each per scope; at most sleep.maxModelCalls per run",
+      writes:
+        "one cursor mark per job per scope; up to 2 candidate notes per semanticized cluster; 1 candidate procedure per procedure cluster; up to 16 candidate triggers per scope",
+      tokens: "0",
+    },
     roles: ["cost"],
     evidence: [],
+    tests: [
+      t("packages/memory/system/src/sleep/__tests__/sleep.test.ts", "sleep_reads_only_changes_since_cursor_and_noop_makes_no_call"),
+      t("packages/memory/system/src/sleep/__tests__/sleep.test.ts", "budget_stop_leaves_cursor_at_completed_work"),
+      t("packages/memory/system/src/sleep/__tests__/conflicts.test.ts", "conflict_supersede_keeps_history"),
+      t("packages/memory/system/src/sleep/__tests__/conflicts.test.ts", "human_note_never_superseded_by_sleep"),
+      t("packages/memory/system/src/sleep/__tests__/conflicts.test.ts", "conflict_outcomes_are_lineage_edges_history_mode_reads"),
+      t("packages/memory/system/src/sleep/__tests__/semanticize.test.ts", "recurring_claim_across_episodes_becomes_candidate_fact"),
+      t("packages/memory/system/src/sleep/__tests__/semanticize.test.ts", "single_episode_claim_not_semanticized"),
+      t("packages/memory/system/src/sleep/__tests__/semanticize.test.ts", "semanticized_fact_respects_episode_scope"),
+      t("packages/memory/system/src/sleep/__tests__/procedures.test.ts", "three_successful_episodes_yield_a_cited_procedure"),
+      t("packages/memory/system/src/sleep/__tests__/procedures.test.ts", "existing_procedure_superseded_with_lineage"),
+      t("packages/memory/system/src/sleep/__tests__/triggers.test.ts", "recurring_failure_after_cue_yields_remind_trigger_without_call"),
+      t("packages/memory/system/src/ltm/__tests__/skills.test.ts", "sleep_lists_skill_proposals_without_session"),
+    ],
     status: "unmeasured",
-    statusBasis: "No behaviour yet; plan 221 builds it.",
+    statusBasis:
+      "Plan 221 Task 2 built the runner and the forget job, Task 3 the conflicts job, Task 4 the semanticize job, Task 5 the procedures, triggers and skills jobs; gate M-5 (plan 221 Task 7) measures Sleep (rows Z1-Z4).",
   },
   {
     id: "om.task-state",
@@ -2280,7 +2318,8 @@ export const POST_210_CANDIDATES = Object.freeze({
   // Plan 220 Task 5: unit-tested in `ltm/delivery/__tests__/priming.test.ts`; gate M-4 measures it as row L3.
   "delivery.priming": null,
   "om.episode-scope": "stm.scope-blind",
-  "om.sleep": null, // a no-op component until plan 221 builds it
+  // Plan 221 Task 2: unit-tested in `sleep/__tests__/sleep.test.ts`; plan 221 Task 6 adds the `sleep` probe group.
+  "om.sleep": null,
   // Plan 219.1 Task 5: unit-tested in `ltm/retrieval/__tests__/cues.test.ts`; gate M-T's RT-time and RT-context arms measure it.
   "retrieval.query-cues": null,
   // Plan 219.1 Task 6: unit-tested in `ltm/retrieval/__tests__/association.test.ts`; gate M-T's RT-association arm measures it.

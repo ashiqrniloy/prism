@@ -29,7 +29,7 @@ The bare definition uses the schema defaults. Unlike cloud providers, Laya defau
 | `apiKey` | `env:`/`keyring:` ref | `env:LAYA_API_KEY` | Optional. Resolved through credentials slot when present. When unset, requests proceed without `Authorization`. A literal key is rejected (`secret_literal`). |
 | `baseUrl` | string | `http://127.0.0.1:8000` | Local or remote server endpoint. |
 | `path` | string | `/v1/systemone` | Endpoint path; must start with `/`. |
-| `maxRetries` | number | `2` | Retries after the first attempt, forwarded to the shared System One client. |
+| `maxRetries` | number | `2` (decisions), `0` (model turns) | Retries inside the shared System One client after the first attempt. Model turns default to 0 because the agent's retry policy already retries them. |
 | `models` | `ModelConfig[]` | — | Static catalog. When absent, `models()` returns the curated checkpoint catalog without fetching. |
 
 Set config through the code instance (`laya({ baseUrl: "http://127.0.0.1:8000" })`) or through

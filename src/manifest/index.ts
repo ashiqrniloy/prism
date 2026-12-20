@@ -1,5 +1,6 @@
 export { importDefinition, toPackageDefinition } from "./definition.js";
 export { type ManifestConfigErrorCode, ManifestError, type ManifestErrorCode, type ManifestErrorOptions } from "./errors.js";
+export { resolvePackageExport } from "./exports-resolve.js";
 export {
   isInstalledEntry,
   type ManifestEntry,
@@ -13,17 +14,20 @@ export {
 } from "./format.js";
 export { type InstallLocation, type InstallOptions, install, remove } from "./install.js";
 export {
-  MAX_CLOSURE_PACKAGES,
+  type ClosureHashContext,
+  createClosureHashContext,
+  type HashPackageClosureOptions,
+  type HashPackageTreeContext,
   hashPackageClosure,
   hashPackageTree,
   installedPackageDir,
+  MAX_CLOSURE_PACKAGES,
   verifyInstalled,
-  type HashPackageClosureOptions,
-  type HashPackageTreeContext,
 } from "./integrity.js";
-export { type LoadManifestOptions, loadManifest, type ManifestTrustRequest } from "./load.js";
+export { type LoadManifestOptions, loadManifest, type ManifestTrustPackage, type ManifestTrustRequest } from "./load.js";
 export {
   assignSlot,
+  type ConfigureOptions,
   configure,
   type ListedManifest,
   type ListedPackage,

@@ -1,12 +1,23 @@
-import { type JsonObject } from "@arnilo/prism";
+import { type JsonObject, type JsonValue, type ToolExecutionContext } from "@arnilo/prism";
 import { type ArtifactBodyStore } from "@arnilo/prism/artifacts";
 import type { CheckpointStore } from "@arnilo/prism-extensions/workflows";
-import { assertSafeArgv, createCliRunner, parseCliJson, parseCliNdjson } from "./cli.js";
-import { createCheckpointWorkDraftStore, createMemoryWorkDraftStore } from "./drafts.js";
+import type { WorkSandboxFilesystem } from "../tools/filesystem.js";
+import { optString, reqString } from "./args.js";
+import { assertMinVersion, assertSafeArgv, capCliList, createCliRunner, parseCliJson, parseCliNdjsonPages } from "./cli.js";
+import { draftMethods, selectDraftStore } from "./draft-methods.js";
 import { WorkToolError } from "./errors.js";
+import { withVerifiedUploadCopy } from "./file-bytes.js";
 import { type AgentIdentity, assertIdentityActive } from "./identity.js";
 import { resolveWorkLimits } from "./limits.js";
-import type { GoogleWorkspaceAdapter, GoogleWorkspaceOp, WorkCliRunner, WorkDraftStore, WorkLimits, WorkTokenProvider } from "./types.js";
+import type {
+  GoogleWorkspaceAdapter,
+  GoogleWorkspaceOp,
+  ResolvedWorkLimits,
+  WorkCliRunner,
+  WorkDraftStore,
+  WorkLimits,
+  WorkTokenProvider,
+} from "./types.js";
 /** Default ops enabled without Docs/Sheets/Slides capability gates. */
 export const DEFAULT_GWS_OPS: readonly GoogleWorkspaceOp[] = [
   "version",
@@ -33,21 +44,29 @@ export const GATED_GWS_OPS: ReadonlySet<GoogleWorkspaceOp> = new Set([
   "slides.update",
 ]);
 
-function reqString(args: JsonObject, key: string): string {
-  const value = args[key];
-  if (typeof value !== "string" || !value) throw new WorkToolError("ERR_PRISM_WORK_INPUT", `${key} must be a non-empty string`);
-  return value;
-}
-
-function optString(args: JsonObject, key: string): string | undefined {
-  const value = args[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== "string" || !value) throw new WorkToolError("ERR_PRISM_WORK_INPUT", `${key} must be a non-empty string`);
-  return value;
-}
-
 function paramsJson(value: JsonObject): string {
   return JSON.stringify(value);
+}
+
+const LIST_OPS: ReadonlySet<GoogleWorkspaceOp> = new Set(["mail.list", "calendar.list", "file.list", "task.list"]);
+
+/** A list cursor's page token, passed to the API as `pageToken` (plan 265 Task 6). */
+function pageTokenParam(args: JsonObject): JsonObject {
+  const pageToken = optString(args, "pageToken");
+  return pageToken ? { pageToken } : {};
+}
+
+/** `--page-all` pages as one `{ files }` result; files past `maxAggregateItems` are cut and it says `truncated: true`. */
+function cliFilePages(read: { readonly pages: readonly unknown[]; readonly truncated: boolean }, limits: ResolvedWorkLimits): JsonObject {
+  let truncated = read.truncated;
+  const files = read.pages.flatMap((page) => {
+    const list = (page as { files?: unknown } | null)?.files;
+    if (!Array.isArray(list)) return [];
+    if (list.length > limits.maxItemsPerPage) truncated = true;
+    return (list as JsonValue[]).slice(0, limits.maxItemsPerPage);
+  });
+  if (files.length > limits.maxAggregateItems) truncated = true;
+  return { files: files.slice(0, limits.maxAggregateItems), ...(truncated ? { truncated: true } : {}) };
 }
 
 function reqText(args: JsonObject, key: string): string {
@@ -139,6 +158,17 @@ export function googleWorkspaceUpdate(
 }
 
 /**
+ * The option name and the model value as two tokens. `gws` (clap) is not yet verified live to
+ * accept `--name=value` for every option this builder uses (plan 265 Task 9), so a value that
+ * starts with `-` is refused here instead: as its own token it could be read as an option. JSON
+ * passed to `--params` / `--json` starts with `{` and is not an option.
+ */
+function opt(name: string, value: string): [string, string] {
+  if (value.startsWith("-")) throw new WorkToolError("ERR_PRISM_WORK_INPUT", `${name} must not start with "-"`);
+  return [`--${name}`, value];
+}
+
+/**
  * Hard-coded argv templates for @googleworkspace/cli (`gws`), verified 2026-07-24 docs:
  * - gmail users messages list/get; gmail +send
  * - calendar events list; calendar events insert
@@ -146,6 +176,7 @@ export function googleWorkspaceUpdate(
  * - tasks tasks list/insert/patch
  * - docs/sheets/slides create (capability-gated)
  * Never expose Discovery free-form (`schema`) or `auth`/`login`/`setup`.
+ * Every model value outside JSON goes through `opt`; no model value is a positional argument.
  */
 export function buildGoogleWorkspaceArgv(op: GoogleWorkspaceOp, args: JsonObject): string[] {
   switch (op) {
@@ -158,6 +189,7 @@ export function buildGoogleWorkspaceArgv(op: GoogleWorkspaceOp, args: JsonObject
         userId: optString(args, "userId") ?? "me",
         ...(q ? { q } : {}),
         ...(maxResults ? { maxResults: Number(maxResults) } : {}),
+        ...pageTokenParam(args),
       };
       return ["gmail", "users", "messages", "list", "--params", paramsJson(params), "--fields", "messages(id,threadId,snippet)"];
     }
@@ -177,19 +209,16 @@ export function buildGoogleWorkspaceArgv(op: GoogleWorkspaceOp, args: JsonObject
       const argv = [
         "gmail",
         "+send",
-        "--to",
-        reqString(args, "to"),
-        "--subject",
-        reqString(args, "subject"),
-        "--body",
-        reqString(args, "body"),
+        ...opt("to", reqString(args, "to")),
+        ...opt("subject", reqString(args, "subject")),
+        ...opt("body", reqString(args, "body")),
       ];
       const cc = optString(args, "cc");
       const bcc = optString(args, "bcc");
       const from = optString(args, "from");
-      if (cc) argv.push("--cc", cc);
-      if (bcc) argv.push("--bcc", bcc);
-      if (from) argv.push("--from", from);
+      if (cc) argv.push(...opt("cc", cc));
+      if (bcc) argv.push(...opt("bcc", bcc));
+      if (from) argv.push(...opt("from", from));
       return argv;
     }
     case "calendar.list": {
@@ -201,6 +230,7 @@ export function buildGoogleWorkspaceArgv(op: GoogleWorkspaceOp, args: JsonObject
         ...(timeMin ? { timeMin } : {}),
         ...(timeMax ? { timeMax } : {}),
         ...(maxResults ? { maxResults: Number(maxResults) } : {}),
+        ...pageTokenParam(args),
       };
       return ["calendar", "events", "list", "--params", paramsJson(params), "--fields", "items(id,summary,start,end,etag)"];
     }
@@ -219,6 +249,7 @@ export function buildGoogleWorkspaceArgv(op: GoogleWorkspaceOp, args: JsonObject
       const params: JsonObject = {
         pageSize: pageSize ? Number(pageSize) : 10,
         ...(q ? { q } : {}),
+        ...pageTokenParam(args),
       };
       const argv = ["drive", "files", "list", "--params", paramsJson(params), "--fields", "files(id,name,mimeType,size)"];
       if (args.pageAll === true || args.pageAll === "true") argv.push("--page-all");
@@ -232,7 +263,7 @@ export function buildGoogleWorkspaceArgv(op: GoogleWorkspaceOp, args: JsonObject
         name: reqString(args, "name"),
         ...(parentId ? { parents: [parentId] } : {}),
       };
-      return ["drive", "files", "create", "--json", JSON.stringify(meta), "--upload", reqString(args, "filePath")];
+      return ["drive", "files", "create", "--json", JSON.stringify(meta), ...opt("upload", reqString(args, "filePath"))];
     }
     case "file.share": {
       const type = reqString(args, "type");
@@ -257,7 +288,13 @@ export function buildGoogleWorkspaceArgv(op: GoogleWorkspaceOp, args: JsonObject
       ];
     }
     case "task.list":
-      return ["tasks", "tasks", "list", "--params", paramsJson({ tasklist: optString(args, "tasklist") ?? "@default" })];
+      return [
+        "tasks",
+        "tasks",
+        "list",
+        "--params",
+        paramsJson({ tasklist: optString(args, "tasklist") ?? "@default", ...pageTokenParam(args) }),
+      ];
     case "task.add":
       return [
         "tasks",
@@ -345,6 +382,12 @@ export interface GoogleWorkspaceCliAdapterOptions {
   readonly draftStore?: WorkDraftStore;
   readonly checkpoints?: CheckpointStore;
   readonly bodies?: ArtifactBodyStore;
+  /**
+   * The contained filesystem an upload's `filePath` is re-resolved and read through. The CLI
+   * receives a private, hash-checked copy, never the original path; without a filesystem
+   * `filePath` is refused.
+   */
+  readonly filesystem?: WorkSandboxFilesystem;
   readonly ephemeralDrafts?: boolean;
 }
 
@@ -362,15 +405,7 @@ export function createGoogleWorkspaceCliAdapter(options: GoogleWorkspaceCliAdapt
       limits: options.limits,
       env: options.env,
     });
-  const draftStore: WorkDraftStore =
-    options.draftStore ??
-    (options.checkpoints
-      ? createCheckpointWorkDraftStore({
-          checkpoints: options.checkpoints,
-          bodies: options.bodies,
-          limits: options.limits,
-        })
-      : createMemoryWorkDraftStore({ ephemeral: options.ephemeralDrafts ?? true }));
+  const draftStore = selectDraftStore(options);
   let readyVersion: string | undefined;
 
   const assertAllowed = (op: GoogleWorkspaceOp) => {
@@ -379,87 +414,63 @@ export function createGoogleWorkspaceCliAdapter(options: GoogleWorkspaceCliAdapt
 
   // Resolve the per-identity token env; a configured provider returning undefined means the
   // credential is missing/expired/revoked, so the call fails closed before any side effect.
-  const tokenEnv = async (signal?: AbortSignal): Promise<Readonly<Record<string, string>> | undefined> => {
+  const tokenEnv = async (signal?: AbortSignal, caller?: ToolExecutionContext): Promise<Readonly<Record<string, string>> | undefined> => {
     if (!options.tokenProvider) return undefined;
-    const envVars = await options.tokenProvider.tokenEnv(options.identity, signal);
+    const envVars = await options.tokenProvider.tokenEnv(options.identity, signal, caller);
     if (!envVars) throw new WorkToolError("ERR_PRISM_WORK_CREDENTIAL", "Connector credential unavailable, expired, or revoked");
     return envVars;
   };
 
-  return {
+  const checkVersion = async (signal: AbortSignal | undefined, env: Readonly<Record<string, string>> | undefined) => {
+    if (readyVersion) return readyVersion;
+    assertAllowed("version");
+    const argv = buildGoogleWorkspaceArgv("version", {});
+    assertSafeArgv(argv);
+    const result = await runner.exec(argv, { signal, env });
+    if (result.exitCode !== 0) throw new WorkToolError("ERR_PRISM_WORK_CLI", `gws version failed (exit ${result.exitCode})`);
+    const version = result.stdout.trim() || String(parseCliJson(result.stdout, limits) ?? "");
+    assertMinVersion(version, options.minVersion);
+    readyVersion = version;
+    return version;
+  };
+
+  const runCli = async (op: GoogleWorkspaceOp, args: JsonObject, signal?: AbortSignal, caller?: ToolExecutionContext): Promise<unknown> => {
+    // The argv is built and checked first: a refused model value starts no process, not even `version`.
+    const argv = buildGoogleWorkspaceArgv(op, args);
+    assertSafeArgv(argv);
+    const env = await tokenEnv(signal, caller);
+    await checkVersion(signal, env);
+    const body = typeof args.body === "string" ? args.body : "";
+    if (Buffer.byteLength(body) > limits.maxRequestBytes) {
+      throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "Request body exceeds byte limit");
+    }
+    const result = await runner.exec(argv, { signal, env });
+    if (result.exitCode !== 0) {
+      throw new WorkToolError("ERR_PRISM_WORK_CLI", `gws ${op} failed (exit ${result.exitCode})`);
+    }
+    if (argv.includes("--page-all")) return cliFilePages(parseCliNdjsonPages(result.stdout, limits), limits);
+    const parsed = parseCliJson(result.stdout, limits);
+    return LIST_OPS.has(op) ? capCliList(parsed, limits.maxItemsPerPage) : parsed;
+  };
+
+  const adapter: GoogleWorkspaceAdapter = {
     provider: "google-workspace",
     identity: options.identity,
     allowedOps,
     draftStore,
-    async ensureReady(signal) {
+    async ensureReady(signal, caller) {
       if (readyVersion) return readyVersion;
-      assertAllowed("version");
-      const argv = buildGoogleWorkspaceArgv("version", {});
-      assertSafeArgv(argv);
-      const result = await runner.exec(argv, { signal, env: await tokenEnv(signal) });
-      if (result.exitCode !== 0) throw new WorkToolError("ERR_PRISM_WORK_CLI", `gws version failed: ${result.stderr.slice(0, 200)}`);
-      const version = result.stdout.trim() || String(parseCliJson(result.stdout, limits) ?? "");
-      if (options.minVersion && version.replace(/^v/, "") < options.minVersion.replace(/^v/, "")) {
-        throw new WorkToolError("ERR_PRISM_WORK_VERSION", `CLI version ${version} below required ${options.minVersion}`);
-      }
-      readyVersion = version;
-      return version;
+      return checkVersion(signal, await tokenEnv(signal, caller));
     },
-    async runOp(op, args, signal) {
+    async runOp(op, args, signal, caller) {
       assertAllowed(op);
-      await this.ensureReady(signal);
-      const argv = buildGoogleWorkspaceArgv(op, args);
-      assertSafeArgv(argv);
-      const body = typeof args.body === "string" ? args.body : "";
-      if (Buffer.byteLength(body) > limits.maxRequestBytes) {
-        throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "Request body exceeds byte limit");
-      }
-      const result = await runner.exec(argv, { signal, env: await tokenEnv(signal) });
-      if (result.exitCode !== 0) {
-        throw new WorkToolError("ERR_PRISM_WORK_CLI", `gws ${op} failed (exit ${result.exitCode})`);
-      }
-      if (argv.includes("--page-all")) {
-        return parseCliNdjson(result.stdout, limits);
-      }
-      return parseCliJson(result.stdout, limits);
+      if (op !== "file.add") return runCli(op, args, signal, caller);
+      // Read, contain and hash-check the source before any CLI call; the CLI gets the verified copy.
+      return withVerifiedUploadCopy(args, options, limits.maxFileBytes, signal, (copyPath) =>
+        runCli(op, { ...args, filePath: copyPath }, signal, caller),
+      );
     },
-    createDraft(op, payload, draftOpts) {
-      assertAllowed(op);
-      return draftStore.createDraft({
-        draftId: draftOpts?.draftId,
-        provider: "google-workspace",
-        op,
-        identity: options.identity,
-        payload,
-        policyRevision: draftOpts?.policyRevision,
-      });
-    },
-    getDraft(draftId) {
-      return draftStore.getDraft({ draftId, identity: options.identity, provider: "google-workspace" });
-    },
-    updateDraft(draftId, payload, draftOpts) {
-      return draftStore.updateDraft({
-        draftId,
-        identity: options.identity,
-        payload,
-        expectedRevision: draftOpts?.expectedRevision,
-        expectedConcurrencyToken: draftOpts?.concurrencyToken,
-      });
-    },
-    approveDraft(approval) {
-      return draftStore.approveDraft({
-        draftId: approval.draftId,
-        identity: options.identity,
-        approval,
-      });
-    },
-    markDraft(draftId, status, concurrencyToken) {
-      return draftStore.markDraft({
-        draftId,
-        identity: options.identity,
-        status,
-        concurrencyToken,
-      });
-    },
+    ...draftMethods(draftStore, options.identity, "google-workspace", assertAllowed),
   };
+  return adapter;
 }

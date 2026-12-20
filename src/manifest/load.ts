@@ -5,19 +5,42 @@ import { KERNEL_API_LEVEL } from "../version.js";
 import { importDefinition } from "./definition.js";
 import { ManifestError } from "./errors.js";
 import type { ManifestScope, PrismManifestV1 } from "./format.js";
-import { verifyInstalled } from "./integrity.js";
+import { createClosureHashContext, settleBounded, verifyInstalled } from "./integrity.js";
 import { mergeManifestScopes, type ResolvedManifestEntry } from "./merge.js";
-import { readManifest, type ScopeDirs, scopeDirs } from "./store.js";
+import { readManifest, readManifestFile, type ScopeDirs, scopeDirs } from "./store.js";
 
-/** What the host's trust callback sees: names, versions, and capabilities. Never config values. */
+/** One project manifest entry as the trust callback sees it. Never a config value. */
+export interface ManifestTrustPackage {
+  readonly name: string;
+  /**
+   * `override` when the user scope installs this package (the project entry changes it), `install` when the
+   * project brings it.
+   */
+  readonly kind: "install" | "override";
+  /** The version that would load: the project entry's own install, else the user entry's. */
+  readonly version: string;
+  /** The capabilities that would load, from the same entry as `version`. */
+  readonly capabilities: readonly Capability[];
+  /** The top-level config keys the project entry sets: names only. */
+  readonly configKeys: readonly string[];
+  /** Set only when the project entry sets `enabled`. */
+  readonly enabled?: boolean;
+  /** Set only when the project entry sets `optional`. */
+  readonly optional?: boolean;
+}
+
+/**
+ * What the host's trust callback sees: what the project manifest installs, overrides, disables, reconfigures
+ * (key names only) and which slots it assigns. Never config values.
+ */
 export interface ManifestTrustRequest {
   /** The project manifest file. */
   readonly path: string;
-  readonly packages: readonly {
-    readonly name: string;
-    readonly version: string;
-    readonly capabilities: readonly Capability[];
-  }[];
+  /** `sha256-<hex>` of the project manifest bytes that load; a host can key a persisted answer on it. */
+  readonly digest: string;
+  readonly packages: readonly ManifestTrustPackage[];
+  /** Slot assignments the project manifest sets (slot → package name). */
+  readonly slots: Readonly<Record<string, string>>;
 }
 
 export interface LoadManifestOptions {
@@ -39,15 +62,25 @@ function sameSet(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && new Set(a).size === new Set(b).size && a.every((value) => b.includes(value));
 }
 
-/** The trust request for a project manifest: each entry's version and capabilities as they would load. */
-function trustRequest(project: PrismManifestV1, user: PrismManifestV1 | undefined, path: string): ManifestTrustRequest {
+/** The trust request for a project manifest: each entry as it would load, and what it changes. */
+function trustRequest(project: PrismManifestV1, user: PrismManifestV1 | undefined, path: string, digest: string): ManifestTrustRequest {
   return {
     path,
+    digest,
     packages: project.packages.map((record) => {
       const base = user?.packages.find((entry) => entry.name === record.name);
       const source = record.version !== undefined ? record : base;
-      return { name: record.name, version: source?.version ?? "", capabilities: [...(source?.capabilities ?? [])] };
+      return {
+        name: record.name,
+        kind: base ? "override" : "install",
+        version: source?.version ?? "",
+        capabilities: [...(source?.capabilities ?? [])],
+        configKeys: Object.keys(record.config ?? {}),
+        ...(record.enabled !== undefined ? { enabled: record.enabled } : {}),
+        ...(record.optional !== undefined ? { optional: record.optional } : {}),
+      };
     }),
+    slots: { ...(project.slots as Record<string, string> | undefined) },
   };
 }
 
@@ -88,13 +121,14 @@ export async function loadManifest(options: LoadManifestOptions = {}): Promise<P
     });
 
   const user = dirs.user ? await readManifest(dirs.user) : undefined;
-  let project = dirs.project ? await readManifest(dirs.project) : undefined;
+  const projectFile = dirs.project ? await readManifestFile(dirs.project) : undefined;
+  let project = projectFile?.manifest;
 
-  if (project && dirs.project) {
+  if (project && projectFile && dirs.project) {
     let trusted = false;
     if (options.trustProject) {
       try {
-        trusted = (await options.trustProject(trustRequest(project, user, dirs.project.manifestPath))) === true;
+        trusted = (await options.trustProject(trustRequest(project, user, dirs.project.manifestPath, projectFile.digest))) === true;
       } catch {
         // The callback's message is not forwarded: it is host code and may quote anything.
         throw new ManifestError(
@@ -119,10 +153,14 @@ export async function loadManifest(options: LoadManifestOptions = {}): Promise<P
 
   const inputs: PackageInput[] = [];
   const cache = new Map<string, Promise<string>>();
-  for (const entry of merged.packages) {
-    if (!entry.enabled) continue;
-    const scopeDir = dirs[entry.scope];
-    if (!scopeDir) continue;
+  const context = createClosureHashContext();
+  const entries = merged.packages.filter((entry) => entry.enabled && dirs[entry.scope] !== undefined);
+  // Verification runs up to DEFAULT_CLOSURE_HASH_CONCURRENCY roots at once over one tree memo; imports below stay serial, in manifest order.
+  const verified = await settleBounded(entries, context.concurrency, (entry) =>
+    verifyInstalled(entry, (dirs[entry.scope] as ScopeDirs).packagesDir, entry.scope, { cache, context }),
+  );
+  for (const [index, entry] of entries.entries()) {
+    const scopeDir = dirs[entry.scope] as ScopeDirs;
     const source = {
       kind: "manifest" as const,
       scope: entry.scope,
@@ -131,9 +169,9 @@ export async function loadManifest(options: LoadManifestOptions = {}): Promise<P
         .map(([slot]) => slot as never),
       ...(entry.scopes !== undefined ? { scopes: entry.scopes } : {}),
     };
-    try {
-      await verifyInstalled(entry, scopeDir.packagesDir, entry.scope, { cache });
-    } catch (error) {
+    const outcome = verified[index] as PromiseSettledResult<void>;
+    if (outcome.status === "rejected") {
+      const error = outcome.reason as unknown;
       if (error instanceof ManifestError && error.code === "package_missing" && entry.optional) {
         inputs.push(
           bindManifestInstance(missingStub(entry, error.message), undefined, { optional: true, source: { ...source, assigns: [] } }),

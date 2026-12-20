@@ -10,11 +10,12 @@ import {
   type JsonObject,
 } from "@arnilo/prism";
 import { defaultResolver, isLoopbackHostname, pinnedFetch, resolvePinnedAddress } from "@arnilo/prism/net";
+import { parseSseStream, type SseFrame, SseFrameTooLargeError } from "@arnilo/prism-hosts/kit";
 import { type A2AAgentCard, type PeerCard, readPeerCard } from "./card.js";
 import { A2A_CARD_PATH, A2A_PROTOCOL_VERSION, type A2AStreamResponse, isA2AId, parseA2AStreamResponse } from "./codec.js";
-import { A2AClientError, A2AError, a2aErrorNameOf, A2ALiteralSecretError } from "./errors.js";
+import { A2AClientError, A2AError, A2ALiteralSecretError, a2aErrorNameOf } from "./errors.js";
 import { type A2ALimitOptions, type ResolvedA2ALimits, resolveA2ALimits } from "./limits.js";
-import { createA2ASession, type A2AContextState, type A2ASessionHandle } from "./proxy.js";
+import { type A2AContextState, type A2ASessionHandle, createA2ASession } from "./proxy.js";
 
 /** The peer to connect to. */
 export interface A2AEndpoint {
@@ -362,46 +363,32 @@ function createTransport(
           throw new A2AClientError("a2a_invalid_response", "The peer did not answer with an event stream");
         }
         if (!response.body) return;
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
+        // The kit parser scans each byte once (the old buffer.search rescanned the whole buffer per chunk).
+        const frames = parseSseStream(response.body, { maxFrameBytes: limits.maxFrameBytes })[Symbol.asyncIterator]();
         let count = 0;
         try {
           while (true) {
-            let next: ReadableStreamReadResult<Uint8Array>;
+            let next: IteratorResult<SseFrame>;
             try {
-              next = await reader.read();
+              next = await frames.next();
             } catch (error) {
+              if (error instanceof SseFrameTooLargeError) throw new A2AClientError("a2a_transport", "Stream frame exceeds maxFrameBytes");
               if (timedOut) return;
               if (signal?.aborted) throw error;
               throw new A2AClientError("a2a_transport", scrub(transportError(error, "A2A stream failed").message));
             }
             if (next.done) return;
-            buffer += decoder.decode(next.value, { stream: true });
-            let boundary = buffer.search(/\r?\n\r?\n/);
-            while (boundary >= 0) {
-              const block = buffer.slice(0, boundary);
-              buffer = buffer.slice(boundary).replace(/^\r?\n\r?\n/, "");
-              const data = block
-                .split(/\r?\n/)
-                .filter((line) => line.startsWith("data:"))
-                .map((line) => line.slice(5).replace(/^ /, ""))
-                .join("\n");
-              if (data.length > 0) {
-                if (++count > limits.maxStreamEvents) throw new A2AClientError("a2a_transport", "Stream exceeds maxStreamEvents");
-                let parsed: unknown;
-                try {
-                  parsed = JSON.parse(data);
-                } catch {
-                  throw new A2AClientError("a2a_invalid_response", "The peer sent a frame that is not JSON");
-                }
-                yield parseA2AStreamResponse(unwrap(parsed, response.status), limits.maxParts);
-              }
-              boundary = buffer.search(/\r?\n\r?\n/);
+            if (++count > limits.maxStreamEvents) throw new A2AClientError("a2a_transport", "Stream exceeds maxStreamEvents");
+            let parsed: unknown;
+            try {
+              parsed = JSON.parse(next.value.data);
+            } catch {
+              throw new A2AClientError("a2a_invalid_response", "The peer sent a frame that is not JSON");
             }
+            yield parseA2AStreamResponse(unwrap(parsed, response.status), limits.maxParts);
           }
         } finally {
-          await reader.cancel().catch(() => {});
+          await frames.return?.(undefined);
         }
       } catch (error) {
         if (timedOut && !signal?.aborted) return;

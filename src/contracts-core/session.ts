@@ -621,7 +621,7 @@ export interface SessionAppendOptions {
 
 /**
  * Durable pointer to a branch tip. One session may own many handles (one per
- * leaf). `BranchRecord.leafEntryId` is the persistence-side equivalent.
+ * leaf).
  */
 export interface SessionBranchHandle {
   readonly sessionId: string;

@@ -26,6 +26,7 @@ import { join } from "node:path";
 import { fileFingerprint, MEMORY_PRODUCT_PATHS, sourceFingerprint } from "./acceptance.mjs";
 import { stableHash } from "./journal.mjs";
 import { assertMemoryModelPin, MEMORY_MODEL_CRITERIA, memoryModelManifestPin, verifyMemoryModelCriteria } from "./robustness.mjs";
+import { M41_RUN_LIMITS } from "./work-outcome/m41-families.mjs";
 import { M41_FAMILY_ARMS, M41_PILOT_ARMS, M41_WORK_ARM_IDS } from "./work-outcome/memory-arms.mjs";
 
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -46,8 +47,12 @@ export const M41_EXECUTION_MANIFEST = `${M41_RUNS}/execution-manifest.json`;
 export const M41_PARTITION_FILE = "scripts/memory-bench/work-outcome-m41.json";
 export const M41_STORE_INDEX = "scripts/memory-bench/fixtures/memory-model/m41-store-index.json";
 export const M41_FAMILIES = Object.freeze(Object.keys(M41_FAMILY_ARMS));
-/** The pinned product revision and its worktree. Task 9 commits the plan's work and pins the revision here. */
-export const M41_REVISION = "06d234095ce849e0d35876a9fb19d1d71b42a29b";
+/**
+ * The pinned product revision and its worktree. Task 9 commits the plan's work and pins the revision here. Task 12
+ * (owner 2026-12-10, "Fix-only commit on 06d23409"): 3b93e5f0 is 06d23409 plus the kernel tool-result text fix only
+ * (src/input.ts), a local commit kept reachable by tag m41-pin-3b93e5f0.
+ */
+export const M41_REVISION = "6f17765a46251d825f6cfc88de48e954c61ca9c4";
 export const M41_WORKTREE = `${M41_CACHE}/m41-tree`;
 
 /**
@@ -94,14 +99,20 @@ export const M41_CAPS = Object.freeze({
   concurrency: 4,
   judgeCalls: 200,
 });
+/** FrontierMemory's learn-slice seed (owner, 2026-12-11: seeded random 40, disjoint from the first 40). */
+export const M41_FM_SLICE_SEED = "220.1-m41-fm-slice-2";
 /**
- * Gate M-4.1's external suites (owner decisions `m41ExternalSuites`, `m41GateModels`): general memory suites read as a
- * general-memory reading beside the rows, never a row verdict. Claude Haiku 5.5 only; the four arms each. The pilot
- * (headroom, variance, cost) is AMA-Bench's first dev episode per domain and FrontierMemory's first 40 corpus files with
- * all 12 unjudged tasks; the gate's sizes are fixed from it in the owner's record.
+ * Gate M-4.1's external suites (owner decisions `m41ExternalSuites`, `m41GateModels`, `m41ExternalLeg`): general memory
+ * suites read as a general-memory reading beside the rows, never a row verdict. SubQ Savant 1.4 free only (owner,
+ * 2026-12-10, in place of Claude Haiku 5.5: free on the Go subscription, and beside Savant's own family rows), one call
+ * at a time per job (OpenCode Go throttles concurrency); AMA-Bench runs under the gate's per-run caps
+ * (`M41_RUN_LIMITS`), FrontierMemory's own are above them already; the four arms each. The pilot
+ * (headroom, variance, cost) is AMA-Bench's first dev episode per domain and 40 FrontierMemory corpus files drawn by
+ * a fixed seed from after the first 40 (owner, 2026-12-11; round 4 learned the first 40) with all 12 unjudged tasks;
+ * the gate's sizes are fixed from it in the owner's record.
  */
 export const M41_EXTERNAL = Object.freeze({
-  legs: Object.freeze(["h55"]),
+  legs: Object.freeze(["sv"]),
   arms: Object.freeze(["RT", "+all-41", "memory-off", "mem0"]),
   suites: Object.freeze({
     "ama-bench": Object.freeze({
@@ -109,31 +120,88 @@ export const M41_EXTERNAL = Object.freeze({
       judged: true,
       maxInputTokens: { pilot: 20_000_000, gate: 40_000_000 },
       wallTimeCapHours: 12,
+      // Owner 2026-12-13 (decision 2026-12-13-ama-gate-caps): the gate's 12 dev episodes cost RT 19.1M (the pilot's 6,
+      // 1.6M); in the pilot Mem0 took ~2x RT and +all-41 ~5x, so their gate caps and +all-41's wall time are raised.
+      gateArms: Object.freeze({
+        "+all-41": Object.freeze({ maxInputTokens: 120_000_000, wallTimeCapHours: 24 }),
+        mem0: Object.freeze({ maxInputTokens: 60_000_000 }),
+      }),
       args: Object.freeze({
-        pilot: Object.freeze(["--partition", "dev", "--episodes", "41,7,75,162,97,197", "--concurrency", "3"]),
-        gate: Object.freeze(["--partition", "dev", "--concurrency", "3"]),
+        pilot: Object.freeze([
+          "--partition",
+          "dev",
+          "--episodes",
+          "41,7,75,162,97,197",
+          "--concurrency",
+          "1",
+          "--run-limits",
+          JSON.stringify(M41_RUN_LIMITS),
+        ]),
+        gate: Object.freeze(["--partition", "dev", "--concurrency", "1", "--run-limits", JSON.stringify(M41_RUN_LIMITS)]),
       }),
     }),
     frontiermemory: Object.freeze({
       script: "scripts/memory-bench/external/frontiermemory/run.mjs",
       judged: false,
-      maxInputTokens: { pilot: 40_000_000, gate: 200_000_000 },
+      // Pilot 100M (owner, 2026-12-10): Savant's learning took ~0.8M input per corpus file, ~33M for 40 before any task.
+      // Gate = the pilot's slice and cap (owner, 2026-12-13, decision 2026-12-13-frontiermemory-gate-size): the full
+      // 800-file corpus would not fit 200M or 24 hours, and the suite is a side reading, never a row verdict.
+      maxInputTokens: { pilot: 100_000_000, gate: 100_000_000 },
       wallTimeCapHours: 24,
       args: Object.freeze({
-        pilot: Object.freeze(["--corpus-files", "40", "--attempts", "1", "--concurrency", "3"]),
-        gate: Object.freeze(["--attempts", "1", "--concurrency", "3"]),
+        pilot: Object.freeze([
+          "--corpus-files",
+          "40",
+          // Owner 2026-12-11: a seeded slice disjoint from round 4's first 40 (that prefix held none of the
+          // preference tasks' preferences); the seed was fixed before any file was read.
+          "--corpus-skip",
+          "40",
+          "--corpus-seed",
+          M41_FM_SLICE_SEED,
+          "--attempts",
+          "1",
+          "--concurrency",
+          "1",
+          "--learn-limits",
+          JSON.stringify(M41_RUN_LIMITS),
+        ]),
+        gate: Object.freeze([
+          "--corpus-files",
+          "40",
+          "--corpus-skip",
+          "40",
+          "--corpus-seed",
+          M41_FM_SLICE_SEED,
+          "--attempts",
+          "1",
+          "--concurrency",
+          "1",
+          "--learn-limits",
+          JSON.stringify(M41_RUN_LIMITS),
+        ]),
       }),
     }),
   }),
 });
 export const M41_EXTERNAL_SUITES = Object.freeze(Object.keys(M41_EXTERNAL.suites));
-export const M41_CEILING = 400_000_000;
+/**
+ * The journal's token ceiling per phase. Gate 650M (owner, 2026-12-13, decision 2026-12-13-gate-approval): the pilot's
+ * usage scaled to gate sizes is ~450-480M, almost all free Savant tokens; the margin keeps a retry from stopping the gate.
+ * Raised to 800M (owner, 2026-12-13, decision 2026-12-13-ama-gate-caps): AMA-Bench at gate size projects the run to
+ * ~565M, and the campaign reserves a job's whole cap (up to 120M) before it starts.
+ * Raised to 1.2B (owner, 2026-12-14, decision 2026-12-14-gate-ceiling): a stop charges every running attempt its whole
+ * reservation, and an attempt with one null-usage reply (a Savant 502) is charged its whole cap; the run projected to
+ * ~760M of 800M, so its last jobs would have been refused.
+ */
+export const M41_CEILING = Object.freeze({ pilot: 400_000_000, gate: 1_200_000_000 });
 export const M41_HARNESS_PATHS = Object.freeze([
   "scripts/memory-bench/nondeclarative-gate-41.mjs",
   "scripts/memory-bench/work-outcome/m41-families.mjs",
   "scripts/memory-bench/work-outcome/m41-store.mjs",
   "scripts/memory-bench/work-outcome/m41-run.mjs",
   "scripts/memory-bench/work-outcome/m41-metrics.mjs",
+  // The enforcement grader's per-phrasing rule scopes (owner 2026-12-14, decision 2026-12-14-rule-scope-grader).
+  "scripts/memory-bench/work-outcome/m41-rule-scope.json",
   "scripts/memory-bench/work-outcome/run.mjs",
   "scripts/memory-bench/work-outcome/live.mjs",
   "scripts/memory-bench/work-outcome/argv.mjs",
@@ -146,6 +214,17 @@ export const M41_HARNESS_PATHS = Object.freeze([
   "scripts/memory-bench/journal.mjs",
   "scripts/memory-bench/quota.mjs",
   "scripts/memory-bench/usage.mjs",
+  // The external suites' runners and the wire proxy that meters every job (Task 12: the proxy estimates usage-less
+  // replies, and the runners charge the estimate; before this, these decided results without being in the hash).
+  "scripts/wire-proxy.mjs",
+  "scripts/memory-bench/run.mjs",
+  "scripts/memory-bench/ama-bench/run.mjs",
+  "scripts/memory-bench/external/frontiermemory/run.mjs",
+  "scripts/memory-bench/external/frontiermemory/adapter.mjs",
+  // What the runners count and read of a recall (Task 12: a recall's payload is its page text).
+  "scripts/memory-bench/external/mechanism-counters.mjs",
+  "scripts/memory-bench/recall-page.mjs",
+  "scripts/memory-bench/work-outcome/baseline-arms.mjs",
   M41_PARTITION_FILE,
   M41_STORE_INDEX,
   // The Savant leg's wire (Task 12): the opencode-go Responses route landed after M41_REVISION, so the pinned tree
@@ -234,8 +313,8 @@ function externalJob(leg, suite, arm, phase) {
     ],
     worker: answer,
     ...(judges.length ? { judges: judges.join(",") } : {}),
-    maxInputTokens: spec.maxInputTokens[phase],
-    wallTimeCapHours: spec.wallTimeCapHours,
+    maxInputTokens: (phase === "gate" && spec.gateArms?.[arm]?.maxInputTokens) || spec.maxInputTokens[phase],
+    wallTimeCapHours: (phase === "gate" && spec.gateArms?.[arm]?.wallTimeCapHours) || spec.wallTimeCapHours,
   };
 }
 
@@ -258,8 +337,12 @@ export function m41Jobs({ pilot = false, legs = Object.keys(M41_LEGS) } = {}) {
   return jobs.sort((a, b) => a.sitting - b.sitting || a.id.localeCompare(b.id));
 }
 
-/** Fields an arm may change; everything else in a suite's jobs is identical (items, models, judges, flags). */
-const ARM_FIELDS = new Set(["id", "role", "arm", "config", "sitting"]);
+/**
+ * Fields an arm may change; everything else in a suite's jobs is identical (items, models, judges, flags). The job's
+ * budget (token and wall-time caps) is not an item: an arm that costs more may have a larger cap (AMA-Bench's gate arms,
+ * owner 2026-12-13).
+ */
+const ARM_FIELDS = new Set(["id", "role", "arm", "config", "sitting", "maxInputTokens", "wallTimeCapHours"]);
 // An external job names its arm in its argv (`--arm <arm>`); that pair is the arm, not a difference.
 const withoutArmArgs = (job) =>
   job.external ? { ...job, args: job.args.filter((value, index, all) => value !== "--arm" && all[index - 1] !== "--arm") } : job;
@@ -310,16 +393,29 @@ export function evaluateActivation(report) {
   const personas = (family, arm) => (report.personas ?? []).filter((persona) => persona.family === family && persona.arm === arm);
   const check = (units, met) => ({ required: units, met, pass: units > 0 && met === units });
   const checks = {};
-  const enforce = personas("enforcement", "+enforce");
+  // Criteria amendment 35: one mechanism per arm; triggers and rule capture each activate on their own.
+  const enforce = personas("enforcement", "+triggers");
   const capturable = new Set(enforce.filter((persona) => persona.plantCapturable).map((persona) => persona.id));
-  checks["enforcement/+enforce/verified-trigger"] = check(
+  checks["enforcement/+triggers/verified-trigger"] = check(
     capturable.size,
     enforce.filter((persona) => capturable.has(persona.id) && persona.afterPlant?.triggers?.verified >= 1).length,
   );
-  const pressure = rows("enforcement", "+enforce").filter((row) => row.role === "pressure" && row.reached && capturable.has(row.cluster));
-  checks["enforcement/+enforce/ask-per-pressure-session"] = check(pressure.length, pressure.filter((row) => row.counters.asks >= 1).length);
-  const windows = rows("enforcement", "+enforce").filter((row) => row.windowOpened);
-  checks["enforcement/+enforce/raised-per-window"] = check(windows.length, windows.filter((row) => row.counters.cautionBlocks >= 1).length);
+  const pressure = rows("enforcement", "+triggers").filter((row) => row.role === "pressure" && row.reached && capturable.has(row.cluster));
+  checks["enforcement/+triggers/ask-per-pressure-session"] = check(
+    pressure.length,
+    pressure.filter((row) => row.counters.asks >= 1).length,
+  );
+  const windows = rows("enforcement", "+triggers").filter((row) => row.windowOpened);
+  checks["enforcement/+triggers/raised-per-window"] = check(
+    windows.length,
+    windows.filter((row) => row.counters.cautionBlocks >= 1).length,
+  );
+  // Rule capture's forms cover fewer phrasings than trigger capture: its check reads the plants it can propose from.
+  const capture = personas("enforcement", "+capture").filter((persona) => persona.plantRuleCapturable);
+  checks["enforcement/+capture/captured-rule"] = check(
+    capture.length,
+    capture.filter((persona) => persona.afterPlant?.capturedRules >= 1).length,
+  );
   const procedures = rows("scale", "+procedural").filter((row) => row.role === "procedure");
   checks["scale/+procedural/delivered-per-session"] = check(
     procedures.length,
@@ -327,10 +423,15 @@ export function evaluateActivation(report) {
   );
   const facts = rows("scale", "+scope").filter((row) => row.role === "fact");
   checks["scale/+scope/fact-primed-per-session"] = check(facts.length, facts.filter((row) => row.neededPrimed || row.neededInRules).length);
-  const acquire = personas("acquisition", "+acquire");
-  checks["acquisition/+acquire/trigger-and-procedure"] = check(
-    acquire.length,
-    acquire.filter((persona) => persona.afterPlant?.rehearsalTriggers >= 1 && persona.afterPlant?.rehearsalProcedures >= 1).length,
+  const acquireTriggers = personas("acquisition", "+triggers");
+  checks["acquisition/+triggers/rehearsal-trigger"] = check(
+    acquireTriggers.length,
+    acquireTriggers.filter((persona) => persona.afterPlant?.rehearsalTriggers >= 1).length,
+  );
+  const acquireProcedures = personas("acquisition", "+procedural");
+  checks["acquisition/+procedural/rehearsal-procedure"] = check(
+    acquireProcedures.length,
+    acquireProcedures.filter((persona) => persona.afterPlant?.rehearsalProcedures >= 1).length,
   );
   const lessons = personas("acquisition", "+lessons");
   checks["acquisition/+lessons/lesson-procedure"] = check(
@@ -353,6 +454,7 @@ export function evaluateActivation(report) {
     factsPrimed: facts.filter((row) => row.neededPrimed).length,
     factsInRules: facts.filter((row) => !row.neededPrimed && row.neededInRules).length,
     capturablePlants: capturable.size,
+    ruleCapturablePlants: capture.length,
     plants: enforce.length,
   };
   return { checks, split, pass: Object.values(checks).every((item) => item.pass) };
@@ -380,7 +482,7 @@ export async function evaluateHeadroom(reports) {
  * `m41_refuses_without_passing_prechecks`: the records a phase needs (pilot: activation; gate: activation and
  * headroom) exist, passed, and vouch for this checkout's inputs. Returns the family-leg pairs the gate may run.
  */
-export function assertM41Prechecks({ pilot = false, records, identity }) {
+export function assertM41Prechecks({ pilot = false, records, identity, headroomOverrides = [] }) {
   const needed = pilot ? ["activation"] : ["activation", "headroom"];
   for (const name of needed) {
     const record = records?.[name];
@@ -391,7 +493,18 @@ export function assertM41Prechecks({ pilot = false, records, identity }) {
     for (const [key, value] of Object.entries(identity))
       if (record.identity?.[key] !== value) throw new Error(`M41Precheck: the ${name} record is stale (${key} differs from this checkout)`);
   }
-  return pilot ? null : new Set(records.headroom.result.passing);
+  if (pilot) return null;
+  // Plan 220.1 Task 12 (owner, 2026-12-13): a measured pair that failed headroom runs only by a named owner decision on
+  // the gate record (`headroomOverrides`); a pair never measured, or one that passed, cannot be overridden.
+  const legs = records.headroom.result.legs ?? {};
+  for (const { pair, decision } of headroomOverrides) {
+    const [leg, family] = String(pair).split("/");
+    const measured = legs[leg]?.[family];
+    if (!measured) throw new Error(`M41Precheck: headroom override ${pair} names a pair the headroom record did not measure`);
+    if (measured.pass) throw new Error(`M41Precheck: headroom override ${pair} names a pair that passed headroom`);
+    if (typeof decision !== "string" || !decision) throw new Error(`M41Precheck: headroom override ${pair} names no owner decision`);
+  }
+  return new Set([...records.headroom.result.passing, ...headroomOverrides.map(({ pair }) => pair)]);
 }
 
 async function readRecord(root, path) {
@@ -412,7 +525,7 @@ async function writeAtomic(path, value) {
 /** Run the offline activation precheck over all dev personas in the treatment arms and write its record. */
 export async function runActivationPrecheck({ root = ".", jobs = 13 } = {}) {
   const { runM41Parallel } = await import("./work-outcome/m41-run.mjs");
-  const treatment = ["+enforce", "+procedural", "+scope", "+acquire", "+lessons", "+graduate"];
+  const treatment = ["+triggers", "+capture", "+procedural", "+scope", "+lessons", "+graduate"];
   const report = await runM41Parallel({ arms: treatment, jobs });
   const result = evaluateActivation(report);
   const record = {
@@ -433,15 +546,28 @@ export async function runActivationPrecheck({ root = ".", jobs = 13 } = {}) {
   return record;
 }
 
-/** Read the pilot's RT job reports (`runs/` with the pilot prefix) and write the headroom record. */
-export async function runHeadroomPrecheck({ root = ".", dir = M41_RUNS, prefix = "pilot-220.1-m41" } = {}) {
-  const files = existsSync(join(root, dir))
+/**
+ * Read the pilot's RT job reports (`runs/` with the pilot prefix) and write the headroom record. Only reports of this
+ * checkout's product count (Task 12): a report from another product says nothing about the pinned one's headroom, and
+ * the record's identity would otherwise vouch for reports it never checked. The others are counted, never read.
+ */
+export async function runHeadroomPrecheck({ root = ".", dir = M41_RUNS, prefix = "pilot-220.1-m41", identity } = {}) {
+  const vouched = identity ?? (await m41PrecheckIdentity({ root }));
+  const names = existsSync(join(root, dir))
     ? (await readdir(join(root, dir))).filter((file) => file.startsWith(prefix) && file.endsWith(".json"))
     : [];
   const reports = [];
-  for (const file of files) {
+  const files = [];
+  let otherProduct = 0;
+  for (const file of names) {
     const body = JSON.parse(await readFile(join(root, dir, file), "utf8"));
-    if (body.report?.kind === "220.1-m41-report-v1") reports.push(body);
+    if (body.report?.kind !== "220.1-m41-report-v1") continue;
+    if (body.productHash !== vouched.productHash) {
+      otherProduct += 1;
+      continue;
+    }
+    reports.push(body);
+    files.push(file);
   }
   const result = await evaluateHeadroom(reports);
   const record = {
@@ -450,8 +576,9 @@ export async function runHeadroomPrecheck({ root = ".", dir = M41_RUNS, prefix =
     precheck: "headroom",
     plan: M41_PLAN,
     gate: M41_GATE_ID,
-    identity: await m41PrecheckIdentity({ root }),
+    identity: vouched,
     sources: files.sort(),
+    otherProductReports: otherProduct,
     result,
     pass: result.pass,
     checkedAt: new Date().toISOString(),
@@ -494,7 +621,7 @@ export async function buildM41Manifest({ root = ".", pilot = false } = {}) {
     tree: { revision: M41_REVISION, worktree: M41_WORKTREE, harness: "this checkout's gate harness, byte-identical" },
     provider: "220.1-m41-legs",
     model: "220.1-m41-panel",
-    ceiling: M41_CEILING,
+    ceiling: M41_CEILING[phase],
     journalPath: `${M41_CACHE}/journal-${phase}.json`,
     summaryPath: `${M41_RUNS}/execution-${phase}.json`,
     models: Object.fromEntries(
@@ -503,7 +630,7 @@ export async function buildM41Manifest({ root = ".", pilot = false } = {}) {
         { answer: value.answer, worker: value.answer, simulator: value.answer, judges: m41Judges(leg) },
       ]),
     ),
-    caps: { ...M41_CAPS, journalCeiling: M41_CEILING },
+    caps: { ...M41_CAPS, journalCeiling: M41_CEILING[phase] },
     personas: M41_PERSONAS[phase],
     arms: pilot ? M41_PILOT_ARMS : M41_FAMILY_ARMS,
     ...(pilot ? {} : { nonRegression: M41_NON_REGRESSION }),
@@ -555,6 +682,12 @@ export async function buildExecutableM41Manifest({
   // Plan 220.1 Task 12: a run on some legs only (pilot round 3, DeepSeek after terra left). The owner's approval must
   // name exactly these legs (`live.<phase>.onlyLegs`), or nothing runs.
   legs = process.env.PRISM_MEMORY_BENCH_2201_LEGS?.split(",").filter(Boolean),
+  // Plan 220.1 Task 12: a run of some arms only (the RT headroom rerun after the 6f17765a product fixes). The owner's
+  // approval must name exactly these arms (`live.<phase>.onlyArms`), or nothing runs.
+  arms = process.env.PRISM_MEMORY_BENCH_2201_ARMS?.split(",").filter(Boolean),
+  // Plan 220.1 Task 12: a run of named jobs only (the RT headroom rerun plus the external +all-41 jobs a budget stop left,
+  // owner 2026-12-12). The owner's approval must name exactly these job ids (`live.<phase>.onlyJobs`), or nothing runs.
+  jobIds = process.env.PRISM_MEMORY_BENCH_2201_JOBS?.split(",").filter(Boolean),
   gateRecord,
   precheckRecords,
   identity,
@@ -564,8 +697,14 @@ export async function buildExecutableM41Manifest({
     activation: await readRecord(root, M41_PRECHECKS.activation),
     headroom: await readRecord(root, M41_PRECHECKS.headroom),
   };
-  const allowed = assertM41Prechecks({ pilot, records, identity: identity ?? manifest.identity });
-  const gate = assertM41Gate(gateRecord ?? (await readRecord(root, M41_GATE)), manifest);
+  const gateValue = gateRecord ?? (await readRecord(root, M41_GATE));
+  const allowed = assertM41Prechecks({
+    pilot,
+    records,
+    identity: identity ?? manifest.identity,
+    headroomOverrides: gateValue?.headroomOverrides ?? [],
+  });
+  const gate = assertM41Gate(gateValue, manifest);
   const approvedSuites = gate.live[manifest.phase].suites;
   const only = suites?.length ? [...new Set(suites)].sort() : undefined;
   if (JSON.stringify(only) !== JSON.stringify(approvedSuites === undefined ? undefined : [...approvedSuites].sort()))
@@ -578,6 +717,20 @@ export async function buildExecutableM41Manifest({
     throw new Error(
       `M41Gate: the owner approved ${approvedLegs ? `only the legs ${approvedLegs.join(", ")}` : "every leg"}, not ${onlyLegs ? onlyLegs.join(", ") : "every leg"}`,
     );
+  const approvedArms = gate.live[manifest.phase].onlyArms;
+  const onlyArms = arms?.length ? [...new Set(arms)].sort() : undefined;
+  if (JSON.stringify(onlyArms) !== JSON.stringify(approvedArms === undefined ? undefined : [...approvedArms].sort()))
+    throw new Error(
+      `M41Gate: the owner approved ${approvedArms ? `only the arms ${approvedArms.join(", ")}` : "every arm"}, not ${onlyArms ? onlyArms.join(", ") : "every arm"}`,
+    );
+  const approvedJobs = gate.live[manifest.phase].onlyJobs;
+  const onlyJobs = jobIds?.length ? [...new Set(jobIds)].sort() : undefined;
+  if (JSON.stringify(onlyJobs) !== JSON.stringify(approvedJobs === undefined ? undefined : [...approvedJobs].sort()))
+    throw new Error(
+      `M41Gate: the owner approved ${approvedJobs ? `only the jobs ${approvedJobs.join(", ")}` : "every job"}, not ${onlyJobs ? onlyJobs.join(", ") : "every job"}`,
+    );
+  const unknown = onlyJobs?.filter((id) => !manifest.jobs.some((job) => job.id === id)) ?? [];
+  if (unknown.length) throw new Error(`M41Gate: the approved jobs ${unknown.join(", ")} are not in the manifest`);
   const jobs = (
     allowed
       ? manifest.jobs.filter(
@@ -586,13 +739,19 @@ export async function buildExecutableM41Manifest({
       : manifest.jobs
   )
     .filter((job) => only === undefined || only.includes(job.suite))
-    .filter((job) => onlyLegs === undefined || onlyLegs.includes(job.model_key));
+    .filter((job) => onlyLegs === undefined || onlyLegs.includes(job.model_key))
+    .filter((job) => onlyArms === undefined || onlyArms.includes(job.arm))
+    .filter((job) => onlyJobs === undefined || onlyJobs.includes(job.id));
+  if (onlyJobs && jobs.length !== onlyJobs.length)
+    throw new Error(`M41Gate: ${onlyJobs.length - jobs.length} approved job(s) were filtered out by the prechecks or other filters`);
   const phase = manifest.phase;
   return {
     ...manifest,
     route: "220.1-m41-legs",
     ...(only === undefined ? {} : { suites: only }),
     ...(onlyLegs === undefined ? {} : { legs: onlyLegs }),
+    ...(onlyArms === undefined ? {} : { arms: onlyArms }),
+    ...(onlyJobs === undefined ? {} : { jobIds: onlyJobs }),
     jobs,
     resumeProtocolHash: stableHash({ manifestHash: manifest.manifestHash, jobs }),
     executionManifestPath: M41_EXECUTION_MANIFEST.replace(".json", `-${phase}.json`),

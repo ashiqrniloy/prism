@@ -1,7 +1,7 @@
-import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
+import assert from "node:assert/strict";
 import { createGoogleDriveConnector } from "../connectors/google-drive.js";
-import { RagSyncCursorError, RagSyncThrottleError } from "../errors.js";
+import { RagLimitError, RagSyncCursorError, RagSyncThrottleError } from "../errors.js";
 
 const token = "ya29.not-a-secret-for-tests";
 
@@ -113,5 +113,66 @@ describe("google drive connector", () => {
       () => invalid.listChanges({ cursor: JSON.stringify({ v: 1, phase: "changes", pageToken: "x", startPageToken: "x" }), limit: 1 }),
       RagSyncCursorError,
     );
+  });
+});
+
+describe("google drive bodies are bounded before they are in memory (plan 261 Task 14)", () => {
+  const maxResponseBytes = 1024;
+  const chunk = 256;
+  function connectorWith(media: () => Response) {
+    return createGoogleDriveConnector({
+      tokenProvider: () => token,
+      allowLoopback: true,
+      maxResponseBytes,
+      resolveAccess: () => ({ principalId: "alice" }),
+      fetch: async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith("/changes/startPageToken")) return json({ startPageToken: "1" });
+        if (url.searchParams.get("alt") === "media") return media();
+        if (url.pathname.endsWith("/files")) {
+          return json({ files: [{ id: "big", mimeType: "text/plain", permissions: [{ type: "user", emailAddress: "a@example.com" }] }] });
+        }
+        return json({}, 404);
+      },
+    });
+  }
+
+  it("drive_body_past_max_bytes_is_cancelled", async () => {
+    let pulled = 0;
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += chunk;
+        controller.enqueue(new Uint8Array(chunk).fill(97));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const connector = connectorWith(() => new Response(body, { status: 200 }));
+    await assert.rejects(
+      () => connector.listChanges({ limit: 1 }),
+      (error: unknown) => {
+        assert.ok(error instanceof RagLimitError);
+        assert.equal(error.message, `Drive file exceeds ${maxResponseBytes} bytes`);
+        return true;
+      },
+    );
+    assert.ok(cancelled, "the body is cancelled past the cap");
+    // The stream may pull one chunk ahead of the reader (its high-water mark), never more.
+    assert.ok(pulled <= maxResponseBytes + 2 * chunk, `read ${pulled} bytes`);
+  });
+
+  it("drive_content_length_over_limit_is_refused_without_reading", async () => {
+    let pulled = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += chunk;
+        controller.enqueue(new Uint8Array(chunk));
+      },
+    });
+    const connector = connectorWith(() => new Response(body, { status: 200, headers: { "content-length": String(maxResponseBytes + 1) } }));
+    await assert.rejects(() => connector.listChanges({ limit: 1 }), /Drive file exceeds 1024 bytes/);
+    assert.ok(pulled <= chunk, "no body chunk is consumed by the reader");
   });
 });

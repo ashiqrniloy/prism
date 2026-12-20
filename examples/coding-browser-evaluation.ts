@@ -2,7 +2,7 @@
  * Network-free coding + browser adversarial evaluation example for 0.0.9.
  * Curated dataset + deterministic scorers + CI threshold. No providers/Docker/Playwright binary.
  *
- * Runnable: `node examples/coding-browser-evaluation.ts`
+ * Runnable: `bun examples/coding-browser-evaluation.ts`
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";

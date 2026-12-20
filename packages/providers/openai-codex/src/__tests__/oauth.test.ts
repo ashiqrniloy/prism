@@ -20,6 +20,8 @@ import {
   OPENAI_CODEX_RESOURCE,
   OPENAI_CODEX_SCOPE,
   OPENAI_CODEX_TERMINAL_REFRESH_CODES,
+  OPENAI_CODEX_TOKEN_TIMEOUT_MS,
+  OpenAICodexAuthError,
   type OpenAICodexCredentialRecord,
   openAICodexApiKey,
   openAICodexAuth,
@@ -647,14 +649,78 @@ describe("openai-codex sign in with ChatGPT (plan 204 Task 4)", () => {
   it("codex_refresh_backoff_aborts_on_the_call_signal", async () => {
     const auth = fakeAuth();
     auth.refreshResponse = () => ({ status: 400, body: { error: "refresh_token_reused" } });
-    const value = vault(record({ expires: NOW + 1000 }));
+    // Its own grant: the shared refresh outlives this waiter's abort (plan 257 Task 18) and finishes its backoff.
+    const value = vault(record({ expires: NOW + 1000, refresh: "backoff-refresh" }));
     const controller = new AbortController();
     const apiKey = openAICodexApiKey({ credential: "keyring:openai-codex", fetch: auth.fetch, now: () => NOW, slot: value.slot });
     const pending = apiKey(controller.signal);
     setTimeout(() => controller.abort(new Error("stopped")), 50);
     const started = Date.now();
     await assert.rejects(pending, /stopped/);
-    assert.ok(Date.now() - started < 1000, "the default timer stops on abort");
+    assert.ok(Date.now() - started < 1000, "the call leaves the backoff on abort");
+  });
+
+  // A token endpoint that never answers, until its request signal aborts.
+  function stalledTokenFetch(seen: AbortSignal[]): typeof fetch {
+    return (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const signal = init?.signal;
+      if (signal) seen.push(signal);
+      return new Promise<Response>((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    }) as typeof fetch;
+  }
+
+  it("codex_stalled_refresh_is_aborted_by_the_run_signal", async () => {
+    const seen: AbortSignal[] = [];
+    const value = vault(record({ expires: NOW + 1000, refresh: "stalled-refresh" }));
+    const apiKey = openAICodexApiKey({
+      credential: "keyring:openai-codex",
+      fetch: stalledTokenFetch(seen),
+      now: () => NOW,
+      slot: value.slot,
+    });
+    const first = new AbortController();
+    const second = new AbortController();
+    const one = apiKey(first.signal);
+    const two = apiKey(second.signal);
+    setTimeout(() => first.abort(new Error("run stopped")), 20);
+    const started = Date.now();
+    await assert.rejects(one, /run stopped/);
+    assert.ok(Date.now() - started < 500, "the aborted turn leaves the stalled refresh at once");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(seen.length, 1, "one shared refresh request");
+    assert.equal(seen[0]?.aborted, false, "one turn's abort does not end the refresh other turns wait on");
+    second.abort(new Error("second stopped"));
+    await assert.rejects(two, /second stopped/);
+  });
+
+  it("codex_token_request_times_out", async () => {
+    const seen: AbortSignal[] = [];
+    const value = vault(record({ expires: NOW + 1000, refresh: "timed-out-refresh" }));
+    const apiKey = openAICodexApiKey({
+      credential: "keyring:openai-codex",
+      fetch: stalledTokenFetch(seen),
+      now: () => NOW,
+      slot: value.slot,
+      tokenTimeoutMs: 30,
+    });
+    const started = Date.now();
+    await assert.rejects(apiKey(), (error: unknown) => {
+      assert.ok(error instanceof OpenAICodexAuthError);
+      assert.equal(error.code, "openai_codex_token_timeout");
+      assert.match(error.message, /timed out/);
+      return true;
+    });
+    assert.ok(Date.now() - started < 1000, "the stalled refresh fails on its own timeout");
+    assert.equal(value.writes.length, 0, "nothing was stored");
+    // The failed refresh is not kept: the next call starts a new one.
+    await assert.rejects(apiKey(), /timed out/);
+    assert.equal(seen.length, 2);
+  });
+
+  it("codex_default_token_timeout_is_30_seconds", () => {
+    assert.equal(OPENAI_CODEX_TOKEN_TIMEOUT_MS, 30_000);
   });
 
   it("codex_refresh_writes_back_with_the_callers_context", async () => {
@@ -931,6 +997,40 @@ describe("openai-codex sign in with ChatGPT (plan 204 Task 4)", () => {
     assert.ok(value.record(), "the listener login completed");
     assert.ok(redirect);
     await assert.rejects(fetch(`${redirect.origin}/auth/callback?code=x&state=y&client_id=z`), "the listener closed after the callback");
+  });
+
+  it("wrong_state_callback_answers_400_and_login_continues", async () => {
+    const auth = fakeAuth();
+    const value = vault();
+    const host = {
+      ui: {
+        async request(request: { kind: string; url?: string }) {
+          if (request.kind !== "open-url") return { status: "unavailable" as const };
+          assert.ok(request.url);
+          const authorize = new URL(request.url);
+          const nonce = authorize.searchParams.get("nonce");
+          assert.ok(nonce);
+          auth.nonce = nonce;
+          // Another page in the browser hits the callback with a state it guessed, then the real callback arrives.
+          const stray = await fetch(callbackUrl(authorize, { state: "x" }));
+          assert.equal(stray.status, 400, "a wrong state is answered 400");
+          const strayError = await fetch(callbackUrl(authorize, { state: "x", error: "access_denied" }));
+          assert.equal(strayError.status, 400, "a wrong-state error callback is ignored too");
+          // The real callback arrives after the open-url answer, as a browser's would.
+          setTimeout(() => void fetch(callbackUrl(authorize)), 10);
+          return { status: "answered" as const, value: undefined };
+        },
+      },
+    } as unknown as HostPort;
+    await openAICodexAuth({
+      credential: "keyring:openai-codex",
+      appName: "Prism Test",
+      callbackPort: 0,
+      fetch: auth.fetch,
+      now: () => NOW,
+      slot: value.slot,
+    }).login(context(host, value));
+    assert.ok(value.record(), "the right callback after a stray one completed the login");
   });
 
   it("listener_falls_back_to_an_ephemeral_port", async () => {

@@ -6,6 +6,7 @@ import type { SessionEntry } from "@arnilo/prism";
 import { DevtoolsError } from "./errors.js";
 
 export const REPLAY_DEFAULT_LIMIT = 100;
+/** Default largest page; `serveDevtools(agent, { maxPageSize })` sets another. */
 export const REPLAY_MAX_LIMIT = 500;
 
 export interface ReplayPage {
@@ -16,12 +17,13 @@ export interface ReplayPage {
 
 export function replayPage(
   entries: readonly SessionEntry[],
-  options: { readonly cursor?: string; readonly limit?: number } = {},
+  options: { readonly cursor?: string; readonly limit?: number; readonly maxLimit?: number } = {},
 ): ReplayPage {
   const start = parseCursor(options.cursor);
-  const limit = options.limit ?? REPLAY_DEFAULT_LIMIT;
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > REPLAY_MAX_LIMIT) {
-    throw new DevtoolsError(`limit must be an integer from 1 to ${REPLAY_MAX_LIMIT}`, "ERR_PRISM_DEVTOOLS_QUERY");
+  const max = options.maxLimit ?? REPLAY_MAX_LIMIT;
+  const limit = options.limit ?? Math.min(REPLAY_DEFAULT_LIMIT, max);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > max) {
+    throw new DevtoolsError(`limit must be an integer from 1 to ${max}`, "ERR_PRISM_DEVTOOLS_QUERY");
   }
   if (start > entries.length) throw new DevtoolsError("cursor is past the last entry", "ERR_PRISM_DEVTOOLS_QUERY");
   const end = Math.min(entries.length, start + limit);

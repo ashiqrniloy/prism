@@ -1,6 +1,7 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { lstat, mkdir, mkdtemp, open, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HARD_MAX_SKILL_INSTRUCTION_BYTES, PackageLoadError } from "../index.js";
@@ -298,5 +299,108 @@ describe("loadSkillDirectory", () => {
     await symlink(outside, `${dir}/escaped`, "dir");
 
     assert.deepEqual(await loadSkillDirectory(dir), []);
+  });
+});
+
+// Plan 256 Task 7: SKILL.md is opened without blocking, type- and size-checked on the handle, and read
+// to at most the cap + 1; each entry costs one realpath for its directory and one for its file.
+describe("bounded skill reads (plan 256 Task 7)", () => {
+  async function sparseFile(path: string, bytes: number): Promise<void> {
+    await mkdir(path.split("/").slice(0, -1).join("/"), { recursive: true });
+    const handle = await open(path, "w");
+    await handle.truncate(bytes);
+    await handle.close();
+  }
+
+  it.skipIf(process.platform === "win32")(
+    "fifo_skill_file_is_skipped",
+    async () => {
+      const root = await makeRoot("fifo");
+      await writeFileDeep(`${root}/.agents/skills/ok/SKILL.md`, "---\nname: ok\n---\nbody\n");
+      await mkdir(`${root}/.agents/skills/x`, { recursive: true });
+      execFileSync("mkfifo", [`${root}/.agents/skills/x/SKILL.md`], { timeout: 5_000 });
+      await mkdir(`${root}/lib/fifo`, { recursive: true });
+      execFileSync("mkfifo", [`${root}/lib/fifo/SKILL.md`], { timeout: 5_000 });
+
+      const found = await discoverContributions({ kinds: ["skill"], workspaceRoot: root });
+      assert.deepEqual(
+        found.map((c) => c.name),
+        ["ok"],
+      );
+      assert.deepEqual(await loadSkillDirectory(`${root}/lib`), []);
+    },
+    5_000,
+  );
+
+  it("oversize_skill_is_skipped_without_reading", async () => {
+    const root = await makeRoot("sparse");
+    await sparseFile(`${root}/.agents/skills/huge/SKILL.md`, 1024 ** 3);
+    const before = process.memoryUsage().rss;
+
+    const found = await discoverContributions({ kinds: ["skill"], workspaceRoot: root });
+
+    assert.deepEqual(found, []);
+    assert.ok(process.memoryUsage().rss - before < 64 * 1024 ** 2, "a 1 GiB skill file must not be read");
+  });
+
+  it("skill_dir_reader_rejects_oversize_with_skill_too_large", async () => {
+    const dir = await makeRoot("sparse-dir");
+    await sparseFile(`${dir}/huge/SKILL.md`, 1024 ** 3);
+
+    await assert.rejects(loadSkillDirectory(dir), (error) => error instanceof PackageLoadError && error.code === "skill_too_large");
+  });
+
+  it("a SKILL.md exactly at the cap is read; one byte over is refused", async () => {
+    const dir = await makeRoot("cap-edge");
+    const head = "---\nname: edge\n---\n";
+    await writeFileDeep(`${dir}/edge/SKILL.md`, head + "x".repeat(100 - head.length));
+
+    assert.equal((await loadSkillDirectory(dir, { maxSkillBytes: 100 })).length, 1);
+    await assert.rejects(
+      loadSkillDirectory(dir, { maxSkillBytes: 99 }),
+      (error) => error instanceof PackageLoadError && error.code === "skill_too_large",
+    );
+  });
+
+  it("directory_named_skill_md_is_skipped", async () => {
+    const root = await makeRoot("dir-skill");
+    await mkdir(`${root}/.agents/skills/x/SKILL.md`, { recursive: true });
+    await writeFileDeep(`${root}/.agents/skills/ok/SKILL.md`, "---\nname: ok\n---\nbody\n");
+    await mkdir(`${root}/lib/x/SKILL.md`, { recursive: true });
+
+    const found = await discoverContributions({ kinds: ["skill"], workspaceRoot: root });
+    assert.deepEqual(
+      found.map((c) => c.name),
+      ["ok"],
+    );
+    assert.deepEqual(await loadSkillDirectory(`${root}/lib`), []);
+  });
+
+  it("discovery_realpath_calls_per_entry_at_most_two", async () => {
+    const root = await makeRoot("count");
+    const entries = 4;
+    for (let i = 0; i < entries; i++) {
+      await writeFileDeep(`${root}/.agents/skills/s${i}/SKILL.md`, `---\nname: s${i}\n---\nbody\n`);
+    }
+    await writeFile(`${root}/.agents/skills/stray.md`, "not a skill dir");
+    let realpaths = 0;
+    let lstats = 0;
+    const fs = {
+      realpath: (path: string) => {
+        realpaths++;
+        return realpath(path);
+      },
+      lstat: (path: string) => {
+        lstats++;
+        return lstat(path);
+      },
+    };
+
+    const found = await discoverContributions({ kinds: ["skill"], workspaceRoot: root, fs });
+
+    assert.equal(found.length, entries);
+    // One for the scan root, then at most two per entry (the stray file included).
+    assert.ok(realpaths <= 1 + 2 * (entries + 1), `realpath calls: ${realpaths}`);
+    assert.equal(lstats, 0);
   });
 });

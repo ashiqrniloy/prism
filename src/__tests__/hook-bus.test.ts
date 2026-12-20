@@ -201,23 +201,35 @@ describe("hook bus", () => {
     assert.deepEqual(decision, { deny: "nope" });
   });
 
-  it("decide tool.call: throw is a deny naming owner and hook", async () => {
-    const hooks = bus("acme");
-    hooks.on("tool.call", () => {
-      throw new Error("boom");
+  const callPayload = { name: "t", args: {}, effects: [], callId: "c1", sessionId: "s1", runId: "r1" } as const;
+  const throwingGate = (emitted: AgentEvent[]) => {
+    const real = createHookBus({ onEvent: (event) => emitted.push(event) });
+    real.registrar("policy").on("tool.call", () => {
+      throw new Error("connect ECONNREFUSED db.internal:5432");
     });
-    const decision = await hooks.decide("tool.call", {
-      name: "t",
-      args: {},
-      effects: [],
-      callId: "c1",
-      sessionId: "s1",
-      runId: "r1",
-    });
-    assert.ok(decision !== undefined && typeof decision === "object" && "deny" in decision);
-    if (typeof decision === "object" && decision !== null && "deny" in decision) {
-      assert.match(String(decision.deny), /^acme:tool\.call: boom$/);
-    }
+    return real;
+  };
+
+  it("throwing_tool_call_handler_still_denies", async () => {
+    const decision = await throwingGate([]).decide("tool.call", callPayload);
+    assert.deepEqual(decision, { deny: "policy:tool.call failed" });
+  });
+
+  it("throwing_tool_call_handler_reason_has_no_error_text", async () => {
+    const decision = await throwingGate([]).decide("tool.call", callPayload);
+    assert.doesNotMatch(JSON.stringify(decision), /db\.internal|ECONNREFUSED/);
+  });
+
+  it("throwing_tool_call_handler_emits_hook_error_with_message", async () => {
+    const emitted: AgentEvent[] = [];
+    await throwingGate(emitted).decide("tool.call", callPayload);
+    const event = emitted.find((candidate) => candidate.type === "hook.error");
+    assert.ok(event?.type === "hook.error");
+    assert.equal(event.owner, "policy");
+    assert.equal(event.hook, "tool.call");
+    assert.equal(event.sessionId, "s1");
+    assert.equal(event.runId, "r1");
+    assert.match(event.error.message, /ECONNREFUSED db\.internal:5432/);
   });
 
   it("decide tool.call: rewrites apply in order, then first respond", async () => {
@@ -466,11 +478,12 @@ describe("hook bus", () => {
       (error: unknown) => error instanceof HookError && error.owner === "pkg-a" && error.hook === "context.build",
     );
     const decision = await real.decide("tool.call", { name: "t", args: {}, effects: [], callId: "c", sessionId: "s", runId: "r" });
-    assert.deepEqual(decision, { deny: "pkg-b:tool.call: boom" });
+    assert.deepEqual(decision, { deny: "pkg-b:tool.call failed" });
     real.observe("run.started", { type: "run.started", sessionId: "s", runId: "r" });
-    const event = emitted[0];
-    assert.ok(event?.type === "hook.error");
-    assert.equal(event.owner, "pkg-c");
+    assert.deepEqual(
+      emitted.map((event) => (event.type === "hook.error" ? `${event.owner}:${event.hook}` : event.type)),
+      ["pkg-b:tool.call", "pkg-c:run.started"],
+    );
   });
 
   it("registrations_listed_in_execution_order", async () => {

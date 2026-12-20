@@ -3,7 +3,7 @@ import type { PackageLoadErrorCode } from "../packages/errors.js";
 /** The package-config codes `configure` and `verify` reuse from the loader, so there is one table. */
 export type ManifestConfigErrorCode = Extract<
   PackageLoadErrorCode,
-  "config_unknown_key" | "config_invalid" | "secret_literal" | "config_schema_unsupported"
+  "config_unknown_key" | "config_invalid" | "secret_literal" | "config_schema_unsupported" | "config_scope_denied"
 >;
 
 /** Stable code of a {@link ManifestError}. */
@@ -34,7 +34,9 @@ export type ManifestErrorCode =
   /** The installed definition declares capabilities that differ from the recorded ones. */
   | "capabilities_drift"
   /** The host's `trustProject` callback threw. */
-  | "trust_failed";
+  | "trust_failed"
+  /** The command would import project package code and the host did not trust the project (`--trust-project`). */
+  | "trust_required";
 
 export interface ManifestErrorOptions {
   readonly scope?: "user" | "project";

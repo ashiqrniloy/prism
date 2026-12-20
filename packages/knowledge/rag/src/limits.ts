@@ -10,6 +10,8 @@ export const DEFAULT_MAX_CHUNKS = 2_048;
 export const DEFAULT_EMBED_BATCH_SIZE = 32;
 export const DEFAULT_TOP_K = 5;
 export const DEFAULT_QUERY_CANDIDATES = 20;
+/** Per-leg candidate ceiling for a filtered query's over-fetch rounds (`queryCandidates × 4^k`, k = 0..3). */
+export const DEFAULT_MAX_FILTER_CANDIDATES = 4_096;
 export const DEFAULT_MAX_RESULT_BYTES = 64 * 1024;
 export const DEFAULT_MAX_CONTEXT_TOKENS = 2_000;
 export const DEFAULT_MAX_METADATA_BYTES = 16 * 1024;
@@ -35,6 +37,7 @@ export interface RagLimits {
   readonly embedBatchSize: number;
   readonly topK: number;
   readonly queryCandidates: number;
+  readonly maxFilterCandidates: number;
   readonly maxResultBytes: number;
   readonly maxContextTokens: number;
   readonly maxMetadataBytes: number;
@@ -64,6 +67,12 @@ export function resolveRagLimits(input: RagLimitsInput = {}): RagLimits {
   const topK = integer(input.topK, DEFAULT_TOP_K, "topK");
   const queryCandidates = integer(input.queryCandidates, Math.max(DEFAULT_QUERY_CANDIDATES, topK), "queryCandidates");
   if (queryCandidates < topK) throw new RagLimitError("queryCandidates must be >= topK");
+  const maxFilterCandidates = integer(
+    input.maxFilterCandidates,
+    Math.max(DEFAULT_MAX_FILTER_CANDIDATES, queryCandidates),
+    "maxFilterCandidates",
+  );
+  if (maxFilterCandidates < queryCandidates) throw new RagLimitError("maxFilterCandidates must be >= queryCandidates");
   return Object.freeze({
     chunkSize,
     chunkOverlap,
@@ -75,6 +84,7 @@ export function resolveRagLimits(input: RagLimitsInput = {}): RagLimits {
     embedBatchSize: integer(input.embedBatchSize, DEFAULT_EMBED_BATCH_SIZE, "embedBatchSize"),
     topK,
     queryCandidates,
+    maxFilterCandidates,
     maxResultBytes: integer(input.maxResultBytes, DEFAULT_MAX_RESULT_BYTES, "maxResultBytes"),
     maxContextTokens: integer(input.maxContextTokens, DEFAULT_MAX_CONTEXT_TOKENS, "maxContextTokens"),
     maxMetadataBytes: integer(input.maxMetadataBytes, DEFAULT_MAX_METADATA_BYTES, "maxMetadataBytes"),

@@ -79,13 +79,13 @@ export async function createAgent(config: AgentConfig): Promise<Agent> {
 /** `createAgent` with internal seams. Not exported from the root. */
 export async function createAgentWith(input: AgentConfig, internals: CreateAgentInternals): Promise<Agent> {
   if ("store" in (input as unknown as Record<string, unknown>) && (input as unknown as Record<string, unknown>).store !== undefined) {
-    throw new TypeError("AgentConfig.store was removed in Prism 1.0; assign the store slot via AgentConfig.slots.store instead");
+    throw new TypeError("AgentConfig.store was removed in Prism 0.13.0; assign the store slot via AgentConfig.slots.store instead");
   }
 
   for (const field of ["provider", "providerSource"] as const) {
     if ((input as unknown as Record<string, unknown>)[field] !== undefined) {
       throw new TypeError(
-        `AgentConfig.${field} was removed in Prism 1.0; list a package that registers the provider via AgentConfig.packages (providers.register) instead`,
+        `AgentConfig.${field} was removed in Prism 0.13.0; list a package that registers the provider via AgentConfig.packages (providers.register) instead`,
       );
     }
   }
@@ -393,11 +393,13 @@ export async function createAgentWith(input: AgentConfig, internals: CreateAgent
       // Idempotent: the first call owns the unwind, a second awaits it. `disposed` flips synchronously.
       disposing ??= (async () => {
         disposed = true;
+        if (runtime) runtime.disposed = true;
         // A reload in flight either commits first or unwinds itself once it sees `disposed`.
         await reloading?.catch(() => undefined);
         // Abort first, so no tool runs after this point even if a loop ignores its signal.
         for (const session of [...openSessions]) session.abort(agentDisposedAbort());
-        for (const session of [...openSessions]) await session.close();
+        // Plan 255 Task 4: together, so dispose waits for the slowest session, not the sum.
+        await Promise.allSettled([...openSessions].map((session) => session.close()));
         // The kernel's own catalog registration goes too, so a disposed agent carries no hooks.
         currentHooks.removeOwner("kernel");
         await currentPackages.dispose();
@@ -406,7 +408,14 @@ export async function createAgentWith(input: AgentConfig, internals: CreateAgent
       })();
       await disposing;
     },
-    inspect: () => inspectAgent(agent, { config: currentConfig, packages: currentPackages, hooks: currentHooks, slots: currentSlots }),
+    inspect: () =>
+      inspectAgent(agent, {
+        config: currentConfig,
+        packages: currentPackages,
+        hooks: currentHooks,
+        slots: currentSlots,
+        openSessions: openSessions.size,
+      }),
   };
   runtime = {
     hooks: currentHooks,

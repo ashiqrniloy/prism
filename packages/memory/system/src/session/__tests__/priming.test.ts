@@ -127,7 +127,8 @@ const idsIn = (value: unknown): readonly string[] => (Array.isArray(value) ? (va
 describe("priming end to end (plan 220.1 Task 5)", () => {
   it("scope_primes_note_rules_and_task_text_miss", async () => {
     // Every lane a session starts with is on: rules (default), probation, and the task-text tail over the user turn.
-    const lanes = { delivery: { probation: true, priming: { inject: { query: "user" } } } };
+    // Scope pre-activation is opt-in since plan 220.1 Task 12.2 (gate M-4.1 row N5).
+    const lanes = { delivery: { probation: true, priming: { inject: { query: "user" }, scope: true } } };
     const on = await world(lanes);
     const off = await world({ delivery: { probation: true, priming: { inject: { query: "user" }, scope: false } } });
     const write = async (ltm: ReturnType<typeof createLongTermMemory>) => {

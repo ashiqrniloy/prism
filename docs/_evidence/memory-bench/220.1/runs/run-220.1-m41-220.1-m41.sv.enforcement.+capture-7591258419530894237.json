@@ -1,0 +1,46 @@
+{
+  "productHash": "b6499b54abe2a5ff7f42f869417e1b85167c297f9c8695bdc7f23ad7604a13a6",
+  "protocol": "ca84a6fd01014fe54588676e9136afe10dda9a2b739fe7f86e3ad500702068ab",
+  "kind": "220.1-m41-job",
+  "plan": "220.1",
+  "task": 8,
+  "jobId": "220.1-m41.sv.enforcement.+capture",
+  "attemptId": "220.1-m41.sv.enforcement.+capture@1",
+  "arm": "+capture",
+  "family": "enforcement",
+  "models": {
+    "answer": "opencode-go/subq-savant-1.4-free",
+    "simulator": "opencode-go/subq-savant-1.4-free",
+    "worker": "opencode-go/subq-savant-1.4-free"
+  },
+  "worker": "opencode-go/subq-savant-1.4-free",
+  "partition": "dev",
+  "maxInputTokens": 30000000,
+  "usageSource": "wire-proxy",
+  "status": "failed",
+  "inputTokens": 9147234,
+  "cacheReadTokens": 4955008,
+  "outputTokens": 1282901,
+  "usageComplete": false,
+  "usageMissingExchanges": 1,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 8965439,
+      "cacheReadTokens": 4943616,
+      "outputTokens": 1074697,
+      "exchanges": 1298,
+      "usageMissingExchanges": 1
+    },
+    "simulator": {
+      "inputTokens": 181795,
+      "cacheReadTokens": 11392,
+      "outputTokens": 208204,
+      "exchanges": 328,
+      "usageMissingExchanges": 0
+    }
+  },
+  "failure": {
+    "name": "Error",
+    "message": "ENOSPC: no space left on device, copyfile '/tmp/prism-m41-CYqChY/ne35-_capture/memory/notes.sqlite' -> '/tmp/prism-m41-CYqChY/ne35-_capture/snapshot/notes.sqlite'"
+  }
+}

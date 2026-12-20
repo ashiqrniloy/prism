@@ -4,9 +4,10 @@ import { quoteIdentifier, validateIdentifier } from "../postgres/postgres-identi
  * Schema v3 (plan 188.4 Task 2): the lifecycle scan reads `status`/`storage`/`last_use_ordinal` as
  * columns instead of parsing every record's JSON. Schema v4 backfilled lexical note keys. Schema v5 (plan 219.1
  * Task 3) splits the lexical index into the three BM25F fields (body, keys, cues) written by `analyzeLexical`. Schema v6
- * (plan 219.1 Task 6) adds the association index beside it and the version of the edges it holds.
+ * (plan 219.1 Task 6) adds the association index beside it and the version of the edges it holds. Schema v7 (plan 221
+ * Task 7 follow-up) records the lexical analyzer's version: a store analyzed by another version is re-analyzed on open.
  */
-export const SQLITE_MEMORY_SCHEMA_VERSION = 6;
+export const SQLITE_MEMORY_SCHEMA_VERSION = 7;
 export const SQLITE_MEMORY_APPLICATION_ID = 1347571021;
 
 /** Applied verbatim to a v2 index; idempotent except for the ALTERs, which the version gate runs once. */
@@ -90,6 +91,11 @@ ${addVersion ? "ALTER TABLE memory_config ADD COLUMN association_version INTEGER
 `;
 }
 
+/** The v6 → v7 step: the analyzer version column; NULL reads as "another version", so the store re-analyzes on open. */
+export function buildSqliteMemoryV7Migration(): string {
+  return "ALTER TABLE memory_config ADD COLUMN lexical_version INTEGER;";
+}
+
 export function buildSqliteMemoryDdl(tableInput = "semantic_memory"): string {
   const table = validateIdentifier(tableInput, "table");
   const t = quoteIdentifier(table);
@@ -109,7 +115,7 @@ CREATE TABLE memory_state (
   PRIMARY KEY (tenant_id, resource_id, thread_id, kind, id)
 );
 ${buildSqliteAssociationDdl(table)}
-CREATE TABLE memory_config (id INTEGER PRIMARY KEY CHECK (id = 1), dimensions INTEGER, association_version INTEGER);
+CREATE TABLE memory_config (id INTEGER PRIMARY KEY CHECK (id = 1), dimensions INTEGER, association_version INTEGER, lexical_version INTEGER);
 CREATE TABLE memory_scope_counter (
   tenant_id TEXT NOT NULL, resource_id TEXT NOT NULL, name TEXT NOT NULL, value INTEGER NOT NULL,
   PRIMARY KEY (tenant_id, resource_id, name)

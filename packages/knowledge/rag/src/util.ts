@@ -89,3 +89,48 @@ export function truncateUtf8(text: string, maxBytes: number): string {
   }
   return output;
 }
+
+/**
+ * Reads `source` into one buffer of at most `maxBytes` (plan 261 Task 14). Past the cap the source is cancelled
+ * (a web stream) or destroyed (a Node stream, through `return()`), and a `RagLimitError` names the limit, so at most
+ * `maxBytes` plus one chunk is ever held. Shared by the local file loader and the Google Drive connector.
+ */
+export async function readCapped(
+  source: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
+  maxBytes: number,
+  label = "document",
+): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  const over = () => new RagLimitError(`${label} exceeds ${maxBytes} bytes`);
+  if (source instanceof ReadableStream) {
+    const reader = source.getReader();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw over();
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  } else {
+    for await (const value of source) {
+      total += value.byteLength;
+      if (total > maxBytes) throw over(); // leaving the loop calls return(), which destroys a Node stream
+      chunks.push(value);
+    }
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}

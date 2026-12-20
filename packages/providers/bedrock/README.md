@@ -29,12 +29,12 @@ Authentication is a [Bedrock API key](https://docs.aws.amazon.com/bedrock/latest
 | key | type | default | meaning |
 | --- | --- | --- | --- |
 | `apiKey` | `env:`/`keyring:` ref | `env:BEDROCK_API_KEY` | Resolved per request. A literal key is rejected (`secret_literal`). |
-| `region` | string | `us-east-1` | AWS Region of `https://bedrock-runtime.{region}.amazonaws.com`. Validated as a Region id. |
+| `region` | string | `us-east-1` | AWS Region of `https://bedrock-runtime.{region}.amazonaws.com` (`.amazonaws.com.cn` for the China Regions, `cn-*`). Validated as a Region id. |
 | `endpoint` | `runtime` or `mantle` | `runtime` | Endpoint family; determines host and OpenAI wire paths. |
 | `mantlePathPrefix` | `/v1` or `/openai/v1` | `/v1` | OpenAI path prefix for Mantle; check the model card. |
 | `baseUrl` | string | from `region` and `endpoint` | Endpoint root override, e.g. a VPC interface endpoint. Wire paths are appended to it. |
 | `transport` | object | transport defaults | Wire ceilings the host sets. A provider response never raises them. |
-| `guardrail` | `{ identifier: string, version: string }` | none | Apply an existing AWS Guardrail to runtime Chat and Responses requests; other routes fail closed. |
+| `guardrail` | `{ identifier: string, version: string }` | none | Apply an existing AWS Guardrail to runtime Chat and Responses requests. With `endpoint: "mantle"`, `createAgent` fails at setup; a Messages (Claude) request fails closed. |
 | `models` | `ModelConfig[]` | none | Static catalog. It replaces the offline catalog (`bedrockModels`). |
 
 Factory-only options: `id` (default `bedrock`) and `fetch` (test seam).
@@ -65,7 +65,7 @@ On Mantle the OpenAI paths use `/v1` by default; select `mantlePathPrefix: "/ope
 bedrock({ guardrail: { identifier: "your-guardrail-id-or-arn", version: "1" } });
 ```
 
-Create the guardrail in AWS first and grant the key's principal permission to use it. The provider sets AWS's guardrail identifier and version headers on every runtime Chat and Responses request. Caller headers cannot override these configured values. A configured guardrail causes Mantle and Messages requests to fail before sending, rather than silently run without protection. `version` is a positive version number or `DRAFT`. Without this config, no guardrail is applied by default. AWS can reject a request for an unavailable guardrail or insufficient permission; Prism does not retry it unguarded. See [AWS Chat Completions guardrails](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-chat-completions.html) and [Responses guardrails](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-responses-api.html).
+Create the guardrail in AWS first and grant the key's principal permission to use it. The provider sets AWS's guardrail identifier and version headers on every runtime Chat and Responses request. Caller headers cannot override these configured values. A guardrail with `endpoint: "mantle"` fails `createAgent` (the error names both fields), and a configured guardrail makes a Messages (Claude) request fail before sending, rather than silently run without protection. `version` is a positive version number or `DRAFT`. Without this config, no guardrail is applied by default. AWS can reject a request for an unavailable guardrail or insufficient permission; Prism does not retry it unguarded. See [AWS Chat Completions guardrails](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-chat-completions.html) and [Responses guardrails](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-responses-api.html).
 
 ## Ergo support and exclusions
 
@@ -73,7 +73,7 @@ Ergo support is **not yet comprehensive**. The runtime Chat Completions and Resp
 
 On Mantle Responses, gpt-oss live structured tool loops have returned `response.completed` containing reasoning but no final message when tools and a prompted JSON schema are both present. This is an observed upstream limitation; Prism does not promote reasoning into an answer. A diagnostic final request without tools returned JSON, but removing tools changes tool-loop behavior and is not done automatically.
 
-The Ergo catalog declares implicit caching. Live tests check writes and reads for identical prompts on both routes. For explicit caching, pass `providerOptions: { cache: { breakpoints: [{ location: "tools" }, { location: "system_prompt" }] } }` to a run; either checkpoint may be used alone. Runtime Chat and Responses live tests observed tool-prefix reads with changing system and user messages, system-prefix reads with changing user messages, and a tool loop with the tools checkpoint. A tools checkpoint requires enabled tools (`tool_choice: "none"` is rejected). Other breakpoint locations and long TTL are rejected.
+The Ergo catalog declares implicit caching. Live tests check writes and reads for identical prompts on both routes. For explicit caching, pass `providerOptions: { cache: { breakpoints: [{ location: "tools" }, { location: "system_prompt" }] } }` to a run; either checkpoint may be used alone. Runtime Chat and Responses live tests observed tool-prefix reads with changing system and user messages, system-prefix reads with changing user messages, and a tool loop with the tools checkpoint. A tools checkpoint requires enabled tools. A breakpoint the route cannot honor (another location, the long TTL, a tools checkpoint with no tools or `tool_choice: "none"`, a system checkpoint without a system prompt) is dropped and the request is still sent; the agent records one `warn` status note per reason, not one per turn.
 
 For the tools checkpoint, Prism prepends a whitespace system text block with an explicit breakpoint. This is a workaround for the OpenAI-compatible wires, not a documented tool-object checkpoint; AWS may change its behavior. On Responses, Prism moves the existing system instructions into a system input item after that block. Explicit caching requires an eligible prefix of at least 1,024 tokens; AWS caching is best effort, and hits are not guaranteed. See [AWS prompt caching](https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html) for limits and billing.
 

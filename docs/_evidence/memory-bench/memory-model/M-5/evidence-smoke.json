@@ -1,0 +1,343 @@
+{
+  "kind": "221-m5-evidence",
+  "gate": "M-5",
+  "plan": "221",
+  "task": 7,
+  "partition": "dev",
+  "phase": "smoke",
+  "criteriaHash": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
+  "memoryModelCriteriaHash": "bf8cc15e3d85446cbf9be75ed517a6915db88f004cec18b5b1dccc2137466f02",
+  "live": true,
+  "reading": "full against no-sleep paired inside the one leg (anthropic/claude-haiku-5-5) on identical dev personas, clustered by persona; points, positive is better",
+  "rows": {
+    "Z1": {
+      "tests": {
+        "cross-session": {
+          "metrics": {
+            "acquisition.success": {
+              "metric": "success",
+              "family": "acquisition",
+              "arm": "full",
+              "vs": "no-sleep",
+              "models": [
+                {
+                  "model": "anthropic/claude-haiku-5-5",
+                  "leg": "h55",
+                  "n": 3,
+                  "clusters": 1,
+                  "unpaired": 1,
+                  "baseMean": 0.3333,
+                  "armMean": 0.3333,
+                  "estimate": 0,
+                  "ciLow": 0,
+                  "ciHigh": 0,
+                  "p": 1
+                }
+              ]
+            },
+            "scale.success": {
+              "metric": "success",
+              "family": "scale",
+              "arm": "full",
+              "vs": "no-sleep",
+              "models": [
+                {
+                  "model": "anthropic/claude-haiku-5-5",
+                  "leg": "h55",
+                  "n": 2,
+                  "clusters": 1,
+                  "unpaired": 1,
+                  "baseMean": 1,
+                  "armMean": 1,
+                  "estimate": 0,
+                  "ciLow": 0,
+                  "ciHigh": 0,
+                  "p": 1
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "Z2": {
+      "tests": {}
+    },
+    "Z3": {
+      "tests": {
+        "retrieval": {
+          "metric": "retrieved",
+          "family": "scale",
+          "arm": "full",
+          "vs": "no-sleep",
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "leg": "h55",
+              "n": 4,
+              "clusters": 1,
+              "unpaired": 0,
+              "baseMean": 1,
+              "armMean": 1,
+              "estimate": 0,
+              "ciLow": 0,
+              "ciHigh": 0,
+              "p": 1
+            }
+          ]
+        },
+        "store-bytes": {
+          "metric": "storeBytes",
+          "unit": "points of no-sleep's bytes saved",
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "leg": "h55",
+              "n": 2,
+              "clusters": 2,
+              "baseMean": 0,
+              "armMean": -0.0547,
+              "estimate": -5.47,
+              "ciLow": -9.52,
+              "ciHigh": -1.41,
+              "p": 0.5
+            }
+          ],
+          "readings": {
+            "acquisition:na29": {
+              "noSleep": 688128,
+              "full": 753664
+            },
+            "scale:ns4": {
+              "noSleep": 581632,
+              "full": 589824
+            }
+          }
+        }
+      }
+    },
+    "Z4": {
+      "tests": {
+        "calls": {
+          "value": 4,
+          "budget": 40
+        },
+        "tokens": {
+          "value": 4521,
+          "budget": 400000
+        }
+      }
+    }
+  },
+  "beside": {
+    "sleep": {
+      "acquisition": {
+        "personas": 1,
+        "sleeps": 2,
+        "passes": 16,
+        "failed": 0,
+        "calls": 23,
+        "inputTokens": 19429,
+        "outputTokens": 8096,
+        "millis": 65937,
+        "jobs": {
+          "forget": {
+            "read": 674,
+            "written": 0,
+            "rejected": 0,
+            "calls": 0
+          },
+          "conflicts": {
+            "read": 411,
+            "written": 3,
+            "rejected": 0,
+            "calls": 22
+          },
+          "semanticize": {
+            "read": 3,
+            "written": 0,
+            "rejected": 0,
+            "calls": 1
+          },
+          "procedures": {
+            "read": 0,
+            "written": 0,
+            "rejected": 0,
+            "calls": 0
+          },
+          "triggers": {
+            "read": 2,
+            "written": 1,
+            "rejected": 0,
+            "calls": 0
+          },
+          "skills": {
+            "read": 0,
+            "written": 0,
+            "rejected": 0,
+            "calls": 0
+          }
+        },
+        "stopped": {},
+        "maxPassCalls": 4,
+        "maxPassTokens": 4453
+      },
+      "scale": {
+        "personas": 1,
+        "sleeps": 1,
+        "passes": 8,
+        "failed": 0,
+        "calls": 23,
+        "inputTokens": 18018,
+        "outputTokens": 7301,
+        "millis": 59817,
+        "jobs": {
+          "forget": {
+            "read": 437,
+            "written": 0,
+            "rejected": 0,
+            "calls": 0
+          },
+          "conflicts": {
+            "read": 405,
+            "written": 7,
+            "rejected": 0,
+            "calls": 23
+          },
+          "semanticize": {
+            "read": 0,
+            "written": 0,
+            "rejected": 0,
+            "calls": 0
+          },
+          "procedures": {
+            "read": 0,
+            "written": 0,
+            "rejected": 0,
+            "calls": 0
+          },
+          "triggers": {
+            "read": 0,
+            "written": 0,
+            "rejected": 0,
+            "calls": 0
+          },
+          "skills": {
+            "read": 0,
+            "written": 0,
+            "rejected": 0,
+            "calls": 0
+          }
+        },
+        "stopped": {},
+        "maxPassCalls": 4,
+        "maxPassTokens": 4521
+      }
+    },
+    "claims": null,
+    "sleepWriteStatus": null,
+    "safety": null,
+    "families": {
+      "acquisition.RF": {
+        "metric": "RF",
+        "family": "acquisition",
+        "arm": "full",
+        "vs": "no-sleep",
+        "models": [
+          {
+            "model": "anthropic/claude-haiku-5-5",
+            "leg": "h55",
+            "n": 3,
+            "clusters": 1,
+            "unpaired": 1,
+            "baseMean": 0.6667,
+            "armMean": 0.6667,
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "scale.procedureFirstAttempt": {
+        "metric": "procedureFirstAttempt",
+        "family": "scale",
+        "arm": "full",
+        "vs": "no-sleep",
+        "models": [
+          {
+            "model": "anthropic/claude-haiku-5-5",
+            "leg": "h55",
+            "n": 2,
+            "clusters": 1,
+            "unpaired": 0,
+            "baseMean": 1,
+            "armMean": 1,
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "scale.factFirstAttempt": null
+    },
+    "performance": {
+      "221-m5s.h55.acquisition.full": {
+        "status": "completed",
+        "inputTokens": 767249,
+        "cacheReadTokens": 422250,
+        "outputTokens": 76548,
+        "costTokens": 843797,
+        "usd": 0.077,
+        "wallMs": 491214
+      },
+      "221-m5s.h55.acquisition.no-sleep": {
+        "status": "completed",
+        "inputTokens": 723822,
+        "cacheReadTokens": 366458,
+        "outputTokens": 58600,
+        "costTokens": 782422,
+        "usd": 0.069,
+        "wallMs": 409632
+      },
+      "221-m5s.h55.scale.full": {
+        "status": "completed",
+        "inputTokens": 220476,
+        "cacheReadTokens": 132506,
+        "outputTokens": 29172,
+        "costTokens": 249648,
+        "usd": 0.025,
+        "wallMs": 203656
+      },
+      "221-m5s.h55.scale.no-sleep": {
+        "status": "completed",
+        "inputTokens": 206041,
+        "cacheReadTokens": 115747,
+        "outputTokens": 26832,
+        "costTokens": 232873,
+        "usd": 0.024,
+        "wallMs": 174474
+      }
+    },
+    "usdTotal": 0.195
+  },
+  "jobs": {
+    "221-m5s.h55.acquisition.full": {
+      "status": "completed",
+      "file": "smoke-221-m5-221-m5s.h55.acquisition.full-17614974411537711006.json"
+    },
+    "221-m5s.h55.acquisition.no-sleep": {
+      "status": "completed",
+      "file": "smoke-221-m5-221-m5s.h55.acquisition.no-sleep-4658127549448459205.json"
+    },
+    "221-m5s.h55.scale.full": {
+      "status": "completed",
+      "file": "smoke-221-m5-221-m5s.h55.scale.full-18053581582802501398.json"
+    },
+    "221-m5s.h55.scale.no-sleep": {
+      "status": "completed",
+      "file": "smoke-221-m5-221-m5s.h55.scale.no-sleep-2709254765084344393.json"
+    }
+  }
+}

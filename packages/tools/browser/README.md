@@ -31,16 +31,16 @@ bun add playwright-core@1.63.0
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `headless` | `boolean` | `true` | Passed to `chromium.launch`. |
-| `executablePath` | `string` | none | Absolute path to a host-pinned browser binary. |
+| `executablePath` | `string` | none | Absolute path to a host-pinned browser binary. Host or user scope only. |
 | `channel` | `string` | none | Playwright channel (for example `"chromium"` or `"chrome"`). |
-| `allowOrigins` | `string[]` | none | When set, navigation and subrequests to any other origin are hard-denied. |
-| `containedProxy` | `{ proxyEndpoint, denyDirectEgress: true }` | none | Host attestation that egress is forced through an isolated proxy/firewall. Without it (or `directEgress`) every external request is denied (fail closed). |
-| `directEgress` | `boolean` | `false` | Browse without a proxy, for local development and evals. Every in-browser check still applies; a public name that resolves to a private address is not blocked. Setup writes a `warn` status note. Mutually exclusive with `containedProxy` (both set fails `createAgent` with `config_invalid`). |
-| `allowLoopback` | `boolean` | `false` | Allow loopback destinations: `localhost`, `*.localhost`, 127.0.0.0/8 and `::1`. IPv4-mapped forms such as `[::ffff:127.0.0.1]` stay denied. |
-| `allowPrivateHosts` | `boolean` | `false` | Allow every other destination the kernel SSRF classifier denies: private, link-local (cloud metadata such as `169.254.169.254` included), ULA, reserved and IPv4-mapped addresses, and the `.local`/`metadata` names. |
-| `uploadRoots` | `string[]` | none | Absolute roots uploads may read from (realpath-contained; symlink escapes rejected). |
-| `quarantine` | `string` | none | Absolute quarantine directory; enables download support when set. |
-| `cdp` | `"auto"` \| `"on"` \| `"off"` | `"auto"` | CDP capability gating for `browser_evaluate`, `browser_observe`, and the CDP actions. |
+| `allowOrigins` | `string[]` | none | When set, navigation and subrequests to any other origin are hard-denied. Host or user scope only. |
+| `containedProxy` | `{ proxyEndpoint, denyDirectEgress: true }` | none | Host attestation that egress is forced through an isolated proxy/firewall. Without it (or `directEgress`) every external request is denied (fail closed). Host or user scope only. |
+| `directEgress` | `boolean` | `false` | Browse without a proxy, for local development and evals. Every in-browser check still applies; a public name that resolves to a private address is not blocked. Setup writes a `warn` status note. Mutually exclusive with `containedProxy` (both set fails `createAgent` with `config_invalid`). Host or user scope only. |
+| `allowLoopback` | `boolean` | `false` | Allow loopback destinations: `localhost`, `*.localhost`, 127.0.0.0/8 and `::1`. IPv4-mapped forms such as `[::ffff:127.0.0.1]` stay denied. Host or user scope only. |
+| `allowPrivateHosts` | `boolean` | `false` | Allow every other destination the kernel SSRF classifier denies: private, link-local (cloud metadata such as `169.254.169.254` included), ULA, reserved and IPv4-mapped addresses, and the `.local`/`metadata` names. Host or user scope only. |
+| `uploadRoots` | `string[]` | none | Absolute roots uploads may read from (realpath-contained; symlink escapes rejected). Host or user scope only. |
+| `quarantine` | `string` | none | Absolute quarantine directory; enables download support when set. Host or user scope only. |
+| `cdp` | `"auto"` \| `"on"` \| `"off"` | `"auto"` | CDP capability gating for `browser_evaluate`, `browser_observe`, and the CDP actions. Host or user scope only. |
 | `limits` | `BrowserLimitOptions` | `DEFAULT_BROWSER_LIMITS` | Pages, actions, snapshots, timeouts, network requests, uploads, downloads, screenshots and evaluate/console bounds. Each is the host's value with no ceiling above it; the model's actions are bounded by it. |
 
 An unknown key fails `createAgent` with the kernel's config error naming the key. A missing
@@ -55,7 +55,7 @@ Registers tools with a declared `effects` annotation:
 | --- | --- | --- |
 | `browser_open` | `["network"]` | opens/reuses the session's non-persistent context; optional absolute http(s) navigation |
 | `browser_snapshot` | `["network"]` | bounded AI-mode accessibility snapshot with snapshot-scoped refs |
-| `browser_act` | `["network", "write"]` | one ordered action: navigate/click/type/fill/select/check/uncheck/scroll/wait/dialog/select_page/upload/screenshot/download_release plus CDP block_urls/unblock_urls/throttle/emulate; `dialog` answers an open page dialog at once, ahead of queued actions |
+| `browser_act` | `["network", "write"]` | one ordered action: navigate/click/type/fill/select/check/uncheck/scroll/wait/dialog/select_page/upload/screenshot/download_release plus CDP block_urls/unblock_urls/throttle/emulate; each action takes only its own fields (listed per action in the tool description), and a missing, extra or wrongly typed field is refused before the action is queued; `dialog` answers an open page dialog at once, ahead of queued actions |
 | `browser_close` | `[]` | closes the session's context (pages, cookies, quarantined downloads); idempotent; never the host Browser process |
 | `browser_evaluate` | `["execute", "network"]` | bounded `Runtime.evaluate` in the page context (Chromium hosts) |
 | `browser_observe` | `["network"]` | drains bounded console/network observations (never bodies, cookies, or auth headers) |
@@ -138,9 +138,25 @@ touches no gated `PackageAPI` member.
   { action: "dialog" }` runs at once, ahead of the queue, and unblocks the action that raised the
   dialog. An unanswered dialog is dismissed after `limits.dialogTimeoutMs` (default
   `actionTimeoutMs`, 10 s); the next result reports it once with `autoDismissed: true`.
-- Uploads require absolute paths under `uploadRoots`; downloads quarantine with SHA-256/MIME
-  metadata until a host `approveRelease` callback. Snapshots/page text are marked `untrusted_external`,
-  so the kernel wraps them in its envelope (`docs/tools.md`).
+- Uploads require absolute paths under `uploadRoots`. Each file is read once, from the descriptor that
+  was checked: those bytes are hashed, shown to the approval hook and sent to the page as an in-memory
+  payload (`{ name, mimeType, buffer }`), so a path swapped after approval cannot change what is
+  uploaded. An upload action holds its files in memory, bounded by `limits.maxUploadAggregateBytes`.
+  Downloads (with `quarantine` set) stream into
+  the quarantine directory with SHA-256/MIME metadata. The next `browser_act` result lists each new
+  download (`downloads: [{ downloadId, name, bytes, sha256, mimeType }]`) and each quarantine failure
+  (`downloadErrors: [{ name, reason }]`, for example a `maxDownloads` refusal), and says so in its text.
+- `browser_act { action: "download_release", downloadId }` (without `downloadId`: the latest download)
+  asks through the kernel's `tool.call` ask: `release download <name> (<bytes> bytes, sha256
+  <12 hex>) from quarantine`. An approval package or the host's `host.ui` confirm decides; with no UI
+  the run suspends. The ask carries the sanitised name, size and hash prefix, never file content. On
+  approval the result gives `download.released: true` and `download.path`, the file's path relative
+  to the quarantine root; the file stays where it is and is no longer deleted when the session
+  closes. Cost: one ask per release. A release that was not the download asked about (a newer one
+  finished while the ask was open) fails; call again with its `downloadId`. A host that builds the
+  manager itself keeps the `downloads.approveRelease` callback instead.
+- Snapshots/page text are marked `untrusted_external`, so the kernel wraps them in its envelope
+  (`docs/tools.md`).
 - Error results keep page text out of `error.message`. A failure the package raises itself (input,
   limits, state, policy) keeps its own message and no trust mark. A failure that comes from the page
   or Playwright gets one fixed line, `<tool> <action> failed: <code> (<reason>)` (reason: timed out,
@@ -157,7 +173,26 @@ touches no gated `PackageAPI` member.
   counts) restart at each run; quarantined downloads and their aggregate bytes stay for the session.
   A host that builds the manager calls it with `{ sessionId, runId }` and closes it with
   `closeSession(sessionId)`.
-- Missing peer or failed launch is a status note and an inert package, never a throw.
+- `limits.maxPages` caps the pages open at once in a session: a closed page leaves the session and
+  frees its slot, so a run can open and close pages past it. `limits.maxListeners` caps the event
+  listeners the manager attaches to one context (one each for routing, popups and downloads, one for
+  the redirect-hop fallback where there is no browser-level CDP session, and four per open page); a
+  main page over it is closed and the call fails with `ERR_PRISM_BROWSER_LIMIT` naming
+  `maxListeners`, and a popup over it, `maxPages` or `maxPopups` is closed.
+- If the browser crashes or its process is killed (Playwright's `disconnected` event), every session
+  is marked crashed and its calls fail with "the browser crashed; call browser_open". The next
+  `browser_open` launches Chromium again with the same options (once, however many sessions call
+  it), closes the crashed process, and gives the session a fresh context: pages, cookies and
+  unreleased quarantined downloads of the crashed context are gone. A page crash is reported the same
+  way for its session, and `browser_open` replaces that context. A host that builds the manager
+  passes `relaunch` to get this; without it, `open` after a disconnect fails with
+  `ERR_PRISM_BROWSER_CLOSED`.
+- An aborted run stops its browser action: `wait` stops sleeping, and a navigation stops loading
+  (CDP `Page.stopLoading` on Chromium; the page is left as it was, not sent to `about:blank`) and
+  fails as aborted.
+- Missing peer or failed launch is a status note and an inert package, never a throw. A setup step
+  that fails after the launch (for example a `limits` value the manager refuses) closes the launched
+  browser before the error propagates.
 
 ## Example
 

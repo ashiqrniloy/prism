@@ -1,6 +1,7 @@
 /** Stable codes carried in JSON-RPC `error.data.code` and on `RemoteError.code`. */
 export type RemoteErrorCode =
   | "invalid_frame"
+  | "invalid_request"
   | "frame_too_large"
   | "method_not_found"
   | "invalid_params"
@@ -9,6 +10,7 @@ export type RemoteErrorCode =
   | "not_initialized"
   | "protocol_unsupported"
   | "unauthorized"
+  | "forbidden"
   | "forbidden_host"
   | "forbidden_origin"
   | "body_too_large"
@@ -33,6 +35,7 @@ export class RemoteError extends Error {
 
 const JSON_RPC_CODES: Record<RemoteErrorCode, number> = {
   invalid_frame: -32600,
+  invalid_request: -32600,
   frame_too_large: -32600,
   method_not_found: -32601,
   invalid_params: -32602,
@@ -52,6 +55,7 @@ const JSON_RPC_CODES: Record<RemoteErrorCode, number> = {
   unauthenticated_bind: -32013,
   nothing_to_continue: -32014,
   overloaded: -32015,
+  forbidden: -32016,
 };
 
 export function jsonRpcCodeOf(code: RemoteErrorCode): number {

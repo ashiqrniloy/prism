@@ -1,5 +1,5 @@
 import { type DocumentCaps, resolveDocumentCaps, validateByteCap, validateModelCaps } from "./caps.js";
-import { DocumentsParseError } from "./errors.js";
+import { DocumentsCapError, DocumentsParseError } from "./errors.js";
 import { type ImportFidelityReport, reportImportFidelity } from "./fidelity.js";
 import { validateDocumentModel } from "./model-schema.js";
 import type { DocumentsTelemetry } from "./telemetry.js";
@@ -194,7 +194,8 @@ export async function importDocument(bytes: Uint8Array, options: ParseDocumentOp
 
     const caps = resolveDocumentCaps(userCaps);
     validateByteCap(bytes.byteLength, caps);
-    assertOoxmlBounds(bytes, kind, caps);
+    // The sheet reader runs the same bounds itself (readWorkbookRows), before its library parse.
+    if (kind !== "sheet") assertOoxmlBounds(bytes, kind, caps);
     const fidelity = reportImportFidelity(bytes, kind);
     span?.setAttribute("documents.fidelity_issues", fidelity.issues.length);
 
@@ -205,7 +206,7 @@ export async function importDocument(bytes: Uint8Array, options: ParseDocumentOp
           model = parseDocxBytes(bytes);
           break;
         case "sheet":
-          model = parseXlsxBytes(bytes);
+          model = parseXlsxBytes(bytes, caps);
           break;
         case "deck":
           model = parsePptxBytes(bytes);
@@ -214,7 +215,7 @@ export async function importDocument(bytes: Uint8Array, options: ParseDocumentOp
           throw new DocumentsParseError(`unsupported document kind for parsing: "${String(kind)}"`);
       }
     } catch (err: unknown) {
-      if (err instanceof DocumentsParseError) throw err;
+      if (err instanceof DocumentsParseError || err instanceof DocumentsCapError) throw err;
       throw new DocumentsParseError(`failed to parse OOXML document package: ${err instanceof Error ? err.message : String(err)}`);
     }
 

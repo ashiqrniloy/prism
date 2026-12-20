@@ -173,7 +173,7 @@ describe("phase22 security conformance (plan 022 Task 5, built public entrypoint
     });
     const retention = await persistence.lifecycle.applyRetention({
       ...ownership,
-      policy: { id: "phase22-ret", createdAt: "2026-08-13T00:00:00.000Z", maxAgeDays: 0, appliedKinds: ["message"] },
+      policy: { id: "phase22-ret", createdAt: "2026-08-13T00:00:00.000Z", maxAgeDays: 0 },
       candidates: [id],
       limit: 10,
     });

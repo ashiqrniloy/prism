@@ -2,8 +2,13 @@ export type TerminalStatus = "completed" | "stopped" | "failed" | "suspended";
 
 export type CitationVerdict = "passed" | "failed" | "pending";
 
+/** 128 + the signal number: 130 for SIGINT, 143 for SIGTERM. The run was aborted, not finished. */
+export function signalExitCode(signal: "SIGINT" | "SIGTERM"): number {
+  return signal === "SIGINT" ? 130 : 143;
+}
+
 /**
- * Precedence 2 > 3 > 1 > 4 > 0. Code 2 is a usage or config failure before this table.
+ * Precedence 2 > 3 > 1 > 4 > 0. Codes 130/143 (a signal) override the table. Code 2 is a usage or config failure before this table.
  * A dropped continuation leaves the citation verdict `pending`, which is not code 4.
  */
 export function exitCode(terminal: TerminalStatus | undefined, verify?: CitationVerdict): number {

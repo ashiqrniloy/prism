@@ -8,6 +8,8 @@ export const REMOTE_LIMITS = {
   maxConcurrentRequests: 16,
   maxPendingRequests: 64,
   maxQueuedEvents: 1_000,
+  /** An HTTP event stream whose client reads nothing for this long is closed (plan 262 Task 2). */
+  maxStalledMs: 30_000,
   /** A held session handle not running for this long is closed (plan 247 Task 4). */
   idleSessionMs: 900_000,
   /** Handles one principal may hold; at the cap the least recently used idle one is closed, else `sessions.open` fails `overloaded`. */

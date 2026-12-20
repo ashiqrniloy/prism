@@ -12,6 +12,7 @@ import {
   SESSION_APPEND_CONFLICT_CODE,
   SessionAppendConflictError,
 } from "../index.js";
+import { readSessionSnapshot } from "../session-stores.js";
 import { mockProvider } from "../testing/index.js";
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
@@ -570,5 +571,57 @@ describe("isSessionAppendConflict", () => {
     assert.equal(isSessionAppendConflict(null), false);
     assert.equal(isSessionAppendConflict(undefined), false);
     assert.equal(isSessionAppendConflict(42), false);
+  });
+});
+
+describe("plan 255 Task 14: one compaction-data check and the idempotency key", () => {
+  it("malformed_compaction_entry_rejected_by_store_snapshot", async () => {
+    const store = createMemorySessionStore();
+    const first = createSessionEntry({ sessionId: "s1", kind: "message", message: userMessage });
+    const second = createSessionEntry({ sessionId: "s1", parentId: first.id, kind: "message", message: assistantMessage });
+    // `strategy` must be a string; the store path once accepted this entry because its check skipped the field.
+    const compaction = createSessionEntry({
+      sessionId: "s1",
+      parentId: second.id,
+      kind: "compaction",
+      summary: "summary",
+      data: { throughEntryId: second.id, strategy: 7 },
+    });
+    for (const entry of [first, second, compaction]) await store.append(entry);
+    const read = store.readBranchPath?.bind(store) ?? assert.fail("the memory store reads branch paths");
+    const reader: BranchReader = (query) => read(query);
+    const snapshots = [
+      rebuildSessionContext(await store.list("s1")),
+      await rebuildSessionContext(reader, { sessionId: "s1" }),
+      await readSessionSnapshot(store, { sessionId: "s1" }),
+    ];
+    for (const snapshot of snapshots) {
+      assert.deepEqual(snapshot.summaries, [], "the malformed compaction is not a compaction");
+      assert.equal(snapshot.messages.length, 2, "no message is dropped behind it");
+    }
+  });
+
+  it("idempotency_key_retry_behavior_matches_docs", async () => {
+    // docs/agent.md: a second append with the same key at the same parent rejects as a duplicate; another parent does not.
+    const store = createMemorySessionStore();
+    const root = createSessionEntry({ sessionId: "s1", kind: "label", label: "root" });
+    await store.append(root);
+    const a = createSessionEntry({ sessionId: "s1", parentId: root.id, kind: "label", label: "a" });
+    await store.append(a, { idempotencyKey: "run-1", expectedParentId: root.id, tip: true });
+    await assert.rejects(
+      () =>
+        store.append(createSessionEntry({ sessionId: "s1", parentId: root.id, kind: "label", label: "retry" }), {
+          idempotencyKey: "run-1",
+          expectedParentId: root.id,
+          tip: true,
+        }),
+      (error: unknown) => isSessionAppendConflict(error) && error.conflict.idempotencyDuplicate === true,
+    );
+    const b = createSessionEntry({ sessionId: "s1", parentId: a.id, kind: "label", label: "b" });
+    await store.append(b, { idempotencyKey: "run-1", expectedParentId: a.id, tip: true });
+    assert.deepEqual(
+      (await store.list("s1")).map((entry) => entry.label),
+      ["root", "a", "b"],
+    );
   });
 });

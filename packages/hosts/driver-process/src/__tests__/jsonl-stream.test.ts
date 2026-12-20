@@ -89,24 +89,13 @@ test("invalid_json_is_unmapped_and_does_not_end_turn", async () => {
 test("exit_before_turn_end_has_redacted_stderr", async () => {
   const h = await harness({
     source: `import {createInterface} from 'node:readline'; createInterface({input:process.stdin}).once('line',()=>{console.error(process.env.SECRET);process.exit(1)});`,
-    adapter: (a) => ({ ...a, configure: () => ({ env: { SECRET: "canary-secret-98765" } }) }),
+    adapter: (a) => ({ ...a, configure: () => ({ env: { SECRET: "canary-secret-98765" }, secretEnv: ["SECRET"] }) }),
   });
   try {
     const result = await h.session.run("go");
     expect(result.error?.message).toContain("vendor_process_exited");
     expect(result.error?.message).toContain("[REDACTED]");
     expect(JSON.stringify([result, h.agent.inspect()])).not.toContain("canary-secret-98765");
-  } finally {
-    await h.close();
-  }
-});
-
-test("oversized_jsonl_line_fails_and_cleans_up", async () => {
-  const h = await harness({
-    source: `import {createInterface} from 'node:readline'; createInterface({input:process.stdin}).once('line',()=>{console.log('x'.repeat(1024*1024+1));});`,
-  });
-  try {
-    expect((await h.session.run("go")).error?.message).toContain("jsonl_line_too_long");
   } finally {
     await h.close();
   }

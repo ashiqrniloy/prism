@@ -7,6 +7,7 @@ import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { createMemoryVectorStore, type Memory, type VectorStore } from "@arnilo/prism-memory-system/core";
 import { createMemory, type MemoryFabricScopeBinding } from "../../../index.js";
+import { forgetPass } from "../../__tests__/forget-pass.js";
 import { resolveLifecycleConfig } from "../../config.js";
 import { createLongTermMemory } from "../../create.js";
 import { encodeMemoryNoteMetadata, type MemoryNoteMetadata, parseMemoryNoteMetadata } from "../../types.js";
@@ -102,7 +103,7 @@ describe("lifecycle maintenance (plan 188.4 Tasks 4-5)", () => {
     await note(beta, { id: "f7".padEnd(12, "0"), text: "Drain the canary pool before every rollback", key: "canary.drain", ...recent });
     await advance(store, PROJECT_A, 200);
 
-    const report = await fabric.maintain();
+    const report = await forgetPass(fabric);
     assert.deepEqual(report, {
       archived: 1,
       merged: 1,
@@ -124,8 +125,8 @@ describe("lifecycle maintenance (plan 188.4 Tasks 4-5)", () => {
     const { fabric, projects } = stack();
     const left = await note(projects[0]!, { id: "a8".padEnd(12, "0"), text: "Drain the canary pool", key: "canary.drain" });
 
-    await fabric.maintain({ scope: PROJECT_A });
+    await forgetPass(fabric, PROJECT_A);
     assert.equal((await projects[0]!.getEntry(left))?.metadata?.status, undefined);
-    await assert.rejects(fabric.maintain({ scope: "projects/nope--00000000" }), /unknown maintenance scope/);
+    await assert.rejects(forgetPass(fabric, "projects/nope--00000000"), /unknown sleep scope/);
   });
 });

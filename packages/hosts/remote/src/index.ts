@@ -19,7 +19,6 @@ export {
   resolveRemoteLimits,
 } from "./limits.js";
 export { createSessionMirror, type SessionMirror } from "./mirror.js";
-export { pendingDecisionsOf } from "./pending.js";
 export {
   CLIENT_METHODS,
   type HostUiRequestParams,
@@ -39,7 +38,15 @@ export {
   SERVER_NOTIFICATIONS,
   SERVER_REQUESTS,
 } from "./protocol.js";
-export { type RemoteResumeAuthority, type ServeAgentOptions, type ServedAgent, type ServeTransport, serveAgent } from "./serve.js";
+export {
+  type RemoteAuthorize,
+  type RemoteAuthorizeInput,
+  type RemoteResumeAuthority,
+  type ServeAgentOptions,
+  type ServedAgent,
+  type ServeTransport,
+  serveAgent,
+} from "./serve.js";
 export type { StdioEndpoint } from "./stdio-client.js";
 export {
   createMemoryTransportPair,

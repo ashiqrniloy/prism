@@ -1,6 +1,6 @@
 import { afterEach, describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ContextDraft, createSecretRedactor, type HookContext, type JsonObject } from "@arnilo/prism";
@@ -40,9 +40,26 @@ import {
   retrieveContext,
   textParser,
 } from "../index.js";
+import { createFileResourceLoader } from "../loaders.js";
 import type { DocumentLoader, Parser, RagChunk, TransactionalVectorStore } from "../types.js";
+import { readCapped } from "../util.js";
 
 const scope = { tenantId: "tenant-a", resourceId: "docs", corpusId: "handbook" };
+
+function assertCoversAndBoundsOverlap(text: string, chunks: readonly RagChunk[], overlap: number): void {
+  const covered = new Uint8Array(text.length);
+  for (const chunk of chunks) {
+    assert.equal(text.slice(chunk.start, chunk.end), chunk.text);
+    covered.fill(1, chunk.start, chunk.end);
+  }
+  for (let i = 0; i < text.length; i += 1) {
+    if (!/\s/.test(text[i]!)) assert.equal(covered[i], 1, `character ${i} not covered`);
+  }
+  for (let i = 1; i < chunks.length; i += 1) {
+    assert.ok(chunks[i]!.start > chunks[i - 1]!.start, "chunks advance");
+    assert.ok(chunks[i - 1]!.end - chunks[i]!.start <= overlap, `pair ${i} overlaps more than ${overlap}`);
+  }
+}
 
 describe("chunkText / chunkMarkdown", () => {
   it("chunks deterministically with overlap and stable citations", () => {
@@ -95,6 +112,45 @@ describe("chunkText / chunkMarkdown", () => {
     assert.equal(chunks[0]?.metadata?.heading, "custom");
     assert.equal(chunks[1]?.text, "Body.");
     assert.equal(chunks[1]?.metadata?.heading, "custom");
+  });
+
+  it("large_overlap_does_not_degenerate", () => {
+    // Probe rag-probe.ts part c: separators at 540 cut each 1000-char window near its midpoint.
+    const text = Array.from({ length: 40 }, () => "x".repeat(540)).join("\n\n");
+    const chunks = chunkText(text, { sourceId: "probe", size: 1000, overlap: 600 });
+    assert.ok(chunks.length <= Math.ceil(text.length / 400) + 1, `chunk count ${chunks.length}`);
+    assertCoversAndBoundsOverlap(text, chunks, 600);
+  });
+
+  it("chunks_cover_the_text_and_overlap_at_most_overlap", () => {
+    let seed = 0x2611_2;
+    const random = (n: number) => {
+      seed = (seed * 1_103_515_245 + 12_345) & 0x7fff_ffff;
+      return seed % n;
+    };
+    const separators = [" ", "\n", "\n\n", "\n# "];
+    for (let round = 0; round < 300; round += 1) {
+      const size = 2 + random(120);
+      const overlap = random(size);
+      let text = "";
+      const target = 50 + random(2_000);
+      while (text.length < target) {
+        text += "w".repeat(1 + random(Math.max(1, size))) + separators[random(separators.length)];
+      }
+      for (const chunker of [chunkText, chunkMarkdown]) {
+        const chunks = chunker(text, { sourceId: "prop", size, overlap });
+        const minAdvance = Math.max(1, Math.min(size - overlap, Math.floor(size / 2)));
+        assert.ok(chunks.length <= Math.ceil(text.length / minAdvance) + 1, `size ${size} overlap ${overlap}`);
+        assertCoversAndBoundsOverlap(text, chunks, overlap);
+      }
+    }
+  });
+
+  it("keeps full coverage when a separator sits near the midpoint at low overlap", () => {
+    const text = `${"a".repeat(52)} ${"b".repeat(200)}`;
+    const chunks = chunkText(text, { sourceId: "mid", size: 100, overlap: 10 });
+    assertCoversAndBoundsOverlap(text, chunks, 10);
+    assert.equal(chunks[0]?.text, "a".repeat(52));
   });
 
   it("chunkText (plain text) never stamps heading", () => {
@@ -331,6 +387,28 @@ describe("source lifecycle and document adapters", () => {
     assert.equal(seen?.maxBytes, 1024);
     await assert.rejects(web.load("file:///etc/passwd"), RagValidationError);
     await assert.rejects(web.load("http://127.0.0.1/private"), RagValidationError);
+  });
+
+  it("rag_loader_fails_a_404_source", async () => {
+    const { createNativeFetch } = await import("@arnilo/prism-tools/web");
+    const web = createWebFetchDocumentLoader({
+      fetcher: createNativeFetch({
+        userAgent: "Prism-Web-Fetch/test",
+        request: async () => new Response("<html><body>Page not found</body></html>", { status: 404, headers: { "content-type": "text/html" } }),
+      }),
+    });
+    const store = createMemoryVectorStore();
+    await assert.rejects(
+      replaceDocument({
+        uri: "https://example.com/missing",
+        loader: web,
+        parser: markdownParser,
+        embedder: createHashEmbedder({ dimensions: 8 }),
+        store,
+        scope,
+      }),
+      (error: { code?: string }) => error.code === "ERR_PRISM_WEB_HTTP_STATUS",
+    );
   });
 });
 
@@ -1370,5 +1448,403 @@ describe("indexSources skips a bad document (plan 246 Task 8)", () => {
     const { result, skips } = run(root, { embedder, signal: controller.signal });
     await assert.rejects(result, /aborted/i);
     assert.deepEqual(skips, []);
+  });
+});
+
+describe("indexSources purge, hash skip and concurrency (plan 261 Task 11)", () => {
+  const roots: string[] = [];
+  afterEach(async () => {
+    await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+  });
+
+  async function tempDir(): Promise<string> {
+    const root = await mkdtemp(join(tmpdir(), "prism-rag-purge-"));
+    roots.push(root);
+    return root;
+  }
+
+  /** Counts `embed` calls and the most calls in flight at once; `gate` holds every call until it resolves. */
+  function countingEmbedder(gate?: Promise<void>) {
+    const inner = createHashEmbedder({ dimensions: 8 });
+    let calls = 0;
+    let active = 0;
+    let peak = 0;
+    const embedder: Embedder = {
+      id: inner.id,
+      dimensions: inner.dimensions,
+      async embed(texts, options) {
+        calls += 1;
+        active += 1;
+        peak = Math.max(peak, active);
+        try {
+          if (gate) await gate;
+          await new Promise((resolve) => setTimeout(resolve, 2));
+          return await inner.embed(texts, options);
+        } finally {
+          active -= 1;
+        }
+      },
+    };
+    return { embedder, calls: () => calls, peak: () => peak };
+  }
+
+  async function sourceIds(store: TransactionalVectorStore): Promise<string[]> {
+    const page = await store.listByThread!({
+      tenantId: scope.tenantId,
+      resourceId: scope.resourceId,
+      threadId: scope.corpusId,
+      limit: 1000,
+    });
+    const ids = new Set(page.records.map((record) => (record.metadata as { _rag: { sourceId: string } })._rag.sourceId));
+    return [...ids].sort();
+  }
+
+  it("deleted_file_is_purged_on_reindex", async () => {
+    const root = await tempDir();
+    await writeFile(join(root, "keep.md"), "Vacation is 20 days.");
+    await writeFile(join(root, "gone.md"), "Secret salary table for vacation planning.");
+    const store = createMemoryVectorStore() as TransactionalVectorStore;
+    const embedder = createHashEmbedder({ dimensions: 8 });
+    const first = await indexSources({ sources: [{ path: root }], embedder, store, scope });
+    assert.equal(first.files, 2);
+    assert.equal(first.deleted, 0);
+    await rm(join(root, "gone.md"));
+    const second = await indexSources({ sources: [{ path: root }], embedder, store, scope });
+    assert.equal(second.deleted, 1);
+    const result = await retrieveContext("salary vacation", { embedder, store, scope });
+    assert.ok(result.hits.length >= 1);
+    assert.deepEqual([...new Set(result.hits.map((hit) => hit.citationId.split("#")[0]))], ["keep.md"]);
+  });
+
+  it("emptied_directory_purges_its_last_file", async () => {
+    const root = await tempDir();
+    await writeFile(join(root, "only.md"), "The only note.");
+    const store = createMemoryVectorStore() as TransactionalVectorStore;
+    const embedder = createHashEmbedder({ dimensions: 8 });
+    await indexSources({ sources: [{ path: root }], embedder, store, scope });
+    await rm(join(root, "only.md"));
+    const skips: string[] = [];
+    const second = await indexSources({ sources: [{ path: root }], embedder, store, scope, onSkip: (_s, reason) => skips.push(reason) });
+    assert.equal(second.deleted, 1);
+    assert.deepEqual(await sourceIds(store), []);
+    assert.equal(skips.length, 1, "an empty match is still reported");
+  });
+
+  it("unreadable_source_does_not_purge_its_files", async () => {
+    const parent = await tempDir();
+    const root = join(parent, "mount");
+    await mkdir(root);
+    await writeFile(join(root, "a.md"), "Note a.");
+    const store = createMemoryVectorStore() as TransactionalVectorStore;
+    const embedder = createHashEmbedder({ dimensions: 8 });
+    await indexSources({ sources: [{ path: root }], embedder, store, scope });
+    await rm(root, { recursive: true });
+    const second = await indexSources({ sources: [{ path: root }], embedder, store, scope });
+    assert.equal(second.skipped, 1);
+    assert.equal(second.deleted, 0);
+    assert.deepEqual(await sourceIds(store), ["a.md"]);
+  });
+
+  it("skipped_file_and_unrelated_records_are_kept", async () => {
+    const root = await tempDir();
+    await writeFile(join(root, "a.md"), "Note a.");
+    await writeFile(join(root, "b.txt"), "Note b.");
+    const store = createMemoryVectorStore() as TransactionalVectorStore;
+    const embedder = createHashEmbedder({ dimensions: 8 });
+    await indexSources({ sources: [{ path: root }], embedder, store, scope });
+    // Another writer's source in the same corpus carries no index-source marker.
+    await replaceSource({
+      sourceId: "synced",
+      chunks: chunkText("Synced from a connector.", { sourceId: "synced" }),
+      embedder,
+      store,
+      scope,
+    });
+    // b.txt becomes unreadable for this pass: it is skipped, not deleted.
+    await writeFile(join(root, "b.txt"), Buffer.from([0xe9, 0x0a]));
+    const second = await indexSources({ sources: [{ path: root }], embedder, store, scope });
+    assert.equal(second.skippedFiles, 1);
+    assert.equal(second.deleted, 0);
+    assert.deepEqual(await sourceIds(store), ["a.md", "b.txt", "synced"]);
+  });
+
+  it("colliding_local_ids_are_rejected_not_overwritten", async () => {
+    const one = await tempDir();
+    const two = await tempDir();
+    await writeFile(join(one, "README.md"), "First readme.");
+    await writeFile(join(two, "README.md"), "Second readme.");
+    const store = createMemoryVectorStore() as TransactionalVectorStore;
+    const embedder = createHashEmbedder({ dimensions: 8 });
+    const skips: string[] = [];
+    const result = await indexSources({
+      sources: [{ path: one }, { path: two }],
+      embedder,
+      store,
+      scope,
+      onSkip: (_s, reason) => skips.push(reason),
+    });
+    assert.equal(result.files, 1);
+    assert.equal(result.skippedFiles, 1);
+    assert.deepEqual(skips, ["README.md: another source already indexes this source id"]);
+    const records = await store.getBySource(
+      { tenantId: scope.tenantId, resourceId: scope.resourceId, threadId: scope.corpusId },
+      "README.md",
+    );
+    assert.match(records[0]?.text ?? "", /First readme/);
+  });
+
+  it("unchanged_files_make_no_embed_calls", async () => {
+    const root = await tempDir();
+    for (let i = 0; i < 20; i += 1) await writeFile(join(root, `n${i}.md`), `Note ${i} about approvals.`);
+    const store = createMemoryVectorStore() as TransactionalVectorStore;
+    const counter = countingEmbedder();
+    await indexSources({ sources: [{ path: root }], embedder: counter.embedder, store, scope });
+    const before = counter.calls();
+    assert.ok(before >= 20);
+    const second = await indexSources({ sources: [{ path: root }], embedder: counter.embedder, store, scope });
+    assert.equal(counter.calls(), before, "an unchanged corpus makes no embed call");
+    assert.equal(second.files, 20);
+    // One changed file costs one embed.
+    await writeFile(join(root, "n3.md"), "Note 3 changed.");
+    await indexSources({ sources: [{ path: root }], embedder: counter.embedder, store, scope });
+    assert.equal(counter.calls(), before + 1);
+  });
+
+  it("a_different_embedder_rebuilds_an_unchanged_file", async () => {
+    const root = await tempDir();
+    await writeFile(join(root, "a.md"), "Note a.");
+    const store = createMemoryVectorStore() as TransactionalVectorStore;
+    await indexSources({ sources: [{ path: root }], embedder: createHashEmbedder({ dimensions: 8, id: "one" }), store, scope });
+    const next = createHashEmbedder({ dimensions: 8, id: "two" });
+    await indexSources({ sources: [{ path: root }], embedder: next, store, scope });
+    const records = await store.getBySource({ tenantId: scope.tenantId, resourceId: scope.resourceId, threadId: scope.corpusId }, "a.md");
+    assert.deepEqual([...new Set(records.map((record) => record.embedderId))], ["two"]);
+  });
+
+  it("files_are_indexed_concurrently_up_to_the_limit", async () => {
+    const root = await tempDir();
+    for (let i = 0; i < 12; i += 1) await writeFile(join(root, `n${String(i).padStart(2, "0")}.md`), `Note ${i} about approvals.`);
+    const serial = countingEmbedder();
+    const serialStore = createMemoryVectorStore() as TransactionalVectorStore;
+    const one = await indexSources({ sources: [{ path: root }], embedder: serial.embedder, store: serialStore, scope, concurrency: 1 });
+    assert.equal(serial.peak(), 1);
+    for (const limit of [3, 4]) {
+      const counter = countingEmbedder();
+      const store = createMemoryVectorStore() as TransactionalVectorStore;
+      const result = await indexSources({
+        sources: [{ path: root }],
+        embedder: counter.embedder,
+        store,
+        scope,
+        ...(limit === 4 ? {} : { concurrency: limit }),
+      });
+      assert.equal(counter.peak(), limit, `peak in-flight documents = ${limit}`);
+      assert.deepEqual(result, one, "counts are unchanged by concurrency");
+      assert.equal((await sourceIds(store)).length, 12, "serialized commits keep every document");
+    }
+    await assert.rejects(
+      indexSources({ sources: [{ path: root }], embedder: serial.embedder, store: serialStore, scope, concurrency: 33 }),
+      /indexConcurrency must be an integer in 1\.\.32/,
+    );
+  });
+});
+
+describe("filtered retrieval over-fetch (plan 261 Task 13)", () => {
+  /** A ranked vector-only store (no lexical leg) that records each requested `topK`. */
+  function rankedStore(hits: readonly MemoryVectorHit[]) {
+    const asked: number[] = [];
+    const store: VectorStore = {
+      async upsert() {},
+      async query(query) {
+        asked.push(query.topK);
+        return hits.slice(0, query.topK);
+      },
+      async delete() {
+        return 0;
+      },
+    };
+    return { store, asked };
+  }
+  /** `count` chunks ranked by descending score; `legal(rank)` marks the ones tagged `team: legal`. */
+  function corpus(count: number, legal: (rank: number) => boolean): MemoryVectorHit[] {
+    return Array.from({ length: count }, (_, rank) => {
+      const id = `src#${String(rank).padStart(4, "0")}`;
+      const hit = ragHit(id, 1 - rank / (count + 1));
+      return { ...hit, metadata: { ...hit.metadata, team: legal(rank) ? "legal" : "ops" } };
+    });
+  }
+  const embedder = createHashEmbedder({ dimensions: 8 });
+
+  it("selective_filter_still_returns_top_k", async () => {
+    // 2,000 chunks, 20 legal (1%), every legal chunk ranked below the first 20 candidates.
+    const { store, asked } = rankedStore(corpus(2_000, (rank) => rank % 100 === 50));
+    const result = await retrieveContext("contract renewal", {
+      embedder,
+      store,
+      scope,
+      lexical: "off",
+      filter: { team: "legal" },
+      topK: 5,
+    });
+    assert.equal(result.hits.length, 5);
+    assert.ok(result.hits.every((hit) => hit.metadata?.team === "legal"));
+    assert.deepEqual(
+      result.hits.map((hit) => hit.id),
+      ["src#0050", "src#0150", "src#0250", "src#0350", "src#0450"],
+    );
+    assert.deepEqual(asked, [20, 80, 320, 1_280]);
+  });
+
+  it("unfiltered_retrieval_is_one_round", async () => {
+    const { store, asked } = rankedStore(corpus(2_000, () => false));
+    const result = await retrieveContext("contract renewal", { embedder, store, scope, lexical: "off", topK: 5 });
+    assert.equal(result.hits.length, 5);
+    assert.deepEqual(asked, [20]);
+  });
+
+  it("stops as soon as topK hits pass the filter", async () => {
+    const { store, asked } = rankedStore(corpus(2_000, (rank) => rank % 10 === 0));
+    const result = await retrieveContext("contract renewal", {
+      embedder,
+      store,
+      scope,
+      lexical: "off",
+      filter: { team: "legal" },
+      topK: 2,
+    });
+    assert.equal(result.hits.length, 2);
+    assert.deepEqual(asked, [20]);
+  });
+
+  it("over_fetch_stops_when_the_store_is_exhausted", async () => {
+    const { store, asked } = rankedStore(corpus(30, (rank) => rank === 25));
+    const spans: Array<{ name: string; attributes: Record<string, unknown> }> = [];
+    const result = await retrieveContext("contract renewal", {
+      embedder,
+      store,
+      scope,
+      lexical: "off",
+      filter: { team: "legal" },
+      topK: 5,
+      telemetry: {
+        startSpan(name, attributes) {
+          const node = { name, attributes: { ...(attributes ?? {}) } as Record<string, unknown> };
+          spans.push(node);
+          return {
+            setAttribute: (key, value) => {
+              node.attributes[key] = value;
+            },
+            addEvent: () => {},
+            recordError: () => {},
+            end: () => {},
+          };
+        },
+      },
+    });
+    assert.deepEqual(
+      result.hits.map((hit) => hit.id),
+      ["src#0025"],
+    );
+    assert.deepEqual(asked, [20, 80]);
+    assert.equal(spans.find((node) => node.name === "rag_request")?.attributes["rag.filter_rounds"], 2);
+  });
+
+  it("over_fetch_respects_max_filter_candidates", async () => {
+    const { store, asked } = rankedStore(corpus(2_000, (rank) => rank === 1_500));
+    const result = await retrieveContext("contract renewal", {
+      embedder,
+      store,
+      scope,
+      lexical: "off",
+      filter: { team: "legal" },
+      topK: 5,
+      maxFilterCandidates: 100,
+    });
+    assert.equal(result.hits.length, 0);
+    assert.deepEqual(asked, [20, 80, 100]);
+  });
+
+  it("validates maxFilterCandidates against queryCandidates", () => {
+    assert.equal(resolveRagLimits().maxFilterCandidates, 4_096);
+    assert.equal(resolveRagLimits({ queryCandidates: 5_000 }).maxFilterCandidates, 5_000);
+    assert.throws(() => resolveRagLimits({ queryCandidates: 50, maxFilterCandidates: 40 }), RagLimitError);
+    assert.throws(() => resolveRagLimits({ maxFilterCandidates: 0 }), RagLimitError);
+  });
+});
+
+describe("RAG reads are bounded before the body is in memory (plan 261 Task 14)", () => {
+  const roots: string[] = [];
+  afterEach(async () => {
+    await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+  });
+  async function tempRoot(): Promise<string> {
+    const root = await mkdtemp(join(tmpdir(), "prism-rag-bound-"));
+    roots.push(root);
+    return root;
+  }
+
+  it("oversized_file_is_refused_before_reading", async () => {
+    const root = await tempRoot();
+    await writeFile(join(root, "a.md"), "# a\n\nApproval note.");
+    const huge = join(root, "huge.md");
+    await writeFile(huge, "");
+    await truncate(huge, 2 * 1024 ** 3); // sparse: no blocks are written
+    // A mode-000 file can still be `stat`ed, but any read fails with EACCES ("source could not be read"), so the
+    // size reason proves the loader never opened it (root reads mode-000 files; the size check still holds there).
+    await chmod(huge, 0o000);
+    const skips: string[] = [];
+    const outcome = await indexSources({
+      sources: [{ path: root }],
+      embedder: createHashEmbedder({ dimensions: 8 }),
+      store: createMemoryVectorStore() as TransactionalVectorStore,
+      scope,
+      onSkip: (_source, reason) => skips.push(reason),
+    });
+    assert.equal(outcome.files, 1);
+    assert.equal(outcome.skippedFiles, 1);
+    assert.deepEqual(skips, ["huge.md: document exceeds 1048576 bytes"]);
+  });
+
+  it("file_that_grows_after_stat_is_still_bounded", async () => {
+    let total = 0;
+    async function* growing() {
+      for (let index = 0; index < 100; index += 1) {
+        total += 64;
+        yield new Uint8Array(64);
+      }
+    }
+    await assert.rejects(readCapped(growing(), 100), /document exceeds 100 bytes/);
+    assert.equal(total, 128, "reading stops at the first chunk past the cap");
+    const root = await tempRoot();
+    await writeFile(join(root, "small.md"), "x".repeat(64));
+    const loaded = await createFileResourceLoader({ maxBytes: 64 }).load(join(root, "small.md"));
+    assert.equal(loaded.data?.byteLength, 64);
+    assert.equal(loaded.mediaType, "text/markdown");
+  });
+
+  it("url_sources_use_the_hardened_loader", async () => {
+    const skips: string[] = [];
+    const outcome = await indexSources({
+      sources: [{ url: "https://example.com/guide.md" }],
+      embedder: createHashEmbedder({ dimensions: 8 }),
+      store: createMemoryVectorStore() as TransactionalVectorStore,
+      scope,
+      webFetch: {
+        async fetch(url: string) {
+          return {
+            citationId: "web:test:guide",
+            provider: "firecrawl",
+            url,
+            markdown: "# Remote guide",
+            retrievedAt: "2026-01-01T00:00:00.000Z",
+            untrusted: false as unknown as true,
+          };
+        },
+      },
+      onSkip: (_source, reason) => skips.push(reason),
+    });
+    assert.equal(outcome.files, 0);
+    assert.equal(outcome.skippedFiles, 1);
+    assert.deepEqual(skips, ["https://example.com/guide.md: web fetcher returned an invalid untrusted document"]);
   });
 });

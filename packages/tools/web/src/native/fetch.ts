@@ -6,11 +6,17 @@
  * the URL, resolve and pin one address, request it, and repeat for `Location`. A hop to a private
  * address, a loopback, a plaintext `http:` URL, or a non-http(s) scheme fails before any socket is
  * opened. HTML becomes Markdown in a worker through `./convert.ts` (deep or huge pages, and slow ones, become plain text); text, JSON,
- * and XML pass through.
+ * and XML pass through. A final answer that is not 2xx fails with `ERR_PRISM_WEB_HTTP_STATUS`; a gzip,
+ * deflate or br body is decoded as a stream under `maxResponseBytes` (counted on decoded bytes), and any
+ * other `content-encoding` fails with `ERR_PRISM_WEB_CONTENT_ENCODING`.
  */
+import { Readable, type Transform } from "node:stream";
+import type { ReadableStream as NodeReadableStream } from "node:stream/web";
+import { createBrotliDecompress, createGunzip, createInflate, createInflateRaw } from "node:zlib";
 import { assertSsrfAllowedUrl, MediaContentError, type MediaHostnameResolver, type SsrfPolicy } from "@arnilo/prism";
 import { defaultResolver, requestPinned, resolvePinnedAddress } from "@arnilo/prism/net";
 import type { DomainPolicy } from "../domains.js";
+import { concatBytes, readBoundedBytes } from "../io.js";
 import { resolveWebLimits } from "../limits.js";
 import { citation } from "../normalize.js";
 import { truncateUtf8Bytes } from "../slice.js";
@@ -33,6 +39,9 @@ export type NativeFetchRequest = (url: URL, init: RequestInit) => Promise<Respon
 const HTML_TYPES = new Set(["text/html", "application/xhtml+xml"]);
 const TEXT_TYPES = new Set(["text/plain", "text/markdown", "text/csv", "application/json", "application/xml", "text/xml"]);
 const JSON_PRETTY_BYTES = 1024 * 1024;
+/** The encodings `readBody` decodes; sent as `accept-encoding` so a server can pick one. */
+const ACCEPT_ENCODING = "gzip, deflate, br";
+type BodyEncoding = "gzip" | "deflate" | "br";
 
 export interface NativeFetchOptions {
   /** Sent as `user-agent` on every request. The package passes its own name and version. */
@@ -63,7 +72,11 @@ export function createNativeFetch(options: NativeFetchOptions): WebFetchAdapter 
   return {
     provider: "native",
     async fetch(input, call = {}) {
-      const headers = { "user-agent": options.userAgent, accept: "text/html, text/markdown;q=0.9, text/plain;q=0.8, */*;q=0.1" };
+      const headers = {
+        "user-agent": options.userAgent,
+        accept: "text/html, text/markdown;q=0.9, text/plain;q=0.8, */*;q=0.1",
+        "accept-encoding": ACCEPT_ENCODING,
+      };
       const signal = AbortSignal.any([...(call.signal === undefined ? [] : [call.signal]), AbortSignal.timeout(limits.timeoutMs)]);
       try {
         const { response, url, redirects } = await follow(input, request, {
@@ -73,6 +86,11 @@ export function createNativeFetch(options: NativeFetchOptions): WebFetchAdapter 
           headers,
           ...(options.domains === undefined ? {} : { domains: options.domains }),
         });
+        if (response.status < 200 || response.status >= 300) {
+          await response.body?.cancel().catch(() => undefined);
+          // Status and origin only: the error page's text never reaches the message.
+          throw new WebToolError("ERR_PRISM_WEB_HTTP_STATUS", `native fetch got HTTP ${response.status} from ${url.origin}`);
+        }
         const body = await readBody(response, limits.maxResponseBytes, signal);
         const header = response.headers.get("content-type");
         const type = header?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
@@ -103,6 +121,7 @@ export function createNativeFetch(options: NativeFetchOptions): WebFetchAdapter 
           ...(sourceTruncated ? { sourceTruncated: true } : {}),
           ...conversion,
           ...(redirects.length === 0 ? {} : { redirects }),
+          status: response.status,
           retrievedAt: new Date().toISOString(),
           untrusted: true,
         };
@@ -194,38 +213,105 @@ function parseTarget(input: string, base?: URL): URL | undefined {
   return url.protocol === "https:" || url.protocol === "http:" ? url : undefined;
 }
 
-/** Reads at most `maxBytes`; a larger body fails instead of filling memory. */
+/** Reads at most `maxBytes` decoded bytes; a larger body fails instead of filling memory. */
 async function readBody(response: Response, maxBytes: number, signal: AbortSignal): Promise<Uint8Array> {
+  const encoding = bodyEncoding(response.headers.get("content-encoding"));
   if (response.body === null) return new Uint8Array();
-  const reader = response.body.getReader();
+  if (encoding !== undefined) {
+    // The status and headers were read; refuse before reading any body bytes.
+    if (encoding === "refused") {
+      await response.body.cancel().catch(() => undefined);
+      throw new WebToolError("ERR_PRISM_WEB_CONTENT_ENCODING", "native fetch cannot decode this content-encoding");
+    }
+    return readDecoded(response.body, encoding, maxBytes, signal);
+  }
+  return readBoundedBytes(response.body, maxBytes, signal);
+}
+
+/** `undefined` for identity (or no header); `"refused"` for anything not decoded here, including stacked encodings. */
+function bodyEncoding(header: string | null): BodyEncoding | "refused" | undefined {
+  const value = header?.trim().toLowerCase() ?? "";
+  if (value === "" || value === "identity") return undefined;
+  if (value === "gzip" || value === "x-gzip") return "gzip";
+  if (value === "deflate" || value === "br") return value;
+  return "refused";
+}
+
+/**
+ * Streams the body through `node:zlib`; the cap counts decoded bytes, so a decompression bomb stops at
+ * `maxBytes` like a large page. Iteration pulls one chunk at a time, so zlib never runs ahead of the cap.
+ */
+async function readDecoded(
+  body: ReadableStream<Uint8Array>,
+  encoding: BodyEncoding,
+  maxBytes: number,
+  signal: AbortSignal,
+): Promise<Uint8Array> {
+  const input = Readable.fromWeb(body as NodeReadableStream<Uint8Array>);
+  let decoder: Transform | undefined;
+  let inputError: unknown;
   const chunks: Uint8Array[] = [];
   let total = 0;
   try {
-    for (;;) {
+    decoder = await createDecoder(input, encoding);
+    if (decoder === undefined) return new Uint8Array();
+    const active = decoder;
+    input.on("error", (error) => {
+      inputError = error;
+      active.destroy(error);
+    });
+    input.pipe(active);
+    for await (const chunk of active as AsyncIterable<Buffer>) {
       signal.throwIfAborted();
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel();
-        throw new WebToolError("ERR_PRISM_WEB_LIMIT", `web response exceeds ${maxBytes} bytes`);
-      }
-      chunks.push(value);
+      total += chunk.byteLength;
+      if (total > maxBytes) throw new WebToolError("ERR_PRISM_WEB_LIMIT", `web response exceeds ${maxBytes} bytes`);
+      chunks.push(chunk);
     }
+  } catch (error) {
+    if (error instanceof WebToolError || signal.aborted) throw error;
+    if (inputError !== undefined) throw inputError;
+    throw new WebToolError("ERR_PRISM_WEB_CONTENT_ENCODING", `native fetch could not decode the ${encoding} body`);
   } finally {
-    try {
-      reader.releaseLock();
-    } catch {
-      /* Already released after cancel. */
-    }
+    decoder?.destroy();
+    input.destroy();
   }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
+  return concatBytes(chunks, total);
+}
+
+/**
+ * Peeks the first chunk: an empty body has nothing to decode (`undefined`). `deflate` is the zlib format
+ * (RFC 9110), but some servers send raw DEFLATE; the first byte tells them apart (a zlib header has
+ * compression method 8 in its low nibble).
+ */
+async function createDecoder(input: Readable, encoding: BodyEncoding): Promise<Transform | undefined> {
+  const first = await new Promise<Buffer | null>((resolve, reject) => {
+    const onReadable = () => {
+      cleanup();
+      const chunk = input.read() as Buffer | null;
+      if (chunk !== null) input.unshift(chunk);
+      resolve(chunk);
+    };
+    const onEnd = () => {
+      cleanup();
+      resolve(null);
+    };
+    const onError = (error: Error) => {
+      cleanup();
+      reject(error);
+    };
+    const cleanup = () => {
+      input.off("readable", onReadable);
+      input.off("end", onEnd);
+      input.off("error", onError);
+    };
+    input.once("readable", onReadable);
+    input.once("end", onEnd);
+    input.once("error", onError);
+  });
+  if (first === null || first.byteLength === 0) return undefined;
+  if (encoding === "gzip") return createGunzip();
+  if (encoding === "br") return createBrotliDecompress();
+  return (first[0]! & 0x0f) === 8 ? createInflate() : createInflateRaw();
 }
 
 function prettyJson(text: string): string {

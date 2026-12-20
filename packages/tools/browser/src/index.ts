@@ -28,11 +28,13 @@
  * ```
  */
 import { fileURLToPath } from "node:url";
-import { definePackage, type PackageInstance, type ToolDefinition } from "@arnilo/prism";
+import { definePackage, type PackageInstance, type ToolCallDecision, type ToolCallHookPayload, type ToolDefinition } from "@arnilo/prism";
 import manifest from "../../package.json" with { type: "json" };
 
 import { type ToolsBrowserConfig, toolsBrowserConfigSchema } from "./config.js";
-import { createBrowserManager } from "./manager.js";
+import type { DownloadMetadata } from "./downloads.js";
+import { BrowserError } from "./errors.js";
+import { type BrowserManager, createBrowserManager } from "./manager.js";
 import type { BrowserNetworkPolicy } from "./network.js";
 import { createBrowserTools } from "./tools.js";
 import type { PlaywrightBrowser } from "./types.js";
@@ -63,6 +65,43 @@ function originPolicy(allowOrigins: readonly string[]): BrowserNetworkPolicy["va
     }),
   );
   return (url: URL): boolean => allowed.has(url.origin);
+}
+
+/** The ask text for a release: sanitised name, size and hash prefix; never file content. */
+function downloadReleaseAsk(download: { readonly suggestedName: string; readonly bytes: number; readonly sha256: string }): string {
+  return `release download ${download.suggestedName} (${download.bytes} bytes, sha256 ${download.sha256.slice(0, 12)}) from quarantine`;
+}
+
+/**
+ * The release gate in package mode: `download_release` asks at `tool.call` (approval package,
+ * `host.ui` confirm, or a suspension decide), and the manager's `approveRelease` then releases only
+ * a download that call asked about. The pin closes the gap where a call without `downloadId` asked
+ * about one download and a newer one finished before the tool ran.
+ */
+function createReleaseGate(manager: () => BrowserManager | undefined) {
+  const asked = new Set<string>();
+  const hook = (payload: ToolCallHookPayload): ToolCallDecision | undefined => {
+    if (payload.name !== "browser_act" || payload.args.action !== "download_release") return undefined;
+    const live = manager();
+    if (live === undefined || !live.hasSession(payload.sessionId)) return undefined;
+    const downloads = live.listDownloads(payload.sessionId);
+    const id = typeof payload.args.downloadId === "string" ? payload.args.downloadId : downloads.at(-1)?.downloadId;
+    const item = downloads.find((download) => download.downloadId === id);
+    // Unknown or already released: nothing leaves quarantine on this call, and the tool reports why.
+    if (item === undefined || item.released) return undefined;
+    asked.add(item.downloadId);
+    return { ask: downloadReleaseAsk(item) };
+  };
+  const approveRelease = (meta: DownloadMetadata): boolean => {
+    if (!asked.delete(meta.downloadId)) {
+      throw new BrowserError(
+        "ERR_PRISM_BROWSER_ARTIFACT",
+        `download ${meta.downloadId} was not asked about; call download_release again with its downloadId`,
+      );
+    }
+    return true;
+  };
+  return { hook, approveRelease };
 }
 
 function networkPolicyOf(config: ToolsBrowserConfig): BrowserNetworkPolicy {
@@ -109,31 +148,58 @@ const definition = definePackage<ToolsBrowserConfig>({
       return;
     }
 
-    if (prism.config.directEgress === true) {
-      prism.status.note(
-        "warn",
-        "browser: directEgress is on; requests leave this host without a proxy, and private addresses reached through DNS are not blocked",
-      );
-    }
-    const uploadRoots = prism.config.uploadRoots;
-    const quarantine = prism.config.quarantine;
-    const manager = createBrowserManager({
-      browser,
-      networkPolicy: networkPolicyOf(prism.config),
-      cdp: { mode: prism.config.cdp ?? "auto" },
-      ...(prism.config.limits !== undefined ? { limits: prism.config.limits } : {}),
-      ...(uploadRoots !== undefined && uploadRoots.length > 0 ? { uploads: { roots: uploadRoots } } : {}),
-      ...(quarantine !== undefined ? { downloads: { quarantine } } : {}),
-    });
-    const tools: readonly ToolDefinition[] = createBrowserTools({ manager });
-    for (const tool of tools) prism.tools.register(tool);
-    // A context lasts for the session: it closes with the session (and after idleSessionTtlMs idle).
-    prism.hooks.on("session.closed", (event) => manager.closeSession(event.sessionId), { id: "browser-session" });
+    // Every step after the launch runs here: a throw closes the launched browser before it propagates.
+    let current = browser;
+    let disposed = false;
+    let manager: BrowserManager | undefined;
+    try {
+      if (prism.config.directEgress === true) {
+        prism.status.note(
+          "warn",
+          "browser: directEgress is on; requests leave this host without a proxy, and private addresses reached through DNS are not blocked",
+        );
+      }
+      const uploadRoots = prism.config.uploadRoots;
+      const quarantine = prism.config.quarantine;
+      const releaseGate = createReleaseGate(() => manager);
+      // After a crash the next browser_open relaunches with the same options; the crashed process is closed.
+      const relaunch = async (): Promise<PlaywrightBrowser> => {
+        void Promise.resolve(current.close?.()).catch(() => undefined);
+        const next = await chromium.launch(launchOptions);
+        if (disposed) {
+          await Promise.resolve(next.close?.()).catch(() => undefined);
+          throw new BrowserError("ERR_PRISM_BROWSER_CLOSED", "the browser package was disposed");
+        }
+        current = next;
+        return next;
+      };
+      const live = createBrowserManager({
+        browser,
+        relaunch,
+        networkPolicy: networkPolicyOf(prism.config),
+        cdp: { mode: prism.config.cdp ?? "auto" },
+        ...(prism.config.limits !== undefined ? { limits: prism.config.limits } : {}),
+        ...(uploadRoots !== undefined && uploadRoots.length > 0 ? { uploads: { roots: uploadRoots } } : {}),
+        ...(quarantine !== undefined ? { downloads: { quarantine, approveRelease: releaseGate.approveRelease } } : {}),
+      });
+      manager = live;
+      const tools: readonly ToolDefinition[] = createBrowserTools({ manager: live });
+      for (const tool of tools) prism.tools.register(tool);
+      // A file leaves quarantine only after the kernel's ask: an approval package, host.ui, or a suspension.
+      if (quarantine !== undefined) prism.hooks.on("tool.call", releaseGate.hook, { id: "download-release" });
+      // A context lasts for the session: it closes with the session (and after idleSessionTtlMs idle).
+      prism.hooks.on("session.closed", (event) => live.closeSession(event.sessionId), { id: "browser-session" });
 
-    prism.onDispose(async () => {
-      await manager.close();
-      await browser.close?.();
-    });
+      prism.onDispose(async () => {
+        disposed = true;
+        await live.close();
+        await current.close?.();
+      });
+    } catch (error) {
+      await manager?.close().catch(() => undefined);
+      await Promise.resolve(browser.close?.()).catch(() => undefined);
+      throw error;
+    }
   },
 });
 

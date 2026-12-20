@@ -15,7 +15,9 @@ export const USAGE = `Usage: prism-host-builder <command>
 Commands:
   info        Print the Prism version and the size of each shipped index.
   install     Copy the skill into a coding agent's project directory, and optionally add the MCP server.
-  mcp         Serve the lookup tools, docs resources and prompts over stdio (read-only).
+  mcp         Serve the lookup tools, docs resources and prompts over stdio. The lookups only read; the check
+              tools (prism_inspect_host, prism_check_package, prism_check_manifest) run the host's code in a
+              bounded child process, for the --entry/--package targets given at start only.
   help        Print this message.
 
 Options:
@@ -34,7 +36,7 @@ mcp options:
   --entry <file>#<export>   An async function returning an Agent, for prism_inspect_host. Repeatable. Runs the host's code.
   --package <file>#<export> A package factory or definition, for prism_check_package. Repeatable. Runs the package's code.
   --trust-project           Let prism_check_manifest import project-scope packages, as prism verify --trust-project does.
-  --check-timeout <seconds> Per-check time limit (default 30, at most 120).
+  --check-timeout <seconds> Per-check time limit, 1 to 120 (default 30).
   --pass-env <NAME>         Let the check child see this variable. Repeatable. Only PATH, HOME, TMPDIR and PRISM_HOME pass by default.
 `;
 
@@ -97,7 +99,7 @@ async function mcp(args: readonly string[]): Promise<number> {
         passEnv.push(value);
       } else {
         const seconds = Number(value);
-        if (!Number.isFinite(seconds) || seconds <= 0 || seconds > 120)
+        if (!Number.isFinite(seconds) || seconds < 1 || seconds > 120)
           return usageError("--check-timeout needs a number of seconds from 1 to 120");
         checkTimeoutSeconds = seconds;
       }

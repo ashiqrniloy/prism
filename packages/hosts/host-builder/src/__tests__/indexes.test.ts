@@ -1,9 +1,11 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { HostBuilderError, loadHostBuilderIndex, readExampleSource } from "../index.js";
+import { hostBuilderIndexVersion } from "../indexes.js";
 
 describe("host-builder indexes", () => {
   it("loads the shipped indexes lazily and describes the kernel", async () => {
@@ -46,6 +48,49 @@ describe("host-builder indexes", () => {
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "api.json"), '{"packages":[]}');
       await assert.rejects(loadHostBuilderIndex("api", { dataDir: dir }), /no schemaVersion 1 header/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("tampered_index_is_refused: a body that no longer hashes to contentHash fails with ERR_PRISM_HOST_BUILDER_INDEX", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "prism-host-builder-"));
+    const shipped = fileURLToPath(new URL("../../data/", import.meta.url));
+    try {
+      for (const name of ["api", "errors", "examples"]) copyFileSync(join(shipped, `${name}.json`), join(dir, `${name}.json`));
+      assert.equal((await loadHostBuilderIndex("errors", { dataDir: dir })).schemaVersion, 1, "an untouched copy loads");
+      const text = readFileSync(join(dir, "api.json"), "utf8");
+      assert.ok(text.includes('"createAgent"'));
+      writeFileSync(join(dir, "api.json"), text.replace('"createAgent"', '"createAgentX"'));
+      await assert.rejects(
+        loadHostBuilderIndex("api", { dataDir: dir }),
+        (error: unknown) =>
+          error instanceof HostBuilderError &&
+          error.code === "ERR_PRISM_HOST_BUILDER_INDEX" &&
+          /does not match its contentHash/.test(error.message),
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("indexes written for different Prism versions are refused", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "prism-host-builder-"));
+    const shipped = fileURLToPath(new URL("../../data/", import.meta.url));
+    try {
+      for (const name of ["api", "errors", "examples"]) copyFileSync(join(shipped, `${name}.json`), join(dir, `${name}.json`));
+      const version = await hostBuilderIndexVersion({ dataDir: dir });
+      assert.equal(version, (await loadHostBuilderIndex("api")).prismVersion);
+      const other = mkdtempSync(join(tmpdir(), "prism-host-builder-"));
+      try {
+        for (const name of ["api", "errors", "examples"]) copyFileSync(join(dir, `${name}.json`), join(other, `${name}.json`));
+        // The version is a header field, outside the hashed body, so this copy still passes its hash check.
+        const errors = readFileSync(join(other, "errors.json"), "utf8").replace(`"prismVersion": "${version}"`, '"prismVersion": "0.0.1"');
+        writeFileSync(join(other, "errors.json"), errors);
+        await assert.rejects(hostBuilderIndexVersion({ dataDir: other }), /errors 0\.0\.1/);
+      } finally {
+        rmSync(other, { recursive: true, force: true });
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

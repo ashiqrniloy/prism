@@ -486,8 +486,8 @@ export function jsonRpcResult(id: JsonRpcId | null, result: unknown): string {
   return JSON.stringify({ jsonrpc: "2.0", id, result });
 }
 
-export function jsonRpcError(id: JsonRpcId | null, error: A2AError): string {
-  return JSON.stringify({ jsonrpc: "2.0", id, error: { code: error.code, message: error.message } });
+export function jsonRpcError(id: JsonRpcId | null, error: A2AError, data?: Readonly<Record<string, unknown>>): string {
+  return JSON.stringify({ jsonrpc: "2.0", id, error: { code: error.code, message: error.message, ...(data ? { data } : {}) } });
 }
 
 /** RFC 8785 (JCS) canonical JSON: sorted keys by UTF-16 code unit, ECMAScript number and string forms. */

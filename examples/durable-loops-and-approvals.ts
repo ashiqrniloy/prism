@@ -14,7 +14,7 @@ import { providerPackage } from "@arnilo/prism/provider-kit";
  * Network-free Phase 8 demo: a durable custom loop with per-run state + parallel batch approvals.
  * The loop declares `state: "run"`, records its state with `run.checkpoint`, and reads it back from
  * `run.restored` on resume, so one strategy object can serve any number of concurrent runs.
- * Run: npm run build:core && node examples/durable-loops-and-approvals.ts
+ * Run: bun examples/durable-loops-and-approvals.ts
  */
 export async function demo(): Promise<Record<string, unknown>> {
   const observed: { restored?: JsonValue; turns: number } = { turns: 0 };

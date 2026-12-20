@@ -1,7 +1,6 @@
-import type { Agent, AgentEvent, LoopStrategy, Session, SessionStore, ToolDefinition } from "@arnilo/prism";
+import type { Agent, AgentEvent, LoopStrategy, ProviderEvent, Session, SessionStore, ToolDefinition } from "@arnilo/prism";
 import { createAgent, createMemorySessionStore } from "@arnilo/prism";
 import { mockProvider, providerDone, providerTextDelta, providerToolCall, toolCallContent } from "@arnilo/prism/testing";
-import type { ProviderEvent } from "@arnilo/prism";
 import type { ToolsResearchConfig } from "../config.js";
 import toolsResearch from "../index.js";
 
@@ -20,6 +19,23 @@ export function fetchTool(name = "web_fetch"): ToolDefinition {
         name,
         value: { url, title: "T", markdown: "body" },
         content: [{ type: "text", text: "fetched" }],
+      };
+    },
+  };
+}
+
+export function searchTool(): ToolDefinition {
+  return {
+    name: "web_search",
+    description: "Fixture search.",
+    effects: ["network"],
+    parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+    async execute(_args, context) {
+      return {
+        toolCallId: context.toolCallId,
+        name: "web_search",
+        value: { results: [{ url: "https://a.test/one", title: "One" }] },
+        content: [{ type: "text", text: "results" }],
       };
     },
   };
@@ -56,6 +72,7 @@ export async function researchAgent(options: {
   readonly script: readonly (readonly ProviderEvent[])[];
   readonly tools?: readonly ToolDefinition[];
   readonly loop?: LoopStrategy;
+  readonly limits?: { readonly maxContinuations?: number };
 }): Promise<ResearchRun> {
   const store = createMemorySessionStore();
   let turns = 0;
@@ -63,6 +80,7 @@ export async function researchAgent(options: {
     model: MODEL,
     slots: { store, ...(options.loop === undefined ? {} : { loop: options.loop }) },
     tools: { add: [...(options.tools ?? [])] },
+    ...(options.limits === undefined ? {} : { limits: options.limits }),
     packages: [
       mockProvider(options.script, {
         onRequest: () => {
@@ -92,6 +110,10 @@ export async function researchAgent(options: {
 
 export function fetchCall(id: string, url: string) {
   return providerToolCall(toolCallContent(id, "web_fetch", { url }));
+}
+
+export function searchCall(id: string, query: string) {
+  return providerToolCall(toolCallContent(id, "web_search", { query }));
 }
 
 export function textTurn(text: string): readonly ProviderEvent[] {

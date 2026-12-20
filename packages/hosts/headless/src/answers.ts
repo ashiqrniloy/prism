@@ -16,24 +16,80 @@ export interface AnswerQuery {
   readonly limit?: number;
 }
 
+type StoredAnswer = RoutedAnswer & { readonly seq: number; readonly key: string };
+
+const NAMESPACE = "headless.answers";
+const byOrder = (a: { at: string; seq: number }, b: { at: string; seq: number }) => a.at.localeCompare(b.at) || a.seq - b.seq;
+
 export function createAnswerLog(maxAnswers: number, store?: CheckpointStore, ownership: OwnershipScope = {}) {
   const scope = { tenantId: ownership.tenantId, accountId: ownership.accountId, userId: ownership.userId };
   const memory: RoutedAnswer[] = [];
   let sequence = 0;
   let lateWrite: Promise<void> = Promise.resolve();
   let lateFailure: unknown;
+  // This scope's durable keys, oldest first. Read once from the store (pruning what is past the bound),
+  // then kept in step with each write, so a record costs one write and at most one delete.
+  let retained: Promise<string[]> | undefined;
+
+  /** This scope's stored rows, oldest first, read in pages of `maxAnswers`. */
+  const storedRows = async (checkpoints: CheckpointStore): Promise<StoredAnswer[]> => {
+    const rows: StoredAnswer[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await checkpoints.listCheckpoints({
+        ...scope,
+        namespace: NAMESPACE,
+        limit: maxAnswers,
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+      for (const row of page.items) {
+        // An omitted ownership field is a wildcard in listCheckpoints, so check exact scope here.
+        if (row.tenantId !== scope.tenantId || row.accountId !== scope.accountId || row.userId !== scope.userId) continue;
+        const value = row.value as RoutedAnswer & { seq?: number };
+        rows.push({
+          key: row.key,
+          route: value.route,
+          kind: value.kind,
+          status: value.status,
+          at: value.at,
+          seq: value.seq ?? 0,
+          ...(value.sessionId === undefined ? {} : { sessionId: value.sessionId }),
+          ...(value.approvalId === undefined ? {} : { approvalId: value.approvalId }),
+        });
+      }
+      cursor = page.nextCursor;
+    } while (cursor !== undefined);
+    return rows.sort(byOrder);
+  };
+  const prune = async (checkpoints: CheckpointStore, keys: string[]): Promise<void> => {
+    while (keys.length > maxAnswers) {
+      const key = keys.shift() as string;
+      await checkpoints.deleteCheckpoint({ ...scope, namespace: NAMESPACE, key });
+    }
+  };
+  const retainedKeys = (checkpoints: CheckpointStore): Promise<string[]> => {
+    retained ??= (async () => {
+      const keys = (await storedRows(checkpoints)).map((row) => row.key);
+      await prune(checkpoints, keys);
+      return keys;
+    })().catch((error) => {
+      retained = undefined;
+      throw error;
+    });
+    return retained;
+  };
+
   const record = async (answer: RoutedAnswer): Promise<void> => {
     // The offer order is the contract; `at` alone ties within a millisecond, so store a sequence too.
     const ordered = { ...answer, seq: (sequence += 1) };
-    if (store)
-      await store.saveCheckpoint({
-        ...scope,
-        namespace: "headless.answers",
-        key: crypto.randomUUID(),
-        version: 1,
-        expectedVersion: 0,
-        value: ordered,
-      });
+    if (store) {
+      const keys = await retainedKeys(store);
+      const key = crypto.randomUUID();
+      await store.saveCheckpoint({ ...scope, namespace: NAMESPACE, key, version: 1, expectedVersion: 0, value: ordered });
+      keys.push(key);
+      // Durable storage keeps the newest `maxAnswers` rows of this scope, like the in-memory log.
+      await prune(store, keys);
+    }
     memory.push(Object.freeze({ ...answer }));
     if (memory.length > maxAnswers) memory.splice(0, memory.length - maxAnswers);
   };
@@ -50,38 +106,10 @@ export function createAnswerLog(maxAnswers: number, store?: CheckpointStore, own
       await lateWrite;
       if (lateFailure !== undefined) throw lateFailure;
       const limit = query.limit === undefined ? maxAnswers : Math.min(answerLimit(query.limit), maxAnswers);
-      let rows: (RoutedAnswer & { seq: number })[] = memory.map((row, index) => ({ ...row, seq: index }));
-      if (store) {
-        rows = [];
-        let cursor: string | undefined;
-        do {
-          const page = await store.listCheckpoints({
-            ...scope,
-            namespace: "headless.answers",
-            limit: maxAnswers,
-            ...(cursor === undefined ? {} : { cursor }),
-          });
-          for (const row of page.items) {
-            // An omitted ownership field is a wildcard in listCheckpoints, so check exact scope here.
-            if (row.tenantId !== scope.tenantId || row.accountId !== scope.accountId || row.userId !== scope.userId) continue;
-            const value = row.value as RoutedAnswer & { seq?: number };
-            rows.push({
-              route: value.route,
-              kind: value.kind,
-              status: value.status,
-              at: value.at,
-              seq: value.seq ?? 0,
-              ...(value.sessionId === undefined ? {} : { sessionId: value.sessionId }),
-              ...(value.approvalId === undefined ? {} : { approvalId: value.approvalId }),
-            });
-          }
-          rows = rows.filter((row) => query.sessionId === undefined || row.sessionId === query.sessionId);
-          rows.sort((a, b) => a.at.localeCompare(b.at) || a.seq - b.seq);
-          if (rows.length > limit) rows.splice(0, rows.length - limit);
-          cursor = page.nextCursor;
-        } while (cursor !== undefined);
-        rows.sort((a, b) => a.at.localeCompare(b.at) || a.seq - b.seq);
-      }
+      // Storage holds at most `maxAnswers` rows of this scope, so this read is bounded too.
+      const rows: (RoutedAnswer & { seq: number })[] = store
+        ? (await storedRows(store)).map(({ key: _key, ...row }) => row)
+        : memory.map((row, index) => ({ ...row, seq: index }));
       return rows
         .filter((row) => query.sessionId === undefined || row.sessionId === query.sessionId)
         .slice(-limit)

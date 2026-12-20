@@ -15,11 +15,72 @@ import {
   toolCallContent,
 } from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
+import { createConsultLedger } from "../consult.js";
 import advisor from "../index.js";
 
 const agents: Agent[] = [];
 afterEach(async () => {
   for (const agent of agents.splice(0)) await agent.dispose();
+});
+
+function ledgerFixture() {
+  const hooks = new Map<string, (event: { runId: string }) => void>();
+  const notes: [string, string][] = [];
+  const ledger = createConsultLedger(
+    {
+      hooks: { on: hooks.set.bind(hooks) },
+      status: { note: (level: string, message: string) => notes.push([level, message]) },
+    } as never,
+    1,
+  );
+  return { ledger, notes, emit: (type: string, runId: string) => hooks.get(type)?.({ runId }) };
+}
+
+describe("consult ledger", () => {
+  it("consult_cap_holds_under_seventeen_concurrent_runs", () => {
+    const { ledger } = ledgerFixture();
+    for (let i = 1; i <= 17; i++) assert.ok(ledger.take(`run-${i}`));
+    assert.equal(ledger.take("run-1"), false);
+  });
+
+  it("consult_ledger_entry_dropped_on_run_end", () => {
+    const { ledger, emit } = ledgerFixture();
+    assert.ok(ledger.take("live"));
+    for (const type of ["run.completed", "run.failed"]) {
+      assert.ok(ledger.take(type));
+      ledger.markRevised(type, "key");
+      emit(type, type);
+      assert.equal(ledger.wasRevised(type, "key"), false);
+      assert.ok(ledger.take(type));
+      assert.equal(ledger.take("live"), false);
+    }
+  });
+
+  it("consult_ledger_kept_across_suspension", () => {
+    const { ledger, emit } = ledgerFixture();
+    assert.ok(ledger.take("run"));
+    ledger.markRevised("run", "key");
+    emit("run.suspended", "run");
+    assert.ok(ledger.wasRevised("run", "key"));
+    assert.equal(ledger.take("run"), false);
+  });
+
+  it("warns and drops only the oldest run past the safety bound", () => {
+    const { ledger, notes } = ledgerFixture();
+    for (let i = 0; i < 1024; i++) {
+      assert.ok(ledger.take(String(i)));
+      ledger.markRevised(String(i), "key");
+    }
+    assert.equal(notes.length, 0);
+    assert.ok(ledger.take("overflow"));
+    assert.equal(notes.length, 1);
+    assert.equal(notes[0]?.[0], "warn");
+    assert.match(notes[0]?.[1] ?? "", /1,?024/);
+    assert.equal(ledger.wasRevised("0", "key"), false);
+    assert.ok(ledger.wasRevised("1", "key"));
+    assert.equal(ledger.take("1"), false);
+    assert.ok(ledger.take("0"));
+  });
 });
 
 interface Script {

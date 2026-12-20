@@ -30,7 +30,7 @@ const invokedDirectly = process.argv[1] !== undefined && import.meta.url === pat
 let pgMigrations,
   createPostgresPersistence,
   createSqlitePersistence,
-  ROLLBACK_015_SESSION_OWNER_COLUMNS,
+  ROLLBACK_018_SESSION_SEARCH_ROWID,
   Pool,
   Database,
   expectedStepCount,
@@ -43,16 +43,16 @@ if (invokedDirectly) {
   expectedStepCount = createPersistenceMigrationContract().steps.length;
   pgMigrations = postgres;
   ({ createPostgresPersistence } = postgres);
-  ({ createSqlitePersistence, ROLLBACK_015_SESSION_OWNER_COLUMNS } = await import("@arnilo/prism-extensions/store-sqlite"));
+  ({ createSqlitePersistence, ROLLBACK_018_SESSION_SEARCH_ROWID } = await import("@arnilo/prism-extensions/store-sqlite"));
   Pool = (await import("pg")).Pool;
   Database = (await import("bun:sqlite")).Database;
 }
 
-// 015_session_owner_columns (plan 246 Task 2): both stores backfill the session owner columns (backing up the old
-// values) and add an owner-scoped index. The drill rolls the schema back one version with each store's published
-// rollback (`buildRollback015Ddl` / `ROLLBACK_015_SESSION_OWNER_COLUMNS`), checks the data with raw SQL at the
-// previous shape, then re-applies.
-const LAST_STEP = "015_session_owner_columns";
+// 018_session_search_rowid (Phase 21 Part I Task 10): SQLite adds `prism_session_search_rowid`, the FTS5 rowid
+// map a session delete reads instead of scanning the search table; PostgreSQL changes nothing. The drill rolls
+// the schema back one version with each store's published rollback (`buildRollback018Ddl` /
+// `ROLLBACK_018_SESSION_SEARCH_ROWID`), checks the data with raw SQL at the previous shape, then re-applies.
+const LAST_STEP = "018_session_search_rowid";
 
 function parseArgs(argv) {
   const args = { selfTest: false, url: undefined };
@@ -109,8 +109,8 @@ async function drillPostgres(url) {
 
     const before = (await store.list(sessionId)).map((entry) => entry.id);
 
-    // Downgrade one version: 015's published rollback (owner values, index, backup table, history row).
-    await pool.query(pgMigrations.buildRollback015Ddl(schema));
+    // Downgrade one version: 018's published rollback (no Postgres object; removes the 018 history row).
+    await pool.query(pgMigrations.buildRollback018Ddl(schema));
     mark("downgrade-last");
 
     // At the previous shape the seeded rows survive.
@@ -165,9 +165,9 @@ async function drillSqlite() {
     store.close();
     steps.push("apply+seed");
 
-    // Downgrade one version (015's published rollback) on the raw handle.
+    // Downgrade one version (018's published rollback: drop the FTS rowid map) on the raw handle.
     const raw = new Database(filename);
-    raw.exec(ROLLBACK_015_SESSION_OWNER_COLUMNS);
+    raw.exec(ROLLBACK_018_SESSION_SEARCH_ROWID);
     assert.equal(raw.prepare("SELECT count(*) AS n FROM prism_migrations WHERE name = ?").get(LAST_STEP).n, 0);
     raw.close();
     steps.push("downgrade-last");
@@ -177,7 +177,16 @@ async function drillSqlite() {
     assert.equal(survived.length, 2, "seeded durable data must survive the downgrade/re-apply");
     await reopened.append({ ...seedEntries("x")[0], id: "drill-post", sessionId, timestamp: "2026-01-01T00:00:02.000Z" });
     assert.equal((await reopened.list(sessionId)).length, 3, "store must work after re-apply");
+    assert.equal(await reopened.deleteSession(sessionId), true, "the re-applied map must serve a session delete");
     reopened.close();
+    const check = new Database(filename);
+    assert.equal(check.prepare("SELECT count(*) AS n FROM prism_session_search_fts").get().n, 0, "the delete must leave no search row");
+    assert.equal(
+      check.prepare("SELECT count(*) AS n FROM prism_session_search_rowid").get().n,
+      0,
+      "the delete must leave no rowid map row",
+    );
+    check.close();
     steps.push("verify-compat+re-apply");
     return { store: "sqlite", steps };
   } finally {

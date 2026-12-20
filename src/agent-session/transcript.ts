@@ -1,4 +1,4 @@
-import type { ContentBlock, Message } from "../contracts-core/content.js";
+import type { ContentBlock, Message, TextContent } from "../contracts-core/content.js";
 import type { SessionEntry } from "../contracts-core/session.js";
 import { rebuildSessionContext } from "../session-stores.js";
 
@@ -201,4 +201,63 @@ export function selectTranscript(entries: readonly SessionEntry[] | readonly Mes
 
 function textOf(message: Message): string {
   return message.content.map((block) => (block.type === "text" ? block.text : "")).join("");
+}
+
+/** How {@link messageText} joins a message's blocks. */
+export interface MessageTextOptions {
+  /** Between text blocks. Default `"\n"`. */
+  readonly separator?: string;
+  /** Stands in for an image block. Default `"[image omitted]"`; `""` drops images. */
+  readonly imagePlaceholder?: string;
+}
+
+/**
+ * The portable text of one message: its text blocks joined by `separator`, an image as
+ * `imagePlaceholder`, every other block (tool calls, results, thinking) dropped, trimmed.
+ */
+export function messageText(message: Message, options: MessageTextOptions = {}): string {
+  const separator = options.separator ?? "\n";
+  const imagePlaceholder = options.imagePlaceholder ?? "[image omitted]";
+  const parts: string[] = [];
+  for (const block of message.content) {
+    const text = block.type === "text" ? block.text : block.type === "image" ? imagePlaceholder : "";
+    if (text.length > 0) parts.push(text);
+  }
+  return parts.join(separator).trim();
+}
+
+/**
+ * A {@link TranscriptSlice} as plain text for a prompt: each summary as
+ * `Summary of earlier conversation:\n…`, then pinned and selected messages as `<role>: <text>`,
+ * parts separated by a blank line. A message with no text is skipped.
+ */
+export function renderTranscript(slice: TranscriptSlice): string {
+  const parts: string[] = [];
+  for (const summary of slice.summaries) parts.push(`Summary of earlier conversation:\n${summary}`);
+  for (const message of [...slice.pinned, ...slice.messages]) {
+    const text = messageText(message);
+    if (text.length > 0) parts.push(`${message.role}: ${text}`);
+  }
+  return parts.join("\n\n");
+}
+
+/**
+ * The newest assistant message in `history`, its content, and its text blocks joined with no separator.
+ * `RunResult.text` is this function's `text`, so a package reading "the last answer" agrees with the kernel.
+ */
+export function finalAssistantMessage(history: readonly Message[]): {
+  readonly message?: Message;
+  readonly content: readonly ContentBlock[];
+  readonly text: string;
+} {
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    const message = history[index]!;
+    if (message.role !== "assistant") continue;
+    const text = message.content
+      .filter((block): block is TextContent => block.type === "text")
+      .map((block) => block.text)
+      .join("");
+    return { message, content: message.content, text };
+  }
+  return { content: [], text: "" };
 }

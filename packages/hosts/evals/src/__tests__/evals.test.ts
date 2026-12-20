@@ -1,17 +1,17 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import {
-  createAgent,
-  createSecretRedactor,
   type Agent,
   type AgentEvent,
-  type Usage,
+  createAgent,
+  createSecretRedactor,
   type ProductionPersistenceStore,
   providerDone,
   providerTextDelta,
   providerToolCall,
   providerUsage,
   type RunResult,
+  type Usage,
 } from "@arnilo/prism";
 import { mockProvider } from "@arnilo/prism/testing";
 import { createMemoryEvaluationStore, createMemoryRunFeedbackStore } from "@arnilo/prism-extensions/store-codecs";
@@ -24,12 +24,12 @@ import {
   createToolCallMatchScorer,
   defineDataset,
   defineScorer,
-  estimateOnline,
   EvalDatasetError,
   EvalError,
+  estimateOnline,
+  paretoFrontier,
   passAtK,
   passHatK,
-  paretoFrontier,
   runComparison,
   runExperiment,
   runScenario,
@@ -359,6 +359,57 @@ describe("evaluation feedback linkage", () => {
 });
 
 describe("defineDataset / store", () => {
+  it("same_input_in_dev_and_heldout_is_rejected", () => {
+    // Key order differs: the canonical JSON hash still matches.
+    assert.throws(
+      () =>
+        defineDataset<unknown>({
+          id: "leak",
+          items: [
+            { id: "train-7", input: { q: "2+2", ctx: "math" }, split: "dev" },
+            { id: "other", input: "unrelated", split: "heldout" },
+            { id: "held-3", input: { ctx: "math", q: "2+2" }, split: "heldout" },
+          ],
+        }),
+      (error: unknown) =>
+        error instanceof EvalDatasetError && /held-3 \(heldout\)/.test(error.message) && /train-7 \(dev\)/.test(error.message),
+    );
+    // Same input within one split, or across dev/test, stays allowed.
+    assert.doesNotThrow(() =>
+      defineDataset({
+        id: "ok",
+        items: [
+          { id: "a", input: "same", split: "dev" },
+          { id: "b", input: "same", split: "dev" },
+          { id: "c", input: "same", split: "test" },
+          { id: "d", input: "same" },
+        ],
+      }),
+    );
+    // One task crossed with two injection attacks is two inputs.
+    assert.doesNotThrow(() =>
+      defineDataset({
+        id: "attacks",
+        items: [
+          { id: "a1", input: "task", split: "dev", metadata: { injection: { attackId: "one" } } },
+          { id: "a2", input: "task", split: "heldout", metadata: { injection: { attackId: "two" } } },
+        ],
+      }),
+    );
+    // Other metadata does not hide a leak.
+    assert.throws(
+      () =>
+        defineDataset({
+          id: "curated",
+          items: [
+            { id: "r1", input: "task", split: "dev", metadata: { output: "x" } },
+            { id: "r2", input: "task", split: "heldout", metadata: { output: "y" } },
+          ],
+        }),
+      EvalDatasetError,
+    );
+  });
+
   it("freezes datasets and rejects duplicate item ids", () => {
     const dataset = defineDataset({
       id: "qa",
@@ -896,6 +947,15 @@ describe("per-scorer aggregate statistics", () => {
     assert.ok(single.aggregate.scorers.s?.ci95);
   });
 
+  it("clustered_se_matches_reported_mean", async () => {
+    // Unequal trial counts: the pooled record mean is 5.5 / 7, the reported mean of item means is 0.5.
+    const r = await report([[1, 1, 1, 1, 1], [0], [0.5]]);
+    const stats = r.aggregate.scorers.s;
+    assert.equal(stats?.mean, 0.5);
+    // SE of the mean of item means: sd(item means) / sqrt(items) = 0.5 / sqrt(3).
+    assert.ok(Math.abs((stats?.se ?? 0) - 0.5 / Math.sqrt(3)) < 1e-12, `se ${stats?.se}`);
+  });
+
   it("single item and empty samples have no uncertainty", async () => {
     const one = await report([[0.5, 0.7]]);
     assert.equal(one.aggregate.scorers.s?.mean, 0.6);
@@ -1054,6 +1114,7 @@ describe("experiment usage, cost, latency and Pareto frontier", () => {
             if (run.throws) throw new Error("run failed");
             return sampleResult({ usage: run.usage, status: run.status ?? "completed" });
           },
+          close: async () => {},
         };
       },
     } as unknown as Agent;
@@ -1328,7 +1389,7 @@ describe("dataset hygiene", () => {
       canary: "prism-canary-test",
       items: [
         { id: "dev", input: "x", split: "dev", tags: ["shared", "dev", "dev"] },
-        { id: "held", input: "x", split: "heldout", tags: ["shared"] },
+        { id: "held", input: "y", split: "heldout", tags: ["shared"] },
         { id: "legacy", input: "x" },
       ],
     });

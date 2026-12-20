@@ -34,6 +34,23 @@ MCP_CLIENT = Path(__file__).with_name("prism_mcp_client.py")
 REMOTE_MCP_CLIENT = "/tmp/prism-mcp-client.py"
 # One line may carry a whole command output or trajectory.
 LINE_LIMIT = 64 * 1024 * 1024
+# Every exec runs non-interactive: no pager or prompt can wait on a terminal nobody reads (gate M-4.1 run 1: `git log`
+# opened /usr/bin/pager in a podman exec and hung 1h42m; Harbor's own exec timeout did not fire under the podman shim).
+EXEC_ENV = {"PAGER": "cat", "GIT_PAGER": "cat", "MANPAGER": "cat", "SYSTEMD_PAGER": "", "LESS": "FRX", "GIT_TERMINAL_PROMPT": "0"}
+# The host-side bound past the requested timeout: the seam answers even when the environment's own timeout does not fire.
+EXEC_GRACE_SEC = 30
+DEFAULT_EXEC_SEC = 600
+
+
+async def bounded_exec(environment: Any, command: str, *, cwd: str | None, timeout_sec: int) -> dict[str, Any]:
+    """One exec with :data:`EXEC_ENV`, answered within ``timeout_sec`` plus :data:`EXEC_GRACE_SEC` whatever happens inside."""
+    try:
+        result = await asyncio.wait_for(
+            environment.exec(command, cwd=cwd, env=dict(EXEC_ENV), timeout_sec=timeout_sec), timeout_sec + EXEC_GRACE_SEC
+        )
+    except asyncio.TimeoutError:
+        return {"stdout": "", "stderr": f"command timed out after {timeout_sec}s", "returnCode": 124}
+    return {"stdout": result.stdout or "", "stderr": result.stderr or "", "returnCode": result.return_code}
 
 from harbor.agents.base import BaseAgent
 from harbor.agents.capabilities import AgentCapabilities
@@ -74,10 +91,8 @@ class PrismTaskAgent(BaseAgent):
     async def _serve(self, request: dict[str, Any], environment: BaseEnvironment) -> dict[str, Any]:
         op = request.get("op")
         if op == "exec":
-            result = await environment.exec(
-                request["command"], cwd=request.get("cwd"), timeout_sec=int(request.get("timeoutSec") or 600)
-            )
-            return {"stdout": result.stdout or "", "stderr": result.stderr or "", "returnCode": result.return_code}
+            timeout = int(request.get("timeoutSec") or DEFAULT_EXEC_SEC)
+            return await bounded_exec(environment, request["command"], cwd=request.get("cwd"), timeout_sec=timeout)
         if op == "mcp":
             servers = {server.name: server for server in self.mcp_servers}
             server = servers.get(request.get("server"))
@@ -85,11 +100,11 @@ class PrismTaskAgent(BaseAgent):
                 return {"error": {"message": f"unknown MCP server {request.get('server')!r}"}}
             encoded = base64.b64encode(json.dumps(request.get("params") or {}).encode()).decode()
             command = " ".join(shlex.quote(part) for part in ["python3", REMOTE_MCP_CLIENT, server.url, request["method"], encoded])
-            result = await environment.exec(command, timeout_sec=int(request.get("timeoutSec") or 600))
+            result = await bounded_exec(environment, command, cwd=None, timeout_sec=int(request.get("timeoutSec") or DEFAULT_EXEC_SEC))
             try:
-                return json.loads(result.stdout or "")
+                return json.loads(result["stdout"])
             except json.JSONDecodeError:
-                return {"error": {"message": f"MCP client exit {result.return_code}: {(result.stderr or '')[-2000:]}"}}
+                return {"error": {"message": f"MCP client exit {result['returnCode']}: {result['stderr'][-2000:]}"}}
         if op == "upload":
             await environment.upload_dir(request["source"], request["target"])
             return {"ok": True}
@@ -155,7 +170,7 @@ def self_check() -> dict[str, Any]:
     run = inspect.signature(Base.run)
     assert list(run.parameters) == ["self", "instruction", "environment", "context"], run
     exec_ = inspect.signature(Env.exec)
-    for name in ("command", "cwd", "timeout_sec"):
+    for name in ("command", "cwd", "env", "timeout_sec"):
         assert name in exec_.parameters, exec_
     assert {"stdout", "stderr", "return_code"} <= set(ExecResult.model_fields), ExecResult.model_fields
     assert {"name", "transport", "url"} <= set(MCPServerConfig.model_fields)

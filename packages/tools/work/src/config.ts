@@ -12,11 +12,16 @@ export interface ToolsWorkOfficeConfig {
 export interface ToolsWorkConnectorConfig {
   /** `env:NAME` or `keyring:NAME`; a literal fails config validation. */
   readonly credential: string;
-  /** CLI binary name or absolute path. Default `m365` / `gws`. */
+  /**
+   * `"cli"` (default) runs the `m365` / `gws` CLI; `"http"` calls Microsoft Graph / the Google APIs
+   * directly with the same credential, and adds `*_file_get`.
+   */
+  readonly transport?: "cli" | "http";
+  /** CLI binary name or absolute path. Default `m365` / `gws`. CLI transport only. */
   readonly binary?: string;
-  /** Host config directory for the CLI. Required together with `identity`. */
+  /** Host config directory for the CLI. Required with the CLI transport. */
   readonly configDir?: string;
-  /** `AgentIdentity` fields as JSON; `verified: true` is added by setup. */
+  /** `AgentIdentity` fields as JSON; `verified: true` is added by setup. Required. */
   readonly identity?: JsonObject;
   /** Provider operations to allow; default is the adapter's default set. */
   readonly allowedOps?: readonly string[];
@@ -35,6 +40,8 @@ export interface ToolsWorkReaderConfig {
   readonly maxBytes?: number;
   readonly maxPages?: number;
   readonly maxTextBytes?: number;
+  /** Deadline in ms for one PDF/Office extraction on the worker pool (default 30,000); the worker is terminated past it. */
+  readonly extractTimeoutMs?: number;
   /** Mistral OCR parser; off by default (one external call per page). */
   readonly ocr?: {
     readonly provider: "mistral";
@@ -79,6 +86,7 @@ const secretString: JsonSchema = {
 
 const connectorProperties: Readonly<Record<string, JsonSchema>> = {
   credential: secretString,
+  transport: { type: "string", enum: ["cli", "http"] },
   binary: { type: "string", minLength: 1, maxLength: 4096 },
   configDir: { type: "string", minLength: 1, maxLength: 4096 },
   identity: { type: "object", additionalProperties: true },
@@ -99,7 +107,7 @@ const connectorObject: JsonSchema = {
 export const toolsWorkConfigSchema: JsonSchema = {
   type: "object",
   properties: {
-    root: { type: "string", minLength: 1, maxLength: 4096 },
+    root: { "x-prism-authority": true, examples: ["/srv/work"], type: "string", minLength: 1, maxLength: 4096 },
     office: {
       type: "object",
       properties: {
@@ -108,6 +116,7 @@ export const toolsWorkConfigSchema: JsonSchema = {
       },
     },
     work: {
+      "x-prism-authority": true,
       type: "object",
       properties: {
         enabled: { type: "boolean", default: true },
@@ -117,6 +126,8 @@ export const toolsWorkConfigSchema: JsonSchema = {
       },
     },
     connectors: {
+      "x-prism-authority": true,
+      examples: [{}],
       type: "object",
       properties: {
         microsoft365: connectorObject,
@@ -124,6 +135,8 @@ export const toolsWorkConfigSchema: JsonSchema = {
       },
     },
     reader: {
+      "x-prism-authority": true,
+      examples: [{}],
       type: "object",
       properties: {
         formats: {
@@ -134,6 +147,7 @@ export const toolsWorkConfigSchema: JsonSchema = {
         maxBytes: { type: "number", minimum: 1 },
         maxPages: { type: "number", minimum: 1 },
         maxTextBytes: { type: "number", minimum: 1 },
+        extractTimeoutMs: { type: "integer", minimum: 1 },
         ocr: {
           type: "object",
           required: ["provider", "apiKey"],
@@ -146,6 +160,6 @@ export const toolsWorkConfigSchema: JsonSchema = {
         },
       },
     },
-    env: { type: "object", additionalProperties: { type: "string", maxLength: 4096 } },
+    env: { "x-prism-authority": true, examples: [{}], type: "object", additionalProperties: { type: "string", maxLength: 4096 } },
   },
 };

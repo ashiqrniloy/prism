@@ -12,11 +12,17 @@ export const A2A_LIMITS = {
   maxStreamEvents: 10_000,
   /** Wall-clock length of one SSE response; the task keeps running and can be resubscribed. */
   maxStreamMs: 120_000,
+  /** Idle milliseconds before a served SSE response sends a keep-alive comment (plan 262 Task 2). */
+  keepAliveMs: 15_000,
+  /** Bytes of one SSE frame `connectA2A` accepts; a larger frame fails `a2a_transport` (plan 262 Task 2). */
+  maxFrameBytes: 1024 * 1024,
   /** Wall-clock length of one task segment (a run or a resume); past it the run is aborted and the task fails. */
   taskTimeoutMs: 120_000,
   /** `TASK_STATE_WORKING` tasks one principal may hold at once. */
   maxConcurrentTasks: 16,
-  /** Tasks the in-process registry keeps; the oldest settled one is evicted first. */
+  /** SSE responses (`SendStreamingMessage`, `SubscribeToTask`) following one task at once; past it 429 (plan 262 Task 9). */
+  maxSubscribersPerTask: 8,
+  /** Tasks the in-process registry keeps; a new task evicts the same principal's oldest settled one, never another's. */
   maxTasks: 1_024,
   /** Contexts (open sessions) kept at once; the least recently used idle one is closed first. */
   maxContexts: 256,

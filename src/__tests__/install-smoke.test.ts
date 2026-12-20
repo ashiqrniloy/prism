@@ -217,10 +217,10 @@ before(() => {
 import assert from "node:assert/strict";
 import {
   createAgent, createSecretRedactor, createToolParameterValidator, createToolRegistry, dispatchToolCall,
-  providerDone, providerTextDelta,
+  providerDone, providerTextDelta, resolveContainedPath,
 } from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
-import { createShellTool, createWriteTool, assertPathInsideRoots } from "@arnilo/prism-tools/coding";
+import { createShellTool, createWriteTool } from "@arnilo/prism-tools/coding";
 import { mapMcpToolsToDefinitions } from "@arnilo/prism-extensions/mcp";
 import { validateJsonSchema } from "@arnilo/prism";
 const createJsonSchemaToolArgumentValidator = () => ({
@@ -256,7 +256,7 @@ const containmentPolicy = ({ roots, readOnly = false }) => ({
   check: async (action) => {
     if (readOnly && action.kind !== "read") return { allowed: false, reason: "read-only" };
     for (const path of action.paths ?? []) {
-      if (!(await assertPathInsideRoots(roots, path))) return { allowed: false, reason: "path outside trusted roots: " + path };
+      if (!(await resolveContainedPath(path, { roots })).ok) return { allowed: false, reason: "path outside trusted roots: " + path };
     }
     if (action.kind === "shell") approvals.push(action.kind);
     return { allowed: true, exclusive: action.kind === "shell" };

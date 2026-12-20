@@ -1,6 +1,6 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { createAgent, providerDone, providerTextDelta, type ProviderRequest } from "@arnilo/prism";
+import { createAgent, type ProviderRequest, providerDone, providerTextDelta } from "@arnilo/prism";
 import { mockProvider } from "@arnilo/prism/testing";
 import { createUserSimulator, defineDataset, runExperiment, runScenario } from "../index.js";
 
@@ -156,6 +156,7 @@ test("simulator_agent_stopped_and_initial_stop", async () => {
         return {
           ...session,
           run: async (...args: Parameters<typeof session.run>) => ({ ...(await session.run(...args)), status: "suspended" as const }),
+          close: () => session.close(),
         };
       },
     };

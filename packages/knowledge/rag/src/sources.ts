@@ -1,6 +1,5 @@
 import { type JsonObject, resolveRedactor } from "@arnilo/prism";
-import type { DeletionPropagationHandler } from "@arnilo/prism-memory-system/core";
-import type { MemoryVectorRecord } from "@arnilo/prism-memory-system/core";
+import type { DeletionPropagationHandler, MemoryVectorRecord } from "@arnilo/prism-memory-system/core";
 import { chunkText } from "./chunk.js";
 import { RagScopeError, RagValidationError } from "./errors.js";
 import { isValidContentHash } from "./hash.js";
@@ -67,13 +66,14 @@ export async function replaceSource(options: ReplaceSourceOptions): Promise<Sour
     "rag.chunk_count": options.chunks.length,
   });
   try {
-    // One read decides the skip; unchanged sources cost zero embeds and zero writes.
+    // One read decides the skip; unchanged sources cost zero embeds and zero writes. A different embedder is a change:
+    // its vectors live in another space, so the rows are rebuilt even when the digest matches.
     const previous = await sourceRecords(options.store, sourceId, scope, options.signal);
     if (
       contentHash &&
       options.skipIfUnchanged !== false &&
       previous.length > 0 &&
-      previous.every((record) => storedDocHash(record) === contentHash)
+      previous.every((record) => storedDocHash(record) === contentHash && record.embedderId === options.embedder.id)
     ) {
       // Incoming stats describe the now-live content even though nothing was rewritten.
       await setStatus("indexed", undefined);

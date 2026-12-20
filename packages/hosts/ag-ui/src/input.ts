@@ -32,7 +32,7 @@ export function parseAgUiInput(value: unknown, limits: ResolvedAgUiLimits): Pars
 
   assertBoundedJson(input.state, limits.maxStateBytes, limits, "state");
   assertBoundedJson(input.forwardedProps, limits.maxStateBytes, limits, "forwardedProps");
-  assertBoundedJson(input.messages, limits.maxInputTextBytes, limits, "messages");
+  assertMessageBounds(input.messages, limits);
   assertBoundedJson(input.tools, limits.maxInputToolBytes, limits, "tools");
   assertBoundedJson(input.context, limits.maxInputContextBytes, limits, "context");
   assertBoundedJson(input.resume ?? [], limits.maxStateBytes, limits, "resume");
@@ -69,13 +69,25 @@ export function defaultAgUiInput(input: ParsedAgUiInput, limits: ResolvedAgUiLim
   return userText;
 }
 
-/** Bounded JSON check shared by untrusted input and host output projectors. */
+/**
+ * Each message is bounded on its own (`maxJsonProperties`, `maxInputTextBytes`, depth, array items), so a normal chat
+ * history is not refused by one shared property count (HP-05); `maxInputTotalBytes` bounds all of them together.
+ */
+function assertMessageBounds(messages: readonly AgUiMessage[], limits: ResolvedAgUiLimits): void {
+  let total = 2; // "[" and "]"
+  for (const [index, message] of messages.entries()) {
+    total += assertBoundedJson(message, limits.maxInputTextBytes, limits, `messages[${index}]`) + (index === 0 ? 0 : 1);
+    if (total > limits.maxInputTotalBytes) throw new AgUiError("ERR_PRISM_AG_UI_LIMIT", "messages exceed maxInputTotalBytes");
+  }
+}
+
+/** Bounded JSON check shared by untrusted input and host output projectors. Returns the value's serialized UTF-8 bytes. */
 export function assertBoundedJson(
   value: unknown,
   maxBytes: number,
   limits: Pick<ResolvedAgUiLimits, "maxJsonDepth" | "maxJsonProperties" | "maxJsonArrayItems">,
   name: string,
-): void {
+): number {
   let properties = 0;
   const visit = (current: unknown, depth: number): void => {
     if (depth > limits.maxJsonDepth) throw new AgUiError("ERR_PRISM_AG_UI_LIMIT", `${name} exceeds maxJsonDepth`);
@@ -113,7 +125,9 @@ export function assertBoundedJson(
     throw new AgUiError("ERR_PRISM_AG_UI_INPUT", `${name} must be JSON-serializable`);
   }
   if (serialized === undefined) throw new AgUiError("ERR_PRISM_AG_UI_INPUT", `${name} must be JSON-serializable`);
-  if (Buffer.byteLength(serialized, "utf8") > maxBytes) throw new AgUiError("ERR_PRISM_AG_UI_LIMIT", `${name} exceeds byte limit`);
+  const bytes = Buffer.byteLength(serialized, "utf8");
+  if (bytes > maxBytes) throw new AgUiError("ERR_PRISM_AG_UI_LIMIT", `${name} exceeds byte limit`);
+  return bytes;
 }
 
 function textContent(content: unknown): string {

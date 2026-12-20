@@ -1,12 +1,13 @@
 import type { JsonObject } from "../contracts.js";
+import { mergeJson as mergeConfig } from "../json-safe.js";
 import type { Capability } from "../packages/capabilities.js";
-import { merge as mergeConfig, resolvePackageConfig } from "../packages/config.js";
+import { resolvePackageConfig } from "../packages/config.js";
 import { PackageLoadError } from "../packages/errors.js";
 import { SLOT_NAMES, type SlotName } from "../slots/index.js";
 import { importDefinition } from "./definition.js";
 import { type ManifestConfigErrorCode, ManifestError } from "./errors.js";
 import type { ManifestRecord, ManifestScope, PrismManifestV1 } from "./format.js";
-import { verifyInstalled } from "./integrity.js";
+import { createClosureHashContext, verifyInstalled } from "./integrity.js";
 import { type MergedManifest, mergeManifestScopes, type ResolvedManifestEntry } from "./merge.js";
 import { EMPTY_MANIFEST, readManifest, type ScopeDirs, scopeDirs, writeManifest } from "./store.js";
 
@@ -66,6 +67,15 @@ export interface VerifyOptions extends MaintainLocation {
   readonly trustProject?: () => boolean | Promise<boolean>;
 }
 
+export interface ConfigureOptions extends MaintainOptions {
+  /**
+   * Asked before importing an entry installed in project scope (its module runs to read the config schema).
+   * Anything but `true` fails as `trust_required` and nothing is imported or written; a throw fails as
+   * `trust_failed`. Entries installed in user scope never ask.
+   */
+  readonly trustProject?: () => boolean | Promise<boolean>;
+}
+
 interface Scopes {
   readonly dirs: Record<ManifestScope, ScopeDirs>;
   readonly manifests: Record<ManifestScope, PrismManifestV1 | undefined>;
@@ -121,14 +131,20 @@ async function definitionOf(entry: ResolvedManifestEntry, scopes: Scopes) {
 
 function checkConfig(
   definition: Awaited<ReturnType<typeof definitionOf>>,
-  entry: { readonly name: string; readonly config?: JsonObject | undefined },
+  entry: {
+    readonly name: string;
+    readonly config?: JsonObject | undefined;
+    readonly scopes?: Readonly<Record<string, "user" | "project">> | undefined;
+  },
   scope: ManifestScope,
 ): void {
   try {
-    resolvePackageConfig(definition, { manifest: entry.config ?? {} });
+    // Per-key scopes, so a user-scope authority key passes and a project-scope one is refused.
+    resolvePackageConfig(definition, { manifest: entry.config ?? {}, ...(entry.scopes ? { manifestScopes: entry.scopes } : {}) });
   } catch (error) {
     if (!(error instanceof PackageLoadError)) throw error;
-    throw new ManifestError(error.code as ManifestConfigErrorCode, error.message, {
+    const hint = error.code === "config_scope_denied" ? " Set it with --user or in host code." : "";
+    throw new ManifestError(error.code as ManifestConfigErrorCode, `${error.message}${hint}`, {
       scope,
       package: entry.name,
       ...(error.path !== undefined ? { field: error.path } : {}),
@@ -139,10 +155,12 @@ function checkConfig(
 /**
  * Merges `patch` into the entry's `config` in `scope`. The package's definition is imported (its module runs,
  * `setup` does not) and the merged result is validated against its schema, so an unknown key, a schema
- * violation, or a literal in an `x-prism-secret` field is refused before anything is written. In project
- * scope a package installed only in user scope gets an override entry that carries just the patch.
+ * violation, a literal in an `x-prism-secret` field, or an `x-prism-authority` key set in project scope
+ * (`config_scope_denied`) is refused before anything is written. In project
+ * scope a package installed only in user scope gets an override entry that carries just the patch. A package
+ * installed in project scope is imported only if `trustProject` answers `true` (`trust_required` otherwise).
  */
-export async function configure(name: string, patch: JsonObject, options: MaintainOptions): Promise<void> {
+export async function configure(name: string, patch: JsonObject, options: ConfigureOptions): Promise<void> {
   if (typeof patch !== "object" || patch === null || Array.isArray(patch)) {
     throw new ManifestError("config_invalid", `Config patch for ${name.slice(0, 64)} must be an object.`, {
       scope: options.scope,
@@ -155,12 +173,26 @@ export async function configure(name: string, patch: JsonObject, options: Mainta
   if (own === undefined && options.scope === "user") throw missing(name, options.scope);
   const before = mergeScopes(scopes.dirs, scopes.manifests).packages.find((entry) => entry.name === name);
   if (before === undefined) throw missing(name, options.scope);
+  if (before.scope === "project") {
+    let trusted: boolean;
+    try {
+      trusted = (await options.trustProject?.()) === true;
+    } catch {
+      throw new ManifestError("trust_failed", "The host's trustProject callback threw.", { scope: options.scope, package: name });
+    }
+    if (!trusted) {
+      throw new ManifestError("trust_required", `Configuring ${name.slice(0, 64)} imports project code; re-run with --trust-project.`, {
+        scope: options.scope,
+        package: name,
+      });
+    }
+  }
 
   const definition = await definitionOf(before, scopes);
   const record: ManifestRecord = { ...(own ?? { name }), config: mergeConfig(own?.config ?? {}, patch) };
   const next = withRecord(current, record);
   const after = mergeScopes(scopes.dirs, { ...scopes.manifests, [options.scope]: next }).packages.find((entry) => entry.name === name);
-  checkConfig(definition, { name, config: after?.config }, options.scope);
+  checkConfig(definition, { name, config: after?.config, scopes: after?.scopes }, options.scope);
   await commit(options, scopes, next);
 }
 
@@ -243,11 +275,12 @@ export async function verify(options: VerifyOptions = {}): Promise<VerifyResult[
 
   const results: VerifyResult[] = [];
   const cache = new Map<string, Promise<string>>();
+  const context = createClosureHashContext();
   for (const entry of merged.packages) {
     const issues: VerifyIssue[] = [];
     let configChecked = false;
     try {
-      await verifyInstalled(entry, scopes.dirs[entry.scope].packagesDir, entry.scope, { cache });
+      await verifyInstalled(entry, scopes.dirs[entry.scope].packagesDir, entry.scope, { cache, context });
       if (entry.enabled && (entry.scope === "user" || (await trusted()))) {
         configChecked = true;
         const definition = await importDefinition(scopes.dirs[entry.scope].packagesDir, entry, entry.scope);

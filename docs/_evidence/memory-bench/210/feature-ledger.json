@@ -40,10 +40,10 @@
       "safety-proven": 17
     },
     "surface": {
-      "config": 262,
+      "config": 274,
       "kinds": 8,
       "tools": 7,
-      "commands": 18
+      "commands": 19
     }
   },
   "candidates": {
@@ -1892,7 +1892,7 @@
     {
       "id": "lifecycle.duplicate-merge",
       "group": "lifecycle",
-      "name": "Duplicate merging (Dice)",
+      "name": "Duplicate merging (Dice; Sleep's conflicts job and the forget job's capacity step)",
       "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
@@ -1920,7 +1920,12 @@
         "cost"
       ],
       "evidence": [],
-      "tests": [],
+      "tests": [
+        {
+          "file": "packages/memory/system/src/sleep/__tests__/conflicts.test.ts",
+          "name": "near_duplicates_merge_with_lineage_and_no_call"
+        }
+      ],
       "mechanism": {
         "verdict": "works",
         "fires": 1,
@@ -1930,7 +1935,7 @@
         "rare": true
       },
       "status": "unmeasured",
-      "statusBasis": "No development row.",
+      "statusBasis": "No development row. Plan 221 Task 3 runs it in Sleep's conflicts job on every changed note, with lineage (mergedFrom).",
       "candidate": true
     },
     {
@@ -2027,13 +2032,14 @@
     {
       "id": "lifecycle.maintain",
       "group": "lifecycle",
-      "name": "memory:maintain and memory:lifecycle (lifecycle passes and report)",
+      "name": "memory:sleep's forget job (the retired memory:maintain) and memory:lifecycle (lifecycle passes and report)",
       "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [],
         "kinds": [],
         "tools": [],
         "commands": [
+          "memory:sleep",
           "memory:maintain",
           "memory:lifecycle"
         ]
@@ -2064,7 +2070,7 @@
       "tests": [
         {
           "file": "packages/memory/system/src/ltm/__tests__/maintain.test.ts",
-          "name": "maintain_without_scan_fails_closed_and_recall_still_works"
+          "name": "forget_without_scan_fails_closed_and_recall_still_works"
         }
       ],
       "mechanism": {
@@ -3093,9 +3099,7 @@
       },
       "default": {
         "ref": "scripts/memory-bench/defaults.json#defaults.fabric.delivery.priming.scope",
-        "value": {
-          "maxTokens": 400
-        }
+        "value": false
       },
       "presets": {
         "conversational": "not-set-by-preset",
@@ -4918,35 +4922,98 @@
     {
       "id": "om.sleep",
       "group": "om",
-      "name": "Sleep component (no-op until plan 221)",
+      "name": "Sleep component: the offline runner (memory:sleep, memory.system.sleep), cursors, leases, budgets",
       "owner": "@arnilo/prism-memory-system",
       "surface": {
         "config": [
-          "om:sleep"
+          "om:sleep",
+          "om:sleep.model",
+          "om:sleep.maxModelCalls",
+          "om:sleep.maxMillis",
+          "om:sleep.jobs",
+          "om:sleep.semanticize",
+          "om:sleep.semanticize.minEpisodes",
+          "om:sleep.semanticize.maxClustersPerRun",
+          "om:sleep.procedures",
+          "om:sleep.procedures.minEpisodes",
+          "om:sleep.procedures.maxClustersPerRun",
+          "om:sleep.triggers",
+          "om:sleep.triggers.minPairings"
         ],
         "kinds": [],
         "tools": [],
-        "commands": []
+        "commands": [
+          "memory:sleep"
+        ]
       },
       "default": {
-        "text": "off (plan 216 Task 6: a no-op component with no fields)"
+        "text": "off; on: every job (forget, conflicts, semanticize, procedures, triggers, skills), maxModelCalls 40, maxMillis 600000, the agent's model; semanticize and procedures minEpisodes 3, maxClustersPerRun 8; triggers minPairings 2 (needs ltm.triggers)"
       },
       "presets": {
         "conversational": "not-set-by-preset",
         "coding": "not-set-by-preset"
       },
       "cost": {
-        "modelCalls": "0",
-        "writes": "0",
+        "modelCalls": "0 for the forget, triggers and skills jobs and for duplicates; 1 per batch of up to 8 conflicting pairs; 1 per qualifying episode cluster for semanticize and for procedures, at most 8 each per scope; at most sleep.maxModelCalls per run",
+        "writes": "one cursor mark per job per scope; up to 2 candidate notes per semanticized cluster; 1 candidate procedure per procedure cluster; up to 16 candidate triggers per scope",
         "tokens": "0"
       },
       "roles": [
         "cost"
       ],
       "evidence": [],
-      "tests": [],
+      "tests": [
+        {
+          "file": "packages/memory/system/src/sleep/__tests__/sleep.test.ts",
+          "name": "sleep_reads_only_changes_since_cursor_and_noop_makes_no_call"
+        },
+        {
+          "file": "packages/memory/system/src/sleep/__tests__/sleep.test.ts",
+          "name": "budget_stop_leaves_cursor_at_completed_work"
+        },
+        {
+          "file": "packages/memory/system/src/sleep/__tests__/conflicts.test.ts",
+          "name": "conflict_supersede_keeps_history"
+        },
+        {
+          "file": "packages/memory/system/src/sleep/__tests__/conflicts.test.ts",
+          "name": "human_note_never_superseded_by_sleep"
+        },
+        {
+          "file": "packages/memory/system/src/sleep/__tests__/conflicts.test.ts",
+          "name": "conflict_outcomes_are_lineage_edges_history_mode_reads"
+        },
+        {
+          "file": "packages/memory/system/src/sleep/__tests__/semanticize.test.ts",
+          "name": "recurring_claim_across_episodes_becomes_candidate_fact"
+        },
+        {
+          "file": "packages/memory/system/src/sleep/__tests__/semanticize.test.ts",
+          "name": "single_episode_claim_not_semanticized"
+        },
+        {
+          "file": "packages/memory/system/src/sleep/__tests__/semanticize.test.ts",
+          "name": "semanticized_fact_respects_episode_scope"
+        },
+        {
+          "file": "packages/memory/system/src/sleep/__tests__/procedures.test.ts",
+          "name": "three_successful_episodes_yield_a_cited_procedure"
+        },
+        {
+          "file": "packages/memory/system/src/sleep/__tests__/procedures.test.ts",
+          "name": "existing_procedure_superseded_with_lineage"
+        },
+        {
+          "file": "packages/memory/system/src/sleep/__tests__/triggers.test.ts",
+          "name": "recurring_failure_after_cue_yields_remind_trigger_without_call"
+        },
+        {
+          "file": "packages/memory/system/src/ltm/__tests__/skills.test.ts",
+          "name": "sleep_lists_skill_proposals_without_session"
+        }
+      ],
       "status": "unmeasured",
-      "statusBasis": "No behaviour yet; plan 221 builds it.",
+      "statusBasis": "Plan 221 Task 2 built the runner and the forget job, Task 3 the conflicts job, Task 4 the semanticize job, Task 5 the procedures, triggers and skills jobs; gate M-5 (plan 221 Task 7) measures Sleep (rows Z1-Z4).",
       "candidate": true
     },
     {
@@ -7805,6 +7872,42 @@
       "om:sleep": [
         "om.sleep"
       ],
+      "om:sleep.model": [
+        "om.sleep"
+      ],
+      "om:sleep.maxModelCalls": [
+        "om.sleep"
+      ],
+      "om:sleep.maxMillis": [
+        "om.sleep"
+      ],
+      "om:sleep.jobs": [
+        "om.sleep"
+      ],
+      "om:sleep.semanticize": [
+        "om.sleep"
+      ],
+      "om:sleep.semanticize.minEpisodes": [
+        "om.sleep"
+      ],
+      "om:sleep.semanticize.maxClustersPerRun": [
+        "om.sleep"
+      ],
+      "om:sleep.procedures": [
+        "om.sleep"
+      ],
+      "om:sleep.procedures.minEpisodes": [
+        "om.sleep"
+      ],
+      "om:sleep.procedures.maxClustersPerRun": [
+        "om.sleep"
+      ],
+      "om:sleep.triggers": [
+        "om.sleep"
+      ],
+      "om:sleep.triggers.minPairings": [
+        "om.sleep"
+      ],
       "wiki:root": [
         "ontology.tier"
       ],
@@ -7966,9 +8069,6 @@
       "memory:archive": [
         "write.exchange-archive"
       ],
-      "memory:maintain": [
-        "lifecycle.maintain"
-      ],
       "memory:status": [
         "fabric.toggle-status"
       ],
@@ -7980,6 +8080,13 @@
       ],
       "memory": [
         "fabric.toggle-status"
+      ],
+      "memory:sleep": [
+        "lifecycle.maintain",
+        "om.sleep"
+      ],
+      "memory:maintain": [
+        "lifecycle.maintain"
       ],
       "memory:session": [
         "om.commands"

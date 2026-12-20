@@ -7,7 +7,7 @@
  * verification URL reach the host UI.
  */
 import type { AuthContext, AuthMethod, Secret } from "@arnilo/prism";
-import { readBoundedResponseJson } from "@arnilo/prism/provider-kit";
+import { isRecord, nonEmptyString, readBoundedResponseJson } from "@arnilo/prism/provider-kit";
 
 /** The `AuthMethod` id a host uses to find this login. */
 export const KILO_AUTH_ID = "kilo";
@@ -76,14 +76,6 @@ function authError(code: string, message: string): KiloAuthError {
   return new KiloAuthError(code, message);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function text(value: unknown): string | undefined {
-  return typeof value === "string" && value.length > 0 ? value : undefined;
-}
-
 /** A login writes this ref, so an `env:` ref is refused before any request. */
 export function assertKiloWritableCredentialRef(ref: string): void {
   if (!ref.startsWith("keyring:"))
@@ -139,7 +131,7 @@ function baseHost(base: string): string {
 }
 
 function assertVerificationUrl(value: unknown, authBase: string): string {
-  const raw = text(value);
+  const raw = nonEmptyString(value);
   if (!raw) throw authError("ERR_KILO_AUTH_ORIGIN", "kilo: the sign-in response carried no verification URL");
   let url: URL;
   try {
@@ -155,13 +147,13 @@ function assertVerificationUrl(value: unknown, authBase: string): string {
 
 function initiateBody(value: unknown): DeviceInitiate {
   if (!isRecord(value)) throw authError("ERR_KILO_AUTH_RESPONSE", "kilo: the sign-in service returned an unreadable code");
-  const code = text(value.code);
+  const code = nonEmptyString(value.code);
   if (!code) throw authError("ERR_KILO_AUTH_RESPONSE", "kilo: the sign-in service returned no code");
   const seconds =
     typeof value.expiresIn === "number" && Number.isFinite(value.expiresIn) && value.expiresIn > 0
       ? value.expiresIn
       : DEFAULT_EXPIRES_IN_SECONDS;
-  return { code, verificationUrl: text(value.verificationUrl) ?? "", expiresIn: seconds };
+  return { code, verificationUrl: nonEmptyString(value.verificationUrl) ?? "", expiresIn: seconds };
 }
 
 function jwtExpiry(token: string): number | undefined {
@@ -182,12 +174,12 @@ function jwtExpiry(token: string): number | undefined {
 }
 
 function organizationChoices(profile: DeviceProfile): { readonly ids: readonly string[]; readonly hasPersonal: boolean } {
-  const ids = (profile.organizations ?? []).map((org) => text(org.id)).filter((id): id is string => id !== undefined);
+  const ids = (profile.organizations ?? []).map((org) => nonEmptyString(org.id)).filter((id): id is string => id !== undefined);
   return { ids, hasPersonal: profile.hasPersonalAccount === true };
 }
 
 function defaultOrganization(profile: DeviceProfile, ids: readonly string[]): string {
-  const selected = text(profile.selectedOrganizationId);
+  const selected = nonEmptyString(profile.selectedOrganizationId);
   if (selected && ids.includes(selected)) return selected;
   return profile.hasPersonalAccount === true ? "personal" : (ids[0] ?? "personal");
 }
@@ -203,8 +195,8 @@ async function chooseOrganization(profile: DeviceProfile, ctx: AuthContext): Pro
   const options = [
     ...(hasPersonal ? [`personal (personal account)`] : []),
     ...(profile.organizations ?? []).flatMap((org) => {
-      const id = text(org.id);
-      return id === undefined ? [] : [`${id}${text(org.name) ? ` (${org.name})` : ""}`];
+      const id = nonEmptyString(org.id);
+      return id === undefined ? [] : [`${id}${nonEmptyString(org.name) ? ` (${org.name})` : ""}`];
     }),
   ];
   const answer = await ui.request({
@@ -220,12 +212,12 @@ async function chooseOrganization(profile: DeviceProfile, ctx: AuthContext): Pro
   if (ids.includes(picked)) return picked;
   // Also accept the exact `id (name)` line the detail showed; anything else must not silently pick an org.
   const byLine = (profile.organizations ?? []).find((org) => {
-    const id = text(org.id);
+    const id = nonEmptyString(org.id);
     if (!id) return false;
-    const name = text(org.name);
+    const name = nonEmptyString(org.name);
     return picked === `${id}${name ? ` (${name})` : ""}`;
   });
-  const id = text(byLine?.id);
+  const id = nonEmptyString(byLine?.id);
   if (id) return id;
   throw authError("ERR_KILO_AUTH_ORG", "kilo: that organization is not on this account; sign in again");
 }
@@ -276,12 +268,12 @@ async function login(config: KiloAuthConfig, ctx: AuthContext): Promise<void> {
     if (!response.ok) continue;
     const body = await readJson(response, signal, config.maxBodyBytes);
     if (!isRecord(body)) throw authError("ERR_KILO_AUTH_RESPONSE", "kilo: the sign-in service returned an unreadable approval");
-    const status = text(body.status);
-    const token = text(body.token);
+    const status = nonEmptyString(body.status);
+    const token = nonEmptyString(body.token);
     if (status === "denied" || status === "rejected") throw authError("ERR_KILO_AUTH_DENIED", "kilo: the sign-in was denied");
     if (status === "expired") throw authError("ERR_KILO_AUTH_EXPIRED", "kilo: the sign-in code expired; start again");
     if (token) {
-      approval = { token, ...(text(body.userEmail) !== undefined ? { userEmail: text(body.userEmail)! } : {}) };
+      approval = { token, ...(nonEmptyString(body.userEmail) !== undefined ? { userEmail: nonEmptyString(body.userEmail)! } : {}) };
       break;
     }
     // 200 with `status: "pending"` is an observed pending response, not approval.
@@ -299,7 +291,7 @@ async function login(config: KiloAuthConfig, ctx: AuthContext): Promise<void> {
 
   const obtainedAt = now();
   const expires = jwtExpiry(approval.token) ?? obtainedAt + KILO_AUTH_FALLBACK_LIFETIME_MS;
-  const email = text(profile.user?.email) ?? approval.userEmail;
+  const email = nonEmptyString(profile.user?.email) ?? approval.userEmail;
   const secret: Secret = {
     type: "bearer",
     value: approval.token,

@@ -1,9 +1,6 @@
+import { asRecord } from "./args.js";
 import { DEFAULT_WORK_LIMITS } from "./limits.js";
 import type { WorkCalendarEvent, WorkFileItem, WorkMailMessage, WorkPage, WorkProvider, WorkTaskItem } from "./types.js";
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
-}
 
 function str(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined;
@@ -277,24 +274,41 @@ function extractArray(raw: unknown, keys: readonly string[]): unknown[] {
   return [];
 }
 
-export function normalizeMailPage(provider: WorkProvider, raw: unknown, nextCursor?: string): WorkPage<WorkMailMessage> {
+/** Paging fields a list result carries (plan 265 Task 6). */
+export interface WorkPageInfo {
+  /** Pass back as `cursor` to get the next page. */
+  readonly nextCursor?: string;
+  /** The result was cut by a cap: items past the cap are not in this page. */
+  readonly truncated?: boolean;
+}
+
+function page<T>(items: readonly T[], info: WorkPageInfo): WorkPage<T> {
+  return {
+    items,
+    ...(info.nextCursor ? { nextCursor: info.nextCursor } : {}),
+    ...(info.truncated ? { truncated: true } : {}),
+    untrusted: true,
+  };
+}
+
+export function normalizeMailPage(provider: WorkProvider, raw: unknown, info: WorkPageInfo = {}): WorkPage<WorkMailMessage> {
   const items = extractArray(raw, ["messages", "value", "items"]).map((item, i) =>
     normalizeMailMessage(provider, item, `${provider}:mail:${i}`, { body: false }),
   );
-  return { items, nextCursor, untrusted: true };
+  return page(items, info);
 }
 
-export function normalizeCalendarPage(provider: WorkProvider, raw: unknown, nextCursor?: string): WorkPage<WorkCalendarEvent> {
+export function normalizeCalendarPage(provider: WorkProvider, raw: unknown, info: WorkPageInfo = {}): WorkPage<WorkCalendarEvent> {
   const items = extractArray(raw, ["items", "value"]).map((item, i) => normalizeCalendarEvent(provider, item, `${provider}:event:${i}`));
-  return { items, nextCursor, untrusted: true };
+  return page(items, info);
 }
 
-export function normalizeFilePage(provider: WorkProvider, raw: unknown, nextCursor?: string): WorkPage<WorkFileItem> {
+export function normalizeFilePage(provider: WorkProvider, raw: unknown, info: WorkPageInfo = {}): WorkPage<WorkFileItem> {
   const items = extractArray(raw, ["files", "value", "items"]).map((item, i) => normalizeFileItem(provider, item, `${provider}:file:${i}`));
-  return { items, nextCursor, untrusted: true };
+  return page(items, info);
 }
 
-export function normalizeTaskPage(provider: WorkProvider, raw: unknown, nextCursor?: string): WorkPage<WorkTaskItem> {
+export function normalizeTaskPage(provider: WorkProvider, raw: unknown, info: WorkPageInfo = {}): WorkPage<WorkTaskItem> {
   const items = extractArray(raw, ["items", "value"]).map((item, i) => normalizeTaskItem(provider, item, `${provider}:task:${i}`));
-  return { items, nextCursor, untrusted: true };
+  return page(items, info);
 }

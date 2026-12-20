@@ -1,13 +1,16 @@
 import { it } from "bun:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import {
+  type Agent,
   createAgent,
   createSecretRedactor,
   type ProviderRequest,
   providerDone,
   providerTextDelta,
   providerToolCall,
+  type RunOptions,
   type RunResult,
 } from "@arnilo/prism";
 import { mockProvider } from "@arnilo/prism/testing";
@@ -27,7 +30,7 @@ import {
   scoreRun,
 } from "../index.js";
 import { PAIRWISE_JUDGE_TEMPLATE, PAIRWISE_JUDGE_TEMPLATE_VERSION, RUBRIC_JUDGE_TEMPLATE } from "../rubric-judge.js";
-import { canonicalJson } from "../util.js";
+import { canonicalJson, withModelCallPolicy } from "../util.js";
 
 const rubric = {
   id: "helpful",
@@ -447,10 +450,12 @@ it("pairwise_retries_invalid_outputs_and_allowTie_false_is_strict", async () => 
     JSON.stringify({ reasoning: "ok", winner: "A", extra: true }),
     verdict("A", "界".repeat(1400)),
   ]) {
+    // Both orders are in flight at once: forward takes `bad`, backward takes "B" (left wins when swapped),
+    // and forward's retry takes "A" (left wins).
     const agent = await judgeAgent([bad, verdict("B"), verdict("A")]);
     try {
       const output = await createPairwiseJudge({ agent, rubric, judgedModels, allowTie: false }).score(pairInput);
-      assert.equal(output.preference, "right");
+      assert.equal(output.preference, "left");
       assert.ok(output.metadata);
       const verdicts = output.metadata.verdicts;
       assert.ok(Array.isArray(verdicts));
@@ -459,12 +464,36 @@ it("pairwise_retries_invalid_outputs_and_allowTie_false_is_strict", async () => 
       await agent.dispose();
     }
   }
+});
+
+it("inconsistent_pair_without_ties_fails", async () => {
+  // Both orders answer "A": left wins forward, right wins backward.
   const agent = await judgeAgent([verdict("A"), verdict("A")]);
   try {
-    const output = await createPairwiseJudge({ agent, rubric, judgedModels, allowTie: false }).score(pairInput);
-    assert.equal(output.preference, "tie"); // Inconsistency still yields a conservative tie.
+    await assert.rejects(async () => createPairwiseJudge({ agent, rubric, judgedModels, allowTie: false }).score(pairInput), {
+      code: "ERR_PRISM_EVAL_JUDGE_INCONSISTENT",
+    });
   } finally {
     await agent.dispose();
+  }
+  // In a comparison: a failed record with reason `inconsistent`, never a tie, still counted as swap evidence.
+  const compared = await judgeAgent([verdict("A"), verdict("A"), verdict("A"), verdict("B")]);
+  try {
+    const report = await runComparison({
+      dataset: defineDataset({ id: "pairs", items: [0, 1].map((id) => ({ id: String(id), input: "question" })) }),
+      candidates: { a: async () => result, b: async () => result },
+      concurrency: 1,
+      scorers: [createPairwiseJudge({ agent: compared, rubric, judgedModels, allowTie: false })],
+    });
+    assert.equal(report.records[0]?.status, "failed");
+    assert.equal(report.records[0]?.reason, "inconsistent");
+    assert.equal(report.records[0]?.preference, undefined);
+    assert.equal(report.records[1]?.status, "scored");
+    assert.equal(report.ties, 0);
+    assert.equal(report.failures, 1);
+    assert.deepEqual(report.positionConsistency, { helpful: 0.5 });
+  } finally {
+    await compared.dispose();
   }
 });
 
@@ -599,16 +628,37 @@ it("panel_fails_when_most_judges_fail_and_runs_every_judge", async () => {
   assert.equal(record?.error?.code, panelError.code);
   assert.equal(calls, 1);
   assert.doesNotMatch(JSON.stringify(record), /private failure/);
-  const verdict = await createJudgePanel({ id: "half", judges: [bad, ok], combine: "majority" }).score({ result });
+  const verdict = await createJudgePanel({ id: "most", judges: [bad, ok, panelJudge("ok2", 1, "yes")], combine: "majority" }).score({
+    result,
+  });
   assert.equal(verdict.score, 1);
   assert.equal(verdict.metadata?.failedJudges, 1);
-  assert.deepEqual(verdict.metadata?.labels, [null, "yes"]);
+  assert.deepEqual(verdict.metadata?.labels, [null, "yes", "yes"]);
   assert.ok(verdict.metadata);
   const scoredJudges = verdict.metadata.judges;
   assert.ok(Array.isArray(scoredJudges));
   assert.equal(scoredJudges[0]?.status, "failed");
   const missingLabel = createJudgePanel({ id: "missing", judges: [panelJudge("x", 1)], combine: "majority" });
   await assert.rejects(async () => missingLabel.score({ result }), panelError);
+});
+
+it("two_judge_panel_needs_both", async () => {
+  const bad: Scorer = {
+    ...panelJudge("bad", 0),
+    score() {
+      throw new Error("judge down");
+    },
+  };
+  const ok = panelJudge("ok", 1, "yes");
+  // Quorum is more than half: one of two is not a panel.
+  await assert.rejects(async () => createJudgePanel({ id: "half", judges: [bad, ok], combine: "majority" }).score({ result }), {
+    code: panelError.code,
+    message: /1 of 2 judges failed/,
+  });
+  const both = await createJudgePanel({ id: "both", judges: [ok, panelJudge("ok2", 0, "no")], combine: "mean" }).score({ result });
+  assert.equal(both.score, 0.5);
+  // A one-judge panel still scores with its one judge.
+  assert.equal((await createJudgePanel({ id: "one", judges: [ok], combine: "mean" }).score({ result })).score, 1);
 });
 
 it("panel_rejects_duplicate_models_unknown_models_and_invalid_options", () => {
@@ -755,9 +805,48 @@ it("candidate_error_is_forfeit_loss_including_falsy_throws_and_failed_results", 
   });
   assert.equal(calls, 0);
   assert.equal(report.failures, 1);
-  assert.equal(report.wins.b, 2);
-  assert.equal(report.records.find((r) => r.left === "a" && r.right === "b")?.metadata?.forfeit, "a");
-  assert.equal(report.records.find((r) => r.left === "b" && r.right === "c")?.metadata?.forfeit, "c");
+  assert.equal(report.wins.b, 0, "forfeits are not wins by default");
+  assert.deepEqual(report.forfeits, { a: 1, b: 0, c: 1 });
+  const ab = report.records.find((r) => r.left === "a" && r.right === "b")!;
+  assert.equal(ab.status, "forfeit");
+  assert.equal(ab.forfeitedBy, "a");
+  assert.equal(ab.preference, undefined);
+  assert.equal(report.records.find((r) => r.left === "b" && r.right === "c")?.forfeitedBy, "c");
+});
+
+it("errored_candidate_forfeits_outside_ranking", async () => {
+  // A provider 429 burst on candidate B: half its runs fail. A and B answer alike when both run.
+  const items = Array.from({ length: 40 }, (_, id) => ({ id: String(id), input: id }));
+  const options = {
+    dataset: defineDataset({ id: "burst", items }),
+    seed: 3,
+    candidates: {
+      a: async () => result,
+      b: async (item: { input: number }) => (item.input % 2 ? { ...result, status: "failed" as const } : result),
+    },
+    scorers: [
+      {
+        id: "s",
+        score: ({ item }: { item: { input: number } }) => ({ preference: item.input % 4 === 0 ? ("left" as const) : ("right" as const) }),
+      },
+    ],
+  };
+  const report = await runComparison(options);
+  assert.equal(report.forfeits.b, 20);
+  assert.equal(report.forfeits.a, 0);
+  assert.deepEqual(report.wins, { a: 10, b: 10 });
+  assert.equal(report.records.filter((r) => r.status === "forfeit").length, 20);
+  assert.ok(report.records.filter((r) => r.status === "forfeit").every((r) => r.forfeitedBy === "b" && r.error));
+  const fair = report.ranking.filter((r) => r.scorerId === "s");
+  assert.ok(Math.abs(fair[0]!.strength! - 1) < 1e-8, "equal quality fits equal strength");
+  assert.equal(fair[0]!.rank, 1);
+  assert.equal(fair[1]!.rank, 1);
+  // The old ranking, on request: forfeits count as losses for B.
+  const old = await runComparison({ ...options, countForfeitsAsLosses: true });
+  assert.deepEqual(old.wins, { a: 30, b: 10 });
+  assert.equal(old.forfeits.b, 20);
+  assert.equal(old.ranking.find((r) => r.scorerId === "s")!.candidate, "a");
+  assert.ok(old.ranking.find((r) => r.candidate === "a")!.strength! > 1);
 });
 
 it("trials_multiply_judgments_and_rank_per_scorer_deterministically", async () => {
@@ -874,7 +963,7 @@ it("comparison_marks_separated_bootstrap_and_missing_candidates_unavailable", as
     scorers: [{ id: "s", score: ({ item }) => ({ preference: item.input ? "left" : "right" }) }],
   });
   assert.ok(report.ranking.every((r) => r.strength === 1 && r.ci95 === null && r.rank === null));
-  const oneSided = await runComparison({
+  const oneSidedOptions = {
     dataset: defineDataset({ id: "separated", items: [{ id: "i", input: "" }] }),
     candidates: {
       a: async () => result,
@@ -882,11 +971,16 @@ it("comparison_marks_separated_bootstrap_and_missing_candidates_unavailable", as
         throw null;
       },
     },
-    scorers: [{ id: "s", score: () => ({ preference: "tie" }) }],
-  });
+    scorers: [{ id: "s", score: () => ({ preference: "tie" as const }) }],
+  };
+  const oneSided = await runComparison(oneSidedOptions);
   assert.equal(oneSided.failures, 0);
-  assert.doesNotThrow(() => assertEvaluationThreshold(oneSided, { minimumCandidateWins: { a: 1 } }));
+  // A forfeit is not a win: the win gate needs a judged win unless the host counts forfeits as losses.
+  assert.throws(() => assertEvaluationThreshold(oneSided, { minimumCandidateWins: { a: 1 } }), /a wins < 1/);
   assert.ok(oneSided.ranking.every((r) => r.strength === null && r.rank === null));
+  const counted = await runComparison({ ...oneSidedOptions, countForfeitsAsLosses: true });
+  assert.doesNotThrow(() => assertEvaluationThreshold(counted, { minimumCandidateWins: { a: 1 } }));
+  assert.ok(counted.ranking.every((r) => r.strength === null && r.rank === null));
 });
 
 it("comparison_hard_trial_limit_and_unique_scorer_ids_are_checked_before_runs", async () => {
@@ -915,4 +1009,143 @@ it("comparison_hard_trial_limit_and_unique_scorer_ids_are_checked_before_runs", 
   controller.abort();
   await assert.rejects(() => runComparison({ ...options, signal: controller.signal }));
   assert.equal(runs, 32);
+});
+
+/** Plan 263 Task 12: wrap an agent so each judge run's result can be rewritten and its options seen. */
+function rewritingAgent(agent: Agent, rewrite: (result: RunResult) => RunResult, seen: RunOptions[] = []): Agent {
+  return {
+    ...agent,
+    config: agent.config,
+    async session() {
+      const session = await agent.session();
+      return {
+        ...session,
+        async run(input: string, options?: RunOptions) {
+          if (options) seen.push(options);
+          return rewrite(await session.run(input, options));
+        },
+        close: session.close.bind(session),
+      } as typeof session;
+    },
+  } as Agent;
+}
+
+it("fenced_judge_reply_is_scored", async () => {
+  const agent = await judgeAgent([`\`\`\`json\n${JSON.stringify({ reasoning: "ok", label: "yes" })}\n\`\`\``]);
+  try {
+    const [record] = await scoreRun({ result, scorers: [createRubricJudge({ agent, rubric, judgedModel })] });
+    assert.equal(record?.status, "scored");
+    assert.equal(record?.score, 1);
+    assert.equal(record?.metadata?.attempts, 1);
+  } finally {
+    await agent.dispose();
+  }
+});
+
+it("structured_output_is_requested_and_read", async () => {
+  const requests: ProviderRequest[] = [];
+  const agent = await judgeAgent([valid, verdict("A"), verdict("B")], (request) => requests.push(request));
+  const seen: RunOptions[] = [];
+  // The reply text says "yes"; the structured output says "no": the judge reads `output`.
+  const wrapped = rewritingAgent(agent, (run) => ({ ...run, output: { reasoning: "structured", label: "no" } }), seen);
+  try {
+    const scored = await createRubricJudge({ agent: wrapped, rubric, judgedModel }).score({ result });
+    assert.equal(scored.score, 0);
+    assert.equal(scored.metadata?.label, "no");
+    const structured = seen[0]?.providerOptions?.structuredOutput;
+    assert.ok(structured);
+    assert.equal(structured?.name, "rubric_verdict");
+    assert.equal(structured?.mode, "auto");
+    assert.equal(structured?.repair, 0);
+    assert.deepEqual((structured.schema as { properties: { label: { enum: string[] } } }).properties.label.enum, ["no", "yes"]);
+    // The mock model declares no structured output, so `auto` sends the prompted instruction.
+    assert.match(JSON.stringify(requests[0]), /Structured output \\"rubric_verdict\\"/);
+    const pairwise = createPairwiseJudge({ agent, rubric, judgedModels: { left: judgedModel, right: judgedModel } });
+    const preference = await pairwise.score({
+      item: { id: "i", input: "q" },
+      left: { name: "a", result },
+      right: { name: "b", result: { ...result, text: "other" } },
+    });
+    assert.equal(preference.preference, "left");
+    assert.match(JSON.stringify(requests[1]), /Structured output \\"pairwise_verdict\\"/);
+  } finally {
+    await agent.dispose();
+  }
+});
+
+it("output_error_falls_back_to_text_parse", async () => {
+  const fenced = `\`\`\`\n${JSON.stringify({ reasoning: "ok", label: "yes" })}\n\`\`\``;
+  const agent = await judgeAgent([valid]);
+  const wrapped = rewritingAgent(agent, (run) => {
+    const { output: _output, ...rest } = run;
+    return { ...rest, text: fenced, outputError: { code: "schema_mismatch", errors: [{ path: "", message: "x" }] } };
+  });
+  try {
+    const scored = await createRubricJudge({ agent: wrapped, rubric, judgedModel }).score({ result });
+    assert.equal(scored.score, 1);
+    assert.equal(scored.metadata?.attempts, 1);
+  } finally {
+    await agent.dispose();
+  }
+});
+
+it("model_call_policy_times_out_and_retries", async () => {
+  // Timeout: each attempt is bounded even when the call ignores its signal; retries run to maxAttempts.
+  let attempts = 0;
+  const signals: AbortSignal[] = [];
+  await assert.rejects(
+    withModelCallPolicy(
+      (signal) => {
+        attempts++;
+        signals.push(signal);
+        return new Promise(() => {});
+      },
+      { timeoutMs: 5, maxAttempts: 3, timeoutError: () => new Error("call timeout") },
+    ),
+    /call timeout/,
+  );
+  assert.equal(attempts, 3);
+  assert.ok(signals.every((signal) => signal.aborted));
+  // Retry: a failed attempt is retried, and the attempt number is passed in.
+  assert.equal(
+    await withModelCallPolicy(
+      async (_signal, attempt) => {
+        if (attempt < 2) throw new Error("flaky");
+        return attempt;
+      },
+      { timeoutMs: 1000, maxAttempts: 2, timeoutError: () => new Error("t") },
+    ),
+    2,
+  );
+  // Non-retryable errors and caller aborts stop at once.
+  let calls = 0;
+  await assert.rejects(
+    withModelCallPolicy(
+      async () => {
+        calls++;
+        throw new Error("fatal");
+      },
+      { timeoutMs: 1000, maxAttempts: 3, timeoutError: () => new Error("t"), retryable: () => false },
+    ),
+    /fatal/,
+  );
+  assert.equal(calls, 1);
+  const controller = new AbortController();
+  calls = 0;
+  const pending = withModelCallPolicy(
+    () => {
+      calls++;
+      return new Promise(() => {});
+    },
+    { timeoutMs: 10_000, maxAttempts: 3, signal: controller.signal, timeoutError: () => new Error("t") },
+  );
+  controller.abort(new Error("host cancelled"));
+  await assert.rejects(pending, /host cancelled/);
+  assert.equal(calls, 1);
+  // One wrapper: the three callers own no timer, abort listener or retry loop of their own.
+  for (const file of ["judge.ts", "rubric-judge.ts", "user-simulator.ts"]) {
+    const source = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+    assert.match(source, /withModelCallPolicy\(/, file);
+    assert.doesNotMatch(source, /setTimeout\(|addEventListener\(|for \(let attempt/, file);
+  }
 });

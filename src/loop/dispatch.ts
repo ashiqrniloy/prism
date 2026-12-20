@@ -19,8 +19,17 @@ export function throwIfAborted(signal: AbortSignal): void {
   if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error("Agent run aborted");
 }
 
-function isDisposeAbort(signal: AbortSignal): boolean {
-  return signal.aborted && (signal.reason as { code?: unknown } | null | undefined)?.code === "agent_disposed";
+/** The abort codes that end a run for good: `dispose()` (plan 177 Task 5) and `session.close()` (plan 255 Task 4). */
+export type TerminalAbortCode = "agent_disposed" | "session_closed";
+
+/**
+ * The terminal-abort code of an aborted signal, else `undefined`. One predicate drives the per-call deny here and
+ * in `RunController`; the run keeps whichever reason came first (`AbortController` keeps the first reason).
+ */
+export function terminalAbortCode(signal: AbortSignal): TerminalAbortCode | undefined {
+  if (!signal.aborted) return undefined;
+  const code = (signal.reason as { code?: unknown } | null | undefined)?.code;
+  return code === "agent_disposed" || code === "session_closed" ? code : undefined;
 }
 
 /** Calls the host must dispatch. Provider-hosted calls were executed server-side. */
@@ -49,8 +58,8 @@ export async function dispatchToolCallsInOrder(
     let running = -1;
     try {
       for (const call of calls) {
-        // A dispose abort is answered per call (`agent_disposed` denials, plan 177 Task 5), not thrown.
-        if (!isDisposeAbort(ctx.signal)) throwIfAborted(ctx.signal);
+        // A terminal abort (dispose or close) is answered per call (plan 177 Task 5, plan 255 Task 4), not thrown.
+        if (terminalAbortCode(ctx.signal) === undefined) throwIfAborted(ctx.signal);
         running = answered;
         const result = await ctx.dispatchToolCall(call);
         running = -1;
@@ -70,29 +79,32 @@ export async function dispatchToolCallsInOrder(
   }
 
   const results: (ToolResult | undefined)[] = new Array(calls.length);
+  // Each call's own throw, by index: a stopped round tells each call what happened to it, not to the first failure.
+  const errors = new Map<number, unknown>();
   const returned: ToolResult[] = [];
   let nextIndex = 0;
   let stopped = false;
   let firstFailure: unknown;
-  let failureIndex = -1;
   const recordFailure = (error: unknown, index: number): void => {
+    if (index >= 0) errors.set(index, error);
     if (stopped) return;
     stopped = true;
     firstFailure = error;
-    failureIndex = index;
   };
   const workers = Array.from({ length: concurrency }, async () => {
     for (;;) {
       if (stopped) return;
       let index = -1;
       try {
-        throwIfAborted(ctx.signal);
+        // A terminal abort (dispose or close) is answered per call, as on the serial path: the dispatch runs and
+        // the kernel's terminal-abort deny answers it.
+        if (terminalAbortCode(ctx.signal) === undefined) throwIfAborted(ctx.signal);
         index = nextIndex;
         nextIndex += 1;
         if (index >= calls.length) return;
         results[index] = await ctx.dispatchToolCall(calls[index]!);
       } catch (error) {
-        recordFailure(error, index >= 0 && index < calls.length ? index : -1);
+        recordFailure(error, index < calls.length ? index : -1);
         return;
       }
     }
@@ -100,7 +112,6 @@ export async function dispatchToolCallsInOrder(
   await Promise.allSettled(workers);
   // Persist before rethrowing: a stopped batch must not leave the branch with `tool_call`
   // ids that never got a `tool_result` (providers reject that history on the next turn).
-  const claimed = Math.min(nextIndex, calls.length);
   let appendFailure: unknown;
   for (let index = 0; index < calls.length; index += 1) {
     const result = results[index];
@@ -115,15 +126,9 @@ export async function dispatchToolCallsInOrder(
       }
       continue;
     }
-    // Suspension/loop-state errors are not tool outcomes: their machinery appends the real
-    // result on resume, so a synthetic row here would duplicate it.
-    if (index === failureIndex && isRunControlError(firstFailure)) continue;
+    // A call with no result either threw (its own error) or never started (`tool_call_not_dispatched`).
     const call = calls[index];
-    if (call === undefined) continue;
-    const synthetic = syntheticFailureResult(call, index < claimed ? firstFailure : undefined);
-    returned.push(synthetic);
-    await appendToolResultMessage(synthetic, ctx);
-    ctx.settled?.(synthetic);
+    if (call !== undefined) await settleOneUnanswered(call, errors.get(index), ctx, returned);
   }
   if (stopped) throw firstFailure;
   if (appendFailure !== undefined) throw appendFailure;
@@ -176,22 +181,29 @@ async function settleUnanswered(
 ): Promise<void> {
   for (let index = from; index < calls.length; index += 1) {
     const call = calls[index];
-    if (call === undefined) continue;
-    const own = index === from ? failure : undefined;
-    // Suspension and loop-state errors are not tool outcomes: their machinery writes the real result.
-    if (own !== undefined && isRunControlError(own)) continue;
-    const synthetic = syntheticFailureResult(call, own);
-    try {
-      await appendToolResultMessage(synthetic, ctx);
-      returned.push(synthetic);
-      ctx.settled?.(synthetic);
-    } catch {
-      // A failing store cannot be repaired here; the read-time repair covers the branch.
-    }
+    if (call !== undefined) await settleOneUnanswered(call, index === from ? failure : undefined, ctx, returned);
   }
 }
 
-/** Run-level control errors rethrown by `dispatchToolCall` (mirrors `src/tools.ts`). */
+/**
+ * Answer one call of a stopped round with its own outcome: `own` is the error that call threw, or `undefined`
+ * when it never started. Shared by the serial and parallel paths; never throws.
+ */
+async function settleOneUnanswered(call: ToolCallContent, own: unknown, ctx: ToolDispatchContext, returned: ToolResult[]): Promise<void> {
+  // Suspension and loop-state errors are not tool outcomes: their machinery appends the real result on resume,
+  // so a synthetic row here would duplicate it.
+  if (own !== undefined && isRunControlError(own)) return;
+  const synthetic = syntheticFailureResult(call, own);
+  try {
+    await appendToolResultMessage(synthetic, ctx);
+    returned.push(synthetic);
+    ctx.settled?.(synthetic);
+  } catch {
+    // A failing store cannot be repaired here; the read-time repair covers the branch.
+  }
+}
+
+/** Run-level control errors that `dispatchToolCall` rethrows: a suspension, a nested-run suspension, or a loop-state error. */
 export function isRunControlError(error: unknown): boolean {
   const code = (error as { code?: unknown } | null)?.code;
   return (

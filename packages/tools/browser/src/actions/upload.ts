@@ -37,8 +37,9 @@ export async function upload(
     pageId: page.pageId,
     paths: approved.map((f) => f.path),
   });
+  // Send the approved bytes, never the path: Playwright must not re-open a file after approval.
   await unique.setInputFiles(
-    approved.map((f) => f.path),
+    approved.map((f) => ({ name: f.name, mimeType: f.mimeType, buffer: f.buffer })),
     { timeout: ctx.limits.actionTimeoutMs },
   );
   ctx.invalidateSnapshot(session);

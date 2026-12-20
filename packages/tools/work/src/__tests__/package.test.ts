@@ -19,6 +19,7 @@ import { createMemoryIdempotencyStore } from "../connectors/idempotency.js";
 import type { AgentIdentity } from "../connectors/identity.js";
 import { WORK_MUTATING_TOOL_NAMES, writeToolRequirements } from "../connectors/tools.js";
 import type { ExternalRecipientPolicy, WorkApprovalGate, WorkDraftStore } from "../connectors/types.js";
+import type { DocumentReader } from "../document-reader/index.js";
 import toolsWork, { createOfficeTools } from "../index.js";
 import { closeWorkerPool, runInPool, workerPoolStats } from "../runtime/worker-pool.js";
 
@@ -28,6 +29,17 @@ const M365_ENV = "PRISM_TEST_WORK_M365_TOKEN";
 const MISTRAL_ENV = "PRISM_TEST_WORK_MISTRAL_KEY";
 
 const tempDirs: string[] = [];
+const THOUSAND_PAGE_PDF = join(dirname(fileURLToPath(import.meta.url)), "../document-reader/__tests__/fixtures/thousand-page.pdf");
+
+/** A package that hands the `work.reader` service out to the test. */
+function readerTap(onReader: (reader: DocumentReader | undefined) => void) {
+  return definePackage<Record<string, never>>({
+    name: "test-work-reader-tap",
+    version: "0.0.0",
+    requires: { api: 2 },
+    setup: (prism) => onReader(prism.services.consume<DocumentReader>("work.reader")),
+  })();
+}
 
 afterEach(() => {
   while (tempDirs.length > 0) rmSync(tempDirs.pop() as string, { recursive: true, force: true });
@@ -318,6 +330,43 @@ describe("@arnilo/prism-tools/work package", () => {
     );
   });
 
+  it("http_transport_from_config_registers_file_get", async () => {
+    process.env[M365_ENV] = "prism-work-http-token";
+    const http = await createAgent({
+      model: { provider: "mock", model: "m" },
+      packages: [
+        toolsWork({
+          root: ROOT,
+          connectors: {
+            // No binary, no configDir: the HTTP transport needs only the credential and identity.
+            microsoft365: { credential: `env:${M365_ENV}`, transport: "http", identity: identityJson() },
+            google: { credential: `env:${M365_ENV}`, transport: "http", identity: identityJson() },
+          },
+        }),
+      ],
+    });
+    try {
+      const names = http.tools.map((tool) => tool.name);
+      for (const name of ["m365_file_get", "gws_file_get", "m365_mail_list", "gws_mail_list"]) {
+        assert.ok(names.includes(name), `${name} is registered with transport: "http"`);
+      }
+    } finally {
+      await http.dispose();
+    }
+
+    // The CLI transport (the default) has no file_get and still needs configDir.
+    const fake = fakeM365();
+    const cli = await createAgent({ model: { provider: "mock", model: "m" }, packages: [m365Package(fake.binary)] });
+    try {
+      assert.equal(
+        cli.tools.some((tool) => tool.name === "m365_file_get"),
+        false,
+      );
+    } finally {
+      await cli.dispose();
+    }
+  });
+
   it("tools_work_missing_parser_drops_formats_with_note", () => {
     // `mock.module` leaks to every later file in the same Bun process, so the mocked-`pdf-parse`
     // leg runs in a subprocess through the `.fixture.ts` probe instead.
@@ -433,6 +482,47 @@ describe("@arnilo/prism-tools/work package", () => {
     assert.equal(workerPoolStats().workers, 0, "onDispose closes the worker pool");
     await closeWorkerPool();
   });
+
+  // Plan 265 Task 10: the package passes built-in parsers, which carry the pool mark, so its PDF
+  // extraction runs on the pool (before, only a reader with no `parsers` option offloaded).
+  it("package_reader_offloads_pdf", async () => {
+    let reader: DocumentReader | undefined;
+    const agent = await createAgent({
+      model: { provider: "mock", model: "m" },
+      packages: [toolsWork({ root: ROOT, reader: { formats: ["pdf"], maxPages: 1000 } }), readerTap((r) => (reader = r))],
+    });
+    try {
+      assert.ok(reader, "the package provides work.reader");
+      const before = workerPoolStats().completed;
+      const result = await reader.extract({ buffer: readFileSync(THOUSAND_PAGE_PDF), path: "t.pdf" });
+      assert.equal(result?.format, "pdf");
+      assert.equal(result?.pages, 1000);
+      assert.equal(workerPoolStats().completed, before + 1, "the extraction ran on the worker pool");
+    } finally {
+      await agent.dispose();
+    }
+  }, 30_000);
+
+  it("disposing_one_agent_keeps_pool_for_another", async () => {
+    let readerB: DocumentReader | undefined;
+    const agentA = await createAgent({ model: { provider: "mock", model: "m" }, packages: [toolsWork({ root: ROOT, reader: {} })] });
+    const agentB = await createAgent({
+      model: { provider: "mock", model: "m" },
+      packages: [toolsWork({ root: ROOT, reader: { maxPages: 1000 } }), readerTap((r) => (readerB = r))],
+    });
+    try {
+      assert.ok(readerB);
+      // B's extraction is in flight on the pool when A is disposed.
+      const extraction = readerB.extract({ buffer: readFileSync(THOUSAND_PAGE_PDF), path: "t.pdf" });
+      assert.equal(workerPoolStats().busy, 1);
+      await agentA.dispose();
+      const result = await extraction;
+      assert.equal(result?.pages, 1000, "B's extraction completed after A was disposed");
+    } finally {
+      await agentB.dispose();
+    }
+    assert.equal(workerPoolStats().workers, 0, "the last agent's dispose closes the pool");
+  }, 30_000);
 });
 
 describe("@arnilo/prism-tools/work work_exec config (plan 251 Task 6)", () => {

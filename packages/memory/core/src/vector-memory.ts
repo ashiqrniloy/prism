@@ -1,7 +1,9 @@
+import type { JsonValue } from "@arnilo/prism";
+import { assertAccessConstraint, assertAccessGrants, assertAuthorizationTenant, grantAllows, sourceIdFromRecord } from "./acl.js";
 import { type AssociationEdge, associationNeighbours, associationNodes, associationNoteId } from "./association.js";
 import { rankDirectoryTags, resolveDirectoryAsOf, resolveDirectoryLimit, scanDirectory } from "./directory.js";
-import { assertAccessConstraint, assertAccessGrants, assertAuthorizationTenant, grantAllows, sourceIdFromRecord } from "./acl.js";
 import { MemoryScopeError, MemoryValidationError } from "./errors.js";
+import { type LexicalFields, lexicalFieldLength, lexicalFields, lexicalFieldTerms, lexicalQueryTerms } from "./lexical.js";
 import { assertInvalidationBatch, assertShareGrant, HARD_LINEAGE_EDGES, recordBlocked } from "./lineage.js";
 import {
   compareMemoryRecord,
@@ -11,7 +13,6 @@ import {
   encodeMemoryCursor,
   encodeMetadataCursor,
 } from "./pagination.js";
-import { type LexicalFields, lexicalFieldLength, lexicalFields, lexicalFieldTerms, lexicalQueryTerms } from "./lexical.js";
 import { normalizeImportance } from "./scoring.js";
 import type {
   MemoryInvalidationRecord,
@@ -26,6 +27,8 @@ import type {
   RagAccessConstraint,
   ScopeCounterKey,
   ScopeCounterStore,
+  ScopeMarkKey,
+  ScopeMarkStore,
   StoreDenial,
   StoreDenialReason,
   VectorDeleteFilter,
@@ -36,13 +39,15 @@ import type {
 } from "./types.js";
 import {
   assertFiniteVector,
-  assertRecordEmbedding,
   assertNotAborted,
+  assertRecordEmbedding,
   assertSameScope,
   assertTextLimit,
   cosineSimilarity,
+  encodeScopeMark,
   requireNonEmptyString,
   requireScope,
+  scopeMarkArgs,
 } from "./util.js";
 
 const DEFAULT_MAX_ENTRY_TEXT_CHARS = 64_384;
@@ -86,6 +91,7 @@ type SourceStore = VectorStore & {
 };
 
 export function createMemoryVectorStore(options: MemoryVectorStoreOptions = {}): SourceStore & {
+  scopeMarks: ScopeMarkStore;
   transaction<T>(operation: (store: SourceStore) => Promise<T>, transactionOptions?: { readonly signal?: AbortSignal }): Promise<T>;
 } {
   const maxEntryTextChars = options.maxEntryTextChars ?? DEFAULT_MAX_ENTRY_TEXT_CHARS;
@@ -213,6 +219,16 @@ export function createMemoryVectorStore(options: MemoryVectorStoreOptions = {}):
     /** Deleted note ids per thread scope: an edge naming one is dropped, as the SQL stores delete it (I15). */
     forgotten: Set<string>,
   ): SourceStore {
+    /** The change sequence (plan 221 Task 2): one tick per write call per resource. */
+    function bumpChanges(resources: Iterable<readonly [string, string]>): void {
+      const seen = new Set<string>();
+      for (const [tenantId, resourceId] of resources) {
+        const key = counterKey({ tenantId, resourceId, name: "changes" });
+        if (seen.has(key)) continue;
+        seen.add(key);
+        counters.set(key, (counters.get(key) ?? 0) + 1);
+      }
+    }
     function inThread(scope: Required<MemoryScope>): MemoryVectorRecord[] {
       const required = requireScope(scope, true) as Required<MemoryVectorRecord>;
       return [...target.values()].filter(
@@ -249,6 +265,7 @@ export function createMemoryVectorStore(options: MemoryVectorStoreOptions = {}):
             Object.freeze({ ...record, embedding: [...record.embedding], ...(importance !== undefined ? { importance } : {}) }),
           );
         }
+        bumpChanges(input.map((record) => [record.tenantId, record.resourceId] as const));
       },
 
       async query(query: VectorQuery) {
@@ -297,6 +314,7 @@ export function createMemoryVectorStore(options: MemoryVectorStoreOptions = {}):
           forgotten.add(key);
           removed += 1;
         }
+        if (removed > 0) bumpChanges([[scope.tenantId, scope.resourceId]]);
         return removed;
       },
 
@@ -534,6 +552,7 @@ export function createMemoryVectorStore(options: MemoryVectorStoreOptions = {}):
           const reason = prior?.hold === true || prior?.reason === "legal_hold" ? prior.reason : entry.reason;
           invTable.set(key, Object.freeze({ ...entry, reason, ...(hold ? { hold: true } : {}) }));
         }
+        if (entries.length > 0) bumpChanges([[required.tenantId, required.resourceId]]);
       },
 
       async listInvalidated(scope, listOptions = {}) {
@@ -551,6 +570,7 @@ export function createMemoryVectorStore(options: MemoryVectorStoreOptions = {}):
           if (!prior || prior.hold === true || prior.reason === "legal_hold") continue;
           invTable.delete(key);
         }
+        if (ids.length > 0) bumpChanges([[required.tenantId, required.resourceId]]);
       },
 
       async setShareGrant(scope, input, shareOptions = {}) {
@@ -619,6 +639,7 @@ export function createMemoryVectorStore(options: MemoryVectorStoreOptions = {}):
         },
         async increment(key: ScopeCounterKey, counterOptions = {}) {
           assertNotAborted(counterOptions.signal);
+          if (key.name === "changes") throw new MemoryValidationError("the changes counter is advanced by the store's writes only");
           const next = (counters.get(counterKey(key)) ?? 0) + 1;
           counters.set(counterKey(key), next);
           return next;
@@ -630,8 +651,21 @@ export function createMemoryVectorStore(options: MemoryVectorStoreOptions = {}):
   const counters = new Map<string, number>();
   const forgotten = new Set<string>();
   const store = createStore(records, generationPointers, accessGrants, invalidations, shareGrants, counters, forgotten);
+  // Marks are not transactional: a mark is Sleep's cursor, set after the writes it records have committed.
+  const marks = new Map<string, string>();
   return {
     ...store,
+    scopeMarks: {
+      async get(key: ScopeMarkKey, markOptions = {}) {
+        assertNotAborted(markOptions.signal);
+        const text = marks.get(scopeMarkArgs(key).join("\u0000"));
+        return text === undefined ? undefined : (JSON.parse(text) as JsonValue);
+      },
+      async set(key: ScopeMarkKey, value: JsonValue, markOptions = {}) {
+        assertNotAborted(markOptions.signal);
+        marks.set(scopeMarkArgs(key).join("\u0000"), encodeScopeMark(value));
+      },
+    },
     async transaction(operation, transactionOptions = {}) {
       assertNotAborted(transactionOptions.signal);
       const staged = new Map(records);
@@ -680,7 +714,7 @@ function requireScanScope(query: VectorScanMetadataQuery): { readonly tenantId: 
 }
 
 function counterKey(key: ScopeCounterKey): string {
-  if (key.name !== "sessions") throw new MemoryValidationError("unknown scope counter name");
+  if (key.name !== "sessions" && key.name !== "changes") throw new MemoryValidationError("unknown scope counter name");
   return `${requireNonEmptyString(key.tenantId, "tenantId")}\u0000${requireNonEmptyString(key.resourceId, "resourceId")}\u0000${key.name}`;
 }
 

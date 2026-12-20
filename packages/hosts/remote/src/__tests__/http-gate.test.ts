@@ -1,54 +1,51 @@
 import { expect, test } from "bun:test";
-import { hostOriginRejection, readBody } from "../http-gate.js";
-import { readSseFrames } from "../sse.js";
+import { serveAgent } from "../serve.js";
+import { gatedAgent } from "./helpers.js";
 
-test("Host/Origin matching parity: exact, case insensitive, optional Origin, empty lists disable", () => {
-  const options = { allowedHosts: ["LOCALHOST:123"], allowedOrigins: ["HTTPS://GOOD.TEST"] };
-  for (const [host, origin, status] of [
-    ["localhost:123", undefined, undefined],
-    ["localhost:123", "https://good.test", undefined],
-    ["localhost", undefined, 403],
-    ["localhost:123.evil", undefined, 403],
-    ["localhost:123", "null", 403],
-    ["localhost:123", "https://good.test.evil", 403],
+// The gate, body reader and SSE parser are the host kit's (`kit/src/__tests__`); these check remote's use of them.
+
+test("empty_allowed_hosts_denies and empty_allowed_origins_denies (HP-S5)", async () => {
+  const agent = await gatedAgent({ gate: false }).build();
+  // Today's `?.length` check let both through: an empty list turned the gate off.
+  for (const [option, code, extra] of [
+    [{ allowedHosts: [] }, "forbidden_host", { host: "evil.example" }],
+    [{ allowedOrigins: [] }, "forbidden_origin", {}],
   ] as const) {
-    const request = new Request("http://local", { headers: { host, ...(origin ? { origin } : {}) } });
-    expect(hostOriginRejection(request, options)?.status).toBe(status);
-    expect(hostOriginRejection(request, { allowedHosts: [], allowedOrigins: [] })).toBeUndefined();
+    const served = serveAgent(agent, { transport: { kind: "http", port: 0, ...option } });
+    try {
+      const response = await fetch(`${served.url}/rpc`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${served.token}`, ...extra },
+        body: "{}",
+      });
+      expect(response.status).toBe(403);
+      expect(await response.text()).toContain(code);
+    } finally {
+      await served.close();
+    }
   }
+  await agent.dispose();
 });
 
-test("body reader cancels an oversized streaming body without reading its tail", async () => {
-  let reads = 0;
-  let cancelled = false;
-  const body = new ReadableStream<Uint8Array>(
-    {
-      pull(controller) {
-        reads++;
-        controller.enqueue(new Uint8Array(600));
-      },
-      cancel() {
-        cancelled = true;
-      },
-    },
-    { highWaterMark: 0 },
-  );
-  await expect(readBody(new Request("http://local", { method: "POST", body }), 1024)).rejects.toThrow("body_too_large");
-  expect(reads).toBe(2);
-  expect(cancelled).toBe(true);
-});
-
-test("SSE handles fragmented UTF-8 and CRLF, and caps unterminated events", async () => {
-  const bytes = new TextEncoder().encode(': comment\r\ndata: {"x":"🌱"}\r\n\r\n');
-  const body = new ReadableStream<Uint8Array>({
-    start(c) {
-      for (const byte of bytes) c.enqueue(new Uint8Array([byte]));
-      c.close();
-    },
-  });
-  const frames = [];
-  for await (const frame of readSseFrames(body, 1024)) frames.push(frame);
-  expect(frames).toEqual(['{"x":"🌱"}']);
-  const huge = new Response("x".repeat(1100)).body as ReadableStream<Uint8Array>;
-  await expect(readSseFrames(huge, 1024).next()).rejects.toThrow("SSE frame exceeds limit");
+test("the event stream sends keep-alives and refuses an oversized POST by Content-Length", async () => {
+  const agent = await gatedAgent({ gate: false }).build();
+  const served = serveAgent(agent, { transport: { kind: "http", port: 0, maxRequestBytes: 1024 }, limits: { keepAliveMs: 20 } });
+  try {
+    const stream = await fetch(`${served.url}/events`, { headers: { authorization: `Bearer ${served.token}` } });
+    const reader = (stream.body as ReadableStream<Uint8Array>).getReader();
+    let text = "";
+    while (!text.includes(": keep-alive")) text += new TextDecoder().decode((await reader.read()).value);
+    expect(text).toStartWith(": connected\n\n");
+    await reader.cancel();
+    const connection = stream.headers.get("x-prism-connection") ?? "";
+    const response = await fetch(`${served.url}/rpc?connection=${connection}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${served.token}`, "content-length": "4096" },
+      body: "x".repeat(4096),
+    });
+    expect(response.status).toBe(413);
+  } finally {
+    await served.close();
+    await agent.dispose();
+  }
 });

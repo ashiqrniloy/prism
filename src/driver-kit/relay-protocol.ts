@@ -25,6 +25,7 @@ export interface RelayAnswer {
 export interface RelayDescriptor {
   readonly version: 1;
   readonly socket: string;
+  /** How long the relay waits for the broker's answer: the larger of the broker's two bounds plus its transport bound. */
   readonly timeoutMs: number;
   readonly failClosed: RelayAnswer;
 }

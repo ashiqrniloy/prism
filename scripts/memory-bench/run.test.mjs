@@ -31,6 +31,7 @@ import {
   askJudge,
   createFreeRoutePace,
   createJudgePacer,
+  estimatedUsage,
   isRetryableJudgeFailure,
   missingUsageCount,
   questionFailureDisposition,
@@ -142,6 +143,11 @@ test("usage_less_exchanges_are_flagged_not_fatal", () => {
     { status: 500 },
   ];
   assert.equal(missingUsageCount(rows), 2);
+  // Plan 220.1 Task 12: a missing exchange the proxy estimated is charged at the estimate, not left unknown.
+  const estimated = [...rows, { status: 200, usageEstimate: { inputTokens: 500, outputTokens: 64 } }];
+  assert.equal(missingUsageCount(estimated), 3);
+  assert.deepEqual(estimatedUsage(estimated), { exchanges: 1, inputTokens: 500, outputTokens: 64 });
+  assert.deepEqual(estimatedUsage(rows), { exchanges: 0, inputTokens: 0, outputTokens: 0 });
 });
 
 test("worker_counters_use_current_names", async () => {

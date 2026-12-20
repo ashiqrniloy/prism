@@ -1,4 +1,4 @@
-/** Plan 210 Task 2: lifecycle probes (verification, archive, capacity, merge, widening, maintain). */
+/** Plan 210 Task 2: lifecycle probes (verification, archive, capacity, merge, widening, and the forgetting pass: Sleep's `forget` job since plan 221). */
 import { join } from "node:path";
 import { digest, fabricAgent, lastHits, packages, SCOPE, scripted, TENANT } from "./harness.mjs";
 
@@ -148,7 +148,12 @@ export const probes = [
         const l = await lib({ lifecycle: { archive: { graceSessions } } });
         const stale = await rawEpisode(l.memory, "aaaaaaaaaaa1", "debugging the flaky deploy on friday");
         await l.sessions(SCOPE.resourceId, 40);
-        const report = await l.fabric.maintain();
+        const report = (await l.fabric.sleep({ jobs: ["forget"] })).jobs.forget?.detail ?? {
+          archived: 0,
+          merged: 0,
+          evicted: 0,
+          overBudget: [],
+        };
         const d = await recallDigest(l.fabric, "flaky deploy friday", { kinds: ["all"] });
         await l.fabric.recordUses("revive", [stale.id], { clock: 40 });
         return {
@@ -188,7 +193,12 @@ export const probes = [
         ])
           ids.push((await l.fabric.remember({ kind: "fact", content }, { status: "candidate" })).id);
         await l.fabric.pin(ids[0]);
-        const report = await l.fabric.maintain();
+        const report = (await l.fabric.sleep({ jobs: ["forget"] })).jobs.forget?.detail ?? {
+          archived: 0,
+          merged: 0,
+          evicted: 0,
+          overBudget: [],
+        };
         return {
           evicted: report.evicted,
           pinned: await statusOf(l.memory, ids[0]),
@@ -220,7 +230,12 @@ export const probes = [
             kind: "exchange",
             content: `user asked about the ${word} release train schedule and the reply listed dates`,
           });
-        const report = await l.fabric.maintain();
+        const report = (await l.fabric.sleep({ jobs: ["forget"] })).jobs.forget?.detail ?? {
+          archived: 0,
+          merged: 0,
+          evicted: 0,
+          overBudget: [],
+        };
         return { evicted: report.evicted, d: await recallDigest(l.fabric, "release train schedule", { kinds: ["exchange"], topK: 10 }) };
       };
       const on = await arm(40);
@@ -254,7 +269,12 @@ export const probes = [
         await l.fabric.remember({ kind: "fact", content: "the mailroom closes at five" }, { status: "candidate" });
         // The duplicates were used, so plain eviction would drop the unused distinct note instead.
         await l.fabric.recordUses("s1", [a.id, b.id], { clock: 0 });
-        const report = await l.fabric.maintain();
+        const report = (await l.fabric.sleep({ jobs: ["forget"] })).jobs.forget?.detail ?? {
+          archived: 0,
+          merged: 0,
+          evicted: 0,
+          overBudget: [],
+        };
         const meta = await Promise.all([a, b].map(async (n) => (await l.memory.getEntry(n.id))?.metadata));
         return {
           merged: report.merged,
@@ -319,7 +339,12 @@ export const probes = [
           lifecycle: fabric.resolveLifecycleConfig({ widen: { minProjects } }),
           consolidate: false,
         });
-        const report = await maintainer.maintain();
+        const report = (await maintainer.sleep({ jobs: ["forget"] })).jobs.forget?.detail ?? {
+          archived: 0,
+          merged: 0,
+          evicted: 0,
+          overBudget: [],
+        };
         // A third project sees the widened lesson only through the agent scope.
         const c = projectFabric(l.make("projects/gamma--33333333"));
         const seen = (await c.recall("canary pool rollback", { minSimilarity: 0, kinds: ["procedure"] })).hits.length;
@@ -353,7 +378,8 @@ export const probes = [
           },
         });
         try {
-          const report = run ? await h.command("memory:maintain", {}) : undefined;
+          const slept = run ? await h.command("memory:sleep", { jobs: ["forget"] }) : undefined;
+          const report = slept === undefined ? undefined : { ...slept.jobs?.forget?.detail, text: slept.text };
           const life = await h.command("memory:lifecycle", {}).catch(() => undefined);
           return { report, life, d: digest((await h.notes()).map((n) => n.metadata?.status)) };
         } finally {
@@ -364,7 +390,8 @@ export const probes = [
       const off = await arm("off", false);
       return {
         surface: "command-result",
-        property: "memory:maintain runs one pass and reports its counts; memory:lifecycle reports the lifecycle state",
+        property:
+          "memory:sleep { jobs: [forget] } runs one forgetting pass and reports its counts; memory:lifecycle reports the lifecycle state",
         fires: on.report === undefined ? 0 : 1,
         reaches: on.d !== off.d,
         correct: on.report?.evicted === 1 && typeof on.report?.text === "string" && on.life !== undefined,

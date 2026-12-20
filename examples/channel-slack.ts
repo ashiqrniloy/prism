@@ -15,7 +15,7 @@ import { connectSlack } from "@arnilo/prism-hosts/channels/slack";
  * Binds one approval-gated agent to a Slack app over the Events API, offline: a scripted `fetch`
  * stands in for the Web API and requests are signed with a demo signing secret. A mention runs a
  * turn that asks for approval; the Allow button resumes it in the same thread. In a real host,
- * mount `slack.handle` with `Bun.serve({ fetch: (request) => slack.handle(request) })`.
+ * mount `slack.handleRequest` with `Bun.serve({ fetch: (request) => slack.handleRequest(request) })`.
  */
 export async function demo() {
   process.env.DEMO_SLACK_BOT_TOKEN ??= "demo-slack-bot-token";
@@ -109,7 +109,7 @@ export async function demo() {
     event_id: "Ev1",
     event: { type: "app_mention", user: "U1", channel: "C1", ts: thread, text: "<@UBOT> publish the release notes" },
   };
-  const mentionStatus = ((await slack.handle(signed(mention))) as Response).status;
+  const mentionStatus = (await slack.handleRequest(signed(mention))).status;
   await slack.drain();
   const prompt = posted[0];
   const blocks = prompt?.blocks as Array<{ type: string; elements?: Array<{ text: { text: string }; value: string }> }>;
@@ -124,11 +124,9 @@ export async function demo() {
     actions: [{ action_id: "prism_0", type: "button", value: allow?.value, action_ts: "1700000001.000001" }],
   };
   const unsignedStatus = (
-    (await slack.handle(
-      new Request("https://bot.example.test/slack/events", { method: "POST", body: JSON.stringify(mention) }),
-    )) as Response
+    await slack.handleRequest(new Request("https://bot.example.test/slack/events", { method: "POST", body: JSON.stringify(mention) }))
   ).status;
-  const clickStatus = ((await slack.handle(signed(click, true))) as Response).status;
+  const clickStatus = (await slack.handleRequest(signed(click, true))).status;
   await slack.drain();
   await slack.close();
 

@@ -52,8 +52,10 @@ export function mount(doc: Document): void {
   let sessionsCursor: string | undefined;
   let source: EventSource | undefined;
 
+  // In token mode the session cookie from the one-time login authorizes both `fetch` and `EventSource`
+  // (same-origin requests carry it); the page never holds the token.
   async function getJson(path: string, init?: RequestInit): Promise<unknown> {
-    const response = await fetch(path, init);
+    const response = await fetch(path, { credentials: "same-origin", ...init });
     const body: unknown = await response.json().catch(() => undefined);
     if (!response.ok) throw new Error(`${response.status}: ${errorMessage(body)}`);
     return body;

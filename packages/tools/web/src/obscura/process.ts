@@ -177,13 +177,20 @@ class OwnedProcess implements OwnedObscuraProcess {
     const signal = options?.signal;
     if (signal?.aborted) throw new ObscuraError("ERR_OBSCURA_ABORTED", "startup aborted");
     let exitSeen: ObscuraExit | undefined;
-    const onExit = (exit: ObscuraExit) => {
-      exitSeen = exit;
-    };
-    void this.exitPromise.then(onExit, () => {});
+    let spawnError: unknown;
+    void this.exitPromise.then(
+      (exit) => {
+        exitSeen = exit;
+      },
+      (error: unknown) => {
+        spawnError = error;
+      },
+    );
     const deadline = Date.now() + this.limits.startupTimeoutMs;
     try {
       while (exitSeen === undefined) {
+        // A spawn error (ERR_OBSCURA_SPAWN) ends startup now, not at the start timeout.
+        if (spawnError !== undefined) throw spawnError;
         if (await probe()) return;
         if (signal?.aborted) throw new ObscuraError("ERR_OBSCURA_ABORTED", "startup aborted");
         if (Date.now() >= deadline) {

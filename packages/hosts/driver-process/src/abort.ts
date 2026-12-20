@@ -1,4 +1,5 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { signalProcessGroup, signalProcessGroupLadder } from "@arnilo/prism/driver-kit";
 import type { AgentAdapter, EncodeContext } from "./adapter.js";
 import type { Transport } from "./transports/types.js";
 
@@ -19,24 +20,53 @@ function wait(exited: Promise<void>, ms: number): Promise<void> {
  */
 export const PROCESS_GROUPS = process.platform !== "win32";
 
-/**
- * Signals the vendor's process group (the vendor is its leader, spawned `detached`), so shell tools and
- * other descendants stop with it. Falls back to the leader alone when the group is gone or groups are off.
- */
-function signalGroup(child: ChildProcessWithoutNullStreams, signal: NodeJS.Signals): void {
-  if (PROCESS_GROUPS && child.pid !== undefined) {
+const HOST_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+/** Leader pids of the vendor groups of every live run in this process. */
+const liveGroups = new Set<number>();
+
+function terminateLiveGroups(): void {
+  for (const pid of liveGroups)
     try {
-      process.kill(-child.pid, signal);
-      return;
+      process.kill(-pid, "SIGTERM");
     } catch {
-      // ESRCH: no live member left in the group; the leader itself may still be signalled below.
+      // ESRCH: the group already emptied.
     }
+}
+
+function onHostSignal(signal: NodeJS.Signals): void {
+  terminateLiveGroups();
+  // A listener turns off the signal's default action. When ours is the only one, step aside and re-raise, so
+  // the host still stops; a host with its own listener runs its own shutdown.
+  if (process.listenerCount(signal) === 1) {
+    uninstallHostExit();
+    process.kill(process.pid, signal);
   }
-  try {
-    child.kill(signal);
-  } catch {
-    // Already reaped.
-  }
+}
+
+function installHostExit(): void {
+  process.on("exit", terminateLiveGroups);
+  for (const signal of HOST_SIGNALS) process.on(signal, onHostSignal);
+}
+
+function uninstallHostExit(): void {
+  process.off("exit", terminateLiveGroups);
+  for (const signal of HOST_SIGNALS) process.off(signal, onHostSignal);
+}
+
+/**
+ * Tracks a live vendor group so a host that exits normally or on SIGINT/SIGTERM/SIGHUP sends it SIGTERM
+ * instead of orphaning it. One process-wide set of listeners serves every live run; it is installed with the
+ * first group and removed with the last. Returns the untrack function. POSIX only (no groups on Windows).
+ */
+function trackGroup(child: ChildProcessWithoutNullStreams): () => void {
+  const pid = child.pid;
+  if (!PROCESS_GROUPS || pid === undefined) return () => undefined;
+  if (liveGroups.size === 0) installHostExit();
+  liveGroups.add(pid);
+  return () => {
+    if (!liveGroups.delete(pid)) return;
+    if (liveGroups.size === 0) uninstallHostExit();
+  };
 }
 
 export function processShutdown(
@@ -63,6 +93,7 @@ export function processShutdown(
   });
   // Reap after exit: once the leader is gone, SIGKILL whatever is left in its group, once. Runs on every
   // path (turn end, graceful shutdown, abort, crash), so no descendant outlives the run.
+  const untrack = trackGroup(child);
   void leaderExit.then(() => {
     if (PROCESS_GROUPS && child.pid !== undefined)
       try {
@@ -70,14 +101,11 @@ export function processShutdown(
       } catch {
         // ESRCH: the group is already empty.
       }
+    untrack();
   });
   /** SIGINT, then SIGTERM after `graceMs`, then SIGKILL after another `graceMs`, each to the whole group. */
   const ladder = async (graceMs: number) => {
-    for (const signal of ["SIGINT", "SIGTERM", "SIGKILL"] as const) {
-      if (leaderExited) return;
-      signalGroup(child, signal);
-      if (signal !== "SIGKILL") await wait(leaderExit, graceMs);
-    }
+    if (!leaderExited) await signalProcessGroupLadder(child, { graceMs });
   };
   let stopping: Promise<void> | undefined;
   let aborting: Promise<void> | undefined;
@@ -88,7 +116,7 @@ export function processShutdown(
         return;
       }
       const deadline = Date.now() + graceMs;
-      const hardKill = setTimeout(() => signalGroup(child, "SIGKILL"), graceMs);
+      const hardKill = setTimeout(() => signalProcessGroup(child, "SIGKILL"), graceMs);
       try {
         const slice = graceMs / (adapter.abort.length + 2);
         for (const step of adapter.abort) {
@@ -96,7 +124,7 @@ export function processShutdown(
           const action = async () => {
             if ("rpc" in step) await transport.send({ method: step.rpc, params: step.params?.(encoding), notify: true });
             else if ("closeStdin" in step) child.stdin.end();
-            else signalGroup(child, step.signal);
+            else signalProcessGroup(child, step.signal);
           };
           const pause = wait(exited, Math.min(slice, Math.max(0, deadline - Date.now())));
           // A broken interrupt channel must not prevent later signals or the hard kill.

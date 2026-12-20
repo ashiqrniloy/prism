@@ -27,9 +27,20 @@ export function createReadPathSet(): ReadPathSet {
   };
 }
 
+/**
+ * Where the read tool records a path and `write`/`edit` look it up: one set, or one per session
+ * (the package keeps a set per session and drops it on `session.closed`; plan 258 Task 4).
+ */
+export type ReadPathSetSource = ReadPathSet | ((sessionId: string) => ReadPathSet);
+
+/** The set for one call's session. */
+export function readPathSetFor(source: ReadPathSetSource | undefined, sessionId: string): ReadPathSet | undefined {
+  return typeof source === "function" ? source(sessionId) : source;
+}
+
 export interface ReadBeforeWriteOptions {
   requireReadBeforeWrite?: boolean;
-  readPathSet?: ReadPathSet;
+  readPathSet?: ReadPathSetSource;
 }
 
 /** Returns refusal message, or null when the mutation may proceed. */
@@ -39,9 +50,10 @@ export function refuseReadBeforeWrite(
   absolutePath: string,
   options: ReadBeforeWriteOptions | undefined,
   force: boolean,
+  sessionId: string,
 ): string | null {
   if (!options?.requireReadBeforeWrite || force) return null;
-  if (options.readPathSet?.has(absolutePath)) return null;
+  if (readPathSetFor(options.readPathSet, sessionId)?.has(absolutePath)) return null;
   return `Refusing ${operation} to ${displayPath}: not read in this session. Read first or pass force=true.`;
 }
 

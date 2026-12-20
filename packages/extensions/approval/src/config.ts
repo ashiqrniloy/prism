@@ -40,14 +40,15 @@ export const approvalConfigSchema: JsonSchema = {
   type: "object",
   additionalProperties: false,
   properties: {
-    mode: { type: "string", enum: ["deny", "ask", "edits", "auto"], default: "ask" },
+    mode: { "x-prism-authority": true, type: "string", enum: ["deny", "ask", "edits", "auto"], default: "ask" },
     roots: {
+      "x-prism-authority": true,
       type: "array",
       items: { type: "string", minLength: 1, maxLength: 4096 },
       maxItems: 64,
       default: [],
     },
-    rules: { type: "array", items: ruleSchema, maxItems: 500, default: [] },
+    rules: { "x-prism-authority": true, type: "array", items: ruleSchema, maxItems: 500, default: [] },
     timeoutMs: { type: "integer", minimum: 1, maximum: 3_600_000 },
     promptMaxChars: { type: "integer", minimum: 1_024, maximum: 1_048_576, default: 32_768 },
   },

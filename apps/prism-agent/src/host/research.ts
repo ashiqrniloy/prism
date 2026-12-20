@@ -7,7 +7,7 @@ import { toolsBrowser } from "@arnilo/prism-tools/browser";
 import { toolsResearch } from "@arnilo/prism-tools/research";
 import { toolsWeb } from "@arnilo/prism-tools/web";
 import type { HostConfig, HostDeps } from "./config.js";
-import { sessionLimitsConfig } from "./config.js";
+import { hostPortOf, sessionLimitsConfig } from "./config.js";
 import { compactionTriggerFor, contextBudgetNotice, foldClearAtLeastTokensFor } from "./context-budgets.js";
 import { memoryPackagesFor, sessionMemoryCompacts } from "./memory.js";
 import { ontologyPackages } from "./ontology.js";
@@ -16,7 +16,8 @@ import { runLedgerConfig, sqlitePackage } from "./store.js";
 const COMPACTION = "@arnilo/prism-extensions/compaction";
 
 /**
- * Network and read tools the research worker may run without a prompt. Browser writes stay ask.
+ * Network and read tools the research worker may run without a prompt under `approval: "ask"` (the host's mode applies
+ * to everything else). Research has no shell, so the coding worker's unsandboxed-`auto` refusal does not apply here.
  * `web_extract` is not listed: the host configures no extraction schema, so `toolsWeb` never
  * registers the tool and allow-listing it would only claim a capability that is absent.
  */
@@ -26,11 +27,12 @@ export async function createResearchWorker(config: HostConfig, deps: HostDeps = 
   const repairs = config.maxRepairs ?? 1;
   // One compaction system per agent (plan 218.3 Task 2): session memory, or LLM compaction with tool-result folding.
   const sessionCompaction = sessionMemoryCompacts(config);
+  const host = hostPortOf(deps);
   return createAgent({
     name: "research",
     ownership: deps.ownership ?? { tenantId: "prism-agent", userId: "prism-agent" },
     model: config.models.research,
-    ...(deps.host === undefined ? {} : { host: deps.host }),
+    ...(host === undefined ? {} : { host }),
     ...runLedgerConfig(config),
     ...sessionLimitsConfig(config),
     ...(deps.hooks === undefined ? {} : { hooks: deps.hooks }),
@@ -54,7 +56,7 @@ export async function createResearchWorker(config: HostConfig, deps: HostDeps = 
       ...memoryPackagesFor(config, config.models.research),
       ...ontologyPackages(config, config.workspace),
       toolsResearch({ maxRepairs: repairs }),
-      approvalPackage({ mode: "ask", rules: ALLOWED.map((tool) => ({ tool })) }),
+      approvalPackage({ mode: config.approval, rules: ALLOWED.map((tool) => ({ tool })) }),
       ...(sessionCompaction ? [] : [compaction({ trigger: compactionTriggerFor(config.models.research) })]),
       contextEngineering({
         ...(sessionCompaction

@@ -1,10 +1,11 @@
-import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
+import assert from "node:assert/strict";
 import type { ProviderEvent, ProviderRequest } from "../contracts.js";
-import { createRoutedProvider } from "../provider-kit/routed-provider.js";
 import { createBuiltinProvider } from "../models/builtin.js";
-import { ProviderRequirementError } from "../provider-kit/provider-request-policy.js";
 import { assertNoSecretLeak, assertProviderOwnedHeadersWin } from "../provider-kit/conformance.js";
+import { assembleProviderHeaders } from "../provider-kit/provider-headers.js";
+import { ProviderRequirementError } from "../provider-kit/provider-request-policy.js";
+import { createRoutedProvider } from "../provider-kit/routed-provider.js";
 
 function sse(lines: readonly string[]): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
@@ -329,5 +330,211 @@ describe("routed-provider", () => {
     }
 
     assert.equal(capturedHeaders.get("x-affinity-id"), "anthropic-route-session-42");
+  });
+});
+
+describe("routed-provider credential abort (plan 257 Task 4)", () => {
+  const okFetch = (counter: { n: number }) =>
+    (async () => {
+      counter.n += 1;
+      return new Response(sse([JSON.stringify({ choices: [{ delta: { content: "ok" } }] }), STOP, "[DONE]"]), { status: 200 });
+    }) as unknown as typeof fetch;
+  const request = (signal?: AbortSignal): ProviderRequest => ({
+    model: { provider: "p", model: "m" },
+    messages: [{ role: "user", content: [{ type: "text", text: "run" }] }],
+    ...(signal ? { signal } : {}),
+  });
+  const collect = async (iterable: AsyncIterable<ProviderEvent>): Promise<ProviderEvent[]> => {
+    const events: ProviderEvent[] = [];
+    for await (const event of iterable) events.push(event);
+    return events;
+  };
+  const routes = { openai: { format: "openai-chat", path: "/chat/completions", auth: "bearer" } } as const;
+
+  it("stalled_key_resolution_is_aborted_by_the_run_signal", async () => {
+    const fetched = { n: 0 };
+    const provider = createRoutedProvider({
+      id: "p",
+      baseUrl: "https://api.test.example/v1",
+      resolveApiKey: () => new Promise<string>(() => {}),
+      fetch: okFetch(fetched),
+      routes,
+    });
+    const controller = new AbortController();
+    const started = Date.now();
+    setTimeout(() => controller.abort(new Error("run aborted by host")), 10);
+    const events = await collect(provider.generate(request(controller.signal)));
+    assert.ok(Date.now() - started < 60, "abort must end the stalled key read at once");
+    const error = events.find((event) => event.type === "error");
+    assert.ok(error && error.type === "error");
+    assert.match(error.error.message, /run aborted by host/);
+    assert.equal(fetched.n, 0);
+  });
+
+  it("stalled_secret_source_is_aborted_by_the_run_signal", async () => {
+    const provider = createRoutedProvider({
+      id: "p",
+      baseUrl: "https://api.test.example/v1",
+      apiKey: () => new Promise<string | undefined>(() => {}),
+      fetch: okFetch({ n: 0 }),
+      routes,
+    });
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new Error("stop")), 10);
+    const events = await collect(provider.generate(request(controller.signal)));
+    const error = events.find((event) => event.type === "error");
+    assert.ok(error && error.type === "error");
+    assert.match(error.error.message, /stop/);
+  });
+
+  it("shared_resolution_keeps_running_for_other_turns", async () => {
+    let release!: (value: string) => void;
+    const shared = new Promise<string>((resolve) => {
+      release = resolve;
+    });
+    const fetched = { n: 0 };
+    const provider = createRoutedProvider({
+      id: "p",
+      baseUrl: "https://api.test.example/v1",
+      resolveApiKey: () => shared,
+      fetch: okFetch(fetched),
+      routes,
+    });
+    const aborted = new AbortController();
+    const first = collect(provider.generate(request(aborted.signal)));
+    const second = collect(provider.generate(request(new AbortController().signal)));
+    aborted.abort(new Error("first turn aborted"));
+    const firstEvents = await first;
+    assert.ok(firstEvents.some((event) => event.type === "error"));
+    release("shared-key");
+    const secondEvents = await second;
+    assert.ok(
+      secondEvents.some((event) => event.type === "done"),
+      "the other turn still gets the shared key",
+    );
+    assert.equal(fetched.n, 1);
+  });
+
+  it("abort_is_not_classified_as_credential_error", async () => {
+    const provider = createRoutedProvider({
+      id: "p",
+      baseUrl: "https://api.test.example/v1",
+      resolveApiKey: () => new Promise<string>(() => {}),
+      fetch: okFetch({ n: 0 }),
+      routes,
+    });
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 5);
+    const events = await collect(provider.generate(request(controller.signal)));
+    const error = events.find((event) => event.type === "error");
+    assert.ok(error && error.type === "error");
+    assert.equal(error.error.name, "AbortError");
+    assert.notEqual(error.error.failureClass, "auth");
+  });
+
+  it("resolve_extra_headers_is_aborted", async () => {
+    const fetched = { n: 0 };
+    const provider = createRoutedProvider({
+      id: "p",
+      baseUrl: "https://api.test.example/v1",
+      resolveApiKey: async () => "k",
+      resolveExtraHeaders: () => new Promise<Record<string, string>>(() => {}),
+      fetch: okFetch(fetched),
+      routes,
+    });
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new Error("headers aborted")), 10);
+    const events = await collect(provider.generate(request(controller.signal)));
+    const error = events.find((event) => event.type === "error");
+    assert.ok(error && error.type === "error");
+    assert.match(error.error.message, /headers aborted/);
+    assert.equal(fetched.n, 0);
+  });
+});
+
+describe("routed-provider header precedence (plan 257 Task 16)", () => {
+  const demoRequest = (headers: Record<string, string>): ProviderRequest => ({
+    model: { provider: "p", model: "demo" },
+    messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+    options: { headers },
+  });
+
+  it("route_header_can_own_anthropic_version", async () => {
+    let captured = new Headers();
+    const provider = createRoutedProvider({
+      id: "p",
+      baseUrl: "https://api.test.example/v1",
+      apiKey: async () => "secret-key-12345",
+      fetch: (async (_url, init) => {
+        captured = new Headers(init?.headers);
+        return new Response(sse([STOP, "[DONE]"]), { status: 200 });
+      }) as typeof fetch,
+      routes: {
+        // A bearer route: with `x-api-key` auth the provider's own `anthropic-version` wins last.
+        messages: {
+          format: "openai-chat",
+          path: "/chat/completions",
+          auth: "bearer",
+          headers: () => ({ "Anthropic-Version": "2024-10-22" }),
+        },
+      },
+    });
+    for await (const _ of provider.generate(demoRequest({ "anthropic-version": "1999-01-01" }))) {
+      // drain
+    }
+    assert.equal(captured.get("anthropic-version"), "2024-10-22");
+    assert.equal(captured.get("authorization"), "Bearer secret-key-12345");
+  });
+
+  it("caller_header_cannot_shadow_auth", () => {
+    const route = { format: "openai-chat", path: "/chat/completions", auth: "x-api-key+bearer" } as const;
+    const headers = assembleProviderHeaders(
+      demoRequest({
+        Authorization: "Bearer attacker",
+        "X-API-KEY": "attacker",
+        "Api-Key": "attacker",
+        "Anthropic-Version": "1999-01-01",
+        "Content-Type": "text/plain",
+        "x-caller": "kept",
+      }),
+      route,
+      {},
+      "secret-key-12345",
+    );
+    assert.deepEqual(headers, {
+      "x-caller": "kept",
+      "content-type": "application/json",
+      authorization: "Bearer secret-key-12345",
+      "x-api-key": "secret-key-12345",
+      "anthropic-version": "2023-06-01",
+    });
+    // With no key the provider sets no auth header, and a caller still cannot set one.
+    const keyless = assembleProviderHeaders(demoRequest({ authorization: "Bearer attacker" }), route, {}, undefined);
+    assert.deepEqual(keyless, { "content-type": "application/json" });
+  });
+
+  it("header_layers_apply_in_order", () => {
+    const headers = assembleProviderHeaders(
+      demoRequest({ "x-layer": "caller", "x-caller": "kept" }),
+      {
+        format: "openai-chat",
+        path: "/c",
+        auth: "bearer",
+        headers: () => ({ "X-Layer": "route" }),
+        affinity: () => ({ "x-affinity": "a" }),
+      },
+      { extraHeaders: () => ({ "x-layer": "extra", "x-extra": "e" }) },
+      "k",
+      { "x-layer": "resolved", "x-resolved": "r" },
+    );
+    assert.deepEqual(headers, {
+      "x-caller": "kept",
+      "x-extra": "e",
+      "x-resolved": "r",
+      "X-Layer": "route",
+      "x-affinity": "a",
+      "content-type": "application/json",
+      authorization: "Bearer k",
+    });
   });
 });

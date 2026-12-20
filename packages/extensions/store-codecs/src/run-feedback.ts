@@ -1,4 +1,3 @@
-import { DEFAULT_MAX_STORE_PAGE_SIZE } from "./lifecycle.js";
 import type {
   AppendRunFeedbackInput,
   DeleteRunFeedbackInput,
@@ -8,6 +7,7 @@ import type {
   RunFeedbackStore,
   SecretRedactor,
 } from "@arnilo/prism";
+import { DEFAULT_MAX_STORE_PAGE_SIZE } from "./lifecycle.js";
 
 export const DEFAULT_MAX_FEEDBACK_COMMENT_BYTES = 4096;
 export const DEFAULT_MAX_FEEDBACK_TAGS = 16;

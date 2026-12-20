@@ -40,10 +40,8 @@ function fakePool() {
   const pool = {
     async connect() {
       const client = Object.assign(new EventEmitter(), {
-        async query(sql: string, params: unknown[] = []) {
+        async query(sql: string) {
           if (sql.startsWith("LISTEN")) listeners.push(client);
-          if (sql.includes("pg_notify")) notifies.push(params);
-          if (sql.includes("RETURNING next_sequence")) return { rows: [{ sequence: 1 }] };
           return { rows: [] };
         },
         release() {},
@@ -51,6 +49,10 @@ function fakePool() {
       return client;
     },
     async query(sql: string, params: unknown[]) {
+      if (sql.includes("pg_notify")) {
+        notifies.push(params.slice(-2));
+        return { rows: [{ sequence: 1 }] };
+      }
       if (sql.includes("WHERE id = $1")) return { rows: rows.filter((row) => row.id === params[0]) };
       if (!sql.includes("ORDER BY sequence ASC")) return { rows: [] };
       pageQueries += 1;
@@ -100,6 +102,42 @@ async function waitFor(check: () => boolean, ms = 1000): Promise<void> {
 }
 
 describe("PostgreSQL event source wakes (offline)", () => {
+  it("sweep_stops_on_abort_and_pages_by_limit", async () => {
+    const controller = new AbortController();
+    const batches: number[] = [];
+    const pool = {
+      async query(_sql: string, params: [number, number]) {
+        batches.push(params[1]);
+        if (batches.length === 2) controller.abort();
+        return { rowCount: 2 };
+      },
+    } as unknown as Pool;
+    const source = createPostgresAgentEventSource({ pool, schema: "public" });
+    await assert.rejects(source.sweep({ limit: 0 }), { code: "ERR_PRISM_AGENT_EVENT_SOURCE_INPUT" });
+    assert.deepEqual(await source.sweep({ limit: 2, signal: controller.signal }), { deleted: 4 });
+    assert.deepEqual(await source.sweep({ signal: controller.signal }), { deleted: 0 });
+    assert.deepEqual(batches, [2, 2]);
+    await source.close();
+  });
+
+  it("subscriber_never_yields_an_event_twice_without_a_seen_set", async () => {
+    const fake = fakePool();
+    const source = createPostgresAgentEventSource({ pool: fake.pool, schema: "public", limits: { pollIntervalMs: 60_000 } });
+    const sequences: number[] = [];
+    const reading = (async () => {
+      for await (const item of source.subscribe({ ownership, sessionId: "s", runId: "r", limit: 2 })) {
+        sequences.push(item.record.sequence);
+        if (item.record.sequence === 2) fake.notify(wakeKey("s", "r"));
+      }
+    })();
+    await settled(fake);
+    for (let i = 1; i <= 5; i++) fake.store(record("s", "r", i, i === 5 ? "run.completed" : "turn.started"));
+    fake.notify(wakeKey("s", "r"));
+    await reading;
+    assert.deepEqual(sequences, [1, 2, 3, 4, 5]);
+    await source.close();
+  });
+
   it("idle_subscriber_survives_a_burst_of_foreign_wakes", async () => {
     const fake = fakePool();
     const source = createPostgresAgentEventSource({ pool: fake.pool, schema: "public", limits: { pollIntervalMs: 60_000 } });

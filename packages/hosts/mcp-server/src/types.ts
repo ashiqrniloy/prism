@@ -1,4 +1,13 @@
-import type { EventOrigin, JsonObject, JsonValue, OwnershipScope, SecretRedactor, ToolCapabilityKind, ToolDefinition } from "@arnilo/prism";
+import type {
+  EventOrigin,
+  JsonObject,
+  JsonValue,
+  Logger,
+  OwnershipScope,
+  SecretRedactor,
+  ToolCapabilityKind,
+  ToolDefinition,
+} from "@arnilo/prism";
 import type { CallbackBroker, McpEndpoint } from "@arnilo/prism/driver-kit";
 import type { McpProtectedResource } from "@arnilo/prism-extensions/mcp";
 import type { AuthInfo, CallToolResult, ServerEventBus, ServerNotifier, Transport } from "@modelcontextprotocol/server";
@@ -37,8 +46,15 @@ export interface ServeMcpOptions {
    * Serve a web-standard Streamable HTTP handler built by {@linkcode createPrismMcpWebHandler}.
    * Requires `authorize`. Without `allowedHosts` the Host header must name `localhost`,
    * `127.0.0.1` or `[::1]` (any port); an explicit `allowedHosts` replaces that default.
+   * Requires `http.requestStateKey` unless `approvals: "deny"` (`ERR_PRISM_MCP_CONFIG` at construction).
    */
-  readonly http?: CreatePrismMcpWebHandlerOptions;
+  readonly http?: ServeMcpHttpOptions;
+  /**
+   * `elicit` (default): a run that suspends on an approval answers `input_required` when the client supports
+   * form elicitation, and the follow-up call resumes it. `deny`: a suspended run answers
+   * `ERR_PRISM_MCP_APPROVAL_REQUIRED` and no request state is minted, so `{ http }` needs no `requestStateKey`.
+   */
+  readonly approvals?: "elicit" | "deny";
   /**
    * Allow/deny every tool and prompt before a session is opened. Required with `http`
    * (`ERR_PRISM_MCP_AUTHORIZE_REQUIRED` at construction). Absent on stdio or a host transport
@@ -61,6 +77,18 @@ export interface ServeMcpOptions {
   readonly maxPromptBytes?: number;
   /** Byte ceiling on one tool/prompt result. Default 1 MiB, hard cap 8 MiB. */
   readonly maxResultBytes?: number;
+}
+
+/** `serveMcp`'s `{ http }` options: the web handler's, plus the key that signs approval request state. */
+export interface ServeMcpHttpOptions extends CreatePrismMcpWebHandlerOptions {
+  /**
+   * The HMAC-SHA256 key that signs the `requestState` of an approval's `input_required` result, so the follow-up
+   * call can resume on any request, server instance or process that has the same key. An `env:` or `keyring:`
+   * ref (a literal string is refused), or the key bytes; at least 32 bytes either way. A secret: never logged,
+   * never sent. Rotating it (a restart with a new key) makes pending follow-ups fail verification; their runs stay
+   * suspended in the store. Required unless `approvals: "deny"`.
+   */
+  readonly requestStateKey?: string | Uint8Array;
 }
 
 /** Handle returned by {@linkcode serveMcp}. */
@@ -89,11 +117,20 @@ export interface CreatePrismMcpWebHandlerOptions {
   readonly protectedResource?: McpProtectedResource;
   /** Legacy-only: configures sessionful 2025-era serving beside the modern handler. */
   readonly sessionIdGenerator?: () => string;
+  /**
+   * Stateful sessions open at once (default 32). At the cap a new `initialize` closes the least recently
+   * used idle session; with every session in use it answers 503 `ERR_PRISM_MCP_SESSION_LIMIT`.
+   */
   readonly maxSessions?: number;
   /**
-   * Called after a stateful MCP session ends (a successful `DELETE`), so the host can release what it
-   * holds for that session id. `serveMcp` closes the session's Prism handle here. The `DELETE`
-   * response waits for it; a throw is ignored.
+   * Milliseconds a stateful session may go without a request before it is closed (default 900,000). A
+   * request with a closed session id gets 404, and the client initializes again.
+   */
+  readonly idleSessionMs?: number;
+  /**
+   * Called after a stateful MCP session ends (a successful `DELETE`, idle expiry, eviction at `maxSessions`,
+   * or `close()`), so the host can release what it holds for that session id. `serveMcp` closes the
+   * session's Prism handle here. The `DELETE` response waits for it; a throw is ignored.
    */
   readonly onSessionEnd?: (sessionId: string) => void | Promise<void>;
   /** Exact Host header allowlist; checked before body parsing and auth on every request. */
@@ -108,6 +145,11 @@ export interface CreatePrismMcpWebHandlerOptions {
   readonly maxSubscriptions?: number;
   /** SSE keepalive interval in ms for modern subscription streams; 0 disables (SDK default 15000). */
   readonly keepAliveMs?: number;
+  /**
+   * Receives the message of an unexpected failure; the caller gets `MCP request failed` and a correlation id.
+   * `serveMcp` defaults it to the agent's `host.log`.
+   */
+  readonly logger?: Logger;
 }
 
 /**

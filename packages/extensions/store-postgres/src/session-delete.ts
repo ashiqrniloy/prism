@@ -1,4 +1,5 @@
 import type { OwnershipScope } from "@arnilo/prism";
+import type { StoreDriver } from "@arnilo/prism-extensions/store-codecs";
 import type { Pool, PoolClient } from "pg";
 import { qualifyTable } from "./identifiers.js";
 
@@ -54,7 +55,6 @@ export async function deletePostgresSession(
       `DELETE FROM ${qualifyTable(schema, "prism_session_search")} WHERE session_id = $1`,
       `DELETE FROM ${qualifyTable(schema, "prism_session_append_idempotency")} WHERE session_id = $1`,
       `DELETE FROM ${entries} WHERE session_id = $1`,
-      `DELETE FROM ${qualifyTable(schema, "prism_branches")} WHERE session_id = $1`,
       `DELETE FROM ${qualifyTable(schema, "prism_agent_events")} WHERE session_id = $1`,
       `DELETE FROM ${qualifyTable(schema, "prism_agent_event_streams")} WHERE session_id = $1`,
       `DELETE FROM ${qualifyTable(schema, "prism_tool_calls")} WHERE session_id = $1`,
@@ -73,8 +73,8 @@ export async function deletePostgresSession(
  * Takes the session row lock {@link deletePostgresSession} takes, inside the caller's transaction, so a
  * hold insert and a delete of the same session serialize. An absent session takes no lock.
  */
-export async function lockPostgresSessionRow(client: PoolClient, schema: string, sessionId: string): Promise<void> {
-  await client.query(`SELECT 1 FROM ${qualifyTable(schema, "prism_sessions")} WHERE id = $1 FOR UPDATE`, [sessionId]);
+export async function lockPostgresSessionRow(tx: StoreDriver, schema: string, sessionId: string): Promise<void> {
+  await tx.run(`SELECT 1 FROM ${qualifyTable(schema, "prism_sessions")} WHERE id = $1 FOR UPDATE`, [sessionId]);
 }
 
 const OWNER_COLUMNS = [

@@ -1430,6 +1430,20 @@
       "config": "EvaluationStore.listEvaluations({ limit })"
     },
     {
+      "name": "DEFAULT_EVALUATION_PAGE_SIZE",
+      "file": "packages/extensions/store-codecs/src/query-builders.ts",
+      "class": "policy",
+      "default": 100,
+      "config": "EvaluationStore.query({ limit }) / ExperimentReportStore.query({ limit })"
+    },
+    {
+      "name": "MAX_EVALUATION_PAGE_SIZE",
+      "file": "packages/extensions/store-codecs/src/query-builders.ts",
+      "class": "format",
+      "default": 1000,
+      "reason": "contract invariant: EvaluationQuery and ExperimentReportQuery pages hold 1 to 1000 records"
+    },
+    {
       "name": "HARD_EVALUATION_RECORD_BYTES",
       "file": "packages/extensions/store-codecs/src/evaluations.ts",
       "class": "format",
@@ -1449,6 +1463,13 @@
       "class": "policy",
       "default": 100,
       "config": "PersistenceLifecycleStore.listHolds({ limit }) / lifecyclePageLimit(limit, maxPageSize)"
+    },
+    {
+      "name": "MAX_RETENTION_CURSOR_BYTES",
+      "file": "packages/extensions/store-codecs/src/lifecycle.ts",
+      "class": "format",
+      "default": 4096,
+      "reason": "wire format: largest retention discovery cursor decodeRetentionCursor accepts before parsing"
     },
     {
       "name": "DEFAULT_MAX_STORE_PAGE_SIZE",
@@ -1514,25 +1535,18 @@
       "reason": "wire or storage format invariant"
     },
     {
+      "name": "DEFAULT_MAX_CACHED_SESSIONS",
+      "file": "packages/extensions/store-jsonl/src/jsonl-store.ts",
+      "class": "ceiling",
+      "default": 64,
+      "config": "packageConfig[\"@arnilo/prism-extensions/store-jsonl\"].maxCachedSessions / createJsonlSessionStore({ maxCachedSessions })"
+    },
+    {
       "name": "EDGE_CHUNK_BYTES",
       "file": "packages/extensions/store-jsonl/src/jsonl-store.ts",
       "class": "format",
       "default": 65536,
       "reason": "I/O chunk size"
-    },
-    {
-      "name": "DEFAULT_QUERY_LIMIT",
-      "file": "packages/extensions/store-postgres/src/checkpoints.ts",
-      "class": "policy",
-      "default": 100,
-      "config": "CheckpointStore.listCheckpoints({ limit })"
-    },
-    {
-      "name": "MAX_QUERY_LIMIT",
-      "file": "packages/extensions/store-postgres/src/checkpoints.ts",
-      "class": "ceiling",
-      "default": 500,
-      "config": "createPostgresPersistence({ maxPageSize })"
     },
     {
       "name": "DEFAULT_CLEANUP_BATCH",
@@ -1567,14 +1581,16 @@
       "file": "packages/extensions/store-postgres/src/event-source.ts",
       "class": "policy",
       "default": 100000,
-      "config": "createPostgresPersistence({ eventSource: { maxRetainedEventsPerRun } })"
+      "config": "createPostgresPersistence({ eventSource: { maxRetainedEventsPerRun } })",
+      "note": "enforced by `events.sweep()`"
     },
     {
       "name": "DEFAULT_MAX_RETENTION_AGE_MS",
       "file": "packages/extensions/store-postgres/src/event-source.ts",
       "class": "policy",
       "default": 2592000000,
-      "config": "createPostgresPersistence({ eventSource: { maxRetentionAgeMs } })"
+      "config": "createPostgresPersistence({ eventSource: { maxRetentionAgeMs } })",
+      "note": "enforced by `events.sweep()`"
     },
     {
       "name": "DEFAULT_MAX_SUBSCRIBERS",
@@ -1605,11 +1621,11 @@
       "config": "createPostgresPersistence({ eventSource: { reconnectMaxMs } })"
     },
     {
-      "name": "DEFAULT_QUERY_LIMIT",
-      "file": "packages/extensions/store-postgres/src/persistence.ts",
+      "name": "DEFAULT_SWEEP_BATCH",
+      "file": "packages/extensions/store-postgres/src/event-source.ts",
       "class": "policy",
-      "default": 100,
-      "config": "PostgresPersistence list queries ({ limit })"
+      "default": 1000,
+      "config": "persistence.events.sweep({ limit })"
     },
     {
       "name": "DEFAULT_POOL_MAX",
@@ -1626,32 +1642,11 @@
       "reason": "not a limit"
     },
     {
-      "name": "DEFAULT_QUERY_LIMIT",
-      "file": "packages/extensions/store-sqlite/src/checkpoints.ts",
-      "class": "policy",
-      "default": 100,
-      "config": "CheckpointStore.listCheckpoints({ limit })"
-    },
-    {
-      "name": "MAX_QUERY_LIMIT",
-      "file": "packages/extensions/store-sqlite/src/checkpoints.ts",
-      "class": "ceiling",
-      "default": 500,
-      "config": "createSqlitePersistence({ maxPageSize })"
-    },
-    {
       "name": "WAL_PRAGMA_RETRY_DELAYS_MS",
       "file": "packages/extensions/store-sqlite/src/migrations.ts",
       "class": "format",
       "default": "[25, 50, 100]",
       "reason": "retry shape: back-off before each retry of the WAL pragma on SQLITE_BUSY at open; a fourth busy is thrown"
-    },
-    {
-      "name": "DEFAULT_QUERY_LIMIT",
-      "file": "packages/extensions/store-sqlite/src/persistence.ts",
-      "class": "policy",
-      "default": 100,
-      "config": "SqlitePersistence list queries ({ limit })"
     },
     {
       "name": "DEFAULT_BUSY_TIMEOUT_MS",
@@ -1741,7 +1736,7 @@
       "name": "DEFAULT_MAX_CHECKPOINT_BYTES",
       "file": "packages/extensions/workflows/src/limits.ts",
       "class": "policy",
-      "default": 1048576,
+      "default": 8388608,
       "config": "WorkflowDefinition.limits.maxCheckpointBytes"
     },
     {
@@ -1958,7 +1953,7 @@
       "name": "A2A_LIMITS",
       "file": "packages/hosts/a2a/src/limits.ts",
       "class": "ceiling",
-      "default": "{ maxRequestBytes: 64 * 1024, maxResponseBytes: 1024 * 1024, maxStreamBytes: 10 * 1024 * 1024, maxStreamEvents: 10_000, maxStreamMs: 120_000, taskTimeoutMs: ...",
+      "default": "{ maxRequestBytes: 64 * 1024, maxResponseBytes: 1024 * 1024, maxStreamBytes: 10 * 1024 * 1024, maxStreamEvents: 10_000, maxStreamMs: 120_000, keepAliveMs: 15...",
       "config": "serveA2A(agent, { limits })"
     },
     {
@@ -1984,14 +1979,14 @@
     },
     {
       "name": "MAX_ARTIFACTS",
-      "file": "packages/hosts/a2a/src/serve.ts",
+      "file": "packages/hosts/a2a/src/task-runner.ts",
       "class": "format",
       "default": 16,
       "reason": "wire format: artifacts in one served A2A task"
     },
     {
       "name": "MAX_STATUS_TEXT_BYTES",
-      "file": "packages/hosts/a2a/src/serve.ts",
+      "file": "packages/hosts/a2a/src/task-runner.ts",
       "class": "format",
       "default": 2048,
       "reason": "wire format: status message text of a served A2A task"
@@ -2051,97 +2046,6 @@
       "class": "policy",
       "default": 900000,
       "config": "createAgUiHandler(agent, { limits: { idleSessionMs } })"
-    },
-    {
-      "name": "DEFAULT_MAX_ACP_ADDITIONAL_DIRECTORIES",
-      "file": "packages/hosts/ag-ui/src/limits.ts",
-      "class": "policy",
-      "default": 8,
-      "config": "createAgUiHandler(agent, { limits: { acpAdditionalDirectories } })"
-    },
-    {
-      "name": "DEFAULT_MAX_ACP_ADDITIONAL_DIRECTORY_PATH_BYTES",
-      "file": "packages/hosts/ag-ui/src/limits.ts",
-      "class": "policy",
-      "default": 4096,
-      "config": "createAgUiHandler(agent, { limits: { acpAdditionalDirectoryPathBytes } })"
-    },
-    {
-      "name": "DEFAULT_MAX_ACP_COMMANDS_PER_UPDATE",
-      "file": "packages/hosts/ag-ui/src/limits.ts",
-      "class": "policy",
-      "default": 32,
-      "config": "createAgUiHandler(agent, { limits: { acpCommandsPerUpdate } })"
-    },
-    {
-      "name": "DEFAULT_MAX_ACP_CONFIG_OPTIONS",
-      "file": "packages/hosts/ag-ui/src/limits.ts",
-      "class": "policy",
-      "default": 16,
-      "config": "createAgUiHandler(agent, { limits: { acpConfigOptions } })"
-    },
-    {
-      "name": "DEFAULT_MAX_ACP_DIFF_BYTES",
-      "file": "packages/hosts/ag-ui/src/limits.ts",
-      "class": "policy",
-      "default": 65536,
-      "config": "createAgUiHandler(agent, { limits: { acpDiffBytes } })"
-    },
-    {
-      "name": "DEFAULT_MAX_ACP_IMAGE_BYTES",
-      "file": "packages/hosts/ag-ui/src/limits.ts",
-      "class": "policy",
-      "default": 262144,
-      "config": "createAgUiHandler(agent, { limits: { acpImageBytes } })"
-    },
-    {
-      "name": "DEFAULT_MAX_ACP_LOCATIONS_PER_UPDATE",
-      "file": "packages/hosts/ag-ui/src/limits.ts",
-      "class": "policy",
-      "default": 32,
-      "config": "createAgUiHandler(agent, { limits: { acpLocationsPerUpdate } })"
-    },
-    {
-      "name": "DEFAULT_MAX_ACP_MCP_HEADER_VALUE_BYTES",
-      "file": "packages/hosts/ag-ui/src/limits.ts",
-      "class": "policy",
-      "default": 4096,
-      "config": "createAgUiHandler(agent, { limits: { acpMcpHeaderValueBytes } })"
-    },
-    {
-      "name": "DEFAULT_MAX_ACP_MCP_SERVER_CONFIG_BYTES",
-      "file": "packages/hosts/ag-ui/src/limits.ts",
-      "class": "policy",
-      "default": 16384,
-      "config": "createAgUiHandler(agent, { limits: { acpMcpServerConfigBytes } })"
-    },
-    {
-      "name": "DEFAULT_MAX_ACP_MCP_SERVERS_PER_SESSION",
-      "file": "packages/hosts/ag-ui/src/limits.ts",
-      "class": "policy",
-      "default": 8,
-      "config": "createAgUiHandler(agent, { limits: { acpMcpServersPerSession } })"
-    },
-    {
-      "name": "DEFAULT_MAX_ACP_MODES_PER_SESSION",
-      "file": "packages/hosts/ag-ui/src/limits.ts",
-      "class": "policy",
-      "default": 16,
-      "config": "createAgUiHandler(agent, { limits: { acpModesPerSession } })"
-    },
-    {
-      "name": "DEFAULT_MAX_ACP_SESSION_LIST_PAGE",
-      "file": "packages/hosts/ag-ui/src/limits.ts",
-      "class": "policy",
-      "default": 20,
-      "config": "createAgUiHandler(agent, { limits: { acpSessionListPage } })"
-    },
-    {
-      "name": "DEFAULT_MAX_ACP_SESSIONS",
-      "file": "packages/hosts/ag-ui/src/limits.ts",
-      "class": "policy",
-      "default": 32,
-      "config": "createAgUiHandler(agent, { limits: { acpSessions } })"
     },
     {
       "name": "DEFAULT_MAX_ACTIVITY_BYTES",
@@ -2219,6 +2123,13 @@
       "class": "policy",
       "default": 65536,
       "config": "createAgUiHandler(agent, { limits: { maxInputTextBytes } })"
+    },
+    {
+      "name": "DEFAULT_MAX_INPUT_TOTAL_BYTES",
+      "file": "packages/hosts/ag-ui/src/limits.ts",
+      "class": "policy",
+      "default": 1048576,
+      "config": "createAgUiHandler(agent, { limits: { maxInputTotalBytes } })"
     },
     {
       "name": "DEFAULT_MAX_INPUT_TOOL_BYTES",
@@ -2382,6 +2293,13 @@
       "reason": "wire or storage format invariant"
     },
     {
+      "name": "MAX_ERROR_MESSAGE_CHARS",
+      "file": "packages/hosts/channels/src/adapter-kit.ts",
+      "class": "format",
+      "default": 512,
+      "reason": "diagnostic message bound"
+    },
+    {
       "name": "TOKEN_BYTES",
       "file": "packages/hosts/channels/src/approvals.ts",
       "class": "format",
@@ -2431,6 +2349,13 @@
       "config": "createDiscordAdapter({ maxRequestBytes })"
     },
     {
+      "name": "DEFAULT_READY_TIMEOUT_MS",
+      "file": "packages/hosts/channels/src/discord.ts",
+      "class": "policy",
+      "default": 30000,
+      "config": "createDiscordAdapter({ readyTimeoutMs }) / connectDiscord({ readyTimeoutMs })"
+    },
+    {
       "name": "MAX_CONTROLS",
       "file": "packages/hosts/channels/src/discord.ts",
       "class": "format",
@@ -2466,6 +2391,13 @@
       "config": "resolveChannelLimits(input) / channel adapter options (maxAttachmentBytes, …)"
     },
     {
+      "name": "DEFAULT_PAGE",
+      "file": "packages/hosts/channels/src/memory-stores.ts",
+      "class": "policy",
+      "default": 100,
+      "config": "CheckpointQuery.limit (createMemoryCheckpointStore)"
+    },
+    {
       "name": "DEFAULT_PAIRING_TTL_MS",
       "file": "packages/hosts/channels/src/pairing.ts",
       "class": "policy",
@@ -2478,6 +2410,13 @@
       "class": "format",
       "default": 32,
       "reason": "cryptographic size"
+    },
+    {
+      "name": "DEFAULT_SWEEP_PAGE",
+      "file": "packages/hosts/channels/src/runtime-reconcile.ts",
+      "class": "policy",
+      "default": 500,
+      "config": "ChannelRuntime.sweep({ limit })"
     },
     {
       "name": "MAX_ATTACHMENT_META_BYTES",
@@ -2648,6 +2587,20 @@
       "config": "createTelegramAdapter({ pollTimeoutSeconds })"
     },
     {
+      "name": "LEASE_RETRY_BASE_MS",
+      "file": "packages/hosts/channels/src/telegram.ts",
+      "class": "format",
+      "default": 1000,
+      "reason": "algorithm parameter, not a limit: first wait of the receiver-lease retry backoff"
+    },
+    {
+      "name": "LEASE_RETRY_MAX_MS",
+      "file": "packages/hosts/channels/src/telegram.ts",
+      "class": "format",
+      "default": 60000,
+      "reason": "algorithm parameter, not a limit: longest wait of the receiver-lease retry backoff"
+    },
+    {
       "name": "MAX_ATTACHMENT_META_BYTES",
       "file": "packages/hosts/channels/src/telegram.ts",
       "class": "format",
@@ -2662,11 +2615,25 @@
       "reason": "wire format: attachment refs in one Telegram event"
     },
     {
+      "name": "MAX_PARKED_UPDATES",
+      "file": "packages/hosts/channels/src/telegram.ts",
+      "class": "format",
+      "default": 1000,
+      "reason": "in-memory bookkeeping bound: retryable updates the poller parks before it stops advancing the offset"
+    },
+    {
       "name": "MAX_SEND_ATTEMPTS",
       "file": "packages/hosts/channels/src/telegram.ts",
       "class": "format",
       "default": 5,
       "reason": "algorithm parameter, not a limit: send retries on a 429 before the send fails"
+    },
+    {
+      "name": "PARKED_RETRY_MS",
+      "file": "packages/hosts/channels/src/telegram.ts",
+      "class": "format",
+      "default": 1000,
+      "reason": "algorithm parameter, not a limit: how often the poller retries parked updates"
     },
     {
       "name": "TELEGRAM_MAX_POLL_LIMIT",
@@ -2690,6 +2657,34 @@
       "reason": "diagnostic text bound: one rendered comparison in the devtools UI"
     },
     {
+      "name": "LOGIN_CODE_TTL_MS",
+      "file": "packages/hosts/devtools/src/login.ts",
+      "class": "format",
+      "default": 60000,
+      "reason": "security bound: a one-time devtools login code is short-lived by design (plan 262 Task 8)"
+    },
+    {
+      "name": "LOGIN_SESSION_TTL_MS",
+      "file": "packages/hosts/devtools/src/login.ts",
+      "class": "format",
+      "default": 43200000,
+      "reason": "security bound: a devtools login cookie ends a working day after its login"
+    },
+    {
+      "name": "MAX_LOGIN_SESSIONS",
+      "file": "packages/hosts/devtools/src/login.ts",
+      "class": "format",
+      "default": 64,
+      "reason": "bookkeeping bound: devtools login sessions kept at once; the oldest ends first"
+    },
+    {
+      "name": "MAX_PENDING_CODES",
+      "file": "packages/hosts/devtools/src/login.ts",
+      "class": "format",
+      "default": 16,
+      "reason": "bookkeeping bound: unexchanged devtools login codes kept at once; the oldest is dropped"
+    },
+    {
       "name": "REPLAY_DEFAULT_LIMIT",
       "file": "packages/hosts/devtools/src/replay.ts",
       "class": "policy",
@@ -2699,9 +2694,9 @@
     {
       "name": "REPLAY_MAX_LIMIT",
       "file": "packages/hosts/devtools/src/replay.ts",
-      "class": "format",
+      "class": "policy",
       "default": 500,
-      "reason": "wire format: largest replay page the devtools HTTP API serves"
+      "config": "serveDevtools(agent, { maxPageSize }) / replayPage({ maxLimit })"
     },
     {
       "name": "SESSION_LIST_MAX_LIMIT",
@@ -2779,6 +2774,13 @@
       "class": "policy",
       "default": 1,
       "config": "runExperiment({ concurrency })"
+    },
+    {
+      "name": "DEFAULT_SCORER_CONCURRENCY",
+      "file": "packages/hosts/evals/src/limits.ts",
+      "class": "policy",
+      "default": 4,
+      "config": "runExperiment({ scorerConcurrency }) / scoreRun({ scorerConcurrency }) / calibrateJudge({ scorerConcurrency }) / labeledItemsFromFeedback({ concurrency })"
     },
     {
       "name": "DEFAULT_JUDGE_MAX_ATTEMPTS",
@@ -3026,6 +3028,34 @@
       "reason": "diagnostic text bound: example lookup matches returned"
     },
     {
+      "name": "DEFAULT_SSE_HIGH_WATER_MARK",
+      "file": "packages/hosts/kit/src/sse.ts",
+      "class": "policy",
+      "default": 64,
+      "config": "createSseWriter({ highWaterMark })"
+    },
+    {
+      "name": "DEFAULT_SSE_KEEP_ALIVE_MS",
+      "file": "packages/hosts/kit/src/sse.ts",
+      "class": "policy",
+      "default": 15000,
+      "config": "createSseWriter({ keepAliveMs }) / serveDevtools(agent, { keepAliveMs }) / serveA2A(agent, { limits: { keepAliveMs } })"
+    },
+    {
+      "name": "DEFAULT_SSE_MAX_STALLED_MS",
+      "file": "packages/hosts/kit/src/sse.ts",
+      "class": "policy",
+      "default": 30000,
+      "config": "createSseWriter({ maxStalledMs }) / serveDevtools(agent, { maxStalledMs }) / serveAgent(agent, { limits: { maxStalledMs } })"
+    },
+    {
+      "name": "FRAME_OVERHEAD_BYTES",
+      "file": "packages/hosts/kit/src/sse.ts",
+      "class": "format",
+      "default": 64,
+      "reason": "field-line allowance (data: prefixes, event:, id:) on top of parseSseStream's maxFrameBytes, not a limit of its own"
+    },
+    {
       "name": "DEFAULT_HEADER_ENV",
       "file": "packages/hosts/mcp-server/src/serve-tools.ts",
       "class": "format",
@@ -3073,6 +3103,20 @@
       "class": "format",
       "default": "\"prompt\"",
       "reason": "not a limit"
+    },
+    {
+      "name": "MIN_REQUEST_STATE_KEY_BYTES",
+      "file": "packages/hosts/mcp-server/src/serve.ts",
+      "class": "format",
+      "default": 32,
+      "reason": "crypto floor: the MCP SDK's request-state codec refuses a shorter HMAC key"
+    },
+    {
+      "name": "DEFAULT_IDLE_SESSION_MS",
+      "file": "packages/hosts/mcp-server/src/server.ts",
+      "class": "policy",
+      "default": 900000,
+      "config": "createPrismMcpWebHandler(server, { idleSessionMs })"
     },
     {
       "name": "DEFAULT_MAX_CONCURRENT_REQUESTS",
@@ -3134,7 +3178,7 @@
       "name": "REMOTE_LIMITS",
       "file": "packages/hosts/remote/src/limits.ts",
       "class": "ceiling",
-      "default": "{ maxFrameBytes: 1024 * 1024, maxConnections: 64, keepAliveMs: 15_000, maxConcurrentRequests: 16, maxPendingRequests: 64, maxQueuedEvents: 1_000, idleSession...",
+      "default": "{ maxFrameBytes: 1024 * 1024, maxConnections: 64, keepAliveMs: 15_000, maxConcurrentRequests: 16, maxPendingRequests: 64, maxQueuedEvents: 1_000, maxStalledM...",
       "config": "serveAgent(agent, { limits }) / connectRemote(endpoint, { limits })"
     },
     {
@@ -3187,11 +3231,25 @@
       "reason": "not a limit"
     },
     {
+      "name": "DEFAULT_RAG_INDEX_CONCURRENCY",
+      "file": "packages/knowledge/rag/src/config.ts",
+      "class": "policy",
+      "default": 4,
+      "config": "packageConfig[\"@arnilo/prism-knowledge/rag\"].indexConcurrency"
+    },
+    {
       "name": "DEFAULT_RAG_SCOPE",
       "file": "packages/knowledge/rag/src/config.ts",
       "class": "format",
       "default": "Object.freeze({ tenantId: \"prism\", resourceId: \"rag\", corpusId: \"default\" })",
       "reason": "not a limit"
+    },
+    {
+      "name": "MAX_RAG_INDEX_CONCURRENCY",
+      "file": "packages/knowledge/rag/src/config.ts",
+      "class": "format",
+      "default": 32,
+      "reason": "config schema range: the upper bound of indexConcurrency"
     },
     {
       "name": "DEFAULT_BASE",
@@ -3290,6 +3348,13 @@
       "class": "policy",
       "default": 1048576,
       "config": "chunkText(text, { maxDocumentChars })"
+    },
+    {
+      "name": "DEFAULT_MAX_FILTER_CANDIDATES",
+      "file": "packages/knowledge/rag/src/limits.ts",
+      "class": "ceiling",
+      "default": 4096,
+      "config": "retrieveContext(query, { maxFilterCandidates })"
     },
     {
       "name": "DEFAULT_MAX_METADATA_BYTES",
@@ -3395,6 +3460,13 @@
       "class": "policy",
       "default": 2000,
       "config": "packageConfig[\"@arnilo/prism-knowledge/rag\"].reranker.timeoutMs"
+    },
+    {
+      "name": "MAX_FILTER_ROUNDS",
+      "file": "packages/knowledge/rag/src/retrieve.ts",
+      "class": "format",
+      "default": 4,
+      "reason": "not a limit: the fixed over-fetch schedule (queryCandidates × 4^k, k = 0..3); the host bounds the work with maxFilterCandidates"
     },
     {
       "name": "DEFAULT_SYNC_MAX_PAGES",
@@ -3927,6 +3999,13 @@
       "class": "format",
       "default": "Object.freeze({ body: 1, keys: 3, cues: 2 })",
       "reason": "scoring weight, not a limit"
+    },
+    {
+      "name": "HARD_SCOPE_MARK_BYTES",
+      "file": "packages/memory/core/src/util.ts",
+      "class": "format",
+      "default": 4096,
+      "reason": "store record shape bound: one scope mark (a per-resource JSON value such as Sleep's job cursors) is a few hundred bytes; a valid caller never reaches it"
     },
     {
       "name": "DEFAULT_MAX_ENTRY_TEXT_CHARS",
@@ -5697,10 +5776,17 @@
     },
     {
       "name": "MAX_DIALOG_MESSAGE_BYTES",
-      "file": "packages/tools/browser/src/manager.ts",
+      "file": "packages/tools/browser/src/page-registry.ts",
       "class": "format",
       "default": 512,
       "reason": "diagnostic text bound: page dialog message reported in browser results"
+    },
+    {
+      "name": "MAX_REPORTED_DOWNLOAD_FAILURES",
+      "file": "packages/tools/browser/src/session-registry.ts",
+      "class": "format",
+      "default": 32,
+      "reason": "bookkeeping bound: download quarantine failures kept for the next browser_act result; a page that spams refused downloads cannot grow the list"
     },
     {
       "name": "MAX_TRACKED_CHAINS",
@@ -6935,6 +7021,13 @@
       "config": "resolveDevicePolicy(adapter, { maxConcurrentSessions }) / DeviceAdapter.limits.maxConcurrentSessions"
     },
     {
+      "name": "DEFAULT_DEVICE_SESSION_IDLE_MS",
+      "file": "packages/tools/computer-use/src/devices.ts",
+      "class": "policy",
+      "default": 300000,
+      "config": "resolveDevicePolicy(adapter, { sessionIdleMs }) / DeviceAdapter.limits.sessionIdleMs"
+    },
+    {
       "name": "DEFAULT_CHILD_ENV_INHERIT",
       "file": "packages/tools/computer-use/src/env.ts",
       "class": "format",
@@ -7309,8 +7402,22 @@
       "name": "DEFAULT_WORK_LIMITS",
       "file": "packages/tools/work/src/connectors/limits.ts",
       "class": "policy",
-      "default": "{ maxPaginationPages: 20, maxItemsPerPage: 50, maxAggregateItems: 200, maxRequestBytes: 256 * 1024, maxResponseBytes: 2 * 1024 * 1024, maxAttachmentBytes: 5 ...",
+      "default": "{ maxPaginationPages: 20, maxItemsPerPage: 50, maxAggregateItems: 200, maxRequestBytes: 256 * 1024, maxResponseBytes: 2 * 1024 * 1024, maxFileBytes: 10 * 102...",
       "config": "resolveWorkLimits(input) / connector options { limits }"
+    },
+    {
+      "name": "MAX_CURSOR_LENGTH",
+      "file": "packages/tools/work/src/connectors/cursor.ts",
+      "class": "format",
+      "default": 8192,
+      "reason": "wire-format bound, not a limit: longest list cursor a model may pass back; a provider page token is far shorter"
+    },
+    {
+      "name": "RETRY_BASE_MS",
+      "file": "packages/tools/work/src/connectors/http.ts",
+      "class": "format",
+      "default": 500,
+      "reason": "algorithm parameter, not a limit: first wait of the read-retry backoff when the provider sends no Retry-After; limits.maxRetries and limits.timeoutMs bound it"
     },
     {
       "name": "DEFAULT_M365_OPS",
@@ -7381,6 +7488,13 @@
       "class": "policy",
       "default": 120000,
       "config": "createDocumentExtractor({ ocrTimeoutMs }) / createMistralOcrParser({ timeoutMs })"
+    },
+    {
+      "name": "DEFAULT_DOCUMENT_EXTRACT_TIMEOUT_MS",
+      "file": "packages/tools/work/src/document-reader/index.ts",
+      "class": "policy",
+      "default": 30000,
+      "config": "createDocumentReader({ extractTimeoutMs }) / toolsWork({ reader: { extractTimeoutMs } })"
     },
     {
       "name": "DEFAULT_MAX_DOCUMENT_BYTES",

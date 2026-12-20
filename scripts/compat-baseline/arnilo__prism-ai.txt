@@ -10,7 +10,7 @@
 ./anthropic AnthropicProviderConfig	interface AnthropicProviderConfig { readonly apiKey?: string; readonly baseUrl?: string; readonly models?: readonly ModelConfig[]; readonly transport?: ProviderTransportConfig; }
 ./anthropic AnthropicProviderOptions	interface AnthropicProviderOptions { readonly apiKey?: SecretSource; readonly baseUrl?: string; readonly fetch?: typeof fetch; readonly id?: string; readonly transport?: ProviderTransportConfig; }
 ./anthropic AnthropicProviderPackageOptions	interface AnthropicProviderPackageOptions { readonly fetch?: typeof fetch; readonly id?: string; }
-./anthropic ListAnthropicModelsOptions	interface ListAnthropicModelsOptions { readonly apiKey?: SecretSource; readonly baseUrl?: string; readonly fetch?: typeof fetch; readonly provider?: string; readonly signal?: AbortSignal; }
+./anthropic ListAnthropicModelsOptions	interface ListAnthropicModelsOptions { readonly apiKey?: SecretSource; readonly baseUrl?: string; readonly fetch?: typeof fetch; readonly maxBodyBytes?: number; readonly provider?: string; readonly signal?: AbortSignal; }
 ./anthropic anthropic	function anthropic(options?: AnthropicProviderPackageOptions & AnthropicProviderConfig): PackageInstance
 ./anthropic anthropicModels	const anthropicModels: readonly ModelConfig[]
 ./anthropic anthropicThinking	function anthropicThinking(request: ProviderRequest): JsonObject | undefined
@@ -27,7 +27,7 @@
 ./bedrock BedrockGuardrail	interface BedrockGuardrail { readonly identifier: string; readonly version: string; }
 ./bedrock BedrockModelConfig	interface BedrockModelConfig extends Omit<ModelConfig, "provider" | "compat"> { readonly compat?: JsonObject & { readonly route?: BedrockRoute; readonly preserveThinking?: boolean; readonly thinking?: boolean | JsonObject; readonly reasoning_effort?: string; }; readonly provider?: "bedrock"; }
 ./bedrock BedrockProviderConfig	interface BedrockProviderConfig { readonly apiKey?: string; readonly baseUrl?: string; readonly endpoint?: "runtime" | "mantle"; readonly guardrail?: BedrockGuardrail; readonly mantlePathPrefix?: "/v1" | "/openai/v1"; readonly models?: readonly ModelConfig[]; readonly region?: string; readonly transport?: ProviderTransportConfig; }
-./bedrock BedrockProviderOptions	interface BedrockProviderOptions { readonly apiKey?: SecretSource; readonly baseUrl?: string; readonly endpoint?: "runtime" | "mantle"; readonly fetch?: typeof fetch; readonly guardrail?: BedrockGuardrail; readonly id?: string; readonly mantlePathPrefix?: "/v1" | "/openai/v1"; readonly region?: string; readonly transport?: ProviderTransportConfig; }
+./bedrock BedrockProviderOptions	interface BedrockProviderOptions { readonly apiKey?: SecretSource; readonly baseUrl?: string; readonly endpoint?: "runtime" | "mantle"; readonly fetch?: typeof fetch; readonly guardrail?: BedrockGuardrail; readonly id?: string; readonly mantlePathPrefix?: "/v1" | "/openai/v1"; readonly note?: (level: "warn", message: string) => void; readonly region?: string; readonly transport?: ProviderTransportConfig; }
 ./bedrock BedrockProviderPackageOptions	interface BedrockProviderPackageOptions { readonly fetch?: typeof fetch; readonly id?: string; }
 ./bedrock BedrockRoute	type BedrockRoute = "openai" | "anthropic" | "responses"
 ./bedrock bedrock	function bedrock(options?: BedrockProviderPackageOptions & BedrockProviderConfig): PackageInstance
@@ -53,7 +53,7 @@
 ./commandcode CommandCodeProviderOptions	interface CommandCodeProviderOptions { readonly apiKey?: SecretSource; readonly baseUrl?: string; readonly fetch?: typeof fetch; readonly id?: string; readonly transport?: ProviderTransportConfig; readonly zdr?: boolean; }
 ./commandcode CommandCodeProviderPackageOptions	interface CommandCodeProviderPackageOptions { readonly fetch?: typeof fetch; readonly id?: string; }
 ./commandcode CommandCodeRoute	type CommandCodeRoute = "openai" | "responses" | "anthropic"
-./commandcode ListCommandCodeModelsOptions	interface ListCommandCodeModelsOptions { readonly apiKey?: SecretSource; readonly baseUrl?: string; readonly fetch?: typeof fetch; readonly headers?: Readonly<Record<string, string>>; readonly provider?: string; readonly signal?: AbortSignal; }
+./commandcode ListCommandCodeModelsOptions	interface ListCommandCodeModelsOptions { readonly apiKey?: SecretSource; readonly baseUrl?: string; readonly fetch?: typeof fetch; readonly headers?: Readonly<Record<string, string>>; readonly maxBodyBytes?: number; readonly provider?: string; readonly signal?: AbortSignal; }
 ./commandcode commandCodeFamily	function commandCodeFamily(modelId: string): CommandCodeModelFamily | undefined
 ./commandcode commandCodeHttpError	function commandCodeHttpError(response: Response, bodyText: string, secrets: readonly (string | undefined)[]): Error
 ./commandcode commandCodeModels	const commandCodeModels: readonly ModelConfig[]
@@ -112,7 +112,7 @@
 ./kilo KiloModelConfig	interface KiloModelConfig extends Omit<ModelConfig, "provider" | "compat"> { readonly compat?: JsonObject & { readonly route?: KiloRoute; readonly aiSdkProvider?: string; readonly isFree?: boolean; readonly mayTrainOnYourPrompts?: boolean; readonly aliasTarget?: string; readonly pricing_source?: string; readonly preserveThinking?: boolean; readonly thinkingFamily?: string; }; readonly provider?: "kilo"; }
 ./kilo KiloModelEntry	interface KiloModelEntry { readonly alias_target?: string; readonly architecture?: { readonly input_modalities?: readonly string[]; readonly output_modalities?: readonly string[]; }; readonly context_length?: number; readonly id: string; readonly isFree?: boolean; readonly mayTrainOnYourPrompts?: boolean; readonly name?: string; readonly opencode?: { readonly ai_sdk_provider?: string; }; readonly pricing?: Readonly<Record<string, string | number>>; readonly supported_parameters?: readonly string[]; readonly top_provider?: { readonly max_completion_tokens?: number | null; }; }
 ./kilo KiloProviderConfig	interface KiloProviderConfig { readonly apiKey?: string; readonly baseUrl?: string; readonly credential?: string; readonly dataCollection?: "allow" | "deny"; readonly mode?: string; readonly models?: readonly ModelConfig[]; readonly organizationId?: string; readonly transport?: ProviderTransportConfig; }
-./kilo KiloProviderOptions	interface KiloProviderOptions { readonly apiKey?: SecretSource; readonly baseUrl?: string; readonly dataCollection?: "allow" | "deny"; readonly fetch?: typeof fetch; readonly id?: string; readonly mode?: string; readonly organizationId?: string; readonly resolveApiKey?: (request: ProviderRequest) => string | undefined | Promise<string | undefined>; readonly transport?: ProviderTransportConfig; }
+./kilo KiloProviderOptions	interface KiloProviderOptions { readonly apiKey?: SecretSource; readonly baseUrl?: string; readonly dataCollection?: "allow" | "deny"; readonly fetch?: typeof fetch; readonly id?: string; readonly mode?: string; readonly organizationId?: string; readonly resolveApiKey?: (request: ProviderRequest) => string | undefined | Promise<string | undefined>; readonly resolveOrganizationId?: (request: ProviderRequest) => Promise<string | undefined>; readonly transport?: ProviderTransportConfig; }
 ./kilo KiloProviderPackageOptions	interface KiloProviderPackageOptions { readonly fetch?: typeof fetch; readonly id?: string; }
 ./kilo KiloRoute	type KiloRoute = "chat" | "responses" | "messages"
 ./kilo ListKiloModelsOptions	interface ListKiloModelsOptions { readonly apiKey?: SecretSource; readonly baseUrl?: string; readonly fetch?: typeof fetch; readonly maxBodyBytes?: number; readonly organizationId?: string; readonly provider?: string; readonly signal?: AbortSignal; }
@@ -195,7 +195,7 @@
 ./litellm readLiteLLMApiBase	function readLiteLLMApiBase(value: string | undefined): string | undefined
 ./litellm readLiteLLMCost	function readLiteLLMCost(value: string | undefined): number | undefined
 ./litellm readLiteLLMHeaders	function readLiteLLMHeaders(headers: Headers, callId: string): LiteLLMTelemetry
-./ollama-cloud ListOllamaCloudModelsOptions	interface ListOllamaCloudModelsOptions { readonly apiKey?: SecretSource; readonly baseUrl?: string; readonly fetch?: typeof fetch; readonly headers?: Readonly<Record<string, string>>; readonly provider?: string; readonly signal?: AbortSignal; }
+./ollama-cloud ListOllamaCloudModelsOptions	interface ListOllamaCloudModelsOptions { readonly apiKey?: SecretSource; readonly baseUrl?: string; readonly fetch?: typeof fetch; readonly headers?: Readonly<Record<string, string>>; readonly maxBodyBytes?: number; readonly provider?: string; readonly signal?: AbortSignal; }
 ./ollama-cloud OLLAMA_CLOUD_CHAT_ROUTE	const OLLAMA_CLOUD_CHAT_ROUTE: RoutedProviderRoute<"openai-chat">
 ./ollama-cloud OLLAMA_CLOUD_DEFAULT_API_KEY_REF	const OLLAMA_CLOUD_DEFAULT_API_KEY_REF = "env:OLLAMA_API_KEY"
 ./ollama-cloud OLLAMA_CLOUD_DEFAULT_BASE_URL	const OLLAMA_CLOUD_DEFAULT_BASE_URL = "https://ollama.com"
@@ -225,8 +225,8 @@
 ./ollama-cloud ollamaCloudBalance	function ollamaCloudBalance(options?: OllamaCloudBalanceOptions): Promise<OllamaCloudBalance>
 ./ollama-cloud ollamaCloudHttpError	function ollamaCloudHttpError(response: Response, bodyText: string, secrets: readonly (string | undefined)[]): Error
 ./ollama-cloud ollamaCloudModels	const ollamaCloudModels: readonly ModelConfig[]
-./ollama-cloud ollamaCloudNativeBody	function ollamaCloudNativeBody(request: ProviderRequest): Promise<OllamaCloudNativePreparedRequest>
-./ollama-cloud ollamaCloudNativeEvents	function ollamaCloudNativeEvents(request: ProviderRequest, options: { readonly id: string; readonly baseUrl: string; readonly apiKey?: Parameters<typeof resolveProviderApiKey>[0]; readonly fetch?: typeof fetch; readonly maxLineBytes?: number; }): AsyncIterable<ProviderEvent>
+./ollama-cloud ollamaCloudNativeBody	function ollamaCloudNativeBody(request: ProviderRequest, bodyOptions?: { readonly mediaCache?: ProviderMediaCache; }): Promise<OllamaCloudNativePreparedRequest>
+./ollama-cloud ollamaCloudNativeEvents	function ollamaCloudNativeEvents(request: ProviderRequest, options: { readonly id: string; readonly baseUrl: string; readonly apiKey?: Parameters<typeof resolveProviderApiKey>[0]; readonly fetch?: typeof fetch; readonly maxLineBytes?: number; readonly mediaCache?: ProviderMediaCache; }): AsyncIterable<ProviderEvent>
 ./ollama-cloud ollamaCloudThink	function ollamaCloudThink(request: { readonly model: ModelConfig; readonly options?: { readonly compat?: JsonObject; }; }): boolean | string | undefined
 ./ollama-cloud ollamaCloudThinkingIsBoolean	function ollamaCloudThinkingIsBoolean(values: readonly JsonValue[] | undefined): boolean
 ./ollama-cloud ollamaCloudThinkingLevels	function ollamaCloudThinkingLevels(values: readonly JsonValue[] | undefined): readonly string[] | undefined
@@ -248,13 +248,14 @@
 ./openai-codex OPENAI_CODEX_ROUTE	const OPENAI_CODEX_ROUTE = "responses"
 ./openai-codex OPENAI_CODEX_SCOPE	const OPENAI_CODEX_SCOPE = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
 ./openai-codex OPENAI_CODEX_SESSION_ID_MAX_LENGTH	const OPENAI_CODEX_SESSION_ID_MAX_LENGTH = 128
+./openai-codex OPENAI_CODEX_TOKEN_TIMEOUT_MS	const OPENAI_CODEX_TOKEN_TIMEOUT_MS = 30000
 ./openai-codex OpenAICodexAuthError	class OpenAICodexAuthError extends Error { constructor(code: string, message: string); readonly code: string; }
 ./openai-codex OpenAICodexAuthMethod	type OpenAICodexAuthMethod = Extract<AuthMethod, { kind: "oauth"; }>
 ./openai-codex OpenAICodexCredentialRecord	interface OpenAICodexCredentialRecord { readonly access: string; readonly clientId: string; readonly earliestRefreshAt?: number; readonly expires: number; readonly hostId: string; readonly idToken?: string; readonly refresh: string; readonly scope: string; readonly sub?: string; readonly v: 1; }
 ./openai-codex OpenAICodexCredentialSlot	interface OpenAICodexCredentialSlot { delete?(ref: string, request?: ProviderRequest): Promise<void>; resolve(ref: string, request?: ProviderRequest): Promise<Secret | undefined>; store?(ref: string, secret: Secret, request?: ProviderRequest): Promise<void>; }
 ./openai-codex OpenAICodexModelConfig	interface OpenAICodexModelConfig extends Omit<ModelConfig, "provider" | "compat"> { readonly compat?: JsonObject & { readonly route?: string; readonly reasoning?: JsonObject; }; readonly provider?: "openai-codex"; }
 ./openai-codex OpenAICodexModelEntry	interface OpenAICodexModelEntry { readonly auto_compact_token_limit?: number | null; readonly context_window?: number; readonly default_reasoning_level?: string; readonly description?: string; readonly display_name?: string; readonly input_modalities?: readonly string[]; readonly max_context_window?: number; readonly slug: string; readonly supported_in_api?: boolean; readonly supported_reasoning_levels?: readonly (string | { readonly effort?: string; })[]; readonly supports_parallel_tool_calls?: boolean; readonly supports_reasoning_summary_parameter?: boolean; readonly visibility?: string; }
-./openai-codex OpenAICodexOAuthConfig	interface OpenAICodexOAuthConfig { readonly appName?: string; readonly callback?: "listen" | "paste"; readonly callbackPort?: number; readonly credential: string; readonly fetch?: typeof fetch; readonly now?: () => number; readonly signal?: AbortSignal; readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>; readonly slot?: OpenAICodexCredentialSlot; }
+./openai-codex OpenAICodexOAuthConfig	interface OpenAICodexOAuthConfig { readonly appName?: string; readonly callback?: "listen" | "paste"; readonly callbackPort?: number; readonly credential: string; readonly fetch?: typeof fetch; readonly now?: () => number; readonly signal?: AbortSignal; readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>; readonly slot?: OpenAICodexCredentialSlot; readonly tokenTimeoutMs?: number; }
 ./openai-codex OpenAICodexPlanUsageNotGrantedError	class OpenAICodexPlanUsageNotGrantedError extends OpenAICodexAuthError { constructor(message: string); }
 ./openai-codex OpenAICodexProviderConfig	interface OpenAICodexProviderConfig { readonly appName?: string; readonly baseUrl?: string; readonly callbackPort?: number; readonly credential?: string; readonly models?: readonly ModelConfig[]; readonly transport?: ProviderTransportConfig; }
 ./openai-codex OpenAICodexProviderPackageOptions	interface OpenAICodexProviderPackageOptions { readonly callback?: "listen" | "paste"; readonly fetch?: typeof fetch; readonly id?: string; }
@@ -282,7 +283,7 @@
 ./openai-codex openAICodexModels	const openAICodexModels: readonly ModelConfig[]
 ./openai-codex openAICodexThinkingLevels	function openAICodexThinkingLevels(levels: readonly (string | { readonly effort?: string; })[] | undefined): readonly string[] | undefined
 ./openai-codex openaiCodex	function openaiCodex(options?: OpenAICodexProviderPackageOptions & OpenAICodexProviderConfig): PackageInstance
-./opencode-go ListOpenCodeGoModelsOptions	interface ListOpenCodeGoModelsOptions { readonly apiKey?: SecretSource; readonly baseUrl?: string; readonly fetch?: typeof fetch; readonly headers?: Readonly<Record<string, string>>; readonly provider?: string; readonly signal?: AbortSignal; }
+./opencode-go ListOpenCodeGoModelsOptions	interface ListOpenCodeGoModelsOptions { readonly apiKey?: SecretSource; readonly baseUrl?: string; readonly fetch?: typeof fetch; readonly headers?: Readonly<Record<string, string>>; readonly maxBodyBytes?: number; readonly provider?: string; readonly signal?: AbortSignal; }
 ./opencode-go OPENCODE_GO_CHAT_ROUTE	const OPENCODE_GO_CHAT_ROUTE: RoutedProviderRoute<"openai-chat">
 ./opencode-go OPENCODE_GO_DEFAULT_API_KEY_REF	const OPENCODE_GO_DEFAULT_API_KEY_REF = "env:OPENCODE_GO_API_KEY"
 ./opencode-go OPENCODE_GO_DEFAULT_BASE_URL	const OPENCODE_GO_DEFAULT_BASE_URL = "https://opencode.ai/zen/go/v1"

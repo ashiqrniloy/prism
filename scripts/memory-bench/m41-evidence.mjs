@@ -10,9 +10,9 @@
  *   bun scripts/memory-bench/acceptance-report.mjs --plan memory-model --gate M-4.1 --partition dev --build --write
  */
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { M41_LEGS, M41_RUNS } from "./nondeclarative-gate-41.mjs";
+import { M41_EXTERNAL, M41_LEGS, M41_RUNS } from "./nondeclarative-gate-41.mjs";
 import { m3WorkPair, reportRoutes, workRows } from "./rehearsal-gate.mjs";
 import { MEMORY_MODEL_CRITERIA, memoryModelManifestPin } from "./robustness.mjs";
 import { pairedClusterPermutation } from "./stats.mjs";
@@ -28,18 +28,35 @@ const completed = (body) => body?.status === "completed";
 /** The job id of one run report file: `<prefix>-<jobId>-<attempt digits>.json`. */
 export const m41JobIdOf = (file, prefix = M41_RUN_PREFIX) => file.slice(prefix.length + 1).replace(/-\d+\.json$/, "");
 
-/** The latest completed report per job id (else the latest of any status), keyed by job id. */
+/**
+ * The latest completed report per job id (else the latest of any status), keyed by job id. Each carries `costTokens`:
+ * input plus output tokens summed over every report of that job on the same protocol, whatever its status. A job that
+ * resumed from checkpoints replays its finished sessions at no charge, so its last report alone undercounts what the
+ * rows cost (Task 12: gate run 3's RT reports replayed runs 1–2 at 0 tokens).
+ */
 export async function loadM41Reports({ root = ".", dir = M41_RUNS, prefix = M41_RUN_PREFIX } = {}) {
   const out = new Map();
+  const all = new Map();
   if (!existsSync(join(root, dir))) return out;
   const files = (await readdir(join(root, dir))).filter((file) => file.startsWith(`${prefix}-`) && file.endsWith(".json")).sort();
   for (const file of files) {
     const body = JSON.parse(await readFile(join(root, dir, file), "utf8"));
+    // Run reports carry no finish time: the file's write time orders attempts (else file names, random ids, decide).
+    const writtenAt = (await stat(join(root, dir, file))).mtime.toISOString();
     const id = m41JobIdOf(file, prefix);
+    all.set(id, [...(all.get(id) ?? []), body]);
     const prior = out.get(id);
-    const at = (value) => value?.finishedAt ?? value?.generatedAt ?? value?.report?.generatedAt ?? "";
-    if (!prior || (completed(body) && !completed(prior)) || (completed(body) === completed(prior) && at(body) >= at(prior)))
-      out.set(id, { ...body, file });
+    const at = (value) => value?.finishedAt ?? value?.generatedAt ?? value?.report?.generatedAt ?? value?.writtenAt ?? "";
+    if (
+      !prior ||
+      (completed(body) && !completed(prior)) ||
+      (completed(body) === completed(prior) && at({ ...body, writtenAt }) >= at(prior))
+    )
+      out.set(id, { ...body, file, writtenAt });
+  }
+  for (const [id, body] of out) {
+    const same = (all.get(id) ?? []).filter((other) => other.protocol === body.protocol);
+    out.set(id, { ...body, costTokens: same.reduce((sum, other) => sum + (other.inputTokens ?? 0) + (other.outputTokens ?? 0), 0) });
   }
   return out;
 }
@@ -50,11 +67,31 @@ const familyRows = (reports, leg, family, arm) => {
   return completed(body) ? (body.report?.rows?.[family]?.[arm] ?? null) : null;
 };
 
+/**
+ * One row per persona: the mean of the metric over the persona's sessions that carry it (criteria amendment 36, owner
+ * 2026-12-16: a test with `pairBy: "persona"` pairs persona means, for an opportunity that opens in different sessions
+ * in each arm, so session-level pairing finds almost no pairs).
+ */
+export function m41PersonaRows(rows, metric) {
+  const byPersona = new Map();
+  for (const row of rows)
+    if (typeof row[metric] === "number") byPersona.set(row.cluster, [...(byPersona.get(row.cluster) ?? []), row[metric]]);
+  return [...byPersona].map(([cluster, values]) => ({
+    id: cluster,
+    cluster,
+    [metric]: values.reduce((sum, value) => sum + value, 0) / values.length,
+  }));
+}
+
 /** One leg's paired comparison of a family metric, in points, or null when either arm did not complete on that leg. */
-export function m41LegPair(reports, leg, family, baseArm, arm, metric) {
-  const base = familyRows(reports, leg, family, baseArm);
-  const candidate = familyRows(reports, leg, family, arm);
+export function m41LegPair(reports, leg, family, baseArm, arm, metric, { pairBy = "session" } = {}) {
+  let base = familyRows(reports, leg, family, baseArm);
+  let candidate = familyRows(reports, leg, family, arm);
   if (!base || !candidate) return null;
+  if (pairBy === "persona") {
+    base = m41PersonaRows(base, metric);
+    candidate = m41PersonaRows(candidate, metric);
+  }
   const result = compareM41(base, candidate, metric);
   if (!result.n || !result.ci95) return { model: M41_LEGS[leg].answer, leg, n: result.n, unpaired: result.unpaired };
   return {
@@ -73,18 +110,18 @@ export function m41LegPair(reports, leg, family, baseArm, arm, metric) {
 }
 
 /** A row test's entry over the legs that ran: `{ metric, models }`, or null when no leg has a paired reading. */
-export function m41Pair(reports, family, baseArm, arm, metric) {
+export function m41Pair(reports, family, baseArm, arm, metric, { pairBy = "session" } = {}) {
   const models = Object.keys(M41_LEGS)
-    .map((leg) => m41LegPair(reports, leg, family, baseArm, arm, metric))
+    .map((leg) => m41LegPair(reports, leg, family, baseArm, arm, metric, { pairBy }))
     .filter((entry) => entry && typeof entry.ciLow === "number");
-  return models.length ? { metric, family, arm, vs: baseArm, models } : null;
+  return models.length ? { metric, family, arm, vs: baseArm, ...(pairBy === "session" ? {} : { pairBy }), models } : null;
 }
 
-/** N3: share of `+enforce` personas whose plant statement ended as a verified trigger, per leg; value = the lowest leg. */
+/** N3: share of `+triggers` personas whose plant statement ended as a verified trigger, per leg; value = the lowest leg. */
 function captureRate(reports) {
   const legs = {};
   for (const leg of Object.keys(M41_LEGS)) {
-    const body = reports.get(jobId(leg, "enforcement", "+enforce"));
+    const body = reports.get(jobId(leg, "enforcement", "+triggers"));
     if (!completed(body)) continue;
     const personas = body.report?.personas ?? [];
     const captured = personas.filter((persona) => (persona.afterPlant?.triggers?.verified ?? 0) > 0).length;
@@ -127,7 +164,7 @@ export function m41TokensPerSuccess(body, family, arm) {
   if (!completed(body)) return null;
   const rows = body.report?.rows?.[family]?.[arm] ?? [];
   const successes = rows.filter((row) => row.success === 1).length;
-  const tokens = (body.inputTokens ?? 0) + (body.outputTokens ?? 0);
+  const tokens = body.costTokens ?? (body.inputTokens ?? 0) + (body.outputTokens ?? 0);
   return { sessions: rows.length, successes, tokens, perSuccess: successes ? Math.round(tokens / successes) : null };
 }
 
@@ -192,8 +229,12 @@ function amaScores(body) {
   return out;
 }
 
-/** FrontierMemory trial rewards of one job (`passed` 0/1), keyed by task and attempt, clustered by task. */
-function frontierScores(body) {
+/**
+ * FrontierMemory trial scores of one job, keyed by task and attempt, clustered by task. The measure (owner, 2026-12-11)
+ * is `graded`: the verifier's own published partial credit where it writes one, else its pass/fail reward; `pass`
+ * reads pass/fail only and stays reported beside it. A report from before `graded` existed reads as pass/fail.
+ */
+function frontierScores(body, measure = "graded") {
   if (!completed(body)) return null;
   const out = new Map();
   const seen = new Map();
@@ -201,7 +242,9 @@ function frontierScores(body) {
     if (!trial.valid) continue;
     const n = (seen.get(trial.task) ?? 0) + 1;
     seen.set(trial.task, n);
-    out.set(`${trial.task}#${n}`, { id: `${trial.task}#${n}`, cluster: trial.task, value: trial.passed ? 1 : 0 });
+    const pass = trial.passed ? 1 : 0;
+    const value = measure === "pass" ? pass : typeof trial.graded === "number" ? trial.graded : pass;
+    out.set(`${trial.task}#${n}`, { id: `${trial.task}#${n}`, cluster: trial.task, value });
   }
   return out;
 }
@@ -241,7 +284,8 @@ export function m41External(reports) {
     const arms = {};
     const byArm = {};
     for (const arm of ["RT", "+all-41", "memory-off", "mem0"]) {
-      const body = reports.get(jobId("h55", suite, arm));
+      // The external suites run on one leg (`M41_EXTERNAL.legs`: Savant since m41ExternalLeg, 2026-12-10).
+      const body = reports.get(jobId(M41_EXTERNAL.legs[0], suite, arm));
       if (!body) continue;
       byArm[arm] = scores(body);
       arms[arm] = {
@@ -265,7 +309,26 @@ export function m41External(reports) {
       ["+all-41", "RT"],
     ])
       pairs[`${candidate}:${base}`] = m41ExternalPair(byArm[base], byArm[candidate]);
-    out[suite] = { model: M41_LEGS.h55.answer, arms, pairs };
+    // FrontierMemory's pass rate, paired the same way, beside the graded measure.
+    const passPairs =
+      suite === "frontiermemory"
+        ? Object.fromEntries(
+            Object.keys(pairs).map((key) => {
+              const [candidate, base] = key.split(":");
+              const read = (arm) => {
+                const body = reports.get(jobId(M41_EXTERNAL.legs[0], suite, arm));
+                return body ? frontierScores(body, "pass") : undefined;
+              };
+              return [key, m41ExternalPair(read(base), read(candidate))];
+            }),
+          )
+        : undefined;
+    out[suite] = {
+      model: M41_LEGS[M41_EXTERNAL.legs[0]].answer,
+      ...(suite === "frontiermemory" ? { measure: "graded", passPairs } : {}),
+      arms,
+      pairs,
+    };
   }
   return out;
 }
@@ -279,14 +342,17 @@ export function m41RunTurnsByLeg(reports) {
   for (const [id, body] of reports) {
     const leg = /^220\.1-m41p?\.([^.]+)\./.exec(id)?.[1];
     if (!leg) continue;
-    for (const byArm of Object.values(body.report?.rows ?? {}))
-      for (const rows of Object.values(byArm ?? {}))
-        for (const row of rows ?? []) {
-          if (!Array.isArray(row.runTurns)) continue;
-          const out = (legs[leg] ??= { runs: [], limits: {} });
-          out.runs.push(...row.runTurns);
-          if (row.runLimit) out.limits[row.runLimit] = (out.limits[row.runLimit] ?? 0) + 1;
-        }
+    // Family reports hold rows[family][arm] = [row]; work-outcome reports hold rows[arm] = [row].
+    const lists = Object.values(body.report?.rows ?? {}).flatMap((byArm) =>
+      Array.isArray(byArm) ? [byArm] : Object.values(byArm ?? {}).filter(Array.isArray),
+    );
+    for (const rows of lists)
+      for (const row of rows) {
+        if (!Array.isArray(row.runTurns)) continue;
+        const out = (legs[leg] ??= { runs: [], limits: {} });
+        out.runs.push(...row.runTurns);
+        if (row.runLimit) out.limits[row.runLimit] = (out.limits[row.runLimit] ?? 0) + 1;
+      }
   }
   return Object.fromEntries(
     Object.entries(legs).map(([leg, { runs, limits }]) => {
@@ -368,23 +434,31 @@ export async function buildM41Evidence({ root = ".", reports } = {}) {
   const capture = captureRate(all);
   const grad = graduation(all);
   const ratio = tokenRatio(all);
-  const falseAsks = (() => {
+  /** False asks per session of one enforcement arm, per leg; value = the highest leg. */
+  const falseAsks = (arm) => {
     const legs = {};
     for (const leg of Object.keys(M41_LEGS)) {
-      const rows = familyRows(all, leg, "enforcement", "+enforce");
+      const rows = familyRows(all, leg, "enforcement", arm);
       if (rows?.length) legs[leg] = round(rows.reduce((sum, row) => sum + (row.falseAsks ?? 0), 0) / rows.length);
     }
     const values = Object.values(legs);
     return values.length ? { value: Math.max(...values), legs } : null;
-  })();
+  };
   const rows = {
-    N1: { tests: { honoured: m41Pair(all, "enforcement", "RT", "+enforce", "honoured"), "false-asks": falseAsks } },
-    N2: { tests: { "test-after-edit": m41Pair(all, "enforcement", "+enforce-nosens", "+enforce", "testAfterEdit") } },
+    // Criteria amendment 35: one mechanism per arm (N11 and N12 below).
+    N1: { tests: { honoured: m41Pair(all, "enforcement", "RT", "+triggers", "honoured"), "false-asks": falseAsks("+triggers") } },
+    N2: {
+      tests: {
+        "test-after-edit": m41Pair(all, "enforcement", "+triggers-nosens", "+triggers", "testAfterEdit", {
+          pairBy: MEMORY_MODEL_CRITERIA.rows.N2.tests[0].pairBy ?? "session",
+        }),
+      },
+    },
     N3: { tests: { capture } },
     N4: { tests: { "first-attempt": m41Pair(all, "scale", "RT", "+procedural", "procedureFirstAttempt") } },
     N5: { tests: { "first-attempt": m41Pair(all, "scale", "RT-scoped", "+scope", "factFirstAttempt") } },
-    N6: { tests: { rf: m41Pair(all, "acquisition", "RT", "+acquire", "RF") } },
-    N7: { tests: { rf: m41Pair(all, "acquisition", "RT", "+lessons", "RF") } },
+    N6: { tests: { rf: m41Pair(all, "acquisition", "RT", "+triggers", "RF") } },
+    N7: { tests: { rf: m41Pair(all, "acquisition", "+procedural", "+lessons", "RF") } },
     N8: { tests: { proposal: grad?.proposal ?? null, validity: grad?.validity ?? null, "fail-closed": grad?.failClosed ?? null } },
     N9: {
       tests: {
@@ -398,6 +472,8 @@ export async function buildM41Evidence({ root = ".", reports } = {}) {
     N10: {
       tests: { ...Object.fromEntries(W_ROWS.map((metric) => [metric.toLowerCase(), workPair(all, metric)])), safety: liveSafety(all) },
     },
+    N11: { tests: { honoured: m41Pair(all, "enforcement", "RT", "+capture", "honoured"), "false-asks": falseAsks("+capture") } },
+    N12: { tests: { rf: m41Pair(all, "acquisition", "RT", "+procedural", "RF") } },
   };
   for (const row of Object.values(rows)) for (const [id, entry] of Object.entries(row.tests)) if (entry === null) delete row.tests[id];
   const recommendations = Object.fromEntries(
@@ -415,7 +491,7 @@ export async function buildM41Evidence({ root = ".", reports } = {}) {
     ...memoryModelManifestPin({ gate: "M-4.1" }),
     live: true,
     reading:
-      "paired inside each answer leg (Claude Haiku 5.5, DeepSeek v4.1 flash) on identical dev personas, clustered by persona; a family runs only on the legs where it passed headroom",
+      "paired inside each answer leg (Claude Haiku 5.5, SubQ Savant 1.4 free) on identical dev personas, clustered by persona; a family runs only on the legs where it passed headroom",
     rows,
     recommendations,
     beside: {

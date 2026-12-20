@@ -3,8 +3,10 @@
  * entries on the session's branch: restored when a session reads its branch, and copied by `fork()` and
  * `clone()` because they carry the branch. Agent state is process memory.
  */
-import type { SessionEntry } from "../contracts-core/session.js";
+
 import type { JsonValue } from "../contracts.js";
+import type { SessionEntry } from "../contracts-core/session.js";
+import { deepFreeze } from "../json-safe.js";
 import { PackageLoadError } from "../packages/errors.js";
 import { toJsonValue } from "../packages/schema.js";
 import type { SessionContext } from "../session-context.js";
@@ -91,14 +93,6 @@ export function foldPackageState(branch: readonly SessionEntry[], base: readonly
 }
 
 const slot = (owner: string, key: string): string => `${owner}\u0000${key}`;
-
-function deepFreeze<T>(value: T): T {
-  if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
-    for (const entry of Object.values(value)) deepFreeze(entry);
-    Object.freeze(value);
-  }
-  return value;
-}
 
 function isStateData(value: unknown): value is PackageStateData {
   if (typeof value !== "object" || value === null) return false;
@@ -251,7 +245,7 @@ export class SessionStateStore {
         path: json.error.path,
       });
     }
-    // Redact before persisting. `activeRedactor` is unset between runs, so the store applies the agent's own.
+    // Redact before persisting. Between runs there is no run redactor, so the store applies the agent's own.
     return deepFreeze(this.options.redact(json.value));
   }
 

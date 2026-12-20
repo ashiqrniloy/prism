@@ -72,7 +72,7 @@ export { exportPolicyDecisions } from "./export.js";
 export { DEFAULT_POLICY_LIMITS, resolvePolicyLimits } from "./limits.js";
 export type { OpaDecisionDocument, OpaPolicyEvaluatorOptions } from "./opa.js";
 export { createOpaPolicyEvaluator } from "./opa.js";
-export type { PreparePolicyDecisionOptions } from "./prepare.js";
+export type { PreparePolicyDecisionOptions, RequireOwnershipOptions } from "./prepare.js";
 export {
   assertNoUnrestrictedPayload,
   ownershipMatches,
@@ -91,6 +91,7 @@ export type {
   PolicyActorRef,
   PolicyDecisionOutcome,
   PolicyDecisionQuery,
+  PolicyDecisionQueryScope,
   PolicyDecisionRecord,
   PolicyDecisionStore,
   PolicyEvaluateRequest,
@@ -98,6 +99,7 @@ export type {
   PolicyEvaluator,
   PolicyExportOptions,
   PolicyExportSink,
+  PolicyLedgerWarning,
   PolicyLimits,
   PolicyTarget,
   ResolvedPolicyLimits,

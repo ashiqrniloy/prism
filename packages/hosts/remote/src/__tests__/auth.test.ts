@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { bearerMatches, resolveToken } from "../auth.js";
+import { bearerMatches } from "@arnilo/prism-hosts/kit";
+import { resolveToken } from "../auth.js";
 
 test("tokens are random 32 bytes, env refs resolve once, literals and missing refs fail closed", () => {
   const token = resolveToken() as string;
@@ -10,8 +11,8 @@ test("tokens are random 32 bytes, env refs resolve once, literals and missing re
     const value = resolveToken("env:PRISM_REMOTE_TEST_TOKEN") as string;
     process.env.PRISM_REMOTE_TEST_TOKEN = "changed";
     expect(value).toBe("test-token-value");
-    expect(bearerMatches(new Request("http://local", { headers: { authorization: `Bearer ${value}` } }), value)).toBe(true);
-    expect(bearerMatches(new Request("http://local?token=test-token-value"), value)).toBe(false);
+    expect(bearerMatches(`Bearer ${value}`, value)).toBe(true);
+    expect(bearerMatches(new Request("http://local?token=test-token-value").headers.get("authorization"), value)).toBe(false);
   } finally {
     delete process.env.PRISM_REMOTE_TEST_TOKEN;
   }

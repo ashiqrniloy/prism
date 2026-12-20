@@ -1,6 +1,15 @@
 import type { OwnershipScope } from "@arnilo/prism";
 import type { CheckpointStore, LeaseRecord, LeaseStore } from "./checkpoint-contract.js";
 
+const DEFAULT_PAGE = 100;
+
+function decodeOffset(cursor: string | undefined): number {
+  if (cursor === undefined) return 0;
+  const offset = Number(cursor);
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new RangeError("Invalid checkpoint cursor");
+  return offset;
+}
+
 export function createMemoryCheckpointStore(): CheckpointStore {
   const records = new Map<string, any>();
   const keyOf = (ns: string, key: string, scope?: OwnershipScope) =>
@@ -35,10 +44,29 @@ export function createMemoryCheckpointStore(): CheckpointStore {
       const id = keyOf(input.namespace, input.key, input);
       return records.get(id) ?? null;
     },
-    async listCheckpoints(query) {
-      const prefix = query?.namespace ? `${query.namespace}:` : "";
-      const matches = Array.from(records.values()).filter((r) => !prefix || r.namespace === query?.namespace);
-      return { items: matches, hasMore: false };
+    async listCheckpoints(query = {}) {
+      // Same semantics as the durable stores: an omitted ownership field matches any value, pages are
+      // ordered by `updatedAt` (newest first unless `order: "asc"`), bounded by `limit`, offset cursors.
+      const categories =
+        query.category === undefined ? undefined : new Set(Array.isArray(query.category) ? query.category : [query.category]);
+      const direction = query.order === "asc" ? 1 : -1;
+      const matches = Array.from(records.values())
+        .filter((r) => query.namespace === undefined || r.namespace === query.namespace)
+        .filter((r) => query.keyPrefix === undefined || r.key.startsWith(query.keyPrefix))
+        .filter((r) => categories === undefined || (r.category !== undefined && categories.has(r.category)))
+        .filter(
+          (r) =>
+            (query.tenantId === undefined || r.tenantId === query.tenantId) &&
+            (query.accountId === undefined || r.accountId === query.accountId) &&
+            (query.userId === undefined || r.userId === query.userId),
+        )
+        .sort((a, b) => direction * a.updatedAt.localeCompare(b.updatedAt) || a.key.localeCompare(b.key));
+      const offset = decodeOffset(query.cursor);
+      // Host-set: the caller's `limit` is the page size (plan 239), as in the workflows memory store's default.
+      const limit = Math.max(1, Math.floor(query.limit ?? DEFAULT_PAGE));
+      const items = matches.slice(offset, offset + limit);
+      const next = offset + items.length;
+      return { items, ...(next < matches.length ? { nextCursor: String(next) } : {}) };
     },
     async deleteCheckpoint(input) {
       const id = keyOf(input.namespace, input.key, input);

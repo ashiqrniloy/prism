@@ -12,15 +12,42 @@ import type {
 export const MAX_ID_BYTES = 256;
 export const MAX_ERROR_BYTES = 512;
 export const TRUNCATION_MARKER = "…[truncated]";
-export const GENERIC_FAILURE = "The request failed before it produced an answer.";
-export const HELP_TEXT = "Commands: /help, /status, /new, /cancel.";
+/** The only failure text a chat sees; the error itself goes to the host logger under the reference. */
+export const FAILURE_NOTICE = "Something went wrong; the request was not completed.";
+export const HELP_TEXT =
+  "Commands: /help lists commands, /status shows the agent's state, /new starts a new conversation, " +
+  "/cancel stops the current request or drops one awaiting a decision.";
 export const COMMAND_NAMES: ReadonlySet<string> = new Set(["help", "status", "new", "cancel"]);
+export const AWAITING_DECISION_NOTICE = "A previous request is awaiting a decision. Answer it, or send /cancel to drop it.";
+export const APPROVAL_REISSUED_NOTICE = "That approval expired; here it is again.";
+
+export type CommandName = "help" | "status" | "new" | "cancel";
+
+/** Outcome of {@link parseCommand}: a known command, `ignored` (addressed to another bot), or `undefined` (ordinary text). */
+export type ParsedCommand = { readonly name: CommandName; readonly args: string } | "ignored";
+
+/**
+ * A message is a command only when its first token, after stripping one `@<name>` suffix, is a
+ * known command name. `@<name>` must equal `botName` when the adapter knows it (case-insensitive,
+ * as Telegram usernames are); a command addressed to another bot is `ignored`. Any other text
+ * starting with `/` ("/etc/hosts is down") is `undefined`: an ordinary turn.
+ */
+export function parseCommand(text: string, botName?: string): ParsedCommand | undefined {
+  const match = /^\/([A-Za-z0-9_]+)(?:@([A-Za-z0-9_]+))?(?:\s+([\s\S]*))?$/.exec(text.trim());
+  if (match === null) return undefined;
+  const name = match[1].toLowerCase();
+  if (!COMMAND_NAMES.has(name)) return undefined;
+  const addressee = match[2];
+  if (addressee !== undefined && botName !== undefined && addressee.toLowerCase() !== botName.toLowerCase()) return "ignored";
+  return { name: name as CommandName, args: (match[3] ?? "").trim() };
+}
 export const MAX_ATTACHMENT_REFS = 8;
 export const MAX_ATTACHMENT_META_BYTES = 256;
 export const UNSUPPORTED_MEDIA_NOTICE = "That attachment cannot be processed by the selected agent.";
 
 export interface Turn {
-  readonly event: ChannelInboundEvent;
+  /** Replaced once by the admitted event with its prepared attachment text (`ChannelAdmitOptions.prepare`). */
+  event: ChannelInboundEvent;
   readonly authorization: ChannelAuthorization;
   readonly ownership: OwnershipScope;
   readonly alias?: string;

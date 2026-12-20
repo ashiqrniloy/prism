@@ -23,6 +23,7 @@ function config(root: string): HostConfig {
     storePath: join(root, "sessions.db"),
     workspace: join(root, "workspace"),
     approval: "auto",
+    allowUnsandboxedAuto: true,
     web: { backend: "obscura" },
     memory: "coding",
   };

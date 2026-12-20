@@ -1,11 +1,11 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import * as realFs from "node:fs/promises";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import * as realFs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HostUi, HostUiRequest } from "../../host/types.js";
-import { createPolicyGuard, createProfiles, defineDriver, type AuthMode, type DriverDescriptor, type ProfileFs } from "../index.js";
+import { type AuthMode, createPolicyGuard, createProfiles, type DriverDescriptor, defineDriver, type ProfileFs } from "../index.js";
 
 const SECRET = "sk-vendor-secret-value";
 const account: AuthMode = {
@@ -196,6 +196,35 @@ describe("driver auth policy", () => {
     assert.equal(g.inspect()[0]?.activeRuns, 0);
   });
 
+  it("auth_limit_persists_signed_out", async () => {
+    const { profiles, guard } = setup([account]);
+    await profiles.create("me");
+    signIn(profiles.homeOf("me"));
+    const g = guard();
+    (await g.acquire({ profile: "me" })).release();
+    // The vendor token expires: the status command would now say signed out, but the record still says signed in.
+    await realFs.rm(join(profiles.homeOf("me"), "signed-in"), { force: true });
+    assert.equal((await profiles.read("me"))?.auth?.signedIn, true);
+    assert.deepEqual(g.noteLimit("me", { code: "auth" }), { action: "stop" });
+    // This guard, and a guard in another process that only sees the record, both check status before spawning.
+    await code(g.acquire({ profile: "me" }), "auth_required");
+    await code(guard().acquire({ profile: "me" }), "auth_required");
+    const record = await profiles.read("me");
+    assert.equal(record?.auth?.signedIn, false);
+    assert.equal(record?.auth?.method, "account");
+    assert.deepEqual(
+      (await realFs.readdir(join(profiles.homeOf("me"), ".."))).filter((name) => name.endsWith(".tmp")),
+      [],
+    );
+    signIn(profiles.homeOf("me"));
+    (await g.acquire({ profile: "me" })).release();
+  });
+
+  it("mark_signed_out_needs_the_profile", async () => {
+    const { profiles } = setup([account]);
+    await code(profiles.markSignedOut("missing"), "auth_required");
+  });
+
   it("credential_canary_never_opened", async () => {
     const touched: string[] = [];
     const spy =
@@ -209,6 +238,7 @@ describe("driver auth policy", () => {
       mkdir: spy("mkdir"),
       readFile: spy("readFile"),
       writeFile: spy("writeFile"),
+      rename: spy("rename"),
       rm: spy("rm"),
       readdir: spy("readdir"),
     } as unknown as ProfileFs;

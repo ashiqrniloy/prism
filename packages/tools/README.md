@@ -16,7 +16,7 @@ bun add @arnilo/prism @arnilo/prism-tools @arnilo/prism-extensions
 | [computer-use](computer-use/README.md) | Host-owned Linux desktop MCP tools | `prism add @arnilo/prism-tools/computer-use` |
 | [work](work/README.md) | Office, connectors, reader and productivity skills | `prism add @arnilo/prism-tools/work` |
 
-Work libraries are exported at `./work/{connectors,connectors/drafts,connectors/google-workspace,connectors/microsoft365,diagrams,document-extraction,document-reader,documents,sandbox,sheets,skills,tools}`.
+Work libraries are exported at `./work/{connectors,connectors/drafts,connectors/google-workspace,connectors/microsoft365,diagrams,document-extraction,document-reader,documents,sandbox,sheets,skills,tools}`. `sheets`, `diagrams` and `document-extraction` back no tool; they are documented libraries for hosts that call them directly (see [work](work/README.md#direct-subpath-imports)).
 
 ## Dependencies and footprint
 

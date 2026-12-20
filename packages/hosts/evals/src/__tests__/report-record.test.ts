@@ -1,8 +1,8 @@
-import { test, expect } from "bun:test";
-import { createAgent, providerTextDelta, providerDone } from "@arnilo/prism";
+import { expect, test } from "bun:test";
+import { createAgent, providerDone, providerTextDelta } from "@arnilo/prism";
 import { mockProvider } from "@arnilo/prism/testing";
 import { createMemoryExperimentReportStore } from "@arnilo/prism-extensions/store-codecs";
-import { defineDataset, defineScorer, runExperiment, toExperimentReportRecord, type ExperimentReport } from "../index.js";
+import { defineDataset, defineScorer, type ExperimentReport, runExperiment, toExperimentReportRecord } from "../index.js";
 
 function report(): ExperimentReport {
   const row = {

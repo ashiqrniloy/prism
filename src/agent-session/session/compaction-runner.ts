@@ -1,0 +1,346 @@
+/** Plan 255 Task 12: auto, overflow and manual compaction of a session's branch, moved out of `session.ts`. */
+
+import { isCompactionEntryData, resolveKeptStartIndex } from "../../compaction.js";
+import type {
+  Agent,
+  CompactionEntryData,
+  CompactionOptions,
+  CompactionReason,
+  CompactionResult,
+  Message,
+  ModelSpec,
+  ResolvedRunOptions,
+  SessionEntry,
+} from "../../contracts.js";
+import { DEFAULT_COMPACTION_TRIGGER, resolveShouldCompact } from "../../contracts.js";
+import { estimateAssemblyTokens, estimateMessageTokens, estimateTextTokens, resolveInputCap } from "../../models/estimate.js";
+import { errorToErrorInfo, redactSecrets } from "../../redaction.js";
+import { foldExternalState } from "../../session/external-state.js";
+import { foldPackageState } from "../../session/state.js";
+import type { SessionContextSnapshot } from "../../session-stores.js";
+import { createSessionEntry, sessionLinksOfEntry, snapshotTail } from "../../session-stores.js";
+import { tryAgentRuntime } from "../create-agent.js";
+import { mergeCompaction, throwIfAbortedSignal, withoutTrailingInput } from "../helpers.js";
+import type { RuntimeAgentSession } from "../session.js";
+
+export async function autoCompact(
+  session: RuntimeAgentSession,
+  runId: string,
+  options: ResolvedRunOptions,
+  signal: AbortSignal,
+  inputMessages: readonly Message[],
+): Promise<void> {
+  const resolved = await resolveAutoCompact(session, runId, options, signal, undefined);
+  if (!resolved) return;
+  await compactBranchResilient(session, resolved, runId, signal, "auto", options.model ?? session.agent.config.model);
+  const compacted = await session.snapshot();
+  session.replaceHistory(withoutTrailingInput(compacted.messages, inputMessages));
+}
+
+export async function autoCompactTurn(
+  session: RuntimeAgentSession,
+  runId: string,
+  options: ResolvedRunOptions,
+  signal: AbortSignal,
+  turn: number,
+): Promise<void> {
+  const resolved = await resolveAutoCompact(session, runId, options, signal, turn);
+  if (!resolved) return;
+  await compactBranchResilient(session, resolved, runId, signal, "auto", options.model ?? session.agent.config.model);
+}
+
+/**
+ * Compact because the provider rejected the request for size (plan 194 Task 3). The provider
+ * already decided, so `compaction.when` is not consulted; a failure propagates so recovery can
+ * fail closed with `ContextOverflowError` instead of retrying an oversized request.
+ */
+export async function compactOverflow(
+  session: RuntimeAgentSession,
+  runId: string,
+  options: ResolvedRunOptions,
+  signal: AbortSignal,
+  inputMessages: readonly Message[],
+): Promise<void> {
+  const compaction = mergeCompaction(session.agent.config.compaction, options.compaction) ?? {};
+  await session.compactBranch(compaction, runId, signal, "overflow", options.model ?? session.agent.config.model);
+  const compacted = await session.snapshot();
+  session.replaceHistory(withoutTrailingInput(compacted.messages, inputMessages));
+}
+
+/**
+ * Resolve the auto-compaction decision, or `undefined` when there is nothing to do. A
+ * `compaction.when` handler votes `true`/`false` or abstains; the kernel trigger is the fallback
+ * used only when every registered handler abstains (or none is registered). That trigger is
+ * `compaction.trigger`, else `thresholdEntries`, else {@link DEFAULT_COMPACTION_TRIGGER} (plan 229
+ * Task 4); `compaction: false` turns the kernel trigger off.
+ */
+export async function resolveAutoCompact(
+  session: RuntimeAgentSession,
+  runId: string,
+  options: ResolvedRunOptions,
+  signal: AbortSignal,
+  turn: number | undefined,
+): Promise<CompactionOptions | undefined> {
+  const agentCompaction = session.agent.config.compaction;
+  const disabled = options.compaction === false || (options.compaction === undefined && agentCompaction === false);
+  const compaction = mergeCompaction(agentCompaction, options.compaction);
+  const usesDefault = !disabled && compaction?.trigger === undefined && compaction?.thresholdEntries === undefined;
+  const hasWhen = session.hooks().has("compaction.when");
+  if (disabled && !hasWhen) return undefined;
+  const snapshot = await session.snapshot();
+  // A branch that just compacted keeps its fresh summary: no second pass over the same entries.
+  if (snapshot.entries.at(-1)?.kind === "compaction") return undefined;
+  let estimated: number | undefined;
+  // The branch (messages plus carried summaries) plus what the last main turn sent beside it: instructions,
+  // rendered context blocks and tool declarations. Without that overhead a trigger set at a share of the input
+  // cap fired late by the size of every block a package or host adds (a memory block, a retrieval), and the
+  // provider's overflow did the compacting. At a run's start it is the previous turn's, the nearest measure.
+  const estimateInputTokens = () =>
+    (estimated ??=
+      branchMessageTokens(snapshot) +
+      snapshot.summaries.reduce((sum, summary) => sum + estimateTextTokens(summary), 0) +
+      (session.requestOverheadTokens?.() ?? 0));
+  if (hasWhen) {
+    // Tri-state: `true` compacts, `false` vetoes, and an abstention (`undefined`) falls through to
+    // the configured trigger, so a handler with nothing to say cannot disable the host's gate.
+    const decision = await session.hooks().decide("compaction.when", {
+      sessionId: session.id,
+      runId,
+      messages: snapshot.messages,
+      entryCount: snapshotTail(snapshot).branchLength,
+      ...(turn === undefined ? {} : { turn }),
+      estimatedTokens: estimateInputTokens(),
+    });
+    if (decision !== undefined) return decision.compact ? (compaction ?? {}) : undefined;
+  }
+  if (disabled) return undefined;
+  const settings = compaction ?? {};
+  const trigger = usesDefault ? DEFAULT_COMPACTION_TRIGGER : settings.trigger;
+  // The host's spec carries `limits` only when the host wrote them; a `provider/model` ref is filled
+  // from the provider catalog, read lazily here and never in `createAgent` (it can be a network call).
+  const reads = trigger?.type === "input_ratio" || trigger?.type === "custom";
+  const spec = reads ? await describeModelForCap(session, options.model ?? session.agent.config.model) : undefined;
+  if (usesDefault) {
+    try {
+      resolveInputCap({}, spec);
+    } catch {
+      // No resolvable cap: no default trigger, and one note per agent. A configured trigger keeps failing loudly.
+      noteNoDefaultTrigger(session, spec);
+      return undefined;
+    }
+  }
+  const compact = await resolveShouldCompact(trigger === undefined ? { thresholdEntries: settings.thresholdEntries } : { trigger }, {
+    sessionId: session.id,
+    entryCount: snapshotTail(snapshot).branchLength,
+    ...(turn === undefined ? {} : { turn }),
+    // Estimates of the request the run is about to send: the branch, its summaries and the last turn's overhead.
+    estimateInputTokens,
+    // The model-derived per-request cap (`contextWindow - maxOutputTokens - reserve`).
+    resolveInputCapTokens: () => resolveInputCap({}, spec),
+    metadata: settings.metadata,
+    signal,
+  });
+  return compact ? settings : undefined;
+}
+
+/** `spec` with the provider catalog's `limits` filled in when the host wrote none (plan 229 Task 4). */
+export async function describeModelForCap(session: RuntimeAgentSession, spec: ModelSpec | undefined): Promise<ModelSpec | undefined> {
+  if (!spec || spec.limits?.contextWindow !== undefined) return spec;
+  const packages = tryAgentRuntime(session.agent)?.packages;
+  return packages ? packages.describeModel(spec) : spec;
+}
+
+/** The model's input cap for sizing a compaction, or `undefined` when none resolves (plan 229 Task 5). */
+export async function inputCapFor(session: RuntimeAgentSession, model: ModelSpec | undefined): Promise<number | undefined> {
+  try {
+    return resolveInputCap({}, await describeModelForCap(session, model));
+  } catch {
+    return undefined;
+  }
+}
+
+export function noteNoDefaultTrigger(session: RuntimeAgentSession, spec: ModelSpec | undefined): void {
+  if (agentsNotedWithoutCap.has(session.agent)) return;
+  agentsNotedWithoutCap.add(session.agent);
+  const name = spec ? `${spec.provider}/${spec.model}` : "the agent's model";
+  tryAgentRuntime(session.agent)?.packages.kernelNote(
+    "info",
+    `No automatic compaction: ${name} declares no context window. Set model limits or compaction.trigger.`,
+  );
+}
+
+/**
+ * Compact, falling back to continuing uncompacted with a `compaction_failed` event. The trigger
+ * decision stays outside session seam: an unresolvable input cap is a host config error and must
+ * fail loudly, while a summarizer/strategy failure is a runtime hiccup the run survives.
+ */
+export async function compactBranchResilient(
+  session: RuntimeAgentSession,
+  options: CompactionOptions,
+  runId: string | undefined,
+  signal: AbortSignal | undefined,
+  trigger: CompactionReason,
+  model: ModelSpec | undefined,
+): Promise<void> {
+  try {
+    await session.compactBranch(options, runId, signal, trigger, model);
+  } catch (error) {
+    session.emit({ type: "compaction.completed", sessionId: session.id, runId, trigger, error: errorToErrorInfo(error) });
+  }
+}
+
+export async function compactBranch(
+  session: RuntimeAgentSession,
+  options: CompactionOptions,
+  runId: string | undefined,
+  signal: AbortSignal | undefined,
+  trigger: CompactionReason,
+  model: ModelSpec | undefined,
+): Promise<CompactionResult> {
+  throwIfAbortedSignal(signal);
+  const snapshot = await session.snapshot();
+  const entries = snapshot.entries;
+  const tail = snapshotTail(snapshot);
+  const inputCapTokens = await inputCapFor(session, model);
+  const secrets = options.secrets ?? [];
+  // The `compaction` slot owns the implementation (roadmap §2.5); `CompactionOptions` only sizes it.
+  const compactor = session.slots().resolve("compaction", session.agent.config.slots?.compaction);
+  const owner = session.slots().ownerOf("compaction", session.agent.config.slots?.compaction);
+  const context = {
+    sessionId: session.id,
+    entries,
+    keepRecentEntries: options.keepRecentEntries,
+    ...(inputCapTokens === undefined ? {} : { inputCapTokens }),
+    ...(options.maxSummaryChars === undefined ? {} : { maxSummaryChars: options.maxSummaryChars }),
+    trigger,
+    secrets,
+    metadata: options.metadata,
+    signal,
+    // A package owner can read its own session (ledger, per-session knobs); a host or kernel compactor gets none.
+    ...(owner === "host" || owner === "kernel" ? {} : { session: session.sessionContextFor(owner) }),
+  };
+  session.emit({ type: "compaction.started", sessionId: session.id, runId });
+  let result = await compactor.compact(context);
+  result = { ...result, summary: redactSecrets(result.summary, secrets) };
+  const source = result.entries?.find((entry) => entry.kind === "compaction");
+  const data = isCompactionEntryData(source?.data) ? keepPinnedEntries(entries, source.data) : undefined;
+  const readLeafId = snapshot.leafId;
+  const entry = await session.serialAppend(async () => {
+    // Plan 230 Task 3: the checkpoint folds the branch the compactor read, so it is written only when the
+    // entry lands on that branch's tip. Rebased onto a tip that moved meanwhile, it goes without one.
+    const checkpoint = data && session.currentLeafId === readLeafId ? compactionCheckpoint(entries, data, tail) : undefined;
+    const built = createSessionEntry({
+      sessionId: session.id,
+      parentId: session.currentLeafId,
+      runId,
+      kind: "compaction",
+      summary: result.summary,
+      data: checkpoint ? { ...data, checkpoint } : data,
+    });
+    await session.appendNow(built);
+    return built;
+  });
+  const finalResult = { ...result, entries: [entry] };
+  const throughIndex = data?.throughEntryId ? entries.findIndex((e) => e.id === data.throughEntryId) : -1;
+  const entriesCompacted =
+    throughIndex >= 0 ? throughIndex + 1 : resolveKeptStartIndex(entries, { keepRecentEntries: options.keepRecentEntries, inputCapTokens });
+  session.emit({ type: "compaction.completed", sessionId: session.id, runId, summary: finalResult.summary, entriesCompacted, trigger });
+  await session.rebuildHistory();
+  return finalResult;
+}
+
+/** Agents already told their model has no cap for the default compaction trigger: one note per agent. */
+const agentsNotedWithoutCap = new WeakSet<Agent>();
+
+/**
+ * Plan 230 Task 3: the state a compaction entry carries for the branch before it, so a run reads the branch from
+ * the compaction on. `entries` is the whole branch the compaction lands on.
+ */
+function compactionCheckpoint(
+  entries: readonly SessionEntry[],
+  data: CompactionEntryData,
+  tail: ReturnType<typeof snapshotTail>,
+): NonNullable<CompactionEntryData["checkpoint"]> {
+  const keep = new Set(data.keepEntryIds ?? []);
+  const throughIndex = data.throughEntryId === undefined ? -1 : entries.findIndex((entry) => entry.id === data.throughEntryId);
+  const pinnedEntryIds = entries
+    .slice(0, Math.max(0, throughIndex))
+    .filter(
+      (entry) =>
+        keep.has(entry.id) &&
+        ((entry.kind === "message" && entry.message) ||
+          entry.kind === "run_checkpoint" ||
+          entry.kind === "session_limits" ||
+          sessionLinksOfEntry(entry) !== undefined),
+    )
+    .map((entry) => entry.id);
+  return {
+    version: 1,
+    branchLength: tail.branchLength,
+    packageState: foldPackageState(tail.entries, tail.packageState),
+    externalState: foldExternalState(tail.entries, tail.externalState),
+    pinnedEntryIds,
+  };
+}
+
+/** The newest run checkpoint, the links entry and the newest session limits join `keepEntryIds`, in that order. */
+function keepPinnedEntries(entries: readonly SessionEntry[], data: CompactionEntryData): CompactionEntryData {
+  const throughIndex = data.throughEntryId === undefined ? -1 : entries.findIndex((entry) => entry.id === data.throughEntryId);
+  const withCheckpoint = keepNewest(entries, data, throughIndex, (entry) => entry.kind === "run_checkpoint");
+  const withLinks = keepLinksEntry(entries, withCheckpoint, throughIndex);
+  return keepNewest(entries, withLinks, throughIndex, (entry) => entry.kind === "session_limits");
+}
+
+/**
+ * The newest entry matching `match` joins `keepEntryIds` when it sits before `throughEntryId`, so a tail read still
+ * returns it (the store pins kept entries) and the compaction checkpoint pins it. Used for the newest
+ * `run_checkpoint` (plan 231 Task 3: only messages among kept entries reach provider input, so the checkpoint never
+ * does) and the newest `session_limits` (plan 239 Task 8: a reopened session recovers its counters across compaction).
+ */
+function keepNewest(
+  entries: readonly SessionEntry[],
+  data: CompactionEntryData,
+  throughIndex: number,
+  match: (entry: SessionEntry) => boolean,
+): CompactionEntryData {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index]!;
+    if (!match(entry)) continue;
+    if (index >= throughIndex || data.keepEntryIds?.includes(entry.id)) return data;
+    return { ...data, keepEntryIds: [...(data.keepEntryIds ?? []), entry.id] };
+  }
+  return data;
+}
+
+/**
+ * Plan 232 Task 2: the session's links entry before `throughEntryId` joins `keepEntryIds`, so a tail read still returns
+ * it (the checkpoint pins it) and a resumed child keeps its `depth` and parent. It is metadata, so it never reaches
+ * provider input.
+ */
+function keepLinksEntry(entries: readonly SessionEntry[], data: CompactionEntryData, throughIndex: number): CompactionEntryData {
+  const links = entries.slice(0, Math.max(0, throughIndex)).find((entry) => sessionLinksOfEntry(entry) !== undefined);
+  if (!links || data.keepEntryIds?.includes(links.id)) return data;
+  return { ...data, keepEntryIds: [links.id, ...(data.keepEntryIds ?? [])] };
+}
+
+/**
+ * Plan 255 Task 11: the compaction vote's estimate of a snapshot's messages, kept per snapshot object (a snapshot is
+ * immutable). A snapshot extended by one append carries its parent's count plus the new message's, so a turn does
+ * not re-estimate the branch; any other snapshot is estimated whole once.
+ */
+const branchTokenCache = new WeakMap<SessionContextSnapshot, number>();
+
+function branchMessageTokens(snapshot: SessionContextSnapshot): number {
+  let tokens = branchTokenCache.get(snapshot);
+  if (tokens === undefined) {
+    tokens = estimateAssemblyTokens(snapshot.messages);
+    branchTokenCache.set(snapshot, tokens);
+  }
+  return tokens;
+}
+
+export function carryBranchMessageTokens(parent: SessionContextSnapshot, child: SessionContextSnapshot, entry: SessionEntry): void {
+  const tokens = branchTokenCache.get(parent);
+  if (tokens === undefined) return;
+  branchTokenCache.set(child, tokens + (entry.kind === "message" && entry.message ? estimateMessageTokens(entry.message) : 0));
+}

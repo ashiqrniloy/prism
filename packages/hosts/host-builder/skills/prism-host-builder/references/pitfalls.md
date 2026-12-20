@@ -29,7 +29,7 @@ In the tables below the **Code** column holds only codes that exist in `errors.j
 | `capability_missing` | The package used a capability it did not declare. | Add it to `capabilities`, only if the package really needs it. |
 | `setup_failed` | `setup` threw, or a listed package failed to load. | Read the error cause; fix the package. Do not wrap `setup` in a try/catch that hides it. |
 | `registration_closed` | A tool or contribution was registered after `setup` finished. | Register during `setup`. |
-| `unknown_disable_id` | `disable` names an id no tool, hook, command or skill carries. | Copy the id from `agent.inspect()`. |
+| `unknown_disable_id` | `disable` names an id no tool, hook, command or skill carries, or a package that is not listed. | Copy the id from `agent.inspect()`. |
 | `state_not_ready` | Session state was read before the session loaded its branch. | Read state inside a hook or tool, not at package setup. |
 
 ## Failures that carry no code

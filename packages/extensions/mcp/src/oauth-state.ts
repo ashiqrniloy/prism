@@ -68,11 +68,25 @@ export interface McpOAuthSessionState {
 /**
  * Loads the record once and writes it back through the credentials slot on every change, so a
  * reconnect reads the current value and a refresh lands in the store. `clear("all")` deletes the ref.
+ * One failed write fails only its own save; later writes still run.
  */
-export async function loadMcpOAuthSessionState(ref: string, slot: McpOAuthCredentialSlot): Promise<McpOAuthSessionState> {
+export async function loadMcpOAuthSessionState(
+  ref: string,
+  slot: McpOAuthCredentialSlot,
+  /** Called once per failed write or delete; the rejection still reaches the caller of that write. */
+  onWriteError?: () => void,
+): Promise<McpOAuthSessionState> {
   let record = parseMcpOAuthRecord(await slot.resolve(ref));
   let redirectUri = record.redirectUri;
   let writes: Promise<void> = Promise.resolve();
+  // Writes are ordered, so a later save never lands before an earlier one. A failed write rejects
+  // only its own caller: the next write still runs, and it carries the newer record anyway.
+  const chain = (write: () => void | Promise<void>): Promise<void> => {
+    const next = writes.catch(() => undefined).then(write);
+    next.catch(() => onWriteError?.());
+    writes = next;
+    return next;
+  };
 
   const save = (patch: Partial<Omit<McpOAuthRecord, "v">>, drop: readonly (keyof McpOAuthRecord)[] = []): Promise<void> => {
     const next: Record<string, unknown> = { ...record, ...patch, ...(redirectUri !== undefined ? { redirectUri } : {}) };
@@ -82,9 +96,7 @@ export async function loadMcpOAuthSessionState(ref: string, slot: McpOAuthCreden
       return Promise.reject(new McpOAuthError("ERR_PRISM_MCP_OAUTH_TOKEN_STORE", `OAuth record exceeds ${MCP_OAUTH_RECORD_BYTES} bytes`));
     }
     record = candidate;
-    // Writes are ordered, so a later save never lands before an earlier one.
-    writes = writes.then(() => slot.store(ref, mcpOAuthRecordToSecret(candidate)));
-    return writes;
+    return chain(() => slot.store(ref, mcpOAuthRecordToSecret(candidate)));
   };
 
   const state: McpClientAuthState = {
@@ -101,8 +113,7 @@ export async function loadMcpOAuthSessionState(ref: string, slot: McpOAuthCreden
     async clear(scope) {
       if (scope === "all") {
         record = { v: 1 };
-        writes = writes.then(() => slot.delete(ref));
-        return writes;
+        return chain(() => slot.delete(ref));
       }
       const key = scope === "verifier" ? "verifier" : scope;
       if (record[key] === undefined) return;

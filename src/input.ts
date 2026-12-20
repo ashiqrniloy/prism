@@ -158,7 +158,8 @@ async function buildDefaultInputMessageGroups(input: AgentInput, context: Defaul
       ...customInstructionMessages(context.instructions),
     ],
     summaries: summaryMessages(context.summaries),
-    history: [...(context.history ?? [])],
+    // Not copied: `flattenInputGroups` copies each group once into the request array (plan 255 Task 11).
+    history: context.history ?? [],
     input: inputMessages(input),
     attachments: await attachmentMessages(context),
     toolResults: toolResultMessages(context.toolResults),
@@ -175,7 +176,13 @@ interface DefaultInputMessageGroups {
 }
 
 function flattenInputGroups(groups: DefaultInputMessageGroups): Message[] {
-  return [...groups.instructions, ...groups.attachments, ...groups.summaries, ...groups.history, ...groups.toolResults, ...groups.input];
+  // One array, filled in order: no intermediate spread per group. Pushed, not preallocated, so the array stays
+  // packed (a `new Array(length)` array is holey, and every later walk over the request takes the slow path).
+  const messages: Message[] = [];
+  for (const group of [groups.instructions, groups.attachments, groups.summaries, groups.history, groups.toolResults, groups.input]) {
+    for (const message of group) messages.push(message);
+  }
+  return messages;
 }
 
 export function createDefaultInputBuilder(): DefaultInputBuilder {
@@ -218,10 +225,18 @@ function buildProviderMessages(request: PromptComposition): readonly Message[] {
   const declarations = toolMessages(tools);
   // Default input assembly keeps stable instruction messages at the front. Keep that
   // boundary ahead of dynamic context/skills.
-  const firstNonSystem = request.messages.findIndex((message) => message.role !== "system");
-  const stable = firstNonSystem < 0 ? request.messages : request.messages.slice(0, firstNonSystem);
-  const dynamic = firstNonSystem < 0 ? [] : request.messages.slice(firstNonSystem);
-  return [...stable, ...context, ...skills, ...declarations, ...dynamic];
+  // Nothing to fold in: the messages as they are, not a copy of the whole branch (plan 255 Task 11).
+  if (context.length === 0 && skills.length === 0 && declarations.length === 0) return request.messages;
+  const messages = request.messages;
+  let firstNonSystem = messages.findIndex((message) => message.role !== "system");
+  if (firstNonSystem < 0) firstNonSystem = messages.length;
+  const output: Message[] = messages.slice(0, firstNonSystem);
+  for (const group of [context, skills, declarations]) for (const message of group) output.push(message);
+  for (let index = firstNonSystem; index < messages.length; index += 1) {
+    const message = messages[index];
+    if (message) output.push(message);
+  }
+  return output;
 }
 
 interface PromptComposition {
@@ -275,7 +290,8 @@ export async function assembleProviderInput(options: AssembleProviderInputOption
       toolNameSet(tools),
       options.skillsCatalog,
     );
-    messages = [...messages, ...tailMessages(tailSegments, activeTailSegments)];
+    const tail = tailMessages(tailSegments, activeTailSegments);
+    if (tail.length > 0) messages = messages.concat(tail);
   }
 
   const providerMessages = buildProviderMessages({
@@ -386,10 +402,43 @@ export function toToolResultMessage(result: ToolResult): Message {
         result: toolResultPayload(result),
         error: result.error,
       },
-      ...(result.content ?? []).filter((block) => block.type !== "text"),
+      ...(result.content ?? []).filter((block) => block.type !== "text" || textBesideValue(result, block.text)),
     ],
     metadata: result.metadata,
   };
+}
+
+/**
+ * A trusted result with a `value` sends the value as its payload. A text block the value does not already carry
+ * rides after it, and every codec appends it to the result (`serializeToolResultText`), so text a tool returns
+ * beside a status or summary value still reaches the model. An untrusted result's text is inside its envelope.
+ */
+function textBesideValue(result: ToolResult, text: string): boolean {
+  if (result.value === undefined || !text || result.metadata?.trust === UNTRUSTED_EXTERNAL_TRUST) return false;
+  return !valueCarriesText(result.value, text);
+}
+
+const VALUE_CARRY_SCAN_LIMIT = 10_000;
+
+function valueCarriesText(value: unknown, text: string): boolean {
+  let json: string | undefined;
+  try {
+    json = JSON.stringify(value);
+  } catch {
+    json = undefined;
+  }
+  if (json?.includes(text)) return true;
+  // A multi-line text is JSON-escaped inside the serialized value, so look in each string leaf too.
+  const pending: unknown[] = [value];
+  for (let scanned = 0; pending.length > 0 && scanned < VALUE_CARRY_SCAN_LIMIT; scanned++) {
+    const next = pending.pop();
+    if (typeof next === "string") {
+      if (next.includes(text)) return true;
+    } else if (next !== null && typeof next === "object") {
+      pending.push(...(Array.isArray(next) ? next : Object.values(next)));
+    }
+  }
+  return false;
 }
 
 function toolResultPayload(result: ToolResult): unknown {
@@ -467,7 +516,9 @@ function appendSkillTailSegments(
     return;
   }
 
-  const visible = providerVisibleLoadedSkills(messages);
+  // A walk of the whole request, taken only when a loaded skill asks (plan 255 Task 11).
+  let visibleNames: Set<string> | undefined;
+  const visible = { has: (name: string) => (visibleNames ??= providerVisibleLoadedSkills(messages)).has(name) };
   const entries: readonly { readonly name: string; readonly runId?: string }[] =
     loaded?.entries?.() ?? (loaded?.list() ?? []).map((name) => ({ name }));
   const reattach: Skill[] = [];

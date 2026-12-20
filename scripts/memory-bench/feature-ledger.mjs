@@ -73,7 +73,10 @@ export function enumerateSurface() {
   if (!omTool || !wikiTool || fabricTools.length === 0) throw new Error("feature-ledger: a tool name was not found in source");
   const tools = [...new Set([...fabricTools, omTool, wikiTool])];
 
-  const fabricCommands = [...read("packages/memory/system/src/ltm/index.ts").matchAll(/name: "(memory(?::[a-z]+)?)",/g)].map((m) => m[1]);
+  // Plan 221 Task 2: `memory:sleep` and the retired `memory:maintain` stub live with the sleep component.
+  const fabricCommands = ["packages/memory/system/src/ltm/index.ts", "packages/memory/system/src/sleep/index.ts"].flatMap((file) =>
+    [...read(file).matchAll(/name: "(memory(?::[a-z]+)?)",/g)].map((m) => m[1]),
+  );
   const omCommands = [
     ...read("packages/memory/system/src/session/commands.ts").matchAll(/name: "(memory:(?:session(?::[a-z]+)?|scope))",/g),
   ].map((m) => m[1]);

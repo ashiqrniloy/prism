@@ -1,8 +1,11 @@
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { basename, isAbsolute } from "node:path";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, isAbsolute, join } from "node:path";
 import type { JsonObject } from "@arnilo/prism";
 import type { ArtifactBodyRef, ArtifactBodyStore } from "@arnilo/prism/artifacts";
+import { containSandboxPath, type WorkSandboxFilesystem } from "../tools/filesystem.js";
+import { reqString } from "./args.js";
 import { WorkToolError } from "./errors.js";
 
 export interface UploadBytes {
@@ -56,11 +59,17 @@ export function artifactRef(value: unknown): ArtifactBodyRef {
   };
 }
 
+/**
+ * Read an upload's source bytes: an artifact body, or a `filePath` re-resolved through the
+ * filesystem's contained-path rule and read with the byte cap. With no filesystem, `filePath`
+ * is refused, so a draft can never name a host file outside the configured root.
+ */
 export async function readUploadBytes(
   args: JsonObject,
   bodies: ArtifactBodyStore | undefined,
   maxBytes: number,
   signal?: AbortSignal,
+  filesystem?: WorkSandboxFilesystem,
 ): Promise<UploadBytes> {
   const artifact = args.artifact;
   const filePath = args.filePath;
@@ -72,12 +81,41 @@ export async function readUploadBytes(
     const ref = artifactRef(artifact);
     if (ref.size > maxBytes) throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "File exceeds byte limit");
     const bytes = await readStream(await bodies.get(ref, { signal }), maxBytes, signal);
-    return { bytes, contentHash: sha256(bytes), name: requiredString(args, "name") };
+    return { bytes, contentHash: sha256(bytes), name: reqString(args, "name") };
   }
   if (typeof filePath !== "string" || !filePath) throw new WorkToolError("ERR_PRISM_WORK_INPUT", "filePath must be a non-empty string");
   if (isRemoteUrl(filePath)) throw new WorkToolError("ERR_PRISM_WORK_INPUT", "filePath must be a host-local path");
-  const bytes = await readPath(filePath, maxBytes, signal);
-  return { bytes, contentHash: sha256(bytes), name: basename(filePath) };
+  if (!filesystem) throw new WorkToolError("ERR_PRISM_WORK_INPUT", "filePath requires a configured filesystem");
+  const contained = await containSandboxPath(filesystem, filePath);
+  const bytes = await readContained(filesystem, contained, maxBytes, signal);
+  return { bytes, contentHash: sha256(bytes), name: basename(contained) };
+}
+
+/**
+ * Read an upload's source (see {@link readUploadBytes}), check it against the draft's
+ * `contentHash`, and hand `run` a private `0600` copy of the verified bytes in a fresh `0700`
+ * temp directory. The copy is removed when `run` settles, so a vendor binary that reads the file
+ * itself can never see bytes other than the ones that were checked.
+ */
+export async function withVerifiedUploadCopy<T>(
+  args: JsonObject,
+  source: { readonly bodies?: ArtifactBodyStore; readonly filesystem?: WorkSandboxFilesystem },
+  maxBytes: number,
+  signal: AbortSignal | undefined,
+  run: (copyPath: string) => Promise<T>,
+): Promise<T> {
+  const upload = await readUploadBytes(args, source.bodies, maxBytes, signal, source.filesystem);
+  assertContentHash(args, upload.contentHash);
+  const name = basename(upload.name);
+  if (!name || name === "." || name === "..") throw new WorkToolError("ERR_PRISM_WORK_INPUT", "upload name must be a file name");
+  const dir = await mkdtemp(join(tmpdir(), "prism-work-upload-"));
+  try {
+    const copyPath = join(dir, name);
+    await writeFile(copyPath, upload.bytes, { mode: 0o600, flag: "wx" });
+    return await run(copyPath);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 export function assertContentHash(args: JsonObject, actual: string): void {
@@ -91,13 +129,19 @@ export function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-async function readPath(path: string, maxBytes: number, signal?: AbortSignal): Promise<Buffer> {
+async function readContained(filesystem: WorkSandboxFilesystem, path: string, maxBytes: number, signal?: AbortSignal): Promise<Buffer> {
+  let bytes: Uint8Array;
   try {
-    return await readChunks(createReadStream(path), maxBytes, signal);
+    bytes = await filesystem.readFile(path, { maxBytes, signal });
   } catch (error) {
     if (error instanceof WorkToolError) throw error;
+    if (error instanceof Error && /byte cap/.test(error.message)) {
+      throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "File exceeds byte limit");
+    }
     throw new WorkToolError("ERR_PRISM_WORK_INPUT", "filePath could not be read from the host");
   }
+  if (bytes.byteLength > maxBytes) throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "File exceeds byte limit");
+  return Buffer.from(bytes);
 }
 
 async function readStream(stream: ReadableStream<Uint8Array>, maxBytes: number, signal?: AbortSignal): Promise<Buffer> {
@@ -119,24 +163,6 @@ async function readStream(stream: ReadableStream<Uint8Array>, maxBytes: number, 
   } finally {
     reader.releaseLock();
   }
-}
-
-async function readChunks(stream: AsyncIterable<Uint8Array>, maxBytes: number, signal?: AbortSignal): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for await (const chunk of stream) {
-    signal?.throwIfAborted();
-    total += chunk.byteLength;
-    if (total > maxBytes) throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "File exceeds byte limit");
-    chunks.push(Buffer.from(chunk));
-  }
-  return Buffer.concat(chunks, total);
-}
-
-function requiredString(args: JsonObject, key: string): string {
-  const value = args[key];
-  if (typeof value !== "string" || !value) throw new WorkToolError("ERR_PRISM_WORK_INPUT", `${key} must be a non-empty string`);
-  return value;
 }
 
 function isRemoteUrl(value: string): boolean {

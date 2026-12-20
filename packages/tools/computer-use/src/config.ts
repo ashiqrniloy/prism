@@ -10,10 +10,12 @@ export interface ToolsComputerUseDeviceConfig {
   readonly sandbox: string;
   /** Host-owned network/egress policy identifier. */
   readonly network?: string;
-  /** Chunk and concurrent-session bounds. */
+  /** Chunk, concurrent-session, and idle-seat bounds. */
   readonly limits?: {
     readonly maxChunkBytes?: number;
     readonly maxConcurrentSessions?: number;
+    /** A session frees its seat after this long without a device call. Default 300,000. */
+    readonly sessionIdleMs?: number;
   };
 }
 
@@ -27,11 +29,17 @@ export interface ToolsComputerUseConfig {
   readonly display?: string;
   /** Expose the host-only `setup_*` tools. Default `false`. */
   readonly includeSetupTools?: boolean;
-  /** Host approval for mutating desktop calls. Default `false`. */
+  /**
+   * Host approval for mutating desktop calls. Default `false`. Static: per-call approval comes from the
+   * approval package (these tools declare external effects); with it, set this `true`.
+   */
   readonly approved?: boolean;
   /** Required; checked in `setup` with a naming error. */
   readonly device?: ToolsComputerUseDeviceConfig;
-  /** Required; shared run accounting the device session must consume. */
+  /**
+   * Required; shared run accounting the device session must consume. `maxToolCalls` and `maxWallTimeMs`
+   * also cap device calls per run in the tool; other axes are enforced by the agent run.
+   */
   readonly runLimits?: RunLimits;
 }
 
@@ -43,11 +51,11 @@ export interface ToolsComputerUseConfig {
 export const toolsComputerUseConfigSchema: JsonSchema = {
   type: "object",
   properties: {
-    command: { type: "string", minLength: 1, maxLength: 4096 },
-    args: { type: "array", items: { type: "string" } },
+    command: { "x-prism-authority": true, examples: ["/usr/local/bin/computer-use-server"], type: "string", minLength: 1, maxLength: 4096 },
+    args: { "x-prism-authority": true, examples: [[]], type: "array", items: { type: "string" } },
     display: { type: "string", minLength: 1, maxLength: 256 },
     includeSetupTools: { type: "boolean", default: false },
-    approved: { type: "boolean", default: false },
+    approved: { "x-prism-authority": true, type: "boolean", default: false },
     device: {
       type: "object",
       properties: {
@@ -60,6 +68,7 @@ export const toolsComputerUseConfigSchema: JsonSchema = {
           properties: {
             maxChunkBytes: { type: "number", minimum: 1 },
             maxConcurrentSessions: { type: "number", minimum: 1 },
+            sessionIdleMs: { type: "number", minimum: 1 },
           },
         },
       },

@@ -15,6 +15,8 @@ import { redactSecrets, type RunLimits, type SecretRedactor } from "@arnilo/pris
 export const DEFAULT_DEVICE_MAX_CHUNK_BYTES = 1 * 1024 * 1024;
 /** Concurrent device sessions per identity: 1 default / 4 hard. */
 export const DEFAULT_DEVICE_MAX_CONCURRENT_SESSIONS = 1;
+/** A session holds a device seat until it closes or goes this long without a device call: 5 minutes. */
+export const DEFAULT_DEVICE_SESSION_IDLE_MS = 300_000;
 
 export type DeviceKind = "voice" | "desktop-control";
 
@@ -24,7 +26,8 @@ export type DevicePolicyErrorCode =
   | "ERR_PRISM_DEVICE_APPROVAL"
   | "ERR_PRISM_DEVICE_SESSIONS"
   | "ERR_PRISM_DEVICE_CHUNK"
-  | "ERR_PRISM_DEVICE_RUN_LIMITS";
+  | "ERR_PRISM_DEVICE_RUN_LIMITS"
+  | "ERR_PRISM_DEVICE_RUN_LIMIT";
 
 export class DevicePolicyError extends Error {
   constructor(
@@ -39,6 +42,8 @@ export class DevicePolicyError extends Error {
 export interface DeviceStreamLimits {
   readonly maxChunkBytes?: number;
   readonly maxConcurrentSessions?: number;
+  /** How long a session keeps its seat without a device call. Default {@link DEFAULT_DEVICE_SESSION_IDLE_MS}. */
+  readonly sessionIdleMs?: number;
 }
 
 /**
@@ -63,6 +68,7 @@ export interface ResolvedDevicePolicy {
   readonly requireApproval: boolean;
   readonly maxChunkBytes: number;
   readonly maxConcurrentSessions: number;
+  readonly sessionIdleMs: number;
   readonly sandbox?: string;
   readonly network?: string;
   /** Shared run accounting the device session must consume. */
@@ -72,6 +78,7 @@ export interface ResolvedDevicePolicy {
 export interface DevicePolicyOptions {
   readonly maxChunkBytes?: number;
   readonly maxConcurrentSessions?: number;
+  readonly sessionIdleMs?: number;
   readonly runLimits?: RunLimits;
 }
 
@@ -100,6 +107,7 @@ export function resolveDevicePolicy(adapter: DeviceAdapter, options: DevicePolic
       options.maxConcurrentSessions ?? adapter.limits?.maxConcurrentSessions,
       DEFAULT_DEVICE_MAX_CONCURRENT_SESSIONS,
     ),
+    sessionIdleMs: validateCap("sessionIdleMs", options.sessionIdleMs ?? adapter.limits?.sessionIdleMs, DEFAULT_DEVICE_SESSION_IDLE_MS),
     ...(adapter.sandbox ? { sandbox: adapter.sandbox } : {}),
     ...(adapter.network ? { network: adapter.network } : {}),
     ...(options.runLimits ? { runLimits: options.runLimits } : {}),
@@ -109,8 +117,13 @@ export function resolveDevicePolicy(adapter: DeviceAdapter, options: DevicePolic
 export interface DeviceAdmitRequest {
   /** Explicit host approval for this device side effect. */
   readonly approved: boolean;
-  /** Currently active device sessions for this identity. */
+  /** Device sessions holding a seat, not counting the session asking. */
   readonly activeSessions: number;
+  /**
+   * The asking run's device use so far: calls admitted and ms since its first device call. When given,
+   * `runLimits.maxToolCalls` and `runLimits.maxWallTimeMs` (numbers) cap it with `ERR_PRISM_DEVICE_RUN_LIMIT`.
+   */
+  readonly run?: { readonly calls: number; readonly elapsedMs: number };
 }
 
 /**
@@ -140,6 +153,21 @@ export function assertDeviceAdmit(policy: ResolvedDevicePolicy, request: DeviceA
   }
   if (!policy.runLimits) {
     throw new DevicePolicyError("ERR_PRISM_DEVICE_RUN_LIMITS", `${policy.kind} device must consume shared RunLimits`);
+  }
+  const run = request.run;
+  if (run === undefined) return;
+  const { maxToolCalls, maxWallTimeMs } = policy.runLimits;
+  if (typeof maxToolCalls === "number" && run.calls >= maxToolCalls) {
+    throw new DevicePolicyError(
+      "ERR_PRISM_DEVICE_RUN_LIMIT",
+      `${policy.kind} device run limit maxToolCalls reached (${maxToolCalls} device calls in this run)`,
+    );
+  }
+  if (typeof maxWallTimeMs === "number" && run.elapsedMs > maxWallTimeMs) {
+    throw new DevicePolicyError(
+      "ERR_PRISM_DEVICE_RUN_LIMIT",
+      `${policy.kind} device run limit maxWallTimeMs reached (${maxWallTimeMs} ms since the run's first device call)`,
+    );
   }
 }
 

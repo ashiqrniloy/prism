@@ -70,3 +70,8 @@ export async function withFileMutationQueue<T>(filePath: string, fn: () => Promi
     }
   }
 }
+
+/** Keys (realpaths) whose queue slot is held or awaited right now. Internal test seam; not exported by the package. */
+export function heldFileMutationKeys(): readonly string[] {
+  return [...fileMutationQueues.keys()];
+}

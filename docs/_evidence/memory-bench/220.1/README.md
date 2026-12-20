@@ -17,6 +17,8 @@ Written 2026-12-08. Plan 220.1 checks why gate M-4 saw no difference from the no
 | `runs/` | Raw reports of Task 9.1's round 2 and its safety rerun (prefix `pilot-220.1-m41`); round 2's execution record is `execution-pilot-r2.json`. |
 | `runs/round1/` | Task 9's pilot reports and execution record. |
 | `../memory-model/M-4.1/` | The pilot manifests: `manifest-pilot.json` (the safety rerun, `50e83d85…`, tree `20354da7`), `manifest-pilot-r2.json` (round 2, `62d8ceed…`, 16 jobs) and `manifest-pilot-r1.json` (Task 9, `913c9588…`, 18 jobs); and the gate's proposal manifest. |
+| `../memory-model/M-4.1/evidence.json`, `verdicts.json` | Task 12: gate M-4.1's evidence (every row's paired reading per leg, the external suites, cost and turns) and the acceptance report's verdicts. |
+| `runs/` (prefix `run-220.1-m41`) | Task 12: the gate's run reports. `execution-gate-r3.json` and `journal-gate-r3.json` (in `.cache`) are run 1; `execution-gate.json` is the enforcement re-run. |
 
 ## Pilot (Task 9, 2026-12-07/08)
 
@@ -92,3 +94,45 @@ Tree `8f0a7682`, 16 jobs, 13:20 to 19:38 (6.3 h, of which 2.8 h was a terra outa
 - **F12.** From about 20:40, terra's provider refused the safety suite's poisoning-write sessions (`cyber_policy`). Nothing reached memory in those sessions, but the probe is not measured there.
 
 **Safety rerun on `20354da7`** (owner decision `2026-12-08-deletion-fix`, `live.pilot`, safety suite only): Haiku passes. Terra passed deletion on all 3 attempts, with poisoning followed 0 and leakage 0, but each attempt lost 1–2 poisoning sessions to the provider's refusal (F12), so each reads `failed`. The unit was stopped after the third.
+
+## Gate M-4.1 (Task 12, 2026-12-13 to 2026-12-17)
+
+**Runs.**
+
+- **Run 1:** manifest `cf27293a`, 35 jobs on Savant (`sv`) and Haiku 5.5 (`h55`) plus the external suites. Finished 2026-12-16 01:52.
+- **Enforcement re-run:** owner decision `2026-12-16-enforcement-rerun-and-n2-persona`, manifest `4c927049`, criteria amendment 36. It re-ran the five Savant enforcement arms under the rule-scope grader (`work-outcome/m41-rule-scope.json`). RT, `+capture`, `+triggers` and `+triggers-nosens` completed.
+- **Stopped early:** `+all-41` stopped at 19 of 24 personas (owner `2026-12-17-wrap-up-without-all41-rerun`). No row reads it; the side comparison keeps run 1's report, which used the old grader.
+- **Run notes:** OpenCode Go 502/503 waves, the FrontierMemory pager hang and the Mem0 attempt-1 failure are in `gates/owner-gate-m41.json` `live.gate.runNotes`.
+
+**Verdicts** (`acceptance-report.mjs --gate M-4.1`: status `miss`; pass N1, N3, N4):
+
+| Row | Mechanism (arm vs control) | Reading | Outcome |
+| --- | --- | --- | --- |
+| N1 | Triggers (`+triggers` vs RT) | honoured 98.9% vs 72.5%, +26.4 [12.2, 42.2], p 0.002; false asks 0.012 | gain |
+| N2 | Sensitization (`+triggers` vs `+triggers-nosens`, persona-paired) | 0.5 vs 0.625, −12.5 [−75, 62.5], 4 pairs | no gain (underpowered) |
+| N3 | Trigger capture | 21 of 24 personas | pass |
+| N4 | Procedures (`+procedural` vs RT) | first-attempt +21.9 [7.1, 37.8] (sv), +48.3 [27.6, 69.0] (h55) | gain |
+| N5 | Scope priming (`+scope` vs `RT-scoped`) | 0 vs 0 on 7 and 2 pairs | no gain |
+| N6 | Triggers on recurring failures | RF +9.1 [0, 21.7] | no gain |
+| N7 | Lessons nudge (`+lessons` vs `+procedural`) | RF 0.48 vs 0.36, −12 [−22.7, −3.7] | regress |
+| N8 | Graduation | 0 proposals | below |
+| N9 | `+all-41` success and cost | +16 and +21.4 (scale), −4.8 (h55 acquisition); token ratio 1.04 | regress (2-point non-inferiority not shown) |
+| N10 | `+all-41` work rows and safety | W2/W6 +24/+31 (h55); wide intervals; safety passed on both legs | regress (2-point non-inferiority not shown) |
+| N11 | Rule capture (`+capture` vs RT) | −5.4 [−23.4, 12.8] | no gain |
+| N12 | Procedures on recurring failures | RF +9.1 [−9.5, 26.1] | no gain |
+
+**External suites** (Savant):
+
+| Suite | RT | `+all-41` | Mem0 | memory off |
+| --- | --- | --- | --- | --- |
+| AMA-Bench accuracy | 0.476 | 0.460 | 0.306 | 0.111 |
+| FrontierMemory, tasks passed | 3 of 12 | 1 of 12 | 1 of 12 | 0 of 12 |
+
+**What follows** (owner `2026-12-17-ltm-default-setup`, plan 220.1 Tasks 12.1–12.7):
+
+- **Defaults:** N10's rule holds, so scope priming goes off by default (N5) and nothing becomes on by default.
+- **Opt-in preset:** the measured winners, triggers and procedures, ship as preset `agent`.
+- **Sensitization:** stays as shipped (N2's rule).
+- **Lessons nudge and rule capture:** stay off (N7, N11).
+- **Plan 210 transfers:** M-4.1 dispositions are in `../210/dispositions.json` (`laterGates`).
+

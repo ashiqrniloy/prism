@@ -1,5 +1,4 @@
-import type { Message, PackageAPI } from "@arnilo/prism";
-import { messageText } from "./consult.js";
+import { type Message, messageText, type PackageAPI } from "@arnilo/prism";
 import type { AdvisorConfig } from "./config.js";
 import { isChildSession } from "./child.js";
 

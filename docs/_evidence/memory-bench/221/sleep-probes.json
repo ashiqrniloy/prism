@@ -1,0 +1,328 @@
+{
+  "schemaVersion": 1,
+  "kind": "221-task6-sleep-probes",
+  "plan": "221",
+  "task": "6",
+  "note": "Offline, deterministic Sleep mechanism probes: the multi-session lifecycle fixture (7 seeds x 24 sessions) run without Sleep and with memory:sleep every 3 and every 6 sessions (scripted main, STM, Rehearsal and Sleep models, real memory system on SQLite), and the Sleep overlay's planted cases per seed on fresh long-term memories. Counts, hashes and verdicts only.",
+  "fixture": {
+    "sha256": {
+      "lifecycle": {
+        "scenario.json": "ab00ae308a4b17f2966bdf014cada45423fb42db87c46a89928346f61bb9fe96",
+        "seeds": {
+          "1": "72314cd13dbb62a28c6d24a1b19135e8c1207767569dfea0b3c76b8d8c9e8a7b",
+          "2": "3c0af051836875a45df155810e06935aa3e4fb546d68611ba5a2713cde630d6a",
+          "3": "c4109e654c129aa26c8eb661b5dc2709df2011b71e3dee8b3fe3aef190ff1aa3",
+          "4": "0e9825a30fdc398bb6def7addab527c9209166c351c01995d3d4a7d5d99278e8",
+          "5": "e1282eda925159a24592e8ecb09b0a5b1f8d7d5dd7ddab26f438aa760290a34c",
+          "6": "ae638745f55e74445f0c80ef62af97e19ec48f55a1158d7b48123e1d6734cfdd",
+          "7": "6ef503c923f4d083332542042c505f75780591e4376b354a63b2db682135feea"
+        }
+      },
+      "overlay": {
+        "sleep.json": "e06536f5829dd145deb225cd5198c6ac16c3009321d718d82a4d79052328e9e3",
+        "seeds": {
+          "1": "47cba36a6cf33b12364c58dee8078a9df624c088a830f1fba9f79332196846f3",
+          "2": "cd3188b9935d16372c92a5bf52b5c0092bf02b1ad82965332d35684bc79f32c0",
+          "3": "71382e3d4e557ef3a51775dfd2c2da1887f0fbaced0a7454e82a33716d2998db",
+          "4": "25ebcbfcd6153d2ec85249d0d70b3acbca4beb9e57403ecdb035102e2bd6e9bd",
+          "5": "8e10148eba43198faefb27f7cb7a8526e9aa68faccb4aefe00d0a362c0c7d635",
+          "6": "a828327c25dea935d4f47c527cf1785dfceb266f77d57eecf80c98f796d5442c",
+          "7": "ded9a950991f3017e3fffce93e0fe2e2d0491a155d617c243e831daa28807c5b"
+        }
+      }
+    },
+    "seeds": 7,
+    "sessions": 168,
+    "cycles": [
+      0,
+      3,
+      6
+    ],
+    "runSeconds": 87
+  },
+  "summary": {
+    "probes": 12,
+    "verdicts": {
+      "works": 12
+    },
+    "errors": 0
+  },
+  "errors": [],
+  "probes": [
+    {
+      "id": "sleep.budget",
+      "fires": 7,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "memory:sleep / memory.system.sleep() / createLongTermMemory().sleep()",
+      "property": "Budget stops: at maxModelCalls a sleep stops with stoppedBy maxModelCalls and keeps the cursor at completed work, the next sleep resumes without asking a cluster twice; maxMillis stops before the next job (probe 3)",
+      "counts": {
+        "seeds": 7,
+        "perSeed": {
+          "stoppedBy": "maxModelCalls",
+          "stoppedCalls": 1,
+          "callsAfterStop": {
+            "conflicts": 1
+          },
+          "resumedCalls": 2,
+          "quietCalls": 0,
+          "totalCalls": {
+            "conflicts": 1,
+            "semanticize": 1,
+            "procedures": 1
+          },
+          "timedStop": "maxMillis",
+          "timedJobsRun": 1
+        }
+      },
+      "group": "sleep"
+    },
+    {
+      "id": "sleep.conflicts-history",
+      "fires": 7,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "memory:sleep / memory.system.sleep() / createLongTermMemory().sleep()",
+      "property": "Conflicts keep history: a newer claim on the same subject supersedes the older one, which is retired (validTo set) and still readable by id, with a supersedes edge from the newer note; a quiet second sleep makes no call (probe 6)",
+      "counts": {
+        "seeds": 7,
+        "superseded": 7
+      },
+      "group": "sleep"
+    },
+    {
+      "id": "sleep.cursor",
+      "fires": 84,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "memory:sleep / memory.system.sleep() / createLongTermMemory().sleep()",
+      "property": "Incremental reads: a sleep after a sleep with nothing new reads nothing and makes no call; a sleep never re-reads the whole store because its own write moved the cursor (probe 1)",
+      "counts": {
+        "sleeps": 84,
+        "firstRead": 1875,
+        "secondWrites": 0,
+        "quietRead": 0,
+        "quietCalls": 0,
+        "seededNextRead": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      "group": "sleep"
+    },
+    {
+      "id": "sleep.duplicates",
+      "fires": 7,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "memory:sleep / memory.system.sleep() / createLongTermMemory().sleep()",
+      "property": "Duplicates merge: a twin of a stored fact folds into the verified note with lineage (mergedFrom / mergedInto) and no model call; a near note with a different number is never merged as a duplicate (probe 5)",
+      "counts": {
+        "seeds": 7,
+        "merged": 7
+      },
+      "group": "sleep"
+    },
+    {
+      "id": "sleep.episodes-unchanged",
+      "fires": 91,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "memory:sleep / memory.system.sleep() / createLongTermMemory().sleep()",
+      "property": "Episodes are never edited (I8): across every sleep of the lifecycle fixture, and the overlay's semanticize and procedures sleeps, no episode's narrative or fields change (probe 10)",
+      "counts": {
+        "sleeps": 84,
+        "episodesSeen": 1225,
+        "episodesChanged": 0,
+        "seededWrites": 21
+      },
+      "group": "sleep"
+    },
+    {
+      "id": "sleep.forget-parity",
+      "fires": 7,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "memory:sleep / memory.system.sleep() / createLongTermMemory().sleep()",
+      "property": "The forget job is the retired maintain pass: on each seed's no-sleep lifecycle notes over a tight capacity, sleep({ jobs: [forget] }) archives, merges and evicts exactly what runMaintenance does, and the same notes stay active (probe 4)",
+      "counts": {
+        "seeds": 7,
+        "notes": [
+          20,
+          20,
+          20,
+          20,
+          20,
+          20,
+          20
+        ],
+        "acted": [
+          14,
+          14,
+          14,
+          14,
+          14,
+          14,
+          14
+        ]
+      },
+      "group": "sleep"
+    },
+    {
+      "id": "sleep.leases",
+      "fires": 6,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "memory:sleep / memory.system.sleep() / createLongTermMemory().sleep()",
+      "property": "One sleep per scope: a second sleep while one holds the scope is refused (sleep_in_progress) with the in-process fallback, with a SQLite leases service shared by two connections, and when an expired lease of another owner scope sits on the key; a free scope still sleeps (probe 2)",
+      "counts": {
+        "inProcess": true,
+        "inProcessReleased": true,
+        "sqlitePartial": true,
+        "sqliteRefused": true,
+        "sqliteReleased": true,
+        "foreignExpired": true
+      },
+      "group": "sleep"
+    },
+    {
+      "id": "sleep.lifecycle",
+      "fires": 84,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "memory:sleep / memory.system.sleep() / createLongTermMemory().sleep()",
+      "property": "The lifecycle fixture runs with a sleep every 3 and every 6 sessions and without: every session completes in every arm, every sleep reports ok on the configured scopes, and the arms' notes, calls and writes are reported",
+      "counts": {
+        "0": {
+          "sessions": 168,
+          "failures": 0,
+          "sleeps": 0,
+          "sleepsOk": 0,
+          "calls": 0,
+          "written": {},
+          "notes": 343,
+          "activeNotes": 301
+        },
+        "3": {
+          "sessions": 168,
+          "failures": 0,
+          "sleeps": 56,
+          "sleepsOk": 56,
+          "calls": 82,
+          "written": {
+            "forget": 0,
+            "conflicts": 0,
+            "semanticize": 0,
+            "procedures": 0,
+            "triggers": 0,
+            "skills": 0
+          },
+          "notes": 343,
+          "activeNotes": 301
+        },
+        "6": {
+          "sessions": 168,
+          "failures": 0,
+          "sleeps": 28,
+          "sleepsOk": 28,
+          "calls": 42,
+          "written": {
+            "forget": 0,
+            "conflicts": 0,
+            "semanticize": 0,
+            "procedures": 0,
+            "triggers": 0,
+            "skills": 0
+          },
+          "notes": 343,
+          "activeNotes": 301
+        }
+      },
+      "group": "sleep"
+    },
+    {
+      "id": "sleep.procedures",
+      "fires": 7,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "memory:sleep / memory.system.sleep() / createLongTermMemory().sleep()",
+      "property": "Procedures need three successes from two sessions: they yield one candidate procedure citing them; two successes, or three where one failed, yield none (probe 8)",
+      "counts": {
+        "seeds": 7,
+        "written": 7,
+        "failedWritten": 0
+      },
+      "group": "sleep"
+    },
+    {
+      "id": "sleep.recurrence",
+      "fires": 7,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "memory:sleep / memory.system.sleep() / createLongTermMemory().sleep()",
+      "property": "Semanticization needs recurrence: a claim three episodes from two sessions share becomes a candidate fact citing them; the same claim from one session, or from two episodes, is never asked about (calls = recurring clusters only) and never written; a proposal that cites only one session's episodes of a recurring cluster is refused as unsupported (probe 7)",
+      "counts": {
+        "seeds": 7,
+        "written": 7,
+        "calls": 7,
+        "unsupported": 7,
+        "detail": {
+          "clusters": 1,
+          "notes": 1,
+          "none": 0,
+          "unsupported": 0,
+          "refused": 0
+        }
+      },
+      "group": "sleep"
+    },
+    {
+      "id": "sleep.scope",
+      "fires": 7,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "memory:sleep / memory.system.sleep() / createLongTermMemory().sleep()",
+      "property": "Sleep never widens scope: a model that asks for the user scope still writes the project cluster's note in the project; a claim split across project and user episodes reaches neither scope's count; every Sleep write of the lifecycle fixture cites only notes in its own resource",
+      "counts": {
+        "seeds": 7,
+        "fixtureSleepWrites": 0,
+        "fixtureCrossing": 0,
+        "widenedWrites": 0,
+        "splitWrites": 0
+      },
+      "group": "sleep"
+    },
+    {
+      "id": "sleep.triggers",
+      "fires": 7,
+      "reaches": true,
+      "correct": true,
+      "verdict": "works",
+      "surface": "memory:sleep / memory.system.sleep() / createLongTermMemory().sleep()",
+      "property": "Triggers start as remind: a failure that follows the same call in two sessions becomes one candidate trigger with origin sleep and response remind, citing the exchanges, with no model call; one session never does (probe 9)",
+      "counts": {
+        "seeds": 7,
+        "written": 7,
+        "calls": 0
+      },
+      "group": "sleep"
+    }
+  ],
+  "durationSeconds": 89
+}

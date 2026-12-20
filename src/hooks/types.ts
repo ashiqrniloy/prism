@@ -1,4 +1,3 @@
-import type { SessionContext } from "../session-context.js";
 import type {
   AgentEvent,
   AgentEventPayload,
@@ -14,6 +13,7 @@ import type {
   ToolResult,
   Usage,
 } from "../contracts.js";
+import type { SessionContext } from "../session-context.js";
 
 /** The four dispatch shapes a hook can have. */
 export type HookKind = "observe" | "transform" | "decide" | "around";
@@ -248,6 +248,16 @@ export interface HookRegistrar {
  * (`registrar(owner)`), so every registration id is `<owner>:<hook>[#id]` and the owner is never
  * caller-controlled. Hosts reach it through `AgentConfig.hooks`; packages through `PackageAPI.hooks`.
  */
+/**
+ * What a dispatch adds to {@link HookContext} when the payload does not carry it: the run identity for a bare value,
+ * and the run's abort signal for a dispatch inside a run.
+ */
+export interface HookDispatchIdentity {
+  readonly sessionId?: string;
+  readonly runId?: string;
+  readonly signal?: AbortSignal;
+}
+
 export interface HookBus {
   /** The registrar for `owner`. Calling it twice with the same owner returns the same registrar. */
   registrar(owner: string): HookRegistrar;
@@ -262,17 +272,13 @@ export interface HookBus {
    * is a bare value (a message, a message list, a request) that carries no run identity of its own,
    * so a handler can key per-run state. A payload that names them wins over the dispatch identity.
    */
-  transform<N extends TransformHookName>(
-    name: N,
-    value: HookPayload<N>,
-    identity?: { readonly sessionId?: string; readonly runId?: string },
-  ): Promise<HookTransformResult<N>>;
-  decide<N extends DecideHookName>(name: N, payload: HookPayload<N>): Promise<HookDecision<N> | undefined>;
+  transform<N extends TransformHookName>(name: N, value: HookPayload<N>, identity?: HookDispatchIdentity): Promise<HookTransformResult<N>>;
+  decide<N extends DecideHookName>(name: N, payload: HookPayload<N>, identity?: HookDispatchIdentity): Promise<HookDecision<N> | undefined>;
   around<N extends AroundHookName>(
     name: N,
     payload: HookPayload<N>,
     terminal: (value: HookPayload<N>) => Promise<HookResult<N>>,
-    identity?: { readonly sessionId?: string; readonly runId?: string },
+    identity?: HookDispatchIdentity,
     call?: HookContext["call"],
   ): Promise<HookResult<N>>;
   /** Removes every registration an owner holds and returns how many. Used to unwind and dispose a package. */

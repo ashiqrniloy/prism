@@ -11,6 +11,7 @@ import {
   amaDiagnosis,
   amaJudgePrompt,
   amaProjectId,
+  amaProtocol,
   assertAmaReportHasNoText,
   chunkTrajectory,
   episodeCheckpoint,
@@ -421,6 +422,33 @@ describe("AMA-Bench job runner (plan 219 Task 7)", () => {
       );
     }
     expect(() => parseAmaArgs([...live, "--partition", "test"])).toThrow(/unknown partition/);
+    // Plan 220.1 Task 12: gate M-4.1 passes its own per-run caps; without the flag the gate M-3 caps (and protocol) stay.
+    const limits = {
+      maxTurns: 64,
+      maxInputTokens: 1_000_000,
+      maxTotalTokens: 1_100_000,
+      maxOutputTokens: 40_000,
+      maxWallTimeMs: 1_800_000,
+    };
+    expect(parseAmaArgs([...live, "--run-limits", JSON.stringify(limits)]).runLimits).toEqual(limits);
+    expect(parseAmaArgs(live).runLimits).toBeUndefined();
+    expect(() => parseAmaArgs([...live, "--run-limits", JSON.stringify({ ...limits, maxTurns: 0 })])).toThrow(/run-limits needs/);
+    expect(() => parseAmaArgs([...live, "--run-limits", JSON.stringify({ maxTurns: 64 })])).toThrow(/run-limits needs/);
+    expect(() => parseAmaArgs([...live, "--run-limits", "nope"])).toThrow(/JSON object/);
+    const protocolOf = (runLimits) =>
+      amaProtocol({
+        arm: "RT",
+        config: {},
+        model: "m",
+        worker: "w",
+        judges: ["a", "b"],
+        drawSha256: "d",
+        datasetSha256: "s",
+        productHash: "p",
+        runLimits,
+      });
+    expect(protocolOf(undefined).body.runLimits.maxTurns).toBe(16);
+    expect(protocolOf(limits).hash).not.toBe(protocolOf(undefined).hash);
     const draw = { abilities: { dev: { X: ["1"] }, "heldout-a": { X: ["2"] }, "heldout-b": { X: ["3"] } } };
     expect(partitionEpisodeIds(draw, "dev")).toEqual(["1"]);
     expect(() => partitionEpisodeIds(draw, "heldout-a")).toThrow(/AmaBenchHeldOut/);

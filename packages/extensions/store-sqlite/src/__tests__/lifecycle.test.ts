@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, describe, it } from "bun:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -58,6 +59,125 @@ describe("sqlite persistence lifecycle", () => {
     } finally {
       store.close();
     }
+  });
+
+  // Phase 21 Part I Task 4: one quota row per coalesced owner and atomic conditional UPDATE consume.
+  describe("atomic quotas and coalesced owner uniqueness", () => {
+    it("quota_rows_with_null_owner_keys_are_unique", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "prism-quota-"));
+      dirs.push(dir);
+      const filename = join(dir, "db.sqlite");
+      const store = createSqlitePersistence({ filename });
+      try {
+        await store.lifecycle.setTenantQuota({ tenantId: "t1", resourceKind: "session", limit: 10 });
+        await store.lifecycle.setTenantQuota({ tenantId: "t1", resourceKind: "session", limit: 20 });
+        // NULL and empty-string owner component map to the same coalesced key.
+        await store.lifecycle.setTenantQuota({ tenantId: "t1", accountId: "", resourceKind: "session", limit: 25 });
+        const consumed = await store.lifecycle.consumeTenantQuota({ tenantId: "t1", resourceKind: "session", delta: 5 });
+        assert.equal(consumed.used, 5);
+        assert.equal(consumed.limit, 25);
+        const consumedAlias = await store.lifecycle.consumeTenantQuota({
+          tenantId: "t1",
+          accountId: "",
+          resourceKind: "session",
+          delta: 3,
+        });
+        assert.equal(consumedAlias.used, 8);
+        assert.equal(consumedAlias.limit, 25);
+
+        // Lowering limit below used fails closed with ERR_PRISM_LIFECYCLE_QUOTA.
+        await assert.rejects(
+          () => store.lifecycle.setTenantQuota({ tenantId: "t1", resourceKind: "session", limit: 7 }),
+          (error: unknown) =>
+            error instanceof PersistenceLifecycleError &&
+            error.code === "ERR_PRISM_LIFECYCLE_QUOTA" &&
+            /quota already exceeded/.test(error.message),
+        );
+        // Unconfigured quota throws ERR_PRISM_LIFECYCLE_QUOTA (not exhausted).
+        await assert.rejects(
+          () => store.lifecycle.consumeTenantQuota({ tenantId: "t-missing", resourceKind: "session", delta: 1 }),
+          (error: unknown) =>
+            error instanceof PersistenceLifecycleError &&
+            error.code === "ERR_PRISM_LIFECYCLE_QUOTA" &&
+            /not configured/.test(error.message),
+        );
+
+        const db = new Database(filename);
+        try {
+          const count = (db.prepare("SELECT COUNT(*) AS n FROM prism_tenant_quotas").get() as { n: number }).n;
+          assert.equal(count, 1, "repeated sets and NULL/empty aliases must keep exactly one row");
+        } finally {
+          db.close();
+        }
+      } finally {
+        store.close();
+      }
+    });
+
+    it("concurrent_quota_consumes_do_not_lose_updates", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "prism-quota-conc-"));
+      dirs.push(dir);
+      const filename = join(dir, "db.sqlite");
+      const primary = createSqlitePersistence({ filename });
+      const secondary = createSqlitePersistence({ filename });
+      try {
+        await primary.lifecycle.setTenantQuota({ tenantId: "t-conc", resourceKind: "run", limit: 40 });
+        // Two separate connections racing 50 consumes of 1 against limit 40.
+        const script = `
+import { createSqlitePersistence } from ${JSON.stringify(new URL("../persistence.ts", import.meta.url).pathname)};
+const store = createSqlitePersistence({ filename: process.argv[1] });
+let ok = 0;
+let exhausted = 0;
+for (let i = 0; i < 25; i++) {
+  try {
+    await store.lifecycle.consumeTenantQuota({ tenantId: "t-conc", resourceKind: "run", delta: 1 });
+    ok += 1;
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === "ERR_PRISM_LIFECYCLE_QUOTA_EXHAUSTED") {
+      exhausted += 1;
+    } else {
+      throw error;
+    }
+  }
+}
+store.close();
+console.log(JSON.stringify({ ok, exhausted }));
+`;
+        const runWorker = (workerIndex: number) =>
+          new Promise<{ ok: number; exhausted: number }>((resolve, reject) => {
+            const child = spawn(process.execPath, ["-e", script, filename], {
+              env: { ...process.env, WORKER_INDEX: String(workerIndex) },
+              stdio: ["ignore", "pipe", "pipe"],
+            });
+            let stdout = "";
+            let stderr = "";
+            child.stdout.on("data", (chunk: Buffer) => {
+              stdout += chunk.toString();
+            });
+            child.stderr.on("data", (chunk: Buffer) => {
+              stderr += chunk.toString();
+            });
+            child.on("error", reject);
+            child.on("close", (code) => {
+              if (code !== 0) reject(new Error(`worker ${workerIndex} exited ${code}: ${stderr}`));
+              else resolve(JSON.parse(stdout) as { ok: number; exhausted: number });
+            });
+          });
+
+        const results = await Promise.all([runWorker(0), runWorker(1)]);
+        const totalOk = results.reduce((sum, item) => sum + item.ok, 0);
+        const totalExhausted = results.reduce((sum, item) => sum + item.exhausted, 0);
+        assert.equal(totalOk, 40);
+        assert.equal(totalExhausted, 10);
+
+        const finalQuota = await secondary.lifecycle.getTenantQuota({ tenantId: "t-conc", resourceKind: "run" });
+        assert.equal(finalQuota?.used, 40);
+        assert.equal(finalQuota?.limit, 40);
+      } finally {
+        primary.close();
+        secondary.close();
+      }
+    });
   });
 
   // Plan 241 Task 8: one scoped, hold-checked delete behind `deleteSession` and `applyRetention`.
@@ -121,7 +241,9 @@ describe("sqlite persistence lifecycle", () => {
         db.close();
         await store.lifecycle.putLegalHold({ userId: "ops", resourceKind: "session", resourceId: "old-held", reason: "audit" });
         const result = await store.lifecycle.applyRetention({ tenantId: "tenantA", policy });
-        assert.deepEqual(result, { deleted: ["old-empty"], skippedHeld: ["old-held"] });
+        // Held sessions are excluded in SQL discovery rather than returned in skippedHeld.
+        assert.deepEqual(result, { deleted: ["old-empty"], skippedHeld: [] });
+        assert.equal((await store.querySessions({ id: "old-held" })).items.length, 1);
       } finally {
         store.close();
       }
@@ -185,6 +307,177 @@ describe("sqlite persistence lifecycle", () => {
         (error: unknown) => error instanceof PersistenceLifecycleError && error.code === "ERR_PRISM_SESSION_HELD",
       );
       assert.equal((await agent.sessions.get("sess-X"))?.sessionId, "sess-X");
+    });
+  });
+
+  // Phase 21 Part I Task 6: SQL hold anti-join, last-activity age, keyset cursor, fail-closed policy fields.
+  describe("retention discovery and policy enforcement", () => {
+    function open() {
+      const dir = mkdtempSync(join(tmpdir(), "prism-ret-"));
+      dirs.push(dir);
+      const filename = join(dir, "db.sqlite");
+      return { filename, store: createSqlitePersistence({ filename }) };
+    }
+
+    it("held_sessions_do_not_starve_retention", async () => {
+      const { filename, store } = open();
+      try {
+        const baseMs = Date.now() - 30 * 86_400_000;
+        const db = new Database(filename);
+        const insert = db.prepare(
+          "INSERT INTO prism_sessions (id, tenant_id, created_at, updated_at) VALUES (?, 't1', ?, ?)",
+        );
+        for (let i = 0; i < 5; i++) {
+          const ts = new Date(baseMs + i * 1_000).toISOString();
+          insert.run(`held-${i}`, ts, ts);
+        }
+        const freeTs = new Date(baseMs + 10_000).toISOString();
+        insert.run("free-1", freeTs, freeTs);
+        db.close();
+
+        // Five held oldest sessions (> 2 * limit with limit = 2), including a foreign-scope hold.
+        for (let i = 0; i < 5; i++) {
+          await store.lifecycle.putLegalHold({
+            ...(i === 0 ? { userId: "ops" } : { tenantId: "t1" }),
+            resourceKind: "session",
+            resourceId: `held-${i}`,
+            reason: "hold",
+          });
+        }
+
+        const result = await store.lifecycle.applyRetention({
+          tenantId: "t1",
+          policy: { id: "p-starve", createdAt: new Date().toISOString(), maxAgeDays: 1 },
+          limit: 2,
+        });
+        assert.deepEqual(result, { deleted: ["free-1"], skippedHeld: [] });
+        assert.equal((await store.querySessions({ tenantId: "t1", limit: 20 })).items.length, 5);
+      } finally {
+        store.close();
+      }
+    });
+
+    it("retention_age_uses_last_activity", async () => {
+      const { filename, store } = open();
+      try {
+        const now = Date.now();
+        const hundredDaysAgo = new Date(now - 100 * 86_400_000).toISOString();
+        const yesterday = new Date(now - 1 * 86_400_000).toISOString();
+        const db = new Database(filename);
+        db.prepare(
+          `INSERT INTO prism_sessions (id, tenant_id, created_at, updated_at, expires_at) VALUES
+           ('active-old-created', 't1', ?, ?, NULL),
+           ('inactive-old', 't1', ?, ?, NULL),
+           ('explicit-expired', 't1', ?, ?, ?)`,
+        ).run(hundredDaysAgo, yesterday, hundredDaysAgo, hundredDaysAgo, yesterday, yesterday, hundredDaysAgo);
+        db.close();
+
+        const result = await store.lifecycle.applyRetention({
+          tenantId: "t1",
+          policy: { id: "p-age", createdAt: new Date(now).toISOString(), maxAgeDays: 90 },
+        });
+        assert.deepEqual([...result.deleted].sort(), ["explicit-expired", "inactive-old"]);
+        assert.deepEqual(result.skippedHeld, []);
+        assert.deepEqual(
+          (await store.querySessions({ tenantId: "t1" })).items.map((item) => item.id),
+          ["active-old-created"],
+        );
+      } finally {
+        store.close();
+      }
+    });
+
+    it("discovery_cursor_pages_by_keyset", async () => {
+      const { filename, store } = open();
+      try {
+        const baseMs = Date.now() - 20 * 86_400_000;
+        const db = new Database(filename);
+        const insert = db.prepare(
+          "INSERT INTO prism_sessions (id, tenant_id, created_at, updated_at) VALUES (?, 't1', ?, ?)",
+        );
+        // Seven sessions, with an intentional updated_at tie between s-2 and s-3 to exercise the id tie-breaker.
+        const fixtures: [string, number][] = [
+          ["s-1", 1000],
+          ["s-2", 2000],
+          ["s-3", 2000],
+          ["s-4", 3000],
+          ["s-5", 4000],
+          ["s-6", 5000],
+          ["s-7", 6000],
+        ];
+        for (const [id, offset] of fixtures) {
+          const ts = new Date(baseMs + offset).toISOString();
+          insert.run(id, ts, ts);
+        }
+        db.close();
+
+        const policy = { id: "p-page", createdAt: new Date().toISOString(), maxAgeDays: 1 };
+        const visited: string[] = [];
+        const pages: string[][] = [];
+        let cursor: string | undefined;
+        do {
+          const page = await store.lifecycle.applyRetention({
+            tenantId: "t1",
+            policy,
+            limit: 3,
+            ...(cursor === undefined ? {} : { cursor }),
+          });
+          pages.push([...page.deleted]);
+          visited.push(...page.deleted);
+          cursor = page.nextCursor;
+        } while (cursor !== undefined);
+
+        assert.equal(pages.length, 3);
+        assert.deepEqual(pages, [["s-1", "s-2", "s-3"], ["s-4", "s-5", "s-6"], ["s-7"]]);
+        assert.deepEqual(visited, ["s-1", "s-2", "s-3", "s-4", "s-5", "s-6", "s-7"]);
+        assert.equal((await store.querySessions({ tenantId: "t1" })).items.length, 0);
+
+        await assert.rejects(
+          () => store.lifecycle.applyRetention({ tenantId: "t1", policy, cursor: "not-a-valid-cursor!!!" }),
+          (error: unknown) => error instanceof PersistenceLifecycleError && /cursor/i.test(error.message),
+        );
+      } finally {
+        store.close();
+      }
+    });
+
+    it("unenforced_policy_fields_are_refused", async () => {
+      const { filename, store } = open();
+      try {
+        const old = new Date(Date.now() - 10 * 86_400_000).toISOString();
+        const db = new Database(filename);
+        db.prepare("INSERT INTO prism_sessions (id, tenant_id, created_at, updated_at) VALUES ('s-1', 't1', ?, ?)").run(old, old);
+        db.close();
+
+        const base = { id: "p-unsupported", createdAt: new Date().toISOString(), maxAgeDays: 1 };
+        const cases: [string, Record<string, unknown>][] = [
+          ["maxEntriesPerSession", { maxEntriesPerSession: 100 }],
+          ["maxTotalBytes", { maxTotalBytes: 1e9 }],
+          ["archiveStore", { archiveStore: "s3://bucket" }],
+          ["appliedKinds", { appliedKinds: ["message"] }],
+        ];
+        for (const [field, extra] of cases) {
+          await assert.rejects(
+            () => store.lifecycle.applyRetention({ tenantId: "t1", policy: { ...base, ...extra } }),
+            (error: unknown) =>
+              error instanceof PersistenceLifecycleError &&
+              error.code === "ERR_PRISM_LIFECYCLE_POLICY_UNSUPPORTED" &&
+              error.message.includes(field),
+          );
+        }
+        // Must refuse before reading or deleting anything (even after the DB handle is closed).
+        assert.equal((await store.querySessions({ tenantId: "t1" })).items.length, 1);
+        store.close();
+        await assert.rejects(
+          () => store.lifecycle.applyRetention({ tenantId: "t1", policy: { ...base, maxTotalBytes: 1 } }),
+          (error: unknown) =>
+            error instanceof PersistenceLifecycleError &&
+            error.code === "ERR_PRISM_LIFECYCLE_POLICY_UNSUPPORTED" &&
+            error.message.includes("maxTotalBytes"),
+        );
+      } finally {
+        store.close();
+      }
     });
   });
 });

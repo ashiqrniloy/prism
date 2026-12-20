@@ -1,5 +1,8 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { runObscuraCli, validateObscuraWebUrl } from "../cli.js";
 import { ObscuraError } from "../errors.js";
 import { resolveObscuraWebLimits } from "../limits.js";
@@ -96,4 +99,68 @@ test("web limits resolve host values and reject invalid ones", () => {
   assert.throws(() => resolveObscuraWebLimits({ maxResults: 0 }), /out of range/);
   assert.equal(resolveObscuraWebLimits({ timeoutMs: 999_000 }).timeoutMs, 999_000);
   assert.equal(resolveObscuraWebLimits({ maxConcurrency: 999 }).maxConcurrency, 999);
+});
+
+// Plan 264 Task 6: validate before spawn, kill the process group, normalised URL.
+
+function markerScript(marker: string): string {
+  return `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "spawned")`;
+}
+
+test("large_max_output_bytes_runs_without_orphan", async () => {
+  const result = await runObscuraCli({ ...BASE, args: ["fetch", "https://example.com"], maxOutputBytes: 16 * 1024 * 1024 });
+  assert.equal(result.exitCode, 0);
+  const dir = mkdtempSync(join(tmpdir(), "prism-obscura-cli-"));
+  try {
+    for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 60]) {
+      const marker = join(dir, `marker-${String(bad)}`);
+      await assert.rejects(
+        runObscuraCli({ command: EXEC, argsBefore: ["-e", markerScript(marker)], maxOutputBytes: bad }),
+        (error: ObscuraError) => error.code === "ERR_OBSCURA_LIMIT",
+      );
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      assert.equal(existsSync(marker), false, `maxOutputBytes ${bad} spawned a process`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("timeout_kills_the_process_group", async () => {
+  if (process.platform === "win32") return;
+  const dir = mkdtempSync(join(tmpdir(), "prism-obscura-cli-"));
+  const pidFile = join(dir, "grandchild.pid");
+  const script = [
+    'const { spawn } = require("node:child_process");',
+    `const g = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { stdio: "ignore" });`,
+    `require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(g.pid));`,
+    "setInterval(()=>{},1000);",
+  ].join("\n");
+  try {
+    await assert.rejects(
+      runObscuraCli({ command: EXEC, argsBefore: ["-e", script], timeoutMs: 1500 }),
+      (error: ObscuraError) => error.code === "ERR_OBSCURA_TIMEOUT",
+    );
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    assert.ok(pid > 0);
+    let alive = true;
+    for (let i = 0; i < 40 && alive; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      try {
+        process.kill(pid, 0);
+      } catch {
+        alive = false;
+      }
+    }
+    if (alive) process.kill(pid, "SIGKILL");
+    assert.equal(alive, false, "grandchild outlived the timeout");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("validated_url_is_the_normalised_href", async () => {
+  const resolver = async () => [{ address: "93.184.216.34", family: 4 as const }];
+  assert.equal(await validateObscuraWebUrl("HTTPS://Example.COM/a b?x=1", { resolver }), "https://example.com/a%20b?x=1");
+  assert.equal(await validateObscuraWebUrl("https://93.184.216.34", { resolver }), "https://93.184.216.34/");
 });

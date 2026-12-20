@@ -7,7 +7,7 @@
  * completes. Every decision is appended to the configured `PolicyDecisionStore`, so the audit holds
  * both the allow and the deny.
  *
- * Run: npm run build:core && node examples/governance-deny.ts
+ * Run: bun examples/governance-deny.ts
  */
 import {
   type ContentBlock,

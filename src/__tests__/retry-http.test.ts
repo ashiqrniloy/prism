@@ -2,7 +2,7 @@ import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { providerError } from "../models/events.js";
 import { createDefaultRetryPolicy } from "../models/retry.js";
-import { parseErrorBody, providerHttpError, RETRYABLE_STATUSES } from "../provider-kit/retry-http.js";
+import { parseErrorBody, providerHttpError, providerHttpErrorMapper, RETRYABLE_STATUSES } from "../provider-kit/retry-http.js";
 import { parseRetryAfterMs } from "../provider-kit/transport.js";
 
 describe("@arnilo/prism/provider-kit (retry-http)", () => {
@@ -102,5 +102,52 @@ describe("@arnilo/prism/provider-kit (retry-http)", () => {
     );
     const error = providerHttpError("Provider", { status: 413, code: 413, failureClass: "permanent" }, overflowBody, []);
     assert.equal((error as { failureClass?: string }).failureClass, "permanent");
+  });
+
+  it("mapper_prepends_status_hint_and_retry_after", () => {
+    const map = providerHttpErrorMapper({ name: "Acme", hints: { 401: "Check the ACME_KEY ref. ", default: "Generic. " } });
+    const auth = map(new Response(null, { status: 401 }), "denied sk-acme-secret", ["sk-acme-secret"]) as Error & {
+      code?: number;
+      failureClass?: string;
+    };
+    assert.equal(auth.message, "Acme request failed: 401 Check the ACME_KEY ref. denied [REDACTED]");
+    assert.equal(auth.code, 401);
+    assert.equal(auth.failureClass, "auth");
+    const limited = map(new Response(null, { status: 429, headers: { "retry-after": "3" } }), "slow down", []) as Error & {
+      retryAfterMs?: number;
+    };
+    assert.equal(
+      limited.message,
+      "Acme request failed: 429 retry_after_ms=3000 Generic. slow down",
+      "default answers statuses without an entry",
+    );
+    assert.equal(limited.retryAfterMs, 3000);
+    assert.equal(
+      providerHttpErrorMapper({ name: "Bare" })(new Response(null, { status: 500 }), "", []).message,
+      "Bare request failed: 500",
+    );
+  });
+
+  it("mapper_body_dependent_hint", () => {
+    const map = providerHttpErrorMapper({
+      name: "Acme",
+      hints: { 429: (body) => (/daily/i.test(body) ? "Daily quota exhausted. " : "") },
+      body: (text, status) => (status === 429 ? text.replace(/https:\/\/\S+/g, "[link]") : text),
+      decide: () => ({ errorCode: "quota_x", failureClass: "permanent" }),
+    });
+    const daily = map(new Response(null, { status: 429 }), "daily limit https://pay.example", []) as Error & { failureClass?: string };
+    assert.equal(
+      daily.message,
+      "Acme request failed: 429 code=quota_x Daily quota exhausted. daily limit [link]",
+      "hint reads the raw body",
+    );
+    assert.equal(daily.failureClass, "permanent", "decide overrides the classifier");
+    assert.equal(map(new Response(null, { status: 429 }), "per minute", []).message, "Acme request failed: 429 code=quota_x per minute");
+    const dropped = providerHttpErrorMapper({ name: "Acme", decide: () => ({ retryAfterMs: undefined }) });
+    assert.equal(
+      dropped(new Response(null, { status: 400, headers: { "retry-after": "5" } }), "", []).message,
+      "Acme request failed: 400",
+      "decide can drop the header's retry-after",
+    );
   });
 });

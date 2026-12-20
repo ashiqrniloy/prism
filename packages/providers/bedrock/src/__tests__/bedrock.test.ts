@@ -139,6 +139,13 @@ describe("@arnilo/prism-ai/bedrock routing", () => {
   it("bedrock_region_builds_the_runtime_host_and_rejects_host_injection", () => {
     assert.equal(bedrockRuntimeBaseUrl(), "https://bedrock-runtime.us-east-1.amazonaws.com");
     assert.equal(bedrockRuntimeBaseUrl("us-gov-west-1"), "https://bedrock-runtime.us-gov-west-1.amazonaws.com");
+  });
+
+  it("bedrock_china_region_uses_the_cn_host", async () => {
+    assert.equal(bedrockRuntimeBaseUrl("cn-north-1"), "https://bedrock-runtime.cn-north-1.amazonaws.com.cn");
+    assert.equal(bedrockRuntimeBaseUrl("cn-northwest-1"), "https://bedrock-runtime.cn-northwest-1.amazonaws.com.cn");
+    const { url } = await capture(requestFor(oss), { region: "cn-north-1" });
+    assert.equal(url, "https://bedrock-runtime.cn-north-1.amazonaws.com.cn/openai/v1/chat/completions");
     for (const bad of ["evil.com/", "us-east-1.evil.com#", "US-EAST-1", ""]) {
       assert.throws(() => bedrockRuntimeBaseUrl(bad), /Invalid AWS Region/);
     }
@@ -163,14 +170,13 @@ describe("@arnilo/prism-ai/bedrock wire", () => {
   });
 
   it("guardrails_fail_closed_for_unsupported_routes_and_invalid_config", async () => {
-    for (const [model, endpoint] of [
-      [claude, "runtime"],
-      [oss, "mantle"],
-    ] as const) {
-      const result = await capture(requestFor(model), { endpoint, guardrail: { identifier: "configured-id", version: "1" } });
-      assert.equal(result.url, "");
-      assert.ok(result.events.some((event) => event.type === "error"));
-    }
+    const result = await capture(requestFor(claude), { guardrail: { identifier: "configured-id", version: "1" } });
+    assert.equal(result.url, "");
+    assert.ok(result.events.some((event) => event.type === "error"));
+    assert.throws(
+      () => createBedrockProvider({ endpoint: "mantle", guardrail: { identifier: "configured-id", version: "1" } }),
+      /`guardrail`.*`endpoint: "mantle"`/,
+    );
     for (const guardrail of [
       null,
       { identifier: "", version: "1" },
@@ -371,26 +377,80 @@ describe("@arnilo/prism-ai/bedrock wire", () => {
         ...base,
         options: { extra: { tool_choice: "none" }, cache: { breakpoints: [{ location: "tools" }] } },
       });
-      assert.equal(disabled.url, "");
-      assert.ok(disabled.events.some((event) => event.type === "error"));
+      assert.ok(disabled.events.some((event) => event.type === "done"));
+      assert.equal(disabled.body.prompt_cache_options, undefined);
+      assert.equal((route === "openai" ? disabled.body.messages : disabled.body.input)[0].role, "user");
       const off = await capture({ ...base, options: { cache: { mode: "off", breakpoints: [{ location: "tools" }] } } });
       assert.equal(off.body.prompt_cache_options, undefined);
       assert.equal((route === "openai" ? off.body.messages : off.body.input)[0].role, "user");
     }
   });
 
-  it("ergo_rejects_unsupported_explicit_cache_breakpoints", async () => {
+  it("bedrock_unsupported_breakpoint_is_dropped_with_a_note", async () => {
     const ergo = byId("global.amazon.ergo-1.0");
-    for (const breakpoint of [
-      { location: "last_message" as const },
-      { location: "tools" as const },
-      { location: "system_prompt" as const, ttl: "long" as const },
-    ]) {
-      const { events } = await capture({ ...requestFor(ergo), options: { cache: { breakpoints: [breakpoint] } } });
-      assert.ok(
-        events.some((event) => event.type === "error"),
-        "unsupported cache controls must not be silently ignored",
-      );
+    for (const route of ["openai", "responses"] as const) {
+      const notes: string[] = [];
+      const bodies: any[] = [];
+      const provider = createBedrockProvider({
+        apiKey: async () => KEY,
+        note: (_level, message) => notes.push(message),
+        fetch: (async (input: RequestInfo | URL, init: RequestInit) => {
+          bodies.push(JSON.parse(String(init.body)));
+          return streamFor(String(input));
+        }) as typeof fetch,
+      });
+      const model = { ...ergo, compat: { ...ergo.compat, route } };
+      for (const breakpoints of [
+        [{ location: "last_message" as const }],
+        [{ location: "system_prompt" as const, ttl: "long" as const }],
+        [{ location: "last_message" as const }, { location: "system_prompt" as const }],
+        [{ location: "tools" as const }],
+      ]) {
+        const events: ProviderEvent[] = [];
+        for await (const event of provider.generate({ ...requestFor(model), options: { cache: { breakpoints } } })) events.push(event);
+        assert.ok(
+          events.some((event) => event.type === "done"),
+          JSON.stringify(events),
+        );
+      }
+      // Nothing honorable: the body is unchanged. A supported system breakpoint next to a dropped one is kept.
+      for (const index of [0, 1, 3]) assert.equal(bodies[index].prompt_cache_options, undefined);
+      const kept = route === "openai" ? bodies[2].messages[0] : bodies[2].input[0];
+      assert.deepEqual(kept.content[0].prompt_cache_breakpoint, { mode: "explicit" });
+      // One note per reason per provider, not one per turn.
+      assert.deepEqual(notes, [
+        "bedrock: Ergo supports only tools and system_prompt cache breakpoints with its default TTL on this route; other breakpoints are dropped",
+        "bedrock: Ergo tools cache breakpoint requires enabled tools; it is dropped",
+      ]);
+    }
+  });
+
+  it("bedrock_package_notes_a_dropped_breakpoint_once", async () => {
+    const ergo = byId("global.amazon.ergo-1.0");
+    const previous = process.env.PRISM_TEST_BEDROCK_KEY;
+    process.env.PRISM_TEST_BEDROCK_KEY = KEY;
+    const agent = await createAgent({
+      model: ergo,
+      packages: [
+        bedrock({
+          apiKey: "env:PRISM_TEST_BEDROCK_KEY",
+          fetch: (async (input: RequestInfo | URL) => streamFor(String(input))) as typeof fetch,
+        }),
+      ],
+    });
+    try {
+      const session = await agent.session();
+      for (let turn = 0; turn < 2; turn += 1) {
+        const result = await session.run("hi", { providerOptions: { cache: { breakpoints: [{ location: "last_message" }] } } } as never);
+        assert.equal(result.status, "completed", JSON.stringify(result));
+      }
+      const notes = agent.inspect().statusNotes.filter((note) => note.message.includes("Ergo supports only"));
+      assert.equal(notes.length, 1);
+      assert.equal(notes[0]?.level, "warn");
+    } finally {
+      await agent.dispose();
+      if (previous === undefined) delete process.env.PRISM_TEST_BEDROCK_KEY;
+      else process.env.PRISM_TEST_BEDROCK_KEY = previous;
     }
   });
 
@@ -534,6 +594,30 @@ describe("@arnilo/prism-ai/bedrock package", () => {
       if (previous === undefined) delete process.env.PRISM_TEST_BEDROCK_KEY;
       else process.env.PRISM_TEST_BEDROCK_KEY = previous;
     }
+  });
+
+  it("bedrock_guardrail_with_mantle_fails_at_setup", async () => {
+    let calls = 0;
+    await assert.rejects(
+      () =>
+        createAgent({
+          model: { provider: "bedrock", model: oss.model },
+          packages: [
+            bedrock({
+              apiKey: UNSET_REF,
+              endpoint: "mantle",
+              guardrail: { identifier: "configured-id", version: "1" },
+              fetch: (async () => {
+                calls += 1;
+                return chatStream();
+              }) as typeof fetch,
+            }),
+          ],
+        }),
+      (error: { code?: string; message?: string }) =>
+        error.code === "setup_failed" && /`guardrail`/.test(error.message ?? "") && /`endpoint: "mantle"`/.test(error.message ?? ""),
+    );
+    assert.equal(calls, 0);
   });
 
   it("bedrock_literal_api_key_fails_config_validation", async () => {

@@ -16,15 +16,19 @@ export type MemorySystemComponents = Readonly<Record<MemorySystemComponent, bool
 
 export type MemorySystemErrorCode =
   | "memory_system_component_missing"
-  | "not_available_yet"
+  | "sleep_in_progress"
+  | "sleep_scope_unknown"
+  | "sleep_job_unknown"
+  | "maintain_retired"
   | "component_off"
   | "scope_too_large"
   | "scope_empty"
   | "memory_system_compaction_conflict";
 
 /**
- * A named memory-system failure: a component whose dependency is off, a service method whose plan has not landed or
- * whose component is off, a refused episode scope, or a second compaction system beside session memory.
+ * A named memory-system failure: a component whose dependency is off, a service method whose component is off, a
+ * refused episode scope, a second compaction system beside session memory, a Sleep refused (another run holds the
+ * scope, or an unknown scope or job), or a call to the retired `maintain`.
  */
 export class MemorySystemError extends Error {
   constructor(

@@ -34,7 +34,10 @@ if (process.argv.includes("--stdio")) {
   //
   //   import { createServer as createHttpServer } from "node:http";
   //   const { handler } = serveMcp(agent, {
-  //     http: { allowedOrigins: ["https://example.test"] }, // exact origin allowlist; Host defaults to loopback
+  //     http: {
+  //       allowedOrigins: ["https://example.test"], // exact origin allowlist; Host defaults to loopback
+  //       requestStateKey: "env:PRISM_MCP_STATE_KEY", // signs approval follow-ups (32+ bytes); or approvals: "deny"
+  //     },
   //     authorize: ({ authInfo }) => (verify(authInfo) ? { allowed: true } : false), // required over HTTP
   //   });
   //   createHttpServer(async (req, res) => {

@@ -130,6 +130,13 @@ export interface SheetsCaps {
   readonly inferenceWindowRows?: number;
   /** Maximum warnings collected (default 100, hard ceiling 1,000). */
   readonly maxWarnings?: number;
+  /**
+   * XLSX only: maximum uncompressed bytes of the package, checked from the ZIP directory and while
+   * inflating before the parse (default 64 MiB, as `DocumentCaps.maxUncompressedBytes`).
+   */
+  readonly maxUncompressedBytes?: number;
+  /** XLSX only: maximum uncompressed/compressed ratio of a part over 1 MiB (default 200). */
+  readonly maxCompressionRatio?: number;
 }
 
 /**

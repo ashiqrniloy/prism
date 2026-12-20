@@ -1,0 +1,252 @@
+{
+  "schemaVersion": 1,
+  "kind": "221-task6-growth-sleep",
+  "plan": "221",
+  "task": "6",
+  "note": "Offline Z3 preview: the dated growth stream with a full Sleep pass every simulated night (sleep) against the monthly forget pass (base), on the same exchanges and questions. Retrieval is the recall tool under plan 219.1's retrieval-bench measures and the stream's month-1 lexical hit rate; no model answers. The Sleep model is the offline scripted one.",
+  "source": "longmemeval-m (500 rows available)",
+  "reference": {
+    "path": "docs/_evidence/memory-bench/210/offline/growth-archive-exchange-exempt.json",
+    "month1": 1,
+    "month12": 0.5,
+    "month12Inclusive": 1
+  },
+  "arms": {
+    "base": {
+      "schemaVersion": 1,
+      "suite": "dated-growth",
+      "arm": "base",
+      "source": "longmemeval-m (500 rows available)",
+      "metric": "offline lexical retrieval of the expected month-1 exchange",
+      "modelCalls": 0,
+      "months": 12,
+      "histories": [
+        {
+          "id": "7161e7e2",
+          "sessions": 482
+        },
+        {
+          "id": "c4f10528",
+          "sessions": 472
+        },
+        {
+          "id": "89527b6b",
+          "sessions": 473
+        }
+      ],
+      "exchanges": 1427,
+      "questions": 16,
+      "hotTokens": 200000,
+      "graceSessions": 10,
+      "clock": 1427,
+      "criterion": {
+        "month1": 0.9375,
+        "month12": 0.875,
+        "tolerancePoints": 3,
+        "pass": false
+      },
+      "snapshots": {
+        "1": {
+          "storeBytes": 159053,
+          "notes": {
+            "active": 53,
+            "archived": 68,
+            "other": 0
+          },
+          "retrieval": {
+            "candidateRecall32": 0.9375,
+            "allRequired": 0.4375,
+            "hit5": 0.3125
+          },
+          "archivedTotal": 68,
+          "archived": 68,
+          "demoted": 0,
+          "accuracy": 0.9375,
+          "archivedInclusiveAccuracy": 1,
+          "contentAccuracy": 0.9333,
+          "datasetQuestionAccuracy": 1
+        },
+        "6": {
+          "storeBytes": 975488,
+          "notes": {
+            "active": 53,
+            "archived": 661,
+            "other": 0
+          },
+          "retrieval": {
+            "candidateRecall32": 1,
+            "allRequired": 1,
+            "hit5": 0.8125
+          },
+          "archivedTotal": 118,
+          "archived": 118,
+          "demoted": 0,
+          "accuracy": 1,
+          "archivedInclusiveAccuracy": 1,
+          "contentAccuracy": 1,
+          "datasetQuestionAccuracy": 1
+        },
+        "12": {
+          "storeBytes": 1947811,
+          "notes": {
+            "active": 53,
+            "archived": 1374,
+            "other": 0
+          },
+          "retrieval": {
+            "candidateRecall32": 0.875,
+            "allRequired": 0.875,
+            "hit5": 0.6875
+          },
+          "archivedTotal": 118,
+          "archived": 118,
+          "demoted": 0,
+          "accuracy": 0.875,
+          "archivedInclusiveAccuracy": 1,
+          "contentAccuracy": 0.8667,
+          "datasetQuestionAccuracy": 1
+        }
+      }
+    },
+    "sleep": {
+      "schemaVersion": 1,
+      "suite": "dated-growth",
+      "arm": "sleep",
+      "sleep": {
+        "sleeps": 355,
+        "calls": 0,
+        "written": {
+          "forget": 1374,
+          "conflicts": 0,
+          "semanticize": 0,
+          "procedures": 0,
+          "triggers": 0,
+          "skills": 0
+        },
+        "stopped": 0,
+        "millis": 36671,
+        "forget": {
+          "archived": 1374,
+          "merged": 0,
+          "evicted": 0
+        },
+        "nightsPerMonth": 30,
+        "callsByJob": {}
+      },
+      "source": "longmemeval-m (500 rows available)",
+      "metric": "offline lexical retrieval of the expected month-1 exchange",
+      "modelCalls": 0,
+      "months": 12,
+      "histories": [
+        {
+          "id": "7161e7e2",
+          "sessions": 482
+        },
+        {
+          "id": "c4f10528",
+          "sessions": 472
+        },
+        {
+          "id": "89527b6b",
+          "sessions": 473
+        }
+      ],
+      "exchanges": 1427,
+      "questions": 16,
+      "hotTokens": 200000,
+      "graceSessions": 10,
+      "clock": 1427,
+      "criterion": {
+        "month1": 0.9375,
+        "month12": 0.875,
+        "tolerancePoints": 3,
+        "pass": false
+      },
+      "snapshots": {
+        "1": {
+          "storeBytes": 159053,
+          "notes": {
+            "active": 53,
+            "archived": 68,
+            "other": 0
+          },
+          "retrieval": {
+            "candidateRecall32": 0.9375,
+            "allRequired": 0.4375,
+            "hit5": 0.3125
+          },
+          "archivedTotal": 68,
+          "archived": 68,
+          "demoted": 0,
+          "accuracy": 0.9375,
+          "archivedInclusiveAccuracy": 1,
+          "contentAccuracy": 0.9333,
+          "datasetQuestionAccuracy": 1
+        },
+        "6": {
+          "storeBytes": 975488,
+          "notes": {
+            "active": 53,
+            "archived": 661,
+            "other": 0
+          },
+          "retrieval": {
+            "candidateRecall32": 1,
+            "allRequired": 1,
+            "hit5": 0.8125
+          },
+          "archivedTotal": 118,
+          "archived": 118,
+          "demoted": 0,
+          "accuracy": 1,
+          "archivedInclusiveAccuracy": 1,
+          "contentAccuracy": 1,
+          "datasetQuestionAccuracy": 1
+        },
+        "12": {
+          "storeBytes": 1947811,
+          "notes": {
+            "active": 53,
+            "archived": 1374,
+            "other": 0
+          },
+          "retrieval": {
+            "candidateRecall32": 0.875,
+            "allRequired": 0.875,
+            "hit5": 0.6875
+          },
+          "archivedTotal": 118,
+          "archived": 118,
+          "demoted": 0,
+          "accuracy": 0.875,
+          "archivedInclusiveAccuracy": 1,
+          "contentAccuracy": 0.8667,
+          "datasetQuestionAccuracy": 1
+        }
+      }
+    }
+  },
+  "month12": {
+    "base": {
+      "accuracy": 0.875,
+      "candidateRecall32": 0.875,
+      "allRequired": 0.875,
+      "hit5": 0.6875,
+      "storeBytes": 1947811
+    },
+    "sleep": {
+      "accuracy": 0.875,
+      "candidateRecall32": 0.875,
+      "allRequired": 0.875,
+      "hit5": 0.6875,
+      "storeBytes": 1947811
+    },
+    "deltaPoints": {
+      "accuracy": 0,
+      "candidateRecall32": 0,
+      "allRequired": 0
+    },
+    "storeBytesRatio": 1
+  },
+  "durationSeconds": 151
+}

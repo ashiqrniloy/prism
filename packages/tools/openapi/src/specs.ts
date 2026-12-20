@@ -9,20 +9,26 @@ import type { ResolvedOpenApiLimits } from "./limits.js";
 
 const HTTP_METHODS = ["get", "put", "post", "delete", "options", "head", "patch", "trace"] as const;
 
-function isHttpUrl(value: string): boolean {
-  return /^https?:\/\//i.test(value);
-}
-
 /**
  * Read one spec once at setup: a local JSON file, or an `https:` URL through the kernel's
- * DNS-pinned, redirect-free, byte-bounded fetch. YAML documents are not supported.
+ * DNS-pinned, redirect-free, byte-bounded fetch. An `http:` URL is refused unless the host set
+ * `allowHttp: true` for the spec, and then only for a loopback host (pinned fetch enforces that).
+ * YAML documents are not supported.
  */
 export async function loadSpecDocument(spec: ToolsOpenapiSpecConfig, limits: ResolvedOpenApiLimits): Promise<JsonObject> {
   let text: string;
-  if (isHttpUrl(spec.source)) {
+  const plain = /^http:\/\//i.test(spec.source);
+  if (plain && spec.allowHttp !== true) {
+    throw new OpenApiToolError(
+      "ERR_PRISM_OPENAPI_DOCUMENT_BOUNDS",
+      `spec ${spec.id} source must be https: (set allowHttp for a loopback http: source)`,
+    );
+  }
+  if (plain || /^https:\/\//i.test(spec.source)) {
     const response = await pinnedFetch(new URL(spec.source), undefined, {
       maxResponseBytes: limits.maxDocumentBytes,
       errorPrefix: "OpenAPI spec",
+      ...(plain ? { allowLoopback: true } : {}),
     });
     text = await response.text();
   } else {
@@ -78,9 +84,8 @@ export function listOperationIds(document: JsonObject): string[] {
   return ids;
 }
 
-/** `include` wins; otherwise every operation minus `exclude`. */
+/** `include` (or every operation the document declares when absent), then minus `exclude`. */
 export function selectOperations(document: JsonObject, spec: ToolsOpenapiSpecConfig): string[] {
-  if (spec.include !== undefined) return [...spec.include];
   const excluded = new Set(spec.exclude ?? []);
-  return listOperationIds(document).filter((id) => !excluded.has(id));
+  return (spec.include ?? listOperationIds(document)).filter((id) => !excluded.has(id));
 }

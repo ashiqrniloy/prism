@@ -63,13 +63,14 @@ function prismPlan(ctx) {
       {
         op: "write",
         path: config,
-        // Refs, paths and modes only. `approval: "auto"` is the unattended mode; no `memory`, so no experimental package.
+        // Refs, paths and modes only. `approval: "auto"` (with `allowUnsandboxedAuto`) is the unattended mode; no `memory`, so no experimental package.
         content: `${JSON.stringify(
           {
             models: { orchestrator: ctx.modelRef, coding: ctx.modelRef, research: ctx.modelRef },
             storePath: join(ctx.scratch, "prism", "sessions.db"),
             workspace: ctx.workdir,
             approval: "auto",
+            allowUnsandboxedAuto: true,
             web: { backend: "searxng", searxngOrigin: "http://127.0.0.1:9" },
           },
           null,

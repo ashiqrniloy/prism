@@ -22,6 +22,8 @@ export const modelRouterConfigSchema = {
   type: "object",
   properties: {
     candidates: {
+      "x-prism-authority": true,
+      examples: [[{ provider: "mock", model: "m" }]],
       type: "array",
       items: {
         anyOf: [
@@ -43,6 +45,8 @@ export const modelRouterConfigSchema = {
       enum: ["ordered", "cost-latency"],
     },
     allow: {
+      "x-prism-authority": true,
+      examples: [[]],
       type: "array",
       items: {
         anyOf: [
@@ -59,6 +63,8 @@ export const modelRouterConfigSchema = {
       },
     },
     budgets: {
+      "x-prism-authority": true,
+      examples: [{}],
       type: "object",
       properties: {
         maxTokens: { type: "number", minimum: 0 },
@@ -88,6 +94,8 @@ export const modelRouterConfigSchema = {
       additionalProperties: false,
     },
     residency: {
+      "x-prism-authority": true,
+      examples: ["eu"],
       type: "string",
     },
     openRouterRouting: {

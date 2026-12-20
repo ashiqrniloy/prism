@@ -111,16 +111,19 @@ The gRPC and HTTP+JSON bindings, and replay of past events after a restart, are 
 | `maxStreamBytes` | 10 MiB | 64 MiB |
 | `maxStreamEvents` | 10,000 | 100,000 |
 | `maxStreamMs` | 120 s | 30 min |
+| `keepAliveMs` (served SSE, idle time before a `: keep-alive` comment) | 15 s | none |
+| `maxFrameBytes` (`connectA2A`, one SSE frame) | 1 MiB | none |
 | `taskTimeoutMs` | 120 s | 30 min |
 | `maxConcurrentTasks` (working, per principal) | 16 | 256 |
-| `maxTasks` (registry) | 1,024 | 16,384 |
+| `maxSubscribersPerTask` (SSE responses following one task) | 8 | none |
+| `maxTasks` (registry; a new task evicts only its own principal's oldest settled record) | 1,024 | 16,384 |
 | `maxContexts` (open sessions) | 256 | 4,096 |
 | `maxParts` | 32 | 256 |
 | `maxHistory` | 100 | 1,000 |
 
-`maxStreamMs` closes one SSE response; the task keeps running and can be resubscribed. `taskTimeoutMs` aborts a run segment and fails the task. Too many concurrent tasks, tasks, or contexts answers HTTP 429 with `-32000`.
+`maxStreamMs` closes one SSE response; the task keeps running and can be resubscribed. `taskTimeoutMs` aborts a run segment and fails the task. Too many concurrent tasks, tasks, contexts, or subscribers of one task answers HTTP 429 with `-32000`. A stream client that goes away frees its subscriber slot at once, and frames it has not read are bounded by `maxStreamEvents`. An unexpected failure answers `-32603` `Internal error` with `error.data.correlationId`; the original message goes to the agent's `host.log` under that id, and never to the caller.
 
-The handler's `close()` aborts working tasks and closes every open session.
+The handler's `close()` aborts working tasks and closes every open session; every later request, the Agent Card included, answers HTTP 503.
 
 ## Security
 
@@ -166,10 +169,10 @@ agentNode({ agent: reviewer, input: (ctx) => ctx.upstream.diff });
 ```
 
 - **Card.** Unless `url` ends in `agent-card.json`, the card is read from the URL origin's `/.well-known/agent-card.json` (one fetch per connection, at most 1 MiB). `endpoint.card` supplies a card instead. Either way, the card must name a JSONRPC `1.0` interface on the card URL's origin. Another origin is refused with `a2a_invalid_card`, unless it is listed in `options.allowedOrigins`.
-- **Sessions and tasks.** `agent.session({ id? })` is one A2A context: `id` is the `contextId`, and a new one is generated when it is absent. `parent`, `ownership`, `actor` and `metadata` are accepted and stay local, because A2A has no equivalent. Each `run`/`stream` sends one message and follows the task it starts. Over SSE (`SendStreamingMessage`) when the card declares `streaming`; otherwise it calls blocking `SendMessage`, and polls `GetTask` once a second only while the peer reports the task working. A stream that ends before the task does, for example at `maxStreamMs`, is read back with `GetTask` and followed with `SubscribeToTask`.
+- **Sessions and tasks.** `agent.session({ id? })` is one A2A context: `id` is the `contextId`, and a new one is generated when it is absent. `parent`, `ownership`, `actor` and `metadata` are accepted and stay local, because A2A has no equivalent. Each `run`/`stream` sends one message and follows the task it starts. Over SSE (`SendStreamingMessage`) when the card declares `streaming`; otherwise it calls blocking `SendMessage`, and polls `GetTask` once a second only while the peer reports the task working. A stream that ends before the task does, for example at `maxStreamMs`, is read back with `GetTask` and followed with `SubscribeToTask`; when the task ends, the proxy reads it once more, and the final text is the task's artifacts, so text the peer sent while no stream was open is not lost.
 - **Events.** The proxy emits `run.started`, `message.delta` (artifact text), `message.completed`, and then `run.completed`, `run.failed`, or `run.suspended`. Each event carries `origin: { kind: "external", agent: <card name>, vendor: "a2a", remote: <endpoint origin or options.endpointId>, executedBy: "external" }`. The peer ran the work, so no local `tool.call` hook gated it. `session.subscribe()` sees the same events.
 - **Task state → `RunResult.status`.** `COMPLETED` → `completed`; `REJECTED` → `stopped` with `stopReason: "denied"`; `CANCELED` → `aborted`; `FAILED` → `failed` (the peer's status text, with the token scrubbed out); `AUTH_REQUIRED` → `failed` with code `a2a_auth_required`; `INPUT_REQUIRED` → `suspended`.
-- **Input required.** A peer's `TASK_STATE_INPUT_REQUIRED` becomes a suspended `RunResult` whose `pending` lists the status message's `data` items (`{ approvalId, kind, toolName?, reason }`, as `serveA2A` writes them). `session.resume(decisions)` sends them back through the Prism decisions extension, and the task continues. With `options.host.ui`, each decision is asked locally instead (a `confirm` per approval, an `input` per elicitation) and the task continues in the same run; an `unavailable` answer leaves the run suspended. The task a context waits on is held in this process: after a restart, `resume` throws `a2a_no_pending_task`.
+- **Input required.** A peer's `TASK_STATE_INPUT_REQUIRED` becomes a suspended `RunResult` whose `pending` lists the status message's `data` items (`{ approvalId, kind, toolName?, reason }`, as `serveA2A` writes them). `session.resume(decisions)` sends them back through the Prism decisions extension, and the task continues. With `options.host.ui`, each decision is asked locally instead (a `confirm` per approval, an `input` per elicitation) and the task continues in the same run; an `unavailable` answer leaves the run suspended. The task a context waits on is held in this process until it reaches a final state: a `resume` that fails in transit (`a2a_transport`) keeps it, so calling `resume` again retries the same task. After a restart, `resume` throws `a2a_no_pending_task`.
 - **Abort.** `session.abort()`, the run's `signal`, or a consumer that stops reading a stream sends `CancelTask` and settles the run `aborted`. `taskTimeoutMs` bounds one run's wall clock; when it fires, the proxy cancels the task and fails the run with `a2a_timeout`.
 - **Input.** Text blocks become `text` parts. Image, audio, document and file blocks with inline base64 `data` become `raw` parts. Anything else, or a non-user message, throws `a2a_unsupported`.
 - **Unsupported.** `commands`, `models`, `reload`, `sessions.*`, and the session members `continue`, `continueStream`, `steer`, `entries`, `compact`, `checkout`, `fork` and `contextMeter` throw `A2AClientError` with code `a2a_unsupported`. `messages()` returns the local transcript: the inputs sent and the replies received. `tools` and `skills` are empty, and `inspect()` returns an `a2a` block with the endpoint, `protocolVersion` and the card's name, version and skill ids.
@@ -180,7 +183,7 @@ agentNode({ agent: reviewer, input: (ctx) => ctx.upstream.diff });
 | `endpoint.token` | absent | `env:` / `keyring:` ref to a Bearer token. A literal throws `A2ALiteralSecretError`. |
 | `endpoint.card` | absent | A card to use instead of fetching one. |
 | `host.ui` | absent | Answers input-required decisions locally. |
-| `limits` | `A2A_LIMITS` | Uses `maxRequestBytes`, `maxResponseBytes`, `maxStreamBytes`, `maxStreamEvents`, `maxStreamMs`, `taskTimeoutMs` and `maxParts`; the host's values are the caps. |
+| `limits` | `A2A_LIMITS` | Uses `maxRequestBytes`, `maxResponseBytes`, `maxStreamBytes`, `maxStreamEvents`, `maxStreamMs`, `maxFrameBytes`, `taskTimeoutMs` and `maxParts`; the host's values are the caps. A stream frame over `maxFrameBytes` fails `a2a_transport`. |
 | `allowLoopback` | `false` | Allow a loopback peer, including `http:`. |
 | `allowedOrigins` | none | More origins the card's endpoint may be on. |
 | `credentials` | the kernel `env:` resolver | Resolves `token`. Pass a keyring-capable resolver for `keyring:` refs. |

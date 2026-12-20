@@ -45,7 +45,8 @@ test("approval_allows_coding_write", async () => {
     assert.equal(denied.fileExists, false);
     const allowed = await approvalGatesCoding(hostConfig, true);
     assert.equal(allowed.fileExists, true);
-    const listed = await sessionIndex(hostConfig.storePath).list();
+    const index = sessionIndex(hostConfig.storePath);
+    const listed = await index.list().finally(() => index.close());
     assert.ok(listed.items.length >= 1);
   } finally {
     rmSync(root, { recursive: true, force: true });

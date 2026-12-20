@@ -1,9 +1,8 @@
 import type { JsonObject } from "@arnilo/prism";
+import { parseSseStream, readBoundedBody } from "@arnilo/prism-hosts/kit";
 import { createChannel } from "../channel.js";
 import { RemoteError } from "../errors.js";
-import { readBody } from "../http-gate.js";
 import { type RemoteLimitOptions, resolveRemoteLimits } from "../limits.js";
-import { readSseFrames } from "../sse.js";
 import type { RemoteTransport } from "../transport.js";
 
 export interface NetworkEndpoint {
@@ -79,7 +78,7 @@ export async function connectNetwork(endpoint: NetworkEndpoint, options?: Remote
       const body = response.body;
       void (async () => {
         try {
-          for await (const text of readSseFrames(body, limits.maxFrameBytes)) push(text);
+          for await (const frame of parseSseStream(body, { maxFrameBytes: limits.maxFrameBytes })) push(frame.data);
         } catch {
         } finally {
           await close();
@@ -100,7 +99,7 @@ export async function connectNetwork(endpoint: NetworkEndpoint, options?: Remote
             });
             if (!reply.ok) throw new Error();
             if (reply.status !== 202) {
-              push(await readBody(new Request("http://local", { method: "POST", body: reply.body }), limits.maxFrameBytes));
+              push(reply.body ? new TextDecoder().decode(await readBoundedBody(reply, limits.maxFrameBytes)) : "");
             }
           } catch {
             await close();

@@ -199,7 +199,8 @@ export async function replayHistory(history, root) {
     const { fabric } = await packages();
     const notes = rows.map((row) => ({ metadata: fabric.parseMemoryNoteMetadata(row.metadata), status: row.metadata?.status }));
     const exchanges = notes.filter((note) => note.metadata?.kind === "exchange");
-    const maintenance = await first.command("memory:maintain", {}, "maintain").catch(() => undefined);
+    const slept = await first.command("memory:sleep", { jobs: ["forget"] }, "sleep").catch(() => undefined);
+    const maintenance = slept?.jobs?.forget?.detail;
     return {
       suite: history.suite,
       idSha256: history.idSha256,
@@ -274,7 +275,7 @@ export function triggerRates(replays) {
       maint("archived"),
       notes,
       "notes",
-      "one memory:maintain pass after the replay; on the conversational preset the archived notes are raw exchanges",
+      "one forgetting pass (memory:sleep { jobs: [forget] }) after the replay; on the conversational preset the archived notes are raw exchanges",
     ),
     "lifecycle.capacity-eviction": rate(maint("evicted"), notes, "notes", "evicted also counts exchange demotions"),
     "lifecycle.duplicate-merge": rate(maint("merged"), notes, "notes"),

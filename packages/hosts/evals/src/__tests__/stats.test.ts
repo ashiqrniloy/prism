@@ -21,6 +21,7 @@ import {
   spearman,
   wilsonInterval,
 } from "../index.js";
+import { clusteredProportionInterval } from "../stats.js";
 
 const mean = (values: readonly number[]) => values.reduce((sum, value) => sum + value / values.length, 0);
 const near = (actual: number | undefined, expected: number, tolerance = 1e-8) => {
@@ -400,4 +401,18 @@ test("bt_matches_reference_fit", () => {
     Object.values(fit).reduce((product, value) => product * value, 1),
     1,
   );
+});
+
+test("clustered_proportion_interval_counts_items_not_trials", () => {
+  // Singleton clusters: the effective size is the trial count (no inflation beyond CR1's G/(G-1)).
+  const iid = clusteredProportionInterval([1, 0, 1, 0, 1, 0, 1, 1], [1, 2, 3, 4, 5, 6, 7, 8]);
+  const wilson = wilsonInterval(5, 8);
+  assert.ok(iid.low <= wilson.low && iid.high >= wilson.high);
+  // Unanimous items: SE is 0, so the evidence is the item count (two), not the eight trials.
+  const unanimous = clusteredProportionInterval([1, 1, 1, 1, 1, 1, 1, 1], ["a", "a", "a", "a", "b", "b", "b", "b"]);
+  assert.deepEqual(unanimous, wilsonInterval(2, 2));
+  // One item: Wilson over one observation, never a zero-width interval.
+  const single = clusteredProportionInterval([1, 0, 1], ["a", "a", "a"]);
+  assert.ok(single.low < 2 / 3 && single.high > 2 / 3);
+  assert.throws(() => clusteredProportionInterval([0.5], ["a"]), /0 or 1/);
 });

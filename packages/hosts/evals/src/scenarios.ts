@@ -1,7 +1,7 @@
 import { EvalError } from "./errors.js";
-import { DEFAULT_TRIALS_COUNT } from "./limits.js";
 import { type FailureInjectionOptions, failingStore, failureInjection } from "./failure-injection.js";
-import type { ExperimentReport, EvalManifest, ExperimentTrials } from "./types.js";
+import { DEFAULT_TRIALS_COUNT } from "./limits.js";
+import type { EvalManifest, ExperimentReport, ExperimentTrials } from "./types.js";
 
 export { type FailureInjectionOptions, failingStore, failureInjection };
 
@@ -50,8 +50,8 @@ export function validateReleaseEvalManifest(manifest: EvalManifest, report?: Exp
   }
 }
 
-export type { AgentFactory, ScenarioDefinition, ScenarioTurn, RunScenarioOptions, ScenarioResult } from "./scenario-runner.js";
-export { runScenario, collectWhileRunning, DEFAULT_MAX_SCENARIO_TURNS } from "./scenario-runner.js";
+export type { AgentFactory, RunScenarioOptions, ScenarioDefinition, ScenarioResult, ScenarioTurn } from "./scenario-runner.js";
+export { collectWhileRunning, DEFAULT_MAX_SCENARIO_TURNS, runScenario } from "./scenario-runner.js";
 
 // ─── Trials Resolution (R-E12) ────────────────────────────────────────────────
 

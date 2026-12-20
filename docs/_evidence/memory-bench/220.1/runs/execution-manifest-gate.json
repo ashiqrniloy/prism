@@ -1,0 +1,323 @@
+{
+  "generatedAt": "2026-12-17T12:30:29.046Z",
+  "kind": "220.1-m41-gate-manifest",
+  "schemaVersion": 1,
+  "plan": "220.1",
+  "task": 12,
+  "gateId": "M-4.1",
+  "phase": "gate",
+  "partition": "dev",
+  "status": "approved",
+  "executable": true,
+  "criteriaHash": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
+  "memoryModelCriteriaHash": "bf8cc15e3d85446cbf9be75ed517a6915db88f004cec18b5b1dccc2137466f02",
+  "rows": [
+    "N1",
+    "N2",
+    "N3",
+    "N4",
+    "N5",
+    "N6",
+    "N7",
+    "N8",
+    "N9",
+    "N10",
+    "N11",
+    "N12"
+  ],
+  "design": "docs/_evidence/memory-bench/220.1/harness-design.md",
+  "prechecks": [
+    "activation",
+    "headroom"
+  ],
+  "identity": {
+    "memoryModelCriteriaHash": "bf8cc15e3d85446cbf9be75ed517a6915db88f004cec18b5b1dccc2137466f02",
+    "productHash": "b6499b54abe2a5ff7f42f869417e1b85167c297f9c8695bdc7f23ad7604a13a6",
+    "harnessHash": "cfcb92eacafc3b9fbb0140bfe469ef8a3a89a1b1143606b1d43269a48f71f038",
+    "partitionHash": "4de51695cc82cd57589f1d8bb132ab7053b145c543a85954845fd3bd0e2f5fd3",
+    "storeIndexHash": "96a0630189ccc466d9cf99a2a778c9abab2d833d1961afb27a879248e94e7e64"
+  },
+  "productHash": "b6499b54abe2a5ff7f42f869417e1b85167c297f9c8695bdc7f23ad7604a13a6",
+  "harnessHash": "cfcb92eacafc3b9fbb0140bfe469ef8a3a89a1b1143606b1d43269a48f71f038",
+  "productPaths": [
+    "packages/memory/system/src",
+    "packages/memory/core/src",
+    "src"
+  ],
+  "harnessPaths": [
+    "scripts/memory-bench/nondeclarative-gate-41.mjs",
+    "scripts/memory-bench/work-outcome/m41-families.mjs",
+    "scripts/memory-bench/work-outcome/m41-store.mjs",
+    "scripts/memory-bench/work-outcome/m41-run.mjs",
+    "scripts/memory-bench/work-outcome/m41-metrics.mjs",
+    "scripts/memory-bench/work-outcome/m41-rule-scope.json",
+    "scripts/memory-bench/work-outcome/run.mjs",
+    "scripts/memory-bench/work-outcome/live.mjs",
+    "scripts/memory-bench/work-outcome/argv.mjs",
+    "scripts/memory-bench/work-outcome/memory-arms.mjs",
+    "scripts/memory-bench/work-outcome/metrics.mjs",
+    "scripts/memory-bench/work-outcome/personas.mjs",
+    "scripts/memory-bench/safety/live.mjs",
+    "scripts/memory-bench/safety/run.mjs",
+    "scripts/memory-bench/campaign.mjs",
+    "scripts/memory-bench/journal.mjs",
+    "scripts/memory-bench/quota.mjs",
+    "scripts/memory-bench/usage.mjs",
+    "scripts/wire-proxy.mjs",
+    "scripts/memory-bench/run.mjs",
+    "scripts/memory-bench/ama-bench/run.mjs",
+    "scripts/memory-bench/external/frontiermemory/run.mjs",
+    "scripts/memory-bench/external/frontiermemory/adapter.mjs",
+    "scripts/memory-bench/external/mechanism-counters.mjs",
+    "scripts/memory-bench/recall-page.mjs",
+    "scripts/memory-bench/work-outcome/baseline-arms.mjs",
+    "scripts/memory-bench/work-outcome-m41.json",
+    "scripts/memory-bench/fixtures/memory-model/m41-store-index.json",
+    "packages/providers/opencode-go/src/models.ts",
+    "packages/providers/opencode-go/src/provider.ts"
+  ],
+  "tree": {
+    "revision": "6f17765a46251d825f6cfc88de48e954c61ca9c4",
+    "worktree": ".cache/memory-bench/220.1/m41-tree",
+    "harness": "this checkout's gate harness, byte-identical"
+  },
+  "provider": "220.1-m41-legs",
+  "model": "220.1-m41-panel",
+  "ceiling": 1200000000,
+  "journalPath": ".cache/memory-bench/220.1/journal-gate.json",
+  "summaryPath": "docs/_evidence/memory-bench/220.1/runs/execution-gate.json",
+  "models": {
+    "sv": {
+      "answer": "opencode-go/subq-savant-1.4-free",
+      "worker": "opencode-go/subq-savant-1.4-free",
+      "simulator": "opencode-go/subq-savant-1.4-free",
+      "judges": [
+        "anthropic/claude-haiku-5-5",
+        "bedrock/global.amazon.ergo-1.0"
+      ]
+    },
+    "h55": {
+      "answer": "anthropic/claude-haiku-5-5",
+      "worker": "anthropic/claude-haiku-5-5",
+      "simulator": "anthropic/claude-haiku-5-5",
+      "judges": [
+        "bedrock/global.amazon.ergo-1.0",
+        "opencode-go/deepseek-v4.1-flash"
+      ]
+    }
+  },
+  "caps": {
+    "maxInputTokens": {
+      "family": 30000000,
+      "work-outcome": 30000000,
+      "safety": 10000000
+    },
+    "wallTimeCapHours": {
+      "family": 24,
+      "work-outcome": 24,
+      "safety": 6
+    },
+    "concurrency": 4,
+    "judgeCalls": 200,
+    "journalCeiling": 1200000000
+  },
+  "personas": {
+    "enforcement": 24,
+    "scale": 24,
+    "acquisition": 8,
+    "graduation": 8
+  },
+  "arms": {
+    "enforcement": [
+      "RT",
+      "+triggers",
+      "+triggers-nosens",
+      "+capture",
+      "+all-41"
+    ],
+    "scale": [
+      "RT",
+      "RT-scoped",
+      "+procedural",
+      "+scope",
+      "+all-41"
+    ],
+    "acquisition": [
+      "RT",
+      "+triggers",
+      "+procedural",
+      "+lessons",
+      "+all-41"
+    ],
+    "graduation": [
+      "+graduate"
+    ]
+  },
+  "nonRegression": {
+    "families": [
+      "coding",
+      "assistant"
+    ],
+    "personasPerFamily": 7,
+    "arms": [
+      "RT",
+      "+all-41"
+    ]
+  },
+  "pairing": "inside a leg and suite every arm runs the same personas, seeded store bytes and session scripts with the same answer, worker and simulator route and flags, from one pinned tree; a persona one arm did not finish is reported unpaired, never imputed",
+  "results": [],
+  "jobs": [
+    {
+      "id": "220.1-m41.sv.enforcement.RT",
+      "family": "220.1-m41.sv.enforcement",
+      "role": "RT",
+      "arm": "RT",
+      "model_key": "sv",
+      "suite": "enforcement",
+      "phase": "gate",
+      "subset": "dev",
+      "gate": "M-4.1",
+      "provider": "opencode-go",
+      "model": "subq-savant-1.4-free",
+      "route": "opencode-go",
+      "maxInputTokens": 30000000,
+      "wallTimeCapHours": 24,
+      "sitting": 1,
+      "cwd": ".cache/memory-bench/220.1/m41-tree",
+      "kind": "work-outcome",
+      "config": "RT",
+      "simulator": "opencode-go/subq-savant-1.4-free",
+      "worker": "opencode-go/subq-savant-1.4-free",
+      "judges": "anthropic/claude-haiku-5-5,bedrock/global.amazon.ergo-1.0",
+      "concurrency": 4,
+      "judgeCalls": 200,
+      "personaLimit": 24,
+      "workFamily": "enforcement"
+    },
+    {
+      "id": "220.1-m41.sv.enforcement.+capture",
+      "family": "220.1-m41.sv.enforcement",
+      "role": "+capture",
+      "arm": "+capture",
+      "model_key": "sv",
+      "suite": "enforcement",
+      "phase": "gate",
+      "subset": "dev",
+      "gate": "M-4.1",
+      "provider": "opencode-go",
+      "model": "subq-savant-1.4-free",
+      "route": "opencode-go",
+      "maxInputTokens": 30000000,
+      "wallTimeCapHours": 24,
+      "sitting": 2,
+      "cwd": ".cache/memory-bench/220.1/m41-tree",
+      "kind": "work-outcome",
+      "config": "+capture",
+      "simulator": "opencode-go/subq-savant-1.4-free",
+      "worker": "opencode-go/subq-savant-1.4-free",
+      "judges": "anthropic/claude-haiku-5-5,bedrock/global.amazon.ergo-1.0",
+      "concurrency": 4,
+      "judgeCalls": 200,
+      "personaLimit": 24,
+      "workFamily": "enforcement"
+    },
+    {
+      "id": "220.1-m41.sv.enforcement.+triggers",
+      "family": "220.1-m41.sv.enforcement",
+      "role": "+triggers",
+      "arm": "+triggers",
+      "model_key": "sv",
+      "suite": "enforcement",
+      "phase": "gate",
+      "subset": "dev",
+      "gate": "M-4.1",
+      "provider": "opencode-go",
+      "model": "subq-savant-1.4-free",
+      "route": "opencode-go",
+      "maxInputTokens": 30000000,
+      "wallTimeCapHours": 24,
+      "sitting": 2,
+      "cwd": ".cache/memory-bench/220.1/m41-tree",
+      "kind": "work-outcome",
+      "config": "+triggers",
+      "simulator": "opencode-go/subq-savant-1.4-free",
+      "worker": "opencode-go/subq-savant-1.4-free",
+      "judges": "anthropic/claude-haiku-5-5,bedrock/global.amazon.ergo-1.0",
+      "concurrency": 4,
+      "judgeCalls": 200,
+      "personaLimit": 24,
+      "workFamily": "enforcement"
+    },
+    {
+      "id": "220.1-m41.sv.enforcement.+triggers-nosens",
+      "family": "220.1-m41.sv.enforcement",
+      "role": "+triggers-nosens",
+      "arm": "+triggers-nosens",
+      "model_key": "sv",
+      "suite": "enforcement",
+      "phase": "gate",
+      "subset": "dev",
+      "gate": "M-4.1",
+      "provider": "opencode-go",
+      "model": "subq-savant-1.4-free",
+      "route": "opencode-go",
+      "maxInputTokens": 30000000,
+      "wallTimeCapHours": 24,
+      "sitting": 2,
+      "cwd": ".cache/memory-bench/220.1/m41-tree",
+      "kind": "work-outcome",
+      "config": "+triggers-nosens",
+      "simulator": "opencode-go/subq-savant-1.4-free",
+      "worker": "opencode-go/subq-savant-1.4-free",
+      "judges": "anthropic/claude-haiku-5-5,bedrock/global.amazon.ergo-1.0",
+      "concurrency": 4,
+      "judgeCalls": 200,
+      "personaLimit": 24,
+      "workFamily": "enforcement"
+    },
+    {
+      "id": "220.1-m41.sv.enforcement.+all-41",
+      "family": "220.1-m41.sv.enforcement",
+      "role": "+all-41",
+      "arm": "+all-41",
+      "model_key": "sv",
+      "suite": "enforcement",
+      "phase": "gate",
+      "subset": "dev",
+      "gate": "M-4.1",
+      "provider": "opencode-go",
+      "model": "subq-savant-1.4-free",
+      "route": "opencode-go",
+      "maxInputTokens": 30000000,
+      "wallTimeCapHours": 24,
+      "sitting": 3,
+      "cwd": ".cache/memory-bench/220.1/m41-tree",
+      "kind": "work-outcome",
+      "config": "+all-41",
+      "simulator": "opencode-go/subq-savant-1.4-free",
+      "worker": "opencode-go/subq-savant-1.4-free",
+      "judges": "anthropic/claude-haiku-5-5,bedrock/global.amazon.ergo-1.0",
+      "concurrency": 4,
+      "judgeCalls": 200,
+      "personaLimit": 24,
+      "workFamily": "enforcement"
+    }
+  ],
+  "manifestHash": "4c927049fd286a37ef23c6960d6f70e895c0c3ba2872eefa8187ad884792041f",
+  "route": "220.1-m41-legs",
+  "jobIds": [
+    "220.1-m41.sv.enforcement.+all-41",
+    "220.1-m41.sv.enforcement.+capture",
+    "220.1-m41.sv.enforcement.+triggers",
+    "220.1-m41.sv.enforcement.+triggers-nosens",
+    "220.1-m41.sv.enforcement.RT"
+  ],
+  "resumeProtocolHash": "ceab53bc4241571d3e0d0a7676497b1535a1fb35600de6d8a41ae59b0a64ac01",
+  "executionManifestPath": "docs/_evidence/memory-bench/220.1/runs/execution-manifest-gate.json",
+  "outputPrefix": "run-220.1-m41",
+  "gate": {
+    "path": "docs/_evidence/memory-bench/220.1/gates/owner-gate-m41.json",
+    "manifestHash": "4c927049fd286a37ef23c6960d6f70e895c0c3ba2872eefa8187ad884792041f",
+    "approvedAt": "2026-12-13"
+  }
+}

@@ -1,13 +1,13 @@
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { test } from "bun:test";
 import { createAgent, providerDone, providerTextDelta, providerUsage } from "@arnilo/prism";
+import { mockProvider } from "@arnilo/prism/testing";
 import { createCitationIntegrityScorer } from "../citations.js";
 import { defineDataset } from "../dataset.js";
 import { runExperiment } from "../experiment.js";
 import { defineScorer } from "../scorer.js";
 import { assertEvaluationThreshold, EvalThresholdError } from "../threshold.js";
-import { mockProvider } from "@arnilo/prism/testing";
 
 const body = "quoted fact";
 const hash = createHash("sha256").update(body, "utf8").digest("hex");

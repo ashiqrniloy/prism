@@ -1,0 +1,29 @@
+{
+  "kind": "220.1-frontiermemory-job",
+  "plan": "220.1",
+  "task": 12,
+  "offline": false,
+  "jobId": "220.1-m41p.sv.frontiermemory.RT",
+  "attemptId": "220.1-m41p.sv.frontiermemory.RT@1",
+  "arm": "RT",
+  "models": {
+    "answer": "opencode-go/subq-savant-1.4-free",
+    "worker": "opencode-go/subq-savant-1.4-free"
+  },
+  "maxInputTokens": 100000000,
+  "usageSource": "wire-proxy",
+  "protocol": "49aefc15891cb4264ae97c8d0cee43246f5d5861fd8f55410fea08608d0deb64",
+  "productHash": "3c3bae69b28b2b50fce991bffbf3667eaa47be3aa265c10f586759011418f161",
+  "status": "failed",
+  "inputTokens": 18825954,
+  "cacheReadTokens": 5708416,
+  "outputTokens": 732716,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "usageEstimatedExchanges": 1,
+  "failure": {
+    "name": "FrontierMemoryRunFault",
+    "message": "trajectory 20: 1 background failures"
+  },
+  "seconds": 17060
+}

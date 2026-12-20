@@ -1,14 +1,22 @@
-import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
+import assert from "node:assert/strict";
 import { createAgent, createMemorySessionStore, providerDone, providerTextDelta } from "@arnilo/prism";
-import { createMemoryCheckpointStore, createMemoryLeaseStore } from "../memory-stores.js";
+import { providerPackage } from "@arnilo/prism/provider-kit";
+import type { AgentIdentity } from "../identity.js";
 import { createChannelRuntime } from "../index.js";
+import { createMemoryCheckpointStore, createMemoryLeaseStore } from "../memory-stores.js";
 import { createChannelStateStore } from "../state.js";
 import type { TelegramAdapterOptions } from "../telegram.js";
 import { createTelegramAdapter, createTelegramWebhookHandler } from "../telegram.js";
-import type { ChannelAdmission, ChannelAssistantDelta, ChannelAuthorization, ChannelInboundEvent, ChannelReply } from "../types.js";
-import { providerPackage } from "@arnilo/prism/provider-kit";
-import type { AgentIdentity } from "../identity.js";
+import type {
+  ChannelAdmission,
+  ChannelAdmitOptions,
+  ChannelAssistantDelta,
+  ChannelAuthorization,
+  ChannelInboundEvent,
+  ChannelReply,
+} from "../types.js";
+
 const CONNECTION = "telegram-main";
 const OWNER = { tenantId: "telegram-service" };
 const TOKEN = "123456:secret-token";
@@ -52,12 +60,17 @@ function never(signal: AbortSignal | null | undefined): Promise<Response> {
   });
 }
 
-async function waitFor(predicate: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
+async function waitFor(predicate: () => boolean, attempts = 100): Promise<void> {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
     if (predicate()) return;
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
   throw new Error("timed out waiting for Telegram adapter");
+}
+
+/** A receiver that admits like the runtime: media is prepared through `options.prepare`. */
+async function prepared(event: ChannelInboundEvent, options?: ChannelAdmitOptions): Promise<ChannelInboundEvent> {
+  return (await options?.prepare?.(event)) ?? event;
 }
 
 function pollingOptions(fetch: TelegramFetch, overrides: Partial<TelegramAdapterOptions> = {}): TelegramAdapterOptions {
@@ -168,6 +181,21 @@ describe("plan 079 Telegram adapter", () => {
     assert.equal(adapter.capabilities.acknowledgement, "telegram_offset");
   });
 
+  it("stamps the getMe username on polled events so admission can ignore other bots' commands", async () => {
+    const received: (string | undefined)[] = [];
+    const base = responseForPoll([message(1, "/status@prism_bot")]);
+    const adapter = createTelegramAdapter(
+      pollingOptions(async (url, init) => (method(url) === "getMe" ? ok({ id: 1, username: "prism_bot" }) : base(url, init))),
+    );
+    await adapter.start(async (event) => {
+      received.push(event.botUsername);
+      return { status: "accepted", operationId: event.eventId };
+    });
+    await waitFor(() => received.length === 1);
+    await adapter.stop();
+    assert.deepEqual(received, ["prism_bot"]);
+  });
+
   it("accepts a post-gap update while dropping only cursor-confirmed older updates", async () => {
     const checkpoints = createMemoryCheckpointStore();
     const state = createChannelStateStore({ checkpoints, maxJournalRecordBytes: 1024 });
@@ -187,19 +215,124 @@ describe("plan 079 Telegram adapter", () => {
     assert.equal((await state.loadCursor({ ownership: OWNER, connectionId: CONNECTION }))?.record.lastEventId, "900001");
   });
 
-  it("keeps the offset uncommitted when durable admission is unavailable", async () => {
-    const options = pollingOptions(responseForPoll([message(1)]));
+  it("retryable_admission_does_not_repeat_callback_or_download: parks the update and advances the offset", async () => {
+    const calls: string[] = [];
+    const offsets: unknown[] = [];
+    const token = "b".repeat(43);
+    const updates = [
+      {
+        update_id: 1,
+        callback_query: { id: "callback-1", data: `p:a:${token}`, from: { id: 202 }, message: { chat: { id: 101, type: "private" } } },
+      },
+      {
+        update_id: 2,
+        message: {
+          chat: { id: 303, type: "private" },
+          from: { id: 404 },
+          voice: { file_id: "voice-1", file_size: 3, mime_type: "audio/ogg" },
+        },
+      },
+    ];
+    let polls = 0;
+    const fetch: TelegramFetch = async (url, init) => {
+      const path = new URL(typeof url === "string" ? url : url instanceof URL ? url.href : url.url).pathname;
+      if (path.includes("/file/bot")) {
+        calls.push("download");
+        return new Response(new Uint8Array([1, 2, 3]));
+      }
+      const name = method(url);
+      calls.push(name);
+      switch (name) {
+        case "getMe":
+          return ok({ id: 1 });
+        case "getWebhookInfo":
+          return ok({ url: "" });
+        case "getUpdates": {
+          polls += 1;
+          offsets.push((JSON.parse(String(init?.body)) as { offset?: number }).offset);
+          if (polls === 1) return ok(updates);
+          // A short poll: Telegram re-sends anything below an unconfirmed offset.
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          return ok(offsets.at(-1) === undefined ? updates : []);
+        }
+        case "getFile":
+          return ok({ file_id: "voice-1", file_size: 3, file_path: "voice/1.oga" });
+        case "answerCallbackQuery":
+          return ok(true);
+        default:
+          throw new Error(`unexpected method ${name}`);
+      }
+    };
+    let transcribed = 0;
+    const options = pollingOptions(fetch, {
+      transcribe: async () => {
+        transcribed += 1;
+        return "spoken";
+      },
+    });
     const adapter = createTelegramAdapter(options);
-
-    await adapter.start(async () => ({ status: "denied", reason: "unavailable" }));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    const attempts = new Map<string, number>();
+    const admitted: string[] = [];
+    await adapter.start(async (event, admitOptions) => {
+      const ready = await prepared(event, admitOptions);
+      const attempt = (attempts.get(event.eventId) ?? 0) + 1;
+      attempts.set(event.eventId, attempt);
+      if (attempt < 2) return { status: "denied", reason: "capacity" };
+      admitted.push(`${event.eventId}:${ready.text}`);
+      return { status: "accepted" };
+    });
+    // Parked updates are retried once a second.
+    await waitFor(() => admitted.length === 2, 1_000);
     await adapter.stop();
 
+    assert.deepEqual(admitted.sort(), ["1:", "2:spoken"]);
+    assert.equal(calls.filter((call) => call === "answerCallbackQuery").length, 1, "one acknowledgement");
+    assert.equal(calls.filter((call) => call === "download").length, 1, "one download");
+    assert.equal(transcribed, 1, "one transcription");
+    assert.equal(offsets[1], 3, "the offset advanced past the parked updates");
     const cursor = await createChannelStateStore({ checkpoints: options.checkpoints, maxJournalRecordBytes: 1024 }).loadCursor({
       ownership: OWNER,
       connectionId: CONNECTION,
     });
-    assert.equal(cursor, null);
+    assert.equal(cursor?.record.lastEventId, "2");
+  });
+
+  it("slow_transcription_in_one_chat_does_not_block_another", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const slowVoice = {
+      update_id: 1,
+      message: { chat: { id: 101, type: "private" }, from: { id: 202 }, voice: { file_id: "voice-1", file_size: 3 } },
+    };
+    const other = { update_id: 2, message: { chat: { id: 303, type: "private" }, from: { id: 404 }, text: "other chat" } };
+    const base = responseForPoll([slowVoice, other]);
+    const fetch: TelegramFetch = async (url, init) => {
+      const path = new URL(typeof url === "string" ? url : url instanceof URL ? url.href : url.url).pathname;
+      if (path.includes("/file/bot")) return new Response(new Uint8Array([1, 2, 3]));
+      if (method(url) === "getFile") return ok({ file_id: "voice-1", file_size: 3, file_path: "voice/1.oga" });
+      return base(url, init);
+    };
+    const adapter = createTelegramAdapter(
+      pollingOptions(fetch, {
+        transcribe: async () => {
+          await held;
+          return "slow words";
+        },
+      }),
+    );
+    const admitted: string[] = [];
+    await adapter.start(async (event, admitOptions) => {
+      admitted.push((await prepared(event, admitOptions)).text);
+      return { status: "accepted" };
+    });
+    await waitFor(() => admitted.includes("other chat"));
+    assert.deepEqual(admitted, ["other chat"], "chat 303 admitted while chat 101 is still transcribing");
+    release();
+    await waitFor(() => admitted.length === 2);
+    await adapter.stop();
+    assert.deepEqual(admitted, ["other chat", "slow words"]);
   });
 
   it("refuses polling when Telegram has an existing webhook", async () => {
@@ -241,6 +374,40 @@ describe("plan 079 Telegram adapter", () => {
     }
   });
 
+  it("large_retry_after_settles_delivery_failed_without_waiting", async () => {
+    // Plan 263 Task 3 (CH-10): flood control asks for 600 s; the send settles at once instead of waiting it out.
+    let sends = 0;
+    const fetch: TelegramFetch = async (url) => {
+      if (method(url) !== "sendMessage") return ok(true);
+      sends += 1;
+      return error(429, 600);
+    };
+    const adapter = createTelegramAdapter(pollingOptions(fetch));
+    const started = Date.now();
+    const result = await adapter.send({ connectionId: CONNECTION, externalConversationId: "101", kind: "final", text: "answer" });
+    assert.deepEqual(result, { delivered: false, reason: "telegram_rate_limited:retry_after_600s" });
+    assert.equal(sends, 1, "one attempt, no wait");
+    assert.ok(Date.now() - started < 1_000);
+
+    // The cap is the host's: a lower `maxRetryAfterMs` refuses even a short wait.
+    sends = 0;
+    const strict = createTelegramAdapter(
+      pollingOptions(
+        async (url) => {
+          if (method(url) !== "sendMessage") return ok(true);
+          sends += 1;
+          return error(429, 2);
+        },
+        { maxRetryAfterMs: 1_000 },
+      ),
+    );
+    assert.deepEqual(await strict.send({ connectionId: CONNECTION, externalConversationId: "101", kind: "final", text: "answer" }), {
+      delivered: false,
+      reason: "telegram_rate_limited:retry_after_2s",
+    });
+    assert.equal(sends, 1);
+  });
+
   it("never leaks token URLs and marks network send outcomes ambiguous", async () => {
     const adapter = createTelegramAdapter(
       pollingOptions(async (url) => {
@@ -254,14 +421,11 @@ describe("plan 079 Telegram adapter", () => {
   });
 
   it("validates webhook secrets, bounded JSON, and durable admission before returning success", async () => {
-    const leases = createMemoryLeaseStore();
     const received: ChannelAdmission[] = [];
     const handler = createTelegramWebhookHandler({
       connectionId: CONNECTION,
       botToken: async () => TOKEN,
       webhookSecret: async () => "webhook-secret",
-      leases,
-      cursorOwnership: OWNER,
       apiOrigin: "https://telegram.test",
       maxRequestBytes: 1024,
       fetch: async () => ok(true),
@@ -290,13 +454,10 @@ describe("plan 079 Telegram adapter", () => {
   });
 
   it("does not acknowledge webhook overload and ignores bot/group/media traffic", async () => {
-    const leases = createMemoryLeaseStore();
     const handler = createTelegramWebhookHandler({
       connectionId: CONNECTION,
       botToken: async () => TOKEN,
       webhookSecret: async () => "webhook-secret",
-      leases,
-      cursorOwnership: OWNER,
       apiOrigin: "https://telegram.test",
       fetch: async () => ok(true),
       admit: async () => ({ status: "denied", reason: "capacity" }),
@@ -307,8 +468,6 @@ describe("plan 079 Telegram adapter", () => {
       connectionId: CONNECTION,
       botToken: async () => TOKEN,
       webhookSecret: async () => "webhook-secret",
-      leases,
-      cursorOwnership: OWNER,
       apiOrigin: "https://telegram.test",
       fetch: async () => ok(true),
       admit: async () => {
@@ -323,23 +482,88 @@ describe("plan 079 Telegram adapter", () => {
     assert.equal((await ignored(webhookRequest(media))).status, 204);
   });
 
-  it("uses the receiver lease to prevent a webhook and poller from running together", async () => {
-    const checkpoints = createMemoryCheckpointStore();
-    const leases = createMemoryLeaseStore();
-    const adapter = createTelegramAdapter(pollingOptions(responseForPoll([]), { checkpoints, leases }));
-    await adapter.start(async () => ({ status: "accepted" }));
+  it("concurrent_webhook_calls_are_all_admitted_once: the webhook takes no receiver lease", async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const admitted: string[] = [];
     const handler = createTelegramWebhookHandler({
       connectionId: CONNECTION,
       botToken: async () => TOKEN,
       webhookSecret: async () => "webhook-secret",
-      leases,
-      cursorOwnership: OWNER,
       apiOrigin: "https://telegram.test",
       fetch: async () => ok(true),
-      admit: async () => ({ status: "accepted" }),
+      admit: async (event) => {
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        inFlight -= 1;
+        admitted.push(event.eventId);
+        return { status: "accepted" };
+      },
     });
-    assert.equal((await handler(webhookRequest(message(1)))).status, 503);
-    await adapter.stop();
+    const statuses = await Promise.all(Array.from({ length: 10 }, (_, index) => handler(webhookRequest(message(index + 1)))));
+    assert.deepEqual(
+      statuses.map((response) => response.status),
+      Array(10).fill(204),
+    );
+    assert.equal(admitted.length, 10);
+    assert.equal(new Set(admitted).size, 10);
+    assert.ok(peak > 1, "webhook calls are not serialized");
+
+    // The same update delivered twice at once is admitted once (runtime update_id dedup).
+    const agent = await createAgent({
+      id: "telegram-webhook-dedup",
+      model: { provider: "mock", model: "demo" },
+      slots: { store: createMemorySessionStore() },
+      packages: [
+        providerPackage("test-provider", [
+          {
+            id: "mock",
+            async *generate() {
+              yield providerTextDelta("ok");
+              yield providerDone();
+            },
+          },
+        ]),
+      ],
+    });
+    const runtime = createChannelRuntime(agent, {
+      checkpoints: createMemoryCheckpointStore(),
+      authorize: () => ({
+        identity: {
+          tenantId: "tenant-1",
+          userId: "user-1",
+          principal: { kind: "user", id: "user-1" },
+          scopes: ["chat"],
+          issuedAt: new Date(0).toISOString(),
+          verified: true,
+        },
+        grantRevision: "grant-1",
+      }),
+      deliver: () => ({ delivered: true }),
+    });
+    const results: ChannelAdmission[] = [];
+    const deduped = createTelegramWebhookHandler({
+      connectionId: CONNECTION,
+      botToken: async () => TOKEN,
+      webhookSecret: async () => "webhook-secret",
+      apiOrigin: "https://telegram.test",
+      fetch: async () => ok(true),
+      admit: async (event, admitOptions) => {
+        const admission = await runtime.admit(event, admitOptions);
+        results.push(admission);
+        return admission;
+      },
+    });
+    const twice = await Promise.all([deduped(webhookRequest(message(42))), deduped(webhookRequest(message(42)))]);
+    assert.deepEqual(
+      twice.map((response) => response.status),
+      [204, 204],
+    );
+    assert.equal(results.filter((result) => result.status === "accepted" && result.duplicate !== true).length, 1);
+    assert.equal(results.filter((result) => result.duplicate === true).length, 1);
+    await runtime.drain();
+    await runtime.stop();
   });
 
   it("acknowledges and admits only server-shaped approval callbacks", async () => {
@@ -582,6 +806,28 @@ describe("plan 080 Telegram draft streaming", () => {
     assert.equal((journaled?.value as { kind?: string } | undefined)?.kind, "final");
   });
 
+  it("concurrent_telegram_chats_keep_separate_drafts", async () => {
+    // Plan 263 Task 3: one pending-draft slot per chat; a second chat's partial never overwrites the first's.
+    const drafts: Array<Record<string, unknown>> = [];
+    const adapter = createTelegramAdapter(pollingOptions(draftFetch([], drafts, []), { sendDrafts: true }));
+    adapter.sendDraft({ connectionId: CONNECTION, externalConversationId: "101", text: "a1" });
+    adapter.sendDraft({ connectionId: CONNECTION, externalConversationId: "102", text: "b1" });
+    adapter.sendDraft({ connectionId: CONNECTION, externalConversationId: "103", text: "c1" });
+    adapter.sendDraft({ connectionId: CONNECTION, externalConversationId: "102", text: "b2" });
+    await waitFor(() => drafts.length === 3);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.deepEqual(
+      drafts.map((draft) => [draft.chat_id, draft.text]),
+      [
+        ["101", "a1"],
+        ["103", "c1"],
+        ["102", "b2"],
+      ],
+      "every chat's latest partial is sent; chat 102's earlier partial coalesces",
+    );
+    await adapter.stop();
+  });
+
   it("never previews a group chat even with drafts and group admission enabled", async () => {
     const checkpoints = createMemoryCheckpointStore();
     const drafts: Array<Record<string, unknown>> = [];
@@ -765,7 +1011,7 @@ describe("plan 080 bounded attachments and voice", () => {
     assert.ok(!calls.includes("getFile"), "a photo is fetched lazily by the runtime's model-input gate");
   });
 
-  it("transcribes a voice note before admission and never journals the audio", async () => {
+  it("transcribes an admitted voice note and never journals the audio", async () => {
     const checkpoints = createMemoryCheckpointStore();
     const calls: string[] = [];
     const leases = createMemoryLeaseStore();
@@ -817,7 +1063,7 @@ describe("plan 080 bounded attachments and voice", () => {
       },
     });
 
-    await adapter.start((event) => runtime.admit(event));
+    await adapter.start((event, options) => runtime.admit(event, options));
     await waitFor(() => delivered.length === 1);
     await runtime.drain();
     await adapter.stop();
@@ -842,8 +1088,8 @@ describe("plan 080 bounded attachments and voice", () => {
       }),
     );
 
-    await adapter.start(async (event) => {
-      received.push(event);
+    await adapter.start(async (event, options) => {
+      received.push(await prepared(event, options));
       return { status: "accepted" };
     });
     await waitFor(() => received.length === 1);
@@ -867,8 +1113,8 @@ describe("plan 080 bounded attachments and voice", () => {
     const inert: ChannelInboundEvent[] = [];
     const calls: string[] = [];
     const withoutHook = createTelegramAdapter(pollingOptions(mediaBot({ updates: [document(7)], calls })));
-    await withoutHook.start(async (event) => {
-      inert.push(event);
+    await withoutHook.start(async (event, options) => {
+      inert.push(await prepared(event, options));
       return { status: "accepted" };
     });
     await waitFor(() => inert.length === 1);
@@ -881,8 +1127,8 @@ describe("plan 080 bounded attachments and voice", () => {
         extractDocumentText: async (bytes, mimeType) => `${mimeType}:${Buffer.from(bytes).toString("utf8")}`,
       }),
     );
-    await withHook.start(async (event) => {
-      extracted.push(event);
+    await withHook.start(async (event, options) => {
+      extracted.push(await prepared(event, options));
       return { status: "accepted" };
     });
     await waitFor(() => extracted.length === 1);
@@ -901,19 +1147,16 @@ describe("plan 080 bounded attachments and voice", () => {
   });
 
   it("resolves voice text on the mounted webhook path too", async () => {
-    const leases = createMemoryLeaseStore();
     const received: ChannelInboundEvent[] = [];
     const handler = createTelegramWebhookHandler({
       connectionId: CONNECTION,
       botToken: async () => TOKEN,
       webhookSecret: async () => "webhook-secret",
-      leases,
-      cursorOwnership: OWNER,
       apiOrigin: "https://telegram.test",
       fetch: mediaBot({ updates: [], calls: [], bytes: AUDIO }),
       transcribe: async () => "webhook transcript",
-      admit: async (event) => {
-        received.push(event);
+      admit: async (event, options) => {
+        received.push(await prepared(event, options));
         return { status: "accepted" };
       },
     });

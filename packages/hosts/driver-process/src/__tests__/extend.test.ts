@@ -66,7 +66,11 @@ createInterface({input:process.stdin}).once('line', () => {
         extends: { ...identity, extends: { name: "test-process-driver", revision: "1" } },
       },
     });
-    expect(JSON.stringify(h.agent.inspect().statusNotes)).toContain("test-process-driver");
+    // The note names the adapter, binary and version; the full inspection (the chain) stays on the service.
+    const notes = JSON.stringify(h.agent.inspect().statusNotes);
+    expect(notes).toContain("second-extension: ");
+    expect(notes).toContain(" 1.2.3");
+    expect(notes).not.toContain("acknowledgements");
     expect(calls).toBe(1);
   } finally {
     await h.close();

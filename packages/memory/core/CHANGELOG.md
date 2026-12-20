@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Lexical hits carry `distinctive` (plan 220.1 Task 12).** `MemoryVectorHit.distinctive` is `true` when the hit matched one of the query's highest-IDF terms; metamemory reads it so a match without the subject's term is not an `answer`.
+
 - **The markdown store's file map keeps no text of a removed note (plan 220.1 Task 9.1).** `.index-files.json` and its journal hold each note's path, title and description, all taken from its text. A flush used to append a `del` line, so a deleted note's text stayed in the old snapshot and the journal's earlier `set` line until the next compaction. A flush that removes an entry now rewrites the snapshot and drops the journal; an edit still appends (plan 210's write budget), and `memory.forget` redacts quotes before it removes the note, so the removal's rewrite drops the corrected rows' old text too. No API change.
 
 - **`runMemoryWorkerLoop` takes `endAfterCleanTurn` (plan 217 Task 6).** With `true`, the loop ends after a turn whose tool calls all ran without an error result, an `{ ok: false }` value or a `warning`, none refused, and whose reply did not stop on the output limit, instead of asking the model again. Default `false`, unchanged. Additive.

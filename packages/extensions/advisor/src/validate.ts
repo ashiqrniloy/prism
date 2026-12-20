@@ -5,11 +5,13 @@ import {
   type PackageAPI,
   type RunEndDecision,
   type RunEndPayload,
+  messageText,
+  renderTranscript,
   type SessionContext,
   selectTranscript,
 } from "@arnilo/prism";
 import { type AdvisorConfig, type AdvisorValidateConfig, DEFAULT_ADVICE_MAX_CHARS, resolveContext } from "./config.js";
-import { type AdvisorRuntime, generateText, messageText } from "./consult.js";
+import { type AdvisorRuntime, generateText } from "./consult.js";
 import { capText, checkEvidence, clampEvidenceMaxChars, MAX_TASK_CHARS, renderEvidence, type ValidationEvidence } from "./evidence.js";
 import { registerTaskCapture, type TaskStore } from "./task-capture.js";
 import { COMPLETE_JSON_INSTRUCTION, eventData, MAX_MISSING_CHARS, MAX_MISSING_ITEMS, parseCompletionVerdict } from "./verdict.js";
@@ -299,10 +301,8 @@ export function registerValidation(
     let transcript: string | undefined;
     if (useTranscript && engine === "model") {
       const slice = selectTranscript(payload.history, { lastTurns: context.lastTurns, maxChars: context.maxChars, pinned: taskMessages });
-      transcript = [
-        ...slice.summaries.map((summary) => `Summary of earlier conversation:\n${summary}`),
-        ...slice.messages.map((message) => `${message.role}: ${messageText(message)}`),
-      ].join("\n\n");
+      // The task is its own prompt section, so the pinned task messages are not repeated here.
+      transcript = renderTranscript({ ...slice, pinned: [] });
     }
     const answer = useAnswer ? finalAnswer(payload.history) : undefined;
     const signal = hook.signal;

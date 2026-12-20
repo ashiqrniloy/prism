@@ -67,7 +67,8 @@ export function createJudgePanel<TInput = unknown, TExpected = unknown>(
       input.signal?.throwIfAborted();
       const successes = verdicts.filter((verdict) => verdict.status === "scored");
       const failedJudges = judges.length - successes.length;
-      if (successes.length < judges.length / 2) {
+      // Quorum is more than half: a two-judge panel needs both, a three-judge panel two.
+      if (successes.length <= judges.length / 2) {
         throw fail(`panel quorum failed: ${failedJudges} of ${judges.length} judges failed`);
       }
       let score: number;

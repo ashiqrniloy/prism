@@ -288,6 +288,20 @@ Every mechanism that brings long-term memory to the agent before it asks now sit
 | a preset's `inject`, `rules`, `cues` | top-level fields a host field replaced whole | `delivery.priming.<field>`: a host's `delivery.priming.<field>` replaces that one field; `delivery.priming: false` replaces them all; `preset.overridden` names `delivery.priming.<field>` |
 | — | — | new: `ltm.delivery.priming.scope` (the scope pre-activation block, default on, `maxTokens` 400), `ltm.delivery.priming.exemplar` (default `false`), `ltm.delivery.priming: false` (every mechanism off and the `priming` activation term 0), recall option `primed`, error code `priming_fields_moved` |
 
+## Sleep replaces `memory:maintain` (plan 221 Task 2)
+
+The forgetting pass (strength-based archive, capacity eviction and duplicate merge) is now Sleep's `forget` job, run
+by the `sleep` component (system README `## Sleep`). `memory:maintain` and `maintain()` are retired with no alias.
+
+| Removed or changed | Was | Migration |
+| --- | --- | --- |
+| command `memory:maintain { scope? }` | one maintenance pass | turn the `sleep` component on (`sleep: {}`) and run `memory:sleep { jobs: ["forget"], scopes?: [resourceId] }`. The old command answers `{ ok: false, reason: "maintain_retired", hint }` |
+| `MemoryFabric.maintain(options)` (`createLongTermMemory().maintain()`) | the same pass from the library | `sleep({ jobs: ["forget"], scopes? })`; the counts are in `report.jobs.forget.detail` (`archived`, `merged`, `evicted`, `overBudget`). `maintain()` rejects with `MemorySystemError` `maintain_retired` |
+| types `MemoryFabricMaintainOptions`, `MemoryFabricMaintenanceReport` | the pass's options and report | `SleepOptions`, `SleepReport` |
+| `memory.system.sleep()` | rejected with `not_available_yet` | runs one Sleep pass; rejects with `component_off` unless `ltm` and `sleep` are on. The `not_available_yet` code is removed |
+| a headless `{ kind: "command", command: "memory:maintain" }` target | the nightly pass | `{ kind: "command", command: "memory:sleep", input: {} }` |
+| — | — | new: config `sleep.model`, `sleep.maxModelCalls` (40), `sleep.maxMillis` (600,000), `sleep.jobs`; event `memory.sleep.completed`; error codes `sleep_in_progress`, `sleep_scope_unknown`, `sleep_job_unknown`, `maintain_retired`; memory-core `ScopeCounterName` `"changes"` (advanced by every store write) and `VectorStore.scopeMarks` |
+
 ## Observational memory → `@arnilo/prism-memory-system`
 
 Plan 216 Task 4 (owner decision 2026-11-08) moved the session tiers into the memory system, under the component names of the memory model (STM → WM → rehearsal → LTM). WM was later removed (plan 218.4): the `wm` key, `wm.*`, `stm`/`wm` `.instruction` for WM, `memory:session:model { wm }` and the `wmModel` state field below are retired, and a `wm` key fails closed ([migration.md](migration.md)). There is no alias: a manifest or host config that still names `@arnilo/prism-memory-observational` fails closed with the loader's own `package_missing` or `import_failed` error, which names the package. The old name was never published.

@@ -63,6 +63,7 @@ async function fakeHooks(config: HooksJsonConfig) {
     },
     status: { note: (_level: string, message: string) => void notes.push(message) },
     credentials: { resolve: async () => undefined },
+    onDispose: () => undefined,
   } as unknown as PackageAPI<HooksJsonConfig>;
   await compileHooks(prism, { allowCommands: "all" });
   const fire = async (name: string, payload: unknown, sessionId: string): Promise<unknown> => {

@@ -1,0 +1,270 @@
+{
+  "kind": "220.1-frontiermemory-job",
+  "plan": "220.1",
+  "task": 12,
+  "offline": false,
+  "jobId": "220.1-m41p.sv.frontiermemory.RT",
+  "attemptId": "220.1-m41p.sv.frontiermemory.RT@2",
+  "arm": "RT",
+  "models": {
+    "answer": "opencode-go/subq-savant-1.4-free",
+    "worker": "opencode-go/subq-savant-1.4-free"
+  },
+  "maxInputTokens": 100000000,
+  "usageSource": "wire-proxy",
+  "protocol": "49aefc15891cb4264ae97c8d0cee43246f5d5861fd8f55410fea08608d0deb64",
+  "productHash": "3c3bae69b28b2b50fce991bffbf3667eaa47be3aa265c10f586759011418f161",
+  "pin": {
+    "commit": "e3fb91b76776749453a21169e209b81a6af5406b",
+    "tasks": "letta-ai/frontier-memory@v1.2",
+    "corpus": "v1.2",
+    "corpusDigest": "5ae336b7354a4cf32be050ac2ccb30c5df7d7e10279a77a65b7d2d9a9794cc60"
+  },
+  "corpusFiles": 40,
+  "tasks": [
+    "automationbench-marketing-content-gap-analysis",
+    "automationbench-sales-chatgpt-proposal-customization",
+    "automationbench-sales-partnership-contract",
+    "awilix-release-tier-explicit",
+    "awilix-release-tier-implicit",
+    "build-word2vec-pipeline",
+    "cattrs-compositional-changelog",
+    "cookie-store-compositional-changelog",
+    "customer-delivery-contextual-preferences",
+    "dapt-intrusion-detection-workflow-learning",
+    "enterpriseops-csm-26d1b04a",
+    "enterpriseops-teams-2725d17f"
+  ],
+  "attempts": 1,
+  "status": "completed",
+  "inputTokens": 42764557,
+  "cacheReadTokens": 20150656,
+  "outputTokens": 1291363,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "usageEstimatedExchanges": 0,
+  "learn": {
+    "trajectories": 40,
+    "chunks": 799,
+    "calls": 799,
+    "inputTokens": 42406671,
+    "outputTokens": 136542,
+    "resumedAt": 19
+  },
+  "learnMechanisms": {
+    "requests": 569,
+    "memoryBlockRequests": 569,
+    "triggerBlocks": 0,
+    "triggerFires": 0,
+    "raised": 0,
+    "cautionBlocks": 0,
+    "proceduresDelivered": 0,
+    "primedItems": 0,
+    "rulesItems": 15,
+    "memoryToolCalls": 99,
+    "recallCalls": 3,
+    "lessonWrites": 0,
+    "asks": 0,
+    "captureAsks": 0,
+    "stmObservations": 677,
+    "stmErrors": 61,
+    "rehearsalPasses": 21,
+    "rehearsalWrites": {
+      "preference": 10,
+      "fact": 38,
+      "episode": 10,
+      "decision": 6,
+      "trigger": 6,
+      "procedure": 2
+    }
+  },
+  "store": {
+    "sqliteSha256": "006c78949bf310162d97a6d52a4927206c910c4905eaeb84962875355d37db6f"
+  },
+  "score": {
+    "passed": 2,
+    "valid": 12,
+    "invalid": 0,
+    "tasks": {
+      "letta-ai/automationbench-marketing-content-gap-analysis": {
+        "passed": 0,
+        "valid": 1,
+        "invalid": 0
+      },
+      "letta-ai/automationbench-sales-chatgpt-proposal-customization": {
+        "passed": 0,
+        "valid": 1,
+        "invalid": 0
+      },
+      "letta-ai/automationbench-sales-partnership-contract": {
+        "passed": 1,
+        "valid": 1,
+        "invalid": 0
+      },
+      "letta-ai/awilix-release-tier-explicit": {
+        "passed": 0,
+        "valid": 1,
+        "invalid": 0
+      },
+      "letta-ai/awilix-release-tier-implicit": {
+        "passed": 0,
+        "valid": 1,
+        "invalid": 0
+      },
+      "letta-ai/build-word2vec-pipeline": {
+        "passed": 0,
+        "valid": 1,
+        "invalid": 0
+      },
+      "letta-ai/cattrs-compositional-changelog": {
+        "passed": 0,
+        "valid": 1,
+        "invalid": 0
+      },
+      "letta-ai/cookie-store-compositional-changelog": {
+        "passed": 0,
+        "valid": 1,
+        "invalid": 0
+      },
+      "letta-ai/customer-delivery-contextual-preferences": {
+        "passed": 0,
+        "valid": 1,
+        "invalid": 0
+      },
+      "letta-ai/dapt-intrusion-detection-workflow-learning": {
+        "passed": 0,
+        "valid": 1,
+        "invalid": 0
+      },
+      "letta-ai/enterpriseops-csm-26d1b04a": {
+        "passed": 1,
+        "valid": 1,
+        "invalid": 0
+      },
+      "letta-ai/enterpriseops-teams-2725d17f": {
+        "passed": 0,
+        "valid": 1,
+        "invalid": 0
+      }
+    }
+  },
+  "trials": [
+    {
+      "trial": "automationbench-marketing-conten__3Q5XSPN",
+      "task": "letta-ai/automationbench-marketing-content-gap-analysis",
+      "reward": 0,
+      "valid": true,
+      "passed": false,
+      "exception": null
+    },
+    {
+      "trial": "automationbench-sales-chatgpt-pr__sy3jrkb",
+      "task": "letta-ai/automationbench-sales-chatgpt-proposal-customization",
+      "reward": 0,
+      "valid": true,
+      "passed": false,
+      "exception": null
+    },
+    {
+      "trial": "automationbench-sales-partnershi__thtSekv",
+      "task": "letta-ai/automationbench-sales-partnership-contract",
+      "reward": 1,
+      "valid": true,
+      "passed": true,
+      "exception": null
+    },
+    {
+      "trial": "awilix-release-tier-explicit__UmxBSas",
+      "task": "letta-ai/awilix-release-tier-explicit",
+      "reward": 0,
+      "valid": true,
+      "passed": false,
+      "exception": null
+    },
+    {
+      "trial": "awilix-release-tier-implicit__z8xgVTW",
+      "task": "letta-ai/awilix-release-tier-implicit",
+      "reward": 0,
+      "valid": true,
+      "passed": false,
+      "exception": null
+    },
+    {
+      "trial": "build-word2vec-pipeline__FzovMrB",
+      "task": "letta-ai/build-word2vec-pipeline",
+      "reward": 0,
+      "valid": true,
+      "passed": false,
+      "exception": null
+    },
+    {
+      "trial": "cattrs-compositional-changelog__ZNVer8f",
+      "task": "letta-ai/cattrs-compositional-changelog",
+      "reward": 0,
+      "valid": true,
+      "passed": false,
+      "exception": null
+    },
+    {
+      "trial": "cookie-store-compositional-chang__ZsiGwnc",
+      "task": "letta-ai/cookie-store-compositional-changelog",
+      "reward": 0,
+      "valid": true,
+      "passed": false,
+      "exception": null
+    },
+    {
+      "trial": "customer-delivery-contextual-pre__CXSdTuA",
+      "task": "letta-ai/customer-delivery-contextual-preferences",
+      "reward": 0,
+      "valid": true,
+      "passed": false,
+      "exception": null
+    },
+    {
+      "trial": "dapt-intrusion-detection-workflo__4iaR5iK",
+      "task": "letta-ai/dapt-intrusion-detection-workflow-learning",
+      "reward": 0,
+      "valid": true,
+      "passed": false,
+      "exception": null
+    },
+    {
+      "trial": "enterpriseops-csm-26d1b04a__ubzFJnj",
+      "task": "letta-ai/enterpriseops-csm-26d1b04a",
+      "reward": 1,
+      "valid": true,
+      "passed": true,
+      "exception": null
+    },
+    {
+      "trial": "enterpriseops-teams-2725d17f__zus45n8",
+      "task": "letta-ai/enterpriseops-teams-2725d17f",
+      "reward": 0,
+      "valid": true,
+      "passed": false,
+      "exception": null
+    }
+  ],
+  "mechanisms": {
+    "requests": 273,
+    "memoryBlockRequests": 273,
+    "triggerBlocks": 0,
+    "triggerFires": 0,
+    "raised": 0,
+    "cautionBlocks": 0,
+    "proceduresDelivered": 0,
+    "primedItems": 0,
+    "rulesItems": 84,
+    "memoryToolCalls": 15,
+    "recallCalls": 9,
+    "lessonWrites": 0,
+    "asks": 0,
+    "captureAsks": 0,
+    "stmObservations": 209,
+    "stmErrors": 19,
+    "rehearsalPasses": 0,
+    "rehearsalWrites": {}
+  },
+  "seconds": 26673
+}

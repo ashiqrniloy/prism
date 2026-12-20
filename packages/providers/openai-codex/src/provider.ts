@@ -72,7 +72,6 @@ export function createOpenAICodexProvider(options: OpenAICodexProviderOptions = 
       ? openAICodexApiKey({
           credential: options.credential,
           ...(options.credentialSource ? { slot: options.credentialSource } : {}),
-          ...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
           ...(options.fetch ? { fetch: options.fetch } : {}),
         })
       : undefined);

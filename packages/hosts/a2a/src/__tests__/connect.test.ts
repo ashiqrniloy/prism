@@ -260,6 +260,19 @@ describe("connectA2A", () => {
     await blocking.dispose();
   });
 
+  test("a stream frame over limits.maxFrameBytes fails a2a_transport (plan 262 Task 2)", async () => {
+    const peer = servePeer(await textAgent());
+    const small = await connectA2A({ url: peer.base, token: TOKEN_REF }, { allowLoopback: true, limits: { maxFrameBytes: 64 } });
+    const session = await small.session();
+    // Before plan 262 a frame had no cap of its own, only the whole-stream byte and event bounds.
+    const events = await collect(session.stream("go"));
+    expect(events.at(-1)).toMatchObject({
+      type: "run.failed",
+      error: { code: "a2a_transport", message: "Stream frame exceeds maxFrameBytes" },
+    });
+    await small.dispose();
+  });
+
   test("unsupported_members_fail_typed", async () => {
     const peer = servePeer(await textAgent());
     const remote = await connectA2A({ url: peer.base, token: TOKEN_REF }, { allowLoopback: true });

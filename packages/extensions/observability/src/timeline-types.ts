@@ -175,6 +175,10 @@ export interface ExecutionTimeline {
   readonly cacheHitRate?: number;
   /** Flat ordered step array. Tree via parentId. */
   readonly steps: readonly ExecutionStep[];
+  /** True when steps past `maxSteps` were dropped; absent otherwise. */
+  readonly truncated?: true;
+  /** Number of steps dropped past `maxSteps`; present only with `truncated`. */
+  readonly droppedSteps?: number;
   /** Steps grouped by origin: agent first, then sub-agent. Present only when some step carries an origin. */
   readonly byOrigin?: readonly TimelineOriginGroup[];
   /** Per-turn trace (turn number, timing, attempts, stop reason); absent for workflow timelines. */
@@ -193,7 +197,7 @@ export interface TimelineProjectionOptions {
   readonly content?: TimelineContentPolicy;
   /** Secret redactor; required when content is not `"metadata"`. */
   readonly redactor?: SecretRedactor;
-  /** Maximum steps before the projector fails closed. Default 1,000; hard 10,000. */
+  /** Maximum steps kept; later steps are counted in `droppedSteps` and the timeline is `truncated`. Default 1,000. */
   readonly maxSteps?: number;
   /** Maximum bytes per step I/O field. Default 16,384; hard 262,144. */
   readonly maxStepIoBytes?: number;

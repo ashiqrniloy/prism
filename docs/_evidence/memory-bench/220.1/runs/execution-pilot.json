@@ -1,0 +1,93 @@
+{
+  "kind": "220.1-m41-run",
+  "journal": {
+    "campaignId": "campaign-9ba520207e61",
+    "status": "finished",
+    "ceiling": 400000000,
+    "spend": 18403897,
+    "attempts": [
+      {
+        "attemptId": "220.1-m41p.h55.acquisition.RT@1",
+        "jobId": "220.1-m41p.h55.acquisition.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 5021772
+      },
+      {
+        "attemptId": "220.1-m41p.h55.scale.RT@1",
+        "jobId": "220.1-m41p.h55.scale.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 1531463
+      },
+      {
+        "attemptId": "220.1-m41p.sv.enforcement.RT@1",
+        "jobId": "220.1-m41p.sv.enforcement.RT",
+        "status": "abandoned",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 5391659
+      },
+      {
+        "attemptId": "220.1-m41p.sv.scale.RT@1",
+        "jobId": "220.1-m41p.sv.scale.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 5013842
+      },
+      {
+        "attemptId": "220.1-m41p.sv.enforcement.RT@2",
+        "jobId": "220.1-m41p.sv.enforcement.RT",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 1445161
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "220.1-m41p.h55.scale.RT",
+      "attemptId": "220.1-m41p.h55.scale.RT@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 1531463
+    },
+    {
+      "id": "220.1-m41p.h55.acquisition.RT",
+      "attemptId": "220.1-m41p.h55.acquisition.RT@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 5021772
+    },
+    {
+      "id": "220.1-m41p.sv.scale.RT",
+      "attemptId": "220.1-m41p.sv.scale.RT@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 5013842
+    },
+    {
+      "id": "220.1-m41p.sv.enforcement.RT",
+      "attemptId": "220.1-m41p.sv.enforcement.RT@1",
+      "status": "transient-retry",
+      "cause": "transient",
+      "usageComplete": true,
+      "charged": 5391659
+    },
+    {
+      "id": "220.1-m41p.sv.enforcement.RT",
+      "attemptId": "220.1-m41p.sv.enforcement.RT@2",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 1445161
+    }
+  ]
+}

@@ -12,6 +12,7 @@ import { join } from "node:path";
 import type { ContextDraft, HookContext } from "@arnilo/prism";
 import { createMemoryVectorStore, type VectorStore } from "@arnilo/prism-memory-system/core";
 import { createLongTermMemory, createMemory } from "../../../index.js";
+import { forgetPass } from "../../__tests__/forget-pass.js";
 import { resolveLifecycleConfig } from "../../config.js";
 import { createFabricContext } from "../../context.js";
 import { createFabricLifecycle } from "../../lifecycle/index.js";
@@ -44,6 +45,8 @@ interface HarnessOptions {
   readonly capacityNotes?: number;
   readonly writeFile?: CreateFabricRulesOptions["writeFile"];
   readonly vectorStore?: VectorStore;
+  /** Rows per metadata page the store returns, whatever the scan asks for (to test paging without 500 notes). */
+  readonly pageLimit?: number;
 }
 
 function harness(input: HarnessOptions = {}) {
@@ -75,7 +78,7 @@ function harness(input: HarnessOptions = {}) {
           options: resolved,
           scanMetadata: (query) => {
             scans += 1;
-            return scanMetadata(query);
+            return scanMetadata(input.pageLimit === undefined ? query : { ...query, limit: input.pageLimit });
           },
           ...(input.writeFile === undefined ? {} : { writeFile: input.writeFile }),
         });
@@ -126,6 +129,17 @@ describe("standing rules (plan 188.5 Task 1, plan 209 Task 3)", () => {
     assert.deepEqual(block?.metadata?.itemIds, [middle.id, pinned.id, strong.id, weak.id]);
   });
 
+  it("rules_rank_every_scanned_page_not_only_the_first", async () => {
+    // A store's pages come in thread and id order, not by strength: the strongest rule may sit on a later page.
+    const { fabric, projection } = harness({ pageLimit: 1 });
+    const weak = await fabric.remember({ kind: "fact", content: "weak fact" });
+    const strong = await fabric.remember({ kind: "procedure", content: "strong procedure", promotion: explicit(1) });
+    const pinned = await fabric.remember({ kind: "fact", content: "pinned fact" });
+    await fabric.pin(pinned.id);
+    const block = await rulesBlock(projection);
+    assert.deepEqual(block?.metadata?.itemIds, [pinned.id, strong.id, weak.id], "every page is ranked, pinned then by strength");
+  });
+
   it("rules_is_byte_identical_across_turns_without_trigger", async () => {
     const { fabric, projection, scans } = harness();
     await fabric.remember({ kind: "fact", content: "one fact" });
@@ -172,7 +186,7 @@ describe("standing rules (plan 188.5 Task 1, plan 209 Task 3)", () => {
     assert.ok(beforeMaintenance);
     content = beforeMaintenance.content;
     for (const note of notes) assert.ok(content.includes(note.id));
-    const report = await maintained.fabric.maintain();
+    const report = await forgetPass(maintained.fabric);
     assert.equal(report.evicted, 2);
     const afterMaintenance = await rulesBlock(maintained.projection);
     assert.ok(afterMaintenance);

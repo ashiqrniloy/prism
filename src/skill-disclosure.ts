@@ -1,5 +1,5 @@
-import { estimateTextBytes } from "./models/estimate.js";
 import type { Message, Skill } from "./contracts.js";
+import { estimateTextBytes } from "./models/estimate.js";
 
 export type SkillsDisclosure = "progressive" | "eager";
 
@@ -113,11 +113,20 @@ export function skillPromptText(skill: Skill, context: SkillRenderContext = {}):
   return skillCatalogLine(skill, context.catalog?.maxDescriptionBytes ?? DEFAULT_MAX_SKILL_DESCRIPTION_BYTES);
 }
 
-/** One catalog line; descriptions are truncated, never rejected, so a skill cannot fail a run. */
+/** Whitespace runs plus control, format and line/paragraph separators (`Cc`, `Cf`, `Zl`, `Zp`). */
+const CATALOG_BREAK_RE = /[\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu;
+
+/** Collapse every break-like run to one space, so catalog text stays on one line (plan 253 Task 12). */
+function oneLine(text: string): string {
+  return text.replace(CATALOG_BREAK_RE, " ").trim();
+}
+
+/** One catalog line; descriptions are truncated, never rejected, so a skill cannot fail a run.
+ *  Name and description are collapsed to one line first: a skill cannot add lines to the catalog. */
 function skillCatalogLine(skill: Skill, maxBytes: number): string {
-  const raw = skill.description?.trim() || EMPTY_SKILL_DESCRIPTION;
+  const raw = oneLine(skill.description ?? "") || EMPTY_SKILL_DESCRIPTION;
   const description = estimateTextBytes(raw) > maxBytes ? truncateUtf8Bytes(raw, maxBytes) : raw;
-  return `- ${skill.name}: ${description}`;
+  return `- ${oneLine(skill.name)}: ${description}`;
 }
 
 export function skillMessages(skills: readonly Skill[] | undefined, context: SkillRenderContext = {}): Message[] {

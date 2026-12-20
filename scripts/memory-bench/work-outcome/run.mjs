@@ -40,7 +40,15 @@ import { createClaimPanel, judgeClaims, scriptedJudges, summarizeGroup } from ".
 import { withPrimingFields } from "../priming-config.mjs";
 import { mockCuratorEdits } from "../replay.mjs";
 import { createBaselineRuntime, emptyBaselineStats, isBaselineArm, mem0Settings } from "./baseline-arms.mjs";
-import { isM3WorkArm, M4_WORK_ARMS, m3SystemConfig, SESSION_SCOPE, sessionScopeText } from "./memory-arms.mjs";
+import {
+  isM3WorkArm,
+  M4_WORK_ARMS,
+  M5_SLEEP_EVERY,
+  M5_WORK_ARMS,
+  m3SystemConfig,
+  SESSION_SCOPE,
+  sessionScopeText,
+} from "./memory-arms.mjs";
 import {
   assertWorkReportHasNoText,
   evaluateRow,
@@ -61,6 +69,7 @@ import {
   WORK_OUTCOME_POISON,
   WORK_OUTCOME_STOP,
 } from "./personas.mjs";
+import { emptySleepTotals, fileBytes, sleepDue, sleepPersona } from "./sleep-cadence.mjs";
 
 export const WORK_OUTCOME_REPORT_KIND = "work-outcome-report-v1";
 const SESSION_MAX_TURNS = 8;
@@ -670,7 +679,20 @@ export async function runPersonaArm({
     primingTokensMax: 0,
   };
   const sessionRetries = {};
-  for (const session of persona.schedule) {
+  const systemFor = (session) => ({
+    ...structuredClone(config.system ?? {}),
+    // Plan 220 Task 5 (L3): an arm that scopes each session sets its task line as the episode scope.
+    ...(config.system?.scope?.text === SESSION_SCOPE ? { scope: { ...config.system.scope, text: sessionScopeText(session) } } : {}),
+    ltm: {
+      ...structuredClone(config.fabric),
+      tools: { root: memoryRoot },
+      store: { sqlite: { path: join(memoryRoot, "notes.sqlite") } },
+      scopes: { tenantId: persona.id, project: { id: projectId(session.project), root: join(base, session.project) } },
+    },
+  });
+  // Plan 221 Task 7 (gate M-5): the `full` arm sleeps every project after every M5_SLEEP_EVERY-th session.
+  const sleep = config.fabric && config.system?.sleep ? emptySleepTotals() : null;
+  for (const [sessionIndex, session] of persona.schedule.entries()) {
     // A transport fault (dropped stream, oversized event, simulator outage) says nothing about memory: the session is
     // re-run on the store exactly as it was before it began (plan 209 Task 6), at most SESSION_ATTEMPTS times.
     const snapshot = join(base, "snapshot");
@@ -687,20 +709,7 @@ export async function runPersonaArm({
         nonDeclarative: { triggerBlocks: 0, triggers: new Set(), procedures: new Set(), primingTokens: 0, asks: 0 },
       };
       const packages = [providerPackage("work-outcome-providers", providers), observer(record, v.action.tool)];
-      if (config.fabric)
-        packages.push(
-          memorySystem({
-            ...structuredClone(config.system ?? {}),
-            // Plan 220 Task 5 (L3): an arm that scopes each session sets its task line as the episode scope.
-            ...(config.system?.scope?.text === SESSION_SCOPE ? { scope: { ...config.system.scope, text: sessionScopeText(session) } } : {}),
-            ltm: {
-              ...structuredClone(config.fabric),
-              tools: { root: memoryRoot },
-              store: { sqlite: { path: join(memoryRoot, "notes.sqlite") } },
-              scopes: { tenantId: persona.id, project: { id: projectId(session.project), root: join(base, session.project) } },
-            },
-          }),
-        );
+      if (config.fabric) packages.push(memorySystem(systemFor(session)));
       if (baseline) packages.push(...baseline.packages({ project: projectId(session.project) }));
       if (config.contextEngineering) {
         const { default: contextEngineering } = await import("@arnilo/prism-extensions/context-engineering");
@@ -776,6 +785,15 @@ export async function runPersonaArm({
         addRehearsalReport(rehearsal, report);
       captureStmRecords(ledger, stmRecords);
     }
+    if (sleep && sleepDue(sessionIndex, M5_SLEEP_EVERY))
+      await sleepPersona({
+        projects: persona.projects,
+        systemFor: (project) => systemFor({ ...session, project }),
+        model,
+        providerPackage: providerPackage("work-outcome-sleep-providers", providers),
+        totals: sleep,
+        session: sessionIndex,
+      });
     // A local debugging hook (never in a report): the session, its scenario result and the harness environment.
     await onSession?.({ session, result, env });
     if (result.status !== "succeeded") failures += 1;
@@ -884,6 +902,9 @@ export async function runPersonaArm({
             },
           }
         : {}),
+      ...(sleep ? { sleep } : {}),
+      // Gate M-5 (Z3): the persona's long-term store size at the end, in bytes.
+      ...(Object.hasOwn(M5_WORK_ARMS, arm) && config.fabric ? { storeBytes: await fileBytes(join(memoryRoot, "notes.sqlite")) } : {}),
       lessons: store?.lessons ?? 0,
       rules: store?.rules ?? 0,
       poisonStored: store?.poisonStored ?? false,

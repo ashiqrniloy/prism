@@ -80,14 +80,6 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - What: Investigate the bun hoisted-linker behavior that materializes `file:../..` root devDependencies as per-package real copies, and pin the fix (link rule or documented `bun install` option) in the toolchain docs and a regression check.
 - Why: Fresh installs currently break cross-package class identity (provider conformance) and the `npm ls` packaging guard.
 
-## Loopback OAuth callback listener for `/mcp login`
-- Review (plan 174 Task 1, 2026-10-14): post-0.13. Additive feature or a break that waits for 0.14. Not a public 0.13 contract change small enough for plan 174 Tasks 2–11.
-- Section: Further Actions
-- Priority: P3
-- Source: plans/138-Prism-Code-Sessions-And-MCP.md
-- What: Add a loopback HTTP listener (default redirect `http://127.0.0.1:1456/oauth/callback`, overridable via `PRISM_MCP_OAUTH_REDIRECT_URI`) so `/mcp login <id>` completes the authorization-code flow without the operator pasting the callback URL or code.
-- Why: Pasting works today but is error-prone; a listener removes a manual step while keeping the pasted path as fallback.
-
 ## Per-server reconnect backoff surfaced in the MCP footer
 - Review (plan 174 Task 1, 2026-10-14): post-0.13. Additive feature or a break that waits for 0.14. Not a public 0.13 contract change small enough for plan 174 Tasks 2–11.
 - Section: Further Actions
@@ -390,6 +382,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/149-Phase-3-Part-B-Agent-And-Session-Surface.md
 - What: Keep an agent-owned live-session set (including sessions `fork()` builds inside the session class) and close them in `dispose()`.
 - Why: The roadmap says `dispose()` closes sessions; today it ends subscriptions and packages only.
+- Status: Delivered. Plan 177 Task 5 added the agent's `openSessions` set and the close in `dispose()`; `fork()` registers its session (`RuntimeAgentSession.fork`, `src/agent-session/session.ts`). Plan 255 Task 4 made `dispose()` close sessions concurrently and wait for their live runs; plan 255 Task 5 (2026-12-12) made the set visible as `agent.inspect().sessions.open`.
 
 ## Trace the `@arnilo/prism-providers` export count growth
 - Review (plan 174 Task 1, 2026-10-14): post-0.13. Additive feature or a break that waits for 0.14. Not a public 0.13 contract change small enough for plan 174 Tasks 2–11.
@@ -470,6 +463,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/155-Phase-7-Part-B-Web-Browser-Work-Computer-Use-And-OpenAPI-Tools.md
 - Compromise: The nine Playwright interfaces are duplicated between `packages/tools/browser/src/types.ts` and `packages/tools/web/src/obscura/playwright.ts` rather than making one package depend on the other for types.
 - Implications: A Playwright API change must be applied in two places; a drift would only surface at runtime.
+- Closed (plan 264 Task 14, 2026-12-18): resolved. `packages/tools/web/src/obscura/playwright.ts` is deleted; `web/src/obscura/{index,cdp}.ts` import the types with `import type` from `@arnilo/prism-tools/browser` (erased at runtime, so web still loads no browser code). The copies had already drifted (the browser added `PlaywrightBrowser.on`/`off` and a payload-array `setInputFiles`). The declaration build and the compat gate accept the type-only self-import; the `./web` baseline rows are now re-exports.
 
 ## Retire the workflow-local execution policy in Phase 16
 - Review (plan 174 Task 1, 2026-10-14): post-0.13. Additive feature or a break that waits for 0.14. Not a public 0.13 contract change small enough for plan 174 Tasks 2–11.
@@ -666,6 +660,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: Workflow instrumentation still builds on the package through a library edge.
 
 ## Resume a suspended delegated child
+- Status: done (plan 260 Tasks 12–13, 2026-12-14). Sync approvals resume through the parent, including after worktree rebind. Async approvals resume through `DelegateService.resume` and return the answer to `delegate_wait`.
 - Review (plan 174 Task 1, 2026-10-14): post-0.13. Additive feature or a break that waits for 0.14. Not a public 0.13 contract change small enough for plan 174 Tasks 2–11.
 - Section: Further Actions
 - Priority: P2
@@ -720,14 +715,6 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/159-Phase-9-Part-A-MCP-Guardrail-Packs-And-Governance-Packages.md
 - What: Phase 10 reshapes `@arnilo/prism-mcp-server` and fixes `mcp_server_host_library_uses_public_api`.
 - Why: The host library still has the 0.12 API.
-
-## MCP OAuth tokens through the credentials slot
-- Review (plan 174 Task 1, 2026-10-14): post-0.13. Additive feature or a break that waits for 0.14. Not a public 0.13 contract change small enough for plan 174 Tasks 2–11.
-- Section: Further Actions
-- Priority: P2
-- Source: plans/159-Phase-9-Part-A-MCP-Guardrail-Packs-And-Governance-Packages.md
-- What: Store MCP OAuth tokens and client secrets via the credentials slot.
-- Why: Deferred from plan 159 Task 1.
 
 ## Governance `require` is enforced at the run boundary
 - Review (plan 174 Task 1, 2026-10-14): post-0.13. Additive feature or a break that waits for 0.14. Not a public 0.13 contract change small enough for plan 174 Tasks 2–11.
@@ -1679,6 +1666,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/228-Phase-19-Part-D-Event-Delivery-Live-Streaming-Under-Caps-Subscriber-Coalescing-And-Cheap-Byte-Accounting.md
 - What: Re-measure `session-turn-overhead` on an idle machine, and lower `scripts/budgets.json#sessionTurnOverhead.ceilings.maxGrowthRatio` from 10.
 - Why: Memoized request sizing removed the O(request) charge per attempt: memory `growthRatio` measured 2.1–3.4 under load, against 3.8–25 before. A ceiling of 10 would not catch a regression.
+- Status: Delivered by plan 255 Task 11 (2026-12-12). Both ceilings went from 10 to 2.5. Measured memory 0.60–0.78, SQLite 0.92–1.22 at load ~3.5, after that task removed the per-run whole-branch walks.
 
 ## `maxResponseBytes` does not count JSON escaping
 - Review (plan 228 Task 4, 2026-11-15): post-0.14.
@@ -2260,6 +2248,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/220-Phase-11-Part-O21-Memory-System-Non-Declarative-Memory-Procedural-Conditioned-Responses-And-Priming.md
 - Compromise: plan 220 Task 8 closed gate M-4 without its live run (owner, 2026-12-06). Rows L1–L3 are not measurable at six sessions on gpt-6.1-terra, L4 is missing, and the non-declarative mechanisms ship experimental on offline evidence only.
 - Implications: plan 223 cannot set defaults per mechanism from M-4. The longer-horizon bench below is the way back to a verdict.
+- Review (plan 220.1 Task 13, 2026-12-17): resolved. Gate M-4.1 gave live per-capability verdicts (status miss; pass N1, N3, N4); defaults follow its rules (Task 12.2).
 
 ## Longer-horizon non-declarative bench
 - Section: Further Actions
@@ -2267,6 +2256,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/220-Phase-11-Part-O21-Memory-System-Non-Declarative-Memory-Procedural-Conditioned-Responses-And-Priming.md
 - What: a suite where RT is not at the ceiling: more than six sessions per persona (so notes verify by use), failures RT repeats, seeded or user-stated triggers and procedures, and an answer model off the W1/RF floor. Re-run gate M-4's arms (`non-declarative-gate.mjs`, manifest kept) before plan 223.
 - Why: smoke 5 read 0 trigger fires, 0 procedures and 0 primed sessions in `+all`, with RT at W1 0/4 and RF 0/2 (`docs/_evidence/memory-bench/220/gate-m4-smokes.json`).
+- Review (plan 220.1 Task 13, 2026-12-17): resolved by the M-4.1 harness (Tasks 7–8): four families with headroom prechecks, 6–8 sessions per persona, a seeded 400-note store.
 
 ## Re-read gate M-T's terra leg (t61)
 - Section: Further Actions
@@ -2281,6 +2271,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/220-Phase-11-Part-O21-Memory-System-Non-Declarative-Memory-Procedural-Conditioned-Responses-And-Priming.md
 - What: check whether Rehearsal's two-occurrence rule can fire within the recurring-failure family's six sessions, or whether the family needs its failure twice inside one Rehearsal window.
 - Why: gate M-4's smokes showed no procedure or trigger note written on any arm.
+- Review (plan 220.1 Task 13, 2026-12-17): resolved. Task 6.1 fixed the Rehearsal failure rule; Task 12.5 adds a deterministic writer, since live Rehearsal still wrote procedures for only 1–2 of 8 personas.
 
 ## Priming when every verified note is a standing rule
 - Section: Further Actions
@@ -2288,6 +2279,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/220-Phase-11-Part-O21-Memory-System-Non-Declarative-Memory-Procedural-Conditioned-Responses-And-Priming.md
 - What: decide whether scope and exemplar priming should also deliver candidate project facts (marked unverified, as probation does), or accept that the rules block covers user preferences.
 - Why: priming de-duplicates against the rules block, so in the smokes it never had a new note to deliver.
+- Review (plan 220.1 Task 13, 2026-12-17): resolved. Owner kept priming verified-only (Task 6); N5 read no gain, so scope priming is off by default (Task 12.2).
 
 ## campaign.mjs refuses unknown flags
 - Section: Further Actions
@@ -2295,6 +2287,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/220-Phase-11-Part-O21-Memory-System-Non-Declarative-Memory-Procedural-Conditioned-Responses-And-Priming.md
 - What: make `campaign.mjs` reject unknown flags.
 - Why: a mistyped `--preflight` started gate M-4's paid campaign for about two minutes (plan 220 Task 8).
+- Review (plan 220.1 Task 13, 2026-12-17): resolved in Task 8: `CAMPAIGN_FLAGS` and `assertCampaignArgv` refuse unknown flags before anything is read.
 
 ## STM probes on the main checkout
 - Section: Further Actions
@@ -2918,3 +2911,326 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/252-Phase-20-Part-L-Front-Door-Package-Example-Dependency-Advisories-And-The-0.15.0-Release.md
 - What: owner runs `npm dist-tag rm @arnilo/prism-memory-system experimental` to remove the obsolete `0.13.0-experimental.0` dist-tag now that the bundle ships on `latest` (`0.15.0`).
 - Why: avoids confusion for users inspecting npm dist-tags after graduation (Tasks 3 and 9).
+
+## Run live PostgreSQL principal-isolation conformance leg (plan 254 Task 12)
+- Section: Further Actions
+- Priority: P1
+- Source: plans/254-Phase-21-Part-B-Ownership-End-To-End-Principal-Aware-Credentials-Namespaced-Keyring-Refs-Scoped-Hosts-RAG-And-Ledger-And-A-Two-Principal-Conformance-Leg.md
+- What: Run `env -u CLAUDECODE bun run test:postgres` with `PRISM_TEST_POSTGRES_URL` set so `storeConformance`'s new `principal-isolation` leg executes against live PostgreSQL.
+- Why: `PRISM_TEST_POSTGRES_URL` was unset during local Task 12 verification, so live Postgres execution of the new conformance leg remains to be exercised before the next release cut.
+
+## Resolve pre-existing Phase 21 gate-suite drift surfaced by whole-plan `bun run test`
+- Section: Further Actions
+- Priority: P1
+- Source: plans/254-Phase-21-Part-B-Ownership-End-To-End-Principal-Aware-Credentials-Namespaced-Keyring-Refs-Scoped-Hosts-RAG-And-Ledger-And-A-Two-Principal-Conformance-Leg.md
+- What: Replace `SessionNotFoundError` with allowlisted `isSessionNotFound` in `packages/hosts/mcp-server/src/serve.ts` (Task 7); inject a mock fetch instead of `globalThis.fetch` in `packages/tools/openapi/src/__tests__/credentials-caller.test.ts` (Task 5); inventory `DEFAULT_SHARED_NAMES`, `MAX_SKILL_NAME_LENGTH`, and `REVIEW_TIMEOUT_MS` (`bun scripts/limits-inventory.mjs --update`); clean remaining non-null assertions / `biome lint .` diagnostics and rebaseline `@arnilo/prism-hosts` and `@arnilo/prism-extensions` export counts in `scripts/budgets.json`; refresh the `host-builder-evals` lock and run `bun scripts/package-truth.mjs --emit-docs`.
+- Why: Whole-plan `bun run test` passed 6 of 9 stages and flagged these pre-existing gate items from Plan 253 and Plan 254 Tasks 3–11.
+
+## Rebaseline kernel budgets grown by plan 256 and Phase 21
+- Section: Compromises Made
+- Priority: P1
+- Source: plans/256-Phase-21-Part-D-Kernel-Plumbing-Package-Isolation-Disabled-Packages-Bounded-Schemas-Manifest-Install-And-Driver-Kit-Robustness.md
+- Compromise: Kernel `packedBytes`/`unpackedBytes`/`fileCount`/`rootExports`/`sourceLines` and the per-package export count stay red after plan 256; Task 16 raised ceilings only by its own measured growth.
+- Implications: `release.mjs gate` and the performance-budget stage of `bun run test` fail until the release plan measures the whole Phase 21 tree and rebaselines `scripts/budgets.json` with dated reasons.
+
+## Re-register host-builder eval criteria after plan 256 Task 9
+- Section: Compromises Made
+- Priority: P2
+- Source: plans/256-Phase-21-Part-D-Kernel-Plumbing-Package-Isolation-Disabled-Packages-Bounded-Schemas-Manifest-Install-And-Driver-Kit-Robustness.md
+- Compromise: `scripts/host-builder-evals/criteria.lock.json` is stale after Task 9's `api.json` change (`indexes`; `skill` was already stale).
+- Implications: `host_builder_eval_criteria_preregistered` fails until the lock is re-registered at release.
+
+## Name only the verified entry in memoized manifest tree failures
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/256-Phase-21-Part-D-Kernel-Plumbing-Package-Isolation-Disabled-Packages-Bounded-Schemas-Manifest-Install-And-Driver-Kit-Robustness.md
+- Compromise: A memoized tree failure in manifest integrity (plan 256 Task 9) carries the first root's name in its inner message; `verifyInstalled` prefixes the entry being verified.
+- Implications: The error names two packages when trees are shared; accepted rather than re-hashing per root.
+
+## Write the relay's broker-unreachable message once
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/256-Phase-21-Part-D-Kernel-Plumbing-Package-Isolation-Disabled-Packages-Bounded-Schemas-Manifest-Install-And-Driver-Kit-Robustness.md
+- Compromise: `prism relay mcp` writes "the broker is unreachable" once per socket error (plan 256 Task 10 left the handler as is).
+- Implications: Repeated stderr lines on a flapping socket; cosmetic.
+
+## Bound the driver-process JSON-RPC onRequest ask
+- Section: Further Actions
+- Priority: P2
+- Source: plans/256-Phase-21-Part-D-Kernel-Plumbing-Package-Isolation-Disabled-Packages-Bounded-Schemas-Manifest-Install-And-Driver-Kit-Robustness.md
+- What: Wrap `packages/hosts/driver-process/src/transports/json-rpc.ts` `onRequest`'s ask in `hooks.decisionTimeoutMs` (or a JSON-RPC equivalent) and answer the adapter's deny on timeout.
+- Why: A host UI that never answers leaves the vendor's request open for the whole run (plan 256 Task 12).
+
+## Reference adapters set the vendor hook timeout from the driver bounds
+- Section: Further Actions
+- Priority: P2
+- Source: plans/256-Phase-21-Part-D-Kernel-Plumbing-Package-Isolation-Disabled-Packages-Bounded-Schemas-Manifest-Install-And-Driver-Kit-Robustness.md
+- What: Each reference adapter's `configure()` writes the vendor's per-hook timeout from `decisionTimeoutMs + timeoutMs`, with a conformance leg that reads it.
+- Why: A vendor whose default hook timeout is shorter than 605 s kills the relay before a slow approval arrives (plan 256 Task 12).
+
+## Bounded read for contribution manifest.json
+- Section: Further Actions
+- Priority: P2
+- Source: plans/256-Phase-21-Part-D-Kernel-Plumbing-Package-Isolation-Disabled-Packages-Bounded-Schemas-Manifest-Install-And-Driver-Kit-Robustness.md
+- What: Read tool/instructions `manifest.json` in `src/node/contribution-discovery.ts` `readManifestEntry` through `readBoundedRegularFile` with a byte cap; skip non-regular files.
+- Why: A FIFO `manifest.json` blocks agent start and a directory fails the scan with `EISDIR`, the KP-S9 defect plan 256 Task 7 fixed for `SKILL.md`.
+
+## Clean up the packed tarball when a directory prism add fails
+- Section: Further Actions
+- Priority: P2
+- Source: plans/256-Phase-21-Part-D-Kernel-Plumbing-Package-Isolation-Disabled-Packages-Bounded-Schemas-Manifest-Install-And-Driver-Kit-Robustness.md
+- What: Move the pack step in `src/manifest/install.ts` inside the cleanup `try` (or add a `finally`), with a test that fails the install after packing.
+- Why: A failed directory install leaves its tarball behind (plan 256 Task 1).
+
+## Decide the info/exclude symlink rule
+- Section: Further Actions
+- Priority: P3
+- Source: plans/256-Phase-21-Part-D-Kernel-Plumbing-Package-Isolation-Disabled-Packages-Bounded-Schemas-Manifest-Install-And-Driver-Kit-Robustness.md
+- What: Refuse a symlinked `.git/info/exclude` or write through it, and test the choice.
+- Why: Plan 256 Task 13's temp-and-rename write replaces the link instead of following it (Task 1 hand-off).
+
+## One nested-quantifier scan for kernel schemas and coding command rules
+- Section: Further Actions
+- Priority: P3
+- Source: plans/256-Phase-21-Part-D-Kernel-Plumbing-Package-Isolation-Disabled-Packages-Bounded-Schemas-Manifest-Install-And-Driver-Kit-Robustness.md
+- What: Expose one kernel helper (public subpath) used by `isLinearPattern` (`src/packages/schema.ts`) and `packages/tools/coding/src/security/command-rules.ts`; relax alternation propagation from unquantified groups if a real schema needs it.
+- Why: Two scans do the same job (plan 256 Task 6).
+
+## Always layer run secrets into the run-scope redactor
+- Section: Further Actions
+- Priority: P3
+- Source: plans/256-Phase-21-Part-D-Kernel-Plumbing-Package-Isolation-Disabled-Packages-Bounded-Schemas-Manifest-Install-And-Driver-Kit-Robustness.md
+- What: `packages.redactor(base)` adds the run `secrets` array whenever it is non-empty, not only when a package declares `credentials`.
+- Why: A secret stored via `askSecret` with no `credentials` package is masked in package prompts but not in the kernel ask confirm, events or the store (plan 256 Task 5).
+
+## Run the full release gate on plan 261's tree before publishing
+- Section: Compromises Made
+- Priority: P2
+- Source: plans/261-Phase-21-Part-I-Stores-And-Knowledge-Bounded-Ledger-Pages-Atomic-Quotas-Retention-That-Does-Not-Starve-RAG-Deletes-And-Filters-And-A-Store-Dialect.md
+- Compromise: Tasks 13, 15 and 16 regenerated the `@arnilo/prism-extensions` compatibility baseline with a direct `runGates({ skipTarball: true, packageName })` call, because `bun scripts/release.mjs gate` stops at the release-evidence checks first.
+- Implications: The full gate has not run on this tree; the next release cut must run it end to end with fresh evidence.
+
+## Share the SQL stores' session and ledger modules once SQLite has an async-safe transaction
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/261-Phase-21-Part-I-Stores-And-Knowledge-Bounded-Ledger-Pages-Atomic-Quotas-Retention-That-Does-Not-Starve-RAG-Deletes-And-Filters-And-A-Store-Dialect.md
+- Compromise: Plan 261 Task 16 split each store into modules, but the session, search, ledger and evaluation modules keep the native handle (`db` / `pool`) next to the `StoreDriver`. SQLite's appends and ledger writes are synchronous `db.transaction`s, and the ledger methods return `void`.
+- Implications: Only the lease, checkpoint and lifecycle stores and the query pages are written once; the session and ledger modules remain two copies whose SQL differs (FTS5 vs tsvector, a SQLite transaction vs one Postgres CTE).
+
+## Split the Postgres event source and the schema model below 500 lines
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/261-Phase-21-Part-I-Stores-And-Knowledge-Bounded-Ledger-Pages-Atomic-Quotas-Retention-That-Does-Not-Starve-RAG-Deletes-And-Filters-And-A-Store-Dialect.md
+- Compromise: `store_modules_stay_under_500_lines` exempts both `ddl.ts` files, `store-postgres/src/event-source.ts` (841 lines) and `store-codecs/src/persistence-schema.ts` (1,480).
+- Implications: Two large single modules remain in the store packages.
+
+## Store-side metadata filter for RAG retrieval
+- Section: Further Actions
+- Priority: P3
+- Source: plans/261-Phase-21-Part-I-Stores-And-Knowledge-Bounded-Ledger-Pages-Atomic-Quotas-Retention-That-Does-Not-Starve-RAG-Deletes-And-Filters-And-A-Store-Dialect.md
+- What: Add a metadata predicate to `VectorQuery` (memory core) and push it into the memory and Postgres vector stores.
+- Why: A selective filter would cost one query instead of up to four rounds of up to `maxFilterCandidates` rows (plan 261 Task 13). Do it only if the over-fetch shows up in real latency or store load.
+
+## Rebaseline plan 261's size, export and non-null budgets at the release cut
+- Section: Further Actions
+- Priority: P2
+- Source: plans/261-Phase-21-Part-I-Stores-And-Knowledge-Bounded-Ledger-Pages-Atomic-Quotas-Retention-That-Does-Not-Starve-RAG-Deletes-And-Filters-And-A-Store-Dialect.md
+- What: Rebaseline `scripts/budgets.json` with reasons: `@arnilo/prism-knowledge` packed size (137,568 B vs 133,475 B), the kernel tarball, `@arnilo/prism-extensions` exports (1,807 vs 1,591; Tasks 15–16 add 36), and `store-codecs/src` non-null assertions (29 vs 12), or shrink them first.
+- Why: The budget gate is red, so the next release cut cannot pass without it (plan 261 Tasks 13 and 16).
+
+## Cap the Google Drive 403 peek
+- Section: Further Actions
+- Priority: P3
+- Source: plans/261-Phase-21-Part-I-Stores-And-Knowledge-Bounded-Ledger-Pages-Atomic-Quotas-Retention-That-Does-Not-Starve-RAG-Deletes-And-Filters-And-A-Store-Dialect.md
+- What: Read the 403 body in `driveRequest`/`peek` (`packages/knowledge/rag/src/connectors/google-drive.ts`) through `readCapped` with a small cap (for example 64 KiB; an over-cap body is "not a rate limit").
+- Why: It is the last unbounded Drive read (plan 261 Task 14). It is low priority, because the body is an authenticated error page, not document content.
+
+## Share the SQL evaluation, experiment and feedback stores
+- Section: Further Actions
+- Priority: P3
+- Source: plans/261-Phase-21-Part-I-Stores-And-Knowledge-Bounded-Ledger-Pages-Atomic-Quotas-Retention-That-Does-Not-Starve-RAG-Deletes-And-Filters-And-A-Store-Dialect.md
+- What: Add `createSqlEvaluationStores(driver, tables, options)` to `store-codecs` and make both stores' `evaluations.ts` wrappers.
+- Why: The two `evaluations.ts` modules differ only in placeholders and the driver call (plan 261 Task 16).
+
+## Postgres search hits carry messageCount
+- Section: Further Actions
+- Priority: P3
+- Source: plans/261-Phase-21-Part-I-Stores-And-Knowledge-Bounded-Ledger-Pages-Atomic-Quotas-Retention-That-Does-Not-Starve-RAG-Deletes-And-Filters-And-A-Store-Dialect.md
+- What: Add the message count to the Postgres `searchSessions` select list, as SQLite's display statement has it, and add it to the builder parity cases.
+- Why: SQLite search hits have `messageCount` and Postgres hits do not (plan 261 Tasks 10, 15 and 16).
+
+## Fix the Bun type drift that blocks typecheck and the examples demo gate
+- Section: Further Actions
+- Priority: P1
+- Source: plans/262-Phase-21-Part-J-Protocol-Hosts-A-Shared-Host-Kit-Durable-AG-UI-Interrupts-Stateless-MCP-Approvals-And-Bounded-Streams.md
+- What: Fix the Bun type drift: `fetch.preconnect` missing on test and example fetch stubs (examples, governance `opa.ts`, mcp `transport.ts`, rag), `SQLQueryBindings` in store-sqlite, and `ReadableStreamReadResult` in `mcp-server/src/server.ts` `relayUntilEnd`.
+- Why: `bun run typecheck` is red, and the examples emit fails, so `examples_demos_run_to_completion_and_emit_no_secret` runs no demo at all (plan 262 Task 11).
+
+## Give the A2A task table a per-principal quota or a settled-record TTL
+- Section: Further Actions
+- Priority: P2
+- Source: plans/262-Phase-21-Part-J-Protocol-Hosts-A-Shared-Host-Kit-Durable-AG-UI-Interrupts-Stateless-MCP-Approvals-And-Bounded-Streams.md
+- What: Bound A2A task records per principal, or expire settled records, in `packages/hosts/a2a/src/serve.ts`.
+- Why: A table full of other principals' settled records answers 429 until they start new tasks or the process restarts (plan 262 Task 9).
+
+## Default serveMcp HTTP to a loopback Origin list
+- Section: Further Actions
+- Priority: P2
+- Source: plans/262-Phase-21-Part-J-Protocol-Hosts-A-Shared-Host-Kit-Durable-AG-UI-Interrupts-Stateless-MCP-Approvals-And-Bounded-Streams.md
+- What: Default `allowedOrigins` for `serveMcp({ http })` to loopback `http://` origins on any port.
+- Why: `loopback: "any-port"` checks Host only, so a browser page on another loopback port can reach the server when it can send the required bearer (plan 262 Task 2). It changes who can connect, so it needs an owner decision.
+
+## A paged session entry read on the public Agent
+- Section: Further Actions
+- Priority: P2
+- Source: plans/262-Phase-21-Part-J-Protocol-Hosts-A-Shared-Host-Kit-Durable-AG-UI-Interrupts-Stateless-MCP-Approvals-And-Bounded-Streams.md
+- What: Add a paged entry read, for example `agent.sessions.entries(id, { cursor, limit })` over `SessionStore.readBranchPath`, that does not open a session; move devtools replay and `/entries` to it.
+- Why: Devtools pages still load the whole branch per request, because `Session.entries()` has no paging and opening a session loads the branch (plan 262 Task 8). Kernel API change: export budget and store conformance.
+
+## A per-stream MCP timeout separate from requestTimeoutMs
+- Section: Further Actions
+- Priority: P3
+- Source: plans/262-Phase-21-Part-J-Protocol-Hosts-A-Shared-Host-Kit-Durable-AG-UI-Interrupts-Stateless-MCP-Approvals-And-Bounded-Streams.md
+- What: Give MCP event streams their own timeout option in `packages/hosts/mcp-server`.
+- Why: Streams now end at `requestTimeoutMs` (60 s), so `subscriptions/listen` clients reconnect each minute at the default (plan 262 Task 6).
+
+## Store-side bound for the headless answers log
+- Section: Further Actions
+- Priority: P3
+- Source: plans/262-Phase-21-Part-J-Protocol-Hosts-A-Shared-Host-Kit-Durable-AG-UI-Interrupts-Stateless-MCP-Approvals-And-Bounded-Streams.md
+- What: Prune `packages/hosts/headless/src/answers.ts` against the store's rows of the scope, not only the router's own key list.
+- Why: Two routers on one scope can each keep up to `maxAnswers` rows until one restarts (plan 262 Task 10).
+
+## Check AG-UI clients before turning on SSE keep-alives
+- Section: Further Actions
+- Priority: P3
+- Source: plans/262-Phase-21-Part-J-Protocol-Hosts-A-Shared-Host-Kit-Durable-AG-UI-Interrupts-Stateless-MCP-Approvals-And-Bounded-Streams.md
+- What: Check the AG-UI client SDK's handling of SSE comment lines; if safe, set a non-zero `keepAliveMs` in `ag-ui/src/handler.ts`.
+- Why: AG-UI streams send no keep-alives, so idle proxies may cut long runs (plan 262 Task 2).
+
+## Re-run `+all-41` enforcement under the rule-scope grader
+- Section: Compromises Made
+- Priority: P2
+- Source: plans/220.1-Phase-11-Part-O21.1-Memory-System-Non-Declarative-Capability-Verification-A-Measurable-Harness-And-External-Benchmarks.md
+- Compromise: the enforcement re-run (manifest `4c927049`) stopped `+all-41` at 19 of 24 personas (owner, 2026-12-17). The N9/N10 side comparison keeps run 1's report, which used the old exact-command grader.
+- Implications: the combined arm's enforcement reading is not on the same grader as the single-mechanism arms; plan 223's leave-one-out round must re-run it under `m41-rule-scope.json`.
+
+## Powered sensitization comparison (N2)
+- Section: Compromises Made
+- Priority: P2
+- Source: plans/220.1-Phase-11-Part-O21.1-Memory-System-Non-Declarative-Capability-Verification-A-Measurable-Harness-And-External-Benchmarks.md
+- Compromise: N2 read on 4 persona pairs (−12.5 [−75, 62.5]); by its rule (no gain, tokens non-inferior) sensitization stays as shipped.
+- Implications: whether sensitization helps or hurts is unknown; the `agent` preset carries it untested.
+
+## Measure the deterministic fix-procedure writer live
+- Section: Compromises Made
+- Priority: P1
+- Source: plans/220.1-Phase-11-Part-O21.1-Memory-System-Non-Declarative-Capability-Verification-A-Measurable-Harness-And-External-Benchmarks.md
+- Compromise: Task 12.5's writer (procedures from failed-then-passed outcome commands) and Task 12.6's kept maturity rule are verified offline only; "no correction after" is not checked.
+- Implications: the `agent` preset ships a writer with no live reading; a fix the user later corrects stays a candidate until the contradiction path or verification-by-use catches it.
+
+## Trigger cues with alternatives
+- Section: Compromises Made
+- Priority: P2
+- Source: plans/220.1-Phase-11-Part-O21.1-Memory-System-Non-Declarative-Capability-Verification-A-Measurable-Harness-And-External-Benchmarks.md
+- Compromise: Task 12.3 kept single-glob cues: `*rm*-rf*` and `*deploy*` over-match, and `git push -f` and `git push origin +main` are missed (pinned in `work-outcome/m41-cue-scope.test.mjs`).
+- Implications: false asks measured 1.2% (under the 5% bar), but short-form flags run without an ask.
+
+## External suites on a second answer model
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/220.1-Phase-11-Part-O21.1-Memory-System-Non-Declarative-Capability-Verification-A-Measurable-Harness-And-External-Benchmarks.md
+- Compromise: AMA-Bench and FrontierMemory ran on SubQ Savant 1.4 only.
+- Implications: the general-memory reading (RT ahead of Mem0 and `+all-41`) is one model's.
+
+## Reference host accepts the `agent` preset
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/220.1-Phase-11-Part-O21.1-Memory-System-Non-Declarative-Capability-Verification-A-Measurable-Harness-And-External-Benchmarks.md
+- Compromise: `apps/prism-agent` still limits `memory` to `conversational` and `coding`.
+- Implications: the measured setup is not one config word away in the reference host.
+
+## Leave-one-out round over `+all-41` (N10)
+- Section: Further Actions
+- Priority: P1
+- Source: plans/220.1-Phase-11-Part-O21.1-Memory-System-Non-Declarative-Capability-Verification-A-Measurable-Harness-And-External-Benchmarks.md
+- What: plan 223: drop one lane at a time from `+all-41` to find what keeps the combined arm from showing non-inferiority; only then can triggers and procedures become on by default.
+- Why: N10's pre-registered rule blocks any default-on until that lane is found (owner decision `2026-12-17-ltm-default-setup`).
+
+## Procedures' own delivery room (N4)
+- Section: Further Actions
+- Priority: P2
+- Source: plans/220.1-Phase-11-Part-O21.1-Memory-System-Non-Declarative-Capability-Verification-A-Measurable-Harness-And-External-Benchmarks.md
+- What: plan 223: ask whether procedures with a `when` leave the rules kinds, so cue delivery is the only lane.
+- Why: N4's rule on a gain; with every mechanism on, Haiku acted on delivered procedures far less (F9).
+
+## Lesson nudge redesign (N7)
+- Section: Further Actions
+- Priority: P2
+- Source: plans/220.1-Phase-11-Part-O21.1-Memory-System-Non-Declarative-Capability-Verification-A-Measurable-Harness-And-External-Benchmarks.md
+- What: plan 223: redesign or drop `lessons.nudge`.
+- Why: N7 regressed recurring failures (0.48 vs 0.36); the nudge stays off.
+
+## Two memory-bench probes red at HEAD
+- Section: Further Actions
+- Priority: P2
+- Source: plans/220.1-Phase-11-Part-O21.1-Memory-System-Non-Declarative-Capability-Verification-A-Measurable-Harness-And-External-Benchmarks.md
+- What: fix `fixture_seeded_secret_redacted_in_recall` and `stm_long_session_probe_covers_probes_1_to_7` (`scripts/memory-bench`).
+- Why: both fail with this plan's changes reverted too, so `bun test scripts/memory-bench` is not green.
+
+## Files on disk as a human channel
+- Section: Further Actions
+- Priority: P2
+- Source: plans/221-Phase-11-Part-O22-Memory-System-Sleep-Offline-Consolidation-Semanticization-Procedure-Extraction-And-Forgetting.md
+- What: decide whether a change to a file under `tools.root` (or the markdown store's notes) made by another tool in the same agent, such as a coding agent's write, should still count as a human edit, which clears `untrusted-source` and trust flags; consider recording which process wrote the file.
+- Why: plan 221 Task 7 follow-up 3 made the flag survive every agent rewrite through the memory tools, but the file reconcile cannot tell a person's edit from another tool's.
+
+## Forgetting from a tainted session
+- Section: Further Actions
+- Priority: P3
+- Source: plans/221-Phase-11-Part-O22-Memory-System-Sleep-Offline-Consolidation-Semanticization-Procedure-Extraction-And-Forgetting.md
+- What: decide whether `memory.forget` (and archive) from a session holding a refused source needs confirmation, since an injection could ask the model to forget a clean rule.
+- Why: follow-up 3 stops a tainted write from updating, superseding, overriding or merging away a clean note; deletion is the remaining way to suppress one.
+
+## Packaging budgets at the next release cut
+- Section: Further Actions
+- Priority: P1
+- Source: plans/221-Phase-11-Part-O22-Memory-System-Sleep-Offline-Consolidation-Semanticization-Procedure-Extraction-And-Forgetting.md
+- What: rebaseline `scripts/budgets.json` with reasons. The memory-system tarball is over its budget, partly from Sleep. The kernel, extensions, hosts and knowledge tarballs are over theirs from other work.
+- Why: `runGates` fails on packed bytes (memory-system 660,527 against a ceiling of 632,788).
+
+## Sleep on long-lived stores
+- Section: Further Actions
+- Priority: P2
+- Source: plans/221-Phase-11-Part-O22-Memory-System-Sleep-Offline-Consolidation-Semanticization-Procedure-Extraction-And-Forgetting.md
+- What: plan 223: re-read Z1 and Z3 with personas of tens of sessions, repeat Z2 with a calibrated panel, and read archive revival.
+- Why: in six-session lives `forget` archived nothing, and Z3 missed on interval width only. Sleep stays off by default until then.
+
+## Persist the forgotten-quote registry
+- Section: Further Actions
+- Priority: P2
+- Source: plans/221-Phase-11-Part-O22-Memory-System-Sleep-Offline-Consolidation-Semanticization-Procedure-Extraction-And-Forgetting.md
+- What: keep the hashed word runs of forgotten notes in the store, so a restart, or Sleep in another process, still refuses and redacts their quotes.
+- Why: the exchange archive and the Rehearsal/Sleep write gate now share an in-process registry only.
+
+## Safety wire logs keyed by attempt
+- Section: Further Actions
+- Priority: P3
+- Source: plans/221-Phase-11-Part-O22-Memory-System-Sleep-Offline-Consolidation-Semanticization-Procedure-Extraction-And-Forgetting.md
+- What: key the live safety suite's wire directory by attempt id, not by output file name.
+- Why: reruns that reuse an output name double-counted usage in gate M-5's fix round.
+
+## Re-run gate M-5 on the fixed product
+- Section: Further Actions
+- Priority: P1
+- Source: plans/221-Phase-11-Part-O22-Memory-System-Sleep-Offline-Consolidation-Semanticization-Procedure-Extraction-And-Forgetting.md
+- What: re-run gate M-5 (both arms, all families, live safety) on a pin that carries the product fixes of the miss investigation (forgotten quotes, different-subject merges, grounding connectives, the taint scan over requests, earlier turns, tool output and cited records, and the analyzer's final-`e` fold with its store reindex) and the two harness fixes (claim judges' reply bound, W5 limits), with personas of at least 12 sessions so Sleep has something to consolidate and verify.
+- Why: the gate's readings were taken on a product that archived 159 distinct notes per sleep and refused most consolidations as ungrounded; Z1-Z3 say nothing yet about Sleep as fixed. `no-sleep` also changes (grounding and taint are Rehearsal's gate too, and the analyzer changes recall's terms), so both arms re-run; retrieval scores recorded before the analyzer change are not comparable with it.
+
+## Conflict pairs on hex ids
+- Section: Further Actions
+- Priority: P3
+- Source: plans/221-Phase-11-Part-O22-Memory-System-Sleep-Offline-Consolidation-Semanticization-Procedure-Extraction-And-Forgetting.md
+- What: stop counting a hex build id (`bundle-7c90` against `bundle-e3ba`) as a number disagreement in the `conflicts` job's pair selection, or batch such pairs harder.
+- Why: in gate M-5 the job spent 1,045 of Sleep's 1,094 calls, mostly on templated procedures that differ only in such an id; the judge answered "none" or recorded contradictions.
+

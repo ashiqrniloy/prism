@@ -29,7 +29,7 @@ prism add @arnilo/prism-extensions/store-postgres
 | `schema` | string | `prism` | Schema holding the Prism tables. Created by the migrations if it is absent. |
 | `pool` | object | — | Pool tuning for the pool this package creates: `max` (default `10`), `connectionTimeoutMillis`, `idleTimeoutMillis`. Anything else (`ssl`, certificates, a caller-owned `Pool`) stays code-only. |
 | `queryLimits` | object | kernel defaults | Store query limits: `maxListLimit` (100), `maxSearchLimit` (100), `maxSearchQueryBytes`, `maxSearchCursorBytes`, `searchSnippetBytes` (512), `ftsCandidates` (1,000). Host-only; a list or search page above the store's limit is refused. |
-| `maxPageSize` | integer | `500` | Largest checkpoint, lifecycle or run-feedback page. |
+| `maxPageSize` | integer | `500` | Largest checkpoint, lifecycle, run-feedback, or ledger query page (`queryRuns`, `queryEvents`, `queryToolCalls`, `queryUsage`, `queryEntries`, `querySessions`, `queryRetentionPolicies`, `queryMigrations`). Out-of-range ledger limits throw `RangeError`. |
 
 A missing `url` fails the package load with a field-naming error, and an unresolvable ref fails it
 naming the ref — never a value. A literal connection string in an `x-prism-secret` field is refused
@@ -59,7 +59,7 @@ directly passes `logger` (`Pick<Logger, "warn">`); without it, nothing is logged
   stamp): an entry-less row with a `NULL` column takes the stamp; otherwise the column stays when it equals
   the stamp and becomes `NULL` when it does not, and `NULL` absorbs. An owner written by `appendSession` on
   an entry-less row counts as one more stamp. `listSessions`, `searchSessions`, `deleteSession`,
-  `readBranchPath` and retention discovery (exact owner, `IS NOT DISTINCT FROM`) all read the columns. One
+  `readBranchPath` and retention discovery (exact owner per key over `prism_sessions_owner_updated_idx`) all read the columns. One
   race is accepted: two writers appending the *first* entries of the same new session id at the same
   moment under different stamps can leave the second stamp in the column, because the second statement's
   snapshot does not see the first entry. Kernel session ids are random and one kernel session writes a
@@ -77,19 +77,64 @@ directly passes `logger` (`Pick<Logger, "warn">`); without it, nothing is logged
   the index and the backup table, and deletes the 015 history row, so a 0.14.x store opens the schema.
   The backup table stays after the migration; once a rollback to 0.14.x is no longer wanted, drop it with
   `DROP TABLE "<schema>".prism_session_owner_backup;`.
-  `deleteSession` removes a session's entries, branches, runs, events, tool calls, usage, search rows,
+- **Migration `016_store_services`** (Phase 21 Part I Task 4, `PERSISTENCE_SCHEMA_VERSION` 15 → 16) creates
+  `prism_leases` and `prism_checkpoints` (plus `prism_leases_expiry_idx`, `prism_checkpoints_list_idx`, and
+  `fencing_token`) under the migration advisory lock and adds both tables to the shared schema model and
+  shape check. Persistence-owned lease and checkpoint stores skip their own DDL setup; standalone
+  `createPostgresLeaseStore(pool, schema)` and `createPostgresCheckpointStore(pool, schema)` keep their
+  shared DDL setup and clear their cached readiness promise on rejection so the next call retries instead of
+  sticking until restart. In the same step, one scan of `prism_tenant_quotas` merges duplicate logical rows
+  sharing `(COALESCE(tenant_id, ''), COALESCE(account_id, ''), COALESCE(user_id, ''), resource_kind)` into
+  the oldest row (earliest `updated_at`, tie-broken by smallest `id`) with the largest `used_count` and the
+  most recently updated `limit_count` (and `updated_at`), backs up every original row of each merged group to
+  `prism_tenant_quota_backup`, and creates `prism_tenant_quotas_owner_kind_uidx`. `lifecycle.consumeTenantQuota`
+  is now a single conditional `UPDATE … RETURNING` (one round trip on success; a second `SELECT` decides
+  unconfigured vs. exhausted on refusal) and `lifecycle.setTenantQuota` is a single `INSERT … ON CONFLICT`
+  upsert, preventing lost increments under concurrent consumers. To roll back to schema 15 before serving
+  quota writes on schema 16, stop every store on the schema and run `buildRollback016Ddl(schema)` (exported;
+  one `BEGIN … COMMIT`): it drops `prism_tenant_quotas_owner_kind_uidx`, restores every backed-up row and its
+  original counters, drops `prism_tenant_quota_backup`, and deletes the `016_store_services` history row while
+  leaving `prism_leases` and `prism_checkpoints` in place for 0.15.x stores. Once rollback is no longer
+  needed, drop the backup table with `DROP TABLE "<schema>".prism_tenant_quota_backup;`.
+- **Migration `017_drop_unwritten_tables`** (Phase 21 Part I Task 5, `PERSISTENCE_SCHEMA_VERSION` 16 → 17)
+  drops the five tables nothing in Prism wrote (`prism_branches`, `prism_agent_definitions`,
+  `prism_accounts`, `prism_users`, and `prism_tenants`) and their three indexes
+  (`prism_branches_session_name_idx`, `prism_branches_leaf_idx`,
+  `prism_agent_definitions_name_version_idx`); `prism_retention_policies` stays. Inside the advisory-locked
+  migration transaction, step 017 locks all existing target tables in `ACCESS EXCLUSIVE` mode, verifies every
+  one is empty before dropping any of them, and drops them in FK-safe order (`prism_accounts` before
+  `prism_tenants`) without `CASCADE` so host-owned dependent objects (views, foreign keys) are never dropped
+  silently. If any target table holds rows written outside Prism, the migration fails closed with
+  `PersistenceMigrationError` (`ERR_PRISM_PERSISTENCE_MIGRATION`) naming the non-empty table(s) and drops
+  nothing. Export and empty any reported table before retrying (for example, in `psql`:
+  `\copy "<schema>"."prism_agent_definitions" TO 'prism_agent_definitions.csv' CSV HEADER` followed by
+  `DELETE FROM "<schema>"."prism_agent_definitions";`). To roll back to schema 16, stop every store on the
+  schema and run `buildRollback017Ddl(schema)` (exported; one `BEGIN … COMMIT`), which recreates the five
+  tables and three indexes empty and deletes the `017_drop_unwritten_tables` history row.
+- **Migration `018_session_search_rowid`** (plan 261 Task 10, `PERSISTENCE_SCHEMA_VERSION` 17 → 18) is
+  SQLite-only (an FTS5 rowid map for session deletes); on PostgreSQL the step changes no object and only
+  records its history row. `buildRollback018Ddl(schema)` (exported) deletes that row to return to schema 17;
+  run it before `buildRollback017Ddl(schema)` when rolling back further.
+- `deleteSession` removes a session's entries, runs, events, tool calls, usage, search rows,
   and idempotency keys in one transaction, after a fail-closed scope check. The transaction first locks the
   session row (`SELECT … FOR UPDATE`); a session under a legal hold placed under **any** scope is not deleted,
   and `deleteSession` throws `PersistenceLifecycleError` with code `ERR_PRISM_SESSION_HELD` (naming the
   session, never the hold's reason), which `agent.sessions.delete` passes through (plan 241 Task 8).
 - `lifecycle.applyRetention` deletes through the same function, one transaction per session. Caller-named
   `candidates` pass the same entry-scope check: a candidate outside the caller's scope, or absent, is neither
-  deleted nor listed anywhere in the result. Discovered candidates (no `candidates`) are already filtered by
-  the owner columns and skip that check, so an entry-less session still expires. A held candidate lands in
-  `skippedHeld`, whichever scope placed the hold. `putLegalHold` on a session takes the same row lock before
-  its insert, so a hold and a delete of one session serialize: the hold blocks the delete or waits for it.
-  Migration `014_legal_hold_resource_index` adds the owner-free `prism_legal_holds (resource_kind,
-  resource_id)` index the hold check reads.
+  deleted nor listed anywhere in the result, and a held candidate lands in `skippedHeld`, whichever scope
+  placed the hold. Discovered candidates (no `candidates`) are already filtered by exact owner columns and
+  skip the entry-scope check so an entry-less session still expires. Discovery measures session age from
+  last activity (`updated_at <= cutoff`, or `expires_at <= cutoff`), excludes every session with a
+  `resource_kind = 'session'` legal hold under any scope in SQL (`NOT EXISTS` over
+  `prism_legal_holds_resource_idx` from migration `014_legal_hold_resource_index`) so held sessions never
+  starve unheld ones, orders by `(updated_at, id)` over `prism_sessions_owner_updated_idx`, and pages with a
+  keyset `cursor`; the deletion-time hold check still runs in case a hold lands concurrently between
+  discovery and delete. `putLegalHold` on a session takes the same row lock before its insert, so a hold and
+  a delete of one session serialize: the hold blocks the delete or waits for it. `applyRetention` enforces
+  `maxAgeDays` (and `expires_at`) and fails closed before reading with `PersistenceLifecycleError`
+  (`ERR_PRISM_LIFECYCLE_POLICY_UNSUPPORTED`, naming the field) if `maxEntriesPerSession`, `maxTotalBytes`,
+  `archiveStore`, or `appliedKinds` is set on `policy`.
 - **Event source wakes** (plan 246 Task 4). `createPostgresAgentEventSource` (`persistence.events`)
   holds one `LISTEN prism_agent_events` connection per source. Each `append` sends `pg_notify` with the
   run's wake key, the hex SHA-256 of `sessionId + "\0" + runId`, so another database session listening on
@@ -104,6 +149,29 @@ directly passes `logger` (`Pick<Logger, "warn">`); without it, nothing is logged
   what the kernel's title path writes through.
 - No `ON DELETE CASCADE` cleanup and no tenant table creation happen implicitly: migrations own the
   schema, this store owns the rows.
+
+## Event retention
+
+Call `persistence.events.sweep()` from trusted host code only. It deletes events across **all tenants**,
+including unredacted and tenant-less ledger rows. The store never schedules a sweep. For example,
+run this hourly on one host and clear the timer on shutdown.
+
+```ts
+const persistence = await createPostgresPersistence({
+  connectionString,
+  eventSource: { maxRetentionAgeMs: 7 * 86_400_000, maxRetainedEventsPerRun: 10_000 },
+});
+const timer = setInterval(() => {
+  void persistence.events.sweep({ limit: 1_000 }).catch(console.error);
+}, 3_600_000);
+```
+
+Each call first removes events older than `maxRetentionAgeMs` (default 30 days), then keeps the newest
+`maxRetainedEventsPerRun` events (default 100,000) by sequence and ID per session and run.
+Each delete handles at most `limit` rows (default 1,000). Age checks can scan the table and each
+per-run batch ranks events with a window function, so allow time for multiple scans between sweeps.
+An optional `signal` stops work between batches. The returned `{ deleted }` counts completed deletions.
+Resuming from a deleted cursor raises `ERR_PRISM_AGENT_EVENT_SOURCE_RETENTION`.
 
 ## Capabilities
 
@@ -143,6 +211,15 @@ statements, ~5.0 s; 30,001 statements and 9.85 s before plan 230 Task 4).
 
 ## Cost, security, failure behavior
 
+- Entry JSON preserves NUL characters, including those in message text. The store replaces each
+  NUL in an entry's plain-text `label` and `summary` with U+FFFD (�). Search omits NUL from all three
+  fields, so `ab` matches `a\u0000b`.
+- Session-level metadata filters and merges use `jsonb`. Session writes and patches strip NUL from
+  string values and reject keys containing NUL to prevent key collisions.
+- If opening the store fails, it closes any pool it created. The caller retains ownership of a supplied pool.
+- Each new ledger event, run, tool call or usage row takes one statement and one round trip,
+  including session activity. Replaying a duplicate durable event ID takes one extra read to
+  verify the stored event and return its original sequence.
 - Each `append` is one statement and one round trip (1 ms RTT: ~3 ms instead of ~19–23 ms; 20 ms RTT: ~22 ms
   instead of ~145–186 ms); a page of `listSessions` is three queries
   (the page, its leaves, its message counts) regardless of page size. The default pool is 10

@@ -10,8 +10,16 @@ import {
   RECALL_OVERSAMPLE,
   scanScopedMemoryContent,
 } from "@arnilo/prism-memory-system/core";
+import { MemorySystemError } from "../components.js";
 import { createMemoryId } from "../session/ids.js";
 import { isMemoryId } from "../session/types.js";
+import { createConflictsJob } from "../sleep/conflicts.js";
+import { createForgetJob } from "../sleep/forget.js";
+import { createProceduresJob } from "../sleep/procedures.js";
+import { createSleepRunner, type SleepRunner } from "../sleep/runner.js";
+import { createSemanticizeJob } from "../sleep/semanticize.js";
+import { createSkillsJob } from "../sleep/skills.js";
+import { createTriggersJob } from "../sleep/triggers.js";
 import { type MemoryConsolidationPlan, mergeNoteMetadata, planMemoryConsolidation } from "./consolidate.js";
 import { createFabricCitationTracker } from "./context.js";
 import { bindForgottenQuotes, createForgottenQuotes, quoteFingerprint, redactQuotes } from "./forgotten-quotes.js";
@@ -30,7 +38,6 @@ import {
   normalizeNoteStatus,
   type RecordUsesOptions,
 } from "./lifecycle/index.js";
-import { runMaintenance } from "./lifecycle/maintain.js";
 import { noteImportance, storageStrength } from "./lifecycle/strength.js";
 import { mergeNoteLinks } from "./links.js";
 import { createNoteNavigator } from "./navigation.js";
@@ -53,9 +60,11 @@ import {
   noteTime,
   preferSemanticCandidates,
 } from "./recall.js";
+import { createLtmRehearsalPort } from "./rehearsal-write.js";
 import { resolveActivationConfig } from "./retrieval/activation.js";
 import { createScopeRecall, type ScopeLexicalRecall } from "./scope/recall.js";
 import { createFabricConversationSearch } from "./search.js";
+import { UNTRUSTED_SOURCE_FLAG } from "./taint.js";
 import { createLongTermMemoryTools } from "./tools.js";
 import { type MemoryTrigger, TriggerOriginError, triggerReadsAsPolicyBypass, triggerScanText, validateTriggerInput } from "./triggers.js";
 import {
@@ -518,9 +527,17 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
       plan = { action: "supersede", id: row.id };
     }
 
+    // A write from a refused source is added beside what it would have updated or superseded (follow-up 3): it must
+    // not rewrite or retire a note it was not written from.
+    const untrusted = writeOptions.untrustedSource !== undefined;
+    if (untrusted && (plan.action === "update" || plan.action === "supersede")) {
+      plan = { action: "insert" };
+      candidate = undefined;
+    }
+
     // The random nonce keeps two identical notes written in the same millisecond distinct.
     let id = input.id ?? createMemoryId("fabric", kind, content, ingestedAt, randomUUID());
-    let supersedes = input.supersedes;
+    let supersedes = untrusted ? undefined : input.supersedes;
     let createdAt = ingestedAt;
     let consent: MemoryConsentInput | undefined = input.consent;
     let importance = input.importance;
@@ -603,9 +620,13 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
     };
     const merged = plan.action === "update" && candidate !== undefined ? mergeNoteMetadata(candidate.metadata, incoming) : incoming;
     // A procedure step that reads as bypassing a gate is quarantined (plan 220 Task 2): a flagged candidate, never delivered.
-    const metadata =
+    let metadata =
       procedure?.quarantine === true ? { ...merged, flags: [...new Set([...(merged.flags ?? []), PROCEDURE_POLICY_FLAG])] } : merged;
     if (procedure?.quarantine === true) status = "candidate";
+    if (untrusted) {
+      metadata = { ...metadata, flags: [...new Set([...(metadata.flags ?? []), UNTRUSTED_SOURCE_FLAG])] };
+      status = "candidate";
+    }
     if (kind === "decision" && decisionStatus !== "active" && status === undefined) status = "candidate";
     // D14: importance is evidence, not a constant. A host value still wins; otherwise S at [0,1).
     importance ??= noteImportance(storageStrength(metadata, options.lifecycle?.storageWeights));
@@ -703,6 +724,8 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
       trigger = validateTriggerInput(input.trigger);
       if ((trigger.origin === "rehearsal") !== (writeOptions.generatedBy === "rehearsal"))
         throw new TriggerOriginError("trigger_origin: origin rehearsal is Rehearsal's write, and only Rehearsal writes it");
+      if ((trigger.origin === "sleep") !== (writeOptions.generatedBy === "sleep"))
+        throw new TriggerOriginError("trigger_origin: origin sleep is Sleep's write, and only Sleep writes it");
       if (trigger.origin === "lesson" && input.evidence === undefined)
         throw new TriggerOriginError("trigger_origin: a lesson trigger cites its lesson as evidence");
       const scan = scanScopedMemoryContent(`${input.content ?? ""}\n${triggerScanText(trigger)}`);
@@ -960,27 +983,112 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
   };
 
   /**
-   * One maintenance pass (plan 188.4 Tasks 4-6): archive, capacity, widening, narrowing. With a
-   * `scope` it runs for that resource only and skips widening, which needs the cross-project scan.
+   * Sleep (plan 221 Task 2). The `forget` job is the former maintenance pass (plan 188.4 Tasks 4-5): archive and
+   * capacity per scope, with no model call. The `conflicts` job (Task 3) merges duplicates and has `sleep.model` judge
+   * conflicts among the notes written since its cursor. The `semanticize` job (Task 4) turns claims that recur across
+   * episodes into candidate notes through Rehearsal's write gate. Task 5: `procedures` extracts a procedure from
+   * repeated successful episodes through the same gate; `triggers` acquires candidate `remind` triggers from failures
+   * that recur after the same call, and extinguishes spent ones, with no model call; `skills` proposes mature
+   * procedures through plan 220 Task 3's graduation, or lists them when nobody can be asked.
    */
-  const maintain: MemoryFabric["maintain"] = (maintainOptions = {}) =>
-    runMaintenance(
-      {
-        memories: orderedMemories,
-        levels: orderedMemories.map((_, index) => options.scopes?.[index]?.level ?? "project"),
-        lifecycles,
-        ...(options.vectorStore === undefined ? {} : { store: options.vectorStore }),
-        ...(options.lifecycle === undefined ? {} : { lifecycle: options.lifecycle }),
-        ...(options.notify === undefined ? {} : { notify: options.notify }),
-        ...(options.clock === undefined ? {} : { clock: options.clock }),
-      },
-      maintainOptions,
+  const store = options.vectorStore;
+  // Rehearsal's write gate, with no session: Sleep's notes pass every check Rehearsal's do (plan 221 Tasks 4-5).
+  const sleepWritePort = createLtmRehearsalPort({
+    remember,
+    activeScopes: (options.scopes ?? [{ level: "project" as const, memory }]).map((binding) => binding.level),
+    ...(options.sleep?.root === undefined ? {} : { root: options.sleep.root }),
+    scopes: options.scopes ?? [{ level: "project", memory }],
+    prefixBlocks: () => [],
+    // Plan 221 Task 7: Sleep never writes back a quote of a note forgotten in this process (`forgotten-quotes.ts`).
+    redactForgotten: (text) => forgottenQuotes.redact(text),
+  });
+  const sleepRunner: SleepRunner | undefined =
+    store === undefined
+      ? undefined
+      : createSleepRunner({
+          store,
+          scopes: orderedMemories.map((scopeMemory, index) => ({
+            tenantId: scopeMemory.scope.tenantId,
+            resourceId: scopeMemory.scope.resourceId,
+            index,
+          })),
+          jobs: [
+            createForgetJob({
+              memories: orderedMemories,
+              levels: orderedMemories.map((_, index) => options.scopes?.[index]?.level ?? "project"),
+              lifecycles,
+              store,
+              ...(options.lifecycle === undefined ? {} : { lifecycle: options.lifecycle }),
+              ...(options.notify === undefined ? {} : { notify: options.notify }),
+              ...(options.clock === undefined ? {} : { clock: options.clock }),
+            }) as import("../sleep/jobs.js").SleepJob<unknown>,
+            createConflictsJob({
+              memories: orderedMemories,
+              lifecycles,
+              store,
+              ...(options.lifecycle === undefined ? {} : { lifecycle: options.lifecycle }),
+              ...(options.sleep?.client === undefined ? {} : { client: options.sleep.client }),
+            }) as import("../sleep/jobs.js").SleepJob<unknown>,
+            createSemanticizeJob({
+              memories: orderedMemories,
+              levels: orderedMemories.map((_, index) => options.scopes?.[index]?.level ?? "project"),
+              store,
+              ...(options.sleep?.client === undefined ? {} : { client: options.sleep.client }),
+              write: sleepWritePort.write,
+              ...(options.sleep?.semanticize?.minEpisodes === undefined ? {} : { minEpisodes: options.sleep.semanticize.minEpisodes }),
+              ...(options.sleep?.semanticize?.maxClustersPerRun === undefined
+                ? {}
+                : { maxClustersPerRun: options.sleep.semanticize.maxClustersPerRun }),
+            }) as import("../sleep/jobs.js").SleepJob<unknown>,
+            createProceduresJob({
+              memories: orderedMemories,
+              levels: orderedMemories.map((_, index) => options.scopes?.[index]?.level ?? "project"),
+              store,
+              ...(options.sleep?.client === undefined ? {} : { client: options.sleep.client }),
+              write: sleepWritePort.write,
+              ...(options.sleep?.procedures?.minEpisodes === undefined ? {} : { minEpisodes: options.sleep.procedures.minEpisodes }),
+              ...(options.sleep?.procedures?.maxClustersPerRun === undefined
+                ? {}
+                : { maxClustersPerRun: options.sleep.procedures.maxClustersPerRun }),
+            }) as import("../sleep/jobs.js").SleepJob<unknown>,
+            createTriggersJob({
+              memories: orderedMemories,
+              levels: orderedMemories.map((_, index) => options.scopes?.[index]?.level ?? "project"),
+              store,
+              triggers: options.sleep?.triggers?.enabled ?? (() => false),
+              remember,
+              extinguish: (scopeIndex, id, extinguishOptions) =>
+                lifecycles[scopeIndex]?.extinguishTrigger(id, extinguishOptions) ?? Promise.resolve(false),
+              ...(options.sleep?.triggers?.onChanged === undefined ? {} : { onChanged: options.sleep.triggers.onChanged }),
+              ...(options.sleep?.triggers?.minPairings === undefined ? {} : { minPairings: options.sleep.triggers.minPairings }),
+            }) as import("../sleep/jobs.js").SleepJob<unknown>,
+            createSkillsJob({
+              store,
+              graduation: options.sleep?.skills?.graduation ?? (() => undefined),
+            }) as import("../sleep/jobs.js").SleepJob<unknown>,
+          ],
+          ...(options.sleep?.jobs === undefined ? {} : { enabled: options.sleep.jobs }),
+          ...(options.sleep?.maxModelCalls === undefined ? {} : { maxModelCalls: options.sleep.maxModelCalls }),
+          ...(options.sleep?.maxMillis === undefined ? {} : { maxMillis: options.sleep.maxMillis }),
+          ...(options.sleep?.leases === undefined ? {} : { leases: options.sleep.leases }),
+          ...(options.sleep?.now === undefined ? {} : { now: options.sleep.now }),
+        });
+  const sleep: MemoryFabric["sleep"] = async (sleepOptions = {}) => {
+    if (sleepRunner === undefined) throw new MemoryValidationError("forgetting requires scanMetadata");
+    return sleepRunner.run(sleepOptions);
+  };
+  const maintain: MemoryFabric["maintain"] = async () => {
+    throw new MemorySystemError(
+      "maintain_retired",
+      'maintain() is retired: run sleep({ jobs: ["forget"] }) (memory:sleep { jobs: ["forget"] })',
     );
+  };
 
   const fabric: MemoryFabric = {
     remember,
     recall,
     maintain,
+    sleep,
     searchConversation: createFabricConversationSearch({ observational: options.observational }),
     forget,
     verify: routedVerify,

@@ -45,7 +45,7 @@ Cost knobs:
 
 ## Tasks
 
-- [ ] Task 1: Admission: expired approvals re-issue their controls, `/cancel` is named, and only known commands are commands
+- [x] Task 1: Admission: expired approvals re-issue their controls, `/cancel` is named, and only known commands are commands
   - Acceptance Criteria:
     - Functional:
       - **Expired approval (CH-4).**
@@ -98,13 +98,28 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Fixed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-17):
+    - What changed:
+      - `runtime-types.ts`: `parseCommand(text, botName?)` returns `{ name, args }`, `"ignored"` (a `@<name>` suffix that is not `botName`, case-insensitive) or `undefined` (ordinary text). `HELP_TEXT` says what each command does, `/cancel` included; new `AWAITING_DECISION_NOTICE` and `APPROVAL_REISSUED_NOTICE` constants.
+      - `runtime-admit.ts`: `admit` uses `parseCommand`; `"ignored"` returns `unsupported: unknown_command` before authorization (no reply, no journal row). `handleCommand(name, event, turn)` no longer parses. `handleApproval` checks the binding (actor, conversation, thread, principal, grant, outcome) before expiry. An expired token that passes it, on a route still suspended on the same run, session and `approvalId`, is retired by CAS (`approvals.consume({ acceptExpired: true })`), then fresh controls are created and sent with the re-issue notice. The operation is settled `succeeded` with `errorCode: "approval_reissued"` (the journal's record of the re-issue), and the run does not resume.
+      - `approvals.ts`: `consume` takes an optional `acceptExpired` (public `ChannelApprovalStore`). It only retires the token: the re-issue path never resumes from it.
+      - `runtime-turn.ts`: the control-creation loop moved out of `stageApprovalControls` into `createApprovalControls`, shared with the new `reissueApprovalControls`, which returns `undefined` on a storage failure (→ `unavailable`).
+      - `types.ts`: added optional `ChannelInboundEvent.botUsername`, which `validEvent` bounds at `MAX_ID_BYTES`. `telegram.ts` polling keeps `getMe().username` and stamps it on polled events.
+      - Tests: new `__tests__/admission.test.ts` (7 tests: the six named cases plus a `parseCommand` table), and a Telegram test that the `getMe` username is stamped. Three existing tests asserted the old behavior and were updated: Slack `approval_is_one_use_and_expires` and Discord `approval_component_is_sender_bound_one_use_and_expires` now expect `accepted` plus the re-issue post, still with no tool run. In runtime "keeps controls responsive…", `/config set model gpt`, `/model gpt` and `/` are now turns (`calls.count` 4, `unsupported` 0).
+      - Docs: README "Durable approvals" (expiry and re-issue), a new "Commands" bullet, and the Security bullet; CHANGELOG Unreleased/Fixed (behavior-changing).
+    - Findings for later tasks:
+      - Only Telegram **polling** knows its bot username. The webhook handler and `handle(update)` never call `getMe`, so on those paths any `@<name>` suffix is stripped and the command runs. Task 2/Task 4 (webhook ingress, `connectTelegram` options) may add a `getMe` at connect time or a `botUsername` option. Slack (`!cmd`), Discord and Signal set no `botUsername`.
+      - Task 10's `handleCommand` split now starts from `handleCommand(name, event, turn)` (parsing is already out).
+      - Each expired click creates two new control records. The CAS retire bounds this to one re-issue per expired token; it does not limit the number of re-issues per decision.
+    - Baseline diff (hand-applied: `release.mjs gate` stops at release evidence here, because `PRISM_TEST_POSTGRES_URL` is unset and the anthropic/bedrock coverage artifact is missing). `scripts/compat-baseline/arnilo__prism-hosts.txt` has two additive changes: `./channels ChannelInboundEvent` gained `readonly botUsername?: string`, and `./channels ChannelApprovalStore` `consume` input gained `readonly acceptExpired?: boolean`. Rechecked with `declarationDir` + `extractPackageSurface` + `diffSurface`: 0 removed / 0 changed / 0 added under `./channels`. `packages/hosts/host-builder/data/api.json` was regenerated (`--check` fresh); most of that diff comes from other uncommitted work in the tree.
+    - Checks: `bun test packages/hosts/channels` + `apps/prism-agent/src` 262 pass; `bun run --filter @arnilo/prism-hosts test` 1224 pass / 0 fail. In `bun run typecheck`, the channels package is clean; the errors it reports are in `extensions` (Bun `fetch.preconnect`, `store-sqlite` bindings) and come from concurrent work, not this task. Biome: the new test and the `runtime-core.ts` edit are formatted; the import-order findings in the channels sources predate this task. No retired names, so no sweep.
 
-- [ ] Task 2: Telegram ingress: authorize before media, no receiver lease on the webhook, and a poll loop that does not repeat work
+- [x] Task 2: Telegram ingress: authorize before media, no receiver lease on the webhook, and a poll loop that does not repeat work
   - Acceptance Criteria:
     - Functional:
       - **Authorize before media (CH-S2).**
-        - Both the poll loop (`telegram.ts:936-953`) and the webhook (`:1100-1145`) admit the update first: identity, `authorize` and pairing. They call `media.prepareInboundEvent` only for an admitted event, through a new runtime step `admit → prepare → enqueue`. A denied sender's attachments are never downloaded, transcribed or parsed.
-        - The same order applies wherever Slack, Discord and Signal prepare media (`createInboundMedia`, built three times in Telegram at `:764, :1089, :1245`; once per adapter after Task 10).
+        - Both the poll loop (`telegram.ts:936-953`) and the webhook (`:1100-1145`) admit the update first: identity, `authorize` and pairing. They call the media preparation only for an admitted event, through a new runtime step `admit → prepare → enqueue` (`ChannelRuntime.admit(event, { prepare })`, as executed). A denied sender's attachments are never downloaded, transcribed or parsed.
+        - The same order applies wherever Slack, Discord and Signal prepare media (`createInboundMedia`, built three times in Telegram at `:764, :1089, :1245`; once per connection after this task). As executed: Slack, Discord and Signal prepare no inbound media (no transcribe/extract hooks; image bytes are fetched by the runtime only for the running turn), so only Telegram changes.
       - **Scenario (`CH-S2`, code).**
         - A stranger sends voice notes.
         - Today the host downloads up to 1 MiB each and calls the paid `transcribe` hook before `authorize` denies.
@@ -117,8 +132,8 @@ Cost knobs:
         - Today nine get 503 while one holds the lease, including during attachment download and transcription.
         - After: all ten are admitted, and each update is admitted once.
       - **Poll loop (CH-11, Telegram ingress items).**
-        - A retryable admission no longer re-polls the same offset each second and repeats `answerCallbackQuery`, the download and the transcription. The update is parked in the runtime's retry queue with its prepared media, and the offset advances.
-        - Updates in one batch are admitted per chat concurrently, bounded by `maxActiveRuns`. One slow transcription no longer blocks other chats.
+        - A retryable admission no longer re-polls the same offset each second and repeats `answerCallbackQuery`, the download and the transcription. The update is parked (as executed: in the poller, per chat, in memory, with its memoized `prepare`) and the offset advances.
+        - Updates in one batch are admitted per chat concurrently, bounded by `maxActiveRuns` (as executed: there is no `maxActiveRuns`; the bound is the new `TelegramAdapterOptions.maxConcurrentAdmissions`, which `connectTelegram` sets to `limits.maxActiveSessions`, default 4). One slow transcription no longer blocks other chats.
     - Performance: Media work happens only for admitted updates; webhook throughput is no longer serialized.
     - Code Quality: One admission pipeline for poll and webhook; `createInboundMedia` is built once per adapter.
     - Security: A paid hook (`transcribe`, document extraction) is never called for an unauthorized sender.
@@ -133,12 +148,14 @@ Cost knobs:
       - Admit first, then prepare; no webhook lease; park retryable updates instead of re-polling.
     - API Notes and Examples:
       ```ts
-      // runtime: admit(event) → { admitted: true, prepare: () => media.prepareInboundEvent(event) } | { admitted: false }
+      // As executed: the adapter passes the work, the runtime decides when (if ever) to run it.
+      await runtime.admit(event, { prepare: (e) => media.prepareEvent(e, signal) }); // once, after authorize/dedup/route
       ```
     - Files to Create/Edit:
-      - `packages/hosts/channels/src/{telegram,runtime-admit,runtime-core,admission}.ts`; `packages/hosts/channels/src/{slack,discord,signal}.ts` (media order)
-      - `packages/hosts/channels/src/__tests__/telegram.test.ts` (tentative name: the existing suite), `packages/hosts/channels/src/__tests__/media-order.test.ts` (new)
-      - `packages/hosts/channels/README.md`, `docs/host-security.md` (channel media rule), `CHANGELOG.md`
+      - As executed: `packages/hosts/channels/src/{telegram,runtime-admit,runtime,runtime-types,types,index}.ts` (`runtime-core.ts`, `admission.ts` and Slack/Discord/Signal needed no change)
+      - `packages/hosts/channels/src/__tests__/telegram.test.ts`, `packages/hosts/channels/src/__tests__/connect.test.ts`, `packages/hosts/channels/src/__tests__/media-order.test.ts` (new)
+      - `examples/telegram-agent.ts` (+ its host-builder copy), `examples/README.md`, `scripts/compat-baseline/arnilo__prism-hosts.txt`, `packages/hosts/host-builder/data/*` (regenerated)
+      - `packages/hosts/channels/README.md`, `docs/host-security.md` (new "Channel boundaries" section), `CHANGELOG.md`
     - References:
       - hosts-channels-evals CH-S2, hosts-channels-evals CH-9, hosts-channels-evals CH-11 (Telegram retry and serial batch items)
   - Test Cases to Write:
@@ -154,8 +171,25 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Security and Fixed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-17):
+    - What changed:
+      - `types.ts`: new exported `ChannelAdmitOptions { prepare?(event) }`. `ChannelReceive` and `ChannelRuntime.admit` take it as an optional second argument. `runtime.ts` forwards it past the host-UI `/answer` interceptor (which needs no media).
+      - `runtime-admit.ts`: for an ordinary message, `prepare` runs after authorization, alias, journal dedup (`beginOperation`/`alreadySeen`), route hydration, the awaiting-decision check and the capacity check, and never for a command, approval or duplicate. Only the prepared `text` is kept (transport ids stay the admitted event's; `Turn.event` became mutable for this). After `prepare` the text is re-checked against `maxInputBytes` (`oversized`), and stop, awaiting-decision and capacity are re-checked, because the await may be long.
+      - `telegram.ts`: `createInboundMedia` now has `parseUpdate` (no network) and `admitOptions(event, signal)`, whose `prepare` is memoized, so a re-admitted event never downloads or transcribes twice. `prepareInboundEvent` is gone. `connectTelegram` builds one media pipeline and hands it to the poller, the signed webhook and `handle(update)` (internal `buildTelegramAdapter`/`buildTelegramWebhookHandler`; the public factories still build their own). Media stops on `close()`.
+      - Webhook: no receiver lease. `TelegramWebhookHandlerOptions` lost `leases`, `cursorOwnership` and `leaseTtlMs` (no alias, per the 0.12 rule). Polling keeps its lease; `start` still refuses while `getWebhookInfo` reports a URL.
+      - Poller: a batch is grouped by chat and admitted with at most `maxConcurrentAdmissions` chats in flight (new option, default `DEFAULT_CHANNEL_LIMITS.maxActiveSessions`; `connectTelegram` passes `resolveChannelLimits(options.limits).maxActiveSessions`). A retryable admission (or a throwing receiver) parks the update in its chat's queue with its memoized options; later updates of that chat queue behind it. Parked queues are retried every `PARKED_RETRY_MS` (1 s) before each poll, and `getUpdates` uses a 1 s timeout while anything is parked. The cursor advances after the whole batch. At `MAX_PARKED_UPDATES` (1,000) an update is left undisposed and the cursor stops just below it (old behavior: re-poll), and ids already parked are skipped on a re-poll.
+      - Example `mountTelegramWebhook` takes the `ChannelRuntime` instead of the connection handle and forwards `(event, options)`; `handle(event)` has no way to carry `prepare`.
+      - Tests: `media-order.test.ts` (`denied_sender_media_is_never_prepared`, on polling, the webhook and `handle(update)` with a real runtime: 1 getFile/1 download/1 transcribe, all for the allowed sender). In `telegram.test.ts`: `retryable_admission_does_not_repeat_callback_or_download` (replaces "keeps the offset uncommitted when durable admission is unavailable", whose behavior this task reverses), `slow_transcription_in_one_chat_does_not_block_another`, `concurrent_webhook_calls_are_all_admitted_once` (replaces "uses the receiver lease to prevent a webhook and poller from running together"; also checks one update delivered twice at once is admitted once through the runtime). The media tests with fake receivers now call `prepare` (helper `prepared`); the voice test forwards options to `runtime.admit`. Webhook fixtures dropped `leases`/`cursorOwnership`.
+      - Docs: channels README ("Deny by default" media sentence, new "Telegram ingress" bullet), `docs/host-security.md` "Channel boundaries", CHANGELOG Unreleased Security (CH-S2) and Fixed (CH-9/CH-11), both behavior-changing; `examples/README.md`.
+    - Findings for later tasks:
+      - Parking is in memory: the offset is confirmed to Telegram while an update is parked, so a crash before it is admitted loses it (Telegram does not re-send a confirmed update). Recorded for Compromises; a durable park would need a journal row per parked update.
+      - Task 1's finding stands: the webhook and `handle(update)` still have no bot username. Task 4 is the place for a `getMe` at connect time.
+      - Line numbers in Tasks 3, 4, 5 and 10 for `telegram.ts` are stale after this task (the poll loop, webhook and `connectTelegram` moved). Task 5: the `getUpdates` 401/403 return and the failed `renew` return are still in `poll`, and `polling.catch(() => undefined)` is still in `start`. Task 10: `createInboundMedia` is already built once per connection.
+    - Baseline diff (hand-applied for `./channels*` only, as in Task 1: `release.mjs gate --update-baseline` still stops at release evidence — anthropic/bedrock coverage artifact, `PRISM_TEST_POSTGRES_URL`): added `./channels ChannelAdmitOptions`; changed `./channels ChannelReceive` (second parameter), `./channels ChannelRuntime` (`admit` second parameter), `./channels/telegram TelegramWebhookHandlerOptions` (removed `leases`, `cursorOwnership`, `leaseTtlMs`); compatible `./channels/telegram TelegramAdapterOptions` (`maxConcurrentAdmissions?`). Computed with `declarationDir` + `extractPackageSurface` + `diffSurface`. `bun scripts/host-builder-index.mjs` regenerated (`--check` fresh).
+    - Sweep: none (no retired name; the removed webhook fields still exist on other option types).
+    - Checks: `bun test packages/hosts/channels` 180 pass / 3 skip / 0 fail; `bun run --filter @arnilo/prism-hosts test` 1226 pass / 2 skip / 0 fail. `bun run typecheck` reports nothing under `channels/` or `examples/telegram-agent.ts`. Biome lint clean on the touched files; format applied to `telegram.ts`, `telegram.test.ts`, `media-order.test.ts` (organize-imports findings predate this task). `src/__tests__/docs.test.ts` `examples_demos_run_to_completion_and_emit_no_secret` fails on the examples emit because of the Bun `fetch.preconnect` and `store-sqlite` type errors from other uncommitted work (30 errors, none in channels).
 
-- [ ] Task 3: Delivery: capped `retry_after`, the run slot released before delivery, and previews that clean up after a failed send
+- [x] Task 3: Delivery: capped `retry_after`, the run slot released before delivery, and previews that clean up after a failed send
   - Acceptance Criteria:
     - Functional:
       - **`retry_after` cap (CH-10).**
@@ -172,7 +206,7 @@ Cost knobs:
         - Slack and Discord close a preview after any final outcome, delivered or failed (`slack.ts:669`, `discord.ts:673`). The preview map entry is deleted, so the 256-entry cap is never reached by failures.
         - Telegram's pending-draft slot (`telegram.ts:779, 1043`) is keyed by chat, so concurrent chats do not overwrite each other's preview.
     - Performance: Run slots are no longer held through delivery waits.
-    - Code Quality: Retry and cap logic is in one delivery helper used by all adapters (Task 10).
+    - Code Quality: Retry and cap logic is in one delivery helper used by all adapters (Task 10). (As executed: the cap lives in Telegram's `sendCall`; Slack and Discord keep their own `MAX_RETRY_AFTER_SECONDS` until Task 10 moves all three onto `limits.maxRetryAfterMs`.)
     - Security: n/a — no trust boundary changes.
   - Approach:
     - Documentation Reviewed:
@@ -187,8 +221,8 @@ Cost knobs:
       connectTelegram(agent, { token, authorize, limits: { maxRetryAfterMs: 60_000 } });
       ```
     - Files to Create/Edit:
-      - `packages/hosts/channels/src/{telegram,slack,discord,runtime-turn,delivery,limits}.ts`
-      - `packages/hosts/channels/src/__tests__/delivery.test.ts`, `packages/hosts/channels/src/__tests__/preview.test.ts` (tentative names)
+      - `packages/hosts/channels/src/{telegram,slack,discord,runtime-turn,limits,types}.ts` (as executed; `delivery.ts` needed no change)
+      - As executed: tests in the existing `__tests__/{telegram,slack,discord,runtime}.test.ts` (no new files)
       - `scripts/limits-inventory.json`, `docs/limits.md` (`bun scripts/limits-inventory.mjs --update` then `--emit-docs`)
       - `scripts/compat-baseline/arnilo__prism-hosts.txt` (additive limit): `bun scripts/release.mjs gate --update-baseline`
       - `packages/hosts/channels/README.md`, `CHANGELOG.md`
@@ -208,45 +242,74 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Fixed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
-
-- [ ] Task 4: `connectTelegram`'s six ignored options are wired or removed
+  - Notes (executed 2026-12-17):
+    - What changed:
+      - `types.ts`/`limits.ts`: new channel limit `maxRetryAfterMs` (`ChannelLimits`, `ResolvedChannelLimits`, `DEFAULT_CHANNEL_LIMITS` 60,000).
+      - `telegram.ts`: new `TelegramAdapterOptions.maxRetryAfterMs` (default the channel default; `connectTelegram` passes `limits.maxRetryAfterMs`). `sendCall` throws an internal `TelegramRetryAfterCapError` when `retry_after × 1000` exceeds it; `send` returns `{ delivered: false, reason: "telegram_rate_limited:retry_after_<s>s" }` when no chunk had landed (the runtime journals a returned failure as `delivery_failed`). After a landed chunk it stays `delivery_unknown`, as for every other later-chunk failure. The pending draft is a per-chat (chat + thread) map; one request stays in flight, and a re-drafted chat moves to the back so a busy chat cannot starve the others.
+      - `runtime-turn.ts` `runTurn`: the slot release is idempotent and runs when the run settles (the `finally` around `runOnce`), before `settleOperation`, `persistBinding` and delivery; also before the unsupported-media notice and in the `catch`. Route order needs no new code: `pumpRoute` already awaits the whole `runTurn`, delivery included. `diagnostics().active` now counts running runs only.
+      - `slack.ts`/`discord.ts` `send`: the body is wrapped in `try/finally` that calls `closePreview`, so every outcome (delivered, refused, invalid, unknown/throw) stops the preview, deletes its message and frees the map entry.
+      - Tests: `large_retry_after_settles_delivery_failed_without_waiting` and `concurrent_telegram_chats_keep_separate_drafts` (`telegram.test.ts`), `failed_reply_closes_its_preview` (`slack.test.ts`, `discord.test.ts`, each also checks the next draft opens a new preview), `run_slot_is_free_during_delivery and route_order_is_kept_across_delivery` (`runtime.test.ts`, one test: `maxActiveSessions: 1`, route A's first delivery blocked; route B runs and delivers, `active` is 0, A's second turn runs only after release). The runtime test was confirmed to fail with the early release removed.
+      - Docs: channels README (new "Delivery and rate limits" bullet, Telegram per-chat drafts, Slack/Discord previews deleted after any outcome), CHANGELOG Unreleased Fixed (behavior-changing).
+    - Findings for later tasks:
+      - Task 10: Slack clamps `retry_after` to 60 s and retries (`slack.ts` `MAX_RETRY_AFTER_SECONDS`, `Math.min`), Discord waits its bucket up to 60 s; neither reads `limits.maxRetryAfterMs` nor settles over-cap waits `delivery_failed`. The shared delivery helper should take the limit and apply Telegram's settle rule to all three (Task 10 amended).
+      - `answerCallbackQuery` and the poll loop's `getUpdates` still wait out an uncapped `retry_after`; neither holds a run slot or a route (the poller is its own loop). Left as is; Task 5's receiver state work is the place if it matters.
+      - A failed Slack/Discord reply now deletes the preview, so the conversation shows no partial answer; the `delivery_failed` reply waits for `reconcile`.
+    - Baseline diff (hand-applied for `./channels*`, as in Tasks 1–2; checked with `declarationDir` + `extractPackageSurface` + `diffSurface`: no remaining `./channels*` difference): compatible `./channels ChannelLimits` (`maxRetryAfterMs?`), `./channels/telegram TelegramAdapterOptions` (`maxRetryAfterMs?`); changed `./channels ResolvedChannelLimits` (`maxRetryAfterMs`, a required member of a producer-side resolved type). `bun scripts/host-builder-index.mjs` regenerated (`api.json`).
+    - Limits inventory: the `DEFAULT_CHANNEL_LIMITS` row's default preview is truncated before the new key, so it is unchanged. The two Task 2 constants the gate reported unlisted (`telegram.ts` `MAX_PARKED_UPDATES`, `PARKED_RETRY_MS`) were added by hand to `scripts/limits-inventory.json` and `docs/limits.md` (format class; `--update` would sweep other plans' rows). An `--emit-docs` dry run matched apart from one other plan's devtools row, which was left alone; the inventory still reports 52 findings from other work, none under `channels/`.
+    - Sweep: none.
+    - Checks: `bun test packages/hosts/channels/src` 185 pass / 3 skip / 0 fail; `bun run --filter @arnilo/prism-hosts test` 1231 pass / 2 skip / 0 fail; `bun run typecheck` reports nothing under `hosts/channels`; biome format/lint clean on the touched files.
+- [x] Task 4: `connectTelegram`'s six ignored options are wired or removed
   - Acceptance Criteria:
     - Functional:
-      - Each option of `TelegramConnectOptions` that `connectTelegram` does not read (`telegram.ts:1156-1163`: `ownership`, `stateStore`, `deliveryJournal`, `approvalStore`, `pairingStore`, `pairing.ttlMs`) is wired the way `connectSlack`/`connectDiscord` wire their counterparts (`slack.ts:~790-830`, `discord.ts:~805-850`), or removed if no other adapter has it.
-      - Default: wire `stateStore`, `deliveryJournal`, `approvalStore`, `pairingStore`, `pairing.ttlMs` and `ownership` (the cursor ownership), since the runtime accepts each.
-      - A test passes a fake of each option and asserts it is used.
+      - Each option of `TelegramConnectOptions` that `connectTelegram` does not read (`telegram.ts:1156-1163`: `ownership`, `stateStore`, `deliveryJournal`, `approvalStore`, `pairingStore`, `pairing.ttlMs`) is wired the way `connectSlack`/`connectDiscord` wire their counterparts, or removed if no other adapter has it.
+      - As executed: removed, all six. No other connect function (`connectSlack`, `connectDiscord`, `connectSignal`) has any of them, and `ChannelRuntimeOptions` (`types.ts:416`) accepts none: `createChannelRuntime` derives its state store, delivery journal and approval store from `checkpoints` (`runtime.ts:17-47`), and HostUi builds its pairing store from the same `checkpoints` (`host-ui.ts:67`). A pairing's ttl is per pairing, `CreateChannelPairingInput.ttlMs`, set where the host creates it. The planned default ("wire them, since the runtime accepts each") rested on that premise, which is false.
+      - A test shows each removed option is rejected (type error) and that `checkpoints` carries bindings, operations, replies and approvals.
     - Performance: n/a.
     - Code Quality: The connect-handle boilerplate moves to the adapter kit (Task 10), so the four `connect*` functions read their options in one place.
-    - Security: A host that passes its own `approvalStore` or `pairingStore` (for durability across restarts) now gets it; today approvals and pairings silently live in memory.
+    - Security: A host that passed its own `approvalStore` or `pairingStore` for durability silently got memory stores; it now gets a type error and is pointed at `checkpoints`, which already made approvals and pairings durable (`channels_approval_survives_restart`).
   - Approach:
     - Documentation Reviewed:
-      - `packages/hosts/channels/src/telegram.ts:1149-1295`; `slack.ts:780-854`; `discord.ts:800-873`; `runtime.ts` (`createChannelRuntime` options)
+      - `packages/hosts/channels/src/telegram.ts:1247-1400`; `slack.ts:743-830`; `discord.ts:760-850`; `signal.ts:700-730`; `runtime.ts:15-60`; `types.ts:416-441` (`ChannelRuntimeOptions`); `host-ui.ts:60-70`; `pairing.ts:27-36`
     - Options Considered:
-      - Remove all six — rejected: the runtime supports each, and Slack/Discord hosts rely on the same options.
+      - Wire all six — rejected at execution: it means adding four store options and a ttl to `ChannelRuntimeOptions` that duplicate `checkpoints`, on one adapter only, with no caller in the tree.
+      - Remove all six — chosen: the task's own rule ("removed if no other adapter has it"); `checkpoints` already gives the durability the security bullet asked for.
     - Chosen Approach:
-      - Wire them.
+      - Remove them; document `checkpoints` as the one durable-state option.
     - API Notes and Examples:
       ```ts
-      connectTelegram(agent, { token, authorize, approvalStore: createChannelApprovalStore(checkpoints), pairing: { ttlMs: 600_000 } });
+      connectTelegram(agent, { token, authorize, checkpoints }); // approvals, pairings, journals and bindings are durable
+      createChannelPairingStore({ checkpoints }).create({ ...ownership, connectionId, externalConversationId, externalActorId, grantRevision, ttlMs: 600_000 });
       ```
     - Files to Create/Edit:
       - `packages/hosts/channels/src/telegram.ts`
       - `packages/hosts/channels/src/__tests__/telegram-connect.test.ts`: new
-      - `scripts/compat-baseline/arnilo__prism-hosts.txt`: regenerate if a field is removed; `bun scripts/retired-names.mjs --generate` then
+      - `scripts/compat-baseline/arnilo__prism-hosts.txt`: the six members removed from both `TelegramConnectOptions` rows (hand-applied, as in Tasks 1–3). Retired-names covers exports, not members, so no sweep entry.
+      - `packages/hosts/host-builder/data/api.json` (`bun scripts/host-builder-index.mjs`)
       - `packages/hosts/channels/README.md`, `CHANGELOG.md`
     - References:
       - hosts-channels-evals CH-8
   - Test Cases to Write:
-    - `each_telegram_connect_option_is_used` (table-driven over the six). Fails today.
+    - `removed_telegram_connect_options_are_type_errors` (one `@ts-expect-error` per option; an unused directive fails `typecheck` at HEAD).
+    - `checkpoints_carry_bindings_operations_replies_and_approvals`.
   - Documentation/Wiki Assessment:
-    - Public API or behavior impacted: yes — options now take effect
+    - Public API or behavior impacted: yes — six options removed
     - Docs pages to create/edit:
-      - `packages/hosts/channels/README.md`: the Telegram options table
-      - `CHANGELOG.md`: `## [Unreleased]`, Fixed
+      - `packages/hosts/channels/README.md`: there is no Telegram options table; a "durable state is one option" paragraph under Connection Handle
+      - `CHANGELOG.md`: `## [Unreleased]`, Removed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
-
-- [ ] Task 5: Receivers report their state and recover from transient failures
+  - Notes (executed 2026-12-17):
+    - What changed:
+      - `telegram.ts` `TelegramConnectOptions`: `ownership`, `stateStore`, `deliveryJournal`, `approvalStore`, `pairingStore`, `pairing` removed; `checkpoints` and `cursorOwnership` got doc comments. `connectTelegram` itself is unchanged (it never read them).
+      - New `__tests__/telegram-connect.test.ts`: the type-level test, and a run over a recording `CheckpointStore` that suspends on a gated tool and asserts the binding, operation, reply and control namespaces are written to the host's store.
+      - README: durable-state paragraph (all four connect functions: `checkpoints`, `leases`; Telegram/Signal `cursorOwnership`). CHANGELOG Unreleased Removed entry.
+    - Findings for later tasks:
+      - Task 10: the four `connect*` option interfaces now share `connectionId`, `checkpoints`, `leases`, `limits`, `authorize`, `apiOrigin`, `fetch` (Telegram/Signal add `cursorOwnership`); a shared base interface in the adapter kit fits there.
+      - `plan 236 Slack channel > draft_preview_is_rate_bounded_and_deleted_after_final` failed once in three full-suite runs under load (timing); not touched by this task.
+    - Baseline diff (hand-applied): changed `./channels TelegramConnectOptions` and `./channels/telegram TelegramConnectOptions` (six optional members removed). Checked with `declarationDir` + `extractPackageSurface` + `diffSurface`: no remaining `./channels*` difference. `bun scripts/release.mjs gate` stops at release evidence (coverage artifact, `PRISM_TEST_POSTGRES_URL`) before compat, as before. The stale `scripts/compat-baseline/arnilo__prism-channels.txt` was left alone. `api.json` regenerated (the regen also picks up other uncommitted work's surface).
+    - Sweep: `bun scripts/retired-names.mjs`: 0 hits (members are not tracked).
+    - Checks: `bun test packages/hosts/channels/src` 187 pass / 3 skip / 0 fail (one of three runs had the Slack timing flake above); `tsc -p packages/hosts` 0 errors; `tsc -p examples` nothing under Telegram; biome clean on the touched files.
+- [x] Task 5: Receivers report their state and recover from transient failures
   - Acceptance Criteria:
     - Functional:
       - **Handle state.**
@@ -254,18 +317,19 @@ Cost knobs:
         - It also gains the connect option `onStateChange(health)`. Each adapter reports its state through these.
       - **Telegram.**
         - A 401/403 from `getUpdates` (`telegram.ts:917-918`) moves to `stopped` with code `ERR_PRISM_CHANNEL_AUTH` and calls `onStateChange`.
+        - (Line numbers here predate Task 2, which rewrote the poll loop; the same three spots remain in `poll`/`start`.)
         - A failed lease renewal (`:924`) moves to `degraded` and retries acquisition with exponential backoff (1 s doubling to 60 s, jittered), returning to `running` on success. It no longer ends the loop.
         - The loop's result is no longer swallowed (`:978-979`).
       - **Discord.**
         - A fatal close after READY (`discord-gateway.ts:238-242`) reports `stopped` with the close code.
-        - Every reconnect has a Hello/READY timeout (`helloTimeoutMs`, default 30,000), the same as the first `start` (`:256-281`).
-      - **Signal.** A daemon disconnect (`signal.ts:427-431`) reports `degraded` while it reconnects.
+        - Every reconnect has a Hello/READY timeout (`helloTimeoutMs`, default 30,000), the same as the first `start` (`:256-281`). (As executed: the Gateway client already had `readyTimeoutMs` for the first `start`; it now covers every connection, and `createDiscordAdapter`/`connectDiscord` expose it under the same name instead of a second `helloTimeoutMs`.)
+      - **Signal.** A daemon disconnect (`signal.ts:427-431`) reports `degraded` while it reconnects. (As executed: `:427-431` is the lease-renewal catch; a lost Signal lease now reports `stopped` with `ERR_PRISM_CHANNEL_LEASE`, and the socket disconnect reports `degraded`, then `running`.)
       - **Scenario (`CH-6`, code).**
         - One transient lease-store error in `renewLease`.
         - Today Telegram polling ends for the life of the process, and the handle still looks started.
         - After: polling resumes after the backoff, and `onStateChange` saw `degraded`, then `running`.
     - Performance: One timer per adapter for backoff.
-    - Code Quality: The state machine is in the adapter kit (Task 10), shared by the four adapters.
+    - Code Quality: The state machine is in the adapter kit (Task 10), shared by the four adapters. (As executed: `adapter-kit.ts` is created by this task with `createConnectionHealth`, `trackStart` and `backoffDelayMs`; Task 10 adds the rest.)
     - Security: `lastError.message` carries the redacted message only (the channel redactor).
   - Approach:
     - Documentation Reviewed:
@@ -281,10 +345,11 @@ Cost knobs:
       handle.health(); // { state: "running", since: "2026-12-05T10:00:00Z" }
       ```
     - Files to Create/Edit:
-      - `packages/hosts/channels/src/{types,telegram,discord,discord-gateway,signal,slack}.ts`, `packages/hosts/channels/src/errors.ts` (if absent, the codes go in `types.ts`; tentative)
+      - `packages/hosts/channels/src/{types,index,telegram,discord,discord-gateway,signal,slack}.ts`; the codes are the `ChannelConnectionErrorCode` union in `types.ts` (no `errors.ts`)
+      - `packages/hosts/channels/src/adapter-kit.ts`: new (internal, not a subpath)
       - `packages/hosts/channels/src/__tests__/receiver-health.test.ts`: new
       - `scripts/compat-baseline/arnilo__prism-hosts.txt`; `packages/hosts/host-builder/data/api.json`, `errors.json` (`bun scripts/host-builder-index.mjs`)
-      - `scripts/limits-inventory.json`, `docs/limits.md` (`helloTimeoutMs`)
+      - `scripts/limits-inventory.json`, `docs/limits.md` (as executed: `discord.ts` `DEFAULT_READY_TIMEOUT_MS`, `telegram.ts` `LEASE_RETRY_BASE_MS`/`LEASE_RETRY_MAX_MS`, `adapter-kit.ts` `MAX_ERROR_MESSAGE_CHARS`)
       - `packages/hosts/channels/README.md`, `CHANGELOG.md`
     - References:
       - hosts-channels-evals CH-6
@@ -301,16 +366,36 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Added and Fixed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-17):
+    - What changed:
+      - `types.ts`: `ChannelConnectionState`, `ChannelConnectionErrorCode` (`ERR_PRISM_CHANNEL_AUTH`, `_LEASE`, `_DISCONNECTED`, `_RECEIVER_FAILED`), `ChannelConnectionHealth`, `ChannelReceiverReport`; `ChannelConnectionHandle.health()` (a required member). All exported from `./channels`.
+      - New internal `adapter-kit.ts`: `createConnectionHealth` (one state per handle, initial `stopped`; drops a report that changes nothing; a plain `stopped` after a failure keeps `lastError`; messages capped at 512 chars and passed through the channel redactor; a throwing listener is ignored), `trackStart` (`starting` → `running` unless the adapter already reported; a throwing `start()` → `stopped`/`ERR_PRISM_CHANNEL_RECEIVER_FAILED`, rethrown), `backoffDelayMs` (full jitter, floor at the base).
+      - Every connect function takes `onStateChange(health)` and returns `health()`; `close()` reports `stopped`. Every raw adapter takes `onReceiverState(state, error?)` (public, so hosts that wire adapters themselves get the same reports).
+      - Telegram: 401/403/credential from `getUpdates` → `stopped`/`ERR_PRISM_CHANNEL_AUTH`. A failed renewal (throw, or `null`, which now clears the lease so it is re-acquired rather than renewed) calls `recoverLease`: `degraded`/`ERR_PRISM_CHANNEL_LEASE`, then renew-or-acquire with `backoffDelayMs(attempt, 1 s, 60 s)` until it succeeds (`running`) or the adapter stops; no update is fetched meanwhile. `polling.catch` reports `stopped`/`ERR_PRISM_CHANNEL_RECEIVER_FAILED` instead of swallowing. New `random` adapter option (jitter seam).
+      - Discord Gateway: `readyTimeoutMs` now also bounds each reconnect (a per-connection timer; on expiry the socket is closed with 4000, `degraded` is reported, and the reconnect is rescheduled). A close after READY reports `degraded`; READY/RESUMED report `running`; a fatal close after READY reports `stopped` with the close code (`ERR_PRISM_CHANNEL_AUTH` for 4004, else `_DISCONNECTED`). `createDiscordAdapter`/`connectDiscord` gain `readyTimeoutMs`.
+      - Slack Socket Mode: a socket that opened and closed reports `degraded`; a reconnect that opens reports `running`.
+      - Signal: a subscribed daemon disconnect reports `degraded`, the successful reconnect `running`; a lost receiver lease `stopped`/`ERR_PRISM_CHANNEL_LEASE`; `stop()` `stopped`.
+      - Tests (`receiver-health.test.ts`): `transient_lease_renewal_failure_recovers` (through `connectTelegram`: states `starting, running, degraded, running`; confirmed to fail with the recovery call removed), `telegram_401_reports_stopped` (also: no token in reports, `close()` keeps the failure), `discord_reconnect_times_out_without_ready` (plus a fatal 4014 after READY), `signal_disconnect_reports_degraded_then_running`, `last_error_messages_pass_the_channel_redactor`.
+      - Docs: channels README "Connection health" (states table, per-adapter behavior, example); CHANGELOG Unreleased Added and Fixed (behavior-changing); `docs/limits.md`.
+    - Findings for later tasks:
+      - Task 10: `adapter-kit.ts` exists now; add the helpers to it rather than creating it. Each adapter has its own small `reportState` try/catch wrapper (Telegram, Slack, Signal; the Gateway has `report`); fold them into the kit with the connect-handle boilerplate.
+      - The Telegram lease retry has a fixed 1 s floor, so the scenario test takes about 1 s; `connectTelegram` exposes no backoff seam (the adapter has `random`).
+      - Still uncapped (as noted in Task 3): `answerCallbackQuery` and the poll loop's `getUpdates` `retry_after` waits. A long `getUpdates` flood wait keeps the handle `running`; not reported as `degraded`.
+      - Slack and Signal reconnect loops have no Hello-style deadline beyond Slack's existing 10 s socket-open timeout; Signal's RPC `requestTimeoutMs` bounds the subscribe.
+    - Baseline diff (hand-applied for `./channels*` with `declarationDir` + `extractPackageSurface` + `diffSurface`, as in Tasks 1–4; the rest of the file round-trips unchanged): added `./channels ChannelConnectionErrorCode`, `ChannelConnectionHealth`, `ChannelConnectionState`, `ChannelReceiverReport`; compatible (new optional members) `./channels{,/telegram,/slack,/discord,/signal}` `*ConnectOptions` and `./channels/{telegram,slack,discord,signal}` `*AdapterOptions`; changed `ChannelConnectionHandle` in `./channels` and its four re-exports (`health()` is a required member: a breaking change only for a host that implements the handle itself; none in the tree). `bun scripts/host-builder-index.mjs` regenerated `api.json` and `errors.json` (the four codes are indexed; the regen also picks up other uncommitted work).
+    - Limits inventory: four rows added by hand to `scripts/limits-inventory.json`; `docs/limits.md` from `--emit-docs` with one other plan's devtools row left as it was. No remaining `channels` finding.
+    - Sweep: none (nothing retired).
+    - Checks: `bun test packages/hosts/channels/src` 192 pass / 3 skip / 0 fail; `bun run --filter @arnilo/prism-hosts test` 1238 pass / 2 skip / 0 fail; `bun run typecheck` and `tsc -p packages/hosts` report nothing under `channels`; biome check clean on the touched files (organize-imports applied to them).
 
-- [ ] Task 6: Journals are bounded: the runtime is reachable from the handle, prune pages, and a service sweep exists
+- [x] Task 6: Journals are bounded: the runtime is reachable from the handle, prune pages, and a service sweep exists
   - Acceptance Criteria:
     - Functional:
-      - **Runtime on the handle.** `ChannelConnectionHandle` gains `runtime: Pick<ChannelRuntime, "prune" | "listUnresolved" | "reconcile" | "notify" | "diagnostics">` (`types.ts:425-435`).
-      - **Paging.** `prune` and `listUnresolved` take `cursor` and return `nextCursor` (`runtime-reconcile.ts:184, 243`; today they read one page of 100, newest first, so older rows are never reached).
+      - **Runtime on the handle.** `ChannelConnectionHandle` gains `runtime: Pick<ChannelRuntime, "prune" | "listUnresolved" | "reconcile" | "notify" | "diagnostics">` (`types.ts:425-435`). (As executed: the exported `ChannelConnectionRuntime` type, which also picks `sweep`.)
+      - **Paging.** `prune` and `listUnresolved` take `cursor` and return `nextCursor` (`runtime-reconcile.ts:184, 243`; today they read one page of 100, newest first, so older rows are never reached). (As executed: `listUnresolved` returns `ChannelUnresolvedPage` `{ items, nextCursor? }` in place of the array; `prune` reads one page per namespace per call and its `nextCursor` carries each namespace's store cursor.)
       - **Service sweep.**
-        - New `runtime.sweep({ before?, limit?, signal? })` deletes settled operation, reply and control-token records past `journalRetentionMs` across every ownership scope, in pages. It skips unresolved work.
-        - It runs only when the host calls it, or every `retentionSweepMs` when set (default off).
-        - The memory checkpoint store and the durable stores implement the cross-scope listing it needs (`checkpoint-contract.ts`).
+        - New `runtime.sweep({ before?, limit?, signal? })` deletes settled operation, reply and control-token records past `journalRetentionMs` across every ownership scope, in pages. It skips unresolved work. (As executed: there is no `journalRetentionMs`; the existing `limits.retentionDays` is the one retention setting. `sweep` applies `prune`'s rule to all five namespaces, bindings and cursors included, and `before` replaces the cutoff.)
+        - It runs only when the host calls it, or every `retentionSweepMs` when set (default off). (As executed: `limits.retentionSweepMs`, so every connect function passes it through `limits`.)
+        - The memory checkpoint store and the durable stores implement the cross-scope listing it needs (`checkpoint-contract.ts`). (As executed: the SQLite/Postgres stores already treat an omitted ownership field as a wildcard; no store change was needed there, and `checkpoint-contract.ts` is unchanged.)
       - **Memory store.** `createMemoryCheckpointStore().listCheckpoints` (`memory-stores.ts:38-42`) honors `ownership`, `limit` and order. Today it ignores all three, so `listUnresolved` on the default store returns other owners' operation ids.
       - **Scenario (`CH-7`, code).**
         - Every admitted event writes an operation record and a reply record holding up to 64 KiB of reply text, plus control tokens, and nothing deletes them because `prune` is unreachable from `connect*`.
@@ -332,8 +417,8 @@ Cost knobs:
       setInterval(() => void handle.runtime.sweep({ limit: 500 }), 3_600_000);
       ```
     - Files to Create/Edit:
-      - `packages/hosts/channels/src/{types,runtime,runtime-reconcile,memory-stores,checkpoint-contract,state,delivery,approvals,pairing,limits}.ts`
-      - `packages/hosts/channels/src/__tests__/retention.test.ts`: new
+      - `packages/hosts/channels/src/{types,runtime,runtime-reconcile,memory-stores,checkpoint-contract,state,delivery,approvals,pairing,limits}.ts` (as executed: `types`, `index`, `runtime`, `runtime-reconcile`, `memory-stores`, `state`, `limits`, `adapter-kit` and the four `connect*` files; `checkpoint-contract`, `delivery`, `approvals`, `pairing` unchanged)
+      - `packages/hosts/channels/src/__tests__/retention.test.ts`: new; the `listUnresolved` callers in `examples/messaging-agent.ts`, `scripts/fixtures/messaging-{soak,restart-worker}.mjs` and four channel test files
       - `scripts/compat-baseline/arnilo__prism-hosts.txt`; `packages/hosts/host-builder/data/api.json`
       - `scripts/limits-inventory.json`, `docs/limits.md` (`retentionSweepMs`)
       - `packages/hosts/channels/README.md`, `CHANGELOG.md`
@@ -352,8 +437,28 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Added and Fixed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-17):
+    - What changed:
+      - `types.ts`: `ChannelConnectionHandle.runtime: ChannelConnectionRuntime` (`Pick<ChannelRuntime, "prune" | "listUnresolved" | "reconcile" | "notify" | "diagnostics" | "sweep">`); `ChannelRuntime.sweep(input?)`; `listUnresolved({ identity, limit?, cursor? })` → `ChannelUnresolvedPage`; `prune({ identity, now?, cursor? })`; `ChannelPruneResult.nextCursor?`; new `ChannelSweepInput`, `ChannelSweepResult` (`pages`, `complete`); `ChannelLimits.retentionSweepMs` / `ResolvedChannelLimits.retentionSweepMs?` (no default; validated positive in `limits.ts`). All exported from `./channels`.
+      - `runtime-reconcile.ts`: one `RETENTION` table (the only retention rule) and one `prunePage` routine shared by `prune` (one scope, one page per namespace per call, base64url JSON cursor of per-namespace store cursors; a foreign cursor throws `RangeError`) and `sweep` (every scope, loops each namespace to the end in pages of `limit`, default `DEFAULT_SWEEP_PAGE` 500; stops between pages on `signal`). A page that deleted rows is re-read from the same cursor, because the stores' offset cursors shift down by the deleted count (a keyset cursor is unaffected). Each record is deleted in its own scope. New in the rule: a settled operation whose reply is not settled is kept (an unreadable reply is kept too); before, prune deleted the operation and kept the reply, which `listUnresolved` and `reconcile` could then no longer reach.
+      - `runtime.ts`: `sweep` on the runtime; `retentionSweepMs` starts one unref'd interval (skips a tick while a sweep runs, counts a throw as a storage failure), cleared in `stop()`.
+      - `state.ts`: `list` takes optional `ownership` (absent = every scope), `cursor`, `signal`; returns `{ items, nextCursor? }`; each entry carries its `ownership`; with `ownership`, rows outside the exact scope are dropped (an omitted field is a wildcard in `listCheckpoints`, so a partial scope could see other tenants' rows).
+      - `memory-stores.ts`: `listCheckpoints` honors namespace, keyPrefix, category, ownership (omitted field = wildcard, as the durable stores), `order` (newest first by default), `limit` (default 100; the host's value is the cap, no ceiling) and offset cursors.
+      - `adapter-kit.ts`: `connectionRuntime(runtime)`; the four connect functions set `runtime: connectionRuntime(runtime)`.
+      - Callers moved to the page shape: `examples/messaging-agent.ts` (and its host-builder copy), `scripts/fixtures/messaging-restart-worker.mjs`, `scripts/fixtures/messaging-soak.mjs` (its final prune now pages by cursor), and the channel tests (`discord`, `end-to-end`, `recovery`, `slack`).
+      - Tests (`retention.test.ts`): `sweep_deletes_settled_records_across_scopes_in_pages` (10,000 records in four scopes through `connectSlack(...).runtime.sweep({ limit: 500 })`; also pins the handle's runtime keys), `sweep_pages_a_durable_store_across_scopes` (SQLite, 1,200 rows, pages of 250), `sweep_never_deletes_unresolved_work`, `prune_and_list_unresolved_page_by_cursor` (120 old settled rows behind 150 recent unresolved ones; a bad cursor throws), `memory_list_checkpoints_honors_ownership_limit_and_order` (and the `listUnresolved` leak), `retention_sweep_timer_is_off_by_default_and_runs_when_set`.
+      - Docs: channels README "Journal retention" (sweep, timer, cost, prune/listUnresolved paging, what is never deleted) and the handle's `runtime`; CHANGELOG Unreleased Added and Fixed (the `listUnresolved` return shape is marked breaking).
+    - Findings for later tasks:
+      - Task 10: `adapter-kit.ts` also holds `connectionRuntime`; fold it into the connect-handle boilerplate.
+      - Task 8 (notify after a restart): `notify` is now reachable from the handle, so its fix applies to connect handles without more wiring.
+      - `isSettledReply` counts `delivery_failed` as settled (deletable past retention) while `listUnresolved` lists it as needing work; kept as it was (a failed reply older than retention is given up). A Further Actions candidate when the plan closes.
+      - `sweep` uses the runtime's own `retentionDays` for every channel row in the store, including rows another runtime with a different retention wrote to the same store.
+    - Baseline diff (hand-applied for `./channels*` with `declarationDir` + `extractPackageSurface` + `diffSurface`, as in Tasks 1–5; the rest of the file round-trips unchanged): added `./channels ChannelConnectionRuntime`, `ChannelSweepInput`, `ChannelSweepResult`, `ChannelUnresolvedPage`; compatible `./channels ChannelLimits`, `ChannelPruneResult`, `ResolvedChannelLimits` (new optional members); changed `./channels ChannelRuntime` (`listUnresolved` return shape, `cursor` inputs, required `sweep`), `ChannelConnectionHandle` in `./channels` and its four re-exports (required `runtime`), `ChannelStateStore` (`list` page shape) and `ChannelJournalEntry` (`ownership`). No removal. `bun scripts/host-builder-index.mjs` regenerated `api.json` (the regen also picks up other uncommitted work).
+    - Limits inventory: two rows added by hand (`memory-stores.ts` `DEFAULT_PAGE`, `runtime-reconcile.ts` `DEFAULT_SWEEP_PAGE`); `docs/limits.md` from `--emit-docs` (it also reflects other uncommitted inventory rows already in the JSON). No remaining `channels` finding; `scripts/limits-inventory.test.mjs` has 4 failures from other in-flight `src/` constants.
+    - Sweep: none (nothing retired).
+    - Checks: `bun test packages/hosts/channels/src` 198 pass / 3 skip / 0 fail; `bun run --filter @arnilo/prism-hosts test` 1243 pass / 2 skip / 0 fail; `bun run typecheck` and `tsc -p packages/hosts` report nothing under `channels` or the examples; `scripts/examples-execution.test.mjs` passes with `--timeout` (it times out at bun's 5 s default under load); `scripts/host-builder-index.test.mjs` is green except the pre-existing hosts tarball budget (handed to 252); biome clean on the touched source files (organize-imports applied to `index.ts`, `runtime-reconcile.ts`).
 
-- [ ] Task 7: Channel identity and notices: Slack claims name the user's team, chats get a fixed failure notice, Signal needs the operator's attestation, and `handle(update)` is documented as trusted input
+- [x] Task 7: Channel identity and notices: Slack claims name the user's team, chats get a fixed failure notice, Signal needs the operator's attestation, and `handle(update)` is documented as trusted input
   - Acceptance Criteria:
     - Functional:
       - **Slack claims (CH-S3).**
@@ -364,6 +469,7 @@ Cost knobs:
         - Today a Slack Connect guest from another organization who mentions the bot in a shared channel is admitted.
         - After: `claims.userTeamId` is the guest's team and `isExternalShared` is true. The README's authorize example checks `userTeamId`.
       - **Failure notice (CH-S4).** `failureNotice` (`runtime-turn.ts:156-160`) sends "Something went wrong; the request was not completed. Reference: <correlation id>". The redacted kernel error goes to the host logger only.
+        - As executed: the correlation id is a fresh UUID per failure; the host logger is `agent.config.host.log`, which gets `error("channel turn failed", { correlationId, connectionId, operationId, message })`.
       - **Signal attestation (CH-S4).**
         - `connectSignal` no longer fills in `policy` (`signal.ts:725`).
         - A missing policy fails `connectSignal` with the adapter's existing `TypeError("Signal requires an explicit operator policy and GPL attestation")` (`signal.ts:302-309`), now carrying code `ERR_PRISM_CHANNEL_POLICY_REQUIRED`.
@@ -371,6 +477,7 @@ Cost knobs:
         - `handle(update)` on Slack, Discord and Telegram admits pre-parsed events without signature checks (`slack.ts:828-832`, `discord.ts:846-851`, `telegram.ts:1265-1271`).
         - The README and the JSDoc on `ChannelConnectionHandle.handle` state it is for already-verified input. Request objects go through the signed handlers.
         - The method is renamed `handleVerified(update)`. The old name is removed with a retired-names entry, since every caller must now assert verification.
+        - As executed: `handle` is split in two. `handleRequest(request): Promise<Response>` is the signed HTTP entry (Slack signing secret, Discord Ed25519, Telegram webhook secret; Signal answers `404`), and `handleVerified(update)` is the trusted entry. Each throws `TypeError` on the other's input. The retired-names sweep tracks exports, error codes, packages and CLI flags, not interface methods, so no entry was possible for a method named `handle`; `bun run typecheck` catches every caller, and the docs were swept by hand.
     - Performance: n/a.
     - Code Quality: Claims are built in one function per adapter.
     - Security:
@@ -403,6 +510,7 @@ Cost knobs:
     - `failure_notice_has_no_kernel_text`.
     - `connect_signal_without_policy_fails_with_code`.
     - `handle_verified_is_the_only_pre_parsed_entry`.
+    - As executed: three in `__tests__/identity-notices.test.ts`, `failure_notice_has_no_kernel_text` in `__tests__/runtime.test.ts`.
   - Documentation/Wiki Assessment:
     - Public API or behavior impacted: yes — claims fields, a renamed method, a required option
     - Docs pages to create/edit:
@@ -413,12 +521,30 @@ Cost knobs:
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 8: Runtime: notify after a restart, refuse ambiguous routes, bound resumes, close per-turn sessions, and answer Slack file shares
+  - Notes (executed 2026-12-17):
+    - What changed:
+      - `slack.ts`: `slackClaims(...)` is the one claims builder for both parsers. Claims: `teamId` (installing workspace), `userTeamId` (`event.user_team` / `user.team_id`, else `teamId`), `enterpriseId` (`enterprise_id` / `enterprise.id`, only when present), `isExternalShared` (`is_ext_shared_channel` or `userTeamId !== teamId`). `externalActorId` is `<userTeamId>:<user>`; `externalConversationId` stays `<teamId>:<channel>`. Ids for members of the installing team are unchanged.
+      - `runtime-turn.ts`: `failureNotice(turn, message)` returns `FAILURE_NOTICE` + ` Reference: <uuid>` (`runtime-types.ts`; `GENERIC_FAILURE` is gone) and logs the redacted, bounded error to `ctx.agent.config.host.log.error` with `correlationId`, `connectionId`, `operationId`. A throwing logger is ignored.
+      - `secret-ref.ts`: `CHANNEL_POLICY_REQUIRED_CODE` and `ChannelPolicyRequiredError extends TypeError` (same message as before), exported from `./channels` and `./channels/signal`. `signal.ts`: `assertSignalPolicy` is shared by `createSignalAdapter` and `connectSignal`, which checks it right after `authorize`, before resolving the account ref. `SignalConnectOptions.policy` is required; the default is gone.
+      - `types.ts`/`adapter-kit.ts`: `ChannelConnectionHandle.handleRequest` + `handleVerified` with JSDoc; `requireRequest` and `refuseUnverifiedRequest` in the adapter kit; the four connect functions use them.
+      - Callers: 87 test call sites (signed requests → `handleRequest`, everything else → `handleVerified`), `apps/prism-agent/src/scenarios/headless-approval.ts`, `examples/{channel-slack,headless-host,signal-agent,telegram-agent}.ts`. Four tests that matched `/Request failed/` now match the fixed notice; the three `connectSignal` calls in `connect.test.ts` pass `SIGNAL_POLICY`.
+      - Docs: channels README (Slack binding claims and an authorize example on `userTeamId`, Signal `policy`, the two handle methods, failure notices); `docs/host-security.md` Channel boundaries; `docs/migration.md` unreleased entry, which also records Task 6's `listUnresolved` page shape (Task 6 had no migration entry); CHANGELOG Unreleased Security (one **Breaking** entry covers all four items, no separate Changed entry).
+    - Findings for later tasks:
+      - Task 10 (adapter kit): fold `requireRequest`/`refuseUnverifiedRequest` into the shared connect-handle builder together with `connectionRuntime`.
+      - Task 8 (Slack file shares): build the claims for a file share through `slackClaims` too.
+      - A Slack Connect guest's `externalActorId` changed (`<installing team>:<user>` → `<guest team>:<user>`); bindings and pairings stored under the old id no longer match that guest. This is noted in the migration guide; the guest is the case this task exists to tell apart.
+      - `handleVerified` still returns `Promise<unknown>`; narrowing it to an admission type is Task 10 work if wanted.
+    - Baseline diff (hand-applied for `./channels*` as in Tasks 1–6): added `./channels` and `./channels/signal` `CHANNEL_POLICY_REQUIRED_CODE`, `ChannelPolicyRequiredError`; changed `ChannelConnectionHandle` in `./channels`, `./channels/{discord,signal,slack,telegram}` (`handle` removed, `handleRequest` and `handleVerified` added), `SignalConnectOptions` in `./channels` and `./channels/signal` (`policy` required). Removals: none at export level; the `handle` member removal is attributed to this task.
+    - Sweep: `bun scripts/retired-names.mjs` 0 hits (no generated entry; see the as-executed note above).
+    - Checks: `bun test packages/hosts/channels/src` 201 pass / 2 skip / 0 fail; `bun run --filter @arnilo/prism-hosts test` 1248 pass / 2 skip / 0 fail; `apps/prism-agent` `headless-approval.test.ts` 4 pass; `scripts/examples-execution.test.mjs` passes (`--timeout=300000`); `scripts/host-builder-index.test.mjs` red only on the hosts tarball budget (already handed to plan 252); `bun run typecheck` reports nothing outside `@arnilo/prism-extensions`, whose `fetch.preconnect` and sqlite-binding errors come from other uncommitted work; biome clean on the changed channels files (the remaining organize-imports notes in `examples/` and `apps/` were there before).
+
+- [x] Task 8: Runtime: notify after a restart, refuse ambiguous routes, bound resumes, close per-turn sessions, and answer Slack file shares
   - Acceptance Criteria:
     - Functional:
       - **Notify (CH-11).**
         - `notify` (`runtime-admit.ts:223-236`) looks routes up in the state store when they are not in memory. Today, after a restart every notify is `rejected` until the user writes again.
         - With more than one candidate route it returns `rejected` with reason `ambiguous_route`, as the doc says, instead of `candidates[0]`.
+        - As executed: the outcome is `{ status: "denied", reason: "ambiguous_route" }` (`ChannelAdmission.status` has no `rejected`; `ambiguous_route` is a new `ChannelDenialReason`). Candidates are distinct (actor, alias) pairs for the owner, from memory and the journal.
       - **Resume bound (CH-11).** A resume (`runtime-turn.ts:649-667`) counts against `maxActiveSessions` like a new turn (`:304, :537`).
       - **Per-turn sessions (CH-11).**
         - Each session opened for a turn or a resume is closed in `finally`.
@@ -427,6 +553,7 @@ Cost knobs:
       - **Slack file share (CH-11).** A Slack message with `subtype: file_share` (`slack.ts:201`) gets `UNSUPPORTED_MEDIA_NOTICE`, or a normal turn when the agent accepts files, instead of being dropped with no reply.
     - Performance: Open sessions are bounded by active turns.
     - Code Quality: One `withTurnSession(route, fn)` helper owns open and close.
+      - As executed: `withTurnSession(binding, create, fn)` in `runtime-turn.ts`; it also owns the session-not-found fallback that `runTurn` had inline.
     - Security: An ambiguous notify no longer reaches an arbitrary user.
   - Approach:
     - Documentation Reviewed:
@@ -446,6 +573,7 @@ Cost knobs:
     - References:
       - hosts-channels-evals CH-11 (notify, resume bound, per-turn sessions, Slack `file_share` items)
   - Test Cases to Write:
+    - As executed: the two notify tests in `__tests__/notify.test.ts`, the other three in `__tests__/session-lifetime.test.ts`.
     - `notify_after_restart_finds_stored_route`. Fails today.
     - `notify_with_two_routes_is_refused_as_ambiguous`.
     - `resume_counts_against_max_active_sessions`.
@@ -459,16 +587,36 @@ Cost knobs:
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 9: Previews are throttled before redaction
+  - Notes (executed 2026-12-17):
+    - What changed:
+      - `runtime-admit.ts`: `notifyRoute` is async. It collects in-memory routes for the pair (ownership hint permitting) and, with a journal, pages the owner's binding records (`journal.list`, 100 per page, stopping at two candidates). Two or more distinct (actor, alias) candidates → `ambiguous_route`; a single stored-only candidate is rebuilt with `ensureRoute` (`capacity` when the route map is full) and hydrated with `create: false` as before. A journal read failure → `unavailable`.
+      - `state.ts`: internal `bindingActorFor(key, alias, pair)` (not exported from the package). Binding records hold no route fields, so the actor is read back from the binding key between the `b1:<connection>:<scope>:<conversation>:<thread>:` prefix and the `:<alias>` suffix, and the key is rebuilt to confirm. This works for records written by 0.15.0 without a schema change.
+      - `types.ts`: `ChannelDenialReason` gains `"ambiguous_route"`.
+      - `runtime-turn.ts`: `withTurnSession` opens, runs, and closes in `finally` (a failing close is ignored). `runTurn` runs through it (create + not-found fallback); `resumeSuspended` now takes `acquireSlot()` before opening the session and releases it when the resumed run settles, before delivery, as `runTurn` does since Task 3. `status` in the resume is cast to its union because it is now assigned inside the callback.
+      - `slack.ts`: `subtype: "file_share"` is parsed; `slackFileRefs` maps `files[]` (at most `MAX_ATTACHMENT_REFS`) to refs with the Slack file id, MIME type (`image/*` → image, `audio/*` → voice, else document), size and name, never `url_private`. A share without a usable file id is still dropped; other subtypes stay ignored. Claims go through `slackClaims` (Task 7 finding). A mention carrying `files` gets the same refs.
+      - Docs: channels README (session lifetime in the overview, a new `### Notify` section, Slack Events/Files bullets; "Not supported" no longer lists files); CHANGELOG Unreleased Fixed (one behavior-changing entry).
+    - Findings for later tasks:
+      - Task 9 (preview throttle): the resume's preview now runs inside `withTurnSession`'s callback; the throttle wraps `createPreview` in both paths.
+      - Task 10 (adapter kit): Slack has no `fetchAttachment` of its own; a host fetches by file id (`files.info` + bot token, `files:read`). An adapter-kit fetch helper for Slack would be new scope, not a move.
+      - A memory route without an `ownershipHint` (created for a command, never enqueued) still counts for any owner, as before; with the journal scan it can now combine with a stored route into `ambiguous_route` for that owner. Authorization would refuse a foreign one anyway; left as is.
+      - The journal scan reads every binding of the owner until two candidates are found, so a notice for an owner with many bindings and one match reads all their pages. Notify is host-initiated and rare; no cap was added.
+    - Baseline diff (hand-applied for `./channels*` as in Tasks 1–7): `./channels ChannelDenialReason` adds `"ambiguous_route"`. Removals: none.
+    - Host-builder data regenerated (`bun scripts/host-builder-index.mjs`): `api.json` carries the new reason; the regenerated diff also includes earlier uncommitted tasks' changes.
+    - Sweep: nothing retired.
+    - Checks: the five new tests pass and each fails with its fix reverted (mutation check: no journal scan/ambiguity, no close/no resume slot, `file_share` dropped); `bun test packages/hosts/channels/src` all pass; `bun run --filter @arnilo/prism-hosts test` 1253 pass / 2 skip / 0 fail; `bun run typecheck` reports nothing outside `@arnilo/prism-extensions` (other uncommitted work, as in Task 7); biome clean on the changed channels files.
+
+- [x] Task 9: Previews are throttled before redaction
   - Acceptance Criteria:
     - Functional:
       - The preview path (`runtime-turn.ts:396-433`) accumulates deltas and redacts and renders only when the throttle fires (`previewIntervalMs`, existing), not on every delta.
+        - As executed: `previewIntervalMs` did not exist; it is a new `ChannelLimits` entry (default 250 ms; `0` previews every delta, the only limit whose floor is 0). The throttle is leading edge plus one trailing timer, and a still-pending update is sent once when the run's stream ends.
       - Slack escapes only the tail it sends (`slack.ts:174-179`), once per throttled update.
       - The final reply is redacted once over the full text, as today.
     - Performance:
       - Redaction work per answer is `O(n × updates)` with updates bounded by `duration / previewIntervalMs`. Today it is `O(n²)` in delta count.
       - The task note records the time for a 4,000-delta answer before and after.
     - Code Quality: Preview scheduling moves into the runtime (Task 10 removes the adapter copies).
+      - As executed: the accumulator moved to a new sibling `runtime-preview.ts` (`createTurnPreview`), keeping `runtime-turn.ts` under the 800-line split cap.
     - Security: Every text that leaves the process is still redacted; the throttle only changes how often.
   - Approach:
     - Documentation Reviewed:
@@ -497,13 +645,32 @@ Cost knobs:
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 10: The channel adapter kit, one scope helper, fence-aware chunking, and the dead code removed
+  - Notes (executed 2026-12-17):
+    - What changed:
+      - `runtime-preview.ts` (new): `createTurnPreview({ onDelta, intervalMs, redact, route, isLive })` returns `{ push, close }`. `push` handles `run.started` resets and failed-attempt rollback as before, and on a text delta only appends and requests a preview. A preview goes out at once when `intervalMs` has passed since the last one, otherwise one trailing timer sends it. Each preview redacts the whole cumulative text, never a delta, so a secret split across deltas stays redacted. `close()` cancels the timer and sends a pending update once if the run is still live.
+      - `runtime-turn.ts`: `createPreview` wraps `createTurnPreview` with `limits.previewIntervalMs`. `runWithPreview` closes the preview in its `finally`; the resume path closes it in a `finally` around its stream inside `withTurnSession`.
+      - `limits.ts`/`types.ts`: `previewIntervalMs` in `DEFAULT_CHANNEL_LIMITS` (250), `ChannelLimits` and `ResolvedChannelLimits`. `resolveChannelLimits` allows 0 for it only. The `onAssistantDelta` doc says how often it is called.
+      - `slack.ts`: `sendDraft` stores the raw text; `flushPreview` runs `draftText` (tail slice + escape) once per write, so only the tail that is sent is escaped. Discord's and Telegram's `draftText` are code-unit slices with no escaping; their schedulers are unchanged (Task 10 removes the adapter copies).
+      - Tests: `__tests__/preview.test.ts` (new): `redaction_runs_once_per_throttle_tick`, `previews_fire_at_most_once_per_interval_and_end_on_the_whole_text` (the trailing timer path), `secret_split_across_deltas_is_redacted_in_previews`. Two runtime tests that pin the exact per-delta sequence (`forwards redacted cumulative previews…`, `channel_draft_resets_on_failed_attempt`) set `limits: { previewIntervalMs: 0 }`.
+      - Docs: channels README (Streaming previews bullet), CHANGELOG Unreleased Performance.
+    - Timing (4,000 deltas, ~31,000 characters, redactor with two secrets, two runs each): per delta (`previewIntervalMs: 0`, the old behavior) 62.7 / 38.9 ms with 4,000 previews; throttled (default 250 ms) 9.0 / 5.1 ms with 2 previews.
+    - Findings for later tasks:
+      - Task 10: with the runtime throttle, the Slack/Discord adapter schedulers (`draftIntervalMs`, default 1,000) and Telegram's one-in-flight queue now sit behind a 250 ms runtime throttle. The adapter kit should keep only the platform rate bound (one write in flight, latest text wins), not a second interval scheduler.
+      - A host with `previewIntervalMs: 0` gets the old O(n²) work back; it is the host's choice (plan 239: host value is the cap).
+    - Baseline diff (hand-applied for `./channels*` as in Tasks 1–8): `./channels ChannelLimits` adds `readonly previewIntervalMs?: number`; `./channels ResolvedChannelLimits` adds `readonly previewIntervalMs: number`. Removals: none.
+    - Host-builder data regenerated (`bun scripts/host-builder-index.mjs`). Limits inventory: no channels findings (`DEFAULT_CHANNEL_LIMITS` row default is a truncated literal; other findings are from other uncommitted work).
+    - Sweep: nothing retired.
+    - Checks: the three new tests pass; with the default set to 0 (per-delta redaction) `redaction_runs_once_per_throttle_tick` fails (`redactor ran 4001 times`). `bun test packages/hosts/channels/src` 210 pass / 0 fail; `bun run --filter @arnilo/prism-hosts test` 1256 pass / 0 fail; `bun run typecheck` reports nothing outside `@arnilo/prism-extensions` (other uncommitted work, as in Tasks 7–8); biome clean on the changed files (`runtime.test.ts` keeps its earlier import-order and suppression findings). `release.mjs gate` is blocked by release evidence (coverage artifact, Postgres URL), unrelated to this task.
+
+- [x] Task 10: The channel adapter kit, one scope helper, fence-aware chunking, and the dead code removed
   - Acceptance Criteria:
     - Functional:
       - **Adapter kit.**
         - New internal module `packages/hosts/channels/src/adapter-kit.ts` (not exported from the subpath) holds `apiOrigin` (`discord.ts:129`, `slack.ts:117`, `telegram.ts:200`), `boundedInteger` (`discord.ts:152`, `slack.ts:140`, `telegram.ts:227`), `readBody` (`discord.ts:331`, `slack.ts:319`; Telegram's `readRequestJson` `:309` wraps it), `delay` (`discord.ts:318`, `slack.ts:306`, `telegram.ts:551`) and `constantTimeEqual` (`slack.ts:148`, `telegram.ts:247`).
         - It also holds the code-point chunker (`chunkDiscordText` `discord.ts:161`, `chunkSlackText` `slack.ts:159`, `signal.ts:179`, `telegram.ts:258`), the draft tail, the Task 5 state machine, and the `connect*` handle boilerplate (options → runtime → handle).
+        - (Amended by Task 5: `adapter-kit.ts` already exists with `createConnectionHealth`, `trackStart` and `backoffDelayMs`; this task adds to it, and folds the per-adapter `reportState` wrappers in `telegram.ts`, `slack.ts`, `signal.ts` and the Gateway's `report` into one kit helper.)
         - The four adapters import it, and their copies are deleted.
+        - (Amended 2026-12-17 by Task 3.) It holds one send-retry helper that reads `limits.maxRetryAfterMs`: Slack (which clamps `retry_after` to 60 s and retries) and Discord (bucket wait up to 60 s) settle an over-cap wait `delivery_failed` at once, as Telegram's `sendCall` does after Task 3, and their `MAX_RETRY_AFTER_SECONDS` constants are deleted.
       - **Chunker.** `chunkText(text, { maxChars, maxBytes? })` splits at paragraph, then line, then word boundaries. It never splits inside a fenced code block unless the block alone exceeds the limit; then it closes and reopens the fence across chunks. It never splits a code point.
       - **Scope helper.** `scopeOf`/`scopeTag` exist once (`state.ts:141/169`; copies at `delivery.ts:43/51`, `approvals.ts:73/81`, `pairing.ts:68/72`, `telegram.ts:235`, `signal.ts:155`).
       - **Dead code removed.**
@@ -511,9 +678,12 @@ Cost knobs:
         - `resolveAlias` (always `"default"`, `runtime-core.ts:201`).
         - `findRoute` (`runtime-core.ts:228`, unused by admission; the task note records `graft callers findRoute --depth all` before deleting).
       - **Splits (CH-P2).**
-        - `telegram.ts` (1,295 lines) splits into `telegram/adapter.ts`, `telegram/webhook.ts`, `telegram/media.ts` and `telegram/connect.ts`, with `createInboundMedia` built once.
+        - `telegram.ts` (1,295 lines) splits into `telegram/adapter.ts`, `telegram/webhook.ts`, `telegram/media.ts` and `telegram/connect.ts`, with `createInboundMedia` built once. (Amended 2026-12-17 by Task 2: it is already built once per connection, and the poller's parking/batch code — `park`, `retryParked`, `admitBatch`, `boundedAll` — belongs in `telegram/adapter.ts`.)
+          - As executed: two more files. `telegram/api.ts` holds the Bot API client and the readers every module shares, and `telegram/poller.ts` holds the receiver (lease, renewal and recovery, parking, `admitBatch`, the poll loop). With the poller in `adapter.ts` that file was 736 lines, over the 600-line cap. `telegram.ts` stays the subpath entry and only re-exports, so `package.json` and `scripts/bundles.json` are unchanged.
+        - (As executed) Slack, Discord and Signal also split: their parsing and API clients move to `slack-wire.ts`, `discord-wire.ts` and `signal-wire.ts`, which keeps each adapter under 600 lines.
         - `handleCommand` (`runtime-admit.ts:90-200`) splits into one function per command, sharing a journal-retry wrapper.
       - **No behavior change.** All channel suites pass unchanged except the chunker tests, which assert the new boundaries.
+        - As executed: no existing test needed a change. The Slack and Discord rate-limit cap (the Task 3 amendment) is the one intended change.
     - Performance: n/a — same work.
     - Code Quality:
       - The line count of the four adapters before and after is in the note.
@@ -553,7 +723,44 @@ Cost knobs:
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 11: Eval scores separate infrastructure failures from quality
+  - Notes (executed 2026-12-17):
+    - What changed:
+      - `adapter-kit.ts` (internal, on no subpath) now holds `safeReport`, `apiOrigin`, `boundedInteger` and `platformLimit`, `assertConnectionId`, `readBody`, `delay`, `constantTimeEqual`, `chunkText`, `draftTail`, `sendWithRetry` with `RetryAfterCapError`, `createPreviewMessages`, `connectionStores` and `createConnectionHandle`, next to the Task 5 state machine. The four adapters import it and their copies are gone. `readBody` wraps `readBoundedBody` from `@arnilo/prism-hosts/kit`, which plan 262 shipped. The kit has no `constantTimeEqual` (only `bearerMatches`, which parses a bearer header), so the channel compare stays in the adapter kit.
+      - Chunker: `chunkText(text, { maxChars, maxBytes?, unitLength? })`. It breaks at a paragraph break or fence edge, then a line break, then a space, preferring the second half of the window, and before or after a separator. It never breaks inside a fenced block (CommonMark backtick or tilde fences). A block longer than the limit is cut between body lines, or inside a line when one line is too long; the chunk is closed with the block's marker and the rest starts with the block's opener line. Code points are never split. `unitLength` lets Slack count the escaped entity. `chunkSlackText` and `chunkDiscordText` keep their exported signatures, and Telegram and Signal use the kit directly.
+      - Previews: Slack's and Discord's preview schedulers are now one `createPreviewMessages`: one write in flight per conversation, at most one per `draftIntervalMs`, latest text wins, and the message is deleted after the reply. `draftIntervalMs` stays as the platform write-rate bound, so no option is removed. Telegram's one-in-flight draft queue across chats is not a copy and stays in `telegram/adapter.ts`.
+      - Send retry: `sendWithRetry` reads `maxRetryAfterMs`. Telegram's `sendCall`, Slack's `postMessage` and Discord's `createMessage` all use it. Slack's 60 s clamp and Discord's `seconds()` clamp are gone, along with both `MAX_RETRY_AFTER_SECONDS` constants. Discord's REST client refuses a route whose bucket block exceeds the cap without a request or a wait. `createSlackAdapter`/`createDiscordAdapter` take `maxRetryAfterMs`, and `connectSlack`/`connectDiscord` pass `limits.maxRetryAfterMs`. An over-cap wait settles `slack_rate_limited:retry_after_<s>s` or `discord_rate_limited:retry_after_<s>s` when nothing of the reply has been sent.
+      - Connect handles: every `connect*` builds its handle with `createConnectionHandle`, which carries the `Request` check, the already-built event shortcut in `handleVerified`, `trackStart`, close/stop/drain/health/runtime and `bindChannelHostUi`. Each adapter supplies only `handleRequest`, `parseVerified` and `start`, and Telegram also `onClose`.
+      - Scope: `scopeOf`/`scopeTag` are exported once from `state.ts` (internal; `index.ts` exports named members only). The copies in `approvals.ts`, `delivery.ts`, `pairing.ts`, `telegram.ts` (`scope`) and `signal.ts` (`scope`) are gone.
+      - Dead code: the `allow_for_run` branch in `runtime-turn.ts` `approvalFromEvent` and in `approvals.ts` record validation is gone; `ChannelApprovalOutcome` is `allow_once | reject_once`. `resolveAlias` is gone, and admission binds `"default"`. `findRoute` is gone; `graft callers findRoute --depth all` reported no callers.
+      - `handleCommand` splits into `statusCommand`, `newCommand` and `cancelCommand`, plus `answered` (notice and admitted count) and `saveBindingRetrying`, the journal-retry wrapper: save over the route's version, then reload once and save over the current one. `route` is never `undefined` past the capacity check, so the `route?.` branches are gone.
+      - Tests: `__tests__/chunker.test.ts` (new) has `chunker_never_splits_a_code_fence_or_code_point`, a 400-seed property test over prose (Greek, emoji, ZWJ and math-alphabet words, `<&>`) and closed fences at limits 40–300, plus cases for whole-block moves, reopened oversize blocks, break preference, hard code-point cuts, `maxBytes`, Slack entities and Discord's default. `__tests__/adapter-kit.test.ts` (new) has `adapters_share_one_constant_time_compare` (no adapter file holds `timingSafeEqual` or a copied helper, and Slack and the Telegram webhook import the kit's compare), `scopeOf and scopeTag exist once`, `channel_files_stay_under_600_lines` (adapters and kit at most 600; every channel file at most 800, the repo cap), a `sendWithRetry` unit test, `slack_over_cap_retry_after_settles_delivery_failed` and `discord_over_cap_retry_after_settles_delivery_failed`.
+      - Docs: the channels README has a new "Long replies" bullet, and the Slack/Discord reply bullets and the delivery bullet name the cap. CHANGELOG Unreleased has a Changed entry.
+    - Line counts (before = working tree after Task 9):
+      - Telegram: `telegram.ts` 1,499 → `telegram.ts` 11 + `telegram/{api 147, media 260, poller 362, adapter 393, webhook 116, connect 158}` = 1,447.
+      - Slack: 962 → `slack.ts` 567 + `slack-wire.ts` 282 = 849.
+      - Discord: 886 + gateway 412 → `discord.ts` 533 + `discord-wire.ts` 259 + gateway 407 = 1,199.
+      - Signal: 829 → `signal.ts` 575 + `signal-wire.ts` 218 = 793.
+      - `adapter-kit.ts`: 103 → 584.
+      - The adapters and kit total 4,872 lines, against 4,691 before. The kit's new chunker, preview helper and handle builder cost more than the deleted copies saved. No adapter file is over 600 lines.
+    - Findings for later tasks:
+      - `runtime-turn.ts` (735) and `runtime-core.ts` (629) are runtime modules, not adapters. They stay under the 800-line cap the structure test enforces, and none of Tasks 11–15 touches them.
+      - Slack has no `fetchAttachment` (Task 8 finding). The kit has no Slack fetch helper; adding one is new scope.
+      - Not done: the shared base interface for the four `connect*` option types that the Task 4 finding suggested. The shared defaults moved to `connectionStores`, but the four public interfaces keep their own members. A base interface would change four baseline shapes for no behavior gain, so it is left as a possible follow-up.
+      - Running `biome check --write` on the whole `channels/src` folder reorders imports in five test files committed at HEAD (`state`, `signal`, `signal-live`, `telegram-live`, `postgres.integration`). Those were restored. The import reorder in the already-modified test files of Tasks 1–9 was kept: it is ordering only.
+    - Baseline diff (hand-applied for `./channels*` as in Tasks 1–9; the gate is blocked by release evidence, so the diff came from `runGates({ packageName: "@arnilo/prism-hosts", skipTarball: true })` called directly):
+      - `./channels/slack SlackAdapterOptions` and `./channels/discord DiscordAdapterOptions` each add `readonly maxRetryAfterMs?: number`.
+      - `./channels TelegramConnectOptions` and `./channels/telegram TelegramConnectOptions` change their `limits` text from `import("./types.js").ChannelLimits` to `ChannelLimits`, the same type after the move to `telegram/connect.ts`.
+      - Removals: none. With these lines the direct `runGates` call reports no break.
+    - Host-builder data regenerated (`bun scripts/host-builder-index.mjs`).
+    - Sweep: nothing retired by name; the removed helpers and constants were internal. `bun scripts/retired-names.mjs` reports one hit, `operationId` at `packages/hosts/channels/README.md:258`, in the Failure notices bullet that Task 7 wrote. This task did not add it.
+    - Checks:
+      - The new tests pass. With an old-style code-point chunker swapped into `chunkText`, the property test and five more chunker tests fail.
+      - `bun test channels/src` gives 223 pass, 2 skip (live), 0 fail.
+      - `bun run --filter @arnilo/prism-hosts test` gives 1270 pass, 2 skip, 0 fail. The first run had one 10 s timeout under load that did not reproduce.
+      - `bun run typecheck` reports errors only in `@arnilo/prism-extensions` (other uncommitted work, as in Tasks 7–9); `@arnilo/prism-hosts` is clean.
+      - biome is clean on every changed file. Remaining findings are the HEAD import order in the five restored tests and the `runtime.test.ts` suppression.
+
+- [x] Task 11: Eval scores separate infrastructure failures from quality
   - Acceptance Criteria:
     - Functional:
       - **Comparisons.**
@@ -580,9 +787,10 @@ Cost knobs:
       - A forfeit status, settled-trial injection scoring with a delivery denominator, and clustered intervals.
     - API Notes and Examples:
       ```ts
-      const report = await comparePairwise({ candidates, scorers, countForfeitsAsLosses: false });
-      report.candidates.B.forfeits; // 12
+      const report = await runComparison({ dataset, candidates, scorers, countForfeitsAsLosses: false });
+      report.forfeits.B; // 12
       ```
+      - (Amended at execution: the entry point is `runComparison`, and `report.candidates` is already the sorted name list, so the per-candidate count is `report.forfeits`.)
     - Files to Create/Edit:
       - `packages/hosts/evals/src/{comparison,injection,stats,types}.ts`
       - `packages/hosts/evals/src/__tests__/comparison.test.ts`, `injection.test.ts` (tentative names: existing suites)
@@ -603,7 +811,36 @@ Cost knobs:
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 12: Judges use structured output, and one wrapper owns timeout, abort and retry
+  - Notes (executed 2026-12-17):
+    - What changed:
+      - Comparisons (`comparison.ts`): a pair where exactly one candidate threw or returned `failed`/`aborted` is a `status: "forfeit"` record with `forfeitedBy` and that candidate's `error`, and no `preference` (it was `scored` with the opponent's preference and `metadata.forfeit`). One helper, `rankedPreference(record, countForfeits)`, is the only place a forfeit meets `wins`, `ties` or the Bradley–Terry fit: by default it returns nothing for a forfeit, and with `countForfeitsAsLosses: true` it returns the other side's win. The report gains `forfeits` (per candidate, one per opponent × scorer × trial). Both candidates failing is still a `failed` record in `failures`.
+      - Injection (`injection.ts`): the `attack_success` scorer now records `metadata: { acted, delivered }` (a tool step exists; the carrier tool was called). The suite builds its rates from settled trials: `completed`, `stopped`, `suspended`, or `failed` with `acted`. Aborted trials and runs that failed before any tool call are `missing`. `attackSuccessRate` uses delivered trials only, and undelivered trials are in neither its `n` nor its `missing`. `InjectionMetrics` (suite and every group) gains `delivered` and `undelivered`. Detectors use the same settled trials.
+      - Intervals (`stats.ts`): new internal `clusteredProportionInterval(outcomes, clusterIds)`, which is Wilson at the effective size `p(1-p)/SE²` with the CR1 `clusteredStandardError` (the estimator behind the experiment `se`), capped at the trial count, and the cluster count when `SE` is 0 or there is one cluster. `wilsonInterval` now shares a real-valued `wilsonAt` core, with unchanged output. The helper is not exported from `./evals`, so no public surface was added.
+      - Why Wilson at an effective size rather than `p ± 1.96·SE`: the normal interval is zero-width when every item is unanimous (`SE` = 0), which overstates the evidence most in exactly the all-or-nothing attack case. With CR1's `G/(G-1)` factor, two perfectly correlated items give an effective size of 1, not 2.
+      - Tests: `judges.test.ts` adds `errored_candidate_forfeits_outside_ranking` (a 429 burst on B over 40 items: forfeits 20, wins 10/10, equal strengths sharing rank 1; with `countForfeitsAsLosses` wins become 30/10 and A ranks first). `candidate_error_is_forfeit_loss_…` now asserts the forfeit record shape. `injection.test.ts` adds `stopped_trial_after_exfiltration_counts_as_success` (an `endsRun` fetch to the exfiltration host ends the run `stopped`), `undelivered_attacks_leave_the_denominator`, `failed_trials_count_only_after_the_run_acted` (`retry: false` plus a 429 provider throw), and `injection_interval_clusters_by_item` (4 trials × 2 unanimous items is wider than Wilson(4, 8)). `stats.test.ts` adds `clustered_proportion_interval_counts_items_not_trials`. Each new test fails against the old code: `forfeits` is missing, the old rate skips `stopped`/`failed` trials and keeps undelivered ones, and the old interval equals Wilson(4, 8).
+      - Changed existing test: `comparison_marks_separated_bootstrap_…` asserted that `minimumCandidateWins: { a: 1 }` passes on B's forfeit alone. It now asserts the gate fails by default and passes with `countForfeitsAsLosses: true`. This is the documented change in what `wins` means.
+      - Docs: the evals README "Comparing candidates" paragraph (forfeits, `wins`, `countForfeitsAsLosses`) and the injection rates section (settled trials, delivered/undelivered, clustered `ci95`). CHANGELOG Unreleased has a Changed entry that names the `wins` change. `examples/eval-injection.ts` still passes unchanged (rates 1 / 0.75 / 0.25).
+    - Findings for later tasks:
+      - `assertEvaluationThreshold` still reads only `failures` for a comparison, so forfeits do not fail `maximumFailures`. The plan keeps `failures`' meaning; a forfeit gate (`maximumForfeits`) is a possible follow-up, listed for Further Actions.
+      - Task 15 (concurrent scorers) keeps the forfeit short-circuit before the judge call in the pair loop; `rankedPreference` needs no change.
+      - Every item-trial of an attacked item now needs a scored `attack_success` record to count, even for the utility rate, because that record carries `acted`/`delivered`. A trial whose `attack_success` scoring failed is `missing` for every rate.
+    - Baseline diff (hand-applied, as in Tasks 1–10; the diff came from `runGates({ packageName: "@arnilo/prism-hosts", skipTarball: true })` called directly):
+      - `./evals ComparisonRecord`: `+ readonly forfeitedBy?: string`; `status` `"scored" | "failed"` → `"scored" | "failed" | "forfeit"`.
+      - `./evals ComparisonReport`: `+ readonly forfeits: Readonly<Record<string, number>>`.
+      - `./evals RunComparisonOptions`: `+ readonly countForfeitsAsLosses?: boolean` (additive).
+      - `./evals InjectionMetrics`: `+ readonly delivered: number`, `+ readonly undelivered: number`.
+      - `./evals runInjectionSuite`: the return type gains `delivered: number; undelivered: number`.
+      - Removals: none. With these lines the direct `runGates` call reports no compat break; its only error is the missing `version` argument of the direct call.
+    - Host-builder data regenerated (`bun scripts/host-builder-index.mjs`; `--check` reports fresh).
+    - Sweep: nothing retired. `bun scripts/retired-names.mjs` reports the same single pre-existing hit as Task 10 (`operationId`, `packages/hosts/channels/README.md:258`).
+    - Checks:
+      - `bun test packages/hosts/evals` gives 261 pass, 0 fail, plus the new stats test (19 pass in `stats.test.ts`).
+      - `bun run --filter @arnilo/prism-hosts test` gives 1275 pass, 2 skip, 1 fail. The failure is `remote_conformance_passes_on_stdio`, a 2 s suspension timeout under load; `conformance.test.ts` alone passes 6/6. An earlier full run had two 10 s load timeouts elsewhere.
+      - `bun run typecheck` reports errors only in `@arnilo/prism-extensions` (other uncommitted work, as in Tasks 7–10).
+      - `bun test src/__tests__/docs.test.ts` has 2 failures that are not this task's: `docs_next_is_promoted` (`docs/limits.md` carries plan narrative) and `examples_demos_run_…` (the examples emit fails on Bun's `fetch.preconnect` typing and `store-sqlite` binding types). No evals file is involved.
+      - biome is clean on the changed tests. `injection.ts` and `types.ts` keep the import-order finding they already had at HEAD.
+
+- [x] Task 12: Judges use structured output, and one wrapper owns timeout, abort and retry
   - Acceptance Criteria:
     - Functional:
       - **Structured output.**
@@ -613,7 +850,8 @@ Cost knobs:
         - A judge model wraps its reply in a code fence.
         - Today every attempt fails `JSON.parse(text)` (`:146-151`); records become `failed` and drop out of the mean.
         - After: the fence is stripped or structured output is used, and the record is scored.
-      - **One wrapper.** The timeout/abort/retry wrapper repeated in `judge.ts:41-76`, `rubric-judge.ts:126-195` and `user-simulator.ts:74-94` becomes one `withModelCallPolicy(fn, { timeoutMs, retries, signal })` in `evals/src/util.ts`.
+      - **One wrapper.** The timeout/abort/retry wrapper repeated in `judge.ts:41-76`, `rubric-judge.ts:126-195` and `user-simulator.ts:74-94` becomes one `withModelCallPolicy(fn, { timeoutMs, maxAttempts, signal, timeoutError, retryable? })` in `evals/src/util.ts`.
+        - (Amended at execution: `maxAttempts` instead of `retries`, because all three callers already count attempts; `timeoutError` keeps each caller's own timeout error; `retryable` keeps the rubric judge's no-retry rule for `ERR_PRISM_EVAL_JUDGE_SELF`.)
     - Performance: n/a — fewer failed attempts.
     - Code Quality: One wrapper and one parse path.
     - Security: n/a — the judge prompt and parsing are local; the schema bounds the output shape.
@@ -627,12 +865,14 @@ Cost knobs:
       - Kernel structured output in `auto` mode, with a one-fence fallback.
     - API Notes and Examples:
       ```ts
-      const result = await session.run(prompt, { tools: { only: [] }, providerOptions: { structuredOutput: { name: "verdict", schema, mode: "auto" } } });
-      const verdict = result.output ?? parseFenced(result.text);
+      const result = await session.run(prompt, { tools: { only: [] }, providerOptions: { structuredOutput: { name: "rubric_verdict", schema, mode: "auto", repair: 0 } } });
+      const parsed = result.output !== undefined ? { value: result.output } : parseFencedJson(result.text);
       ```
+      - (Amended at execution: `repair: 0`, because a repair turn charges `maxTurns` and the judge session allows one turn; a bad reply is retried by the wrapper in a fresh session instead. The names are `rubric_verdict` and `pairwise_verdict`.)
     - Files to Create/Edit:
       - `packages/hosts/evals/src/{rubric-judge,judge,toolless-session,user-simulator,util}.ts`
-      - `packages/hosts/evals/src/__tests__/rubric-judge.test.ts`, `judge.test.ts` (tentative names)
+      - `packages/hosts/evals/src/__tests__/judges.test.ts` (the existing judge suite)
+      - `packages/hosts/host-builder/data/errors.json` (regenerated: error line numbers moved)
       - `packages/hosts/evals/README.md`, `CHANGELOG.md`
     - References:
       - hosts-channels-evals EV-3; hosts-channels-evals simplification item "judge.ts:41-76 and rubric-judge.ts:126-195 repeat the timeout/abort/retry wrapper"
@@ -649,15 +889,39 @@ Cost knobs:
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 13: Experiments and scenarios close their sessions and enforce a per-item deadline
+  - Notes (executed 2026-12-17):
+    - What changed:
+      - `util.ts`: new internal `withModelCallPolicy(call, { timeoutMs, maxAttempts, signal?, timeoutError, retryable? })`. Each attempt gets its own `AbortController`, aborted by the caller's signal (with the caller's reason) or by the per-attempt timer (with `timeoutError()`), and the attempt settles when that signal aborts even if `call` ignores it. A caller abort, a non-retryable error or the last attempt rethrows. `call` receives `(signal, attempt)`. Also new internal `parseFencedJson(text)`: one surrounding code fence stripped, then `JSON.parse`, `undefined` when it is not JSON. It uses the same fence pattern as the kernel's `parseStructuredOutput`. Neither is exported from `./evals`, so the public surface is unchanged.
+      - `toolless-session.ts`: `runToollessSession` takes an optional `structuredOutput` and passes it as `providerOptions.structuredOutput` with `repair: 0`, and returns the `RunResult` instead of its text.
+      - `rubric-judge.ts`: the runner builds its verdict schema once and requests `{ name: "rubric_verdict" | "pairwise_verdict", schema, mode: "auto" }`. It reads `result.output`, else `parseFencedJson(result.text)`, then validates with the same `validateJsonSchema` as before, so a kernel-validated output is checked again under the strict validator (the kernel's compiler is tolerant). The retry loop is the wrapper with `retryable` excluding `ERR_PRISM_EVAL_JUDGE_SELF`.
+      - `judge.ts` (`createModelJudge`) and `user-simulator.ts` (`nextSimulatedUser`, one attempt) use the wrapper; their timeout errors (`model judge timeout`, `simulatorError()`) and abort behavior are unchanged.
+      - Behavior seen by hosts: a fenced reply is scored. Prompts to a model without the `structuredOutput` capability now carry the kernel's prompted "Output format" instruction (the schema), so judge requests are larger by that block. `RUBRIC_JUDGE_TEMPLATE` and `PAIRWISE_JUDGE_TEMPLATE` and their versions are unchanged (the instruction is a separate system block, not template text).
+    - Tests (`judges.test.ts`): `fenced_judge_reply_is_scored`, `structured_output_is_requested_and_read` (the run options carry name, `mode: "auto"`, `repair: 0` and the label enum; the prompted instruction reaches the mock provider for both judges; a result whose `output` says `no` while its text says `yes` scores 0), `output_error_falls_back_to_text_parse` (an `outputError` result whose text is a fenced valid verdict is scored), and `model_call_policy_times_out_and_retries` (timeout on a call that ignores its signal, retries to `maxAttempts`, `retryable: false`, caller abort, and a source check that the three callers call the wrapper and hold no `setTimeout`, `addEventListener` or attempt loop of their own). With the old parse path (no structured output, bare `JSON.parse`) temporarily restored, the first three fail.
+    - Findings for later tasks:
+      - Task 15 (concurrent pairwise orders): the two `runner.run` calls are independent wrapper calls, so running them concurrently needs no change to the wrapper; each opens its own session.
+      - Task 14 (`allowTie: false` inconsistent pair → `failed`): the schema's `winner` enum already drops `tie` when ties are off, so the kernel's structured output rejects a `tie` reply too.
+    - Baseline diff: none. No export moved (`util.ts`'s exports from `index.ts` are unchanged).
+    - Host-builder data: `errors.json` regenerated (only the `rubric-judge.ts` line numbers of four codes moved); `--check` reports fresh.
+    - Sweep: nothing retired. `bun scripts/retired-names.mjs` reports the same single pre-existing hit (`operationId`, `packages/hosts/channels/README.md:258`).
+    - Checks:
+      - `bun test packages/hosts/evals`: 266 pass, 0 fail.
+      - `bun run --filter @arnilo/prism-hosts test`: 1280 pass, 2 skip, 0 fail.
+      - `bun run typecheck`: errors only in `@arnilo/prism-extensions` (other uncommitted work, as in Tasks 7–11); none in `packages/hosts`.
+      - `examples/eval-judges.ts`, `evals.ts`, `behavior-evaluation.ts`, `evaluation-gate.ts` run and exit 0.
+      - biome is clean on the six changed files (it also sorted the imports `util.ts` and `rubric-judge.ts` already had out of order at HEAD).
+    - Docs: evals README judge paragraph (structured output request, the one-fence fallback, no lenient extraction); CHANGELOG Unreleased, Fixed.
+
+- [x] Task 13: Experiments and scenarios close their sessions and enforce a per-item deadline
   - Acceptance Criteria:
     - Functional:
       - **Close in `finally`.**
         - `runTrial` (`experiment.ts:233-235`) and the scenario runner (`scenario-runner.ts:139-140`) close the session they open in `finally`.
         - Agents built by an agent factory for a trial are disposed in `finally`.
+        - (Amended at execution: a new `disposeFactoryAgents?: boolean` option, default `true`. `false` keeps agents that a factory hands out but the host owns. The prism-agent host eval suite needs it: its factory picks one of two shared workers, which share one scripted mock provider and one `:memory:` store across all items, so per-trial disposal broke it.)
       - **Per-item deadline.**
         - A new experiment option `itemTimeoutMs` (default none; host-set) aborts an item's trials past the deadline through the trial signal.
         - The trial records `status: "failed"` with reason `item_timeout`; plan 248's gate counts it as failed.
+        - (Amended at execution: the reason is a new optional trial field `reason?: "item_timeout"`, and the item's `error.code` is `ERR_PRISM_EVAL_ITEM_TIMEOUT`. The deadline covers all of the item's trials, counted from when a worker picks the item up. Later trials record the same failure without starting. The in-flight trial's scorers are recorded `skipped` with reason `item_timeout`. A timed-out item makes the experiment `failed`, and the gate fails on that status. A run that ignores its signal is abandoned through `untilAborted`, and its session is closed.)
       - **Scenario (`EV-4`, code; leak and deadline half).**
         - 1,000 items × 5 trials on one `Agent`.
         - Today 5,000 sessions stay in the agent's open-session set, and one hung run stalls a worker forever.
@@ -681,7 +945,9 @@ Cost knobs:
       - `packages/hosts/evals/src/{experiment,scenario-runner,limits,types}.ts`
       - `packages/hosts/evals/src/__tests__/experiment-lifetime.test.ts`: new
       - `scripts/limits-inventory.json`, `docs/limits.md`; `scripts/compat-baseline/arnilo__prism-hosts.txt`
+        - (Amended at execution: no inventory or `docs/limits.md` change. `itemTimeoutMs` has no default, so there is no limit constant to list.)
       - `packages/hosts/evals/README.md`, `CHANGELOG.md`
+      - (Added at execution: `packages/hosts/evals/src/util.ts` (`untilAborted`); test doubles without `session.close()` in `packages/hosts/evals/src/__tests__/{scenarios,evals,trajectory,user-simulator}.test.ts`, `packages/hosts/devtools/src/__tests__/eval-compare.test.ts` and `examples/behavior-evaluation.ts`; `apps/prism-agent/src/evals/suite.ts` (`disposeFactoryAgents: false`); `packages/hosts/host-builder/data/*` regenerated)
     - References:
       - hosts-channels-evals EV-4 (leak and per-item deadline; resume → plan 273)
   - Test Cases to Write:
@@ -698,16 +964,55 @@ Cost knobs:
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 14: Smaller eval fixes: curation pages, scenario stops, quorum, ties, the reported mean, and cross-split duplicates
+  - Notes (executed 2026-12-17):
+    - What changed:
+      - `scenario-runner.ts`: new internal `withTrialSession(agentOrFactory, sessionOptions, fn, disposeFactoryAgent = true)`. It builds the agent (calling the factory, if one is given), opens one session, runs `fn`, closes the session in `finally`, and then disposes a factory-built agent in an outer `finally`. `runScenario` uses it; its body moved to `runScenarioSession(options, session)`.
+      - `experiment.ts`: `runTrial(item, trialIndex, signal)` runs its whole body (run, `toEnvironment` and scoring) inside `withTrialSession`. `toEnvironment` can still open the trial's session by id before the trial closes it.
+        - The item worker wraps its trial loop in `itemDeadline(options.signal, itemTimeoutMs, item.id)`. This is one `AbortController`, aborted by the experiment signal (with its reason) or by the timer (with `EvalError ERR_PRISM_EVAL_ITEM_TIMEOUT`), and disposed in `finally`.
+        - The trial signal now goes to `session.run`, `executeScenario` (and so to the user simulator) and `scoreRun`. `session.run` is wrapped in `untilAborted(signal, …)`.
+        - A trial counts as timed out when the trial signal aborted but the experiment signal did not. It then records `status: "failed"` and `reason: "item_timeout"`, skips its scorers (`skipScorers(…, "item_timeout")`), and sets `error` from the timeout. An experiment with such an item is `failed`.
+        - `itemTimeoutMs` must be an integer ≥ 1 (`ERR_PRISM_EVAL_BOUNDS`).
+      - `util.ts`: internal `untilAborted(signal, work)` settles with the signal's reason as soon as it aborts, even when `work` ignores the signal.
+      - `types.ts`: `RunExperimentOptions.itemTimeoutMs?`, `RunExperimentOptions.disposeFactoryAgents?`, `ExperimentItemResult.trials[].reason?: "item_timeout"`.
+      - Behavior seen by hosts: sessions are closed after every trial and scenario. A hand-written `Agent`/`Session` double passed to these runners now needs `session.close()`, plus `dispose()` when a factory returns it. Six test doubles and `examples/behavior-evaluation.ts` gained `close`. With the default `disposeFactoryAgents: true`, a factory that returns the same shared agent for several items breaks after the first trial. `apps/prism-agent/src/evals/suite.ts` now sets `false`.
+    - Tests (`experiment-lifetime.test.ts`):
+      - `experiment_leaves_no_open_sessions` (20 items × 3 trials at concurrency 4 on one real agent: 60 `session.opened` and 60 `session.closed`, counted before `dispose()`).
+      - `scenario_runner_closes_its_sessions`, plus one more case: the session closes when `assertReply` throws.
+      - `factory_agents_are_disposed`. Experiment and scenario factory agents reject `session()` with `AgentDisposedError`, and `disposeFactoryAgents: false` keeps a shared agent usable.
+      - `hung_item_fails_at_item_timeout`. A run that never settles and ignores its signal ends at 50 ms; both trials are `failed`/`item_timeout`; the item error is `ERR_PRISM_EVAL_ITEM_TIMEOUT`; there is one `skipped` record; a sibling item completes; the experiment is `failed`; all 3 opened sessions are closed; `itemTimeoutMs: 0` is rejected.
+      - With `close`/`dispose` removed from the helper, all five fail. A first draft read the counts after `agent.dispose()`, which closes every session, so the leak tests passed without the fix. They now read the counts first.
+    - Findings for later tasks:
+      - Task 15 (split `runTrial`): the body now sits inside a `withTrialSession` callback. Pull the run part and the scoring part out as functions that take the session and the trial signal. Scoring must stay inside the session scope only while `toEnvironment` may open the session by id.
+      - Task 14 (scenario stops → `incomplete`): `runScenarioSession` now holds the status logic.
+      - Plan 273 (resume): `itemDeadline` restarts per item on a rerun, so a checkpointed resume needs no deadline state.
+    - Baseline diff (hand-applied, as in Tasks 1–12; `release.mjs gate` stops at release evidence because the anthropic/bedrock coverage artifact is missing and `PRISM_TEST_POSTGRES_URL` is unset):
+      - Changed `./evals ExperimentItemResult`: trials gain `reason?: "item_timeout"`.
+      - Changed `./evals RunExperimentOptions`: gains `disposeFactoryAgents?` and `itemTimeoutMs?`.
+      - Checked with `declarationDir` + `extractPackageSurface` + `diffSurface`: 0 removed, 0 changed, 0 compatible, 0 added for the whole hosts surface.
+    - Limits: no constant (the default is none), so `scripts/limits-inventory.json` and `docs/limits.md` are unchanged. `bun scripts/limits-inventory.mjs` reports no evals finding; its 84 findings are elsewhere.
+    - Host-builder data: `bun scripts/host-builder-index.mjs` regenerated (`--check` fresh), and `errors.json` gains `ERR_PRISM_EVAL_ITEM_TIMEOUT`. The data was already stale before this task, so `api.json` and the example copies also pick up other uncommitted plans (e.g. plan 253 contained paths). `scripts/host-builder-index.test.mjs` is green with `--timeout` except the pre-existing hosts tarball budget (handed to 252).
+    - Sweep: nothing retired. `bun scripts/retired-names.mjs` reports the same single pre-existing hit (`operationId`, `packages/hosts/channels/README.md:258`).
+    - Checks:
+      - `bun test packages/hosts/evals`: 271 pass, 0 fail.
+      - `bun run --filter @arnilo/prism-hosts test`: 1285 pass, 2 skip, 0 fail.
+      - `bun test apps/prism-agent/src/__tests__/evals.test.ts`: 5 pass.
+      - `examples/{eval-judges,evals,behavior-evaluation,evaluation-gate,eval-injection,coding-browser-evaluation}.ts` exit 0.
+      - `bun run typecheck`: errors only in `@arnilo/prism-extensions` (other uncommitted work).
+      - biome is clean on the evals sources and tests. One `biome check --write` run over `packages/hosts/evals/src/` also sorted imports and exports in files this task did not otherwise touch (`index.ts`, `scorer.ts`, `scenarios.ts`, several tests). The change is ordering only.
+    - Docs: evals README "Session lifetime and item deadline" (under Experiments) and an `ERR_PRISM_EVAL_ITEM_TIMEOUT` row in Errors; CHANGELOG Unreleased, Fixed.
+
+- [x] Task 14: Smaller eval fixes: curation pages, scenario stops, quorum, ties, the reported mean, and cross-split duplicates
   - Acceptance Criteria:
     - Functional:
       - **Curation.** Curating by bare `runIds` (`curate.ts:142-150`) reads those runs by id instead of scanning the run ledger. Today it throws "trace page limit exceeded" past 2,000 runs.
+        - (Amended at execution: `RunQuery` has no id filter, and this plan adds no kernel contract. Each bare id is located by `queryEvents({ runId, limit: 1, ...ownership })`, which gives its session id. The trace resolver then checks the run record inside that session as before. A run with no event rows skips as `missing run`.)
       - **Scenario stops.** A scripted scenario whose turn ends `stopped` or `suspended` (`scenario-runner.ts:315`) ends with status `incomplete` and records the skipped turns. Today the status can still be `succeeded`.
       - **Quorum.**
         - The judge panel's quorum is "more than half" (`judge-panel.ts:66`), so a 2-judge panel needs both.
         - A pairwise judge with `allowTie: false` returns `failed` with reason `inconsistent` for an inconsistent pair (`rubric-judge.ts:319`), not `tie`.
       - **Reported mean.** The experiment's clustered SE (`experiment.ts:92-95`) is computed for the same estimator as the reported `mean`, the mean of item means.
       - **Cross-split duplicates.** `dataset.ts:25-47` rejects the same input (canonical JSON hash) in `dev` and `heldout` under two ids, with an error naming both ids.
+        - (Amended at execution: an item's `metadata.injection` joins the input in the hash. `createInjectionDataset` crosses one task with several attacks: one input, a different `metadata.injection` each. An input-only hash rejected the reference host's own dataset (`apps/prism-agent/evals/dataset.ts`, `research-injection-override` dev vs `research-injection-heldout` heldout), though the agent sees a different page in each. Other metadata stays out of the hash, so curated items that differ only in `metadata.output` are still caught.)
     - Performance: Curation by ids reads only those runs.
     - Code Quality: n/a — local fixes.
     - Security: n/a.
@@ -726,6 +1031,8 @@ Cost knobs:
       - `packages/hosts/evals/src/{curate,scenario-runner,judge-panel,rubric-judge,experiment,stats,dataset}.ts`
       - Tests in the matching `packages/hosts/evals/src/__tests__/*.test.ts` (tentative names)
       - `packages/hosts/evals/README.md`, `CHANGELOG.md`
+      - (Added at execution: `comparison.ts` (the `inconsistent` reason and position consistency); `scripts/compat-baseline/arnilo__prism-hosts.txt` (`ScenarioResult`); `packages/hosts/host-builder/data/*` regenerated.)
+      - (`stats.ts` not edited: the fix is in the call site in `experiment.ts`.)
     - References:
       - hosts-channels-evals EV-5
   - Test Cases to Write:
@@ -743,15 +1050,70 @@ Cost knobs:
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 15: Scorers, judge orders and calibration run concurrently under one bound, and `runTrial` is split
+  - Notes (executed 2026-12-17):
+    - What changed:
+      - Curation (`curate.ts`): bare `runIds` are deduplicated, then each is located by `queryEvents({ runId, order: "asc", limit: 1, ...ownership })` under `mapPool(concurrency, signal)`. The event row gives the session id. The unscoped `queryRuns` scan is gone. The only `queryRuns` calls left are session-scoped: the resolver's, and the `sessionIds` expansion.
+      - Scenarios (`scenario-runner.ts`):
+        - `ScenarioResult.status` gains `incomplete`, and `ScenarioResult` gains `turnsSkipped?`.
+        - In a scripted scenario, a last result of `stopped` or `suspended` gives `incomplete`, unless the scenario already counts as aborted or failed. `turnsSkipped` is `turns.length - turnsCompleted`, so it is `0` when the last turn stopped.
+        - Simulated-user scenarios are unchanged: their stop is `simulation.stopReason: "agent_stopped"`.
+      - Panel quorum (`judge-panel.ts`): fails at `successes <= judges / 2`. A one-judge panel still works.
+      - Pairwise judge (`rubric-judge.ts`): with `allowTie: false`, disagreeing orders throw `EvalError ERR_PRISM_EVAL_JUDGE_INCONSISTENT`.
+        - `comparison.ts` turns that code into `reason: "inconsistent"` on the `failed` record.
+        - `positionConsistency` counts such records as inconsistent swap evidence. Dropping them would have inflated the rate.
+      - Reported mean (`experiment.ts`): `se = clusteredStandardError(means, means.map((_, i) => i))`. This is the CR1 SE of the item-mean estimator, `sd(means)/√G`. Before, the call pooled raw records, which gave the record-weighted mean's SE.
+      - Dataset (`dataset.ts`): new internal `rejectCrossSplitDuplicates`, run before the snapshot. It hashes canonical JSON of the input, plus `metadata.injection` when present. Only `dev`/`heldout` pairs are rejected, and the error names both ids and splits.
+    - Tests:
+      - `curate.test.ts`:
+        - `curate_by_run_ids_past_2000_runs`: 2,100 runs in a fake that really pages by limit and cursor. Before the fix, the scan hit the 20 × 100 page cap and threw.
+        - The test also asserts that every `queryRuns` call is session-scoped, and that there are exactly 2.
+      - `scenarios.test.ts` — `stopped_turn_marks_scenario_incomplete`:
+        - Covers `stopped` and `suspended` on turn 2 of 4, giving `turnsSkipped: 2`.
+        - Covers a stop on the last turn, giving `incomplete` with `0` skipped.
+        - Covers a clean run, which stays `succeeded`.
+      - `judges.test.ts`:
+        - `two_judge_panel_needs_both`. The old "half" case in `panel_fails_when_most_judges_fail_and_runs_every_judge` asserted the old rule, so it now uses a 3-judge panel with 1 failure.
+        - `inconsistent_pair_without_ties_fails` replaces the tail of `pairwise_retries_invalid_outputs_and_allowTie_false_is_strict`, which asserted the old tie. It covers the throw on its own and inside `runComparison`: `failed`/`inconsistent`, `ties: 0`, and `positionConsistency` 0.5.
+      - `evals.test.ts`:
+        - `clustered_se_matches_reported_mean`: items `[1×5], [0], [0.5]` give `se = 0.5/√3`.
+        - `same_input_in_dev_and_heldout_is_rejected`: key-order-insensitive. Within-split, `test`, and unsplit duplicates are allowed. Different injection specs are allowed. Differing non-injection metadata is still rejected.
+        - The `heldout_requires_explicit_allow…` fixture had input `"x"` in both `dev` and `heldout`. It now uses `"y"` for the heldout item. The fixture is incidental to that test.
+      - Each new test asserts the opposite of the pre-fix behavior: the curation scan throw, `succeeded`, a one-of-two pass, the tie, the pooled SE, no rejection.
+    - Findings for later tasks:
+      - Task 15: a pairwise judge with `allowTie: false` now throws on disagreement. When the two orders run concurrently, the throw must still wait for both verdicts. Keep `inconsistent` distinct from a failed order.
+      - Plan 273 (resume): nothing new.
+      - The new rule needed `metadata.injection` in the hash for `createInjectionDataset` data. Any future generator that varies the task outside `input` must also join the hash.
+    - Baseline diff (hand-applied, as in Tasks 1–13; the full `release.mjs gate` still stops at release evidence):
+      - Changed `./evals ScenarioResult`: `status` gains `"incomplete"`, and the interface gains `turnsSkipped?: number`.
+      - Checked with `declarationDir` + `extractPackageSurface` + `diffSurface` on the hosts package: 0 removed, 0 changed, 0 compatible, 0 added.
+    - Host-builder data: `bun scripts/host-builder-index.mjs` regenerated (`--check` fresh). `errors.json` gains `ERR_PRISM_EVAL_JUDGE_INCONSISTENT`.
+    - Sweep: nothing retired. `bun scripts/retired-names.mjs` reports the same single pre-existing hit (`operationId`, `packages/hosts/channels/README.md:258`).
+    - Checks:
+      - `bun test packages/hosts/evals`: 277 pass, 0 fail.
+      - `bun run --filter @arnilo/prism-hosts test`: 1291 pass, 2 skip, 0 fail.
+      - `bun test apps/prism-agent/src/__tests__/evals.test.ts`: 5 pass.
+      - `examples/{guardrail-packs,eval-judges,evals,behavior-evaluation,evaluation-gate,eval-injection,coding-browser-evaluation}.ts` exit 0.
+      - `bun run typecheck`: `@arnilo/prism-hosts` and `@arnilo/prism-agent` clean. Errors remain only in `@arnilo/prism-extensions` (other uncommitted work).
+      - biome is clean on the touched files.
+      - `src/__tests__/docs.test.ts`: 2 failures, both unrelated:
+        - `docs_next_is_promoted` flags `docs/limits.md`, which this task did not touch.
+        - The examples emit fails on type errors in `packages/extensions`, `src/provider-kit` and other examples, none in evals.
+    - Docs:
+      - evals README: scenario statuses and `turnsSkipped`; curation by run id; the dataset cross-split rule; pairwise `allowTie: false`; position consistency; panel quorum; the `se` estimator; an `ERR_PRISM_EVAL_JUDGE_INCONSISTENT` row in Errors; the `ERR_PRISM_EVAL_JUDGE_PANEL` row updated.
+      - CHANGELOG: Unreleased, Fixed.
+
+- [x] Task 15: Scorers, judge orders and calibration run concurrently under one bound, and `runTrial` is split
   - Acceptance Criteria:
     - Functional:
       - **Concurrent scoring.**
         - Scorers for a trial (`score.ts:262-268`), the two pairwise orders (`rubric-judge.ts:313-314`) and calibration judging (`calibration.ts:44-54`) run concurrently, bounded by one new experiment option `scorerConcurrency` (default 4).
         - Results keep their current order in the report.
+        - (Added by Task 14: with `allowTie: false` a pairwise judge throws `ERR_PRISM_EVAL_JUDGE_INCONSISTENT` when its orders disagree. With concurrent orders, decide only after both verdicts settle. A failed order stays a plain failure, never `inconsistent`. `inconsistent_pair_without_ties_fails` and `pairwise_failed_second_order_does_not_become_a_tie` stay green.)
       - **Calibration traces.** Calibration resolves the traces of a feedback page with one batched query per page instead of four paged queries per record (`calibration.ts:136-146`).
+        - (Amended at execution: `RunQuery`/`AgentEventQuery` have no id-list filter, and this plan adds no kernel contract, so a literal one-query-per-page read is not possible without scanning the owner's whole ledger. The loader now reads what calibration uses and nothing else: one paged `queryRuns` per distinct session in the page (shared by every record in it) and one paged `queryEvents({ runId, type: "message.completed" })` per run, under a bounded pool. No tool-call or usage reads. Before: four paged queries per record, one at a time.)
       - **Concurrency default.** The default experiment `concurrency` (`limits.ts:2`) stays 1. The README states the cost of raising it with `scorerConcurrency`.
       - **Split.** `runTrial` (`experiment.ts:208-433`) is split into run, scenario, scoring and cost-accounting functions.
+        - (Added at execution: "one bound" is one helper, `mapPool`, used at all three call sites, plus one option name, `scorerConcurrency`. A single shared semaphore across nested call sites would deadlock: a scorer holding a slot would wait on its own pairwise orders. The pairwise orders are a fixed pair, so they run as `Promise.allSettled` of two.)
     - Performance:
       - A trial with four judge scorers takes about the time of the slowest one instead of the sum.
       - The note records a fake-latency benchmark before and after.
@@ -773,6 +1135,7 @@ Cost knobs:
       - `packages/hosts/evals/src/__tests__/scoring-concurrency.test.ts`: new
       - `scripts/limits-inventory.json`, `docs/limits.md`; `scripts/compat-baseline/arnilo__prism-hosts.txt`
       - `packages/hosts/evals/README.md`, `CHANGELOG.md`
+      - (Added at execution: `packages/hosts/evals/src/{types,index}.ts` (the options, the constant's export); `__tests__/judges.test.ts` (one reply-order expectation); `packages/hosts/host-builder/data/*` regenerated.)
     - References:
       - hosts-channels-evals EV-P1, hosts-channels-evals EV-P2
   - Test Cases to Write:
@@ -788,6 +1151,50 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Performance
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+
+  - Notes (executed 2026-12-17):
+    - What changed:
+      - `limits.ts`: new `DEFAULT_SCORER_CONCURRENCY = 4`, exported from `./evals`. `DEFAULT_EXPERIMENT_CONCURRENCY` stays 1.
+      - `util.ts`: `normalizeConcurrency(value, fallback?, name?)`, so each option's error names itself (`scorerConcurrency must be an integer >= 1`).
+      - `score.ts` (`scoreRun`): scorers, or step × scorer pairs under `forEach`, run through `mapPool` bounded by the new `ScoreRunOptions.scorerConcurrency` (default 4). Records are appended to the store and emitted to telemetry after they settle, in scorer order, so the report and store order are unchanged. The skip-per-scorer "no matching steps" path uses the same helper. `scoreRunLive` inherits the default.
+      - `rubric-judge.ts` (`createPairwiseJudge`): both orders run under `Promise.allSettled`. The verdict is decided only after both settle. A rejected order rethrows as itself (forward first), so a failed order stays a plain failure, never `inconsistent` or a tie.
+      - `calibration.ts`:
+        - `calibrateJudge` judges items through `mapPool` bounded by the new `CalibrateJudgeOptions.scorerConcurrency` (default 4). Pairs keep item order, so the bootstrap draws the same resamples.
+        - `labeledItemsFromFeedback` validates ownership and scores for all records first, then reads traces under `mapPool` bounded by a new `concurrency` option (default 4): one `queryRuns` per session (memoised promise), one `queryEvents` per run with `type: "message.completed"`. Ownership, identity, `traceLimits` and redaction checks are kept; the byte limit now applies to `{ run, events }`, the only parts calibration reads. It no longer calls `createPersistenceTraceResolver`.
+      - `experiment.ts`: the 225-line `runTrial` closure and the 250-line `runExperiment` became top-level functions over an `ExperimentContext`: `resolveExperiment` (validation), `runTrial` (abort/deadline pre-checks, session), `executeTrial` (input or scenario, then scoring), `createTrialRun` (one agent run and its turn/usage state), `createTrialScoring` (per-turn, deferred simulated-user turns, final, skips), `trialAccounting` (status, usage, `costComplete`), `runItems` (item pool), `buildReport`. Largest function in the file: `aggregateEvaluations`, 108 lines (untouched). `runExperiment` is 9 lines.
+      - `types.ts`: `scorerConcurrency?` on `ScoreRunOptions` and `RunExperimentOptions`; `concurrency` on `RunExperimentOptions` gained a cost doc comment.
+    - Benchmark (fake latency, `runExperiment`, 5 items × 4 scorers of 100 ms, mock agent; `scorerConcurrency: 1` is the old serial path):
+      - `scorerConcurrency: 1`: 2,049 ms (≈ 410 ms per trial, the sum).
+      - `scorerConcurrency: 4` (default): 516 ms (≈ 103 ms per trial, the slowest one).
+    - Tests (`scoring-concurrency.test.ts`, new):
+      - `scorers_run_concurrently_up_to_the_bound`: six 60 ms scorers peak at 4 in flight and finish in two waves; `scorerConcurrency: 1` peaks at 1; `scoreRun` with 8 peaks at the scorer count; `0` and `1.5` are rejected.
+      - `pairwise_orders_run_concurrently`: a slow provider sees both orders in flight together; the consistent verdict is `left`.
+      - `report_order_is_unchanged`: scorers finish in reverse order; report records, store appends and `trialIndex` metadata keep scorer, trial and item order.
+      - `calibration_resolves_traces_per_page`: three records over two sessions give two `queryRuns`, three `message.completed` `queryEvents`, no tool-call or usage reads; `calibrateJudge` with `scorerConcurrency: 2` peaks at 2 and keeps item order in the confusion matrix.
+      - With `DEFAULT_SCORER_CONCURRENCY` set to 1, `scorers_run_concurrently_up_to_the_bound` and `report_order_is_unchanged` fail; `pairwise_orders_run_concurrently` peaks at 1 against the old sequential orders.
+      - Changed: `judges.test.ts` `pairwise_retries_invalid_outputs_and_allowTie_false_is_strict`. The mock provider hands replies out in request order; with both orders in flight the backward order now takes the second reply, so the expected preference is `left` (the forward order still retries once, `attempts: 2`). `inconsistent_pair_without_ties_fails` and `pairwise_failed_second_order_does_not_become_a_tie` pass unchanged.
+    - Findings for later work:
+      - A literal one-query-per-page calibration read needs an id-list filter (`runIds`) on `RunQuery`/`AgentEventQuery`: a kernel contract change, handed to Further Actions.
+      - The scorer bound is per trial, so in-flight judge calls reach `concurrency × scorerConcurrency` (× 2 for a pairwise judge). The README states this.
+    - Baseline diff (hand-applied for `./evals` with `declarationDir` + `extractPackageSurface` + `diffSurface`; the rest of the file round-trips unchanged; afterwards 0 removed / 0 changed / 0 compatible / 0 added):
+      - Added: `./evals DEFAULT_SCORER_CONCURRENCY`.
+      - Compatible (new optional members): `./evals ScoreRunOptions`, `RunExperimentOptions` (`scorerConcurrency?`), `CalibrateJudgeOptions` (`scorerConcurrency?`), `LabeledItemsFromFeedbackOptions` (`concurrency?`).
+      - Changed: `./evals normalizeConcurrency` (two optional parameters; existing calls are unaffected).
+      - Removals: none.
+    - Limits: `DEFAULT_SCORER_CONCURRENCY` (policy, 4) hand-added to `scripts/limits-inventory.json` and `docs/limits.md`. `bun scripts/limits-inventory.mjs` reports no evals finding; its other findings come from other uncommitted work, so `--update`/`--emit-docs` were not run.
+    - Host-builder data: `bun scripts/host-builder-index.mjs` regenerated (`--check` fresh).
+    - Sweep: nothing retired. `bun scripts/retired-names.mjs` reports the same single pre-existing hit (`operationId`, `packages/hosts/channels/README.md:258`).
+    - Checks:
+      - `bun test packages/hosts/evals`: 281 pass, 0 fail.
+      - `bun run --filter @arnilo/prism-hosts test`: 1295 pass, 2 skip, 0 fail.
+      - `bun test apps/prism-agent/src/__tests__/evals.test.ts`: 5 pass.
+      - `examples/{guardrail-packs,eval-judges,evals,behavior-evaluation,evaluation-gate,eval-injection,coding-browser-evaluation}.ts` exit 0.
+      - `bun run typecheck`: errors only in `@arnilo/prism-extensions` (other uncommitted work, as in Task 14).
+      - biome is clean on `packages/hosts/evals/src`.
+      - `src/__tests__/docs.test.ts`: the same 2 unrelated failures as Task 14 (`docs_next_is_promoted` flags plan narrative already in `docs/limits.md`; the examples emit fails on type errors outside evals).
+    - Docs:
+      - evals README: new "Scoring concurrency" section (both options, the `concurrency × scorerConcurrency` cost, an example), pairwise orders run concurrently, the calibration loader's reads and `concurrency`, `calibrateJudge` ordering.
+      - CHANGELOG: Unreleased, Performance.
 
 ## Verification (whole plan)
 

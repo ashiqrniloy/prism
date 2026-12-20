@@ -4,7 +4,6 @@ export {
   compileCommandRules,
   evaluateCommandRules,
   MAX_COMMAND_RULE_PATTERN_LENGTH,
-  hasShellMetacharacters,
 } from "./command-rules.js";
 export type { DockerCliRequest, DockerCliResult, DockerRunner } from "./docker-cli.js";
 export { createSecretRedactor, DockerCliError } from "./docker-cli.js";
@@ -100,11 +99,6 @@ export {
   NativeSandboxError,
   resolveNativeSandboxLimits,
 } from "./native-sandbox.js";
-export {
-  assertPathInsideRoots,
-  isPathInside,
-  isPathInsideReal,
-} from "./path-containment.js";
 export type {
   DisposableSandbox,
   SandboxAdapter,

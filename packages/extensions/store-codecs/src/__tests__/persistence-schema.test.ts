@@ -1,5 +1,5 @@
-import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
+import assert from "node:assert/strict";
 import type { PersistencePage, SessionEntry, SessionEntryQuery } from "@arnilo/prism";
 import {
   assertAdapterSchemaMatchesModel,
@@ -14,8 +14,8 @@ import {
   createPersistenceMigrationContract,
   createPersistenceSchemaModel,
   getPersistencePaginationCursors,
-  PERSISTENCE_SCHEMA_VERSION,
   LEGAL_HOLDS_RESOURCE_INDEX,
+  PERSISTENCE_SCHEMA_VERSION,
   SESSION_ENTRIES_SEQ_INDEX,
   SESSIONS_OWNER_UPDATED_INDEX,
   tenantScopedUniqueKey,
@@ -142,10 +142,39 @@ void describe("persistence schema model", () => {
     const index = model.indexes.find((candidate) => candidate.name === SESSIONS_OWNER_UPDATED_INDEX);
     assert.deepEqual(index?.columns, ["tenant_id", "account_id", "user_id", "updated_at", "id"]);
     assert.equal(index?.dialects, undefined);
-    const step = createPersistenceMigrationContract().steps.at(-1);
+    const step = createPersistenceMigrationContract().steps.find((candidate) => candidate.version === 15);
     assert.equal(step?.name, "015_session_owner_columns");
-    assert.equal(step?.version, PERSISTENCE_SCHEMA_VERSION);
-    assert.equal(PERSISTENCE_SCHEMA_VERSION, 15);
+  });
+
+  it("store_services_is_migration_016: lease and checkpoint tables join the schema model and migration contract", () => {
+    const model = createPersistenceSchemaModel();
+    assert.ok(model.tables.some((table) => table.name === "prism_leases"));
+    assert.ok(model.tables.some((table) => table.name === "prism_checkpoints"));
+    assert.deepEqual(model.indexes.find((index) => index.name === "prism_leases_expiry_idx")?.columns, ["namespace", "expires_at"]);
+    assert.deepEqual(model.indexes.find((index) => index.name === "prism_checkpoints_list_idx")?.columns, [
+      "namespace",
+      "category",
+      "tenant_id",
+      "updated_at",
+      "key",
+    ]);
+    const step = createPersistenceMigrationContract().steps.find((candidate) => candidate.version === 16);
+    assert.equal(step?.name, "016_store_services");
+  });
+
+  it("drop_unwritten_tables_is_migration_017: five never-written tables and their indexes leave the live schema model", () => {
+    const model = createPersistenceSchemaModel();
+    const tableNames = new Set(model.tables.map((table) => table.name));
+    for (const dropped of ["prism_branches", "prism_agent_definitions", "prism_tenants", "prism_accounts", "prism_users"]) {
+      assert.equal(tableNames.has(dropped as never), false, `${dropped} must leave the live schema model`);
+    }
+    assert.equal(tableNames.has("prism_retention_policies"), true, "prism_retention_policies stays for plan 272");
+    const indexNames = new Set(model.indexes.map((index) => index.name));
+    for (const dropped of ["prism_branches_session_name_idx", "prism_branches_leaf_idx", "prism_agent_definitions_name_version_idx"]) {
+      assert.equal(indexNames.has(dropped), false, `${dropped} must leave the live schema model`);
+    }
+    const step = createPersistenceMigrationContract().steps.find((candidate) => candidate.version === 17);
+    assert.equal(step?.name, "017_drop_unwritten_tables");
   });
 
   it("adapter schema matcher requires canonical tables and indexes", () => {
@@ -214,17 +243,30 @@ it("evaluation migration preserves shipped checksums for steps 1–10", () => {
   );
 });
 
-it("migration_history_checksums_1_to_14_unchanged: indexes added later never leak into an earlier step", () => {
-  // Pinned before plan 246 Task 2 added step 015 and its index (excluded from step 001's content filter).
+it("migration_history_checksums_1_to_17_unchanged: tables and indexes added or dropped later never leak into an earlier step", () => {
+  // Steps 11–14 pinned before plan 246 Task 2; step 15 pinned before Task 4; step 16 pinned before Task 5 dropped the unwritten tables;
+  // step 17 pinned before plan 261 Task 10 added 018_session_search_rowid.
   assert.deepEqual(
     createPersistenceMigrationContract()
-      .steps.slice(10, 14)
+      .steps.slice(10, 17)
       .map((step) => step.checksum),
     [
       "c5246a4fe37400b0263d4845010c7b5c6311adcaaef280b8667c4abec737c865",
       "7af62dddcf47cb896693a8dd81785bc1b0c207ec12449ed9e1a42f51f0a0a39f",
       "937f41738ce5e2f439cd2fbf9bff1c103bc740a0f93e8ee19ecc4bb27bd9529b",
       "67fc6c4e867882554ec35271f6d09ebadfa68d67f22baed2646e9daa54d143cd",
+      "d88ea7549c099610b884df1e56cf154fea8390367ced66e6423f8a2813ffec9f",
+      "466ed59ca44d551b2660829dd98d7c71d4dafc92802d8242a06bd8047ce7bfd8",
+      "64c38d49d5b3e9d53f4eb1d1850101b91ffdb26a2f6c0be84fc4283d740edc55",
     ],
   );
+});
+
+it("session_search_rowid_is_migration_018: the last step is SQLite-only and adds no shared table", () => {
+  const step = createPersistenceMigrationContract().steps.at(-1);
+  assert.equal(step?.name, "018_session_search_rowid");
+  assert.equal(step?.version, PERSISTENCE_SCHEMA_VERSION);
+  assert.equal(PERSISTENCE_SCHEMA_VERSION, 18);
+  const tableNames = new Set<string>(createPersistenceSchemaModel().tables.map((table) => table.name));
+  assert.equal(tableNames.has("prism_session_search_rowid"), false, "the rowid map is adapter-local, like the FTS table");
 });

@@ -8,8 +8,15 @@
  */
 import type { JsonObject } from "@arnilo/prism";
 import { type Memory, MemoryValidationError, type MemoryVectorRecord } from "@arnilo/prism-memory-system/core";
+import { mergeNoteLinks } from "../links.js";
 import { isProcedureFailing, PROCEDURE_FAILING_FLAG } from "../procedures.js";
-import { encodeMemoryNoteMetadata, MEMORY_NOTE_METADATA_KEY, type MemoryNoteMetadata, parseMemoryNoteMetadata } from "../types.js";
+import {
+  encodeMemoryNoteMetadata,
+  MEMORY_NOTE_METADATA_KEY,
+  type MemoryNoteLink,
+  type MemoryNoteMetadata,
+  parseMemoryNoteMetadata,
+} from "../types.js";
 import { appendCoReadEvent, appendUseEvent, MAX_CO_READ_WITH, type MemoryNoteUseEvent } from "./events.js";
 import { type MemoryNoteStatus, normalizeNoteStatus } from "./status.js";
 
@@ -79,6 +86,8 @@ export interface FabricNoteCensus {
   readonly verified: number;
   readonly archived: number;
   readonly reconsolidate?: number;
+  /** Active notes in a contradiction Sleep recorded (a `contradicts` link) and left for a person (plan 221 Task 3). */
+  readonly contradicted?: number;
 }
 
 export interface ArchiveNoteOptions {
@@ -169,6 +178,16 @@ export interface FabricLifecycle {
     paired: boolean,
     options: { readonly extinctAfter: number; readonly now?: number; readonly signal?: AbortSignal },
   ): Promise<{ readonly recorded: boolean; readonly extinguished: boolean; readonly revived: boolean }>;
+  /**
+   * The batch extinction check (plan 221 Task 5, Sleep's `triggers` job): a current trigger whose miss streak already
+   * reached `extinctAfter` (the limit was lowered, or a write that counted the misses did not settle it) is
+   * extinguished as `recordTriggerOutcome` would: archived with `extinctAt`, never deleted. No miss is counted. False
+   * when the note is missing, not a trigger, not current, or its streak is short.
+   */
+  extinguishTrigger(
+    id: string,
+    options: { readonly extinctAfter: number; readonly now?: number; readonly signal?: AbortSignal },
+  ): Promise<boolean>;
   /** Count helpful evidence, and harmful evidence that reopens a verified note for reconsolidation. */
   recordEvidence(
     evidence: LifecycleEvidence,
@@ -184,6 +203,15 @@ export interface FabricLifecycle {
    * projects contradict a wider note; archive never sets `validTo`.
    */
   supersede(id: string, options?: { readonly now?: number; readonly signal?: AbortSignal; readonly auditVerb?: string }): Promise<boolean>;
+  /**
+   * Add lineage links to one active note (Sleep's conflict record, plan 221 Task 3), and a `context` that names when
+   * it holds. Links merge by target id. Metadata only; false when the note is missing, flagged or not active.
+   */
+  annotate(
+    id: string,
+    change: { readonly links: readonly MemoryNoteLink[]; readonly context?: string },
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<boolean>;
   /** Replace the note's lifecycle metadata with `next` (the survivor of a capacity merge). */
   mergeMetadata(id: string, next: MemoryNoteMetadata, options?: { readonly signal?: AbortSignal }): Promise<boolean>;
   /** Pin or unpin a note: a pinned note is never archived or evicted. */
@@ -430,6 +458,31 @@ export function createFabricLifecycle(memory: Memory): FabricLifecycle {
     return { recorded, extinguished: recorded && extinguished, revived: recorded && revived };
   }
 
+  async function extinguishTrigger(
+    id: string,
+    options: { readonly extinctAfter: number; readonly now?: number; readonly signal?: AbortSignal },
+  ): Promise<boolean> {
+    const [record] = await memory.get([id], options);
+    if (!record) return false;
+    const status = statusOf(record);
+    if (status !== "candidate" && status !== "verified") return false;
+    return patch(
+      record,
+      (note) => {
+        const current = note.trigger;
+        if (note.kind !== "trigger" || current === undefined || current.extinctAt !== undefined) return undefined;
+        if ((current.streak ?? 0) < options.extinctAfter) return undefined;
+        const at = new Date(options.now ?? Date.now()).toISOString();
+        return {
+          fabric: evolve(note, { trigger: { ...current, extinctAt: at }, archivedAt: at, archivedFrom: status }),
+          status: "archived",
+          auditVerb: "trigger-extinguished",
+        };
+      },
+      options,
+    );
+  }
+
   async function recordSkillProposal(
     id: string,
     proposal: { readonly state: "proposed" | "graduated"; readonly name: string; readonly reason?: string; readonly now?: number },
@@ -530,6 +583,31 @@ export function createFabricLifecycle(memory: Memory): FabricLifecycle {
     );
   }
 
+  async function annotate(
+    id: string,
+    change: { readonly links: readonly MemoryNoteLink[]; readonly context?: string },
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<boolean> {
+    const [record] = await memory.get([id], options);
+    if (!record) return false;
+    const status = statusOf(record);
+    if (status !== "candidate" && status !== "verified") return false;
+    return patch(
+      record,
+      (note) =>
+        (note.flags?.length ?? 0) > 0
+          ? undefined
+          : {
+              fabric: evolve(note, {
+                links: mergeNoteLinks(note.links, change.links),
+                ...(change.context === undefined ? {} : { context: change.context }),
+              }),
+              auditVerb: "annotated",
+            },
+      options,
+    );
+  }
+
   async function mergeMetadata(id: string, next: MemoryNoteMetadata, options: { readonly signal?: AbortSignal } = {}): Promise<boolean> {
     const [record] = await memory.get([id], options);
     if (!record) return false;
@@ -543,18 +621,21 @@ export function createFabricLifecycle(memory: Memory): FabricLifecycle {
   }
 
   async function census(signal?: AbortSignal): Promise<FabricNoteCensus> {
-    const counts = { candidate: 0, verified: 0, archived: 0, reconsolidate: 0 };
+    const counts = { candidate: 0, verified: 0, archived: 0, reconsolidate: 0, contradicted: 0 };
     for await (const record of exportedRecords(memory, signal)) {
       const note = parseMemoryNoteMetadata(record.metadata);
       if (note?.reconsolidate === true) counts.reconsolidate += 1;
       const status = statusOf(record);
       if (status === "candidate" || status === "verified" || status === "archived") counts[status] += 1;
+      if ((status === "candidate" || status === "verified") && note?.links?.some((link) => link.relation === "contradicts"))
+        counts.contradicted += 1;
     }
     return {
       candidate: counts.candidate,
       verified: counts.verified,
       archived: counts.archived,
       ...(counts.reconsolidate > 0 ? { reconsolidate: counts.reconsolidate } : {}),
+      ...(counts.contradicted > 0 ? { contradicted: counts.contradicted } : {}),
     };
   }
 
@@ -594,9 +675,11 @@ export function createFabricLifecycle(memory: Memory): FabricLifecycle {
     recordProcedureOutcome,
     recordSkillProposal,
     recordTriggerOutcome,
+    extinguishTrigger,
     recordEvidence,
     archive,
     supersede,
+    annotate,
     mergeMetadata,
     pin,
     census,

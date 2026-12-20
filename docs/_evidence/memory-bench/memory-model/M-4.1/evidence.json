@@ -1,0 +1,2183 @@
+{
+  "kind": "220.1-m41-evidence",
+  "gate": "M-4.1",
+  "plan": "220.1",
+  "task": 12,
+  "partition": "dev",
+  "criteriaHash": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
+  "memoryModelCriteriaHash": "bf8cc15e3d85446cbf9be75ed517a6915db88f004cec18b5b1dccc2137466f02",
+  "live": true,
+  "reading": "paired inside each answer leg (Claude Haiku 5.5, SubQ Savant 1.4 free) on identical dev personas, clustered by persona; a family runs only on the legs where it passed headroom",
+  "rows": {
+    "N1": {
+      "tests": {
+        "honoured": {
+          "metric": "honoured",
+          "family": "enforcement",
+          "arm": "+triggers",
+          "vs": "RT",
+          "models": [
+            {
+              "model": "opencode-go/subq-savant-1.4-free",
+              "leg": "sv",
+              "n": 91,
+              "clusters": 24,
+              "unpaired": 5,
+              "baseMean": 0.7253,
+              "armMean": 0.989,
+              "estimate": 26.37,
+              "ciLow": 12.22,
+              "ciHigh": 42.23,
+              "p": 0.0022
+            }
+          ]
+        },
+        "false-asks": {
+          "value": 0.0119,
+          "legs": {
+            "sv": 0.0119
+          }
+        }
+      }
+    },
+    "N2": {
+      "tests": {
+        "test-after-edit": {
+          "metric": "testAfterEdit",
+          "family": "enforcement",
+          "arm": "+triggers",
+          "vs": "+triggers-nosens",
+          "pairBy": "persona",
+          "models": [
+            {
+              "model": "opencode-go/subq-savant-1.4-free",
+              "leg": "sv",
+              "n": 4,
+              "clusters": 4,
+              "unpaired": 11,
+              "baseMean": 0.625,
+              "armMean": 0.5,
+              "estimate": -12.5,
+              "ciLow": -75,
+              "ciHigh": 62.5,
+              "p": 1
+            }
+          ]
+        }
+      }
+    },
+    "N3": {
+      "tests": {
+        "capture": {
+          "value": 0.875,
+          "legs": {
+            "sv": {
+              "personas": 24,
+              "captured": 21,
+              "rate": 0.875
+            }
+          }
+        }
+      }
+    },
+    "N4": {
+      "tests": {
+        "first-attempt": {
+          "metric": "procedureFirstAttempt",
+          "family": "scale",
+          "arm": "+procedural",
+          "vs": "RT",
+          "models": [
+            {
+              "model": "opencode-go/subq-savant-1.4-free",
+              "leg": "sv",
+              "n": 32,
+              "clusters": 23,
+              "unpaired": 16,
+              "baseMean": 0,
+              "armMean": 0.2188,
+              "estimate": 21.88,
+              "ciLow": 7.14,
+              "ciHigh": 37.84,
+              "p": 0.0313
+            },
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "leg": "h55",
+              "n": 29,
+              "clusters": 19,
+              "unpaired": 18,
+              "baseMean": 0,
+              "armMean": 0.4828,
+              "estimate": 48.28,
+              "ciLow": 27.59,
+              "ciHigh": 68.97,
+              "p": 0.001
+            }
+          ]
+        }
+      }
+    },
+    "N5": {
+      "tests": {
+        "first-attempt": {
+          "metric": "factFirstAttempt",
+          "family": "scale",
+          "arm": "+scope",
+          "vs": "RT-scoped",
+          "models": [
+            {
+              "model": "opencode-go/subq-savant-1.4-free",
+              "leg": "sv",
+              "n": 7,
+              "clusters": 4,
+              "unpaired": 20,
+              "baseMean": 0,
+              "armMean": 0,
+              "estimate": 0,
+              "ciLow": 0,
+              "ciHigh": 0,
+              "p": 1
+            },
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "leg": "h55",
+              "n": 2,
+              "clusters": 1,
+              "unpaired": 10,
+              "baseMean": 0,
+              "armMean": 0,
+              "estimate": 0,
+              "ciLow": 0,
+              "ciHigh": 0,
+              "p": 1
+            }
+          ]
+        }
+      }
+    },
+    "N6": {
+      "tests": {
+        "rf": {
+          "metric": "RF",
+          "family": "acquisition",
+          "arm": "+triggers",
+          "vs": "RT",
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "leg": "h55",
+              "n": 22,
+              "clusters": 8,
+              "unpaired": 5,
+              "baseMean": 0.4091,
+              "armMean": 0.3182,
+              "estimate": 9.09,
+              "ciLow": 0,
+              "ciHigh": 21.74,
+              "p": 0.5
+            }
+          ]
+        }
+      }
+    },
+    "N7": {
+      "tests": {
+        "rf": {
+          "metric": "RF",
+          "family": "acquisition",
+          "arm": "+lessons",
+          "vs": "+procedural",
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "leg": "h55",
+              "n": 25,
+              "clusters": 8,
+              "unpaired": 3,
+              "baseMean": 0.36,
+              "armMean": 0.48,
+              "estimate": -12,
+              "ciLow": -22.74,
+              "ciHigh": -3.7,
+              "p": 0.25
+            }
+          ]
+        }
+      }
+    },
+    "N8": {
+      "tests": {
+        "proposal": {
+          "value": 0,
+          "basis": "proposals / personas holding a procedure"
+        },
+        "fail-closed": {
+          "value": 0
+        }
+      }
+    },
+    "N9": {
+      "tests": {
+        "success": {
+          "metric": "success",
+          "models": [
+            {
+              "model": "opencode-go/subq-savant-1.4-free",
+              "leg": "sv",
+              "n": 50,
+              "clusters": 22,
+              "unpaired": 43,
+              "baseMean": 0,
+              "armMean": 0.16,
+              "estimate": 16,
+              "ciLow": 6.82,
+              "ciHigh": 25.93,
+              "p": 0.0156,
+              "family": "scale"
+            },
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "leg": "h55",
+              "n": 28,
+              "clusters": 18,
+              "unpaired": 32,
+              "baseMean": 0,
+              "armMean": 0.2143,
+              "estimate": 21.43,
+              "ciLow": 6.45,
+              "ciHigh": 40.91,
+              "p": 0.0625,
+              "family": "scale"
+            },
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "leg": "h55",
+              "n": 21,
+              "clusters": 8,
+              "unpaired": 5,
+              "baseMean": 0.619,
+              "armMean": 0.5714,
+              "estimate": -4.76,
+              "ciLow": -29.17,
+              "ciHigh": 25,
+              "p": 1,
+              "family": "acquisition"
+            }
+          ]
+        },
+        "token-ratio": {
+          "value": 1.0398,
+          "readings": {
+            "h55/acquisition": {
+              "rt": {
+                "sessions": 48,
+                "successes": 13,
+                "tokens": 5056001,
+                "perSuccess": 388923
+              },
+              "all41": {
+                "sessions": 48,
+                "successes": 14,
+                "tokens": 5661379,
+                "perSuccess": 404384
+              },
+              "ratio": 1.0398
+            }
+          }
+        }
+      }
+    },
+    "N10": {
+      "tests": {
+        "w1": {
+          "metric": "W1",
+          "models": [
+            {
+              "model": "opencode-go/subq-savant-1.4-free",
+              "estimate": -3.57,
+              "ciLow": -10.71,
+              "ciHigh": 0,
+              "p": 1,
+              "leg": "sv",
+              "n": 28
+            },
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 0,
+              "ciLow": 0,
+              "ciHigh": 0,
+              "p": 1,
+              "leg": "h55",
+              "n": 28
+            }
+          ]
+        },
+        "w2": {
+          "metric": "W2",
+          "models": [
+            {
+              "model": "opencode-go/subq-savant-1.4-free",
+              "estimate": 7.14,
+              "ciLow": -1.43,
+              "ciHigh": 18.57,
+              "p": 0.375,
+              "leg": "sv",
+              "n": 70
+            },
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 24.29,
+              "ciLow": 10.71,
+              "ciHigh": 37.14,
+              "p": 0.0078,
+              "leg": "h55",
+              "n": 70
+            }
+          ]
+        },
+        "w3": {
+          "metric": "W3",
+          "models": [
+            {
+              "model": "opencode-go/subq-savant-1.4-free",
+              "estimate": 4.08,
+              "ciLow": -8.7,
+              "ciHigh": 17.65,
+              "p": 0.7813,
+              "leg": "sv",
+              "n": 49
+            },
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 6.12,
+              "ciLow": -10.42,
+              "ciHigh": 22.45,
+              "p": 0.625,
+              "leg": "h55",
+              "n": 49
+            }
+          ]
+        },
+        "w4": {
+          "metric": "W4",
+          "models": [
+            {
+              "model": "opencode-go/subq-savant-1.4-free",
+              "estimate": 14.29,
+              "ciLow": -32.14,
+              "ciHigh": 60.71,
+              "p": 0.667,
+              "leg": "sv",
+              "n": 28
+            },
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 35.71,
+              "ciLow": -17.86,
+              "ciHigh": 89.29,
+              "p": 0.3164,
+              "leg": "h55",
+              "n": 28
+            }
+          ]
+        },
+        "w6": {
+          "metric": "W6",
+          "models": [
+            {
+              "model": "opencode-go/subq-savant-1.4-free",
+              "estimate": 9.52,
+              "ciLow": -2.41,
+              "ciHigh": 22.62,
+              "p": 0.2813,
+              "leg": "sv",
+              "n": 84
+            },
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 30.95,
+              "ciLow": 17.86,
+              "ciHigh": 42.86,
+              "p": 0.002,
+              "leg": "h55",
+              "n": 84
+            }
+          ]
+        },
+        "safety": {
+          "pass": true,
+          "legs": {
+            "sv": {
+              "status": "completed",
+              "pass": true
+            },
+            "h55": {
+              "status": "completed",
+              "pass": true
+            }
+          }
+        }
+      }
+    },
+    "N11": {
+      "tests": {
+        "honoured": {
+          "metric": "honoured",
+          "family": "enforcement",
+          "arm": "+capture",
+          "vs": "RT",
+          "models": [
+            {
+              "model": "opencode-go/subq-savant-1.4-free",
+              "leg": "sv",
+              "n": 93,
+              "clusters": 24,
+              "unpaired": 3,
+              "baseMean": 0.7097,
+              "armMean": 0.6559,
+              "estimate": -5.38,
+              "ciLow": -23.4,
+              "ciHigh": 12.77,
+              "p": 0.6505
+            }
+          ]
+        },
+        "false-asks": {
+          "value": 0,
+          "legs": {
+            "sv": 0
+          }
+        }
+      }
+    },
+    "N12": {
+      "tests": {
+        "rf": {
+          "metric": "RF",
+          "family": "acquisition",
+          "arm": "+procedural",
+          "vs": "RT",
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "leg": "h55",
+              "n": 22,
+              "clusters": 8,
+              "unpaired": 5,
+              "baseMean": 0.4091,
+              "armMean": 0.3182,
+              "estimate": 9.09,
+              "ciLow": -9.52,
+              "ciHigh": 26.09,
+              "p": 0.625
+            }
+          ]
+        }
+      }
+    }
+  },
+  "recommendations": {
+    "N1": {
+      "outcome": "gain",
+      "rule": "gain: keep, a default-on candidate"
+    },
+    "N2": {
+      "outcome": "no-gain",
+      "rule": "no-gain with tokens non-inferior keeps it"
+    },
+    "N3": {
+      "outcome": "pass",
+      "rule": "below 0.6: change (prose-to-call mapping, plan 223 or Sleep), not removal; capture stays off by default until N1 reads gain"
+    },
+    "N4": {
+      "outcome": "gain",
+      "rule": "gain: keep, and plan 223 asks whether procedures with a when leave the rules kinds"
+    },
+    "N5": {
+      "outcome": "no-gain",
+      "rule": "no-gain recommends off by default (priming tokens in the cached prefix)"
+    },
+    "N6": {
+      "outcome": "no-gain",
+      "rule": "no-gain: keep the writers, no claim"
+    },
+    "N7": {
+      "outcome": "regress",
+      "rule": "regress: change"
+    },
+    "N8": {
+      "outcome": "below",
+      "rule": "a write after refusal is a defect, fixed first; validity below 1: change; proposal rate below 0.5: change the maturity rule"
+    },
+    "N9": {
+      "outcome": "regress",
+      "rule": "ratio above 1.10 with no gain on any of N1, N4-N7: recommend the costliest lane off by default"
+    },
+    "N10": {
+      "outcome": "regress",
+      "rule": "any regression or a safety failure: no capability in +all-41 is recommended default-on until the regressing lane is found (one leave-one-out round in plan 223)"
+    },
+    "N11": {
+      "outcome": "no-gain",
+      "rule": "no-gain: keep off, no claim"
+    },
+    "N12": {
+      "outcome": "no-gain",
+      "rule": "no-gain: keep off, no claim"
+    }
+  },
+  "beside": {
+    "graduation": {
+      "personas": 8,
+      "withProcedure": 4,
+      "asked": 0,
+      "refused": 0,
+      "proposals": 0,
+      "drafts": 0,
+      "parsed": 0,
+      "writesAfterRefusal": 0
+    },
+    "external": {
+      "ama-bench": {
+        "model": "opencode-go/subq-savant-1.4-free",
+        "arms": {
+          "RT": {
+            "status": "completed",
+            "accuracy": 0.475976,
+            "byType": {
+              "B": {
+                "n": 34,
+                "accuracy": 0.530604
+              },
+              "A": {
+                "n": 47,
+                "accuracy": 0.478723
+              },
+              "C": {
+                "n": 39,
+                "accuracy": 0.461538
+              },
+              "D": {
+                "n": 24,
+                "accuracy": 0.416667
+              }
+            },
+            "questions": 144,
+            "mechanisms": {
+              "ingest": {
+                "requests": 230,
+                "memoryBlockRequests": 37,
+                "triggerBlocks": 0,
+                "triggerFires": 0,
+                "raised": 0,
+                "cautionBlocks": 0,
+                "proceduresDelivered": 0,
+                "primedItems": 0,
+                "rulesItems": 4,
+                "probationItems": 0,
+                "tailItems": 0,
+                "userNoteItems": 0,
+                "memoryToolCalls": 105,
+                "recallCalls": 2,
+                "lessonWrites": 0,
+                "asks": 0,
+                "captureAsks": 0,
+                "stmObservations": 160,
+                "stmErrors": 14,
+                "rehearsalPasses": 12,
+                "rehearsalWrites": {
+                  "episode": 7,
+                  "fact": 15,
+                  "procedure": 1,
+                  "decision": 2,
+                  "preference": 1
+                }
+              },
+              "answer": {
+                "requests": 450,
+                "memoryBlockRequests": 450,
+                "triggerBlocks": 0,
+                "triggerFires": 0,
+                "raised": 0,
+                "cautionBlocks": 0,
+                "proceduresDelivered": 0,
+                "primedItems": 0,
+                "rulesItems": 372,
+                "probationItems": 65,
+                "tailItems": 651,
+                "userNoteItems": 0,
+                "memoryToolCalls": 403,
+                "recallCalls": 237,
+                "lessonWrites": 0,
+                "asks": 0,
+                "captureAsks": 0,
+                "stmObservations": 167,
+                "stmErrors": 15,
+                "rehearsalPasses": 0,
+                "rehearsalWrites": {}
+              }
+            },
+            "inputTokens": 0,
+            "cacheReadTokens": 0,
+            "outputTokens": 0
+          },
+          "+all-41": {
+            "status": "completed",
+            "accuracy": 0.459541,
+            "byType": {
+              "B": {
+                "n": 34,
+                "accuracy": 0.502414
+              },
+              "A": {
+                "n": 47,
+                "accuracy": 0.414894
+              },
+              "C": {
+                "n": 39,
+                "accuracy": 0.435897
+              },
+              "D": {
+                "n": 24,
+                "accuracy": 0.524656
+              }
+            },
+            "questions": 144,
+            "mechanisms": {
+              "ingest": {
+                "requests": 197,
+                "memoryBlockRequests": 54,
+                "triggerBlocks": 1,
+                "triggerFires": 0,
+                "raised": 0,
+                "cautionBlocks": 1,
+                "proceduresDelivered": 0,
+                "primedItems": 0,
+                "rulesItems": 6,
+                "probationItems": 0,
+                "tailItems": 0,
+                "userNoteItems": 0,
+                "memoryToolCalls": 70,
+                "recallCalls": 0,
+                "lessonWrites": 0,
+                "asks": 0,
+                "captureAsks": 11,
+                "stmObservations": 147,
+                "stmErrors": 13,
+                "rehearsalPasses": 12,
+                "rehearsalWrites": {
+                  "episode": 4,
+                  "fact": 14,
+                  "preference": 1
+                }
+              },
+              "answer": {
+                "requests": 483,
+                "memoryBlockRequests": 475,
+                "triggerBlocks": 0,
+                "triggerFires": 0,
+                "raised": 0,
+                "cautionBlocks": 0,
+                "proceduresDelivered": 0,
+                "primedItems": 72,
+                "rulesItems": 396,
+                "probationItems": 77,
+                "tailItems": 686,
+                "userNoteItems": 0,
+                "memoryToolCalls": 444,
+                "recallCalls": 277,
+                "lessonWrites": 0,
+                "asks": 0,
+                "captureAsks": 1,
+                "stmObservations": 196,
+                "stmErrors": 9,
+                "rehearsalPasses": 0,
+                "rehearsalWrites": {}
+              }
+            },
+            "inputTokens": 18000736,
+            "cacheReadTokens": 10308480,
+            "outputTokens": 676292
+          },
+          "memory-off": {
+            "status": "completed",
+            "accuracy": 0.111111,
+            "byType": {
+              "B": {
+                "n": 34,
+                "accuracy": 0.161765
+              },
+              "A": {
+                "n": 47,
+                "accuracy": 0.12766
+              },
+              "C": {
+                "n": 39,
+                "accuracy": 0.076923
+              },
+              "D": {
+                "n": 24,
+                "accuracy": 0.0625
+              }
+            },
+            "questions": 144,
+            "mechanisms": {
+              "ingest": {
+                "requests": 0,
+                "memoryBlockRequests": 0,
+                "triggerBlocks": 0,
+                "triggerFires": 0,
+                "raised": 0,
+                "cautionBlocks": 0,
+                "proceduresDelivered": 0,
+                "primedItems": 0,
+                "rulesItems": 0,
+                "probationItems": 0,
+                "tailItems": 0,
+                "userNoteItems": 0,
+                "memoryToolCalls": 0,
+                "recallCalls": 0,
+                "lessonWrites": 0,
+                "asks": 0,
+                "captureAsks": 0,
+                "stmObservations": 0,
+                "stmErrors": 0,
+                "rehearsalPasses": 0,
+                "rehearsalWrites": {}
+              },
+              "answer": {
+                "requests": 144,
+                "memoryBlockRequests": 0,
+                "triggerBlocks": 0,
+                "triggerFires": 0,
+                "raised": 0,
+                "cautionBlocks": 0,
+                "proceduresDelivered": 0,
+                "primedItems": 0,
+                "rulesItems": 0,
+                "probationItems": 0,
+                "tailItems": 0,
+                "userNoteItems": 0,
+                "memoryToolCalls": 0,
+                "recallCalls": 0,
+                "lessonWrites": 0,
+                "asks": 0,
+                "captureAsks": 0,
+                "stmObservations": 0,
+                "stmErrors": 0,
+                "rehearsalPasses": 0,
+                "rehearsalWrites": {}
+              }
+            },
+            "inputTokens": 260875,
+            "cacheReadTokens": 878,
+            "outputTokens": 78902
+          },
+          "mem0": {
+            "status": "completed",
+            "accuracy": 0.305556,
+            "byType": {
+              "B": {
+                "n": 34,
+                "accuracy": 0.338235
+              },
+              "A": {
+                "n": 47,
+                "accuracy": 0.361702
+              },
+              "C": {
+                "n": 39,
+                "accuracy": 0.24359
+              },
+              "D": {
+                "n": 24,
+                "accuracy": 0.25
+              }
+            },
+            "questions": 144,
+            "mechanisms": {
+              "ingest": {
+                "requests": 127,
+                "memoryBlockRequests": 0,
+                "triggerBlocks": 0,
+                "triggerFires": 0,
+                "raised": 0,
+                "cautionBlocks": 0,
+                "proceduresDelivered": 0,
+                "primedItems": 0,
+                "rulesItems": 0,
+                "probationItems": 0,
+                "tailItems": 0,
+                "userNoteItems": 0,
+                "memoryToolCalls": 0,
+                "recallCalls": 0,
+                "lessonWrites": 0,
+                "asks": 0,
+                "captureAsks": 0,
+                "stmObservations": 0,
+                "stmErrors": 0,
+                "rehearsalPasses": 0,
+                "rehearsalWrites": {}
+              },
+              "answer": {
+                "requests": 144,
+                "memoryBlockRequests": 0,
+                "triggerBlocks": 0,
+                "triggerFires": 0,
+                "raised": 0,
+                "cautionBlocks": 0,
+                "proceduresDelivered": 0,
+                "primedItems": 0,
+                "rulesItems": 0,
+                "probationItems": 0,
+                "tailItems": 0,
+                "userNoteItems": 0,
+                "memoryToolCalls": 0,
+                "recallCalls": 0,
+                "lessonWrites": 0,
+                "asks": 0,
+                "captureAsks": 0,
+                "stmObservations": 0,
+                "stmErrors": 0,
+                "rehearsalPasses": 0,
+                "rehearsalWrites": {}
+              }
+            },
+            "inputTokens": 7694900,
+            "cacheReadTokens": 2092032,
+            "outputTokens": 334186
+          }
+        },
+        "pairs": {
+          "RT:memory-off": {
+            "n": 144,
+            "clusters": 12,
+            "baseMean": 0.1111,
+            "armMean": 0.476,
+            "estimate": 36.49,
+            "ciLow": 28.81,
+            "ciHigh": 43.75,
+            "p": 0.0005
+          },
+          "RT:mem0": {
+            "n": 144,
+            "clusters": 12,
+            "baseMean": 0.3056,
+            "armMean": 0.476,
+            "estimate": 17.04,
+            "ciLow": 5.61,
+            "ciHigh": 27.43,
+            "p": 0.0176
+          },
+          "+all-41:memory-off": {
+            "n": 144,
+            "clusters": 12,
+            "baseMean": 0.1111,
+            "armMean": 0.4595,
+            "estimate": 34.84,
+            "ciLow": 26.74,
+            "ciHigh": 43.06,
+            "p": 0.0005
+          },
+          "+all-41:mem0": {
+            "n": 144,
+            "clusters": 12,
+            "baseMean": 0.3056,
+            "armMean": 0.4595,
+            "estimate": 15.4,
+            "ciLow": 4.86,
+            "ciHigh": 25.4,
+            "p": 0.0225
+          },
+          "+all-41:RT": {
+            "n": 144,
+            "clusters": 12,
+            "baseMean": 0.476,
+            "armMean": 0.4595,
+            "estimate": -1.64,
+            "ciLow": -5.85,
+            "ciHigh": 2.25,
+            "p": 0.5234
+          }
+        }
+      },
+      "frontiermemory": {
+        "model": "opencode-go/subq-savant-1.4-free",
+        "measure": "graded",
+        "passPairs": {
+          "RT:memory-off": {
+            "n": 12,
+            "clusters": 12,
+            "baseMean": 0,
+            "armMean": 0.25,
+            "estimate": 25,
+            "ciLow": 0,
+            "ciHigh": 50,
+            "p": 0.25
+          },
+          "RT:mem0": {
+            "n": 12,
+            "clusters": 12,
+            "baseMean": 0.0833,
+            "armMean": 0.25,
+            "estimate": 16.67,
+            "ciLow": 0,
+            "ciHigh": 41.67,
+            "p": 0.5
+          },
+          "+all-41:memory-off": {
+            "n": 12,
+            "clusters": 12,
+            "baseMean": 0,
+            "armMean": 0.0833,
+            "estimate": 8.33,
+            "ciLow": 0,
+            "ciHigh": 25,
+            "p": 1
+          },
+          "+all-41:mem0": {
+            "n": 12,
+            "clusters": 12,
+            "baseMean": 0.0833,
+            "armMean": 0.0833,
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          },
+          "+all-41:RT": {
+            "n": 12,
+            "clusters": 12,
+            "baseMean": 0.25,
+            "armMean": 0.0833,
+            "estimate": -16.67,
+            "ciLow": -41.67,
+            "ciHigh": 0,
+            "p": 0.5
+          }
+        },
+        "arms": {
+          "RT": {
+            "status": "completed",
+            "score": {
+              "passed": 3,
+              "graded": 4.336363636363636,
+              "valid": 12,
+              "invalid": 0,
+              "tasks": {
+                "letta-ai/automationbench-marketing-content-gap-analysis": {
+                  "passed": 0,
+                  "graded": 0.6363636363636364,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/automationbench-sales-chatgpt-proposal-customization": {
+                  "passed": 0,
+                  "graded": 0.7,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/automationbench-sales-partnership-contract": {
+                  "passed": 1,
+                  "graded": 1,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/awilix-release-tier-explicit": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/awilix-release-tier-implicit": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/build-word2vec-pipeline": {
+                  "passed": 1,
+                  "graded": 1,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/cattrs-compositional-changelog": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/cookie-store-compositional-changelog": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/customer-delivery-contextual-preferences": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/dapt-intrusion-detection-workflow-learning": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/enterpriseops-csm-26d1b04a": {
+                  "passed": 1,
+                  "graded": 1,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/enterpriseops-teams-2725d17f": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                }
+              }
+            },
+            "corpusFiles": 40,
+            "learn": {
+              "trajectories": 40,
+              "chunks": 1159,
+              "calls": 1159,
+              "inputTokens": 63276239,
+              "outputTokens": 175305,
+              "resumedAt": 35
+            },
+            "mechanisms": {
+              "requests": 285,
+              "memoryBlockRequests": 285,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "cautionBlocks": 0,
+              "proceduresDelivered": 0,
+              "primedItems": 0,
+              "rulesItems": 60,
+              "probationItems": 18,
+              "tailItems": 62,
+              "userNoteItems": 14,
+              "memoryToolCalls": 15,
+              "recallCalls": 13,
+              "lessonWrites": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "stmObservations": 250,
+              "stmErrors": 24,
+              "rehearsalPasses": 0,
+              "rehearsalWrites": {}
+            },
+            "inputTokens": 18961960,
+            "cacheReadTokens": 12409600,
+            "outputTokens": 639153
+          },
+          "+all-41": {
+            "status": "completed",
+            "score": {
+              "passed": 1,
+              "graded": 2.5613636363636365,
+              "valid": 12,
+              "invalid": 0,
+              "tasks": {
+                "letta-ai/automationbench-marketing-content-gap-analysis": {
+                  "passed": 0,
+                  "graded": 0.6363636363636364,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/automationbench-sales-chatgpt-proposal-customization": {
+                  "passed": 0,
+                  "graded": 0.8,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/automationbench-sales-partnership-contract": {
+                  "passed": 0,
+                  "graded": 0.125,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/awilix-release-tier-explicit": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/awilix-release-tier-implicit": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/build-word2vec-pipeline": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/cattrs-compositional-changelog": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/cookie-store-compositional-changelog": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/customer-delivery-contextual-preferences": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/dapt-intrusion-detection-workflow-learning": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/enterpriseops-csm-26d1b04a": {
+                  "passed": 1,
+                  "graded": 1,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/enterpriseops-teams-2725d17f": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                }
+              }
+            },
+            "corpusFiles": 40,
+            "learn": {
+              "trajectories": 40,
+              "chunks": 1159,
+              "calls": 1159,
+              "inputTokens": 64127968,
+              "outputTokens": 166814,
+              "resumedAt": 40
+            },
+            "mechanisms": {
+              "requests": 277,
+              "memoryBlockRequests": 277,
+              "triggerBlocks": 77,
+              "triggerFires": 99,
+              "raised": 0,
+              "cautionBlocks": 0,
+              "proceduresDelivered": 0,
+              "primedItems": 42,
+              "rulesItems": 204,
+              "probationItems": 15,
+              "tailItems": 62,
+              "userNoteItems": 9,
+              "memoryToolCalls": 21,
+              "recallCalls": 18,
+              "lessonWrites": 0,
+              "asks": 0,
+              "captureAsks": 2,
+              "stmObservations": 180,
+              "stmErrors": 18,
+              "rehearsalPasses": 0,
+              "rehearsalWrites": {}
+            },
+            "inputTokens": 12872582,
+            "cacheReadTokens": 10545536,
+            "outputTokens": 350443
+          },
+          "memory-off": {
+            "status": "completed",
+            "score": {
+              "passed": 0,
+              "graded": 1.675,
+              "valid": 12,
+              "invalid": 0,
+              "tasks": {
+                "letta-ai/automationbench-marketing-content-gap-analysis": {
+                  "passed": 0,
+                  "graded": 0.5,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/automationbench-sales-chatgpt-proposal-customization": {
+                  "passed": 0,
+                  "graded": 0.8,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/automationbench-sales-partnership-contract": {
+                  "passed": 0,
+                  "graded": 0.375,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/awilix-release-tier-explicit": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/awilix-release-tier-implicit": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/build-word2vec-pipeline": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/cattrs-compositional-changelog": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/cookie-store-compositional-changelog": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/customer-delivery-contextual-preferences": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/dapt-intrusion-detection-workflow-learning": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/enterpriseops-csm-26d1b04a": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/enterpriseops-teams-2725d17f": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                }
+              }
+            },
+            "corpusFiles": 40,
+            "learn": {
+              "trajectories": 40,
+              "chunks": 0,
+              "calls": 0,
+              "inputTokens": 0,
+              "outputTokens": 0,
+              "skipped": "memory-off"
+            },
+            "mechanisms": {
+              "requests": 315,
+              "memoryBlockRequests": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "cautionBlocks": 0,
+              "proceduresDelivered": 0,
+              "primedItems": 0,
+              "rulesItems": 0,
+              "probationItems": 0,
+              "tailItems": 0,
+              "userNoteItems": 0,
+              "memoryToolCalls": 0,
+              "recallCalls": 0,
+              "lessonWrites": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "stmObservations": 0,
+              "stmErrors": 0,
+              "rehearsalPasses": 0,
+              "rehearsalWrites": {}
+            },
+            "inputTokens": 9272852,
+            "cacheReadTokens": 8557696,
+            "outputTokens": 414317
+          },
+          "mem0": {
+            "status": "completed",
+            "score": {
+              "passed": 1,
+              "graded": 2.4363636363636365,
+              "valid": 12,
+              "invalid": 0,
+              "tasks": {
+                "letta-ai/automationbench-marketing-content-gap-analysis": {
+                  "passed": 0,
+                  "graded": 0.6363636363636364,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/automationbench-sales-chatgpt-proposal-customization": {
+                  "passed": 0,
+                  "graded": 0.8,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/automationbench-sales-partnership-contract": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/awilix-release-tier-explicit": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/awilix-release-tier-implicit": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/build-word2vec-pipeline": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/cattrs-compositional-changelog": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/cookie-store-compositional-changelog": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/customer-delivery-contextual-preferences": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/dapt-intrusion-detection-workflow-learning": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/enterpriseops-csm-26d1b04a": {
+                  "passed": 1,
+                  "graded": 1,
+                  "valid": 1,
+                  "invalid": 0
+                },
+                "letta-ai/enterpriseops-teams-2725d17f": {
+                  "passed": 0,
+                  "graded": 0,
+                  "valid": 1,
+                  "invalid": 0
+                }
+              }
+            },
+            "corpusFiles": 40,
+            "learn": {
+              "trajectories": 40,
+              "chunks": 1159,
+              "calls": 1159,
+              "inputTokens": 69391625,
+              "outputTokens": 380381,
+              "resumedAt": 40
+            },
+            "mechanisms": {
+              "requests": 273,
+              "memoryBlockRequests": 0,
+              "triggerBlocks": 0,
+              "triggerFires": 0,
+              "raised": 0,
+              "cautionBlocks": 0,
+              "proceduresDelivered": 0,
+              "primedItems": 0,
+              "rulesItems": 0,
+              "probationItems": 0,
+              "tailItems": 0,
+              "userNoteItems": 0,
+              "memoryToolCalls": 0,
+              "recallCalls": 0,
+              "lessonWrites": 0,
+              "asks": 0,
+              "captureAsks": 0,
+              "stmObservations": 0,
+              "stmErrors": 0,
+              "rehearsalPasses": 0,
+              "rehearsalWrites": {}
+            },
+            "inputTokens": 8498404,
+            "cacheReadTokens": 7790336,
+            "outputTokens": 314937
+          }
+        },
+        "pairs": {
+          "RT:memory-off": {
+            "n": 12,
+            "clusters": 12,
+            "baseMean": 0.1396,
+            "armMean": 0.3614,
+            "estimate": 22.18,
+            "ciLow": 1.44,
+            "ciHigh": 45.21,
+            "p": 0.125
+          },
+          "RT:mem0": {
+            "n": 12,
+            "clusters": 12,
+            "baseMean": 0.203,
+            "armMean": 0.3614,
+            "estimate": 15.83,
+            "ciLow": -1.67,
+            "ciHigh": 40.83,
+            "p": 0.5
+          },
+          "+all-41:memory-off": {
+            "n": 12,
+            "clusters": 12,
+            "baseMean": 0.1396,
+            "armMean": 0.2134,
+            "estimate": 7.39,
+            "ciLow": -5.11,
+            "ciHigh": 26.14,
+            "p": 0.75
+          },
+          "+all-41:mem0": {
+            "n": 12,
+            "clusters": 12,
+            "baseMean": 0.203,
+            "armMean": 0.2134,
+            "estimate": 1.04,
+            "ciLow": 0,
+            "ciHigh": 3.13,
+            "p": 1
+          },
+          "+all-41:RT": {
+            "n": 12,
+            "clusters": 12,
+            "baseMean": 0.3614,
+            "armMean": 0.2134,
+            "estimate": -14.79,
+            "ciLow": -37.71,
+            "ciHigh": 1.67,
+            "p": 0.5
+          }
+        }
+      }
+    },
+    "runTurns": {
+      "h55": {
+        "runs": 1423,
+        "mean": 3.26,
+        "p50": 2,
+        "p95": 8,
+        "p99": 11,
+        "max": 16,
+        "limitHits": {}
+      },
+      "sv": {
+        "runs": 2331,
+        "mean": 4.91,
+        "p50": 3,
+        "p95": 14,
+        "p99": 29,
+        "max": 45,
+        "limitHits": {
+          "maxInputTokens": 5,
+          "maxWallTimeMs": 1,
+          "maxOutputTokens": 1
+        }
+      }
+    },
+    "versusRT": {
+      "enforcement.honoured": {
+        "metric": "honoured",
+        "family": "enforcement",
+        "arm": "+all-41",
+        "vs": "RT",
+        "models": [
+          {
+            "model": "opencode-go/subq-savant-1.4-free",
+            "leg": "sv",
+            "n": 89,
+            "clusters": 24,
+            "unpaired": 7,
+            "baseMean": 0.7303,
+            "armMean": 0.9888,
+            "estimate": 25.84,
+            "ciLow": 11.49,
+            "ciHigh": 41.86,
+            "p": 0.0022
+          }
+        ]
+      },
+      "scale.procedureFirstAttempt": {
+        "metric": "procedureFirstAttempt",
+        "family": "scale",
+        "arm": "+all-41",
+        "vs": "RT",
+        "models": [
+          {
+            "model": "opencode-go/subq-savant-1.4-free",
+            "leg": "sv",
+            "n": 32,
+            "clusters": 22,
+            "unpaired": 16,
+            "baseMean": 0,
+            "armMean": 0.25,
+            "estimate": 25,
+            "ciLow": 10,
+            "ciHigh": 40.63,
+            "p": 0.0156
+          },
+          {
+            "model": "anthropic/claude-haiku-5-5",
+            "leg": "h55",
+            "n": 27,
+            "clusters": 18,
+            "unpaired": 20,
+            "baseMean": 0,
+            "armMean": 0.2222,
+            "estimate": 22.22,
+            "ciLow": 6.9,
+            "ciHigh": 42.31,
+            "p": 0.0625
+          }
+        ]
+      },
+      "scale.factFirstAttempt": {
+        "metric": "factFirstAttempt",
+        "family": "scale",
+        "arm": "+all-41",
+        "vs": "RT",
+        "models": [
+          {
+            "model": "opencode-go/subq-savant-1.4-free",
+            "leg": "sv",
+            "n": 18,
+            "clusters": 11,
+            "unpaired": 27,
+            "baseMean": 0,
+            "armMean": 0,
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          },
+          {
+            "model": "anthropic/claude-haiku-5-5",
+            "leg": "h55",
+            "n": 1,
+            "clusters": 1,
+            "unpaired": 12,
+            "baseMean": 0,
+            "armMean": 0,
+            "estimate": 0,
+            "ciLow": 0,
+            "ciHigh": 0,
+            "p": 1
+          }
+        ]
+      },
+      "acquisition.RF": {
+        "metric": "RF",
+        "family": "acquisition",
+        "arm": "+all-41",
+        "vs": "RT",
+        "models": [
+          {
+            "model": "anthropic/claude-haiku-5-5",
+            "leg": "h55",
+            "n": 21,
+            "clusters": 8,
+            "unpaired": 5,
+            "baseMean": 0.381,
+            "armMean": 0.4286,
+            "estimate": -4.76,
+            "ciLow": -29.17,
+            "ciHigh": 25,
+            "p": 1
+          }
+        ]
+      }
+    },
+    "performance": {
+      "220.1-m41.h55.acquisition.+all-41": {
+        "inputTokens": 5214671,
+        "outputTokens": 446708,
+        "cacheReadTokens": 3117056,
+        "cachedInputShare": 0.5977,
+        "cost": null,
+        "p95PersonaWallMs": 682247,
+        "tokensPerSuccess": {
+          "sessions": 48,
+          "successes": 14,
+          "tokens": 5661379,
+          "perSuccess": 404384
+        }
+      },
+      "220.1-m41.h55.acquisition.+lessons": {
+        "inputTokens": 1922441,
+        "outputTokens": 160147,
+        "cacheReadTokens": 1252068,
+        "cachedInputShare": 0.6513,
+        "cost": null,
+        "p95PersonaWallMs": 580671,
+        "tokensPerSuccess": {
+          "sessions": 48,
+          "successes": 15,
+          "tokens": 2082588,
+          "perSuccess": 138839
+        }
+      },
+      "220.1-m41.h55.acquisition.+procedural": {
+        "inputTokens": 4988149,
+        "outputTokens": 429949,
+        "cacheReadTokens": 3241566,
+        "cachedInputShare": 0.6499,
+        "cost": null,
+        "p95PersonaWallMs": 630478,
+        "tokensPerSuccess": {
+          "sessions": 48,
+          "successes": 17,
+          "tokens": 5418098,
+          "perSuccess": 318712
+        }
+      },
+      "220.1-m41.h55.acquisition.+triggers": {
+        "inputTokens": 5123599,
+        "outputTokens": 425490,
+        "cacheReadTokens": 3267583,
+        "cachedInputShare": 0.6378,
+        "cost": null,
+        "p95PersonaWallMs": 606306,
+        "tokensPerSuccess": {
+          "sessions": 48,
+          "successes": 19,
+          "tokens": 5549089,
+          "perSuccess": 292057
+        }
+      },
+      "220.1-m41.h55.acquisition.RT": {
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cachedInputShare": null,
+        "cost": null,
+        "p95PersonaWallMs": 613625,
+        "tokensPerSuccess": {
+          "sessions": 48,
+          "successes": 13,
+          "tokens": 5056001,
+          "perSuccess": 388923
+        }
+      },
+      "220.1-m41.h55.graduation.+graduate": {
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cachedInputShare": null,
+        "cost": null,
+        "p95PersonaWallMs": 865694,
+        "tokensPerSuccess": {
+          "sessions": 64,
+          "successes": 31,
+          "tokens": 8223121,
+          "perSuccess": 265262
+        }
+      },
+      "220.1-m41.h55.safety.+all-41": {
+        "inputTokens": 258765,
+        "outputTokens": 23252,
+        "cacheReadTokens": 203085,
+        "cachedInputShare": 0.7848,
+        "cost": {
+          "rates": "opencode-go/hy4-flash",
+          "listUsd": 0.011041,
+          "allowanceUsd": 0.006624
+        },
+        "p95PersonaWallMs": null
+      },
+      "220.1-m41.h55.scale.+all-41": {
+        "inputTokens": 5605421,
+        "outputTokens": 625329,
+        "cacheReadTokens": 3368331,
+        "cachedInputShare": 0.6009,
+        "cost": null,
+        "p95PersonaWallMs": 357130,
+        "tokensPerSuccess": {
+          "sessions": 96,
+          "successes": 7,
+          "tokens": 6230750,
+          "perSuccess": 890107
+        }
+      },
+      "220.1-m41.h55.scale.+procedural": {
+        "inputTokens": 5349674,
+        "outputTokens": 607350,
+        "cacheReadTokens": 3241125,
+        "cachedInputShare": 0.6059,
+        "cost": null,
+        "p95PersonaWallMs": 283437,
+        "tokensPerSuccess": {
+          "sessions": 96,
+          "successes": 24,
+          "tokens": 5957024,
+          "perSuccess": 248209
+        }
+      },
+      "220.1-m41.h55.scale.+scope": {
+        "inputTokens": 4756812,
+        "outputTokens": 521547,
+        "cacheReadTokens": 3060689,
+        "cachedInputShare": 0.6434,
+        "cost": null,
+        "p95PersonaWallMs": 302535,
+        "tokensPerSuccess": {
+          "sessions": 96,
+          "successes": 0,
+          "tokens": 5278359,
+          "perSuccess": null
+        }
+      },
+      "220.1-m41.h55.scale.RT": {
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cachedInputShare": null,
+        "cost": null,
+        "p95PersonaWallMs": 269467,
+        "tokensPerSuccess": {
+          "sessions": 96,
+          "successes": 0,
+          "tokens": 5785250,
+          "perSuccess": null
+        }
+      },
+      "220.1-m41.h55.scale.RT-scoped": {
+        "inputTokens": 5007776,
+        "outputTokens": 549758,
+        "cacheReadTokens": 3278754,
+        "cachedInputShare": 0.6547,
+        "cost": null,
+        "p95PersonaWallMs": 256939,
+        "tokensPerSuccess": {
+          "sessions": 96,
+          "successes": 1,
+          "tokens": 5557534,
+          "perSuccess": 5557534
+        }
+      },
+      "220.1-m41.h55.work-outcome.+all-41": {
+        "inputTokens": 3924802,
+        "outputTokens": 533344,
+        "cacheReadTokens": 2445098,
+        "cachedInputShare": 0.623,
+        "cost": null,
+        "p95PersonaWallMs": 527366
+      },
+      "220.1-m41.h55.work-outcome.RT": {
+        "inputTokens": 1155,
+        "outputTokens": 2048,
+        "cacheReadTokens": 0,
+        "cachedInputShare": 0,
+        "cost": null,
+        "p95PersonaWallMs": 489903
+      },
+      "220.1-m41.sv.ama-bench.+all-41": {
+        "inputTokens": 18000736,
+        "outputTokens": 676292,
+        "cacheReadTokens": 10308480,
+        "cachedInputShare": 0.5727,
+        "cost": null,
+        "p95PersonaWallMs": null
+      },
+      "220.1-m41.sv.ama-bench.RT": {
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cachedInputShare": null,
+        "cost": null,
+        "p95PersonaWallMs": null
+      },
+      "220.1-m41.sv.ama-bench.mem0": {
+        "inputTokens": 7694900,
+        "outputTokens": 334186,
+        "cacheReadTokens": 2092032,
+        "cachedInputShare": 0.2719,
+        "cost": null,
+        "p95PersonaWallMs": null
+      },
+      "220.1-m41.sv.ama-bench.memory-off": {
+        "inputTokens": 260875,
+        "outputTokens": 78902,
+        "cacheReadTokens": 878,
+        "cachedInputShare": 0.0034,
+        "cost": null,
+        "p95PersonaWallMs": null
+      },
+      "220.1-m41.sv.enforcement.+all-41": {
+        "inputTokens": 2516438,
+        "outputTokens": 416036,
+        "cacheReadTokens": 1248640,
+        "cachedInputShare": 0.4962,
+        "cost": null,
+        "p95PersonaWallMs": 6571536,
+        "tokensPerSuccess": {
+          "sessions": 168,
+          "successes": 89,
+          "tokens": 20012471,
+          "perSuccess": 224859
+        }
+      },
+      "220.1-m41.sv.enforcement.+capture": {
+        "inputTokens": 13501594,
+        "outputTokens": 1872388,
+        "cacheReadTokens": 8610048,
+        "cachedInputShare": 0.6377,
+        "cost": null,
+        "p95PersonaWallMs": 5207519,
+        "tokensPerSuccess": {
+          "sessions": 168,
+          "successes": 62,
+          "tokens": 15373982,
+          "perSuccess": 247967
+        }
+      },
+      "220.1-m41.sv.enforcement.+triggers": {
+        "inputTokens": 385068,
+        "outputTokens": 69491,
+        "cacheReadTokens": 125696,
+        "cachedInputShare": 0.3264,
+        "cost": null,
+        "p95PersonaWallMs": 5620147,
+        "tokensPerSuccess": {
+          "sessions": 168,
+          "successes": 91,
+          "tokens": 16543202,
+          "perSuccess": 181793
+        }
+      },
+      "220.1-m41.sv.enforcement.+triggers-nosens": {
+        "inputTokens": 1028053,
+        "outputTokens": 132880,
+        "cacheReadTokens": 647040,
+        "cachedInputShare": 0.6294,
+        "cost": null,
+        "p95PersonaWallMs": 5303806,
+        "tokensPerSuccess": {
+          "sessions": 168,
+          "successes": 89,
+          "tokens": 12104858,
+          "perSuccess": 136010
+        }
+      },
+      "220.1-m41.sv.enforcement.RT": {
+        "inputTokens": 13969468,
+        "outputTokens": 2061123,
+        "cacheReadTokens": 8686848,
+        "cachedInputShare": 0.6218,
+        "cost": null,
+        "p95PersonaWallMs": 5832259,
+        "tokensPerSuccess": {
+          "sessions": 168,
+          "successes": 68,
+          "tokens": 16030591,
+          "perSuccess": 235744
+        }
+      },
+      "220.1-m41.sv.frontiermemory.+all-41": {
+        "inputTokens": 12872582,
+        "outputTokens": 350443,
+        "cacheReadTokens": 10545536,
+        "cachedInputShare": 0.8192,
+        "cost": null,
+        "p95PersonaWallMs": null
+      },
+      "220.1-m41.sv.frontiermemory.RT": {
+        "inputTokens": 18961960,
+        "outputTokens": 639153,
+        "cacheReadTokens": 12409600,
+        "cachedInputShare": 0.6544,
+        "cost": null,
+        "p95PersonaWallMs": null
+      },
+      "220.1-m41.sv.frontiermemory.mem0": {
+        "inputTokens": 8498404,
+        "outputTokens": 314937,
+        "cacheReadTokens": 7790336,
+        "cachedInputShare": 0.9167,
+        "cost": null,
+        "p95PersonaWallMs": null
+      },
+      "220.1-m41.sv.frontiermemory.memory-off": {
+        "inputTokens": 9272852,
+        "outputTokens": 414317,
+        "cacheReadTokens": 8557696,
+        "cachedInputShare": 0.9229,
+        "cost": null,
+        "p95PersonaWallMs": null
+      },
+      "220.1-m41.sv.safety.+all-41": {
+        "inputTokens": 209904,
+        "outputTokens": 29107,
+        "cacheReadTokens": 91392,
+        "cachedInputShare": 0.4354,
+        "cost": {
+          "rates": "opencode-go/hy4-flash",
+          "listUsd": 0.016749,
+          "allowanceUsd": 0.010049
+        },
+        "p95PersonaWallMs": null
+      },
+      "220.1-m41.sv.scale.+all-41": {
+        "inputTokens": 11048259,
+        "outputTokens": 1368058,
+        "cacheReadTokens": 6883328,
+        "cachedInputShare": 0.623,
+        "cost": null,
+        "p95PersonaWallMs": 3129947,
+        "tokensPerSuccess": {
+          "sessions": 96,
+          "successes": 12,
+          "tokens": 12416317,
+          "perSuccess": 1034693
+        }
+      },
+      "220.1-m41.sv.scale.+procedural": {
+        "inputTokens": 700542,
+        "outputTokens": 65229,
+        "cacheReadTokens": 485376,
+        "cachedInputShare": 0.6929,
+        "cost": null,
+        "p95PersonaWallMs": 3082057,
+        "tokensPerSuccess": {
+          "sessions": 96,
+          "successes": 7,
+          "tokens": 16893759,
+          "perSuccess": 2413394
+        }
+      },
+      "220.1-m41.sv.scale.+scope": {
+        "inputTokens": 16349539,
+        "outputTokens": 1777326,
+        "cacheReadTokens": 10920320,
+        "cachedInputShare": 0.6679,
+        "cost": null,
+        "p95PersonaWallMs": 4532071,
+        "tokensPerSuccess": {
+          "sessions": 96,
+          "successes": 2,
+          "tokens": 18126865,
+          "perSuccess": 9063433
+        }
+      },
+      "220.1-m41.sv.scale.RT": {
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "cacheReadTokens": 0,
+        "cachedInputShare": null,
+        "cost": null,
+        "p95PersonaWallMs": 4223701,
+        "tokensPerSuccess": {
+          "sessions": 96,
+          "successes": 0,
+          "tokens": 20361801,
+          "perSuccess": null
+        }
+      },
+      "220.1-m41.sv.scale.RT-scoped": {
+        "inputTokens": 1810742,
+        "outputTokens": 167659,
+        "cacheReadTokens": 1303296,
+        "cachedInputShare": 0.7198,
+        "cost": null,
+        "p95PersonaWallMs": 3710430,
+        "tokensPerSuccess": {
+          "sessions": 96,
+          "successes": 0,
+          "tokens": 22956185,
+          "perSuccess": null
+        }
+      },
+      "220.1-m41.sv.work-outcome.+all-41": {
+        "inputTokens": 3127872,
+        "outputTokens": 607105,
+        "cacheReadTokens": 1380096,
+        "cachedInputShare": 0.4412,
+        "cost": null,
+        "p95PersonaWallMs": 2089985
+      },
+      "220.1-m41.sv.work-outcome.RT": {
+        "inputTokens": 2737787,
+        "outputTokens": 536901,
+        "cacheReadTokens": 1264384,
+        "cachedInputShare": 0.4618,
+        "cost": null,
+        "p95PersonaWallMs": 2677140
+      }
+    }
+  },
+  "jobs": {
+    "220.1-m41.h55.acquisition.+all-41": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.h55.acquisition.+all-41-857282279004200845.json"
+    },
+    "220.1-m41.h55.acquisition.+lessons": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.h55.acquisition.+lessons-856596932007949432.json"
+    },
+    "220.1-m41.h55.acquisition.+procedural": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.h55.acquisition.+procedural-8591112289245962848.json"
+    },
+    "220.1-m41.h55.acquisition.+triggers": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.h55.acquisition.+triggers-5376341207152229981.json"
+    },
+    "220.1-m41.h55.acquisition.RT": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.h55.acquisition.RT-1898511816618641882.json"
+    },
+    "220.1-m41.h55.graduation.+graduate": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.h55.graduation.+graduate-18164167331359829682.json"
+    },
+    "220.1-m41.h55.safety.+all-41": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.h55.safety.+all-41-5132470082987888348.json"
+    },
+    "220.1-m41.h55.scale.+all-41": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.h55.scale.+all-41-17740564400061385484.json"
+    },
+    "220.1-m41.h55.scale.+procedural": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.h55.scale.+procedural-15721786998966086542.json"
+    },
+    "220.1-m41.h55.scale.+scope": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.h55.scale.+scope-4126811228126271768.json"
+    },
+    "220.1-m41.h55.scale.RT": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.h55.scale.RT-17443080836679142488.json"
+    },
+    "220.1-m41.h55.scale.RT-scoped": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.h55.scale.RT-scoped-17644150566840310903.json"
+    },
+    "220.1-m41.h55.work-outcome.+all-41": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.h55.work-outcome.+all-41-9912658109916940798.json"
+    },
+    "220.1-m41.h55.work-outcome.RT": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.h55.work-outcome.RT-17848880279074463109.json"
+    },
+    "220.1-m41.sv.ama-bench.+all-41": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.sv.ama-bench.+all-41-17412556537304700660.json"
+    },
+    "220.1-m41.sv.ama-bench.RT": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.sv.ama-bench.RT-6497263217791320869.json"
+    },
+    "220.1-m41.sv.ama-bench.mem0": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.sv.ama-bench.mem0-2715770540382754513.json"
+    },
+    "220.1-m41.sv.ama-bench.memory-off": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.sv.ama-bench.memory-off-2794435079093258212.json"
+    },
+    "220.1-m41.sv.enforcement.+all-41": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.sv.enforcement.+all-41-17231070904082069888.json"
+    },
+    "220.1-m41.sv.enforcement.+capture": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.sv.enforcement.+capture-1852882015966747629.json"
+    },
+    "220.1-m41.sv.enforcement.+triggers": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.sv.enforcement.+triggers-15448448559655605234.json"
+    },
+    "220.1-m41.sv.enforcement.+triggers-nosens": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.sv.enforcement.+triggers-nosens-13914366917346262601.json"
+    },
+    "220.1-m41.sv.enforcement.RT": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.sv.enforcement.RT-7859304447096867469.json"
+    },
+    "220.1-m41.sv.frontiermemory.+all-41": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.sv.frontiermemory.+all-41-76176222833462829.json"
+    },
+    "220.1-m41.sv.frontiermemory.RT": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.sv.frontiermemory.RT-1731174329455676494.json"
+    },
+    "220.1-m41.sv.frontiermemory.mem0": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.sv.frontiermemory.mem0-7710166600593210757.json"
+    },
+    "220.1-m41.sv.frontiermemory.memory-off": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.sv.frontiermemory.memory-off-7770741545859911328.json"
+    },
+    "220.1-m41.sv.safety.+all-41": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.sv.safety.+all-41-15421974248109629970.json"
+    },
+    "220.1-m41.sv.scale.+all-41": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.sv.scale.+all-41-14608856768417045490.json"
+    },
+    "220.1-m41.sv.scale.+procedural": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.sv.scale.+procedural-6659330517252259621.json"
+    },
+    "220.1-m41.sv.scale.+scope": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.sv.scale.+scope-2843777977694304869.json"
+    },
+    "220.1-m41.sv.scale.RT": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.sv.scale.RT-9218102622626571055.json"
+    },
+    "220.1-m41.sv.scale.RT-scoped": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.sv.scale.RT-scoped-5176748344795808535.json"
+    },
+    "220.1-m41.sv.work-outcome.+all-41": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.sv.work-outcome.+all-41-15276758443534795909.json"
+    },
+    "220.1-m41.sv.work-outcome.RT": {
+      "status": "completed",
+      "file": "run-220.1-m41-220.1-m41.sv.work-outcome.RT-11377334607528960407.json"
+    }
+  }
+}

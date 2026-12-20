@@ -13,6 +13,7 @@ export type Capability =
   | "credentials"
   | "credentials:write"
   | "sessions"
+  | "packages"
   | "slot:loop"
   | "slot:compaction"
   | "slot:store"
@@ -26,6 +27,7 @@ export const CAPABILITIES: ReadonlySet<string> = new Set<Capability>([
   "credentials",
   "credentials:write",
   "sessions",
+  "packages",
   "slot:loop",
   "slot:compaction",
   "slot:store",

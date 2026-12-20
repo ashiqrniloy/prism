@@ -6,7 +6,10 @@ export const DEFAULT_MAX_TEXT_BYTES = 64 * 1024;
 export const DEFAULT_MAX_ERROR_BYTES = 8 * 1024;
 export const DEFAULT_MAX_REQUEST_BYTES = 64 * 1024;
 export const DEFAULT_MAX_INPUT_MESSAGES = 128;
+/** Bytes of one input message (serialized JSON); each message is bounded on its own (plan 262 Task 5, HP-05). */
 export const DEFAULT_MAX_INPUT_TEXT_BYTES = 64 * 1024;
+/** Serialized bytes of all input messages together. */
+export const DEFAULT_MAX_INPUT_TOTAL_BYTES = 1024 * 1024;
 export const DEFAULT_MAX_CURSOR_BYTES = 4 * 1024;
 export const DEFAULT_MAX_REPLAY_EVENTS = 100;
 export const DEFAULT_MAX_STREAM_EVENTS = 10_000;
@@ -35,28 +38,16 @@ export const DEFAULT_MAX_JSON_DEPTH = 16;
 export const DEFAULT_MAX_JSON_PROPERTIES = 128;
 export const DEFAULT_MAX_JSON_ARRAY_ITEMS = 512;
 
-/** Phase 10 frozen ACP session-lifecycle caps (scripts/phase10-freeze-manifest.json caps.acp). */
-export const DEFAULT_MAX_ACP_SESSIONS = 32;
-export const DEFAULT_MAX_ACP_ADDITIONAL_DIRECTORIES = 8;
-export const DEFAULT_MAX_ACP_ADDITIONAL_DIRECTORY_PATH_BYTES = 4 * 1024;
-export const DEFAULT_MAX_ACP_MCP_SERVERS_PER_SESSION = 8;
-export const DEFAULT_MAX_ACP_MCP_SERVER_CONFIG_BYTES = 16 * 1024;
-export const DEFAULT_MAX_ACP_MCP_HEADER_VALUE_BYTES = 4 * 1024;
-export const DEFAULT_MAX_ACP_SESSION_LIST_PAGE = 20;
-export const DEFAULT_MAX_ACP_MODES_PER_SESSION = 16;
-export const DEFAULT_MAX_ACP_CONFIG_OPTIONS = 16;
-export const DEFAULT_MAX_ACP_DIFF_BYTES = 64 * 1024;
-export const DEFAULT_MAX_ACP_LOCATIONS_PER_UPDATE = 32;
-export const DEFAULT_MAX_ACP_IMAGE_BYTES = 256 * 1024;
-export const DEFAULT_MAX_ACP_COMMANDS_PER_UPDATE = 32;
-
 export interface AgUiLimitOptions {
   readonly maxEventBytes?: number;
   readonly maxTextBytes?: number;
   readonly maxErrorBytes?: number;
   readonly maxRequestBytes?: number;
   readonly maxInputMessages?: number;
+  /** Bytes of one input message. */
   readonly maxInputTextBytes?: number;
+  /** Bytes of all input messages together. */
+  readonly maxInputTotalBytes?: number;
   readonly maxCursorBytes?: number;
   readonly maxReplayEvents?: number;
   readonly maxStreamEvents?: number;
@@ -82,20 +73,6 @@ export interface AgUiLimitOptions {
   readonly maxJsonDepth?: number;
   readonly maxJsonProperties?: number;
   readonly maxJsonArrayItems?: number;
-  /** ACP in-memory session registry bound (acp.sessions). */
-  readonly acpSessions?: number;
-  readonly acpAdditionalDirectories?: number;
-  readonly acpAdditionalDirectoryPathBytes?: number;
-  readonly acpMcpServersPerSession?: number;
-  readonly acpMcpServerConfigBytes?: number;
-  readonly acpMcpHeaderValueBytes?: number;
-  readonly acpSessionListPage?: number;
-  readonly acpModesPerSession?: number;
-  readonly acpConfigOptions?: number;
-  readonly acpDiffBytes?: number;
-  readonly acpLocationsPerUpdate?: number;
-  readonly acpImageBytes?: number;
-  readonly acpCommandsPerUpdate?: number;
 }
 
 export interface ResolvedAgUiLimits {
@@ -105,6 +82,7 @@ export interface ResolvedAgUiLimits {
   readonly maxRequestBytes: number;
   readonly maxInputMessages: number;
   readonly maxInputTextBytes: number;
+  readonly maxInputTotalBytes: number;
   readonly maxCursorBytes: number;
   readonly maxReplayEvents: number;
   readonly maxStreamEvents: number;
@@ -128,19 +106,6 @@ export interface ResolvedAgUiLimits {
   readonly maxJsonDepth: number;
   readonly maxJsonProperties: number;
   readonly maxJsonArrayItems: number;
-  readonly acpSessions: number;
-  readonly acpAdditionalDirectories: number;
-  readonly acpAdditionalDirectoryPathBytes: number;
-  readonly acpMcpServersPerSession: number;
-  readonly acpMcpServerConfigBytes: number;
-  readonly acpMcpHeaderValueBytes: number;
-  readonly acpSessionListPage: number;
-  readonly acpModesPerSession: number;
-  readonly acpConfigOptions: number;
-  readonly acpDiffBytes: number;
-  readonly acpLocationsPerUpdate: number;
-  readonly acpImageBytes: number;
-  readonly acpCommandsPerUpdate: number;
 }
 
 export const DEFAULT_AG_UI_LIMITS: ResolvedAgUiLimits = {
@@ -150,6 +115,7 @@ export const DEFAULT_AG_UI_LIMITS: ResolvedAgUiLimits = {
   maxRequestBytes: DEFAULT_MAX_REQUEST_BYTES,
   maxInputMessages: DEFAULT_MAX_INPUT_MESSAGES,
   maxInputTextBytes: DEFAULT_MAX_INPUT_TEXT_BYTES,
+  maxInputTotalBytes: DEFAULT_MAX_INPUT_TOTAL_BYTES,
   maxCursorBytes: DEFAULT_MAX_CURSOR_BYTES,
   maxReplayEvents: DEFAULT_MAX_REPLAY_EVENTS,
   maxStreamEvents: DEFAULT_MAX_STREAM_EVENTS,
@@ -173,19 +139,6 @@ export const DEFAULT_AG_UI_LIMITS: ResolvedAgUiLimits = {
   maxJsonDepth: DEFAULT_MAX_JSON_DEPTH,
   maxJsonProperties: DEFAULT_MAX_JSON_PROPERTIES,
   maxJsonArrayItems: DEFAULT_MAX_JSON_ARRAY_ITEMS,
-  acpSessions: DEFAULT_MAX_ACP_SESSIONS,
-  acpAdditionalDirectories: DEFAULT_MAX_ACP_ADDITIONAL_DIRECTORIES,
-  acpAdditionalDirectoryPathBytes: DEFAULT_MAX_ACP_ADDITIONAL_DIRECTORY_PATH_BYTES,
-  acpMcpServersPerSession: DEFAULT_MAX_ACP_MCP_SERVERS_PER_SESSION,
-  acpMcpServerConfigBytes: DEFAULT_MAX_ACP_MCP_SERVER_CONFIG_BYTES,
-  acpMcpHeaderValueBytes: DEFAULT_MAX_ACP_MCP_HEADER_VALUE_BYTES,
-  acpSessionListPage: DEFAULT_MAX_ACP_SESSION_LIST_PAGE,
-  acpModesPerSession: DEFAULT_MAX_ACP_MODES_PER_SESSION,
-  acpConfigOptions: DEFAULT_MAX_ACP_CONFIG_OPTIONS,
-  acpDiffBytes: DEFAULT_MAX_ACP_DIFF_BYTES,
-  acpLocationsPerUpdate: DEFAULT_MAX_ACP_LOCATIONS_PER_UPDATE,
-  acpImageBytes: DEFAULT_MAX_ACP_IMAGE_BYTES,
-  acpCommandsPerUpdate: DEFAULT_MAX_ACP_COMMANDS_PER_UPDATE,
 };
 
 export function resolveAgUiLimits(options: AgUiLimitOptions = {}): ResolvedAgUiLimits {

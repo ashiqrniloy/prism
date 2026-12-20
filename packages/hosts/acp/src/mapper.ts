@@ -1,5 +1,6 @@
 import type { SessionUpdate, ToolCallContent, ToolCallLocation, ToolKind } from "@agentclientprotocol/sdk";
 import type { AgentEvent, ToolCallContent as PrismToolCall, SecretRedactor, ToolResult, Usage } from "@arnilo/prism";
+import { clipUtf8 } from "@arnilo/prism-hosts/kit";
 import type { AcpUsageSeam } from "./capabilities.js";
 import { type AcpLimitOptions, resolveAcpLimits } from "./limits.js";
 import type { AcpCoWorkEvent, AcpLifecycleEvent, AcpProjection } from "./projection.js";
@@ -426,15 +427,8 @@ function coWorkShape(event: AcpCoWorkEvent): boolean {
   }
 }
 
+/** Fits `maxBytes` with the 3-byte ellipsis included. */
 function truncate(value: string, maxBytes: number): string {
-  if (Buffer.byteLength(value, "utf8") <= maxBytes) return value;
-  let bytes = 0;
-  let out = "";
-  for (const char of value) {
-    const size = Buffer.byteLength(char, "utf8");
-    if (bytes + size > maxBytes - 3) break;
-    bytes += size;
-    out += char;
-  }
-  return `${out}…`;
+  const clipped = clipUtf8(value, maxBytes);
+  return clipped === value ? value : `${clipUtf8(value, Math.max(0, maxBytes - 3))}…`;
 }

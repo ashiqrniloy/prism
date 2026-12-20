@@ -42,6 +42,8 @@ A routed provider is configured with `createRoutedProvider(options)`:
 - `id`: Provider ID string.
 - `baseUrl`: Base URL string.
 - `apiKey`: a `SecretSource` (`() => Promise<string | undefined>`; build it with `refSource()` from an `env:`/`keyring:` ref). A literal string does not type-check. `resolveApiKey(request)` resolves per request instead.
+- `resolveExtraHeaders(request)` can look up provider headers asynchronously. It runs after key resolution; its result goes over `extraHeaders` and under route, affinity and authentication headers.
+- An abort of `request.signal` ends both awaits at once with the abort reason, even if the key or header lookup never answers. The lookup itself is not cancelled, so a shared refresh other turns wait on keeps running. `resolveProviderApiKey(source, resolveCustom, request)` honors `request.signal` the same way, so a custom provider that resolves its key through it gets the same bound.
 - `routes`: Record of route definitions keyed by route name (`RoutedProviderRoute`). Each route declares `path`, `format` (`"openai-chat" | "anthropic-messages" | "openai-responses"`), `auth`, optional `codec` options, `affinity`, and optional `require`.
 - `fetch`: Optional custom or replay `fetch` implementation.
 - `streamLimits`: Optional wire ceilings, `{ maxEventBytes?, maxBufferBytes?, maxResponseBodyBytes? }` (defaults 256 KiB, 512 KiB, 64 KiB). They reach the SSE reader of every codec and the error-body read. The host sets them: a provider package exposes them as a `transport` config key (`transportProperty()` builds its schema, `ProviderTransportConfig` its type), and a provider response never raises them. Every limit and its host path is listed in [limits.md](limits.md).
@@ -76,14 +78,25 @@ recovery; after output started it fails the run with `ContextOverflowError`.
 A `role: "tool"` message carries one `tool_result` block plus any image blocks. One projection, `serializeToolResultText(message)`, feeds every codec:
 
 - text results reach the model as text — a joined `result` string is sent byte-for-byte, so quotes, tabs, and newlines are no longer JSON-escaped;
-- a structured `ToolResult.value` is still `JSON.stringify`'d;
+- a structured `ToolResult.value` is still `JSON.stringify`'d; a trusted result's text block the value does not already carry (its JSON, or a string inside it) rides after the `tool_result` and is appended to the payload, so text returned beside a status or summary value reaches the model;
 - an error is sent as its `message` only when there is no `result`; the Anthropic Messages route also sets `is_error: true`;
 - `EMPTY_TOOL_RESULT_TEXT` is sent unchanged;
 - a result marked `UNTRUSTED_EXTERNAL_TRUST` arrives pre-wrapped in the kernel's untrusted envelope (`formatUntrustedToolText`), errored or not, so codecs never format or escape it themselves and never send its raw `error.message` (`docs/tools.md`, "Untrusted external results").
 
-Images follow the route. Anthropic Messages puts them in `tool_result.content` as `text` and `image` blocks (resolved through `resolveProviderMediaMessages`, so `tool_result` media needs no separate path). OpenAI Chat Completions accepts only text in a `tool` message, so `openAIChatBody` appends one `user` message — `Images returned by <tool> (<toolCallId>):` plus the images — after that round's contiguous `tool` replies. When the model declares no image input, both routes send `[image omitted: the model does not accept images]` as text instead, and `assertMessagesSupportModelCapabilities` no longer fails for an image inside a tool message (images in any other message still fail closed).
+Parallel calls on the Messages wire: a run of consecutive `role: "tool"` messages goes out as **one** `user` message whose `content` lists their `tool_result` blocks in call order, the shape Anthropic documents for parallel tool use (separate user messages teach the model to stop calling tools in parallel). Each block keeps its own `cache_control` marker. A round with one result is byte-identical to the one-message-per-result shape. The kernel's message list is unchanged: the merge happens only in `anthropicMessagesBody`, so `./anthropic`, `./bedrock`, `commandcode`, `hyper`, `kilo` and `opencode-go` all send it.
+
+Images follow the route. Anthropic Messages puts them in `tool_result.content` as `text` and `image` blocks (resolved through `resolveProviderMediaMessages`, so `tool_result` media needs no separate path). OpenAI Chat Completions accepts only text in a `tool` message, so `openAIChatBody` appends one `user` message — `Images returned by <tool> (<toolCallId>):` plus the images — after that round's contiguous `tool` replies. OpenAI Responses sends `function_call_output.output` as a list: one `input_text` with the result text, then one `input_image` per image (`url`, else a `data:` URL); a tool result without images keeps its string `output`. When the model declares no image input, all three routes send `[image omitted: the model does not accept images]` as text instead, and `assertMessagesSupportModelCapabilities` no longer fails for an image inside a tool message (images in any other message still fail closed).
 
 **Media budget.** `resolveProviderMediaMessages` fails a request whose media blocks exceed `DEFAULT_MAX_MEDIA_ITEMS_PER_REQUEST` (32) or `DEFAULT_MAX_MEDIA_REQUEST_BYTES` (32 MiB inline), counting every role, tool results included. A long session would hit that on every turn, so a codec that resolves history media calls `budgetProviderMedia(messages, { bounds? })` first and uses its result for everything after: the cache plan, `cache_control` markers, resolution and serialization. Over budget it replaces the oldest media blocks with a text block `[<type> omitted: older than this request's media budget]`, removing `max(1, floor(maxItems / 4))` blocks at a time (the smallest multiple that fits). The omitted set depends only on the messages, so it stays the same until the history grows by another step: the cached prefix changes once per 8 new images, not every turn. Within budget it returns the input array itself. It changes only the provider view, never the stored branch, and it does not relax per-item checks: an item over `maxItemBytes`, a MIME mismatch or a URL fetch past the remaining budget still fail in resolution. The Anthropic Messages codec (so `./anthropic` and `./bedrock`), the Ollama Cloud native body and the System One provider call it; the Chat and Responses codecs pass image URLs/data without resolving and enforce no count.
+
+**Media cache.** Each provider instance that resolves media (`createRoutedProvider`'s Messages route, the Ollama Cloud native route, `createSystemOneDecisionProvider`) owns a `ProviderMediaCache` from `createProviderMediaCache(maxUrlEntries?)` and passes it with the request's session to `resolveProviderMediaMessages(messages, model, { cache, scope: { sessionId } })`. Your own codec does the same; `AnthropicMessagesRouteHooks.mediaCache` hands one to `anthropicMessagesBody`. With a cache, a request resolves only new media instead of the whole history's:
+
+- A **data** block's resolution is kept in a `WeakMap` keyed by the block object. It hits while the session hands the codec the same object: within a run, and across runs while the session's snapshot cache holds. A store re-read, a checkout or a new process creates new objects, which resolve once more. Nothing is hashed. A block that carries a moved `cache_control` marker is a copy and resolves again.
+- A **URL** block is fetched once per session. Its first fetch is kept under `<tenantId>:<sessionId>:url:<url>` in a bounded cache (`DEFAULT_PROVIDER_UPLOAD_CACHE_ENTRIES`, 32 entries per provider instance, oldest out). Later requests in that session reuse those bytes, so the image is pinned: if the remote image changes or disappears, the cached prompt prefix does not change and the session does not fail. One session never reads another session's entries. Without a `sessionId`, URL blocks are not cached. The SSRF guard runs on the first fetch, as before.
+- Resource (`resourceUri`) blocks are not cached: the loader's permission check runs on every request.
+- The item, count and request-byte bounds still run over the whole set, cached items included.
+
+URL blocks that miss the cache are fetched four at a time, after the request's data and resource blocks have been resolved in order. The first failure aborts the other fetches.
 
 ### Tool-call ids on the wire
 
@@ -153,7 +166,7 @@ import {
   defineProviderPackage,
   modelsProperty,
   providerPackageInstance,
-  refSource,
+  registerKeyedProvider,
   secretRefProperty,
 } from "@arnilo/prism/provider-kit";
 
@@ -188,8 +201,8 @@ const configSchema: JsonSchema = {
 `createRoutedProvider` handles multi-route model providers without vendor-specific branching:
 - Dispatches each request to a configured route by reading `request.model.compat?.route` (or defaulting to the first route in `routes`). Unknown routes fail closed with `ProviderRequirementError` (`requirement: "route"`).
 - Enforces pre-fetch requirements before calling `fetch` (e.g. `require.sessionId: true` fails closed with `ProviderRequirementError` (`requirement: "sessionId"`)).
-- Resolves credentials exactly once per request via `resolveApiKey` / `apiKey` (a `SecretSource` or a per-request resolver).
-- Enforces header precedence: provider-owned auth and `content-type` headers are applied after caller headers, preventing caller header hijacking (`assertProviderOwnedHeadersWin`).
+- Resolves credentials exactly once per request via `resolveApiKey` / `apiKey` (a `SecretSource` or a per-request resolver). The await is raced against `request.signal`, so `abort()` ends a stalled key read at once.
+- Enforces header precedence, lowest to highest: caller headers (`request.options.headers`) < `extraHeaders` < `resolveExtraHeaders` < route `headers` < route affinity headers < the provider's `content-type` and auth headers. Each layer replaces any casing of a name it sets. Caller headers named `content-type`, `authorization`, `x-api-key`, `api-key` or `anthropic-version` are dropped before the other layers apply, so an extra, route or affinity header may set them (a route can pin its own `anthropic-version`). The provider's `content-type` and auth headers (`authorization`, `x-api-key`, `api-key`, and `anthropic-version` on `x-api-key` routes) still win last, so a caller header can never shadow them (`assertProviderOwnedHeadersWin`).
 - Enforces bounded error extraction with secret redaction (`assertNoSecretLeak`).
 - `routes[x].mapUsage(usage, chunk)`: per-route usage mapping; the second argument is the decoded SSE chunk, so a
   route can read usage fields that only exist on the chunk (cost telemetry, request ids).
@@ -276,22 +289,37 @@ Each route binds a wire protocol codec:
     - `stripOwnedCompat(compat, extraKeys)`: cleans vendor-owned compat keys so they are not leaked to upstream providers.
 - **Anthropic Messages (`anthropic-messages`)**:
   - `anthropicMessagesBody(request, hooks)`: builds Anthropic `/v1/messages` JSON payload with effort, thinking, and message mapping.
-  - `anthropicMessagesEvents(body, options)`: parses SSE events into `ProviderEvent` stream, normalizing usage via `normalizeUsage` and mapping stop reasons.
+  - `anthropicMessagesEvents(body, options?: AnthropicMessagesEventsOptions)`: parses SSE events into `ProviderEvent` stream, normalizing usage via `normalizeUsage` and mapping stop reasons.
   - `structuredOutput` hook (default off): sends `options.structuredOutput` as `output_config.format` (`json_schema`). Only the first-party Claude API documents the field, so without the hook the codec throws `unsupported_model` instead of sending a schema a gateway may drop.
+  - `transformBody(body, request)`: the final body transform, applied after `extra` and the resolved `thinking` / `output_config`, as in the Chat and Responses codecs. `encode()` shows its result. Kilo uses it to merge `provider.data_collection` into a host `extra.provider` object.
   - Route `auth`: `"x-api-key"` sends `x-api-key` and `anthropic-version: 2023-06-01` only (the first-party API, `@arnilo/prism-ai/anthropic`). `"x-api-key+bearer"` also sends `Authorization: Bearer`, which gateways expect.
 
 ### 4. Catalog
 
-The package exposes available models either via static configured models (`prism.config.models`) or by querying the provider's `/models` endpoint:
+A keyed package registers through `registerKeyedProvider(prism, spec)`. It reads `prism.config.apiKey` (default `spec.ref`), records a status note when the ref resolves to nothing (`warn` `<label>: no API key at <ref>`, or `spec.missingKeyNote(ref)`), and registers the provider anyway, so a credential problem never becomes `Unknown provider`. `create({ apiKey, baseUrl, transport })` builds the provider; `apiKey` is a `refSource` that resolves through the credentials slot with each request, so a per-principal slot sees the caller. `auth(ref)` declares the provider's auth methods.
+
+`models()` answers, in order:
+
+1. the configured `prism.config.models`, as is;
+2. else `list({ provider, apiKey, baseUrl, maxBodyBytes, fetch })`: live discovery, with `maxBodyBytes` set from `transport.maxCatalogBytes` when the host sets it. `models()` has no request, so discovery resolves the ref without one;
+3. else the package's `offline` catalog, re-stamped with the provider id, when `list` throws (no key, an HTTP error, an oversize body) or there is no `list`.
+
+Without `offline`, a failed `list` rethrows. The kernel does not cache a rejected `models()`: the model is described from the bare ref for that call, and the catalog is asked again after 60 s (see [Packages](packages.md)).
 
 ```ts
-prism.providers.register({
-  ...provider,
-  async models() {
-    return prism.config.models ?? listAcmeModels({ provider: id, baseUrl, apiKey, fetch: options.fetch });
-  },
-});
+setup: (prism) =>
+  registerKeyedProvider(prism, {
+    id,
+    ref: ACME_DEFAULT_API_KEY_REF,
+    label: "acme",
+    create: ({ apiKey, baseUrl }) => createAcmeProvider({ apiKey, baseUrl, fetch: options.fetch }),
+    list: listAcmeModels,
+    offline: acmeModels,
+    fetch: options.fetch,
+  }),
 ```
+
+A package with its own setup (Kilo: two refs, a per-request organization, device login) uses the same rule through `keyedCatalog({ id, configured, list, offline })`.
 
 ### 5. Conformance and recorded fixtures
 
@@ -337,7 +365,7 @@ import {
   defineProviderPackage,
   modelsProperty,
   providerPackageInstance,
-  refSource,
+  registerKeyedProvider,
   secretRefProperty,
 } from "@arnilo/prism/provider-kit";
 
@@ -369,21 +397,16 @@ function definitionFor(options: AcmeProviderPackageOptions) {
     name: "@arnilo/prism-provider-acme",
     description: "Acme provider package for Prism.",
     config: configSchema,
-    setup: async (prism) => {
+    setup: (prism) => {
       const id = options.id ?? "acme";
-      const ref = prism.config.apiKey ?? ACME_DEFAULT_API_KEY_REF;
-      const resolve = (target: string) => prism.credentials.resolve(target);
-      const apiKey = refSource(resolve, ref);
-      // Register regardless: a credential problem must not turn into `Unknown provider`.
-      if ((await resolve(ref)) === undefined) prism.status.note("warn", `acme: no API key at ${ref}`);
-      const baseUrl = prism.config.baseUrl;
-      const provider = createAcmeProvider({ apiKey, baseUrl, fetch: options.fetch });
-      const configured = prism.config.models;
-      prism.providers.register({
-        ...provider,
-        async models() {
-          return configured ?? listAcmeModels({ provider: id, baseUrl, apiKey, fetch: options.fetch });
-        },
+      return registerKeyedProvider(prism, {
+        id,
+        ref: ACME_DEFAULT_API_KEY_REF,
+        label: "acme",
+        create: ({ apiKey, baseUrl }) => createAcmeProvider({ apiKey, baseUrl, fetch: options.fetch }),
+        list: listAcmeModels,
+        offline: acmeModels,
+        fetch: options.fetch,
       });
     },
   });
@@ -405,6 +428,7 @@ Prism decision models (such as `@arnilo/prism-ai/typesafe` and `@arnilo/prism-ai
 - **`createSystemOneDecisionProvider(options)`**: Implements the `ModelProvider` contract over `POST /v1/systemone`. Validates fail-closed that requests provide `options.structuredOutput` with a JSON schema, forbids `tools`, and checks `boolean_threshold` in `request.options.compat`. It also exposes `decisions()`, which returns raw answers (probabilities, confidence, legend, usage, timing) without the schema renderer.
 - **`path` (default `/v1/systemone`)**: `createSystemOneDecisionProvider` and `systemOneProviderPackage` config accept a path so a host can target Foundry (`/providers/microsoft/v1/systemone`) or another deployment without forking. A path without a leading `/` is a construction error. `normalizeSystemOnePath` is exported for custom clients.
 - **Images**: user image parts become inline `data:image/*` URLs in the request `images` field; the field is omitted when empty, so text-only bodies are byte-identical to earlier recordings. The generate path resolves media once (`resolveProviderMediaMessages`) and fails before fetch when the model does not declare `input: ["image"]`; the decide path enforces the same capability through the resolved model when the provider has a catalog. `SystemOneBody.images` mirrors the wire field.
+- **Retries (`maxRetries`)**: the shared client (`postSystemOne`) retries 429 and 5xx itself, honoring `Retry-After` up to its 1 s ceiling. `decisions()` runs outside the agent loop and keeps the client default of 2 retries (3 requests). A model turn (`generate`) runs inside the agent's retry policy, and so does a package's `models.client` call, so it passes `maxRetries: 0` unless the package config sets `maxRetries`: one policy attempt is one request. Before this, a throttled endpoint took 4 policy attempts × 3 requests = 12 requests per failed turn; now it takes 4. A host that sets `maxRetries` gets both layers again (`maxAttempts × (maxRetries + 1)` requests).
 - **`decisions()` and catalogs**: a provider built from a curated catalog (Jev, Laya) resolves the requested model id and rejects images for text-only entries; an id outside the catalog is trusted to the caller. 401/422 map to `DecisionsError("invalid_request")` with the credential redacted.
 - **Plaintext endpoint warning (`warnIfPlaintextRemote`)**: Warns if a non-loopback `baseUrl` uses unencrypted `http://`. Prints the origin only (no path, query, or credentials) so userinfo is never leaked. Loopback hosts (`localhost`, `127.0.0.1`, `[::1]`) connect cleanly without warning.
 - **Key-required vs key-optional**: Cloud hosted providers (e.g. TypeSafe Jev) declare `keyRequired: true` (missing key emits `status.note("warn", ...)`); local/self-hosted providers (e.g. Laya) declare `keyRequired: false` (missing key notes nothing and outgoing requests omit `Authorization` headers).
@@ -422,8 +446,9 @@ Prism decision models (such as `@arnilo/prism-ai/typesafe` and `@arnilo/prism-ai
 | Status 429, message names `insufficient quota`/`credit`/`balance`, `exceeded your current quota`, `usage limit`, `weekly limit`, `session limit`, `daily limit` or `daily quota` (case-insensitive; space, `_` or `-` between words) | `quota` | no |
 | Status 429 | `rate_limited` | yes, honoring `Retry-After` up to `maxRetryAfterMs` |
 | Status 400 / 413 / 422, body matches `context_length_exceeded`, `maximum context length`, `context window exceeds limit` or `prompt is too long` | `context_overflow` | no; one compaction-and-retry in [loops](loop.md) |
+| Status 408 / 425 (request timeout, too early; OpenRouter answers 408 for an upstream timeout) | `transient` | yes |
 | Status ≥ 500 | `transient` | yes |
-| Any other 4xx (409 included) | `permanent` | no |
+| Any other 4xx (409 included) | `permanent` | no, unless the host lists the status in `createDefaultRetryPolicy({ transientCodes })` |
 | No status, network `code` (`ECONNRESET`, `ECONNREFUSED`, `ECONNABORTED`, `ETIMEDOUT`, `EAI_AGAIN`, `ENETUNREACH`, `ENOTFOUND`, `EPIPE`, `UND_ERR_CONNECT_TIMEOUT`, on the error or its `cause`) | `transient` | yes |
 | No status, stream wire `code` `rate_limit_error` (Anthropic) or `rate_limit_exceeded` (Responses) | `rate_limited` | yes |
 | No status, stream wire `code` `overloaded_error` / `api_error` (Anthropic) or `server_error` (Responses) | `transient` | yes |
@@ -435,6 +460,18 @@ Rows are checked top to bottom. The bare word "quota" decides nothing: an Azure 
 A route whose overflow body is not distinguishable falls back to the session's estimate-versus-window check, not to a status-only rule. `ErrorInfo.code` keeps a string only when it is a short token (`/^[A-Za-z0-9_.:-]{1,64}$/`); provider text in any other shape is dropped, so it cannot reach events unredacted.
 
 `parseRetryAfterMs(source, bodyRetryAfter?, now?)` is the one backpressure parser: it reads `retry-after-ms`, then `Retry-After` (delay-seconds or an HTTP date), then a body value in seconds the caller passes (for routes that put the hint in the error body), from `Headers`, a plain header record, or one raw header value. It returns whole milliseconds, or `undefined` for a missing, malformed or negative value. Put the result on the error as `retryAfterMs`: `httpStatusError` does this from the response headers, and `providerHttpError` sets the decision's `retryAfterMs` as a read-only property (a finite value ≥ 0; the message keeps `retry_after_ms=` for people), so `errorToErrorInfo` copies it and the default policy waits exactly that long, within `maxRetryAfterMs`. A package that knows better than the classifier passes `failureClass` in the decision (kilo: a 413 is `permanent`); the builder's `failureClass` property cannot be redefined afterwards.
+
+`providerHttpErrorMapper({ name, hints?, body?, decide? })` builds a package's `mapHttpError` from a table instead of a hand-written function. `hints` maps a status to remediation text, or to a function of the raw body that returns it (`""` adds nothing); `default` answers any status without its own entry. The hint goes in front of the body, `Retry-After` is read with `parseRetryAfterMs(response.headers)`, and the error is built by `providerHttpError`, so the body still meets `redactSecrets` in one place. `body(bodyText, status)` rewrites the body after the hint is chosen (kilo drops a non-Kilo billing link; litellm masks key fingerprints), and `decide(response, bodyText)` sets the decision fields the package knows (`errorCode`, a `retryAfterMs` override where `undefined` drops the header's, or `failureClass`). It returns a `ProviderHttpErrorMapping`, the `(response, bodyText, secrets) => Error` shape `mapHttpError` takes.
+
+```ts
+mapHttpError: providerHttpErrorMapper({
+  name: "OpenRouter",
+  hints: {
+    401: "Check the OPENROUTER_API_KEY ref and API key permissions. ",
+    429: (body) => (/daily|per.day/i.test(body) ? "Daily quota exhausted. " : ""),
+  },
+}),
+```
 
 ## Request timeouts
 
@@ -459,17 +496,18 @@ connect and a stalled body. Catalog, quota, OAuth and spend-log fetches are not 
 | Transport | `fetchWithStreamTimeouts`, `readSseEvents`, `readSseData`, `readBoundedResponseText`, `readBoundedResponseJson`, `httpStatusError`, `ProviderTransportError`, `classifyProviderFailure`, `parseRetryAfterMs`, `parseJsonObjectArguments` |
 | Routed provider | `createRoutedProvider`, `assertNotAborted`, `resolveProviderApiKey`, `createOpenAICompatibleProvider` |
 | Codecs | `openAIChatBody`, `buildOpenAIChatBody`, `openAIChatEvents`, `serializeOpenAIChatMessage`, `serializeOpenAITool`, `mapOpenAIChatUsage`, `anthropicMessagesBody`, `anthropicMessagesEvents`, `toWireToolCallIds` |
+| JSON helpers | `cleanObject(value, { dropEmptyArrays? })` (drops `undefined` fields, and empty arrays when asked), `isRecord`, `nonEmptyString` |
 | Wire replay | `replayFetch`, `assertRecordedStreamConforms` |
 | System One | `createSystemOneDecisionProvider`, `systemOneProviderPackage`, `systemOneConformance`, `warnIfPlaintextRemote`, `askSystemOneDecisions`, `normalizeSystemOnePath`, `DEFAULT_SYSTEMONE_PATH`, `createSystemOneClient`, System One schema and options |
-| Usage | `normalizeUsage`, `mapOpenAIChatUsage`, `mapSystemOneUsage` |
-| Retry | `providerHttpError`, `parseErrorBody`, `RETRYABLE_STATUSES` (and `parseRetryAfterMs`, under Transport) |
+| Usage | `normalizeUsage`, `mapOpenAIChatUsage` (a positive `completion_tokens_details.reasoning_tokens` becomes `metadata.reasoningTokens`, as on Responses), `mapSystemOneUsage` |
+| Retry | `providerHttpError`, `providerHttpErrorMapper`, `parseErrorBody`, `RETRYABLE_STATUSES` (and `parseRetryAfterMs`, under Transport) |
 | Thinking | `normalizeThinkingLevel`, `snapThinkingLevel`, `applyThinkingLevel`, `applyThinkingLevelForModel`, `THINKING_LEVELS`, `resolvePreserveThinking`, `preserveThinking`, `resolveReasoningEffort`, `reasoningEffort`, `resolveThinkingObject`, `thinkingObject`, `resolveReasoningObject`, `reasoningObject`, `stripOwnedCompat`, `DEFAULT_OWNED_COMPAT_KEYS` |
 | Cache | `anthropicCacheEnabled`, `applyCacheControl`, `resolvePromptCachePlan`, `sanitizeCacheKey`, `systemCacheControlField`, `cacheUsageReport`, `cacheHitRate`, `cacheSavings` |
 | Request policy | `applyDefaultProviderRequestOptions`, `mergeProviderRequestOptions`, `ProviderRequirementError` |
 | Structured output | `validateStructuredOutputOptions`, `assertStructuredOutputRequestSupported`, `parseStructuredOutput` (the kernel's parse-and-validate step behind `RunResult.output`), `resolveStructuredOutputRun` (a session run's `mode` resolution), `structuredOutputInstruction` (the prompted block), `structuredOutputRepairMessage`, `DEFAULT_STRUCTURED_OUTPUT_REPAIRS`, `MAX_STRUCTURED_OUTPUT_REPAIRS`, `StructuredOutputError`. A codec calls `assertStructuredOutputRequestSupported`; a codec whose wire cannot carry a schema throws `unsupported_model` instead of dropping it. See [Structured output](models.md#structured-output). `withoutStructuredOutput` and `artifactStructuredOutputRequest` were removed: they served an artifact-loop mode that never shipped. |
-| Schema, media | `canonicalizeJsonSchema`, `budgetProviderMedia`, `resolveProviderMediaMessages`, `assertProviderMediaCapability`, upload-cache helpers |
+| Schema, media | `canonicalizeJsonSchema`, `budgetProviderMedia`, `resolveProviderMediaMessages`, `createProviderMediaCache`, `assertProviderMediaCapability`, upload-cache helpers |
 | Package | `providerPackage(name, providers, description?)` |
-| Provider package | `defineProviderPackage`, `providerPackageInstance`, `secretRefProperty`, `baseUrlProperty`, `modelsProperty`, `modelEntrySchema`, `refSource`, `optionalRefSource`, `ProviderPackageDefinitionSpec` |
+| Provider package | `defineProviderPackage`, `providerPackageInstance`, `registerKeyedProvider`, `keyedCatalog`, `secretRefProperty`, `baseUrlProperty`, `modelsProperty`, `modelEntrySchema`, `refSource`, `optionalRefSource`, `ProviderPackageDefinitionSpec`, `RegisterKeyedProviderSpec`, `KeyedCatalogSpec` |
 | Conformance | `systemOneConformance`, `providerConformance`, `assertProviderStreamConforms`, `assertAbortIsObserved`, `assertNoSecretLeak`, `assertProviderOwnedHeadersWin`, `assertUsageAccounting`, `assertModelsListValid`, `assertAuthDescriptorsWellFormed`, and the per-capability `run*Conformance` helpers |
 
 ## Extension and configuration notes
@@ -533,6 +571,7 @@ handles request serialization and SSE event parsing for providers implementing t
     provider's reasoning as its own words. An assistant message left with no content is omitted, and the user-role
     messages that become adjacent merge into one, in order; no empty text block is sent. Stored history is not changed.
 - `anthropicMessagesEvents(body, options)`: parses the Anthropic SSE event stream into the shared `ProviderEvent` stream.
+  - The second parameter is `AnthropicMessagesEventsOptions` only (`{ signal, secrets, toolNames, mapUsage, streamLimits }`); the signal rides in it: `anthropicMessagesEvents(body, { signal, secrets, toolNames })`.
   - Handles `message_start`, `content_block_start`, `content_block_delta` (`text_delta`, `input_json_delta`, `thinking_delta`, `signature_delta`), `content_block_stop`, `message_delta`, and `message_stop`.
   - Merges wire usage across `message_start` and `message_delta` field-by-field and normalizes inclusive usage via `normalizeUsage`.
   - Maps `message_delta.stop_reason` through `mapProviderStopReason` and yields `providerUsage` with stop reason.
@@ -552,6 +591,7 @@ handles request serialization and SSE event parsing for providers implementing t
   - De-duplicates target message indices before enforcing `maxBreakpoints` (e.g., if multiple breakpoints point to the same message index, they consume only 1 slot towards `maxBreakpoints`).
   - When tool definition caching is enabled (`hasTools: true`), message breakpoints are clamped to `maxBreakpoints - 1` (defaulting to 3 message breakpoints when max is 4).
 - Empty-block safety: `applyCacheControl` inspects blocks in reverse order (looking back up to 20 blocks) to place markers strictly on non-empty content blocks, skipping empty strings, whitespace-only text, and empty tool results.
+- Why two default breakpoints are enough: `applyDefaultProviderRequestOptions` fills `system_prompt` and `last_message` only. On a cache read, Anthropic checks back up to 20 block positions from a breakpoint for an earlier cache entry, and a run of consecutive `tool_use` blocks counts as one position, as does a run of consecutive `tool_result` blocks. So one tool round (text, N `tool_use`, N merged `tool_result`) adds 3 positions however many calls it makes. `twelve_call_round_adds_fewer_than_twenty_lookback_positions` (`src/__tests__/anthropic-messages.test.ts`) checks that count on the encoded body. A third breakpoint would cost a cache write on every request and is not added.
 - Chat-wire adapter: with `cacheControl: "anthropic-blocks"`, `openAIChatBody` runs the same `resolvePromptCachePlan`
   over the messages it serializes and stamps the marker on each planned message's last non-empty text part, plus the
   last tool when `cacheControlOnTools` is set. There is no second planner: the Anthropic field (`system`, `tools`) and

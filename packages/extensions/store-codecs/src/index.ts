@@ -1,7 +1,5 @@
 import type {
-  AgentDefinitionRecord,
   AgentEventRecord,
-  BranchRecord,
   MigrationRecord,
   RetentionPolicy,
   RunRecord,
@@ -10,6 +8,7 @@ import type {
   ToolCallRecord,
   UsageRecord,
 } from "@arnilo/prism";
+import { decodeKeysetCursor, encodeKeysetCursor } from "./entry-cursor.js";
 
 export function canonicalSessionTimestamp(value: string): string {
   const parsed = typeof value === "string" ? Date.parse(value) : NaN;
@@ -141,8 +140,6 @@ export interface SessionRowMappers<R> {
   usageRecordToRow(record: UsageRecord): UsageRow;
   rowToUsageRecord(row: UsageRow): UsageRecord;
   rowToSessionRecord(row: Record<string, unknown>): SessionRecord;
-  rowToBranchRecord(row: Record<string, unknown>): BranchRecord;
-  rowToAgentDefinitionRecord(row: Record<string, unknown>): AgentDefinitionRecord;
   rowToRetentionPolicy(row: Record<string, unknown>): RetentionPolicy;
   rowToMigrationRecord(row: Record<string, unknown>): MigrationRecord;
   encodeEntryCursor(timestamp: string, id: string): string;
@@ -166,8 +163,8 @@ export function createSessionRowMappers<R>(redacted: RedactedCodec<R>): SessionR
         event: stringifyJson(entry.event),
         model: stringifyJson(entry.model),
         previous_model: stringifyJson(entry.previousModel),
-        label: entry.label ?? null,
-        summary: entry.summary ?? null,
+        label: entry.label?.replaceAll("\0", "\uFFFD") ?? null,
+        summary: entry.summary?.replaceAll("\0", "\uFFFD") ?? null,
         data: stringifyJson(entry.data),
         metadata: stringifyJson(entry.metadata),
       };
@@ -368,33 +365,6 @@ export function createSessionRowMappers<R>(redacted: RedactedCodec<R>): SessionR
         version: row.version === null || row.version === undefined ? undefined : Number(row.version),
       };
     },
-    rowToBranchRecord(row: Record<string, unknown>): BranchRecord {
-      return {
-        id: String(row.id),
-        sessionId: String(row.session_id),
-        name: row.name ? String(row.name) : undefined,
-        rootEntryId: row.root_entry_id ? String(row.root_entry_id) : undefined,
-        parentBranchId: row.parent_branch_id ? String(row.parent_branch_id) : undefined,
-        leafEntryId: row.leaf_entry_id ? String(row.leaf_entry_id) : undefined,
-        createdAt: String(row.created_at),
-        metadata: parseJson(row.metadata as string | null),
-      };
-    },
-    rowToAgentDefinitionRecord(row: Record<string, unknown>): AgentDefinitionRecord {
-      return {
-        id: String(row.id),
-        name: String(row.name),
-        version: String(row.version),
-        source: row.source ? String(row.source) : undefined,
-        agentDefinition: JSON.parse(String(row.agent_definition)),
-        tenantId: row.tenant_id ? String(row.tenant_id) : undefined,
-        accountId: row.account_id ? String(row.account_id) : undefined,
-        userId: row.user_id ? String(row.user_id) : undefined,
-        createdAt: String(row.created_at),
-        createdBy: row.created_by ? String(row.created_by) : undefined,
-        metadata: parseJson(row.metadata as string | null),
-      };
-    },
     rowToRetentionPolicy(row: Record<string, unknown>): RetentionPolicy {
       return {
         id: String(row.id),
@@ -422,16 +392,8 @@ export function createSessionRowMappers<R>(redacted: RedactedCodec<R>): SessionR
         metadata: parseJson(row.metadata as string | null),
       };
     },
-    encodeEntryCursor(timestamp: string, id: string): string {
-      return `${timestamp}\u0000${id}`;
-    },
-    decodeEntryCursor(cursor: string): { timestamp: string; id: string } {
-      const split = cursor.indexOf("\u0000");
-      if (split <= 0 || split === cursor.length - 1 || cursor.indexOf("\u0000", split + 1) !== -1) {
-        throw new Error("Invalid entry pagination cursor");
-      }
-      return { timestamp: cursor.slice(0, split), id: cursor.slice(split + 1) };
-    },
+    encodeEntryCursor: encodeKeysetCursor,
+    decodeEntryCursor: decodeKeysetCursor,
     parentKey(parentId: string | undefined): string {
       return parentId ?? "";
     },
@@ -440,21 +402,25 @@ export function createSessionRowMappers<R>(redacted: RedactedCodec<R>): SessionR
 
 export * from "./branch-tail.js";
 export * from "./checkpoint.js";
+export * from "./checkpoint-store.js";
 export * from "./cursor.js";
+export * from "./dialect.js";
+export * from "./driver.js";
+export * from "./evaluation-conformance.js";
+export * from "./evaluations.js";
 export * from "./feedback.js";
 export * from "./feedback-conformance.js";
 export * from "./lease.js";
+export * from "./lease-store.js";
 export * from "./lifecycle.js";
+export * from "./lifecycle-store.js";
 // Shared ownership/cursor/checkpoint/lifecycle/search/util/feedback helpers extracted
 // from the Postgres and SQLite adapters (plan 025 Task 2 / plan 059). Pure and
 // dependency-free; each adapter imports these and supplies its own dialect SQL.
 export * from "./ownership.js";
 export * from "./persistence-schema.js";
+export * from "./query-builders.js";
 export * from "./query-semantics.js";
 export * from "./run-feedback.js";
 export * from "./search.js";
 export * from "./util.js";
-
-export * from "./evaluations.js";
-
-export * from "./evaluation-conformance.js";

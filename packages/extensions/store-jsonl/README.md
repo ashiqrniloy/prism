@@ -23,7 +23,8 @@ prism add @arnilo/prism-extensions/store-jsonl
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `dir` | `string` | none (required) | Directory holding the session files. A relative path resolves against the process cwd. Missing `dir` fails the package load with a field-naming error. |
+| `dir` | `string` | none (required) | Directory holding the session files. A relative path resolves against the process cwd. Missing `dir` fails the package load with a field-naming error. Host or user scope only. |
+| `maxCachedSessions` | positive safe integer | 64 | Maximum parsed sessions and their entry IDs retained in memory. The least recently used session is evicted first. Host or user scope only. |
 | `queryLimits` | `object` | kernel defaults | Store query limits: `maxListLimit` (100), `maxSearchLimit` (100), `maxSearchQueryBytes`, `maxSearchCursorBytes`, `searchSnippetBytes` (512), `ftsCandidates` (1,000). Host-only; a list or search page above the store's limit is refused. |
 
 ## What it changes
@@ -38,7 +39,7 @@ Named exports: `createJsonlSessionStore`, `readJsonlSessionEntries`, `JsonlSessi
 shorthand), and the default package definition.
 
 Exact-retry dedup (`idempotencyKey` with the same `expectedParentId`) is persisted in
-`<dir>/.idempotency.json` next to the session files, so a retry after a restart is still rejected.
+`<dir>/.idempotency.json` after the entry is written and the file size is verified.
 
 ## Capabilities
 
@@ -63,7 +64,11 @@ Cost per call:
   the parse is cached under the file's `(size, mtimeMs)`, so append cost does not grow with the session.
   A file changed by another process or instance (size or mtime differs) is read and parsed again
   (O(session length)). `appendMany` reads the file once and rewrites it (write-temp-and-rename).
-- `list(sessionId)` and `get(id)` parse the session's file; `get` scans the directory.
+- `list(sessionId)` checks the session's file and parses it when the cache is cold or stale.
+  `get(id)` uses the cache's entry ID index to check one session file for a resident, valid ID.
+  Cold, evicted, and stale IDs fall back to a directory scan that repopulates the cache as it reads.
+  Use directory-wide unique entry IDs when calling `get(id)`. For records that reuse IDs across
+  sessions, use `list(sessionId)` to select the intended session explicitly.
 - `listSessions` reads the directory plus the **first and last line** of each session file (two chunk
   reads per file) — never the transcript. `messageCount` therefore counts the sampled message entries
   (0–2), and the scope filter and title come from those same two lines.
@@ -86,6 +91,9 @@ Fail-closed behavior:
 - `listSessions` and `deleteSession` apply the ownership scope from the sampled first and last lines;
   a session whose stamps do not match is invisible and cannot be deleted.
 - A corrupt or missing `.idempotency.json` costs dedup only; it never blocks an append.
+- If the entry write fails before it lands, the same idempotency key can be retried. A crash or
+  key-file write failure after the entry lands can leave the entry without a durable key. A retry
+  after reopening then fails the tip or duplicate-entry-ID check.
 - Multiple processes (or two store instances) writing the same directory can still race; the store is
   single-process by design. Use a database-backed store for multi-writer or multi-tenant hosts.
 

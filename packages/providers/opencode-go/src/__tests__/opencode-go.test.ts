@@ -1,7 +1,7 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import type { ModelConfig, ProviderRequest } from "@arnilo/prism";
-import { assertNoFetches, collectProviderEvents, ProviderRequirementError } from "@arnilo/prism/provider-kit";
+import { createAgent, type ModelConfig, type ProviderRequest } from "@arnilo/prism";
+import { applyThinkingLevelForModel, assertNoFetches, collectProviderEvents, ProviderRequirementError } from "@arnilo/prism/provider-kit";
 import { loadProviderPackage } from "@arnilo/prism/testing";
 import {
   createOpenCodeGoProvider,
@@ -109,6 +109,38 @@ describe("@arnilo/prism-ai/opencode-go", () => {
     assert.equal(output.call_id, "call_1");
     assert.equal(typeof output.output === "string" || Array.isArray(output.output), true);
     assert.ok(events.some((event) => event.type === "done"));
+  });
+
+  it("opencode_go_responses_models_snap_thinking_none_to_minimal", async () => {
+    // Savant refuses `reasoning.effort: "none"` (400 "Thinking cannot be disabled for this model", gate M-4.1 external
+    // pilot 2026-12-10, from STM's thinking-off retry); it accepts minimal through max.
+    const savant = mapOpenCodeGoModel({ id: "subq-savant-1.4-free" });
+    assert.deepEqual(savant.capabilities?.thinkingLevels, ["minimal", "low", "medium", "high", "xhigh", "max"]);
+    const bodies: Record<string, unknown>[] = [];
+    const provider = createOpenCodeGoProvider({
+      apiKey: async () => "fake-key",
+      fetch: (async (_input, init) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return ok(
+          sse([
+            { type: "response.output_text.delta", delta: "ok" },
+            { type: "response.completed", response: { status: "completed", usage: { input_tokens: 3, output_tokens: 1 } } },
+          ]),
+        );
+      }) as typeof fetch,
+    });
+    for (const level of ["none", "high"]) {
+      const options = applyThinkingLevelForModel({ sessionId: "sess-t" }, level, savant);
+      await collectProviderEvents(provider, {
+        model: savant,
+        messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+        options,
+      });
+    }
+    const efforts = bodies.map((body) => (body.reasoning as { effort?: string } | undefined)?.effort);
+    assert.deepEqual(efforts, ["minimal", "high"]);
+    // Models outside the SubQ family keep their own rules.
+    assert.equal(mapOpenCodeGoModel({ id: "deepseek-v4.1-flash" }).capabilities?.thinkingLevels?.includes("minimal"), false);
   });
 
   it("opencode_go_defaults_to_official_zen_go_v1_base_url", async () => {
@@ -389,5 +421,42 @@ describe("@arnilo/prism-ai/opencode-go", () => {
 
     const qwen = openCodeGoModels.find((m) => m.model === "qwen3.6-plus");
     assert.equal(qwen?.compat?.thinkingFamily, "thinking_type");
+  });
+});
+
+// Plan 257 Task 6: `transport.maxCatalogBytes` bounds discovery, and a failed discovery answers the offline catalog.
+describe("opencode-go catalog fallback", () => {
+  it("max_catalog_bytes_bounds_discovery", async () => {
+    const previous = process.env.PRISM_TEST_T6_CATALOG_KEY;
+    process.env.PRISM_TEST_T6_CATALOG_KEY = "prism-test-catalog-key";
+    const urls: string[] = [];
+    const big = JSON.stringify({ data: [], models: [], padding: "x".repeat(4096) });
+    const catalogFetch = (async (input: Parameters<typeof fetch>[0]) => {
+      urls.push(String(input));
+      return new Response(big, { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    const agent = await createAgent({
+      model: { provider: "opencode-go", model: "probe" },
+      packages: [
+        opencodeGo({
+          id: "opencode-go-t6",
+          apiKey: "env:PRISM_TEST_T6_CATALOG_KEY",
+          transport: { maxCatalogBytes: 64 },
+          fetch: catalogFetch,
+        }),
+      ],
+    });
+    try {
+      const listed = (await agent.models.list()).filter((entry) => entry.provider === "opencode-go-t6");
+      assert.ok(urls.length > 0, "discovery ran");
+      assert.deepEqual(
+        listed.map((entry) => entry.model),
+        openCodeGoModels.map((entry) => entry.model),
+      );
+    } finally {
+      await agent.dispose();
+      if (previous === undefined) delete process.env.PRISM_TEST_T6_CATALOG_KEY;
+      else process.env.PRISM_TEST_T6_CATALOG_KEY = previous;
+    }
   });
 });

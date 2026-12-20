@@ -21,9 +21,11 @@ import {
   FULL_HISTORY,
   hashEmbedder,
   historyBudgetTokens,
+  liveMem0Embedder,
   MEMORY_FILE,
   memoryFilePath,
   offlineMem0Chat,
+  stopLiveMem0Embedder,
   truncateHistory,
 } from "./baseline-arms.mjs";
 import { M3_WORK_ARMS } from "./memory-arms.mjs";
@@ -242,7 +244,8 @@ test("session_arm_keeps_its_definition_and_is_reported_beside_memory_file", () =
     enabled: true,
     stm: { model: "$worker" },
     rehearsal: false,
-    ltm: { preset: "conversational", exchanges: false },
+    // Plan 220.1 Task 12.2: scope pre-activation is now named, at the value the arm ran with (it was the default).
+    ltm: { preset: "conversational", exchanges: false, delivery: { priming: { scope: true } } },
   });
   assert.deepEqual([...AGENT_MANAGED_ARMS.arms], ["session", "memory-file"]);
   assert.ok(BASELINE_ARM_IDS.includes("memory-file") && !BASELINE_ARM_IDS.includes("session"));
@@ -274,3 +277,27 @@ test("external_baseline_arms_run_on_the_work_outcome_runner_offline", async () =
   const history = report.personas.filter((persona) => persona.arm === "full-history");
   assert.ok(history.every((persona) => persona.baseline.historyEntries > 0));
 }, 300_000);
+
+test("live_mem0_embedder_is_stopped_by_the_runner_so_the_process_can_exit", async () => {
+  // Gate M-4.1 external pilot (2026-12-10): the llama-server child kept AMA-Bench's mem0 job alive after its report.
+  await stopLiveMem0Embedder();
+  const stops = [];
+  const started = [];
+  const start = (id) => () => {
+    started.push(id);
+    return Promise.resolve({ dims: 4, stop: () => stops.push(id) });
+  };
+  const first = await liveMem0Embedder(start("a"));
+  expect(await liveMem0Embedder(start("b"))).toBe(first);
+  await stopLiveMem0Embedder();
+  await stopLiveMem0Embedder();
+  expect(stops).toEqual(["a"]);
+  await liveMem0Embedder(start("c"));
+  await stopLiveMem0Embedder();
+  expect(started).toEqual(["a", "c"]);
+  expect(stops).toEqual(["a", "c"]);
+  // A start that failed has nothing to stop.
+  await liveMem0Embedder(() => Promise.reject(new Error("no gpu"))).catch(() => {});
+  await stopLiveMem0Embedder();
+  expect(stops).toEqual(["a", "c"]);
+});

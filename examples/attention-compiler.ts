@@ -8,7 +8,7 @@
  * this same pass inside a `context.build` handler and emits `attention.compiled` as a package
  * event. This file calls the library directly so the pass is visible on its own.
  *
- * Run: npm run build:core && node examples/attention-compiler.ts
+ * Run: bun examples/attention-compiler.ts
  */
 import type { Message, ModelConfig } from "@arnilo/prism";
 import { type AttentionReport, compileAttention, createAttentionCompiler } from "@arnilo/prism-extensions/context-engineering";

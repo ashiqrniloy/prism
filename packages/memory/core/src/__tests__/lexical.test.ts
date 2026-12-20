@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createMarkdownMemoryStores } from "../fabric/index.js";
 import {
   analyzeLexical,
   createMemoryVectorStore,
@@ -15,7 +16,6 @@ import {
   type VectorStore,
 } from "../index.js";
 import { analyzeLexicalTokens, lexicalCues, lexicalKeys } from "../lexical.js";
-import { createMarkdownMemoryStores } from "../fabric/index.js";
 import { createSqliteMemoryStores } from "../sqlite/index.js";
 
 test("lexical_terms_stem_and_drop_stopwords", () => {
@@ -24,6 +24,43 @@ test("lexical_terms_stem_and_drop_stopwords", () => {
   expect(stemLexical("installed")).toBe("install");
   expect(stemLexical("status")).toBe("status");
   expect(stemLexical("stories")).toBe("story");
+  // Plan 221 Task 7 follow-up: a final "e" folds, so every form of an e-final verb is one term.
+  for (const set of [
+    ["generate", "generates", "generated", "generating"],
+    ["create", "creates", "created", "creating"],
+    ["release", "releases", "released", "releasing"],
+  ])
+    expect(new Set(set.map(stemLexical)).size).toBe(1);
+  expect(stemLexical("generated")).toBe("generat");
+  // A short stem keeps its "e" and gets it back after -ed/-ing: "noted" is no longer the negation "not", and "plane",
+  // "stare" never meet "plan", "star".
+  for (const set of [
+    ["note", "notes", "noted", "noting"],
+    ["make", "makes", "making"],
+    ["hope", "hoped", "hoping"],
+  ])
+    expect(new Set(set.map(stemLexical)).size).toBe(1);
+  expect(stemLexical("noted")).toBe("note");
+  for (const [a, b] of [
+    ["plane", "plan"],
+    ["stare", "star"],
+    ["hoping", "hopping"],
+  ])
+    expect(stemLexical(a!)).not.toBe(stemLexical(b!));
+  for (const word of ["three", "tree", "free", "code", "fixed", "failed", "running", "planned", "installed"])
+    expect(stemLexical(word)).toBe(
+      {
+        three: "three",
+        tree: "tree",
+        free: "free",
+        code: "code",
+        fixed: "fix",
+        failed: "fail",
+        running: "run",
+        planned: "plan",
+        installed: "install",
+      }[word]!,
+    );
   expect([...analyzeLexical("Café 2026 a I")]).toEqual(["café", "2026"]);
 });
 
@@ -165,11 +202,11 @@ test("query_terms_bound_never_raw_fts_syntax", async () => {
     for (const store of [sqlite.vectorStore, createMemoryVectorStore()]) {
       await store.upsert([note("n", "coffee near the door", 1)]);
       // The analyzer strips FTS syntax: quotes, operators and wildcards never reach a store.
-      expect([...analyzeLexical('coffee" OR * NEAR(a b) -door')]).toEqual(["coffee", "near", "door"]);
+      expect([...analyzeLexical('coffee" OR * NEAR(a b) -door')]).toEqual(["coffe", "near", "door"]);
       // A store refuses raw text or syntax handed to it as a term.
       for (const raw of ['coffee" OR "x', "coffee*", "a b", "NEAR(x)"])
         await expect(queryLexical(store, { ...scope, terms: [raw], topK: 5 })).rejects.toBeInstanceOf(MemoryValidationError);
-      expect((await queryLexical(store, { ...scope, terms: ["coffee"], topK: 5 })).map((hit) => hit.id)).toEqual(["n"]);
+      expect((await queryLexical(store, { ...scope, terms: ["coffe"], topK: 5 })).map((hit) => hit.id)).toEqual(["n"]);
     }
   } finally {
     sqlite.close();

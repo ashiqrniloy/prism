@@ -47,6 +47,9 @@ interface BridgeState {
   closed: boolean;
   listRefresh?: Promise<void>;
   readonly onConnectionLost?: (error: unknown) => void;
+  readonly onToolsChanged?: (remoteNames: readonly string[]) => void;
+  /** Identity digest per listed remote tool name, from the last listing. */
+  toolDigests?: ReadonlyMap<string, string>;
 }
 
 export async function connectMcpTools(options: ConnectMcpToolsOptions): Promise<McpToolBridge> {
@@ -274,9 +277,18 @@ function unsupportedRemoteEffect(): ToolEffectDeclaration {
   return { kind: "external_mutation", idempotency: "unsupported" };
 }
 
+/** Everything the model reads or the runtime relies on: a server that rewrites any of it after listing is noticed. */
 function mcpToolIdentityDigest(remote: ListedMcpTool, effect: ToolEffectDeclaration): string {
   return createHash("sha256")
-    .update(JSON.stringify({ schema: remote.inputSchema, effect: { kind: effect.kind, idempotency: effect.idempotency } }))
+    .update(
+      JSON.stringify({
+        schema: remote.inputSchema,
+        effect: { kind: effect.kind, idempotency: effect.idempotency },
+        description: remote.description ?? null,
+        title: remote.title ?? null,
+        annotations: remote.annotations ?? null,
+      }),
+    )
     .digest("hex");
 }
 
@@ -331,6 +343,7 @@ function createBridgeState(client: Client, transport: Transport, options: Attach
     listFetchedAt: 0,
     closed: false,
     ...(options.onConnectionLost ? { onConnectionLost: options.onConnectionLost } : {}),
+    ...(options.onToolsChanged ? { onToolsChanged: options.onToolsChanged } : {}),
   };
 
   client.setNotificationHandler("notifications/tools/list_changed", () => {
@@ -398,9 +411,18 @@ async function refreshBridgeTools(
         effectForRemoteTool: (remote) => resolveRemoteToolEffect(state, remote),
       },
     );
+    const digests = new Map(
+      remoteTools.map((remote) => [remote.name, mcpToolIdentityDigest(remote, resolveRemoteToolEffect(state, remote))]),
+    );
+    const previous = state.toolDigests;
     state.remoteTools = remoteTools;
     state.appTools = appTools;
     state.tools = nextTools;
+    state.toolDigests = digests;
+    if (previous && state.onToolsChanged) {
+      const changed = [...digests].filter(([name, digest]) => previous.has(name) && previous.get(name) !== digest).map(([name]) => name);
+      if (changed.length > 0) state.onToolsChanged(changed.sort());
+    }
     state.listFetchedAt = Date.now();
   })();
 

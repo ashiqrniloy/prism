@@ -71,7 +71,47 @@ const M41_FAMILIES_BEFORE_28 = "4786ef0b2898ee20ed88e56987b1ce3baaa7d4a52f0fd583
 const L4_AWAITING_BEFORE_29 = { for: "MemoryArena or STATE-Bench, when adopted", decision: "qaSuitesRemoved" };
 /** Amendment 31 (plan 220.1 Task 12, owner decision m41GateModels) undone: the decision out; no row or fixture moved. */
 /** Amendment 32 (plan 220.1 Task 12) undone: the second-leg decision out. */
+/** Amendment 36 (plan 220.1 Task 12, owner decision m41PersonaPairedSensitization) undone: N2 pairs sessions again. */
+const beforeThirtySixth = (c) => {
+  c.amendments = c.amendments.slice(0, 35);
+  delete c.ownerDecisions.m41PersonaPairedSensitization;
+  delete c.rows.N2.tests[0].pairBy;
+};
+/** Amendment 35 (plan 220.1 Task 12, owner decision m41SingleMechanismArms) undone: the bundled arms back on N1-N7. */
+const beforeThirtyFifth = (c) => {
+  beforeThirtySixth(c);
+  c.amendments = c.amendments.slice(0, 34);
+  delete c.ownerDecisions.m41SingleMechanismArms;
+  delete c.arms["+triggers / +triggers-nosens"];
+  delete c.arms["+capture"];
+  delete c.rows.N11;
+  delete c.rows.N12;
+  c.gates["M-4.1"].rows = c.gates["M-4.1"].rows.filter((id) => id !== "N11" && id !== "N12");
+  c.rows.N1.metric = c.rows.N1.metric.replace(/^triggers:/, "enforcement:");
+  c.rows.N1.arms.candidate = "+enforce";
+  c.rows.N1.removalRule = c.rows.N1.removalRule.replace("a default-on candidate;", "a default-on candidate with capture;");
+  c.rows.N2.arms = { candidate: "+enforce", vs: ["+enforce-nosens"] };
+  c.rows.N2.tests[0].vs = "+enforce-nosens";
+  c.rows.N3.metric = c.rows.N3.metric.replace(/^trigger capture:/, "rule capture:");
+  c.rows.N3.arms.candidate = "+enforce";
+  c.rows.N6.metric = c.rows.N6.metric.replace("Rehearsal acquisition through triggers:", "Rehearsal acquisition:");
+  c.rows.N6.arms.candidate = "+acquire";
+  c.rows.N7.metric = c.rows.N7.metric.replace(/^lesson nudge:/, "lessons:").replace(", over procedures alone", "");
+  c.rows.N7.arms.vs = ["RT"];
+  c.rows.N7.tests[0].vs = "RT";
+};
+const beforeThirtyFourth = (c) => {
+  beforeThirtyFifth(c);
+  c.amendments = c.amendments.slice(0, 33);
+  delete c.ownerDecisions.m41FrontierMemoryMeasure;
+};
+const beforeThirtyThird = (c) => {
+  beforeThirtyFourth(c);
+  c.amendments = c.amendments.slice(0, 32);
+  delete c.ownerDecisions.m41ExternalLeg;
+};
 const beforeThirtySecond = (c) => {
+  beforeThirtyThird(c);
   c.amendments = c.amendments.slice(0, 31);
   delete c.ownerDecisions.m41SecondLeg;
 };
@@ -384,8 +424,9 @@ test("memory_model_criteria_hash_pinned_and_frozen", () => {
 
 test("every_row_names_metric_direction_arms_threshold_and_gate", () => {
   assert.deepEqual(Object.keys(MEMORY_MODEL_CRITERIA.rows).sort(), [...MEMORY_MODEL_ROW_IDS].sort());
-  // 34 rows through plan 219.1, plus D1-D10 (plan 219.3 Task 2, amendment 22) and N1-N10 (plan 220.1 Task 7, amendment 26).
-  assert.equal(MEMORY_MODEL_ROW_IDS.length, 54);
+  // 34 rows through plan 219.1, plus D1-D10 (plan 219.3 Task 2, amendment 22), N1-N10 (plan 220.1 Task 7, amendment 26)
+  // and N11-N12 (plan 220.1 Task 12, amendment 35).
+  assert.equal(MEMORY_MODEL_ROW_IDS.length, 56);
   for (const [id, row] of Object.entries(MEMORY_MODEL_CRITERIA.rows)) {
     for (const field of ["gate", "metric", "unit", "direction"]) assert.ok(row[field], `${id} ${field}`);
     assert.ok(row.arms.candidate, `${id} candidate`);
@@ -636,7 +677,8 @@ test("memory_model_report_reads_only_pinned_evidence", async () => {
   await assert.rejects(memoryModelReport({ gate: "M-1", evidencePath: otherGate }), /for gate M-2/);
   await assert.rejects(memoryModelReport({ gate: "M-1", evidencePath: join(dir, "absent.json") }), /does not exist/);
   await assert.rejects(memoryModelReport({}), /needs --gate/);
-  assert.equal((await memoryModelReport({ gate: "M-5" })).status, "pending");
+  // A gate with no evidence yet reads pending (gate M-5 ran on 2026-12-19, plan 221 Task 7; gate A has not).
+  assert.equal((await memoryModelReport({ gate: "A" })).status, "pending");
 });
 
 test("fixture_hashes_come_by_amendment_and_change_no_row", () => {
@@ -1480,13 +1522,14 @@ test("criteria_amendment_adds_gate_m4_1_rows_by_owner_decision", () => {
   for (const [arm, text] of Object.entries(atTwentyFifth.arms)) assert.equal(MEMORY_MODEL_CRITERIA.arms[arm], text, arm);
   for (const [name, decision] of Object.entries(atTwentyFifth.ownerDecisions))
     assert.deepEqual(MEMORY_MODEL_CRITERIA.ownerDecisions[name], decision, name);
-  // Gate M-4.1 reads exactly N1-N10 behind both prechecks, on its own owner-gate record and the registered design.
+  // Gate M-4.1 reads N1-N10 (and, from amendment 35, N11-N12) behind both prechecks, on its own owner-gate record and the
+  // registered design.
   const gate = MEMORY_MODEL_CRITERIA.gates["M-4.1"];
-  assert.deepEqual(gate.rows, M41_ROWS);
+  assert.deepEqual(gate.rows, [...M41_ROWS, "N11", "N12"]);
   assert.deepEqual(gate.prechecks, ["activation", "headroom"]);
   assert.equal(gate.record, "docs/_evidence/memory-bench/220.1/gates/owner-gate-m41.json");
   assert.ok(existsSync(new URL(gate.design, REPO)), gate.design);
-  for (const id of M41_ROWS) {
+  for (const id of [...M41_ROWS, "N11", "N12"]) {
     const row = MEMORY_MODEL_CRITERIA.rows[id];
     assert.equal(row.gate, "M-4.1", id);
     assert.ok(MEMORY_MODEL_ROW_IDS.includes(id), id);
@@ -1624,7 +1667,8 @@ test("criteria_amendment_adopts_m41_external_suites", () => {
   assert.equal(memoryModelCriteriaHash(atTwentyEighth), amendment.previousHash);
   for (const key of Object.keys(atTwentyEighth).filter((key) => !["amendments", "rows", "ownerDecisions"].includes(key)))
     assert.deepEqual(atTwentyNinth[key], atTwentyEighth[key], key);
-  for (const [id, row] of Object.entries(atTwentyEighth.rows)) if (id !== "L4") assert.deepEqual(MEMORY_MODEL_CRITERIA.rows[id], row, id);
+  for (const [id, row] of Object.entries(atTwentyEighth.rows))
+    if (id !== "L4") assert.deepEqual(edited(beforeThirtyFifth).rows[id], row, id);
   const { awaitingSuite, ...scope } = MEMORY_MODEL_CRITERIA.rows.L4.scope;
   const { awaitingSuite: _before, ...scopeBefore } = atTwentyEighth.rows.L4.scope;
   assert.deepEqual(scope, scopeBefore);
@@ -1676,6 +1720,110 @@ test("criteria_amendment_pins_frontiermemory", () => {
   );
 });
 
+test("criteria_amendment_records_m41_external_leg", () => {
+  // Plan 220.1 Task 12 (owner, 2026-12-10): the external suites answer on Savant in place of Haiku. Only the decision is
+  // added: no row, gate, arm or fixture moves.
+  const amendment = MEMORY_MODEL_CRITERIA.amendments[32];
+  assert.deepEqual(
+    [amendment.plan, amendment.task, amendment.kind, amendment.decision, amendment.changesThresholds],
+    ["220.1", 12, "owner-decision", "m41ExternalLeg", false],
+  );
+  const atThirtySecond = edited(beforeThirtyThird);
+  assert.equal(memoryModelCriteriaHash(atThirtySecond), amendment.previousHash);
+  for (const key of Object.keys(atThirtySecond).filter((key) => !["amendments", "ownerDecisions"].includes(key)))
+    assert.deepEqual(edited(beforeThirtyFifth)[key], atThirtySecond[key], key);
+  assert.deepEqual(
+    Object.keys(edited(beforeThirtyFourth).ownerDecisions).filter((key) => !(key in atThirtySecond.ownerDecisions)),
+    ["m41ExternalLeg"],
+  );
+  assert.match(MEMORY_MODEL_CRITERIA.ownerDecisions.m41ExternalLeg.decision, /opencode-go\/subq-savant-1\.4-free/);
+  const record = repoJson(RECORD);
+  assert.deepEqual(
+    [record.amendments[32].previousHash, record.amendments[32].hash, record.amendments[32].decision],
+    [amendment.previousHash, memoryModelCriteriaHash(edited(beforeThirtyFourth)), "m41ExternalLeg"],
+  );
+});
+
+test("criteria_amendment_records_m41_frontiermemory_measure", () => {
+  // Plan 220.1 Task 12 (owner, 2026-12-11): FrontierMemory pairs on the verifier's published partial credit, else its
+  // reward, pass rate beside it. Only the decision is added: no row, gate, arm or fixture moves.
+  const amendment = MEMORY_MODEL_CRITERIA.amendments[33];
+  assert.deepEqual(
+    [amendment.plan, amendment.task, amendment.kind, amendment.decision, amendment.changesThresholds],
+    ["220.1", 12, "owner-decision", "m41FrontierMemoryMeasure", false],
+  );
+  const atThirtyThird = edited(beforeThirtyFourth);
+  assert.equal(memoryModelCriteriaHash(atThirtyThird), amendment.previousHash);
+  for (const key of Object.keys(atThirtyThird).filter((key) => !["amendments", "ownerDecisions"].includes(key)))
+    assert.deepEqual(edited(beforeThirtyFifth)[key], atThirtyThird[key], key);
+  assert.deepEqual(
+    Object.keys(edited(beforeThirtyFifth).ownerDecisions).filter((key) => !(key in atThirtyThird.ownerDecisions)),
+    ["m41FrontierMemoryMeasure"],
+  );
+  assert.match(MEMORY_MODEL_CRITERIA.ownerDecisions.m41FrontierMemoryMeasure.decision, /partial_credit/);
+  const record = repoJson(RECORD);
+  assert.deepEqual(
+    [record.amendments[33].previousHash, record.amendments[33].hash, record.amendments[33].decision],
+    [amendment.previousHash, memoryModelCriteriaHash(edited(beforeThirtyFifth)), "m41FrontierMemoryMeasure"],
+  );
+});
+
+test("criteria_amendment_records_m41_single_mechanism_arms", () => {
+  // Plan 220.1 Task 12 (owner, 2026-12-13): one mechanism per arm. N1-N3 and N6 read +triggers, N7 reads +lessons over
+  // +procedural, N11 (+capture) and N12 (+procedural on acquisition) copy their old rows' metric, tests and thresholds.
+  const amendment = MEMORY_MODEL_CRITERIA.amendments[34];
+  assert.deepEqual(
+    [amendment.plan, amendment.task, amendment.kind, amendment.decision, amendment.changesThresholds],
+    ["220.1", 12, "owner-decision", "m41SingleMechanismArms", false],
+  );
+  const atThirtyFourth = edited(beforeThirtyFifth);
+  assert.equal(memoryModelCriteriaHash(atThirtyFourth), amendment.previousHash);
+  const rows = MEMORY_MODEL_CRITERIA.rows;
+  assert.deepEqual(
+    ["N1", "N2", "N3", "N6", "N7", "N11", "N12"].map((id) => [id, rows[id].arms.candidate, rows[id].arms.vs ?? []]),
+    [
+      ["N1", "+triggers", ["RT"]],
+      ["N2", "+triggers", ["+triggers-nosens"]],
+      ["N3", "+triggers", []],
+      ["N6", "+triggers", ["RT"]],
+      ["N7", "+lessons", ["+procedural"]],
+      ["N11", "+capture", ["RT"]],
+      ["N12", "+procedural", ["RT"]],
+    ],
+  );
+  // The new rows read their old rows' tests: kinds and thresholds unchanged.
+  assert.deepEqual(rows.N11.tests, atThirtyFourth.rows.N1.tests);
+  assert.deepEqual(rows.N12.tests, atThirtyFourth.rows.N6.tests);
+  for (const id of ["N4", "N5", "N8", "N9", "N10"]) assert.deepEqual(rows[id], atThirtyFourth.rows[id], id);
+  assert.deepEqual(MEMORY_MODEL_CRITERIA.gates["M-4.1"].rows.slice(-2), ["N11", "N12"]);
+  const record = repoJson(RECORD);
+  assert.deepEqual(
+    [record.amendments[34].previousHash, record.amendments[34].hash, record.amendments[34].decision],
+    [amendment.previousHash, memoryModelCriteriaHash(edited(beforeThirtySixth)), "m41SingleMechanismArms"],
+  );
+});
+
+test("criteria_amendment_records_m41_persona_paired_sensitization", () => {
+  // Plan 220.1 Task 12 (owner, 2026-12-16): N2 pairs persona means; run 1 had 1 session pair. Only N2's pairing moves.
+  const amendment = MEMORY_MODEL_CRITERIA.amendments[35];
+  assert.deepEqual(
+    [amendment.plan, amendment.task, amendment.kind, amendment.decision, amendment.changesThresholds],
+    ["220.1", 12, "owner-decision", "m41PersonaPairedSensitization", false],
+  );
+  const atThirtyFifth = edited(beforeThirtySixth);
+  assert.equal(memoryModelCriteriaHash(atThirtyFifth), amendment.previousHash);
+  assert.equal(MEMORY_MODEL_CRITERIA.rows.N2.tests[0].pairBy, "persona");
+  const { pairBy, ...rest } = MEMORY_MODEL_CRITERIA.rows.N2.tests[0];
+  assert.deepEqual(rest, atThirtyFifth.rows.N2.tests[0]);
+  for (const id of Object.keys(MEMORY_MODEL_CRITERIA.rows))
+    if (id !== "N2") assert.deepEqual(MEMORY_MODEL_CRITERIA.rows[id], atThirtyFifth.rows[id], id);
+  const record = repoJson(RECORD);
+  assert.deepEqual(
+    [record.amendments[35].previousHash, record.amendments[35].hash, record.amendments[35].decision],
+    [amendment.previousHash, memoryModelCriteriaHash(), "m41PersonaPairedSensitization"],
+  );
+});
+
 test("criteria_amendment_records_m41_second_leg", () => {
   // Plan 220.1 Task 12 (owner, 2026-12-09): Savant answers the second leg in place of DeepSeek, which stays the panel's
   // third judge. Only the decision is added: no row, gate, arm or fixture moves.
@@ -1687,16 +1835,16 @@ test("criteria_amendment_records_m41_second_leg", () => {
   const atThirtyFirst = edited(beforeThirtySecond);
   assert.equal(memoryModelCriteriaHash(atThirtyFirst), amendment.previousHash);
   for (const key of Object.keys(atThirtyFirst).filter((key) => !["amendments", "ownerDecisions"].includes(key)))
-    assert.deepEqual(MEMORY_MODEL_CRITERIA[key], atThirtyFirst[key], key);
+    assert.deepEqual(edited(beforeThirtyFifth)[key], atThirtyFirst[key], key);
   assert.deepEqual(
-    Object.keys(MEMORY_MODEL_CRITERIA.ownerDecisions).filter((key) => !(key in atThirtyFirst.ownerDecisions)),
+    Object.keys(edited(beforeThirtyThird).ownerDecisions).filter((key) => !(key in atThirtyFirst.ownerDecisions)),
     ["m41SecondLeg"],
   );
   assert.match(MEMORY_MODEL_CRITERIA.ownerDecisions.m41SecondLeg.decision, /opencode-go\/subq-savant-1\.4-free/);
   const record = repoJson(RECORD);
   assert.deepEqual(
     [record.amendments[31].previousHash, record.amendments[31].hash, record.amendments[31].decision],
-    [amendment.previousHash, memoryModelCriteriaHash(), "m41SecondLeg"],
+    [amendment.previousHash, memoryModelCriteriaHash(edited(beforeThirtyThird)), "m41SecondLeg"],
   );
 });
 
@@ -1711,7 +1859,7 @@ test("criteria_amendment_records_m41_gate_models", () => {
   const atThirtieth = edited(beforeThirtyFirst);
   assert.equal(memoryModelCriteriaHash(atThirtieth), amendment.previousHash);
   for (const key of Object.keys(atThirtieth).filter((key) => !["amendments", "ownerDecisions"].includes(key)))
-    assert.deepEqual(MEMORY_MODEL_CRITERIA[key], atThirtieth[key], key);
+    assert.deepEqual(edited(beforeThirtyFifth)[key], atThirtieth[key], key);
   assert.deepEqual(
     Object.keys(edited(beforeThirtySecond).ownerDecisions).filter((key) => !(key in atThirtieth.ownerDecisions)),
     ["m41GateModels"],

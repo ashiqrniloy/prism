@@ -1,8 +1,11 @@
-import assert from "node:assert/strict";
 import { test } from "bun:test";
+import assert from "node:assert/strict";
 import { createDomainPolicy } from "../domains.js";
+import { createFirecrawlExtractor, createFirecrawlFetch } from "../firecrawl.js";
 import { createNativeFetch } from "../native/fetch.js";
 import { citation } from "../normalize.js";
+import { fakeObscuraCliPath } from "../obscura/__tests__/fake-cli.js";
+import { createObscuraWebTools } from "../obscura/web.js";
 import { createWebTools } from "../tools.js";
 import type { WebSearchAdapter, WebSearchResponse } from "../types.js";
 
@@ -91,4 +94,74 @@ test("domain_policy_refuses_fetch_and_redirect_hop", async () => {
     return true;
   });
   assert.deepEqual(requested, ["https://allowed.test/start"], "the hop itself is never requested");
+});
+
+const firecrawlJson = (value: unknown) =>
+  new Response(JSON.stringify(value), { status: 200, headers: { "content-type": "application/json" } });
+const scrapeFrom = (metadata: Record<string, unknown>) =>
+  createFirecrawlFetch({
+    credentials: async () => "key",
+    domains: createDomainPolicy({ block: ["evil.example"] }),
+    fetch: async () => firecrawlJson({ success: true, data: { markdown: "# page", metadata } }),
+  });
+
+test("firecrawl_redirect_to_blocked_domain_fails", async () => {
+  // Firecrawl followed the redirect on its side: sourceURL is what was asked for, url is where it landed.
+  const fetch = scrapeFrom({ sourceURL: "https://allowed.example/start", url: "https://evil.example/landing" });
+  await assert.rejects(fetch.fetch("https://allowed.example/start"), (error: { code?: string; message: string }) => {
+    assert.equal(error.code, "ERR_PRISM_WEB_DOMAIN");
+    assert.match(error.message, /evil\.example/u);
+    return true;
+  });
+});
+
+test("firecrawl_citation_uses_the_final_url", async () => {
+  const landed = await scrapeFrom({ sourceURL: "https://allowed.example/start", url: "https://www.allowed.example/landing#top" }).fetch(
+    "https://allowed.example/start",
+  );
+  assert.equal(landed.url, "https://www.allowed.example/landing", "the final URL, canonical");
+  assert.equal(landed.citationId, citation("firecrawl", "https://www.allowed.example/landing").citationId);
+  const noRedirectField = await scrapeFrom({ sourceURL: "https://allowed.example/start" }).fetch("https://allowed.example/start");
+  assert.equal(noRedirectField.url, "https://allowed.example/start", "sourceURL when Firecrawl reports no final URL");
+  await assert.rejects(scrapeFrom({ sourceURL: "https://evil.example/x" }).fetch("https://allowed.example/start"), /evil\.example/u);
+});
+
+test("firecrawl_extract_checks_every_source_url", async () => {
+  const bodies: unknown[] = [];
+  const extractor = (sources: unknown) =>
+    createFirecrawlExtractor({
+      credentials: async () => "key",
+      domains: createDomainPolicy({ block: ["evil.example"] }),
+      schema: { type: "object" },
+      validator: { validate: () => ({ ok: true, value: {} }) },
+      fetch: async (_url: unknown, init?: { body?: unknown }) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return firecrawlJson({ success: true, data: { title: "t" }, ...(sources === undefined ? {} : { sources }) });
+      },
+    } as never);
+  const ok = await extractor({ title: ["https://allowed.example/a"] }).extract(["https://allowed.example/a"]);
+  assert.deepEqual(ok.data, { title: "t" });
+  assert.equal((bodies[0] as { showSources?: boolean }).showSources, true, "sources are asked for under a domain policy");
+  await assert.rejects(
+    extractor({ title: ["https://allowed.example/a", "https://evil.example/b"] }).extract(["https://allowed.example/a"]),
+    /evil\.example/u,
+  );
+  await assert.rejects(extractor(undefined).extract(["https://allowed.example/a"]), (error: { code?: string }) => {
+    assert.equal(error.code, "ERR_PRISM_WEB_DOMAIN", "no sources to check fails closed");
+    return true;
+  });
+});
+
+test("obscura_fetch_description_states_the_redirect_limit", () => {
+  const descriptions = (domains?: ReturnType<typeof createDomainPolicy>) =>
+    createObscuraWebTools({
+      command: process.execPath,
+      argsBefore: [fakeObscuraCliPath()],
+      ...(domains === undefined ? {} : { domains }),
+    }).tools.filter((tool) => tool.name === "web_fetch" || tool.name === "obscura_fetch");
+  const withPolicy = descriptions(createDomainPolicy({ block: ["evil.example"] }));
+  assert.equal(withPolicy.length, 2);
+  for (const tool of withPolicy)
+    assert.match(tool.description ?? "", /requested URL only; redirects inside Obscura are not re-checked/u, tool.name);
+  for (const tool of descriptions()) assert.doesNotMatch(tool.description ?? "", /redirects inside Obscura/u, "no policy, no note");
 });

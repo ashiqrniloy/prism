@@ -1,0 +1,78 @@
+{
+  "evaluation, no owner": {
+    "sqlite": "SELECT * FROM prism_evaluations WHERE tenant_id IS NULL AND account_id IS NULL AND user_id IS NULL ORDER BY created_at ASC, id ASC LIMIT ?",
+    "postgres": "SELECT * FROM \"public\".\"prism_evaluations\" WHERE tenant_id IS NULL AND account_id IS NULL AND user_id IS NULL ORDER BY created_at ASC, id ASC LIMIT $1"
+  },
+  "evaluation, every filter": {
+    "sqlite": "SELECT * FROM prism_evaluations WHERE tenant_id = ? AND account_id = ? AND user_id IS NULL AND id = ? AND scorer_id = ? AND session_id = ? AND run_id = ? AND experiment_id = ? AND dataset_id = ? AND item_id = ? AND status IN (?, ?) AND (created_at < ? OR (created_at = ? AND id < ?)) ORDER BY created_at DESC, id DESC LIMIT ?",
+    "postgres": "SELECT * FROM \"public\".\"prism_evaluations\" WHERE tenant_id = $1 AND account_id = $2 AND user_id IS NULL AND id = $3 AND scorer_id = $4 AND session_id = $5 AND run_id = $6 AND experiment_id = $7 AND dataset_id = $8 AND item_id = $9 AND status IN ($10, $11) AND (created_at < $12 OR (created_at = $13 AND id < $14)) ORDER BY created_at DESC, id DESC LIMIT $15"
+  },
+  "experiment report, manifest match": {
+    "sqlite": "SELECT * FROM prism_experiment_reports WHERE tenant_id = ? AND account_id IS NULL AND user_id IS NULL AND dataset_id = ? AND dataset_version = ? AND dataset_content_hash = ? AND EXISTS (SELECT 1 FROM json_each(record, '$.manifest') WHERE key = ? AND value = ?) AND 1 = 0 AND (created_at > ? OR (created_at = ? AND id > ?)) ORDER BY created_at ASC, id ASC LIMIT ?",
+    "postgres": "SELECT * FROM \"public\".\"prism_experiment_reports\" WHERE tenant_id = $1 AND account_id IS NULL AND user_id IS NULL AND dataset_id = $2 AND dataset_version = $3 AND dataset_content_hash = $4 AND record::jsonb->'manifest'->>$5 = $6 AND 1 = 0 AND (created_at > $7 OR (created_at = $8 AND id > $9)) ORDER BY created_at ASC, id ASC LIMIT $10"
+  },
+  "run feedback, every filter": {
+    "sqlite": "SELECT * FROM prism_run_feedback WHERE account_id IS NULL AND run_id = ? AND session_id = ? AND trace_id = ? AND rating = ? AND EXISTS (SELECT 1 FROM json_each(scorer_ids) WHERE value = ?) AND EXISTS (SELECT 1 FROM json_each(evaluation_ids) WHERE value = ?) AND EXISTS (SELECT 1 FROM json_each(tags) WHERE value = ?) AND created_at >= ? AND created_at <= ? AND tenant_id = ? AND user_id = ? AND (created_at < ? OR (created_at = ? AND id < ?)) ORDER BY created_at DESC, id DESC LIMIT ?",
+    "postgres": "SELECT * FROM \"public\".\"prism_run_feedback\" WHERE account_id IS NULL AND run_id = $1 AND session_id = $2 AND trace_id = $3 AND rating = $4 AND scorer_ids::jsonb @> $5::jsonb AND evaluation_ids::jsonb @> $6::jsonb AND tags::jsonb @> $7::jsonb AND created_at >= $8 AND created_at <= $9 AND tenant_id = $10 AND user_id = $11 AND (created_at < $12 OR (created_at = $13 AND id < $14)) ORDER BY created_at DESC, id DESC LIMIT $15"
+  },
+  "run feedback run lookup": {
+    "sqlite": "SELECT id, session_id, tenant_id, account_id, user_id FROM prism_runs WHERE id = ? AND tenant_id = ? AND account_id IS ? AND user_id IS ? LIMIT 1",
+    "postgres": "SELECT id, session_id, tenant_id, account_id, user_id FROM \"public\".\"prism_runs\" WHERE id = $1 AND tenant_id = $2 AND account_id IS NOT DISTINCT FROM $3 AND user_id IS NOT DISTINCT FROM $4 LIMIT 1"
+  },
+  "run feedback delete": {
+    "sqlite": "DELETE FROM prism_run_feedback WHERE id = ? AND tenant_id = ? AND account_id IS ? AND user_id IS ?",
+    "postgres": "DELETE FROM \"public\".\"prism_run_feedback\" WHERE id = $1 AND tenant_id = $2 AND account_id IS NOT DISTINCT FROM $3 AND user_id IS NOT DISTINCT FROM $4"
+  },
+  "session records": {
+    "sqlite": "SELECT * FROM prism_sessions WHERE id = ? AND json_extract(metadata, ?) IS NOT NULL AND tenant_id = ? AND (created_at > ? OR (created_at = ? AND id > ?)) ORDER BY created_at ASC, id ASC LIMIT ?",
+    "postgres": "SELECT * FROM \"public\".\"prism_sessions\" WHERE id = $1 AND (metadata IS NOT NULL AND (metadata::jsonb) ? $2) AND tenant_id = $3 AND (created_at > $4 OR (created_at = $5 AND id > $6)) ORDER BY created_at ASC, id ASC LIMIT $7"
+  },
+  "entries, every filter": {
+    "sqlite": "SELECT e.* FROM prism_session_entries e WHERE e.session_id = ? AND e.run_id = ? AND e.parent_id = ? AND EXISTS (SELECT 1 FROM prism_sessions s WHERE s.id = e.session_id AND s.tenant_id = ? AND s.user_id = ?) AND e.kind IN (?, ?) AND e.timestamp >= ? AND e.timestamp <= ? AND (e.timestamp < ? OR (e.timestamp = ? AND e.id < ?)) ORDER BY e.timestamp DESC, e.id DESC LIMIT ?",
+    "postgres": "SELECT e.* FROM \"public\".\"prism_session_entries\" e WHERE e.session_id = $1 AND e.run_id = $2 AND e.parent_id = $3 AND EXISTS (SELECT 1 FROM \"public\".\"prism_sessions\" s WHERE s.id = e.session_id AND s.tenant_id = $4 AND s.user_id = $5) AND e.kind IN ($6, $7) AND e.timestamp >= $8 AND e.timestamp <= $9 AND (e.timestamp < $10 OR (e.timestamp = $11 AND e.id < $12)) ORDER BY e.timestamp DESC, e.id DESC LIMIT $13"
+  },
+  "entries, one kind": {
+    "sqlite": "SELECT e.* FROM prism_session_entries e WHERE e.kind = ? ORDER BY e.timestamp ASC, e.id ASC LIMIT ?",
+    "postgres": "SELECT e.* FROM \"public\".\"prism_session_entries\" e WHERE e.kind = $1 ORDER BY e.timestamp ASC, e.id ASC LIMIT $2"
+  },
+  "entries, no kind": {
+    "sqlite": "SELECT e.* FROM prism_session_entries e WHERE 1 = 0 ORDER BY e.timestamp ASC, e.id ASC LIMIT ?",
+    "postgres": "SELECT e.* FROM \"public\".\"prism_session_entries\" e WHERE 1 = 0 ORDER BY e.timestamp ASC, e.id ASC LIMIT $1"
+  },
+  "entries, branch": {
+    "sqlite": "WITH RECURSIVE branch_path(id, parent_id) AS (SELECT seed.id, seed.parent_id FROM prism_session_entries seed WHERE seed.id = ? AND seed.session_id = ? AND EXISTS (SELECT 1 FROM prism_sessions s WHERE s.id = seed.session_id AND s.tenant_id = ? AND s.account_id = ?) UNION ALL SELECT parent.id, parent.parent_id FROM branch_path bp JOIN prism_session_entries parent ON parent.id = bp.parent_id WHERE +parent.session_id = ?) SELECT e.* FROM prism_session_entries e JOIN branch_path bp ON bp.id = e.id WHERE e.session_id = ? AND (e.timestamp > ? OR (e.timestamp = ? AND e.id > ?)) ORDER BY e.timestamp ASC, e.id ASC LIMIT ?",
+    "postgres": "WITH RECURSIVE branch_path(id) AS (SELECT seed.id FROM \"public\".\"prism_session_entries\" seed WHERE seed.id = $1 AND seed.session_id = $2 AND EXISTS (SELECT 1 FROM \"public\".\"prism_sessions\" s WHERE s.id = seed.session_id AND s.tenant_id = $3 AND s.account_id = $4) UNION ALL SELECT parent.id FROM branch_path bp JOIN \"public\".\"prism_session_entries\" current ON current.id = bp.id JOIN \"public\".\"prism_session_entries\" parent ON parent.id = current.parent_id AND parent.session_id = current.session_id WHERE current.session_id = $5) SELECT e.* FROM \"public\".\"prism_session_entries\" e JOIN branch_path bp ON bp.id = e.id WHERE e.session_id = $6 AND (e.timestamp > $7 OR (e.timestamp = $8 AND e.id > $9)) ORDER BY e.timestamp ASC, e.id ASC LIMIT $10"
+  },
+  "runs": {
+    "sqlite": "SELECT * FROM prism_runs WHERE session_id = ? AND branch_id = ? AND status IN (?, ?) AND tenant_id = ? AND (started_at > ? OR (started_at = ? AND id > ?)) ORDER BY started_at ASC, id ASC LIMIT ?",
+    "postgres": "SELECT * FROM \"public\".\"prism_runs\" WHERE session_id = $1 AND branch_id = $2 AND status IN ($3, $4) AND tenant_id = $5 AND (started_at > $6 OR (started_at = $7 AND id > $8)) ORDER BY started_at ASC, id ASC LIMIT $9"
+  },
+  "events": {
+    "sqlite": "SELECT * FROM prism_agent_events WHERE session_id = ? AND run_id = ? AND type IN (?) AND account_id = ? AND (timestamp < ? OR (timestamp = ? AND id < ?)) ORDER BY timestamp DESC, id DESC LIMIT ?",
+    "postgres": "SELECT * FROM \"public\".\"prism_agent_events\" WHERE session_id = $1 AND run_id = $2 AND type IN ($3) AND account_id = $4 AND (timestamp < $5 OR (timestamp = $6 AND id < $7)) ORDER BY timestamp DESC, id DESC LIMIT $8"
+  },
+  "tool calls": {
+    "sqlite": "SELECT * FROM prism_tool_calls WHERE session_id = ? AND run_id = ? AND name = ? ORDER BY started_at ASC, id ASC LIMIT ?",
+    "postgres": "SELECT * FROM \"public\".\"prism_tool_calls\" WHERE session_id = $1 AND run_id = $2 AND name = $3 ORDER BY started_at ASC, id ASC LIMIT $4"
+  },
+  "usage": {
+    "sqlite": "SELECT * FROM prism_usage WHERE session_id = ? AND run_id = ? AND scope = ? AND turn = ? AND attempt = ? AND user_id = ? ORDER BY recorded_at ASC, id ASC LIMIT ?",
+    "postgres": "SELECT * FROM \"public\".\"prism_usage\" WHERE session_id = $1 AND run_id = $2 AND scope = $3 AND turn = $4 AND attempt = $5 AND user_id = $6 ORDER BY recorded_at ASC, id ASC LIMIT $7"
+  },
+  "retention policies": {
+    "sqlite": "SELECT * FROM prism_retention_policies WHERE name = ? AND (created_at > ? OR (created_at = ? AND id > ?)) ORDER BY created_at ASC, id ASC LIMIT ?",
+    "postgres": "SELECT * FROM \"public\".\"prism_retention_policies\" WHERE name = $1 AND (created_at > $2 OR (created_at = $3 AND id > $4)) ORDER BY created_at ASC, id ASC LIMIT $5"
+  },
+  "migrations": {
+    "sqlite": "SELECT * FROM prism_migrations WHERE name = ? AND version = ? ORDER BY applied_at ASC, id ASC LIMIT ?",
+    "postgres": "SELECT * FROM \"public\".\"prism_migrations\" WHERE name = $1 AND version = $2 ORDER BY applied_at ASC, id ASC LIMIT $3"
+  },
+  "session list": {
+    "sqlite": "SELECT s.id AS session_id, s.created_at, s.updated_at, s.metadata, s.parent_session_id, s.agent_id, s.workflow_run_id, s.delegation_id, s.actor_kind, s.actor_agent, s.actor_vendor FROM prism_sessions s WHERE EXISTS (SELECT 1 FROM prism_session_entries present WHERE present.session_id = s.id) AND s.tenant_id = ? AND s.user_id = ? AND s.agent_id = ? AND (s.updated_at > ? OR (s.updated_at = ? AND s.id > ?)) ORDER BY s.updated_at ASC, s.id ASC LIMIT ?",
+    "postgres": "SELECT s.id AS session_id, s.created_at, s.updated_at, s.metadata, s.parent_session_id, s.agent_id, s.workflow_run_id, s.delegation_id, s.actor_kind, s.actor_agent, s.actor_vendor FROM \"public\".\"prism_sessions\" s WHERE EXISTS (SELECT 1 FROM \"public\".\"prism_session_entries\" present WHERE present.session_id = s.id) AND s.tenant_id = $1 AND s.user_id = $2 AND s.agent_id = $3 AND (s.updated_at > $4 OR (s.updated_at = $5 AND s.id > $6)) ORDER BY s.updated_at ASC, s.id ASC LIMIT $7"
+  },
+  "session search tail": {
+    "sqlite": "WHERE s.tenant_id = ? AND s.agent_id = ? AND json_extract(s.metadata, '$.workspaceRoot') = ? AND s.updated_at >= ? AND s.updated_at <= ? AND EXISTS (SELECT 1 FROM prism_session_entries e WHERE e.session_id = s.id AND instr(e.label, ?) > 0) AND EXISTS (SELECT 1 FROM prism_session_entries e WHERE e.session_id = s.id AND instr(e.summary, ?) > 0) AND EXISTS (SELECT 1 FROM prism_runs r WHERE r.session_id = s.id AND r.provider = ?) AND EXISTS (SELECT 1 FROM prism_runs r WHERE r.session_id = s.id AND json_extract(r.model, '$.model') = ?) AND EXISTS (SELECT 1 FROM prism_session_entries k WHERE k.session_id = s.id AND k.kind IN (?, ?)) AND (s.updated_at > ? OR (s.updated_at = ? AND s.id > ?)) ORDER BY s.updated_at ASC, s.id ASC LIMIT ?",
+    "postgres": "WHERE s.tenant_id = $1 AND s.agent_id = $2 AND s.metadata::jsonb ->> 'workspaceRoot' = $3 AND s.updated_at >= $4 AND s.updated_at <= $5 AND EXISTS (SELECT 1 FROM \"public\".\"prism_session_entries\" e WHERE e.session_id = s.id AND position($6 in e.label) > 0) AND EXISTS (SELECT 1 FROM \"public\".\"prism_session_entries\" e WHERE e.session_id = s.id AND position($7 in e.summary) > 0) AND EXISTS (SELECT 1 FROM \"public\".\"prism_runs\" r WHERE r.session_id = s.id AND r.provider = $8) AND EXISTS (SELECT 1 FROM \"public\".\"prism_runs\" r WHERE r.session_id = s.id AND r.model::jsonb ->> 'model' = $9) AND EXISTS (SELECT 1 FROM \"public\".\"prism_session_entries\" k WHERE k.session_id = s.id AND k.kind IN ($10, $11)) AND (s.updated_at > $12 OR (s.updated_at = $13 AND s.id > $14)) ORDER BY s.updated_at ASC, s.id ASC LIMIT $15"
+  }
+}

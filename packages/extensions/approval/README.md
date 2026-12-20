@@ -23,9 +23,9 @@ const agent = await createAgent({
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `mode` | `deny` \| `ask` \| `edits` \| `auto` | `ask` | How a non-read call is decided. |
-| `roots` | `string[]` | `[]` | Extra roots that count as inside, beyond `coding.targets`. |
-| `rules` | `{ tool, commandPrefix? }[]` | `[]` | Static allows. A `commandPrefix` matches a command whose first tokens equal its tokens (`bun test` matches `bun test --watch`, not `bun testx`), never a command with a shell operator (see below). |
+| `mode` | `deny` \| `ask` \| `edits` \| `auto` | `ask` | How a non-read call is decided. Host or user scope only. |
+| `roots` | `string[]` | `[]` | Extra roots that count as inside, beyond `coding.targets`. Host or user scope only. |
+| `rules` | `{ tool, commandPrefix? }[]` | `[]` | Static allows. A `commandPrefix` matches a command whose first tokens equal its tokens (`bun test` matches `bun test --watch`, not `bun testx`), never a command with a shell operator (see below). Host or user scope only. |
 | `timeoutMs` | `integer` | none | Prompt bound. A timeout is a deny. |
 | `promptMaxChars` | `integer` (1,024–1,048,576) | `32768` | Longest prompt detail. A call whose rendered detail is longer is denied without a prompt. |
 
@@ -38,13 +38,15 @@ const agent = await createAgent({
 | `edits` | allow | allow | ask | ask |
 | `auto` | allow | allow | allow | allow |
 
-Inside roots comes from `coding.targets` plus `roots`. A missing service, or a call it does not report, counts as outside. `deny` denies every non-read call, including one a rule would allow.
+Declare `effects: []` only when the tool has no side effects. This gate allows such calls in every mode, including `deny`. If you are unsure, omit `effects`. The kernel then reports every effect kind, so `deny` blocks the call and `ask` prompts unless a rule or grant matches.
+
+Inside roots comes from `coding.targets` plus `roots`. A missing service, or a call it does not report, counts as outside. `deny` blocks any call with a non-read effect, including one a rule would allow.
 
 Inside roots follows the calling session: the handler passes the `tool.call` payload's `sessionId` to `coding.targets`, so a session bound to a worktree reports that worktree as its root (plan 165 Task 7). A write inside the bound worktree is inside roots; a write to the package root from that session is outside. Sessions with no worktree are unchanged.
 
 ## What it changes
 
-Registers one decide handler, id `@arnilo/prism-extensions/approval:tool.call`. An `ask` confirms through `host.ui`, then a follow-up `select` of once or always. Always stores a per-session grant in memory and writes `state.session("grants")`. The decision path does not read the store. `dismissed`, a timeout, and a throwing prompt deny. `unavailable` returns `{ ask }`, so the kernel suspends and `session.resume` continues the call.
+Registers one decide handler, id `@arnilo/prism-extensions/approval:tool.call`. An `ask` confirms through `host.ui`, then a follow-up `select` of once or always. “Always” remembers the grant for this session in process memory only. Grants expire when the process exits. `dismissed`, a timeout, and a throwing prompt deny. `unavailable` returns `{ ask }`, so the kernel suspends and `session.resume` continues the call.
 
 The `confirm` detail is the whole call: the tool name, a string `command` argument verbatim on its own lines, then every other argument as indented JSON with sorted keys (a `write` shows its `path` and full `content`). It is never cut. When it is longer than `promptMaxChars`, no prompt is shown and the call is denied with `<tool> denied: arguments too long to review in a prompt (<n> characters; promptMaxChars <m>)`; raise `promptMaxChars` to review larger calls. With no `host.ui`, or a UI answering `unavailable`, the `{ ask }` reason is `<tool> needs approval (arguments <n> characters)`, and the kernel's suspension carries the full call for the host to show. The detail is the model's own arguments, not passed through the kernel's secret redactor.
 
@@ -64,7 +66,7 @@ Hard denies from a tool package stay in force in every mode, including `auto`, b
 
 ## Capabilities
 
-`host-ui` and `session-state`.
+`host-ui`.
 
 ## Example
 

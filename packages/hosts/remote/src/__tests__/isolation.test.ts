@@ -515,11 +515,10 @@ describe("prism-remote principal isolation", () => {
       sessionIds.push(sessionId);
     }
 
-    const ownerGetSpy = spyOn(state.sessionOwners, "get");
-    const sessionsIterSpy = spyOn(state.sessions, Symbol.iterator);
-    const sessionsValuesSpy = spyOn(state.sessions, "values");
-    const ownersIterSpy = spyOn(state.sessionOwners, Symbol.iterator);
-    const ownersValuesSpy = spyOn(state.sessionOwners, "values");
+    // The registry routes by key: one owner lookup per routed call, never a scan of every principal's sessions.
+    const ownerGetSpy = spyOn(state.sessions, "principalOf");
+    const sessionGetSpy = spyOn(state.sessions, "get");
+    const sessionsValuesSpy = spyOn(state.sessions, "valuesOf");
 
     const targetIndex = 25;
     const targetSessionId = sessionIds[targetIndex]!;
@@ -528,19 +527,15 @@ describe("prism-remote principal isolation", () => {
     const answer = await ui.request({ kind: "confirm", sessionId: targetSessionId, title: "Constant time?" });
     expect(answer).toEqual({ status: "answered", value: true });
     expect(ownerGetSpy).toHaveBeenCalledTimes(1);
-    expect(sessionsIterSpy).toHaveBeenCalledTimes(0);
     expect(sessionsValuesSpy).toHaveBeenCalledTimes(0);
-    expect(ownersIterSpy).toHaveBeenCalledTimes(0);
-    expect(ownersValuesSpy).toHaveBeenCalledTimes(0);
 
     for (let i = 0; i < 50; i += 1) {
       expect(clients[i]?.asked).toHaveLength(i === targetIndex ? 1 : 0);
     }
 
-    ownerGetSpy.mockClear();
+    sessionGetSpy.mockClear();
     await clients[targetIndex]?.call("sessions.messages", { sessionId: targetSessionId });
-    expect(ownerGetSpy).toHaveBeenCalledTimes(1);
-    expect(sessionsIterSpy).toHaveBeenCalledTimes(0);
+    expect(sessionGetSpy).toHaveBeenCalledTimes(1);
     expect(sessionsValuesSpy).toHaveBeenCalledTimes(0);
 
     for (const client of clients) await client.close();

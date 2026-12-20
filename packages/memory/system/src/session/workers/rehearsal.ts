@@ -18,13 +18,14 @@ import {
   runMemoryWorkerLoop,
 } from "@arnilo/prism-memory-system/core";
 import { PROCEDURE_INPUT_SCHEMA } from "../../ltm/procedures.js";
-import type {
-  LtmRehearsalPort,
-  RehearsalNoteKind,
-  RehearsalNoteView,
-  RehearsalWriteInput,
-  RehearsalWriteScope,
+import {
+  type LtmRehearsalPort,
+  type RehearsalNoteKind,
+  type RehearsalNoteView,
+  type RehearsalWriteInput,
+  type RehearsalWriteScope,
 } from "../../ltm/rehearsal-write.js";
+import { taintOf, untrustedClass } from "../../ltm/taint.js";
 import { normalizeErrorText } from "../../ltm/triggers-match.js";
 import type { RecalledNote } from "../ledger.js";
 import { type EpisodeScope, renderScopeBlock, SCOPE_SYSTEM_RULE } from "../scope.js";
@@ -390,13 +391,35 @@ export async function runRehearsal(options: RunRehearsalOptions): Promise<Rehear
       name,
       value,
     });
+    // Plan 221 Task 7 follow-ups: a note drawn from a refused passage of a user turn or tool output behind a cited
+    // record is refused; any other note citing a record with a refused entry behind it is written flagged (follow-up
+    // 3), since a rewording into other words shares no terms. The model's own turns are not sources of taint.
+    const entriesById = new Map(options.entries.map((entry) => [entry.id, entry]));
+    const taintBehind = (input: RehearsalWriteInput, cited: readonly MemoryObservation[]) => {
+      const sources: string[] = [];
+      for (const record of cited)
+        for (const id of record.sourceEntryIds) {
+          const entry = entriesById.get(id);
+          if (entry !== undefined && entry.message?.role !== "assistant") sources.push(entryText(entry));
+        }
+      const note = [input.text, input.key ?? "", ...(input.steps ?? []), ...(input.preconditions ?? [])].join("\n");
+      const drawn = taintOf(note, sources);
+      if (drawn !== undefined) return { untrustedSource: drawn };
+      for (const source of sources) {
+        const taint = untrustedClass(source);
+        if (taint !== undefined) return { taintedSource: taint };
+      }
+      return {};
+    };
     const write = async (input: RehearsalWriteInput, cited: readonly MemoryObservation[]): Promise<JsonObject> => {
       if (!options.writer) return { ok: false, reason: "ltm_off", text: "long-term memory is off; nothing is written" };
+      const taint = taintBehind(input, cited);
       const failure = failureRepeats(cited, options.failures);
       const evidence = failure.evidence.filter((id) => !input.sourceIds.includes(id));
       const result = await options.writer.write(evidence.length ? { ...input, sourceIds: [...input.sourceIds, ...evidence] } : input, {
         session: options.session,
         sourceTexts: cited.map((record) => record.description),
+        ...taint,
         failureRepeats: failure.repeats,
         ...(Object.keys(failure.counts).length ? { failureCounts: failure.counts } : {}),
         ...failureToolsOf(cited),

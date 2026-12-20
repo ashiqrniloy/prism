@@ -20,7 +20,7 @@ import { providerPackage } from "@arnilo/prism/provider-kit";
  *
  * The demo forks a session, reopens it from the store, prints `agent.inspect()`, and disposes. The
  * `env:` ref is fake; the inspection shows the ref and never the value it resolves to. Network-free.
- * Run: npm run build:core && node examples/define-package.ts
+ * Run: bun examples/define-package.ts
  */
 
 // A package declares the kernel API level it was written against; the kernel loads it unchanged on

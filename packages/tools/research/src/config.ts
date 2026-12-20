@@ -17,6 +17,8 @@ export interface ToolsResearchConfig {
   readonly maxSources?: number;
   /** A report with no `[[cite:<id>]]` markers counts as unresolved. Default false. */
   readonly requireCitations?: boolean;
+  /** Citing a source that only appeared as a `web_search` result counts as unresolved. Default false. */
+  readonly requireFetched?: boolean;
   readonly redactQuery?: readonly string[];
 }
 
@@ -34,6 +36,7 @@ export const toolsResearchConfigSchema: JsonSchema = {
     maxRepairs: { type: "integer", minimum: 0, default: DEFAULT_MAX_REPAIRS },
     maxSources: { type: "integer", minimum: 1, default: DEFAULT_MAX_SOURCES },
     requireCitations: { type: "boolean", default: false },
+    requireFetched: { type: "boolean", default: false },
     redactQuery: { ...stringList(32), default: [...DEFAULT_REDACT_QUERY] },
   },
 };

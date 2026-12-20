@@ -37,14 +37,35 @@ function guardFetch(): string[] {
   return calls;
 }
 
+interface ListedSession {
+  readonly createdAt?: unknown;
+  readonly updatedAt?: unknown;
+}
+
+/**
+ * Sessions the factory touched: those created or updated at or after `since`. `since` is floored to the whole
+ * second, so a store that keeps coarser timestamps still counts a session the factory ran; a summary without a
+ * readable timestamp counts too (it cannot be told apart from a new one). Sessions a store already held from
+ * earlier runs are not counted, so an inspection against a used store passes.
+ */
+function touchedSince(items: readonly ListedSession[], since: number): number {
+  const floor = Math.floor(since / 1000) * 1000;
+  return items.filter((item) => {
+    const times = [item.updatedAt, item.createdAt].map((value) => (typeof value === "string" ? Date.parse(value) : Number.NaN));
+    const known = times.filter((time) => !Number.isNaN(time));
+    return known.length === 0 || known.some((time) => time >= floor);
+  }).length;
+}
+
 async function inspect(file: string, name: string): Promise<unknown> {
   const calls = guardFetch();
   const factory = await exported(file, name);
   if (typeof factory !== "function") throw new HostBuilderError("ERR_PRISM_HOST_BUILDER_ENTRY", `${name} in ${file} is not a function.`);
+  const startedAt = Date.now();
   const agent = (await factory()) as {
     inspect?: () => unknown;
     dispose?: () => Promise<void>;
-    sessions?: { list?: () => Promise<{ items?: unknown[] }> };
+    sessions?: { list?: (query?: { order?: "desc"; limit?: number }) => Promise<{ items?: ListedSession[] }> };
   };
   if (typeof agent?.inspect !== "function" || typeof agent.dispose !== "function")
     throw new HostBuilderError("ERR_PRISM_HOST_BUILDER_ENTRY", `${name} in ${file} did not return an Agent (no inspect() or dispose()).`);
@@ -52,7 +73,8 @@ async function inspect(file: string, name: string): Promise<unknown> {
     const inspection = agent.inspect();
     let sessions = 0;
     try {
-      sessions = (await agent.sessions?.list?.())?.items?.length ?? 0;
+      // Newest-updated first, so the sessions the factory touched are on the first page.
+      sessions = touchedSince((await agent.sessions?.list?.({ order: "desc", limit: 100 }))?.items ?? [], startedAt);
     } catch {
       // A store without `listSessions` cannot tell; the fetch guard still covers a real provider.
     }

@@ -16,6 +16,7 @@ import {
   type SessionStore,
 } from "../index.js";
 import { estimateMessageTokens } from "../models/estimate.js";
+import { extendSnapshot } from "../session-stores.js";
 import { providerPackage } from "../provider-kit/index.js";
 import { mockProvider } from "../testing/index.js";
 
@@ -315,5 +316,42 @@ describe("session snapshot cache (plan 210 Task 0.3)", () => {
     }
     const uncached = requests.map((messages) => estimateMessageTokens(messages, "claude-demo").tokens);
     assert.deepEqual(estimates, uncached, "memoized per-message estimates sum to the uncached estimate");
+  });
+
+  it("extend_snapshot_matches_rebuild", () => {
+    // Plan 255 Task 11: extension builds `entries`/`messages` on first read from a shared pending tail. Forks from
+    // one parent, reads between appends and summary appends must each still equal a rebuild of their own branch.
+    const plain = (snapshot: ReturnType<typeof rebuildSessionContext>) => ({
+      leafId: snapshot.leafId,
+      entries: [...snapshot.entries],
+      messages: [...snapshot.messages],
+      summaries: [...snapshot.summaries],
+    });
+    const root = message("x", undefined, "user", "root");
+    let snapshot = rebuildSessionContext([root]) as ReturnType<typeof rebuildSessionContext>;
+    const branch: SessionEntry[] = [root];
+    const forks: { snapshot: typeof snapshot; branch: SessionEntry[] }[] = [];
+    for (let step = 0; step < 40; step += 1) {
+      const entry =
+        step % 7 === 3
+          ? createSessionEntry({ sessionId: "x", parentId: snapshot.leafId, kind: "summary", summary: `s${step}` })
+          : step % 5 === 4
+            ? createSessionEntry({ sessionId: "x", parentId: snapshot.leafId, kind: "package_state", data: { step } })
+            : message("x", snapshot.leafId, step % 2 ? "assistant" : "user", `m${step}`);
+      const next = extendSnapshot(snapshot, entry);
+      assert.ok(next, `step ${step} extends`);
+      // A fork from the same parent shares nothing it can see.
+      if (step % 6 === 0) {
+        const side = message("x", snapshot.leafId, "user", `fork${step}`);
+        const forked = extendSnapshot(snapshot, side);
+        assert.ok(forked, `fork ${step} extends`);
+        forks.push({ snapshot: forked, branch: [...branch, side] });
+      }
+      branch.push(entry);
+      snapshot = next;
+      if (step % 3 === 0) assert.deepEqual(plain(snapshot), plain(rebuildSessionContext([...branch]) as typeof snapshot), `step ${step}`);
+    }
+    assert.deepEqual(plain(snapshot), plain(rebuildSessionContext([...branch]) as typeof snapshot));
+    for (const fork of forks) assert.deepEqual(plain(fork.snapshot), plain(rebuildSessionContext([...fork.branch]) as typeof snapshot));
   });
 });

@@ -11,7 +11,6 @@ import type {
   UsageRecord,
   UsageScope,
 } from "../contracts-protocol.js";
-import type { AgentDefinition } from "./agent.js";
 import type { ErrorInfo, JsonObject, Usage } from "./content.js";
 import type { SessionBranchRead, SessionEntry, SessionEntryKind, SessionStore } from "./session.js";
 
@@ -55,19 +54,6 @@ export interface SessionRecord extends OwnershipScope {
   readonly metadata?: Readonly<Record<string, unknown>>;
   /** Write version for optimistic metadata CAS; undefined on legacy/never-written rows. */
   readonly version?: number;
-}
-
-/** Stored branch handle / leaf pointer. The leaf is the current entry id for the branch. */
-export interface BranchRecord {
-  readonly id: string;
-  readonly sessionId: string;
-  readonly name?: string;
-  readonly rootEntryId?: string;
-  readonly parentBranchId?: string;
-  /** Durable leaf entry id for this branch (the persistence-side branch tip). */
-  readonly leafEntryId?: string;
-  readonly createdAt: string;
-  readonly metadata?: Readonly<Record<string, unknown>>;
 }
 
 export interface RunFeedbackRecord extends OwnershipScope {
@@ -240,18 +226,6 @@ export interface ExperimentReportStore {
   latest(query: ExperimentReportQuery & { readonly datasetId: string }): Promise<ExperimentReportRecord | undefined>;
 }
 
-/** Stored agent definition version. Does not include provider credentials/resolvers/provider instances. */
-export interface AgentDefinitionRecord extends OwnershipScope {
-  readonly id: string;
-  readonly name: string;
-  readonly version: string;
-  readonly source?: string;
-  readonly agentDefinition: AgentDefinition;
-  readonly createdAt: string;
-  readonly createdBy?: string;
-  readonly metadata?: Readonly<Record<string, unknown>>;
-}
-
 /** Stored retention policy. */
 export interface RetentionPolicy extends OwnershipScope {
   readonly id: string;
@@ -314,14 +288,6 @@ export interface SessionEntryQuery extends PersistenceQuery, OwnershipScope {
   readonly toTimestamp?: string;
 }
 
-/** Query for branch handles/leaves. */
-export interface BranchQuery extends PersistenceQuery {
-  readonly sessionId?: string;
-  readonly name?: string;
-  readonly parentBranchId?: string;
-  readonly hasLeaf?: boolean;
-}
-
 /** Query for runs. */
 export interface RunQuery extends PersistenceQuery, OwnershipScope {
   readonly sessionId?: string;
@@ -373,15 +339,6 @@ export interface UsageQuery extends PersistenceQuery, OwnershipScope {
   readonly toRecordedAt?: string;
 }
 
-/** Query for agent definition versions. */
-export interface AgentDefinitionQuery extends PersistenceQuery, OwnershipScope {
-  readonly name?: string;
-  readonly version?: string;
-  readonly source?: string;
-  readonly fromCreatedAt?: string;
-  readonly toCreatedAt?: string;
-}
-
 /** Query for retention policies. */
 export interface RetentionPolicyQuery extends PersistenceQuery, OwnershipScope {
   readonly name?: string;
@@ -399,7 +356,7 @@ export interface MigrationQuery extends PersistenceQuery {
 /**
  * Production database-neutral persistence store contract.
  * Hosts implement this interface to provide durable, paginated storage
- * for sessions, entries, runs, events, tool calls, usage, agent definitions,
+ * for sessions, entries, runs, events, tool calls, usage, retention policies,
  * and migrations. No SQL client, ORM, host file storage, or network dependency is
  * required by the contract. Resumable consumers (workflows, channels) reach the
  * checkpoints and leases capabilities through the service contracts their own
@@ -417,13 +374,11 @@ export interface ProductionPersistenceStore {
   /** Optional durable, cross-replica-capable event source. */
   readonly events?: AgentEventSource;
   querySessions(query: SessionQuery): Promise<PersistencePage<SessionRecord>>;
-  queryBranches(query: BranchQuery): Promise<PersistencePage<BranchRecord>>;
   queryEntries(query: SessionEntryQuery): Promise<PersistencePage<SessionEntry>>;
   queryRuns(query: RunQuery): Promise<PersistencePage<RunRecord>>;
   queryEvents(query: AgentEventQuery): Promise<PersistencePage<AgentEventRecord>>;
   queryToolCalls(query: ToolCallQuery): Promise<PersistencePage<ToolCallRecord>>;
   queryUsage(query: UsageQuery): Promise<PersistencePage<UsageRecord>>;
-  queryAgentDefinitions(query: AgentDefinitionQuery): Promise<PersistencePage<AgentDefinitionRecord>>;
   queryRetentionPolicies(query: RetentionPolicyQuery): Promise<PersistencePage<RetentionPolicy>>;
   queryMigrations(query: MigrationQuery): Promise<PersistencePage<MigrationRecord>>;
   /** Optional session-record write capability (conversation threads, host-managed sessions).

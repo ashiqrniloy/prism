@@ -1,29 +1,49 @@
 // Plan 079 Task 7: experimental signal-cli v0.14.8 Unix-socket adapter. Importing and
 // construction are inert: hosts run and supervise signal-cli; this code only connects on start().
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { createConnection, type Socket } from "node:net";
 import type { Agent, OwnershipScope } from "@arnilo/prism";
-import type { CheckpointStore, LeaseRecord, LeaseStore } from "./checkpoint-contract.js";
-import { bindChannelHostUi } from "./host-ui.js";
+import { connectionStores, createConnectionHandle, createConnectionHealth, platformLimit, safeReport } from "./adapter-kit.js";
 import { retryableAdmission } from "./admission.js";
-import { ChannelAuthorizeRequiredError, resolveChannelSecretRef, createChannelRedactor } from "./secret-ref.js";
-import { createMemoryCheckpointStore, createMemoryLeaseStore } from "./memory-stores.js";
+import type { CheckpointStore, LeaseRecord, LeaseStore } from "./checkpoint-contract.js";
 import { createChannelRuntime } from "./runtime.js";
+import { ChannelAuthorizeRequiredError, createChannelRedactor, resolveChannelSecretRef } from "./secret-ref.js";
+import {
+  asRecord,
+  assertSignalPolicy,
+  integer,
+  notificationEvent,
+  receiverKey,
+  replyChunks,
+  rpcFailureReason,
+  rpcId,
+  SIGNAL_CLI_VERSION,
+  SIGNAL_TEXT_CODE_UNITS,
+  SignalDeliveryUnknownError,
+  SignalLineReader,
+  type SignalPolicyGate,
+  SignalRpcError,
+  SignalTransportError,
+  serviceId,
+  validateSignalOptions,
+} from "./signal-wire.js";
+import { scopeOf } from "./state.js";
 import type {
   ChannelAdapter,
-  ChannelAuthorizeInput,
   ChannelAuthorization,
+  ChannelAuthorizeInput,
   ChannelConnectionHandle,
-  ChannelInboundEvent,
+  ChannelConnectionHealth,
   ChannelReceive,
-  ChannelReply,
+  ChannelReceiverReport,
   ChannelSendResult,
 } from "./types.js";
 
+export { CHANNEL_POLICY_REQUIRED_CODE, ChannelPolicyRequiredError } from "./secret-ref.js";
+export { SIGNAL_CLI_VERSION, type SignalPolicyGate } from "./signal-wire.js";
 export type { ChannelConnectionHandle };
 
-/** Only this externally operated signal-cli release's JSON-RPC shape is supported. */
-export const SIGNAL_CLI_VERSION = "0.14.8";
+const limit = platformLimit("Signal");
 
 const DEFAULT_FRAME_BYTES = 128 * 1024;
 const DEFAULT_PENDING_REQUESTS = 16;
@@ -32,19 +52,8 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
 const DEFAULT_RECONNECT_DELAY_MS = 1_000;
 const DEFAULT_MAX_RECONNECT_DELAY_MS = 30_000;
 const DEFAULT_LEASE_TTL_MS = 90_000;
-const SIGNAL_TEXT_CODE_UNITS = 2_000;
 const RECEIVER_LEASE_NAMESPACE = "prism.channels.v1.signal.receiver";
 const RECEIVER_READY_NAMESPACE = "prism.channels.v1.signal.receiver";
-const RECEIVER_KEY_PREFIX = "r1:";
-const SERVICE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** Explicit host attestation; Prism does not decide Signal acceptable use or GPL obligations. */
-export interface SignalPolicyGate {
-  readonly acceptableUse: "operator_approved";
-  readonly gplDistribution: "operator_approved";
-  /** Host's recorded current Signal Terms version/date; revisiting it is an operator obligation. */
-  readonly termsVersion: string;
-}
 
 export interface SignalAdapterOptions {
   /** Stable host-selected connection id; never read from Signal input. */
@@ -73,6 +82,11 @@ export interface SignalAdapterOptions {
   readonly reconnectDelayMs?: number;
   readonly maxReconnectDelayMs?: number;
   readonly leaseTtlMs?: number;
+  /**
+   * Receiver state reports: `degraded` while a dropped daemon connection reconnects, `running` when it
+   * is back, `stopped` when the receiver lease is lost. `connectSignal` turns them into `health()`.
+   */
+  readonly onReceiverState?: ChannelReceiverReport;
 }
 
 export interface SignalAdapterHealth {
@@ -90,239 +104,20 @@ type Pending = {
   readonly timer: ReturnType<typeof setTimeout>;
 };
 
-class SignalRpcError extends Error {
-  constructor(readonly detail: string) {
-    super("Signal RPC request failed");
-    this.name = "SignalRpcError";
-  }
-}
-
-class SignalTransportError extends Error {
-  constructor() {
-    super("Signal bridge unavailable");
-    this.name = "SignalTransportError";
-  }
-}
-
-class SignalDeliveryUnknownError extends Error {
-  constructor() {
-    super("Signal delivery outcome unknown");
-    this.name = "SignalDeliveryUnknownError";
-  }
-}
-
-class SignalLineReader {
-  private buffer = Buffer.alloc(0);
-
-  constructor(private readonly maxFrameBytes: number) {}
-
-  push(chunk: Buffer): unknown[] {
-    if (chunk.byteLength > this.maxFrameBytes || this.buffer.byteLength + chunk.byteLength > this.maxFrameBytes + 1) {
-      throw new RangeError("Signal JSON-RPC frame exceeds maxFrameBytes");
-    }
-    this.buffer = Buffer.concat([this.buffer, chunk]);
-    const messages: unknown[] = [];
-    for (;;) {
-      const newline = this.buffer.indexOf(0x0a);
-      if (newline < 0) break;
-      const line = this.buffer.subarray(0, newline);
-      this.buffer = this.buffer.subarray(newline + 1);
-      if (line.byteLength === 0) continue;
-      if (line.byteLength > this.maxFrameBytes) throw new RangeError("Signal JSON-RPC frame exceeds maxFrameBytes");
-      try {
-        messages.push(JSON.parse(line.subarray(0, line.byteLength > 0 && line.at(-1) === 0x0d ? -1 : undefined).toString("utf8")));
-      } catch {
-        throw new TypeError("Signal JSON-RPC frame is malformed");
-      }
-    }
-    return messages;
-  }
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
-}
-
-/** A host-set Signal limit, at least `min`. The host's value is the cap (plan 239 Task 5). */
-function bounded(value: number | undefined, fallback: number, min: number, name: string): number {
-  const resolved = value ?? fallback;
-  if (!Number.isSafeInteger(resolved) || resolved < min) {
-    throw new TypeError(`Signal ${name} must be an integer of at least ${min}`);
-  }
-  return resolved;
-}
-
-function scope(ownership: OwnershipScope): OwnershipScope {
-  return {
-    ...(ownership.tenantId === undefined ? {} : { tenantId: ownership.tenantId }),
-    ...(ownership.accountId === undefined ? {} : { accountId: ownership.accountId }),
-    ...(ownership.userId === undefined ? {} : { userId: ownership.userId }),
-  };
-}
-
-function receiverKey(connectionId: string): string {
-  return `${RECEIVER_KEY_PREFIX}${connectionId}`;
-}
-
-function rpcId(value: unknown): string | undefined {
-  return typeof value === "string" && value.length > 0 && value.length <= 128 ? value : undefined;
-}
-
-function integer(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
-}
-
-function serviceId(value: unknown): string | undefined {
-  return typeof value === "string" && SERVICE_ID.test(value) ? value.toLowerCase() : undefined;
-}
-
-function chunkText(text: string): string[] {
-  const chunks: string[] = [];
-  let chunk = "";
-  for (const point of text) {
-    if (chunk.length > 0 && chunk.length + point.length > SIGNAL_TEXT_CODE_UNITS) {
-      chunks.push(chunk);
-      chunk = "";
-    }
-    chunk += point;
-  }
-  if (chunk.length > 0) chunks.push(chunk);
-  return chunks;
-}
-
-function approvalText(controls: ChannelReply["controls"]): string | undefined {
-  if (controls === undefined) return undefined;
-  if (controls.length === 0 || controls.length > 8) return undefined;
-  const commands: string[] = [];
-  for (const control of controls) {
-    const uiMatch = /^q:([A-Za-z0-9_-]{43}):([0-7])$/.exec(control.value);
-    if (uiMatch) {
-      if (typeof control.label !== "string" || !control.label.length || Buffer.byteLength(control.label) > 64) return undefined;
-      commands.push(`Reply /answer ${uiMatch[1]} ${uiMatch[2]} (${control.label})`);
-      continue;
-    }
-    const match = /^p:([ad]):([A-Za-z0-9_-]{32,64})$/.exec(control.value);
-    if (match === null || match[1] === undefined || match[2] === undefined) return undefined;
-    commands.push(match[1] === "a" ? `Reply /approve ${match[2]} to allow once.` : `Reply /deny ${match[2]} to deny.`);
-  }
-  return commands.join("\n");
-}
-
-function replyChunks(reply: ChannelReply): string[] | undefined {
-  const controls = approvalText(reply.controls);
-  if (reply.controls !== undefined && controls === undefined) return undefined;
-  const chunks = chunkText(reply.text);
-  if (controls === undefined) return chunks;
-  if (chunks.length === 0) return chunkText(controls);
-  const last = chunks.length - 1;
-  const combined = `${chunks[last]}\n\n${controls}`;
-  if (combined.length <= SIGNAL_TEXT_CODE_UNITS) {
-    chunks[last] = combined;
-  } else {
-    chunks.push(...chunkText(controls));
-  }
-  return chunks;
-}
-
-function rpcFailureReason(
-  error: SignalRpcError,
-): "signal_rate_limited" | "signal_captcha_required" | "signal_relink_required" | "signal_identity_changed" | "signal_rpc_error" {
-  const detail = error.detail.toLowerCase();
-  if (detail.includes("captcha")) return "signal_captcha_required";
-  if (detail.includes("rate") || detail.includes("429")) return "signal_rate_limited";
-  if (detail.includes("untrusted identity") || detail.includes("identity key")) return "signal_identity_changed";
-  if (detail.includes("relink") || detail.includes("unregistered")) return "signal_relink_required";
-  return "signal_rpc_error";
-}
-
-function notificationEvent(
-  value: unknown,
-  connectionId: string,
-  account: string,
-  subscription: number | undefined,
-): ChannelInboundEvent | "account_mismatch" | undefined {
-  const message = asRecord(value);
-  if (message?.jsonrpc !== "2.0" || message.method !== "receive") return undefined;
-  const params = asRecord(message.params);
-  const result = params === undefined ? undefined : asRecord(params.result);
-  if (result === undefined || integer(params?.subscription) !== subscription) return undefined;
-  if (result.account !== account) return "account_mismatch";
-  const envelope = asRecord(result.envelope);
-  const actorId = serviceId(envelope?.sourceUuid);
-  const timestamp = integer(envelope?.timestamp);
-  const sourceDevice = integer(envelope?.sourceDevice);
-  const dataMessage = asRecord(envelope?.dataMessage);
-  if (
-    actorId === undefined ||
-    timestamp === undefined ||
-    sourceDevice === undefined ||
-    dataMessage === undefined ||
-    typeof dataMessage.message !== "string" ||
-    dataMessage.groupInfo !== undefined ||
-    (dataMessage.attachments !== undefined && (!Array.isArray(dataMessage.attachments) || dataMessage.attachments.length > 0))
-  ) {
-    return undefined;
-  }
-  const eventId = createHash("sha256")
-    .update(
-      `${connectionId}\u0000${account}\u0000${actorId}\u0000${sourceDevice}\u0000${timestamp}\u0000${integer(dataMessage.timestamp) ?? timestamp}`,
-    )
-    .digest("base64url");
-  return {
-    connectionId,
-    externalConversationId: actorId,
-    externalActorId: actorId,
-    eventId,
-    text: dataMessage.message,
-    receivedAt: new Date().toISOString(),
-    claims: { platform: "signal", messageType: "direct_text" },
-  };
-}
-
-function validateOptions(options: SignalAdapterOptions): void {
-  if (
-    typeof options.connectionId !== "string" ||
-    options.connectionId.length === 0 ||
-    Buffer.byteLength(options.connectionId, "utf8") > 256
-  ) {
-    throw new TypeError("Signal connectionId must be a bounded non-empty string");
-  }
-  if (
-    typeof options.socketPath !== "string" ||
-    !options.socketPath.startsWith("/") ||
-    options.socketPath.includes("\0") ||
-    Buffer.byteLength(options.socketPath, "utf8") > 1024
-  ) {
-    throw new TypeError("Signal socketPath must be a bounded absolute Unix socket path");
-  }
-  if (typeof options.account !== "string" || options.account.length === 0 || Buffer.byteLength(options.account, "utf8") > 128) {
-    throw new TypeError("Signal account must be a bounded non-empty string");
-  }
-  if (options.signalCliVersion !== SIGNAL_CLI_VERSION) throw new TypeError(`Signal adapter supports signal-cli ${SIGNAL_CLI_VERSION} only`);
-  if (
-    options.policy?.acceptableUse !== "operator_approved" ||
-    options.policy.gplDistribution !== "operator_approved" ||
-    typeof options.policy.termsVersion !== "string" ||
-    !/^\S{1,64}$/.test(options.policy.termsVersion)
-  ) {
-    throw new TypeError("Signal requires an explicit operator policy and GPL attestation");
-  }
-}
-
 /**
  * Creates a Node-only adapter for an externally supervised, manual-receive signal-cli v0.14.8
  * Unix socket. It exposes only subscribe/unsubscribe/send JSON-RPC methods and never spawns,
  * registers, links, trusts identities, or opens a TCP/HTTP bridge.
  */
 export function createSignalAdapter(options: SignalAdapterOptions): SignalAdapter {
-  validateOptions(options);
-  const maxFrameBytes = bounded(options.maxFrameBytes, DEFAULT_FRAME_BYTES, 1024, "maxFrameBytes");
-  const maxPendingRequests = bounded(options.maxPendingRequests, DEFAULT_PENDING_REQUESTS, 1, "maxPendingRequests");
-  const maxPendingEvents = bounded(options.maxPendingEvents, DEFAULT_PENDING_EVENTS, 1, "maxPendingEvents");
-  const requestTimeoutMs = bounded(options.requestTimeoutMs, DEFAULT_REQUEST_TIMEOUT_MS, 100, "requestTimeoutMs");
-  const reconnectDelayMs = bounded(options.reconnectDelayMs, DEFAULT_RECONNECT_DELAY_MS, 1, "reconnectDelayMs");
-  const maxReconnectDelayMs = bounded(options.maxReconnectDelayMs, DEFAULT_MAX_RECONNECT_DELAY_MS, reconnectDelayMs, "maxReconnectDelayMs");
-  const leaseTtlMs = bounded(options.leaseTtlMs, DEFAULT_LEASE_TTL_MS, 5_000, "leaseTtlMs");
+  validateSignalOptions(options);
+  const maxFrameBytes = limit(options.maxFrameBytes, DEFAULT_FRAME_BYTES, 1024, "maxFrameBytes");
+  const maxPendingRequests = limit(options.maxPendingRequests, DEFAULT_PENDING_REQUESTS, 1, "maxPendingRequests");
+  const maxPendingEvents = limit(options.maxPendingEvents, DEFAULT_PENDING_EVENTS, 1, "maxPendingEvents");
+  const requestTimeoutMs = limit(options.requestTimeoutMs, DEFAULT_REQUEST_TIMEOUT_MS, 100, "requestTimeoutMs");
+  const reconnectDelayMs = limit(options.reconnectDelayMs, DEFAULT_RECONNECT_DELAY_MS, 1, "reconnectDelayMs");
+  const maxReconnectDelayMs = limit(options.maxReconnectDelayMs, DEFAULT_MAX_RECONNECT_DELAY_MS, reconnectDelayMs, "maxReconnectDelayMs");
+  const leaseTtlMs = limit(options.leaseTtlMs, DEFAULT_LEASE_TTL_MS, 5_000, "leaseTtlMs");
   const ownerId = `signal-receiver-${randomUUID()}`;
   const connect = options.connect ?? ((socketPath: string) => createConnection(socketPath));
   const pending = new Map<string, Pending>();
@@ -338,6 +133,8 @@ export function createSignalAdapter(options: SignalAdapterOptions): SignalAdapte
   let queuedEvents = 0;
   let nextRequestId = 0;
   let stopped = false;
+
+  const reportState = safeReport(options.onReceiverState);
 
   function setHealth(next: Partial<SignalAdapterHealth>): void {
     health = { ...health, ...next };
@@ -395,12 +192,12 @@ export function createSignalAdapter(options: SignalAdapterOptions): SignalAdapte
     const current = await options.checkpoints.loadCheckpoint({
       namespace: RECEIVER_READY_NAMESPACE,
       key: receiverKey(options.connectionId),
-      ...scope(options.cursorOwnership),
+      ...scopeOf(options.cursorOwnership),
     });
     await options.checkpoints.saveCheckpoint({
       namespace: RECEIVER_READY_NAMESPACE,
       key: receiverKey(options.connectionId),
-      ...scope(options.cursorOwnership),
+      ...scopeOf(options.cursorOwnership),
       category: "channel-signal-receiver",
       expectedVersion: current?.version ?? 0,
       version: (current?.version ?? 0) + 1,
@@ -416,7 +213,7 @@ export function createSignalAdapter(options: SignalAdapterOptions): SignalAdapte
       const renewed = await options.leases.renewLease({
         namespace: RECEIVER_LEASE_NAMESPACE,
         key: receiverKey(options.connectionId),
-        ...scope(options.cursorOwnership),
+        ...scopeOf(options.cursorOwnership),
         ownerId,
         token: current.token,
         ttlMs: leaseTtlMs,
@@ -428,6 +225,7 @@ export function createSignalAdapter(options: SignalAdapterOptions): SignalAdapte
       accepting = false;
       setHealth({ bridge: "unavailable", subscription: "paused" });
       controller?.abort(new Error("Signal receiver lease lost"));
+      reportState("stopped", { code: "ERR_PRISM_CHANNEL_LEASE", message: "Signal receiver lease was lost; receiving stopped" });
     }
   }
 
@@ -439,7 +237,7 @@ export function createSignalAdapter(options: SignalAdapterOptions): SignalAdapte
       await options.leases.releaseLease({
         namespace: RECEIVER_LEASE_NAMESPACE,
         key: receiverKey(options.connectionId),
-        ...scope(options.cursorOwnership),
+        ...scopeOf(options.cursorOwnership),
         ownerId,
         token: current.token,
       });
@@ -520,6 +318,7 @@ export function createSignalAdapter(options: SignalAdapterOptions): SignalAdapte
         try {
           await probeWriter();
           await open();
+          reportState("running");
           return;
         } catch {
           delayMs = Math.min(maxReconnectDelayMs, delayMs * 2);
@@ -582,7 +381,10 @@ export function createSignalAdapter(options: SignalAdapterOptions): SignalAdapte
       subscription = undefined;
       setHealth({ bridge: "unavailable", subscription: paused ? "paused" : "inactive" });
       rejectPending(new SignalTransportError());
-      if (wasSubscribed && !paused && !stopped && !signal.aborted && receive !== undefined) startReconnect();
+      if (wasSubscribed && !paused && !stopped && !signal.aborted && receive !== undefined) {
+        reportState("degraded", { code: "ERR_PRISM_CHANNEL_DISCONNECTED", message: "Signal daemon connection closed; reconnecting" });
+        startReconnect();
+      }
     };
     current.on("data", (chunk: Buffer) => {
       try {
@@ -621,7 +423,7 @@ export function createSignalAdapter(options: SignalAdapterOptions): SignalAdapte
         const acquired = await options.leases.tryAcquireLease({
           namespace: RECEIVER_LEASE_NAMESPACE,
           key: receiverKey(options.connectionId),
-          ...scope(options.cursorOwnership),
+          ...scopeOf(options.cursorOwnership),
           ownerId,
           ttlMs: leaseTtlMs,
           signal: controller.signal,
@@ -693,6 +495,7 @@ export function createSignalAdapter(options: SignalAdapterOptions): SignalAdapte
       await reconnecting;
       await release();
       setHealth({ bridge: "unavailable", subscription: "inactive" });
+      reportState("stopped");
     },
   };
 }
@@ -704,7 +507,11 @@ export interface SignalConnectOptions {
   readonly socketPath: string;
   readonly connectionId?: string;
   readonly signalCliVersion?: typeof SIGNAL_CLI_VERSION;
-  readonly policy?: SignalPolicyGate;
+  /**
+   * Required: the operator's acceptable-use and GPL attestation. Missing or not `operator_approved` →
+   * {@link ChannelPolicyRequiredError} (`ERR_PRISM_CHANNEL_POLICY_REQUIRED`); there is no default.
+   */
+  readonly policy: SignalPolicyGate;
   readonly checkpoints?: CheckpointStore;
   readonly leases?: LeaseStore;
   readonly cursorOwnership?: OwnershipScope;
@@ -714,29 +521,31 @@ export interface SignalConnectOptions {
     input: ChannelAuthorizeInput,
   ) => ChannelAuthorization | false | undefined | Promise<ChannelAuthorization | false | undefined>;
   readonly multiAccount?: boolean;
+  /** Every receiver state change (see `ChannelConnectionHandle.health()`); a throwing listener is ignored. */
+  readonly onStateChange?: (health: ChannelConnectionHealth) => void;
 }
 
 export async function connectSignal(agent: Agent, options: SignalConnectOptions): Promise<ChannelConnectionHandle> {
   if (typeof options?.authorize !== "function") throw new ChannelAuthorizeRequiredError("connectSignal");
+  assertSignalPolicy(options.policy);
   const resolvedAccount = await resolveChannelSecretRef(agent, options.account);
   const secretRedactor = createChannelRedactor(resolvedAccount, agent.config?.redactor);
   const connectionId = options.connectionId ?? "signal-default";
-  const checkpoints = options.checkpoints ?? createMemoryCheckpointStore();
-  const leases = options.leases ?? createMemoryLeaseStore();
-  const cursorOwnership = options.cursorOwnership ?? { tenantId: "default", accountId: "default", userId: "service" };
-  const policy = options.policy ?? { acceptableUse: "operator_approved", gplDistribution: "operator_approved", termsVersion: "current" };
+  const { checkpoints, leases, cursorOwnership } = connectionStores(options);
+  const health = createConnectionHealth({ redactor: secretRedactor, onStateChange: options.onStateChange });
 
   const adapter = createSignalAdapter({
     connectionId,
     socketPath: options.socketPath,
     account: resolvedAccount,
     signalCliVersion: options.signalCliVersion ?? SIGNAL_CLI_VERSION,
-    policy,
+    policy: options.policy,
     checkpoints,
     leases,
     cursorOwnership,
     multiAccount: options.multiAccount,
     connect: options.connect,
+    onReceiverState: health.report,
   });
 
   const runtime = createChannelRuntime(agent, {
@@ -748,37 +557,19 @@ export async function connectSignal(agent: Agent, options: SignalConnectOptions)
     limits: options.limits,
   });
 
-  const handle: ChannelConnectionHandle = {
-    async handle(update: unknown): Promise<unknown> {
-      if (typeof update === "object" && update !== null && "connectionId" in update && "externalActorId" in update && "eventId" in update) {
-        return await runtime.admit(update as ChannelInboundEvent);
-      }
+  return createConnectionHandle({
+    connectionId,
+    runtime,
+    health,
+    adapter,
+    // signal-cli speaks over a local socket; there is no HTTP entry to verify.
+    handleRequest: async () => new Response(null, { status: 404 }),
+    async parseVerified(update) {
       const event =
         notificationEvent(update, connectionId, resolvedAccount, undefined) ??
         notificationEvent(update, connectionId, resolvedAccount, (update as { params?: { subscription?: number } })?.params?.subscription);
-      if (event && event !== "account_mismatch") {
-        return await runtime.admit(event);
-      }
-      return undefined;
+      return event && event !== "account_mismatch" ? await runtime.admit(event) : undefined;
     },
-    async start() {
-      await adapter.start((event) => runtime.admit(event));
-    },
-    async close() {
-      const stopping = runtime.stop();
-      try {
-        await adapter.stop();
-      } finally {
-        await stopping;
-      }
-    },
-    async stop() {
-      await handle.close();
-    },
-    async drain(opts) {
-      return await runtime.drain(opts);
-    },
-  };
-  bindChannelHostUi(handle, runtime, connectionId);
-  return handle;
+    start: () => adapter.start((event) => runtime.admit(event)),
+  });
 }

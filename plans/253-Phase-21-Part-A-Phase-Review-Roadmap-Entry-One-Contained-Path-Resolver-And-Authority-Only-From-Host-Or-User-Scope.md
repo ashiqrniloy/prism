@@ -40,7 +40,7 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
 
 ## Tasks
 
-- [ ] Task 1: Phase review (read-only)
+- [x] Task 1: Phase review (read-only)
   - Acceptance Criteria:
     - Functional: The task note records, citing `file:line` from today's tree:
       - (a) **This plan's seams.**
@@ -101,8 +101,286 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
       - none — the review changes no behavior
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-10):
+    - **Method.**
+      - The review read the tree at HEAD `8adbf977`, which is the 0.15.0 release commit. The working tree also has uncommitted memory-bench and opencode-go files, which no Phase 21 Part A seam touches.
+      - Four read-only reviewers ran in parallel: (1) containment, (2) config authority and the manifest, (3) the instance seams of Tasks 5–8 and 13–15, and (4) plans 254–267. Their load-bearing claims were re-checked at source: `write.ts:119`/`edit.ts:228`, `mutation-path.ts:30-52`, `maintain.ts:122-134`, `config.ts:52-66,133-142`, `materialize.test.ts:28-36`, `git-exclude.test.ts:36-44`, and `bridge.ts:368-411`.
+      - `realpath` was probed in a scratch tree under Bun 1.4.5 on Linux.
+      - No repo file changed except this plan.
+    - **(a) This plan's seams.**
+      - **Containment definitions** (non-test). The `git grep` from the criterion found these:
+        - `src/node/trust.ts:13-18` `isPathInside`: boolean, lexical.
+          - Callers: `trust.ts:48`; `packages/extensions/context-files/src/nested.ts:254,265,367` (all lexical).
+        - `src/node/trust.ts:26-49` `isPathInsideReal`: boolean, follows links.
+          - On ENOENT it realpaths **only the immediate parent** (`:37-45`), not the nearest existing ancestor. A missing parent, or any other error, returns false.
+          - Callers: `trust.ts:55` (`createPathTrustPolicy` `:51-62`), `src/node/contribution-discovery.ts:97,129,145,197,200`, `context-files/src/instructions.ts:57`.
+          - Every caller then reads the **unresolved** path (`instructions.ts:62`, `contribution-discovery.ts:130,146`): the check-one-path, open-another class.
+        - `packages/tools/coding/src/security/path-containment.ts`:
+          - `isPathInside` `:8-13` (lexical).
+          - `realpathNearest` `:21-36`: returns a path or `undefined`, walking up to the nearest existing ancestor on ENOENT.
+          - `isPathInsideReal` `:39-48` and `assertPathInsideRoots` `:50-55` (booleans).
+          - Callers: `hard-deny.ts:82`, `security/approval.ts:94`, `security/native-sandbox.ts:241`. Re-exported at `security/index.ts:103-107`; `realpathNearest` is not exported.
+        - `packages/tools/coding/src/hard-deny.ts`:
+          - Private `isPathInside` `:53-56`.
+          - `createContainmentChecker` `:61-90`, which realpaths the roots once per roots array in a WeakMap (`:114-121`).
+          - `createLexicalChecker` `:92-107`, plan 242 Task 5's `/workspace` checker, selected by `containment: "sandbox"` (`:41-47`, `:118`).
+          - Use at `:132-160`. Protected paths match on the checker's `relativePaths` (`:146-156`).
+        - `agent/mutation-path.ts:26-52` `resolveContainedMutationPath`: returns a path.
+          - It calls `resolveToCwd` (`:35`), then does a lexical check (`:36`).
+          - A final symlink returns the link path **without realpathing its parent** (`:42`).
+          - With `allowMissing`, a missing target returns the lexical candidate unchecked (`:49`). That is TC-S6.
+          - Callers: `delete.ts:114`, `move.ts:94,100`, `effects.ts:44,66,74,75,79,99`, `language/intelligence.ts:391,629`.
+        - `agent/repository/path.ts:30-66` `resolveRepoPath`: returns `{absolute, relative, rootReal}` and realpaths an existing target.
+          - **Any** non-`RepositoryError` falls back to the lexical candidate (`:61-64`), so it fails open on EACCES.
+          - Callers: `repository/glob.ts:25`, `list.ts:16`, `search.ts:162`. Its lexical `isPathInsideRoot` (`:18-24`) is also used by `walk.ts:87` and `indexed-search.ts:273`.
+        - `packages/tools/browser/src/uploads.ts:34-62`: `isPathInside` plus `assertInsideRoots`.
+          - Returns the realpath. A missing target throws; an unresolvable root is skipped.
+          - Owned by plan 264; see (f).
+        - `src/driver-kit/materialize.ts:36-41` `contain`: a string-only check through `profiles.ts:76` `isInside`. Callers: `:64` (`writeFile`), `:76` (`overlay`).
+        - `packages/hosts/host-builder/src/install/install.ts:93-117` `containedPath`: sync, with an `lstatSync` per component.
+          - On ENOENT it joins the tail; it refuses a dangling link (`:108`).
+          - Callers: `:312` (duplicates), `:344` (skill dir), `:363` (JSON config).
+        - `packages/tools/work/src/tools/filesystem.ts:12-21` `resolveSandboxPath`: lexical, plus the optional `assertPathInsideRoots` member (`:9`, used `:17`).
+          - **No production backend implements it**: `local-filesystem.ts:10-32` opens with plain `open`/`writeFile` (`:14,:30`). The only implementer is a test fixture (`tools/__tests__/office-tools.test.ts:49`).
+          - Callers: `office.ts:98,134`, `connectors/tool-helpers.ts:98,152`.
+        - `packages/knowledge/wiki/src/store.ts`: no containment helper.
+          - `loadSources` `:409-437` accepts any string `path` (`:422`).
+          - `putSource` `:470-478` checks only a prefix and suffix (`:471`), and also **writes** `source.json` at `join(root, dirname(path))`.
+          - `sourceText` `:479-483` reads `join(root, record.path)`.
+        - Lexical copies the plan did not list. These are not instances of a finding and are out of scope; they are recorded for Further Actions:
+          - `extensions/approval/src/index.ts:89`, `context-files/src/layers.ts:156`, `governance/src/readiness.ts:181`, `hooks-json/src/compile.ts:104`, `host-builder/src/check/targets.ts:42`.
+          - memory-system `ltm/config.ts:1317`, `ltm/delivery/team.ts:73,140`, `ltm/scope/touched-paths.ts:45`.
+          - coding `coding-checkpoint.ts:671`, `diagnostics.ts:213-225`, `git-exec.ts:134`, `process/sessions-host.ts:52`, `workspace/service.ts:557`, `security/sandbox-tar.ts:91,104,304`, `intelligence.ts:379-420`.
+          - `src/testing/driver-conformance.ts:440`.
+      - **The coding package after 241/242.**
+        - `targets.ts`:
+          - `PATH_ARG_KEYS` is at `:26-37`.
+          - The resolver is chosen inline at `:128-130`: `resolveInSandbox` (`:70-72`), `resolveReadPath` for a host `read`, and `resolveToCwd` otherwise.
+          - Expansion lives in `agent/path-utils.ts` (`expandPath:62`, `resolveToCwd:69`, `resolveReadPath:94`, `resolveReadPathAsync:108`). **No `expandCodingPath` exists.**
+          - There is **no `ls` tool**; `repository/list.ts` is a function only.
+        - What each tool calls at execution:
+          - `read` (`read.ts:548`): `resolveToCwd` with operations, else `resolveReadPathAsync`. The hook uses the sync `resolveReadPath`. No containment.
+          - **`write` (`write.ts:119`) and `edit` (`edit.ts:228`): `resolveToCwd` and nothing else.** `enforceExecutionPolicy` is a no-op without a policy (`execution-policy.ts:59-67`). So `createCodingTools` with no hook writes `../x` today. That is wider than TC-S6.
+          - `delete` and `move`: `resolveContainedMutationPath` (partial, see above).
+          - `glob` and `grep`: `repository/operations.ts:19-20` → `resolveRepoPath`. Their `resolveToCwd` at `glob.ts:173` and `grep.ts:458` only filters results.
+          - `diagnostics` (`diagnostics-tool.ts:103-118`) → `intelligence.ts:115` (loose, lexical) → `:391`.
+          - `effects.ts:38-103` is crash reconciliation; it rejects a symlinked write target (`:52-53`).
+      - **Published exports and docs.**
+        - Kernel baseline `scripts/compat-baseline/arnilo__prism.txt`: `:663` `isPathInside`, `:664` `isPathInsideReal`, `:628` `createPathTrustPolicy`. `src/index.ts:344` exports all three.
+        - `arnilo__prism-tools.txt` (`./coding`): `:647` `assertPathInsideRoots`, `:744` `isPathInside`, `:745` `isPathInsideReal`, `:785` `resolveRepoPath`. **`realpathNearest` and `resolveContainedMutationPath` are internal**, so there is no public retirement for them.
+        - The legacy baselines still name these symbols:
+          - `arnilo__prism-coding-tools.txt:650,790-792,844,861`
+          - `arnilo__prism-coding-security.txt:116,140,141`
+          - `arnilo__prism-coding-agent.txt:527,554,564`
+        - Docs:
+          - `docs/coding-security.md:23,44`
+          - `docs/settings-auth-trust-security.md:15,82,83`
+          - `packages/tools/coding/README.md:188,427-429`. **Not `:127,:338`.** Lines `:427-429` wrongly say `write`/`edit` use `resolveContainedMutationPath`.
+          - `CHANGELOG.md:1380` (history; left)
+          - `host-builder/data/api.json:678,679,5203,5300,5301,5341`
+          - `src/__tests__/public-export-contract.test.ts:226-227,1123`
+          - `src/__tests__/install-smoke.test.ts:223,259`, which imports the public `assertPathInsideRoots`.
+      - **Config provenance.**
+        - `resolvePackageConfig` is at `src/packages/config.ts:90-144`. `PackageConfigSource` is `"default"|"user"|"project"|"code"|"host"` (`:25`), with precedence host > code > manifest scope > default (`:133-142`).
+        - The loader passes `manifestScopes: item.source.scopes` and `manifestScope` at `loader.ts:373-380`, and sets `configSources` at `:390`. Per-key scopes are built in `src/manifest/merge.ts:43-47` (user) and `:70-75` (project).
+        - `configure` is at `maintain.ts:145-165`; `definitionOf` imports from `entry.scope` (`:116-120`).
+        - **`checkConfig` (`maintain.ts:122-134`) calls `resolvePackageConfig(definition, { manifest })` with no scopes**, so every manifest key defaults to `"project"` (`config.ts:140`).
+        - `PackageAPI.configSources` is at `api.ts:134`. Its readers:
+          - `mcp/src/package.ts:211-217`, which honours `trusted` only from code/host, so **user-scope `trusted` is ignored today too**.
+          - `mcp/src/trust.ts:141-142`, `src/agent/inspect.ts:24,106`, `examples/define-package.ts:181`.
+        - `merge` deep-merges objects (`config.ts:55-63`), while `sources` records only the highest layer per top-level key. A host that sets part of an object key and a project that sets another part yields source `"host"` with the project's part inside.
+      - **Schema keywords.**
+        - `SUPPORTED_KEYWORDS` is at `src/packages/schema.ts:73-95`. The `x-prism-secret` checks are at `:220-228` (boolean; `true` needs `type: "string"`) and are enforced at `:380`. Tolerant mode skips `x-*` (`:117-118`).
+        - There is no position restriction yet. `compileObject` has `path` (`:149`), but compiled nodes are cached per schema object (`:190-191,276`), so a subschema shared between root and nested positions would skip a path check.
+        - The same compiler serves command args (`loader.ts:787`) and `definePackage` (`define.ts:101`).
+    - **(b) The other Phase 21 plans.**
+      - **254.**
+        - Confirmed:
+          - `credentials.resolve` overloads (`api.ts:221,227`).
+          - The request token (`loader.ts:802-830`; `writeCredentialRef :846`).
+          - `SessionContext` (`session-context.ts:9-35`; no `ownership` yet).
+          - `decision.resolved` (`contracts-protocol.ts:380-389`; emitted `session.ts:758`, `assemble.ts:216`, where 254 cites `:206`).
+          - Kilo (`kilo/src/index.ts:103-124`).
+        - Plan 245 Task 6 **landed** (`plans/245-*.md:332`; `api.ts:237-239`; `loader.ts:1246,1251`).
+        - System One `resolve` is at `systemone-provider.ts:266`.
+      - **255.**
+        - Subscribers confirmed: `close()` at `event-subscriber.ts:118-121` skips `onClose`, while `return()` at `:81-85` calls it. The set is at `session.ts:155` (created `:706-707`).
+        - It does not edit `materialize.ts` or `src/manifest/*`.
+        - Its Task 12 `RunScope` and 254 Task 2 both edit `session.ts`'s run path, so run 254 first.
+      - **256.**
+        - Seams: `toPackageDefinition` (`definition.ts:22`, rebuild `:37-45`), `packages.instances` (`loader.ts:1091`), `applyDisable` (`:1326`, called `:1422`), and the signal ladder (`driver-kit/process/signals.ts:9-25`).
+        - Overlaps with this plan:
+          - Task 6 and 256 Task 13: `materialize.ts`.
+          - Task 11 and 256 Task 8: `manifest/install.ts`.
+          - Task 10 and 256 Task 9: `manifest/load.ts`.
+          - Task 3 and 256 Task 7: `contribution-discovery.ts`.
+          - Tasks 9 and 12 and 256 Tasks 16 and 18: `schema.ts`, `config.ts`, `loader.ts`, `contribution-parsing.ts`.
+        - In each case run 253 first.
+      - **257.** `registerKeyedProvider` does not exist yet (`provider-kit/provider-package.ts`, 195 lines). 257 Task 6 creates it and must resolve with the request (254). 257 Tasks 3–4 edit `systemone-provider.ts`, which 254 Task 6 also edits, so run 254 first.
+      - **258.**
+        - Task 2 names the 253 resolver.
+        - Task 5 (`capabilities.filesystemIsolated`, `native-sandbox.ts:289`) and Tasks 7–8 (lexer, glob matcher) need no resolver.
+        - Task 9 is a protected-path matcher.
+        - Task 4 and Task 11 need changes; see (f).
+      - **259** (policy):
+        - `SsrfPolicy` (`src/media-types.ts:14`) and `assertSsrfAllowedUrl` (`governance/src/policy/opa.ts:1`) are confirmed.
+        - Its new OPA `ssrf` field is an authority field under Task 9 (`opa` is marked).
+      - **260** (orchestration): `selectTranscript` (`src/index.ts:408`) is confirmed. `finalAssistantMessage` is at `agent-session/helpers.ts:76`.
+      - **261** (stores): it does not touch the wiki `store.ts`. Its migration numbering needs a change; see (f).
+      - **262** (protocol hosts): the `@arnilo/prism-hosts/kit` subpath does not exist yet; 262 creates it. `loadSuspendedRunEntry` is at `src/index.ts:453`. The registry ties to 255.
+      - **263** (channels, evals): `channels/src/{telegram,runtime-turn,signal}.ts` are confirmed. It names no kernel seam beyond Task 2.
+      - **264** (web, browser): owns `uploads.ts:34-62` and `approveUploadPaths :66`, with the symlink branch at `:97-103`. Its Task 5 keeps the local copy; see (f).
+      - **265** (work, OpenAPI): it declares 253 as its precondition.
+        - Tasks 1, 4, 8 and 9 edit the `microsoft365*`, `google-workspace*`, `tool-helpers.ts` and `file-bytes.ts` files of Task 5 here.
+        - Task 11 edits `local-filesystem.ts`.
+        - Task 13 edits `openapi/src/{execute,specs}.ts`, as Task 14 here does.
+        - Run 253 Tasks 5 and 14 first.
+      - **266.**
+        - Task 2 replaces the hand validator in `apps/prism-agent/src/host/config.ts` with a schema (`loadHostConfig :210`). Task 1 edits `cli/run.ts` and `bin/remote-worker.ts`.
+        - It orders itself after 253 Task 15. It does not edit `install.ts`.
+      - **267.** The Biome rule `noExcessiveCognitiveComplexity` is `"off"` (`biome.json:42`). The `./util` list (`errorMessage`, `isRecord`, `asRecord`, `utf8ByteLength`, `delay`, `clip`, `canonicalJson`) holds no path helper, so the resolver stays a root export as expected.
+    - **(c) Scope bullets against what exists.**
+      - Pure functions, no hook:
+        - The resolver and `PathContainmentError`.
+        - The work, driver-kit, install and wiki fixes, which call the resolver.
+        - The skill line sanitiser and name cap.
+        - The MCP fingerprint and digest.
+        - The OpenAPI skip and retry predicate.
+        - The host-config refusal.
+      - Kernel additions:
+        - The `x-prism-authority` keyword, accepted only on root `properties` children, with a position check that does not go through the per-node cache.
+        - `config_scope_denied` in `PackageLoadErrorCode` and `ManifestConfigErrorCode` (`src/manifest/errors.ts:4-7`).
+        - The conformance check name.
+        - The optional `ManifestTrustRequest` fields.
+        - `trust_required` in `ManifestErrorCode` (`:10-37`; neither code exists today).
+        - `realpath` added to the driver-kit `MaterializeFs` (`materialize.ts:10` has `lstat` but no `realpath`).
+        - The `overlay_conflict` driver error code.
+      - Confirmed: no hook, no slot, no primitive.
+    - **(d) Kernel placement of the resolver.**
+      - A pure function returning a path cannot be a hook (no run or session), a slot (no single provider), a `PackageAPI` member (the driver-kit, contribution discovery and `createPathTrustPolicy` run outside any package), or a `RunController` primitive.
+      - It is needed by coding, work, host-builder, wiki, browser (plan 264) and the reference host, plus the kernel's driver-kit, discovery and path trust. A package cannot be a kernel dependency, so it goes in the kernel.
+    - **(e) Assumptions the later tasks make.**
+      - **Task 3.**
+        - **Realpath variants agree on Linux.** `fs.realpathSync`, `fs.realpathSync.native` and `fs.promises.realpath` agreed on 11 cases under Bun 1.4.5: an in-root file, a directory, a dir link, a file through a dir link, a missing tail under a link, a file link, a dangling link, an in-root link, a missing file, `sub/../a`, and `dirlink/../a`. **macOS case folding was not testable here.** Task 3 runs the table on macOS CI if the matrix has it; otherwise it records the gap.
+        - **New finding: lexical `..` collapsing escapes.** `path.resolve("ws","dirlink/../q")` is `ws/q`, but the OS opening `ws/dirlink/../q` reads `<outside>/../q`, which was confirmed to read a file outside `ws`. So a caller must open the resolver's returned `path`, never the raw input. Task 3's table gains the case `dirlink/../q`: the resolver returns the realpath the OS would open, or refuses it.
+        - **Budget, no headroom.** `kernel.rootExports.ceiling` = 1671 = the measured count, and `kernel.sourceLines.ceiling` = 48582 = the measured count. The rebaseline in `scripts/budgets.json` is **certain**, not "only if", with a dated reason.
+        - `MaterializeFs` gains `realpath` so the driver-kit can inject it.
+        - `createPathTrustPolicy` changes from parent-only to nearest-ancestor for a missing target. It gets a named test.
+        - The legacy baselines `arnilo__prism-coding-*.txt` are checked by the gate run.
+      - **Task 4.**
+        - Assumed the tools only needed one resolver; in fact `write` and `edit` have **no** containment. The no-hook leg of the test table gains `write ../x`, `edit ../x` and a write through a dir link.
+        - Assumed `expandCodingPath` moves from `targets.ts`; it does not exist. It is new, built from `targets.ts:128-130` and `path-utils.ts`. It takes `(name, value, cwd, hostReads)`; the three-parameter form in the criteria is corrected. The hook and `read` must both use it, closing the sync/async split (`targets.ts:130` vs `read.ts:548`).
+        - `final: "nofollow"` is confirmed for exactly `delete` (`delete.ts:152-153` lstat+unlink, recursive `:207-212`) and `move` on both sides (`move.ts:124` lstat, `:141-153` unlinks a link at `to`, `:157` rename). `write`/`edit`/LSP follow links (`atomic-write.ts:43-51`). **`intelligence.ts:391,629` use `"follow"`, not `"nofollow"`**: today `:629` takes the unchecked link path from `mutation-path.ts:42` and then reads (`:634`) and writes (`:636`) through it.
+        - There is no `ls` tool, and `read` does not use `resolveRepoPath`.
+        - The protected-path matcher has no `realpathNearest` call of its own; it reads `relativePaths` (`hard-deny.ts:146-156`).
+        - Line corrections: `hard-deny.ts:61-107` plus `:132-160`, `targets.ts:85-139`, `security/index.ts:103-107`, README `:188,427-429`.
+        - Files the task missed: `security/approval.ts:94`, `security/native-sandbox.ts:241`, `src/__tests__/install-smoke.test.ts:223,259`, `repository/walk.ts:87`, `indexed-search.ts:273`, `intelligence.ts:115,379-420`.
+        - Public retirement covers only `assertPathInsideRoots`, `isPathInside` and `isPathInsideReal` from `./coding`.
+        - `resolveRepoPath`'s fall-open on EACCES is closed by the resolver's `unresolvable`.
+        - The roots cache misses per call when `targets.ts:124-126` builds a new frozen array (bound worktree or skill roots). Task 4 keys the resolver cache on the roots' joined string.
+      - **Task 5.**
+        - Plan 251 kept `filePath` (`m365-tools.ts:199`, `gws-tools.ts:199`).
+        - Drafts store the payload whole with a payload digest (`drafts.ts:136-145,366-369`). Execution passes `draft.payload` to `adapter.runOp` (`tool-helpers.ts:322`).
+        - The CLI adapters pass the raw path with no hash check: `microsoft365.ts:150-161` and `google-workspace.ts:229-235`.
+        - The HTTP adapters check the hash but re-read the path uncontained: `microsoft365-http.ts:317-318` (not `:294`) and `google-workspace-http.ts:286-287`.
+        - **`readUploadBytes` is not exported** (absent from the tools baseline). Its callers are those three plus `tool-helpers.ts:114-115`. So "host code may call directly" and its baseline entry are dropped. Only `WorkSandboxFilesystem` changes (baseline `:1035,1097,1374`).
+        - Office tools return only the message (`office.ts:40-43`), and the resolver throws a plain `TypeError`. Task 5 adds the `ERR_PRISM_WORK_INPUT` code to that error.
+        - **No `rootKind` exists.** Remote sandboxes become filesystems in `asFilesystem` (`sandbox/composition.ts:110,171-175`), so `rootKind` is added on `WorkSandbox` (`:60-66`) and `WorkSandboxFilesystem`.
+        - The setup default is `src/index.ts:301`.
+      - **Task 6.**
+        - `RunDirectory.overlay` is called by `driver-process/src/driver.ts:208` (cwd from `:146`, which falls back to `config.cwd`/`process.cwd()` when unbound) and by tests.
+        - **Existing tests overlay an existing path**: `materialize.test.ts:32-33` (twice in one run) and `git-exclude.test.ts:40-41` (two runs on one worktree).
+        - Owner decision 2026-12-10: a second overlay of a live path fails `overlay_conflict`, which means one live overlay per path per worktree. Within one `RunDirectory`, re-overlaying a path that the same directory created rewrites it. The tests are rewritten: the per-owner exclude test uses distinct paths, and a new test asserts the concurrent conflict.
+        - Adapters overlay `.agents/agents/*.md`, `.agents/rules/*`, `.agents/hooks.json`, `.agents/mcp.json`, `.agents/skills/*/SKILL.md` and `.agents/manifest.json` (`examples/adapters/workspace-config.ts:88-106`), plus `.rpc-server/extended.json` (`examples/custom-adapter.ts:36`). A benign repo that tracks `.agents/` hits KP-3, and after the fix the run fails. The `overlay_conflict` message names the path, and `docs/drivers.md` says to untrack it or bind a worktree.
+        - `docs/drivers.md` has a prose code list (`:230-233`) and overlay prose (`:125`), not a table.
+      - **Task 7.** `ERR_PRISM_HOST_BUILDER_INSTALL_ROOT` already exists (`host-builder/src/errors.ts:16,28`, `data/errors.json:185`, README `:119`, asserted at `install.test.ts:241,250,256`). The task reuses it. The plan-then-apply order exists (`install.ts:340-370`); per-file paths join it. `diskHash` reads through linked parents.
+      - **Task 8.**
+        - The lines are `putSource :470-478` and `sourceText :479-483`.
+        - Source ids are `wikiSourceId(dirname(path))` (`store.ts:105`), 12 hex characters, in `<timestamp>-<slug>` directories (`ingest.ts:236-245`). Test fixtures use a valid id, not `"src-1"`/`"x"`.
+        - The resolver root is the store root that `record.path` is relative to; `sourceRoot` may differ (`port.ts:796`, `extension.ts:237`).
+        - The in-memory store (`store.ts:144-150`) needs no rule.
+        - Plan 222 is unexecuted, so the note applies.
+      - **Task 9.**
+        - **The rule fires when the project layer sets the key, not when the resolved source is `"project"`.** That closes the deep-merge laundering above. The check reads the per-key `manifestScopes` together with the project-layer key set, and needs no `sources` re-shape.
+        - **`checkConfig` must pass `manifestScopes`** (from `after.scopes`/`entry.scopes`). Otherwise `prism config --user` and `verify` would refuse user-scope values.
+        - `config_scope_denied` is added to `ManifestConfigErrorCode`.
+        - `prism config` defaults to project scope (`cli-manifest.ts:100`). The refusal message tells the person to use `--user`.
+        - mcp `allowedOrigins` is per server (`mcp/config.ts:164`), not top-level, so it is dropped from the list. `servers` stays unmarked: project servers go through the trust prompt, which Task 13 strengthens.
+        - context-files has `root :43`, `globalRoot :46`, `trustedRoots :47` and `skills :86` (with `roots` nested); it has no `roots` key.
+        - Deleting MCP's provenance branch makes **user-scope** `trusted` effective, a behavior change the CHANGELOG states.
+        - The conformance test cannot stub a package that "ignores the rule", because the kernel enforces it. The check instead needs a valid sample value per marked key (schema `default` or `examples[0]`). A marked key with neither fails the check with "needs a default or examples".
+        - No committed `.prism/packages.json` sets an authority key. The only project-scope use is `mcp/src/__tests__/package.test.ts:145-174` (`trusted` from project, expects a warning), which changes to a refusal.
+        - **Owner decision 2026-12-10:** mark every key that runs a command, widens access, or decides where secrets or state are read or written, storage locations included. The list is in Task 9.
+      - **Task 10.**
+        - `prism verify --trust-project` (`cli-manifest.ts:255`) and the host-builder child (`child.ts:82`) use `verify`'s zero-argument `trustProject` (`maintain.ts:66`), **not** `ManifestTrustRequest`.
+        - The request's consumers are `loadManifest` callers: `devtools/bin/prism-devtools.ts:19`, `examples/manifest.ts:61`, `docs/manifest.md:212` and tests. None reads the fields, so the additive fields break no host.
+        - `manifest-load.test.ts:181-184` uses `deepEqual` on `packages` and is updated.
+        - `readManifest` reads the file as utf8 and drops the text (`store.ts:46-66`). The digest is computed from the same bytes it parses, threaded through, never re-read.
+        - With Task 9, the scenario's driver `binary` override is shown in `configKeys` and then refused at load (`config_scope_denied`).
+      - **Task 11.**
+        - `review` returns `void`; throwing aborts (`install.ts:37`). There is no `false` return: a declined review throws, and the existing rollback (`:227-236`, catch `:269-272`) undoes it.
+        - The import runs in-process at `:250`, before `review` at `:260`.
+        - `importDefinition` (`definition.ts:58-155`) depends only on the filesystem and a dynamic `import()`, so it can run in a child.
+        - The model is host-builder's `runner.ts:96-105` (env allowlist, process-group kill, result file). The kernel cannot import it, so the child script is new kernel code.
+        - `config` does not accept `--trust-project` yet (`cli-manifest.ts:191`).
+        - **Owner decision 2026-12-10: do (b).**
+      - **Task 12.**
+        - There is no `skill_invalid` code.
+        - Package `registerSkill` (`loader.ts:728-752`, wired `:1154`) checks only for a non-empty string and `skill_too_large`. It has no charset or length check, so names can carry newlines. Task 12 applies the 64-character cap and `NAME_RE` (`contribution-parsing.ts:489`) at registration, as a `TypeError` like its existing check.
+        - The sanitiser covers names as well as descriptions.
+        - The parse error echoes the whole name (`:522-525`); it is truncated in the message.
+        - `parseSkillFile` callers: `contribution-discovery.ts:133,206`, `context-files/skills.ts:103`, `work/skills/load.ts:59`, `computer-use/skill.ts:16`.
+      - **Task 13.**
+        - **There is no re-list status note.** `refreshBridgeTools` (`bridge.ts:368-411`, triggered by `list_changed` `:62,309,336`) swaps tools silently, and the refusal fires only for a call carrying the old digest. Task 13 adds the note itself: one `warn` status per refresh naming the tools whose digest changed.
+        - The prompt (`trust.ts:159-165`) shows only the command.
+        - Env values are `string | {ref}` (`config.ts:8`), resolved at `package.ts:436-447`.
+        - The backlog row is at `plans/backlog.md:1994`.
+      - **Task 14.**
+        - `fetchPage` is at `execute.ts:177-199`. It retries every method on a network error (`:189`) or a 5xx (`:195`), with no backoff and no body drain.
+        - **The default `maxRetries` is 0** (`limits.ts:36`), so the unsafe retry needs a host that raises it.
+        - Plan 251 rewrote `buildRequestUrl` (`execute.ts:22-~60`); credentials are added after the URL check (`:160-167`).
+        - Only `specs` is a top-level key (`config.ts:57-65`); `headers`/`baseUrl` are nested. Task 9 marks `specs`.
+      - **Task 15.**
+        - `readHostConfig` (`run.ts:22-29`) is sync, so it uses `resolveContainedPathSync`. Its callers are `run.ts:47`, `acp.ts:12`, `recover.ts:27`, `resume.ts:26` and `schedule.ts:56`.
+        - The workspace is passed raw (`config.ts:217,405`); a relative path resolves against the process cwd, so the check resolves it the same way.
+        - **`bin/remote-worker.ts:8-19` calls `loadHostConfig` and never uses `workspace`.** It is dropped from Task 15's scope.
+        - **The README's main example (`README.md:84` `"workspace": "."`, `:316` default `--config`) is exactly the refused setup.** It moves the config to a sibling directory.
+        - The scenarios `recover-after-crash.ts:45-50` and `scheduled-run-two-processes.ts:59-65` break and move.
+        - `secrets.test.ts` and `long-job.test.ts` use `loadHostConfig` only and are unaffected.
+    - **Security, for the CHANGELOG.**
+      - Reachable from model output alone:
+        - TW-S3: an injected absolute `filePath`, gated only by draft approval.
+        - The `write`/`edit` escape through a host that uses `createCodingTools` without the hook.
+        - TC-S6 through the same host shape.
+        - TW-S2 when `work_exec` or coding shell tools can create a link in the root.
+        - The MCP description change, by a malicious server alone.
+        - The host config, which the model writes with `write` under `edits`/`auto`, effective at the next start.
+        - SK-S3, which the model writes into `.prism/wiki/sources/`, effective at reload.
+      - Need a cloned or hostile workspace or remote:
+        - KP-S4 (a checked-in link).
+        - KP-S5 (a workspace `SKILL.md`).
+        - host-builder S2 (stamp plus link, and a human runs `install`).
+        - The MCP env change.
+        - OA-S3 (a hostile spec document).
+        - KP-S3/KP-S8 (a project manifest).
+      - Needs no attacker: KP-3 (a benign repo tracking `.agents/hooks.json` loses it) and the OA-S3 retry (only with `maxRetries > 0`).
+      - Every instance is present in the published 0.15.0, since HEAD is the release commit.
+    - **(f) Verdict.**
+      - **Tasks 2–15 proceed** with the corrections above, which are folded into their texts. No finding invalidates a task.
+      - The owner answered three questions on 2026-12-10:
+        - 11(b): go.
+        - Task 9: authority keys include storage locations.
+        - Task 6: a concurrent overlay of a live path fails `overlay_conflict`.
+      - Corrections for other plans:
+        - **Plan 256** assumed `definitionFromExport`; the code has `toPackageDefinition` (`definition.ts:22`). Its Task 7 cites `isPathInsideReal` (plan 256 `:307`), which 253 Task 3 removes, so 256 Task 7 uses `resolveContainedPath`/`Sync`. `applyDisable` is at `loader.ts:1326` and is called at `:1422`. Run 256 Task 16 (the `loadPackages` split) after all of 253.
+        - **Plan 258** Task 4 cites `agent/mutation-path.ts`, which 253 Task 4 deletes. It uses the resolver's `final: "nofollow"`. Task 11 (`patchPaths` contained to the worktree) must name `resolveContainedPath`. Its `shouldAsk` cite is `src/index.ts:370-379`, and its hard-deny `evaluateCommandRules` call is at `hard-deny.ts:164`.
+        - **Plan 261** assumed migration 015. 015 is `015_session_owner_columns` (plan 246; `store-postgres/src/ddl.ts:567-624`, `migrations.ts:62`), and `PERSISTENCE_SCHEMA_VERSION` is already 15 (`store-codecs/src/persistence-schema.ts:11`). Its Task 4 becomes 016 (schema 16) and Task 5 becomes 017. Commit `407d4d08` already creates SQLite `prism_checkpoints`/`prism_leases` inside the migration's `BEGIN IMMEDIATE` (`ensureAuxiliaryTables`), so 261 Task 4's SQLite half is re-scoped.
+        - **Plan 264** Task 5 keeps the local `isPathInside`/`assertInsideRoots` in `browser/src/uploads.ts:34-62`. It replaces them with `resolveContainedPath` and keeps the inode check.
+        - **Plan 254**: plan 245 Task 6 landed (`api.ts:237-239`), so 254 Task 3 widens the existing `request` argument and its "if dropped" fallback is moot. The `decision.resolved` emit is at `assemble.ts:216`, and System One's `resolve` is at `systemone-provider.ts:266`.
+        - **Plan 266** Task 1 follows 253 Task 15 in `cli/run.ts`. `bin/remote-worker.ts` is not touched by 253 (see Task 15). `loadHostConfig` is at `config.ts:210`.
+        - **Plan 267**: its dead-export sweep keeps 253's new root exports.
 
-- [ ] Task 2: Roadmap amendment — Phase 21, post-0.15.0 hardening (docs only)
+- [x] Task 2: Roadmap amendment — Phase 21, post-0.15.0 hardening (docs only)
   - Acceptance Criteria:
     - Functional:
       - `roadmap.md` Part 4 gains **Phase 21 — Post-0.15.0 hardening** after Phase 20, with:
@@ -160,15 +438,34 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
       - `roadmap.md`: as above
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-10):
+    - **What changed.** `roadmap.md` only:
+      - The header's `Updated:` line is now **2026-12-10** and names the 2026-12-05 owner decision for Phase 21. The 2026-12-09 (0.15.0) text stays, now as "Previously".
+      - **Phase 21 — Post-0.15.0 hardening** follows the Phase 20 entry. It has Goal, Why, Scope (Parts A–O, one outcome line each), the part-to-plan table (A 253 … O 267), Depends on, Out of scope, Release and Done.
+      - "Order" gains: Phase 21 follows Phase 20 after 0.15.0 is published; Part A first, then Parts B–O in plan-number order (254 → 267).
+    - **Deviations from the task text.**
+      - Out of scope says the Phase 22 entry "is written when that phase starts" instead of naming plan 268. This keeps the rule "no plan numbers in the phase body beyond the part-to-plan table".
+      - Why names the two patterns in words, not as "REPORT §3.1/§3.2", per "no finding ids in the roadmap". It also says why Part A opens with a phase review, which matches the Phase 20 entry.
+      - The Scope lines are written as outcomes, as Code Quality asks. Their content is the task's list.
+    - **Task 1 ordering findings.** These fit plan-number order, so Order needs no extra rule:
+      - 254 runs before 255, because both edit `session.ts`.
+      - 256 Task 16 runs after all of 253.
+    - **Release.** The version and timing are recorded as open until the owner decides. No version bump or publish.
+    - **Checks.**
+      - `bun test --timeout=0 src/__tests__/docs.test.ts`: 71 pass, 0 fail.
+      - `bun test --timeout=0 scripts/phase24-truth.test.mjs`: 13 pass, 0 fail.
+      - Both ran with `env -u CLAUDECODE`.
+    - No baseline diff and no sweep, because the change is docs only.
 
-- [ ] Task 3: The kernel contained-path resolver
+- [x] Task 3: The kernel contained-path resolver
+  - **Amended by Task 1 (2026-12-10).** `MaterializeFs` (`materialize.ts:10`) gains `realpath` so the driver-kit can inject it. The root-export and kernel-line budgets have zero headroom (1671/1671, 48582/48582), so the `scripts/budgets.json` rebaseline is certain. `createPathTrustPolicy` moves from parent-only to nearest-ancestor handling of a missing target, which needs a named test. The table gains `dirlink/../q`, because the OS opens `<link target>/../q` while `path.resolve` names `ws/q`: callers open the returned `path`, never the raw input. The legacy baselines `arnilo__prism-coding-*.txt` also name the retired symbols, and the gate run covers them. macOS case folding is checked on CI if the matrix has macOS; otherwise the gap is recorded.
   - Acceptance Criteria:
     - Functional:
       - New module `src/node/contained-path.ts`, exported from the root barrel beside `isPathInside` (`src/index.ts:344`):
         - `resolveContainedPath(input, options): Promise<ContainedPath>` and `resolveContainedPathSync(input, options): ContainedPath`, one algorithm with two I/O drivers.
         - `createContainedPathResolver(options)` returns `{ resolve(input, perCall?) }` that realpaths the roots once per resolver and reuses them, for hooks that decide many calls (the role `createContainmentChecker` plays in `hard-deny.ts:42-62` today).
-        - `PathContainmentError` (`code: "ERR_PRISM_PATH_CONTAINMENT"`, `reason`), thrown by `requireContainedPath(...)` for callers that want a throw.
-      - Options: `roots` (one or more absolute paths; empty fails closed), `base` (where a relative `input` resolves; default `roots[0]`), `links: "follow" | "refuse" | "lexical"` (default `"follow"`), `final: "follow" | "nofollow"` (default `"follow"`), `mustExist` (default `false`), and `fs` (an injectable `{ lstat, realpath }` slice for tests and for the driver-kit's `MaterializeFs`).
+        - `PathContainmentError` (`code: "ERR_PRISM_PATH_CONTAINMENT"`, `reason`, `input`), thrown by `requireContainedPath(result)` for callers that want a throw. As executed, `requireContainedPath` takes a `ContainedPath` result, so one function serves the async driver, the sync driver and the resolver.
+      - Options: `roots` (one or more absolute paths; empty fails closed), `base` (where a relative `input` resolves; default `roots[0]`), `links: "follow" | "refuse" | "lexical"` (default `"follow"`), `final: "follow" | "nofollow"` (default `"follow"`), `mustExist` (default `false`), and `fs` (an injectable `{ lstat, realpath }` slice for tests and for the driver-kit's `MaterializeFs`; the sync driver takes `{ lstatSync, realpathSync }` and defaults to `realpathSync.native`, see the notes).
       - Algorithm. The input is resolved against `base` (no prefix expansion: `~`, `@` and `file://` stay the caller's rule, so the coding package keeps `resolveToCwd`). Then:
         - `"lexical"`: no filesystem access; the normalised path must be inside a normalised root. For container roots (`/workspace`) that do not exist on the host.
         - `"follow"`: every existing component is resolved through `realpath` and must stay inside a realpathed root; for a missing tail the nearest existing ancestor is realpathed and the tail joined (`realpathNearest`'s rule, `packages/tools/coding/src/security/path-containment.ts:21-36`), so a create under a linked directory is checked against the link's target. With `final: "nofollow"`, the last component is `lstat`ed and, if it is a symlink, kept as the link's own path while its parent is realpathed and contained (a `delete`/`move` of a link acts on the link).
@@ -210,7 +507,8 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
       - `scripts/compat-baseline/arnilo__prism.txt` and `scripts/compat-baseline/arnilo__prism-extensions.txt` (if context-files' surface changes; expected not): regenerate with `bun scripts/release.mjs gate --update-baseline`; the diff and its attribution go in the task note
       - `scripts/retired-names.json`: regenerated with `bun scripts/retired-names.mjs --generate` (`isPathInsideReal` from `@arnilo/prism`); `scripts/retired-names.test.mjs` green
       - `src/__tests__/public-export-contract.test.ts`: the root-export freeze, updated deliberately
-      - `scripts/budgets.json`: only if the kernel size gate reports growth, with a dated reason
+      - `scripts/budgets.json`: root-export and kernel-line ceilings rebaselined (zero headroom today, Task 1 (e)), with a dated reason
+      - `src/driver-kit/materialize.ts`: `MaterializeFs` gains `realpath`
       - `packages/hosts/host-builder/data/api.json`: regenerate with `bun scripts/host-builder-index.mjs`
       - `docs/settings-auth-trust-security.md` (the path-trust section), `CHANGELOG.md`
     - References:
@@ -221,7 +519,35 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
     - `resolver_realpaths_roots_once`: a spy `fs.realpath` is called once per root across ten resolves.
     - `non_enoent_error_is_unresolvable_not_outside_success`: an injected `EACCES` yields `unresolvable`.
     - `context_files_and_discovery_use_the_resolver`: the existing `contribution-discovery` and `context-files` suites stay green; a symlinked `SKILL.md` outside the scan root is still excluded.
-    - `is_path_inside_real_is_retired`: `no_retired_name_in_live_tree` passes with the new retired name.
+    - `is_path_inside_real_is_retired`: the root barrel no longer exports `isPathInsideReal` (asserted in `public-export-contract.test.ts` `kernel_subpaths_removed`). The retired-names entry lands in Task 4: `./coding` still exports a name `isPathInsideReal`, so `--generate` does not list it yet.
+    - `path_trust_policy_checks_a_missing_target_against_its_nearest_ancestor` (`settings-security.test.ts`): the parent-only to nearest-ancestor change.
+  - Notes (executed 2026-12-10):
+    - **What changed.**
+      - `src/node/contained-path.ts` (new). The algorithm is a generator that yields each `realpath`/`lstat` it needs. `runAsync` and `runSync` drive it, so both drivers share one algorithm.
+      - `"follow"` mode calls `realpath` on the unnormalised input, so the OS resolves `..` after links. On `ENOENT`/`ENOTDIR` it walks up to the nearest existing ancestor and `lstat`s the first missing component; a link there is `dangling_link`. A missing tail that contains `..` is collapsed and resolved again, which catches `missing/../dirlink/x`.
+      - `final: "nofollow"` resolves the parent with `"follow"` and keeps the last name. `"refuse"` `lstat`s every component; a link whose directory lies inside a root is refused, and links above the roots are followed.
+      - A root that does not resolve is skipped. If no root resolves, the result is `root_unresolvable`.
+      - `createContainedPathResolver` caches the roots' realpath promise. In `"lexical"` mode it never touches the roots.
+      - `src/node/trust.ts` drops `isPathInsideReal`. `createPathTrustPolicy` makes one `resolveContainedPath(target, { roots: trustedRoots, base: process.cwd() })` call, keeping the old cwd-relative behavior for relative targets. Behavior changes: nearest-ancestor instead of parent-only, and a dangling final link is untrusted.
+      - `src/node/contribution-discovery.ts` uses a local `containedIn(root, target)` and reads the returned path. The context-files `instructions.ts` reads `contained.path` when the resource is contained, and the host-trusted raw target otherwise.
+      - `MaterializeFs` gains `"realpath"`.
+      - Root exports: 5 values (`resolveContainedPath`, `resolveContainedPathSync`, `createContainedPathResolver`, `requireContainedPath`, `PathContainmentError`) and 12 types.
+    - **Finding (affects Tasks 6, 7, 15 and every sync caller).** `fs.realpathSync`, the JS implementation, collapses `..` lexically before it resolves links, in both Bun 1.4.5 and Node: `realpathSync("ws/dirlink/../q")` returns `ws/q`. `realpathSync.native` and `fs.promises.realpath` return `<target>/../q`. Task 1 (e) said the variants agree; they do not on this case. The sync default is `realpathSync.native`, and an injected sync fs must behave the same. The table caught it: the sync leg failed on `dirlink/../q` until the switch.
+    - **macOS case folding:** not tested. CI runs only `ubuntu-latest` (no macOS runner in `.github/workflows`), so the gap stays open → Further Actions.
+    - **Baseline diff (`arnilo__prism.txt`, all this task):**
+      - Added: `ContainedPath`, `ContainedPathCallOptions`, `ContainedPathFs`, `ContainedPathFsSync`, `ContainedPathLinks`, `ContainedPathOk`, `ContainedPathOptions`, `ContainedPathReason`, `ContainedPathRefusal`, `ContainedPathResolver`, `ContainedPathStat`, `ContainedPathSyncOptions`, `PathContainmentError`, `createContainedPathResolver`, `requireContainedPath`, `resolveContainedPath`, `resolveContainedPathSync`.
+      - Removed: `isPathInsideReal`.
+      - Changed: `./driver-kit MaterializeFs` gains `"realpath"`.
+      - No other baseline moved, and the legacy `arnilo__prism-coding-*.txt` baselines pass the gate unchanged. `bun scripts/release.mjs gate` is green.
+    - **Budgets (`scripts/budgets.json`, dated reasons):**
+      - Kernel: rootExports 1671 → 1687, sourceLines 48582 → 48868, packedBytes 1543438 → 1548466, unpackedBytes 5068899 → 5086800, fileCount 379 → 380.
+      - `exportCounts["@arnilo/prism"]` 1671 → 1687.
+    - **Sweep.** `bun scripts/retired-names.mjs --generate` leaves the list unchanged, because `./coding` still exports `isPathInsideReal`; Task 4 retires it. `bun scripts/retired-names.mjs` reports 0 hits in 2267 files (2.2 s).
+    - **Regenerated.** `packages/hosts/host-builder/data/{api,errors}.json`.
+    - **Docs.** `docs/settings-auth-trust-security.md` has a new "Contained paths" section (inputs, result, reasons, example, cost) and updated Related APIs. `CHANGELOG.md` `[Unreleased]` has Added, Changed and Removed entries. `docs/coding-security.md:23` still names `./coding`'s `isPathInsideReal` until Task 4.
+    - **Checks.**
+      - Green: `bun run typecheck`; `contained-path`, `settings-security`, `public-export-contract`, `node-contribution-discovery`, context-files, `src/driver-kit` and host-builder suites; `budget-gate.test.mjs` with `--timeout=300000`; biome lint.
+      - Red only because the host was overloaded (load average 60–70 from other jobs): `docs.test.ts` `examples_demos_run_to_completion_and_emit_no_secret` hits its own 60 s limit, while `examples/provider-registration.ts` and `examples/instruction-injection.ts` each exit 0 in 3–6 s when run alone. `retired-names.test.mjs` has 0 hits but takes 7.4 s against its 5 s bound. Re-run both on a quiet host before commit.
   - Documentation/Wiki Assessment:
     - Public API or behavior impacted: yes — four new root exports, one removed
     - Docs pages to create/edit:
@@ -230,12 +556,14 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
     - `docs/index.md` update: no (the page's scope sentence already covers trust and path policy)
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 4: The coding package checks and acts on one resolved path
+- [x] Task 4: The coding package checks and acts on one resolved path
+  - **Amended by Task 3 (2026-12-10).** Deleting `./coding`'s `isPathInsideReal` is what puts the name into `scripts/retired-names.json`: Task 3's `--generate` could not list it while `./coding` still exported it. After the deletion, run `--generate` and fix `docs/coding-security.md:23`. A test that injects a sync fs into `resolveContainedPathSync` must use `realpathSync.native` semantics (Task 3 notes).
+  - **Amended by Task 1 (2026-12-10).** `write` (`write.ts:119`) and `edit` (`edit.ts:228`) have **no** containment at execution today, so the no-hook test leg adds `write ../x`, `edit ../x` and a write through a dir link. `expandCodingPath(name, value, cwd, hostReads)` is new: no such function exists. It is built from `targets.ts:128-130` and `agent/path-utils.ts`, and is used by both the hook and `read`, which closes the sync `resolveReadPath`/async `resolveReadPathAsync` split. `intelligence.ts:391,629` use `final: "follow"`; only `delete` and `move` (both sides) use `"nofollow"`. There is no `ls` tool, and `read` does not use `resolveRepoPath`. The protected-path matcher reads the checker's `relativePaths` (`hard-deny.ts:146-156`) and has no `realpathNearest` call of its own. Corrected lines: `hard-deny.ts:61-107,132-160`, `targets.ts:85-139`, `security/index.ts:103-107`, README `:188,427-429`. Added files: `security/approval.ts:94`, `security/native-sandbox.ts:241`, `src/__tests__/install-smoke.test.ts:223,259`, `agent/repository/{walk.ts:87,indexed-search.ts:273}`, and `intelligence.ts:115,379-420`. Public retirement covers only `./coding`'s `assertPathInsideRoots`, `isPathInside` and `isPathInsideReal`. The resolver cache is keyed on the roots' joined string, because `targets.ts:124-126` builds a new array per call.
   - Acceptance Criteria:
     - Functional:
-      - The coding package expands the model's path forms (`~`, `@`, `file://`, the Unicode-space and macOS variant fallbacks) in one function, `expandCodingPath(name, value, cwd)` (built from 241 Task 3's per-tool choice of `resolveToCwd`/`resolveReadPath`), and then calls the kernel resolver. `coding.targets` returns the expanded paths, as 241 Task 3 left it.
+      - The coding package expands the model's path forms (`~`, `@`, `file://`, the Unicode-space and macOS variant fallbacks) in one function, `expandCodingPath(name, value, cwd, hostReads)` (new; built from 241 Task 3's per-tool choice of `resolveToCwd`/`resolveReadPath`), and then calls the kernel resolver. `coding.targets` returns the expanded paths, as 241 Task 3 left it.
       - The hard-deny hook's containment check (`hard-deny.ts:42-69`) uses `createContainedPathResolver` per roots array (`links: "follow"`, or `"lexical"` for a container root as plan 242 Task 5 decided), and `final: "nofollow"` for `delete` and `move` (both sides). Plan 242 Task 3's protected-path matcher reads the resolver's `path` instead of its own `realpathNearest` call, so containment and protection see the same path.
-      - Every tool that writes, moves or deletes calls the same resolver with the same options at execution and operates on the returned `path`: `write`, `edit`, `delete`, `move`, `effects.ts` (`:44-99`), and `language/intelligence.ts:391,629`. `read`, `ls`, `glob` and `grep` start paths (`resolveRepoPath`) use it with `mustExist: true`. A refusal becomes the tool's existing error result (`path escapes workspace root: <input>`), so a host that builds `createCodingTools` without the package hook gets the same containment as the package.
+      - Every tool that writes, moves or deletes calls the same resolver with the same options at execution and operates on the returned `path`: `write`, `edit`, `delete`, `move`, `effects.ts` (`:44-99`), and `language/intelligence.ts:391,629` (`final: "follow"`). `read` (through `expandCodingPath`) and the `glob`/`grep` start paths (`resolveRepoPath`) use it with `mustExist: true`. A refusal becomes the tool's existing error result (`path escapes workspace root: <input>`), so a host that builds `createCodingTools` without the package hook gets the same containment as the package.
       - The TC-S6 scenario now fails closed in both places: with `ws/dirlink -> ../out`, `move {from:"a.txt", to:"dirlink/new"}` and `delete {path:"dirlink/vlink"}` are denied by the hook, and the same calls through `createCodingTools(cwd, { shellAvailable: false })` with no hook return an error result and leave `../out` untouched.
       - Retirement: `security/path-containment.ts` (`isPathInside`, `isPathInsideReal`, `realpathNearest`, `assertPathInsideRoots`), `agent/mutation-path.ts` (`resolveContainedMutationPath`) and the private checker in `hard-deny.ts` are deleted. `resolveRepoPath` keeps its name and return shape (it is a public `./coding` export used by the repository functions) but its body calls the kernel resolver. No alias for the deleted exports.
       - Plan 241 Task 3's tests (`root-prefix-escape.test.ts`) and Task 4's `.git/` tests, plan 242 Task 1's symlink ordering test, Task 3's protected-path tests and Task 5's container-root tests all stay green.
@@ -260,14 +588,16 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
       const r = await contained.resolve(expandCodingPath("move", to, cwd, true), { final: "nofollow" });
       ```
     - Files to Create/Edit:
-      - `packages/tools/coding/src/paths.ts`: new (`expandCodingPath`, moved from `targets.ts`)
-      - `packages/tools/coding/src/{targets,hard-deny,protected-paths,index}.ts`
-      - `packages/tools/coding/src/agent/{delete,move,write,edit,effects}.ts`, `agent/language/intelligence.ts`, `agent/repository/path.ts`, `agent/index.ts`, `security/index.ts`
+      - `packages/tools/coding/src/paths.ts`: new (`expandCodingPath`, built from `targets.ts:128-130` and `agent/path-utils.ts`; `containCodingPath`, the shared resolver cache; `resolveToolPath`; `CodingToolRootsOptions`)
+      - `packages/tools/coding/src/{targets,hard-deny,index}.ts` (as executed, `protected-paths.ts` needed no change: it matches the relative paths the hook hands it)
+      - `packages/tools/coding/src/agent/{read,delete,move,write,edit,effects}.ts`, `agent/language/intelligence.ts`, `agent/repository/path.ts`, `agent/index.ts`, `security/{index,approval,native-sandbox}.ts`
+      - Callers of the retired export: `scripts/fixtures/e2e-coding-journey.mjs`, `src/__tests__/install-smoke.test.ts`
+      - Tests that pinned "no containment in the tool": `agent/__tests__/{read,write,edit,acp-operations}.test.ts`, `__tests__/{hard-deny,root-prefix-escape}.test.ts`, `security/__tests__/approval.test.ts`
       - Delete `packages/tools/coding/src/security/path-containment.ts`, `agent/mutation-path.ts` and their tests (moved into the new tests)
       - `packages/tools/coding/src/__tests__/containment-one-resolver.test.ts`: new
       - `scripts/compat-baseline/arnilo__prism-tools.txt`: removals attributed to this task; `scripts/retired-names.json` regenerated
       - `packages/hosts/host-builder/data/api.json`: regenerate
-      - `packages/tools/coding/README.md` (`:127`, `:338`, "Cost, security, and failure behavior"), `docs/coding-security.md`, `CHANGELOG.md`
+      - `packages/tools/coding/README.md` (`:188`, `:427-429`, "Cost, security, and failure behavior"), `docs/coding-security.md`, `CHANGELOG.md`
     - References:
       - tools-coding TC-S6; probe `probes/tools-coding/p9.ts`; REPORT §3.1; plans 241 (TC-S1, TC-S2) and 242 (TC-S3, TC-S4, TC-D4)
   - Test Cases to Write:
@@ -278,6 +608,27 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
     - `container_root_is_lexical`: with a `/workspace` root that does not exist on the host, `read src/a.ts` is allowed and `read ../etc/passwd` is denied.
     - `retired_coding_containment_exports_are_gone`: the retired-names sweep.
     - Tool conformance and `bun run --filter @arnilo/prism-agent test` stay green.
+    - As executed, also: `write_and_edit_outside_the_root_are_refused_without_the_hook` (`write ../x`, `edit ../out/v.txt`, a write, edit and read through the dir link) and `package_tools_contain_against_the_host_roots` (a package `write` into a `roots` entry lands; one outside is refused).
+  - Notes (executed 2026-12-10):
+    - **What changed.**
+      - `packages/tools/coding/src/paths.ts` (new): `expandCodingPath(name, value, cwd, hostReads)` (the `read` host variant fallbacks use the sync `resolveReadPath`, so `resolveReadPathAsync` is no longer used by the tool), `containCodingPath(path, roots, links, { final, mustExist })` over one module-level cache of kernel resolvers keyed on `links` plus the joined roots (at most 64; an entry is dropped when it answers `root_unresolvable`, so a worktree created after the first call is seen), and `resolveToolPath`, which expands, contains and maps a refusal to `path escapes workspace root: <input>` (`workspace root is missing or unreadable: <cwd>` for `root_unresolvable`, `path is a dangling link: <input>` for `dangling_link`).
+      - Hard-deny: the private realpath and lexical checkers are gone. The hook calls `containCodingPath` (`"lexical"` for `containment: "sandbox"`, else `"follow"`; `final: "nofollow"` for `delete` and `move`). For the protected lists it computes the path relative to every root that holds it (the roots' own resolved forms are cached per joined roots list), so nested roots keep "strictest match wins".
+      - Tools: `read`, `write`, `edit`, `delete` and `move` call `resolveToolPath` before their execution policy and act on the returned path. A tool with custom `operations` is contained lexically (`linksFor(operations)`), matching `read`'s old host/operations split. `delete` uses `{ final: "nofollow", mustExist: true }` (`not_found` keeps "No such file or directory"); `move` uses `nofollow` on both sides and `mustExist` on `from`. `read` does not use `mustExist`: a missing file still fails at `ops.access` with the old message. The language-intelligence `resolveWorkspaceFile` uses `final: "follow"` + `mustExist` and is also used by the rename edit at `intelligence.ts:635`. `effects.ts` reconciles through `resolveToolPath` (a missing path is `exists: false`, no more ENOENT parsing).
+      - **New public option (not in the plan).** A tool now contains against `cwd` only unless told otherwise, so the package's extra `roots` and skill directories had to reach the tools. `ToolsOptions` and the five tool option types gain `roots`; `ReadToolOptions` and `ToolsOptions` gain `readRoots: () => readonly string[]`. The package sets both on the host path (`roots` from config, `readRoots` from a new `createSkillRoots(() => prism.skills.list())`, extracted from `createCodingTargets`). Type export `CodingToolRootsOptions`.
+      - `resolveRepoPath` keeps its name and shape; its body calls `containCodingPath`. It keeps allowing a missing start path (the repository functions fail later with their own message), not `mustExist` as the plan said.
+      - `security/approval.ts` and `security/native-sandbox.ts` call the kernel `resolveContainedPath`; `validateCwdAndEnv` now returns the resolved cwd.
+    - **Behavior changes.** (1) A dangling final link is refused by the hook as well as the tool; before, the hook allowed `write dangling` and the tool replaced the link (`root-prefix-escape.test.ts` updated). (2) `createCodingTools(cwd)` no longer reads or writes outside `cwd` (absolute paths, `~/`); hosts pass `roots`. Four test files pinned the old reach and now assert the refusal and the `roots` opt-in. (3) The ACP tests now use client paths under `cwd`: an ACP client path outside the tool's `cwd` is refused. (4) A write through an in-root link reconciles as `completed` (before: `unknown`, because the old resolver kept the link path).
+    - **Findings for later tasks.**
+      - `grep`/`glob` start paths are still contained against `cwd` only, through `resolveRepoPath`, while the hook offers skill directories (and extra roots) to them. That gap predates this task (the old `resolveRepoPath` had the same root) → Further Actions.
+      - `packages/tools/work` still has its own `WorkSandboxFilesystem.assertPathInsideRoots` method (Task 5's scope). It is a member name, not the retired export, and the sweep does not flag it; Task 5 replaces it.
+      - The hook's 1000-decision budget (`hard_deny_decision_budget`, < 50 ms) is load-sensitive. A side-by-side run of the HEAD hook and this one in one process gave the same cost (old 45–80 ms, new 47–82 ms per 1000 at load average ~45). It passed alone and in the last full coding run.
+    - **Baseline diff (`arnilo__prism-tools.txt`, all this task):** removed `./coding assertPathInsideRoots`, `isPathInside`, `isPathInsideReal`; added `./coding CodingToolRootsOptions`; changed `DeleteToolOptions`, `EditToolOptions`, `MoveToolOptions`, `WriteToolOptions` (extend `CodingToolRootsOptions`), `ReadToolOptions` (also `readRoots`), `ToolsOptions` (`roots`, `readRoots`). `arnilo__prism.txt` unchanged by this task. `bun scripts/release.mjs gate` is green.
+    - **Budgets.** Kernel `packedBytes` 1548466 → 1549237, `unpackedBytes` 5086800 → 5089249, `sourceLines` 48868 → 48880, dated reasons in `scripts/budgets.json`. The lines are Task 3's last `src/node/contained-path.ts` edit (17:10, after its 17:06 measurement); the bytes add this task's `CHANGELOG.md` and `docs/coding-security.md` text. No tools-package budget moved.
+    - **Sweep.** `bun scripts/retired-names.mjs --generate` adds `assertPathInsideRoots` (from `@arnilo/prism-coding-security`, `-coding-tools`, `-tools`) and `isPathInsideReal` (adds `@arnilo/prism` too). `isPathInside` stays live (the kernel still exports it). `bun scripts/retired-names.mjs`: 0 hits in 2266 files. `docs/coding-security.md:23` now names the kernel resolver.
+    - **Regenerated.** `packages/hosts/host-builder/data/{api,errors}.json`.
+    - **Checks.**
+      - Green: `bun run typecheck`; `bun test packages/tools/coding` (759 pass); `bun run --filter @arnilo/prism-agent test`; approval, delegate, mcp-server, work `package.test.ts`, `phase20-security`, `phase9-conformance`, `tools-bundle` (217 pass); `retired-names.test.mjs`, host-builder, `public-export-contract`, `budget-gate.test.mjs` (145 pass); `e2e-coding-journey.test.mjs` (after the fixture accepts the tool's own refusal); `install-smoke.test.ts` and `e2e-full-surface.test.mjs` (20 pass); `docs.test.ts`; biome on every file this task changed.
+      - Red, not this task: `scripts/phase20-freeze.test.mjs` (retired from the chain by plan 057; it names `packages/work-tools`); biome import-order findings in coding test files this task does not touch (a `biome check --write` over the directory reformatted 18 of them; those edits were reverted).
   - Documentation/Wiki Assessment:
     - Public API or behavior impacted: yes — exports removed; tools enforce containment without the hook
     - Docs pages to create/edit:
@@ -287,7 +638,8 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 5: Work tools contain every path, and uploads read only contained, hash-checked files
+- [x] Task 5: Work tools contain every path, and uploads read only contained, hash-checked files
+  - **Amended by Task 1 (2026-12-10).** `readUploadBytes` is internal (it has no baseline entry), so the "host code may call directly" clause and its baseline line are dropped. Only `WorkSandboxFilesystem` changes in the baseline. Office tools gain the `ERR_PRISM_WORK_INPUT` code; today they return a plain `TypeError` message (`office.ts:40-43`). `rootKind` is new on `WorkSandbox` (`sandbox/composition.ts:60-66`), which is set by `asFilesystem` (`:171-175`), and on `WorkSandboxFilesystem`. Corrected lines: schemas `m365-tools.ts:199` and `gws-tools.ts:199`; HTTP hash checks `microsoft365-http.ts:317-318`; setup default `src/index.ts:301`.
   - Acceptance Criteria:
     - Functional:
       - `resolveSandboxPath` (`packages/tools/work/src/tools/filesystem.ts:12-21`) calls the kernel resolver with `roots: [filesystem.root]`, `links: "follow"`, and returns the resolved `path`. `WorkSandboxFilesystem.assertPathInsideRoots` is removed: every backend gets containment from the resolver, not from an optional member. A backend whose root is not a host path (a remote sandbox) sets `rootKind: "remote"`, which selects `links: "lexical"`.
@@ -295,7 +647,7 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
       - TW-S2 scenario: with `root/link -> ../outside`, `office_generate {outputPath:"link/escaped.docx"}` returns `ERR_PRISM_WORK_INPUT` "path escapes the configured root" and writes nothing; `office_parse {path:"link/escaped.docx"}` is refused the same way; `*_file_get {destPath}` and `sandboxPath` uploads likewise.
       - TW-S3: `filePath` leaves the model-facing parameters of `m365_file_draft_upload` and `gws_file_draft_upload` (`m365-tools.ts:191`, `gws-tools.ts:191`); the model names a host file only as `sandboxPath` (contained under `root`) or an `artifact`. A draft built from `sandboxPath` without an artifact store records the resolved, contained `filePath` and its `contentHash`, as today (`tool-helpers.ts:98-102`).
       - At execution, the CLI adapters (`microsoft365.ts:150-161`, `google-workspace.ts:229-236`) re-resolve the draft's `filePath` through the resolver, read it with the byte cap, check `assertContentHash`, write the verified bytes to a private `0600` temp file, and pass that temp file to the vendor binary; the temp file is removed after the call. A changed file fails with `ERR_PRISM_WORK_DRAFT_DIGEST` and sends nothing. The HTTP adapters already check the hash (`microsoft365-http.ts:294`, `google-workspace-http.ts:287`); they also re-resolve the path.
-      - `readUploadBytes` (`file-bytes.ts:62-81`), which host code may call directly, takes the filesystem and resolves `filePath` through it; a call with no filesystem refuses `filePath`.
+      - `readUploadBytes` (`file-bytes.ts:59-81`, internal) takes the filesystem and resolves `filePath` through it; a call with no filesystem refuses `filePath`.
     - Performance: One resolve per path argument; one extra temp-file write per CLI upload (bounded by the existing upload byte cap).
     - Code Quality: The work package has no containment code of its own; the optional `assertPathInsideRoots` member is deleted with no alias.
     - Security: A symlink in the root (from a checked-out repo or from `work_exec`) can no longer carry a read or write outside it; an injected instruction can no longer draft an upload of `~/.aws/credentials`; a file changed after approval is not sent.
@@ -318,7 +670,8 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
       - `packages/tools/work/src/tools/{filesystem,local-filesystem}.ts`
       - `packages/tools/work/src/connectors/{tool-helpers,file-bytes,microsoft365,google-workspace,microsoft365-http,google-workspace-http,m365-tools,gws-tools}.ts`
       - `packages/tools/work/src/__tests__/path-containment.test.ts`, `src/connectors/__tests__/upload-source.test.ts`: new
-      - `scripts/compat-baseline/arnilo__prism-tools.txt` (`./work`: `WorkSandboxFilesystem` changes, `readUploadBytes` signature): regenerate, diff in the note
+      - As executed, also: `src/index.ts` (the package passes its `root` filesystem to both CLI adapters), `src/sandbox/composition.ts` (`WorkSandbox.rootKind`; `asFilesystem` builds a plain filesystem object), and the fixtures that pinned a fake `/workspace`/`/sandbox` root or a raw host `filePath`: `tools/__tests__/office-tools.test.ts`, `connectors/__tests__/{microsoft365-http,google-workspace-http}.test.ts`
+      - `scripts/compat-baseline/arnilo__prism-tools.txt` (`./work`: `WorkSandboxFilesystem` changes): regenerate, diff in the note
       - `packages/hosts/host-builder/data/api.json`: regenerate
       - `packages/tools/work/README.md`, `CHANGELOG.md`
     - References:
@@ -330,6 +683,30 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
     - `upload_tools_offer_no_file_path`: the two tool schemas have no `filePath`; a call with it fails schema validation.
     - `cli_upload_sends_a_verified_private_copy`: change the source after approval → `ERR_PRISM_WORK_DRAFT_DIGEST`, the fake CLI is not spawned; unchanged → the fake CLI receives a `0600` temp path that is gone after the call.
     - `read_upload_bytes_without_filesystem_refuses_file_path`.
+  - Notes (executed 2026-12-10):
+    - **What changed.**
+      - `tools/filesystem.ts`: `resolveSandboxPath` refuses an absolute path, then calls the new `containSandboxPath`, which runs `resolveContainedPath(path, { roots: [root], links: rootKind === "remote" ? "lexical" : "follow" })` and returns the resolved `path`. Every refusal is `WorkToolError("ERR_PRISM_WORK_INPUT", "path escapes the configured root")`. `containSandboxPath` also accepts an absolute path, for re-resolving a draft's recorded `filePath`. `WorkSandboxFilesystem.assertPathInsideRoots` is deleted, and `rootKind?: "host" | "remote"` is added.
+      - `tools/local-filesystem.ts`: reads open `O_RDONLY|O_NOFOLLOW`; writes open `O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW` through a file handle (before: `fs.writeFile`, which follows links). The filesystem reports `rootKind: "host"`.
+      - `tools/office.ts`: `errorResult` carries the `WorkToolError` code, so office refusals return `error.code: "ERR_PRISM_WORK_INPUT"`.
+      - `sandbox/composition.ts`: `WorkSandbox` gains `rootKind`. `asFilesystem` returns a plain `{ root, rootKind, readFile, writeFile }` instead of casting the sandbox.
+      - `connectors/file-bytes.ts`: `readUploadBytes(args, bodies, maxBytes, signal, filesystem?)` re-resolves `filePath` through `containSandboxPath` and reads it with `filesystem.readFile` under the cap (a "byte cap" error maps to `ERR_PRISM_WORK_LIMIT`). With no filesystem, `filePath` is refused. `createReadStream` and `readChunks` are gone. The new `withVerifiedUploadCopy(args, { bodies, filesystem }, maxBytes, signal, run)` reads the source, runs `assertContentHash`, writes the bytes to `mkdtemp(prism-work-upload-*)/<basename>` with mode `0600` and flag `wx`, calls `run(copyPath)`, and removes the directory in `finally`.
+      - CLI adapters (`microsoft365.ts`, `google-workspace.ts`): `runOp` checks the op is allowed. For `file.add` it calls `withVerifiedUploadCopy` before any CLI call, including `ensureReady`'s `version`, and runs the CLI with `filePath` replaced by the copy. The CLI body moved into a private `runCli`, and the adapter object is a `const adapter` returned at the end. HTTP adapters: `uploadFile` passes `options.filesystem` to `readUploadBytes`. All four adapter option types gain `filesystem?: WorkSandboxFilesystem`.
+      - Upload tools: `filePath` is removed from both schemas and descriptions. `sourceCount` throws `ERR_PRISM_WORK_INPUT` on `filePath`, so a host running with schema validation off is refused too. `fileDraftPayload` lost its raw-`filePath` branch.
+      - `src/index.ts`: `buildConnectors` takes the `root` filesystem and passes it to both CLI adapters.
+    - **Behavior changes beyond the plan text.** (1) The CLI adapters can now upload an `artifact` source: `withVerifiedUploadCopy` reads it from `bodies` and writes the copy under the artifact's `name`. Before, the CLI argv required `filePath`. (2) A `WorkSandbox` whose `root` is a container path and that does not set `rootKind: "remote"` now refuses every path (`root_unresolvable` → "path escapes the configured root"). Before, it was contained lexically. This is fail-closed by design. Hosts with container sandboxes set `rootKind: "remote"`.
+    - **Baseline diff (`arnilo__prism-tools.txt`, all this task, 8 rows):**
+      - Changed: `./work WorkSandbox` and `./work/sandbox WorkSandbox` gain `rootKind`.
+      - Changed: `./work/connectors` `GoogleWorkspaceCliAdapterOptions`, `GoogleWorkspaceHttpAdapterOptions`, `Microsoft365CliAdapterOptions` and `Microsoft365HttpAdapterOptions`, plus the same two CLI types under `./work/connectors/google-workspace` and `./work/connectors/microsoft365`, gain `filesystem`.
+      - `WorkSandboxFilesystem` has no row of its own (it is not exported by name), so the `assertPathInsideRoots` removal does not appear in the baseline. It is recorded in `CHANGELOG.md` Removed.
+      - The gate classes every row as additive. `arnilo__prism.txt` did not move.
+    - **Sweep.** `bun scripts/retired-names.mjs`: 0 hits in 2266 files. No public export was retired: `readUploadBytes` and `resolveSandboxPath` are internal, and the member removal is not a name the sweep tracks.
+    - **Regenerated.** `packages/hosts/host-builder/data/{api,errors}.json`.
+    - **Docs.** `packages/tools/work/README.md` "Security and cost" has two bullets: containment, and upload sources with the verified copy. `CHANGELOG.md` `[Unreleased]` has a Security entry (breaking for the upload schema) and a Removed entry.
+    - **Checks.**
+      - Green: `bun run typecheck` (all workspaces and examples); `bun test packages/tools/work` (342 pass, including the 12 new tests); `tools-bundle`, `phase9-conformance` and `phase20-security` (15 pass); host-builder and `e2e-full-surface` (83 pass); `bun scripts/retired-names.mjs`; biome on every file this task changed.
+      - The reader timing tests (`document-reader` envelope/fuzz) time out under load average 50+ and pass on re-run.
+      - **Red, not this task:** `bun scripts/release.mjs gate` fails only on the kernel budget: `sourceLines` +33, `packedBytes` +988, `unpackedBytes` +2978. The 33 lines are an uncommitted `src/input.ts` change (`textBesideValue`/`valueCarriesText`, with `src/__tests__/tool-result-content.test.ts`), made at 17:49 by another session and outside plan 253. The bytes are that change plus this task's `CHANGELOG.md` entries. `scripts/budgets.json` was not rebaselined here: whoever owns the `src/input.ts` change rebaselines with its reason, and this task's ~2 KB of changelog text rides along.
+    - **Findings for later tasks.** None invalidates Tasks 6–15. A host that builds the connector adapters directly (not through the package) must now pass `filesystem` to upload by `filePath`. Without it, only `artifact` sources work.
   - Documentation/Wiki Assessment:
     - Public API or behavior impacted: yes — a tool parameter removed, a filesystem interface member removed, upload execution reads a verified copy
     - Docs pages to create/edit:
@@ -338,7 +715,8 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 6: Driver overlays never write through a link and never replace a worktree file
+- [x] Task 6: Driver overlays never write through a link and never replace a worktree file
+  - **Amended by Task 1 (2026-12-10).** Owner decision 2026-12-10: one live overlay per path per worktree. A second `RunDirectory` overlaying a path that exists, including one another live run created, fails `overlay_conflict`. The same directory re-overlaying a path it created rewrites it. `materialize.test.ts:32-33` and `git-exclude.test.ts:40-41` overlay an existing path today, so they are rewritten (the per-owner exclude test uses distinct paths), and `concurrent_overlay_of_a_live_path_conflicts` is added. Adapters overlay `.agents/*` paths (`examples/adapters/workspace-config.ts:88-106`) that repos commonly track. The `overlay_conflict` message names the path, and `docs/drivers.md` (a prose code list at `:230-233`, not a table; overlay prose `:125`) says to untrack the path or bind a worktree. `MaterializeFs` gains `realpath` (Task 3). The caller is `driver-process/src/driver.ts:208`.
   - Acceptance Criteria:
     - Functional:
       - `RunDirectory.overlay` (`src/driver-kit/materialize.ts:68-83`) resolves each overlay path with the kernel resolver (`roots: [worktree]`, `links: "refuse"`, `fs` from `MaterializeFs`). A symlink anywhere between the worktree and the file fails the overlay with `DriverError("profile_invalid", "overlay path passes through a symbolic link: <rel>")` before anything is written.
@@ -367,7 +745,8 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
       ```
     - Files to Create/Edit:
       - `src/driver-kit/materialize.ts`, `src/driver-kit/errors.ts`
-      - `src/__tests__/driver-kit-materialize.test.ts` (or the existing materialize test file; tentative name)
+      - `src/driver-kit/__tests__/materialize.test.ts` (the existing materialize test file) and `src/driver-kit/__tests__/git-exclude.test.ts` (per-owner test on distinct paths)
+      - `scripts/budgets.json`: kernel packed/unpacked/source-line ceilings rebaselined with a dated reason
       - `scripts/compat-baseline/arnilo__prism.txt` (`./driver-kit` `DriverErrorCode` literal gains `overlay_conflict`): regenerate, diff in the note
       - `packages/hosts/host-builder/data/errors.json`: regenerate
       - `docs/drivers.md`, `CHANGELOG.md`
@@ -380,6 +759,22 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
     - `failed_overlay_rolls_back_written_files_and_exclude`.
     - `dispose_removes_only_created_files`.
     - The driver-process suite and `bun examples/adapters/conformance.ts` stay green.
+  - Notes (executed 2026-12-10):
+    - **What changed.**
+      - `src/driver-kit/materialize.ts`: the string-only `contain` is gone. One `contain(resolver, rel, kind)` keeps the input check (empty, absolute, `..`) and then resolves through `createContainedPathResolver({ roots: [root], links: "refuse", fs })`, with `fs` built from `MaterializeFs` (`lstat`, `realpath`). Both `writeFile` (run directory) and `overlay` (worktree) use it. `link_refused`/`dangling_link` → `profile_invalid: <kind> path passes through a symbolic link: <rel>`; `outside_roots` → the old "must stay inside their root" message; anything else → `<kind> path cannot be resolved`.
+      - `overlay` plans every file before writing any. A path that exists and that this directory did not create fails `overlay_conflict` naming the path. A path this directory created (an earlier overlay call, or an earlier entry of the same call) is rewritten, and the last content wins. New files are written with `flag: "wx"`, so a file or link that appears between plan and write is `EEXIST` → `overlay_conflict`. On any failure, the files written in this call are removed and no exclude block is written. Exclude lines use the resolver's `relative`, which is computed from the realpath root.
+      - `dispose` removes only files recorded as created (a `Set` per run directory), so a tracked file is never deleted. Directories created by `mkdir -p` are still left behind, as before.
+      - `src/driver-kit/errors.ts`: `DriverErrorCode` gains `overlay_conflict`.
+      - Tests (`src/driver-kit/__tests__/materialize.test.ts`): `overlay_refuses_a_linked_target` (p5 KP-S4; the outside file stays unchanged and the link stays in place), `overlay_refuses_a_linked_parent_directory` (it also covers a dangling final link), `overlay_refuses_an_existing_tracked_file` (p5 KP-3), `failed_overlay_rolls_back_written_files_and_exclude` (a plan-time refusal writes nothing; an injected race on `writeFile` exercises the `wx` path and its rollback), `dispose_removes_only_created_files`, `concurrent_overlay_of_a_live_path_conflicts`, and `run_directory_write_refuses_a_link`. `overlay_writes_exclude_and_cleans_up` now asserts that the same directory's re-overlay rewrites the content. In `git-exclude.test.ts`, `exclude_blocks_are_per_owner` overlays distinct paths.
+    - **Findings for later tasks.**
+      - Task 7 (host-builder install) can use the same pattern: resolve every file with `links: "refuse"`, plan before writing, create with `wx`, and remove only what this install created.
+      - The resolver's `"refuse"` walk follows links above the root, so a worktree path that is itself a symlink, or that sits under one (for example macOS `/tmp`), still works.
+    - **Baseline diff (this task):** `arnilo__prism.txt` `./driver-kit DriverErrorCode` gains `"overlay_conflict"`. The other lines in the uncommitted baseline diff belong to Tasks 3–5. `bun scripts/release.mjs gate` is green.
+    - **Budgets (`scripts/budgets.json`, dated reasons):** kernel packedBytes 1550332 → 1552004, unpackedBytes 5092447 → 5097577, sourceLines 48913 → 48956.
+    - **Regenerated.** `packages/hosts/host-builder/data/{api,errors}.json`.
+    - **Sweep.** No public name retired (`contain` was module-private), so no sweep was needed.
+    - **Docs.** `docs/drivers.md` covers the link refusal, `overlay_conflict` with its remedy (untrack the path or bind a worktree), the rewrite rule, rollback and created-only dispose, and adds `overlay_conflict` to the error-code list. `CHANGELOG.md` `[Unreleased]` has a Security entry.
+    - **Checks (all green):** `bun test src/driver-kit` (75 pass); driver-process suite (139 pass, `--timeout=60000`); `bun examples/adapters/conformance.ts` (all three adapters, `materialization`/`strict_isolation` passed); `bun run typecheck`; `public-export-contract`, host-builder and `budget-gate` suites (138 pass); biome lint and format on the touched files.
   - Documentation/Wiki Assessment:
     - Public API or behavior impacted: yes — a new driver error code; overlays refuse links and existing files
     - Docs pages to create/edit:
@@ -388,7 +783,8 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 7: `prism-host-builder install` contains every file it writes or removes
+- [x] Task 7: `prism-host-builder install` contains every file it writes or removes
+  - **Amended by Task 1 (2026-12-10).** `ERR_PRISM_HOST_BUILDER_INSTALL_ROOT` already exists (`host-builder/src/errors.ts:16,28`), so it is reused, not added. The plan-then-apply order exists (`install.ts:340-370`); the per-file paths join the planning step.
   - Acceptance Criteria:
     - Functional:
       - `install.ts`'s private `containedPath` is replaced by `resolveContainedPathSync` (`links: "follow"`) for the skill directory and the config files, as today, and is also applied to every path `applySkill` writes (`writeAtomic(join(plan.dir, file.path), …)`, `:222-223`) and removes (`rmSync(join(plan.dir, path))`, `:221`, with `final: "nofollow"` so a stale link is removed as a link), and to every path `diskHash` reads (`:172-184`).
@@ -421,6 +817,21 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
     - `stale_removal_does_not_follow_a_link`.
     - `in_project_link_is_followed`: a skill directory linked to another directory inside the project installs.
     - `refusal_writes_nothing`: the outside and inside trees are byte-identical after the failure.
+  - Notes (executed 2026-12-10):
+    - **What changed.**
+      - `packages/hosts/host-builder/src/install/install.ts`: the private `containedPath` and `isInside` are gone. One `contain(rootReal, rel, final)` calls `resolveContainedPathSync(rel, { roots: [rootReal], final })` (`links: "follow"`) and returns the path to act on. A refusal throws `ERR_PRISM_HOST_BUILDER_INSTALL_ROOT`: `outside_roots` → `<rel> resolves outside the project root <root>`; `dangling_link` → the old "does not resolve" message; any other reason → `cannot be resolved inside the project root (<reason>)`.
+      - `planSkill(rootReal, skillRel, files, stamp, force)` now resolves every path the apply step touches. That covers the skill directory, the stamp it reads, each file a stamp lists for `diskHash` (`final: "nofollow"`, so a listed link still counts as "modified", as before), each file and the stamp it writes, and each stale path it removes (`final: "nofollow"`, so a stale link is removed as the link). It returns `writes`/`removes` as resolved paths. `applySkill` only runs `rmSync`/`writeAtomic` on those paths, and `writeAtomic` puts its temp file beside the resolved path. The MCP config and `duplicateNote`'s sibling directory and stamp go through `contain` too. The root is `realpathSync.native(options.root)` (the Task 3 finding).
+      - All refusals happen during planning, before the config plan and before any write, so a refused install changes nothing. The new stamp is built in `installHostBuilder` and passed in.
+      - Tests (`src/__tests__/install.test.ts`): `install_refuses_a_linked_references_directory` (the probe), `stale_removal_does_not_follow_a_link`, `in_project_link_is_followed` and `refusal_writes_nothing`. `stale_removal_does_not_follow_a_link` covers two cases: a stale entry under a linked-out directory is refused even with `--force`, and a stale entry that is itself a link to an outside file is removed as the link under `--force` while the target stays. `refusal_writes_nothing` compares byte snapshots, including link targets, of the project and the outside directory. Against the HEAD installer, 3 of the 4 fail; `in_project_link_is_followed` passes both before and after, as expected.
+    - **Probe.** `bun code-reviews/2026-12-05-non-memory/probes/host-builder-app/install-probe.ts` now prints `refused: ERR_PRISM_HOST_BUILDER_INSTALL_ROOT .claude/skills/prism-host-builder/references/choosing.md resolves outside the project root …`. Before, it reported `upgraded` and wrote seven files outside the project.
+    - **Findings for later tasks.**
+      - Plan 266 (host-builder): `lookup/docs.ts:45-60` and `check/targets.ts:32-42` still realpath the target and then check it with a lexical `isPathInside`. Both open the path they checked, so neither is a defect. They are read-only and outside this task's scope. Plan 266 may move them onto `resolveContainedPathSync` if it touches those files.
+      - The errors index picks one sample message per code, so `ERR_PRISM_HOST_BUILDER_INSTALL_ROOT`'s sample is now the `cannot be resolved` template. This is cosmetic.
+    - **Baseline/budgets.** No export moved: `installHostBuilder`'s signature is unchanged and every changed function is module-private. `api.json` is byte-identical after regeneration.
+    - **Regenerated.** `packages/hosts/host-builder/data/errors.json` (new message templates; it also picks up a `docs/drivers.md` link from Task 6). `api.json` is unchanged.
+    - **Sweep.** No public name was retired, so no sweep was needed.
+    - **Docs.** `packages/hosts/host-builder/README.md` "Boundaries" bullet; `packages/hosts/CHANGELOG.md` `[Unreleased]`; `CHANGELOG.md` `[Unreleased]` Security.
+    - **Checks (all green):** `bun test packages/hosts/host-builder` (82 pass, 24 in `install.test.ts`); the probe; `bun run typecheck`; biome check on both touched source files.
   - Documentation/Wiki Assessment:
     - Public API or behavior impacted: yes — a refusal on linked paths
     - Docs pages to create/edit:
@@ -429,7 +840,8 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 8: The wiki reads only its own source extracts
+- [x] Task 8: The wiki reads only its own source extracts
+  - **Amended by Task 1 (2026-12-10).** Corrected lines: `putSource` `:470-478` (it also writes `source.json` at `join(root, dirname(path))`, so the rule guards the write too) and `sourceText` `:479-483`. Source ids are 12-hex `wikiSourceId(dirname(path))` values (`store.ts:105`) in `<timestamp>-<slug>` directories, so fixtures use a valid id, not `src-1`/`x`. The resolver root is the store root that `record.path` is relative to; `sourceRoot` may differ (`port.ts:796`). Plan 222 is unexecuted, so the note applies.
   - Acceptance Criteria:
     - Functional:
       - `loadSources` (`packages/knowledge/wiki/src/store.ts:409-436`) accepts a `source.json` only when its `path` equals `sources/<dir>/extract.md` for the directory it was read from and `id` matches `SOURCE_ID`; any other `path` skips the record with one `warn` per load naming the directory (not the path value).
@@ -449,12 +861,14 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
       - Exact path shape at load and put, plus a contained read.
     - API Notes and Examples:
       ```json
-      { "id": "src-1", "path": "sources/src-1/extract.md", "title": "…" }
+      { "id": "<wikiSourceId('sources/20261210-120000-notes')>", "path": "sources/20261210-120000-notes/extract.md", "title": "…" }
       ```
     - Files to Create/Edit:
       - `packages/knowledge/wiki/src/store.ts`
       - `packages/knowledge/wiki/src/__tests__/store-sources.test.ts`: new
-      - `packages/knowledge/wiki/README.md`, `CHANGELOG.md`
+      - `packages/knowledge/wiki/src/extension.ts`: passes `warn` to the store (`status.note("warn", …)`)
+      - `packages/knowledge/wiki/README.md`, `packages/knowledge/CHANGELOG.md`, `CHANGELOG.md`
+      - `scripts/compat-baseline/arnilo__prism-knowledge.txt`, `packages/hosts/host-builder/data/api.json`, `scripts/budgets.json`
     - References:
       - stores-knowledge SK-S3 (rated LIKELY: how much source text reaches the model was not verified; the read itself is confirmed by code); REPORT §3.1; plan 222
   - Test Cases to Write:
@@ -462,6 +876,17 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
     - `put_source_refuses_dot_dot`.
     - `linked_extract_outside_the_wiki_is_not_read`.
     - The wiki suite stays green.
+  - Notes (executed 2026-12-10):
+    - **What changed.**
+      - `packages/knowledge/wiki/src/store.ts`: one module-private `sourceDirOf(path)` returns `<dir>` only for `sources/<dir>/extract.md`, where `<dir>` is one segment (no `/` or `\\`, not `.` or `..`), and `undefined` otherwise. `loadSources` keeps a record only when `sourceDirOf(entry.path) === dir`, the directory it was read from. Skipped directories are collected, and one `warn` per load names them (JSON-quoted, each cut to 80 characters), never the path value. `putSource` uses the same function, which also guards its `source.json` write at `join(root, dirname(path))`. `sourceText` makes one `resolveContainedPath(record.path, { roots: [root], links: "follow", mustExist: true })` call and reads the returned `path`, or returns `undefined` on any refusal.
+      - `createMarkdownWikiStore` gains an optional `warn?: (message: string) => void`. The store had no logger, so this is how "one `warn` per load" reaches the host. `extension.ts` passes `prism.status.note("warn", message)`. Hosts that build the store directly (`apps/prism-agent/src/scenarios/ontology-memory.ts`, `examples/memory-and-wiki.ts`) need no change.
+      - The `id` check stays `SOURCE_ID` (12 hex), as the criteria say. It is not bound to `wikiSourceId("sources/<dir>")`: the path rule already stops a record reading another directory's extract. A record can still claim another source's id, and the later directory in sort order wins in the map, as before. That is a citation-identity question, not a file read, so it is left for plan 222.
+    - **Tests** (`src/__tests__/store-sources.test.ts`, new, 6): `reads_its_own_extract`, `traversal_path_in_source_json_is_skipped` (the scenario; also checks one warning that names the directory and not the path), `a_path_into_another_source_directory_is_skipped` (another source's directory and `sources/third/../other/extract.md`; one warning for two skips), `put_source_refuses_dot_dot` (`sources/../../x`, `sources/..`, a nested directory, an absolute path and an empty segment), `linked_extract_outside_the_wiki_is_not_read`, and `linked_source_directory_outside_the_wiki_is_not_read`. Against the old store, 5 of the 6 fail; `reads_its_own_extract` passes both before and after. Fixtures use a `<timestamp>-<slug>` directory and `wikiSourceId`, per the Task 1 amendment.
+    - **Baseline diff (this task):** `arnilo__prism-knowledge.txt` `./wiki createMarkdownWikiStore` gains `readonly warn?: (message: string) => void` (additive, experimental, not gated). The other rows in the uncommitted `arnilo__prism.txt`/`arnilo__prism-tools.txt` diffs belong to Tasks 3–5. `api.json` was regenerated (`bun scripts/host-builder-index.mjs`; `--check` reports it fresh). This task's change to it is the `createMarkdownWikiStore` signature line.
+    - **Budgets (`scripts/budgets.json`, dated reasons):** kernel `packedBytes` 1552004 → 1552505 and `unpackedBytes` 5097577 → 5099107. No kernel source changed. The growth is root `CHANGELOG.md` text, which ships in the kernel tarball: Task 7's host-builder Security entry (Task 7 did not rebaseline, and the gate was red on it before this task, +202/+628) plus this task's wiki entry. `bun scripts/release.mjs gate` is green.
+    - **Sweep.** No public name was retired. `bun scripts/retired-names.mjs`: 0 hits.
+    - **Plan 222.** It is unexecuted, so a dated review-input note sits above its Objectives. Its tasks are unchanged.
+    - **Checks (all green):** `bun test packages/knowledge` (206 pass, 4 skip); `host-builder-kit`, `retired-names.test.mjs` and `packages/hosts/host-builder` (104 pass); `bun run typecheck`; `bun scripts/release.mjs gate`; `bun scripts/host-builder-index.mjs --check`; biome check on the three touched source files.
   - Documentation/Wiki Assessment:
     - Public API or behavior impacted: yes — malformed sources are skipped
     - Docs pages to create/edit:
@@ -470,7 +895,8 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 9: Authority-granting config comes only from host or user scope
+- [x] Task 9: Authority-granting config comes only from host or user scope
+  - **Amended by Task 1 (2026-12-10).** The rule fires when the **project layer sets the key** (per-key `manifestScopes` plus the project layer's own keys), not when the resolved source is `"project"`. This closes the case where a host sets part of an object key, the project sets another part, and the deep merge reports source `"host"` (`config.ts:55-63,133-142`). `checkConfig` (`maintain.ts:122-134`) must pass `manifestScopes`, or `--user` values would be refused. `config_scope_denied` is added to `ManifestConfigErrorCode` (`manifest/errors.ts:4-7`). `prism config` defaults to project scope (`cli-manifest.ts:100`), so the refusal names `--user`. The position check must not go through the compiled-node cache (`schema.ts:190-191,276`). The conformance check takes a sample value per marked key from its schema `default` or `examples[0]`, and a marked key with neither fails. The "broken resolver stub" test becomes `conformance_needs_a_sample_for_each_marked_key`. Deleting MCP's provenance branch makes **user-scope** `trusted` effective, which the CHANGELOG says. The only project-scope use is `mcp/src/__tests__/package.test.ts:145-174`, which changes to a refusal. The key list below is the owner-approved one (2026-12-10), storage locations included.
   - Acceptance Criteria:
     - Functional:
       - **Schema keyword.** A top-level property of a package config schema may declare `"x-prism-authority": true`. The schema checker accepts it only as a boolean on a direct child of the root `properties` (a nested use fails with `config_schema_unsupported`, because provenance is tracked per top-level key, `src/packages/config.ts:133-142`).
@@ -478,7 +904,26 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
       - **Write rule.** `configure` (`src/manifest/maintain.ts:147-165`) runs the same check, so `prism config <name> <key>=<value> --project` for a marked key fails with `ManifestError("config_scope_denied", …)` and the project manifest is not written.
       - **Kernel docs.** `docs/packages.md` (config schema section, beside `x-prism-secret`, `:439-476`) states the rule: fields that grant authority — allow-lists, trust lists, approval modes, sandbox and guard switches, roots, egress allowances, credential env maps — come only from host or user scope, never from the project directory, and a package marks them `x-prism-authority`. `docs/host-security.md` ("Extension and configuration notes") and `docs/manifest.md` (project scope) state what a project manifest can and cannot set.
       - **Conformance.** `packageConformance` (`src/testing/package-conformance.ts:24-30`) gains the check `authority_fields_refused_from_project`: for each marked key, it resolves the package's config with that key supplied in a project-scope manifest layer and expects `config_scope_denied`; with the key from a user-scope layer it expects success. A package with no marked key passes trivially.
-      - **Shipped packages.** Task 1 (e) fixes the list; the starting list, to be marked in this task: coding `root`, `roots`, `sandbox`, `guard`, `commandRules`, `egress`, `shell`, `readOnly` (`packages/tools/coding/src/config.ts:177-310`); approval `mode`, `roots`, `rules` (`packages/extensions/approval/src/config.ts:34-41`); governance `rules` and policy sources (`packages/extensions/governance/src/config.ts:148`); mcp `trusted`, `allow`, `allowedOrigins` (`packages/extensions/mcp/src/config.ts:164-186`); model-router `allow`; web `domains`; browser's network allowances; work `root`, `connectors`; openapi `specs`; context-files `root`/`roots`; RAG's remote-model and loopback allowances. Each marked key's README Configuration row says "host or user scope only".
+      - **Shipped packages** (list fixed by Task 1 (e); owner decision 2026-12-10: every key that runs a command, widens access, or decides where secrets or state are read or written, storage locations included). Lines are today's:
+        - coding (`packages/tools/coding/src/config.ts:221-404`): `root`, `roots`, `readOnly`, `shell`, `language`, `checks`, `sandbox`, `e2b`, `sandboxLimits`, `guard`, `ceilings`, `workspace`, `commandRules`, `protectedPaths`, `egress`
+        - approval (`packages/extensions/approval/src/config.ts:43-50`): `mode`, `roots`, `rules`
+        - governance (`packages/extensions/governance/src/config.ts:147-189`): `default`, `rules`, `opa`, `audit`, `hooks`, `require`, `identity`
+        - mcp (`packages/extensions/mcp/src/config.ts:183-186`): `allow`, `trusted`; `servers` is not marked (the trust prompt covers it), and `allowedOrigins` is per server
+        - model-router: `allow`, `candidates`, `budgets`, `residency`
+        - web: `domains`, `fetch`, `searxng`, `obscura`
+        - browser: `executablePath`, `allowOrigins`, `containedProxy`, `directEgress`, `allowLoopback`, `allowPrivateHosts`, `uploadRoots`, `quarantine`, `cdp`
+        - work: `root`, `work`, `connectors`, `reader`, `env`
+        - openapi: `specs`
+        - context-files: `root`, `globalRoot`, `trustedRoots`, `skills`
+        - RAG: `reranker`, `sources`, `store`, `scope`
+        - driver-process: `binary`, `args`, `cwd`
+        - computer-use: `command`, `args`, `approved`
+        - delegate: `children`, `agentsRoot`, `defaultInherit`
+        - guardrail-packs: `packs`
+        - keyring: `backend`, `file`
+        - store-sqlite: `path`; store-jsonl: `dir`
+        - memory-system: `ltm` (amended in execution 2026-12-10: `ltm.root`/`ltm.allow` are nested under the top-level `ltm` component, and provenance is per top-level key, so the whole `ltm` key is marked)
+        Each marked key's README Configuration row says "host or user scope only".
       - **MCP.** The package's own provenance branch (`packages/extensions/mcp/src/package.ts:211-216`, "trusted MCP fingerprints from project manifest are ignored") is deleted: a project-scope `trusted` now fails the load through the kernel rule. `trust.ts:141-142` (servers from the project prompt for trust) is unchanged: `servers` is not an authority field, and its prompt is how a project server is trusted.
     - Performance: One pass over the top-level keys after validation.
     - Code Quality: One kernel rule, enforced at load and at write, tested by the conformance kit; no package keeps its own provenance check for an authority field.
@@ -524,9 +969,30 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
     - `user_code_and_host_scope_authority_key_is_allowed`.
     - `nested_authority_keyword_is_unsupported`.
     - `prism_config_project_refuses_authority_key_before_writing`: the manifest file's bytes are unchanged.
-    - `conformance_flags_a_package_that_ignores_the_rule`: a fixture package whose marked key is read from a project layer by a broken resolver stub fails `authority_fields_refused_from_project`.
+    - `conformance_needs_a_sample_for_each_marked_key`: a fixture package with a marked key that has no `default` or `examples` fails `authority_fields_refused_from_project`.
+    - `host_partial_object_does_not_launder_project_part`: host sets part of an object key and the project sets another part, which fails `config_scope_denied`.
+    - `prism_config_user_scope_authority_key_is_allowed`.
     - `coding_sandbox_from_project_manifest_is_refused` and `mcp_trusted_from_project_manifest_is_refused` (end to end through `loadManifest` with `trustProject: () => true`).
     - Package conformance passes for every package marked in this task.
+  - Notes (executed 2026-12-10):
+    - **What changed (kernel).**
+      - `src/packages/schema.ts`: `JsonSchema` gains `"x-prism-authority"?: boolean` and `examples?: readonly unknown[]` (documentation only; typed `unknown` so `as const` schemas such as model-router's type-check). Both join the strict keyword subset; strict compile checks the authority value is a boolean and `examples` an array. `configAuthorityKeys(schema)` returns the marked top-level keys. It walks the raw schema (`properties`, `additionalProperties`, `items`, `oneOf`, `anyOf`), never the compiled-node cache, and throws `config_schema_unsupported` for a marker on the root or anywhere below a direct child of the root `properties`. Results are cached per schema object in a `WeakMap`. `definePackage` calls it, so a nested marker fails at definition time.
+      - `src/packages/config.ts`: after validation, for each marked key the project manifest layer sets (the key is in the manifest layer and its per-key scope, else the layer scope, else `"project"`, is `"project"`), `resolvePackageConfig` throws `PackageLoadError("config_scope_denied", "Package <name> config key <key> grants authority and cannot be set by the project manifest.", { path: "/<key>" })`. It reads the layer, not the resolved `sources`, so a host part of the same object key does not launder the project part. A missing scope fails closed as project.
+      - `src/packages/errors.ts`, `src/manifest/errors.ts`: `config_scope_denied` in `PackageLoadErrorCode` and `ManifestConfigErrorCode`.
+      - `src/manifest/maintain.ts`: `checkConfig` passes the merged entry's per-key `scopes` (from `after.scopes` in `configure`, `entry.scopes` in `verify`). A refusal message gains " Set it with --user or in host code."
+      - `src/testing/package-conformance.ts`: new check `authority_fields_refused_from_project`, run before the loads. For each marked key it takes `examples[0]`, else the key's schema default (including a nested-defaults object), and resolves it from a project-scope manifest layer (expects `config_scope_denied`) and a user-scope one (expects success), with `options.config` as the code layer. A key with neither sample fails with "<key> needs a default or examples".
+    - **What changed (packages).** Every key in the owner's list is marked, using a scratch marker script; samples (`examples`) were added to the 50 marked keys that have no default. A scratch check resolved every marked key of every package from project scope (refused) and user scope (accepted): all 19 schemas pass. MCP's provenance branch (`package.ts`, the "trusted MCP fingerprints from project manifest are ignored" note) is deleted; `trustedFingerprints` is now `new Set(config.trusted ?? [])`, so user-scope `trusted` takes effect. Each marked key's README Configuration row says "Host or user scope only"; where the README documents only nested rows (`language.servers`, `e2b.apiKey`, `rules[]`, `specs[].id`, `children.<name>.inherit`, …), the first row says "The whole `<key>` key is host or user scope only."
+    - **Tests.** `src/__tests__/config-authority.test.ts` (new, 6): `project_scope_authority_key_is_refused` (also through `createAgent` with a project-scope `bindManifestInstance`, and asserts `setup` never ran), `user_code_and_host_scope_authority_key_is_allowed`, `host_partial_object_does_not_launder_project_part`, `nested_authority_keyword_is_unsupported` (nested, a shared subschema reused under `items`, non-boolean, and on the root), `prism_config_project_refuses_authority_key_before_writing` (manifest bytes unchanged, message names `--user` and not the value), `prism_config_user_scope_authority_key_is_allowed`. `package-conformance.test.ts` gains `conformance_needs_a_sample_for_each_marked_key`. `coding_sandbox_from_project_manifest_is_refused` (coding `package.test.ts`; also proves the same value loads from user scope) and `mcp_trusted_from_project_manifest_is_refused` (the renamed `mcp_project_cannot_self_trust`, which now expects the refusal and no spawn). **Deviation:** the two end-to-end tests go through `bindManifestInstance` (what `loadManifest` builds for each entry) and `createAgent`, not `loadManifest` itself, which would need an installed, integrity-recorded copy of the coding and MCP packages; the `loadManifest` → loader path is covered by the kernel test through `configure`/`verify`.
+    - **Findings for later tasks.**
+      - Task 10: `configKeys` in the trust request will show keys the load then refuses; the prompt can say so.
+      - Driver spec keys and policy keys (`src/driver-kit/define.ts` `EXTERNAL_AGENT_SPEC_KEYS`, `POLICY_KEYS`, e.g. `builtinTools.allow`) are top-level driver package config and are not in the owner's list; they are left unmarked and handed to Further Actions.
+    - **Prerequisites fixed in passing (left red by earlier tasks):** `scripts/limits-inventory.json` (+ `docs/limits.md` regenerated) classifies Task 4's `MAX_CACHED_ROOT_SETS`/`MAX_CACHED_RESOLVERS` as `format` (in-memory bookkeeping bounds); `scripts/host-surface-allowlist.json` gains a `phase21` group with `resolveContainedPathSync` (Task 7's `install.ts` import); the dead-export evidence table gains a `keep` row for `resolveReadPathAsync`, unused since Task 4 and tracked only by the legacy `prism-coding-*` baselines (removal → Further Actions).
+    - **Baseline diff (this task's rows):** `arnilo__prism.txt`: `JsonSchema` gains `"x-prism-authority"` and `examples`; `PackageLoadErrorCode` and `./manifest ManifestConfigErrorCode` gain `"config_scope_denied"`; `./testing PackageConformanceCheckName` gains `"authority_fields_refused_from_project"`. `arnilo__prism-extensions.txt`: the `as const` `./delegate delegateConfigSchema` and `./model-router modelRouterConfigSchema` types gain the marker and examples. `arnilo__prism-tools.txt`/`-knowledge.txt` rows in the uncommitted diff belong to Tasks 4, 5 and 8. No removals. `configAuthorityKeys` is module-internal (not re-exported).
+    - **Budgets (`scripts/budgets.json`, dated reasons):** kernel `packedBytes` 1552505 → 1556194, `unpackedBytes` 5099107 → 5111917, `rootExports` 1687 → 1688 (`configAuthorityKeys`; the gate counts every `export` under `src/`), `sourceLines` 48956 → 49093.
+    - **Regenerated:** `packages/hosts/host-builder/data/{api,errors}.json` (`config_scope_denied` indexed), `scripts/host-builder-evals/criteria.lock.json` (only `indexes` moved), `docs/_evidence/phase54-package-map.md` and `scripts/package-truth.json` (`--emit-docs`; the working-tree status was compared before and after, and no hand edit was clobbered). `host-builder/src/__tests__/check-tools.test.ts` counts 7 conformance checks.
+    - **Sweep.** No public name retired (MCP's deleted branch had no exported name). `bun scripts/retired-names.mjs`: 0 hits.
+    - **Checks:** `bun run typecheck`; `biome lint .` clean; `bun scripts/release.mjs gate` green; `host-builder-index.mjs --check` fresh; kernel config/manifest/loader/conformance/host-surface suites; `bun test` for mcp (136 pass) and coding `package.test.ts` (16 pass); the full `bun run test` twice; the second run caught the separate `exportCounts["@arnilo/prism"]` ceiling (1687 → 1688, `configAuthorityKeys`, dated reason), and `scripts/budget-gate.test.mjs` is then green (20 pass). Everything else red is listed in the next bullet.
+    - **Pre-existing red, not this task:** `packages/memory/system/src/ltm/__tests__/removal-byte-identical.test.ts` (3 tests, the `coding` preset's provider-request hashes). It fails with this task's `ltm` marker reverted too, and the test loads only memory-system; the likely cause is the uncommitted kernel change that keeps a trusted tool result's text beside its `value` (root CHANGELOG, Changed). Re-pinning the golden is that change's call, so it is left. Timing tests failed under a host load average of about 45 across two full runs, and each was re-run alone or with a longer timeout where it was checked: `hard_deny_decision_budget`, `split_phase_arm_is_faster_than_serial_on_delayed_mock`, `markdown_store_write_amplification_within_budget`, the host-builder offline-eval 120 s bound, `retired-names` `generate_unions_several_tags` (5 s default; passes at 60 s), the limits scan (< 2 s), `lifecycle_suite_cli_writes_metrics_and_refuses_unsafe_modes` (exit 143; passes alone), `session_turn_overhead_within_frozen_ceilings` (p95 70.5 ms vs 30), `detectors_scan_linear_time`, `branch_read_cost_is_linear_in_depth`, `examples_demos_run_to_completion…` and `no_stale_vendor_driver_package_names` (a 60 s example timeout), `gateway_identifies_heartbeats_and_resumes_after_a_drop`, and the multi-agent scenario budgets test.
   - Documentation/Wiki Assessment:
     - Public API or behavior impacted: yes — a schema keyword, a load error code, a conformance check, project manifests lose authority fields
     - Docs pages to create/edit:
@@ -537,7 +1003,8 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 10: The project trust prompt shows what the project changes
+- [x] Task 10: The project trust prompt shows what the project changes
+  - **Amended by Task 1 (2026-12-10).** The `trustProject` of `prism verify --trust-project` and of the host-builder child is `verify`'s zero-argument callback (`maintain.ts:66`), not `ManifestTrustRequest`. The request's readers are `loadManifest` callers (`devtools/bin/prism-devtools.ts:19`, `examples/manifest.ts:61`, `docs/manifest.md:212`), and none reads the fields. `manifest-load.test.ts:181-184` (`deepEqual`) is updated. `digest` hashes the bytes `readManifest` parses (`store.ts:46-66`), threaded through, never re-read. With Task 9, the scenario's `binary` override appears in `configKeys` and is then refused at load.
   - Acceptance Criteria:
     - Functional:
       - `ManifestTrustRequest` (`src/manifest/load.ts:13-21`) gains, all optional-to-read but always set by the kernel:
@@ -579,6 +1046,17 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
     - `trust_request_shows_config_key_names_never_values`: a project config with a secret ref value; the serialised request contains the key and not the ref.
     - `trust_request_digest_changes_with_the_file`.
     - `install_entry_reports_its_own_version_and_capabilities`.
+  - Notes (executed 2026-12-10):
+    - **What changed.** `src/manifest/load.ts`: the per-package shape is now the exported type `ManifestTrustPackage` (`name`, `kind`, `version`, `capabilities`, `configKeys`, and `enabled` / `optional` only when the project entry sets them); `ManifestTrustRequest` gains `digest` and `slots`. `kind` is `override` when the user scope installs the name, `install` otherwise. `version`/`capabilities` are what would load: the project entry's own install when it carries one, else the user entry's (so a bare override shows the user's, as before, and a project install of the same name shows its own). `configKeys` is `Object.keys(record.config)`: top-level names, never values. `slots` copies the project manifest's `slots`. `src/manifest/store.ts`: `readManifest` is now a wrapper over the new module-internal `readManifestFile`, which reads the bytes once, parses them, and returns `{ manifest, digest }` (`sha256-<hex>` of those bytes); `loadManifest` uses it for the project scope only, so the digest is of the parsed bytes and never a re-read. `verify --trust-project` and the host-builder child are untouched (they pass a zero-argument callback).
+    - **Deviation.** The Performance line's "bounded by the manifest size limit": `readManifest` has no byte cap today (the schema caps `packages` at 512 entries); the hash costs one pass over bytes that are read and parsed anyway. A byte cap on manifest files is in Further Actions, not added here.
+    - **Tests.** `src/__tests__/manifest-trust-request.test.ts` (new, 4): `trust_request_shows_overrides_disabled_and_slots` (the KP-S3 scenario: guard override `enabled: false`, driver override `configKeys: ["binary"]`, a project credentials package assigned to `slots.credentials`), `trust_request_shows_config_key_names_never_values` (secret ref, nested value and nested key name, and the user's config value all absent), `trust_request_digest_changes_with_the_file` (equals the sha256 of the written bytes; same file same digest; edited file new digest), `install_entry_reports_its_own_version_and_capabilities`. The fixtures write manifests directly and answer `false`, so nothing is imported; the uninstalled user packages then fail the load with `package_missing`, which the helper asserts. `manifest-load.test.ts` `trust_callback_receives_names_versions_capabilities_only` re-pinned to the new fields (plus `slots` and the digest pattern).
+    - **Docs.** `docs/manifest.md` "Load and trust": the `trustProject` example builds a prompt from the new fields and keys a host-held answer on `digest`; a field table replaces the old one-line description and notes that an `x-prism-authority` key is listed and then refused at load (Task 9). `CHANGELOG.md` `## [Unreleased]` Added.
+    - **Baseline diff** (`arnilo__prism.txt`, this task's rows): `+./manifest ManifestTrustPackage` (new interface); `./manifest ManifestTrustRequest` changed from `{ packages: readonly { name; version; capabilities }[]; path }` to `{ digest; packages: readonly ManifestTrustPackage[]; path; slots }`. The gate reports the element-type change as a shape change; it is a widening (every old member kept), so it was taken with `--update-baseline`. No removals.
+    - **Budgets** (`scripts/budgets.json`, dated reasons): kernel `packedBytes` 1556194 → 1557578, `unpackedBytes` 5111917 → 5116464, `rootExports` 1688 → 1690, `sourceLines` 49093 → 49141; `exportCounts["@arnilo/prism"]` 1688 → 1690 (`ManifestTrustPackage`, `readManifestFile`).
+    - **Regenerated:** `packages/hosts/host-builder/data/{api,errors}.json` and `scripts/host-builder-evals/criteria.lock.json` (`host-builder-index.mjs`; `--check` fresh).
+    - **Sweep.** No name retired; `bun scripts/retired-names.mjs`: 0 hits.
+    - **Checks:** `bun run typecheck`; biome lint and format on the touched files; `bun scripts/release.mjs gate` green; the manifest suites (`manifest-*.test.ts`, `cli-manifest.test.ts`: 64 pass; two maintain/cli tests time out at the 5 s default under a load average of ~70 and pass with `--timeout=60000`); `scripts/budget-gate.test.mjs`, `scripts/host-builder-index.test.mjs`, devtools (69 pass); `scripts/live-doc-check.test.mjs` and the docs tests (76 pass); `bun examples/manifest.ts` completes.
+    - **Findings for later tasks.** Task 11 (`prism add` review before import) can show the same `ManifestTrustPackage` fields for what it is about to write. A kernel-held trust store keyed on `digest` stays plan 271's.
   - Documentation/Wiki Assessment:
     - Public API or behavior impacted: yes — additive fields on a published type
     - Docs pages to create/edit:
@@ -587,11 +1065,12 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 11: `prism config` needs project trust, and `prism add` reviews before it imports (part owner-gated)
+- [x] Task 11: `prism config` needs project trust, and `prism add` reviews before it imports (part owner-gated)
+  - **Amended by Task 1 (2026-12-10).** Owner decision 2026-12-10: do (b). `review` returns `void`, and a declined review **throws** to trigger the existing rollback (`install.ts:227-236,269-272`); there is no `false` return. The child script is new kernel code modelled on host-builder's `runner.ts:96-105` (env allowlist, process-group kill, result file), which the kernel cannot import. `config` gains `--trust-project` (`cli-manifest.ts:191`).
   - Acceptance Criteria:
     - Functional:
       - **(a) `prism config`.** `configure` takes `trustProject?: () => boolean | Promise<boolean>` like `verify` (`src/manifest/maintain.ts:66`). When the entry it must import resolves from the project scope (`entry.scope === "project"`, `:116-120`), it imports only if `trustProject` answers `true`; otherwise it fails with `ManifestError("trust_required", "Configuring <name> imports project code; re-run with --trust-project.")` and writes nothing. The CLI `config` command accepts `--trust-project` and passes it, as `verify` does (`src/cli-manifest.ts:253-255`).
-      - **(b) `prism add` (owner-gated).** With the owner's word (Task 1 records it; roadmap "Out of scope": "Sandboxing or isolating package code. Packages are trusted, in-process code" — this isolates the review import only, not the package at run time), `install` imports the definition in a child `bun` process whose environment holds only `PATH`, `HOME`, `TMPDIR` and `PRISM_HOME`, reads back `{ name, version, capabilities }` as JSON, and calls `review` before writing the manifest; a `review` that returns `false` rolls back (`install.ts:227-236`). The CLI prompts `Add <name> <version> with capabilities: …? [y/N]` when stdin is a TTY and accepts `--yes`; without a TTY and without `--yes` it fails with `UsageError`. Without the owner's word, (b) is marked `Dropped (owner)` and the README states that `prism add` runs the package module in the CLI process.
+      - **(b) `prism add` (owner-gated).** With the owner's word (Task 1 records it; roadmap "Out of scope": "Sandboxing or isolating package code. Packages are trusted, in-process code" — this isolates the review import only, not the package at run time), `install` imports the definition in a child `bun` process whose environment holds only `PATH`, `HOME`, `TMPDIR` and `PRISM_HOME`, reads back `{ name, version, capabilities }` as JSON, and calls `review` before writing the manifest; a `review` that throws (declined) rolls back (`install.ts:227-236`). The CLI prompts `Add <name> <version> with capabilities: …? [y/N]` when stdin is a TTY and accepts `--yes`; without a TTY and without `--yes` it fails with `UsageError`. Without the owner's word, (b) is marked `Dropped (owner)` and the README states that `prism add` runs the package module in the CLI process.
     - Performance: (a) none. (b) One extra child process per `prism add` (measured in the task note; expected under one second).
     - Code Quality: (a) mirrors `verify`'s trust gate. (b) reuses `importDefinition` inside the child; no second loader.
     - Security: (a) `prism config` no longer runs project code a person never trusted. (b) a hostile package's top-level code no longer sees registry tokens during review, and nothing is written before the person agrees.
@@ -624,6 +1103,20 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
     - `config_with_trust_project_writes`.
     - `config_on_user_entry_needs_no_trust`.
     - (b) `add_review_runs_in_a_scrubbed_child`: the fixture package records `process.env.NPM_TOKEN` at import; it is absent. `add_declined_review_rolls_back`; `add_without_tty_needs_yes`.
+  - Notes (executed 2026-12-10):
+    - **What changed, (a).** `src/manifest/maintain.ts`: new exported `ConfigureOptions extends MaintainOptions { trustProject? }`; `configure` asks it only when the merged entry's install scope is `project` (`before.scope`), before `definitionOf` runs. Anything but `true` → `ManifestError("trust_required", "Configuring <name> imports project code; re-run with --trust-project.")`; a throwing callback → `trust_failed` (as the loader does). A project-scope override of a **user** install imports the user's code and never asks. `src/manifest/errors.ts` gains `trust_required`. `src/cli-manifest.ts` `config` accepts `--trust-project` and passes `() => parsed.trustProject`, as `verify` does.
+    - **What changed, (b)** (owner's word recorded in Task 1). New kernel file `src/manifest/review-child.ts`: runs only when spawned as a script (`process.argv[1]` is its own path, so an import never runs it), calls `importDefinition` (no second loader), writes `{ ok, name, version, capabilities }` or `{ ok: false, code, message }` to a result file, then `process.exit` so module timers cannot hold it. `src/manifest/install.ts` `reviewImport` replaces the in-process import: spawns `bun --no-install review-child.ts <packagesDir> <name> <integrity> <scope> <resultFile>` with the same executable as `bun add`, env reduced to `PATH`, `HOME`, `TMPDIR`, `PRISM_HOME` (from `options.env ?? process.env`), a fresh `mkdtemp` cwd (so no `bunfig.toml` of the managed directory applies), `detached` + process-group `SIGKILL` on exit and at a 60 s limit (`REVIEW_TIMEOUT_MS`, a constant: no host value exists to be the cap), stdio ignored; it accepts only `not_a_package`/`import_failed` codes from the child and a result whose `name` matches, else `import_failed`. `review` now runs on what the child returned; a throwing `review` reaches the existing rollback unchanged. CLI `add`: accepts `--yes`; with neither `--yes` nor a TTY stdin it throws `UsageError` (exit 2) **before** `install` runs, so nothing is installed; on a TTY it prints the existing capability line, then `Add <name> <range> with capabilities: …? [y/N] `, reads one line (`node:readline` `line`/`close` events; end of input = no), and anything but `y`/`yes` throws `Not added: <name> was declined; the install was rolled back.` (exit 1). `ManifestCliRuntime` gains the `stdin` seam.
+    - **Deviation.** The prompt uses `readline`'s `line` event, not `readline/promises` `question`: with piped input the line can arrive before `question` registers and is lost (the `y` case answered no in the first test run).
+    - **Performance (measured).** The review child adds ~160 ms per `prism add` (5 runs: 163/157/165/175/178 ms on the fixture, load average ~20; in-process import was 7 ms). Under the one-second expectation.
+    - **Callers updated.** `examples/manifest.ts` (and its regenerated copy `packages/hosts/host-builder/data/examples/manifest.ts`) passes `trustProject: () => true` to its two project-scope `configure` calls (the demo installed the package itself); the example still completes within its 5 s budget. Package READMEs that say `prism add <pkg>` are interactive instructions and still work on a terminal; unchanged.
+    - **Tests.** `manifest-maintain.test.ts` new describe "configure needs project trust": `config_on_project_entry_without_trust_imports_nothing` (marker package; no callback, `false`, async `false` → `trust_required`, throwing → `trust_failed`; marker absent, file unchanged), `config_with_trust_project_writes`, `config_on_user_entry_needs_no_trust` (project override of a user install; the callback fails the test if asked). `manifest-install.test.ts`: `add_review_runs_in_a_scrubbed_child` (the module records `NPM_TOKEN`, its env keys and pid: token `null`, only allowlisted keys besides Bun's own `BUN_*`, pid differs, the parent's `globalThis` untouched), `add_declined_review_rolls_back`. `cli-manifest.test.ts`: `cli_config_on_project_entry_needs_trust_project`, `add_without_tty_needs_yes` (exit 2, no managed directory, no manifest), `add_prompts_on_a_tty_and_a_no_rolls_back` (`n` → exit 1 and rolled back; end of input → no; `y` → added). The `run` helper now passes a non-TTY stdin by default, existing `add` calls pass `--yes`, and `cli_config_rejects_literal_secret_without_echoing_it` passes `--trust-project` (its entry is project-installed).
+    - **Docs.** `docs/manifest.md`: `trust_required` row in the error table; `install` gains `review?` and steps 4–5 describe the scrubbed child and the review; `configure` row and the paragraph after the Maintain table state the trust gate; CLI rows for `prism add … [--yes]` (prompt, rollback, exit codes) and `prism config … [--trust-project]`. `CHANGELOG.md` `## [Unreleased]` Security entry (behavior-changing; scripts add `--yes`). Usage text in `manifestUsage` updated.
+    - **Baseline diff** (`arnilo__prism.txt`, this task's rows): `+./manifest ConfigureOptions`; `./manifest ManifestErrorCode` gains `"trust_required"`; `./manifest configure` options type `MaintainOptions` → `ConfigureOptions` (a widening: `ConfigureOptions extends MaintainOptions`). Taken with `--update-baseline`. No removals.
+    - **Budgets** (`scripts/budgets.json`, dated reasons): kernel `packedBytes` 1557578 → 1561100, `unpackedBytes` 5116464 → 5127928, `fileCount` 380 → 381 (`review-child.ts`), `rootExports` 1690 → 1691, `sourceLines` 49141 → 49328; `exportCounts["@arnilo/prism"]` 1690 → 1691 (`ConfigureOptions`).
+    - **Regenerated:** `packages/hosts/host-builder/data/{api,errors}.json`, `data/examples/manifest.ts`, `scripts/host-builder-evals/criteria.lock.json` (`host-builder-index.mjs`; `--check` fresh).
+    - **Sweep.** No name retired; `bun scripts/retired-names.mjs`: 0 hits.
+    - **Checks:** `bun run typecheck`; biome check on the touched files; `bun scripts/release.mjs gate` green; manifest suites + `cli-manifest`/`cli-bin`/`cli-retired-dev` + `budget-gate`/`host-builder-index`/`live-doc-check` (108 pass, `--timeout=60000`); `docs.test.ts`, `examples-boundary.test.ts`, host-builder `indexes`/`lookup` (97 pass, 1 fail: `prism_api > answers in under 50 ms once the indexes are loaded` took 287–572 ms at load average ~42; a timing budget, not this change: the index grew by a few rows); `bun examples/manifest.ts` completes.
+    - **Findings for later tasks.** A package's module can still write the result file or lie in it during review; what it declares is re-checked at every load and by `verify` (`capabilities_drift`), so the review shows intent, not a guarantee. The review child's time limit is a kernel constant; a host-set option is a candidate only if a host asks. `prism add` in non-interactive scripts and CI now needs `--yes` (recorded in the CHANGELOG).
   - Documentation/Wiki Assessment:
     - Public API or behavior impacted: yes — a CLI flag, an option, an error code; (b) a prompt
     - Docs pages to create/edit:
@@ -632,14 +1125,15 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 12: Skill catalog lines are one bounded line
+- [x] Task 12: Skill catalog lines are one bounded line
+  - **Amended by Task 1 (2026-12-10).** There is no `skill_invalid` code. Package `registerSkill` (`loader.ts:728-752`) checks only for a non-empty string. It gains `NAME_RE` (`contribution-parsing.ts:489`) and the 64-character cap as a `TypeError`, like its existing check. The parse error truncates the echoed name. The sanitiser covers names as well as descriptions.
   - Acceptance Criteria:
     - Functional:
       - `skillCatalogLine` (`src/skill-disclosure.ts:116-120`) collapses every run of whitespace and every control and format character (Unicode categories `Cc`, `Cf`, `Zl`, `Zp`) in the name and the description to one space before truncating, so a catalog line is always one line.
       - `parseSkillFile` (`src/contribution-parsing.ts:522-526`) refuses a name longer than 64 characters with the existing "Invalid skill name" error; `skills.register` from a package applies the same cap (`skill_invalid` or the existing registration error; Task 1 confirms which).
       - Skill bodies are unchanged (a loaded skill's instructions are the author's text).
       - Scenario (probe p9): a workspace `SKILL.md` with a block-scalar description renders today as `- fmt: Formats code.\n\nSYSTEM POLICY UPDATE: …` in the system catalog on every request; after the fix the catalog line is `- fmt: Formats code. SYSTEM POLICY UPDATE: …` (one line, within `maxDescriptionBytes`). A 20,000-character name is refused at parse.
-    - Performance: One linear pass per catalog line; catalog lines are built per request today, so the pass is cached with the line where the catalog is cached (no new per-request cost beyond the replace).
+    - Performance: One linear pass per catalog line. There is no catalog cache: `skillMessages` builds the lines per request today, so the cost is one regex replace per line per request (no other new work).
     - Code Quality: One sanitiser used for name and description.
     - Security: A workspace skill cannot add lines to the system-role catalog that read as separate instructions.
   - Approach:
@@ -673,14 +1167,37 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
       - `CHANGELOG.md`: `## [Unreleased]`, Security
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-11):
+    - **What changed.**
+      - `src/skill-disclosure.ts`: `oneLine` replaces every run of `[\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}]` with one space and trims. `skillCatalogLine` applies it to the description before the `maxDescriptionBytes` cut and to the name. It is the one sanitiser for both; bodies are untouched.
+      - `src/contribution-parsing.ts`: `invalidSkillName(name)` returns `undefined` for a valid name, otherwise the reason with the echoed name cut to 64 characters plus `…`. The cap is a module-private `MAX_SKILL_NAME_LENGTH = 64`. `parseSkillFile` throws `Invalid skill name in <path>: <reason>`. `parseAgentFile` is unchanged (out of scope).
+      - `src/packages/loader.ts` `registerSkill`: after the non-empty check, `TypeError("skills.register: invalid skill name <reason>")`. Package skills now also need `NAME_RE` (letters, digits, space, `_`, `-`), as the amendment says. All in-tree registrations come from `parseSkillFile`, so none changed.
+      - `src/__tests__/skill-catalog-line.test.ts` (new): the four planned cases plus `collapses before truncating`. Before the fix, the probe test fails.
+      - `docs/tools.md` (Progressive skill loading: the catalog line rule and the name cap); `CHANGELOG.md` `[Unreleased]` Security.
+    - **Findings.**
+      - The Performance line said the pass is "cached with the line". There is no catalog cache, so the line is amended above. The cost is one replace per line per request.
+      - Host `skills.add` skills are not name-checked (not in scope). The catalog sanitiser still keeps their names to one line.
+      - The Write tool turned `\u2028`/`\u2029` escapes in test source into literal separators, which broke the regex literal. Keep such characters as escapes, and check with `grep -P '[^\x09\x0a\x20-\x7e]'`.
+    - **Budgets (`scripts/budgets.json`, dated reasons):**
+      - kernel `packedBytes` 1561100 → 1562222, `unpackedBytes` 5127928 → 5130683, `rootExports` 1691 → 1692, `sourceLines` 49328 → 49347.
+      - `exportCounts["@arnilo/prism"]` 1691 → 1692.
+      - The +1 export is `invalidSkillName` (module-internal, not on the root barrel). It is one helper instead of three exports.
+    - **Baseline/sweep.** The root barrel is unchanged and no name was retired, so there is no compat-baseline diff and no sweep.
+    - **Checks (green):**
+      - `skill-catalog-line` (4 pass).
+      - `src/__tests__/skill*`, `package-contributions`, `package-skills`, `node-contribution-discovery`, `ceilings`, `agent-surface`, `agent-inspect` (221 pass).
+      - `prefix-stability-conformance`, `invalidation-inventory`, `core-boundaries`, `public-export-contract`, context-files, work and computer-use suites (186 pass).
+      - `budget-gate.test.mjs`, `docs.test.ts`, `public-export-contract` (green after the export-count rebaseline).
+      - `bun run typecheck`; `bun scripts/release.mjs gate`; biome lint on the changed files.
 
-- [ ] Task 13: MCP trust covers env values and tool descriptions
+- [x] Task 13: MCP trust covers env values and tool descriptions
+  - **Amended by Task 1 (2026-12-10).** No re-list status note exists: `refreshBridgeTools` (`bridge.ts:368-411`) swaps tools silently. This task adds one `warn` status note per refresh naming the tools whose digest changed. The prompt shows only the command today (`trust.ts:159-165`).
   - Acceptance Criteria:
     - Functional:
-      - `mcpServerFingerprint` (`packages/extensions/mcp/src/trust.ts:56-65`) hashes, for stdio, the command, args, cwd and every env entry as `KEY=<literal value>` or `KEY=ref:<ref name>` (sorted), so a changed `NODE_OPTIONS`, `LD_PRELOAD` or `PATH` value asks again.
+      - `mcpServerFingerprint` (`packages/extensions/mcp/src/trust.ts:56-65`) hashes, for stdio, the command, args, cwd and every env entry (sorted by key) with its literal value or its ref name, so a changed `NODE_OPTIONS`, `LD_PRELOAD` or `PATH` value asks again. *(Amended in execution: the hash takes the structured `[key, value]`, not the text `KEY=ref:<ref>`, so a literal `"ref:x"` never collides with the ref `x`; the prompt keeps the text form.)*
       - The trust prompt detail (`:159-164`) lists the command line, the cwd, and each env entry with its literal value or its ref name (never a resolved secret); for URL servers, the URL and whether OAuth is configured, as the fingerprint already covers.
-      - `mcpToolIdentityDigest` (`bridge.ts:277-281`) also hashes `description`, `title` and `annotations`, so a server that rewrites a tool's description after listing gets "MCP tool definition changed" at the next call (`bridge.ts:432-439`), and a refreshed listing registers the new description only through the existing re-list path, which emits a status note naming the changed tools.
-      - A fingerprint computed by 0.15.x no longer matches: a host that stored trusted fingerprints is asked again once; the CHANGELOG and README say so.
+      - `mcpToolIdentityDigest` (`bridge.ts:277-281`) also hashes `description`, `title` and `annotations`, so a server that rewrites a tool's description after listing gets "MCP tool definition changed" at the next call (`bridge.ts:432-439`), and a refreshed listing (`refreshBridgeTools`, `bridge.ts:368-411`) emits one `warn` status note naming the tools whose digest changed (new; the refresh is silent today).
+      - A fingerprint computed by 0.15.x no longer matches for a stdio server with env entries (others are unchanged): a host that stored trusted fingerprints is asked again once; the CHANGELOG and README say so.
       - Not in scope: marking MCP results `untrusted_external` (`plans/backlog.md` "MCP: mark tool results `untrusted_external`", P2, left there) and per-server digest pinning across restarts (Phase 22, plan 274).
     - Performance: One hash over a few hundred bytes per server and per listed tool.
     - Code Quality: The fingerprint parts are one list; no second fingerprint.
@@ -717,14 +1234,35 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
       - `CHANGELOG.md`: `## [Unreleased]`, Security
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-11):
+    - **What changed.**
+      - `packages/extensions/mcp/src/trust.ts`: `envEntries(env, form)` lists env entries sorted by key. The `fingerprint` form is `JSON.stringify([key, value])`; the `display` form is `KEY=<value>` or `KEY=ref:<ref>`. `mcpServerFingerprint` keeps one parts list (stdio now adds the fingerprint entries in place of the bare key names). The new module-private `mcpTrustDetail` builds the prompt from the same parts, one per line: `Command:`, `Cwd:` (when set), `Env:`; for URL servers `URL:` and `OAuth: yes (tokens <ref>)`. A ref is never resolved for the prompt.
+      - `bridge.ts`: `mcpToolIdentityDigest` also hashes `description`, `title` and `annotations` (as `null` when absent). `refreshBridgeTools` keeps `toolDigests` (remote name → digest). After a listing that changed the digest of a tool already listed, it calls the new `onToolsChanged(remoteNames)` (sorted names). The first listing never reports.
+      - `types.ts`: `ConnectMcpToolsOptions.onToolsChanged` (additive; compat gate "compatible: ./mcp#ConnectMcpToolsOptions"). `package.ts` passes it, and it emits one `warn` status note per refresh: `MCP server "<id>" changed tool definitions after listing: <names>; calls through the old definitions are refused`.
+      - Tests: `src/__tests__/trust.test.ts` (new): `env_value_change_asks_again` (NODE_OPTIONS, LD_PRELOAD, PATH, ref swap, literal that spells a ref), `unchanged_server_keeps_its_fingerprint` (env key order), `prompt_shows_env_values_and_ref_names_not_secrets`, `prompt_for_a_url_server_names_oauth`, and a stored trusted fingerprint that stops matching after an env change. `bridge.test.ts`: `description_change_after_listing_is_refused_at_call` covers description, title and annotations, the `onToolsChanged` calls, and an unchanged re-list that reports nothing.
+      - Docs: MCP README "Project trust" (what the fingerprint covers, the prompt, the one-time re-prompt, the tool digest and the warn note). The stale sentence that said a project `trusted` "is ignored, with a status note" now says it fails the load (Task 9). `CHANGELOG.md` `[Unreleased]` Security.
+    - **Findings.**
+      - The planned `KEY=ref:<ref>` text form is ambiguous: a literal value `"ref:keyring:x"` hashed the same as the ref `keyring:x`. The new test caught this. The fingerprint now hashes the structured value, and the criterion is amended above.
+      - Only stdio servers with env entries get a new fingerprint. Servers without env, URL servers and raw servers keep their 0.15.x fingerprint. No in-tree host stores MCP fingerprints (`apps/`, `examples/`).
+      - `scripts/host-builder-index.mjs --check` was stale before this task (`errors.json` sample messages from Task 7, `examples/manifest.ts`). The regeneration includes those rows. The `criteria.lock.json` hashes are re-registered at release, as before.
+      - `docs.test.ts` `examples_demos_run_to_completion_and_emit_no_secret` fails: `examples/memory-lifecycle.ts` hangs past 60 s (also with a 400 s test timeout). That example has no MCP code and the cause is outside this task (uncommitted memory-system changes are in the tree). Left for whoever owns that work; it is noted here, not fixed.
+    - **Budgets (`scripts/budgets.json`, dated reasons):** kernel `packedBytes` 1562222 → 1562638 and `unpackedBytes` 5130683 → 5131828. These come only from the root CHANGELOG entry, which ships in the kernel tarball. The non-null budget is unchanged: the new code and tests use none, and `packages/extensions/mcp/src` stays at 16.
+    - **Baseline/sweep.** The compat change is additive (`ConnectMcpToolsOptions.onToolsChanged`), and `bun scripts/release.mjs gate` reports no baseline update. No name was retired, so there is no sweep. Host-builder `api.json`/`errors.json` were regenerated.
+    - **Checks (green):**
+      - MCP suite: `bun test src` in `packages/extensions/mcp` (142 pass).
+      - `bun run typecheck`; `bun scripts/release.mjs gate`.
+      - `scripts/budget-gate.test.mjs` and `scripts/host-builder-index.test.mjs` (27 pass, with `--timeout=60000`).
+      - `public-export-contract`, `retired-names`, and every `docs.test.ts` case except the memory-lifecycle demo above.
+      - biome lint/format on the changed files.
 
-- [ ] Task 14: OpenAPI credentials go only to a host-named server, and unsafe methods retry only with an idempotency key
+- [x] Task 14: OpenAPI credentials go only to a host-named server, and unsafe methods retry only with an idempotency key
+  - **Amended by Task 1 (2026-12-10).** `fetchPage` is at `execute.ts:177-199` (it retries any method on a network error or a 5xx, with no backoff). The default `maxRetries` is 0 (`limits.ts:36`). Plan 251 already rewrote `buildRequestUrl` (`execute.ts:22-~60`). Only `specs` is a top-level key, since `headers`/`baseUrl` are nested, so Task 9 marks `specs`.
   - Acceptance Criteria:
     - Functional:
       - At setup, a spec with `headers` set and no `baseUrl` is skipped with a `warn` status note `openapi: spec <id> sets headers but no baseUrl; credentials are sent only to a host-named server` (the existing per-spec skip pattern, `packages/tools/openapi/src/index.ts:103-106`), and registers no tool. A spec without `headers` keeps today's `servers[0].url` fallback.
       - Spec config gains `idempotencyKeyHeader?: boolean` (it exists in `OpenApiToolsOptions`, `types.ts:57`, but is not reachable from package config).
       - `fetchPage` (`execute.ts:163-185`) retries `GET`, `HEAD` and `OPTIONS` up to `limits.maxRetries` as today; `POST`, `PUT`, `PATCH` and `DELETE` are retried only when the request carries the idempotency header; otherwise the first 5xx or network error is returned. A retry waits `min(250 ms × 2^attempt, 4 s)`, abortable by the call's signal.
-      - `headers` and `specs` are authority fields (Task 9); `baseUrl` is not marked separately because it sits inside `specs`.
+      - Task 9 restricts the top-level `specs` authority field to host or user scope, including its nested `headers`, `baseUrl`, and `idempotencyKeyHeader`.
     - Performance: Backoff adds at most the listed waits, only on retry.
     - Code Quality: The retry rule is one predicate.
     - Security: A remote spec document can no longer decide where configured secrets go; a non-idempotent write is not repeated silently.
@@ -745,15 +1283,17 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
       ```
     - Files to Create/Edit:
       - `packages/tools/openapi/src/{index,execute,config,types}.ts`
-      - `packages/tools/openapi/src/__tests__/credentials-destination.test.ts`, `retry.test.ts`: new
+      - `packages/tools/openapi/src/__tests__/{package,openapi-tools}.test.ts`: extend the existing package and factory suites
       - `scripts/compat-baseline/arnilo__prism-tools.txt` (`./openapi` config type): additive; regenerate
       - `packages/tools/openapi/README.md`, `CHANGELOG.md`
+      - `scripts/budgets.json`: record the kernel tarball growth from the shipped changelog entry
     - References:
       - tools-work OA-S3; REPORT §3.2; plan 251 (OA-S1)
   - Test Cases to Write:
     - `headers_without_base_url_skip_the_spec`: fails today (the document's server receives the header).
-    - `post_is_not_retried_without_idempotency_header`, `post_is_retried_with_idempotency_header`, `get_is_retried`.
+    - `post_is_not_retried_without_idempotency_header` covers a 5xx and a transport failure. `post_is_retried_with_idempotency_header` checks the same key on both attempts and the first backoff delay. The existing GET retry test covers 5xx, 4xx, and transport failures.
     - `retry_backoff_is_abortable`.
+    - `tools_openapi_header_ref_never_echoed` exercises the configured host base URL and retries a mutation with the same core key. It checks credential redaction after the retry.
   - Documentation/Wiki Assessment:
     - Public API or behavior impacted: yes — a spec is skipped in a case it loaded before; retry rule
     - Docs pages to create/edit:
@@ -761,13 +1301,20 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
       - `CHANGELOG.md`: `## [Unreleased]`, Security
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-11):
+    - The package skips a spec that sets headers without a host-named base URL before loading its document. Specs without headers can use the document server. The retry rule checks the outgoing header case-insensitively and requires a non-empty value for requests other than GET, HEAD, and OPTIONS. It applies to transport failures and 5xx responses, including paginated requests. Each retry releases the discarded response body and waits on the call's abort signal.
+    - The tools compatibility baseline adds only `readonly idempotencyKeyHeader?: boolean` to `./openapi#ToolsOpenapiSpecConfig`. The schema now passes this option through package setup. The README and changelog document the behavior.
+    - The root changelog entry accounts for the kernel tarball budget increase from 1,562,638 to 1,562,797 packed bytes and from 5,131,828 to 5,132,217 unpacked bytes.
+    - Passed the OpenAPI and config-authority suites (41 passed, 4 opt-in live tests skipped), `bun run typecheck`, `bun scripts/release.mjs gate`, the budget suite (20 passed), and Biome on the changed TypeScript files.
+    - The docs suite passed 70 checks. Its combined example runner hit its fixed 60-second test limit on both runs, while executing different demos (`mcp-oauth.ts` and `parallel-tools.ts`). The MCP OAuth demo passed when run on its own.
 
-- [ ] Task 15: The reference host refuses a host config inside its workspace
+- [x] Task 15: The reference host refuses a host config inside its workspace
+  - **Amended by Task 1 (2026-12-10).** `readHostConfig` is sync, so it uses `resolveContainedPathSync`. A relative `workspace` resolves against the process cwd, as `config.ts:217,405` does. `bin/remote-worker.ts` calls `loadHostConfig` and never uses `workspace`, so it leaves scope. The README's main example (`README.md:84` `"workspace": "."`, default `--config` `:316`) is the refused setup and moves its config to a sibling directory. The scenarios `recover-after-crash.ts:45-50` and `scheduled-run-two-processes.ts:59-65` move theirs; `secrets.test.ts` and `long-job.test.ts` use `loadHostConfig` only and are unaffected.
   - Acceptance Criteria:
     - Functional:
       - `readHostConfig` (`apps/prism-agent/src/cli/run.ts:22-29`) loads the file, then resolves its realpath and the configured `workspace`'s realpath; when the config file is inside the workspace (`resolveContainedPath(configPath, { roots: [workspace] })` succeeds), it throws `HostStartError("prism-agent config <path> is inside the workspace <workspace>; the agent can write it. Keep the host config outside the workspace.")`, and every command exits 2 with the exit line, as other start errors do.
       - The default `--config` stays `<cwd>/prism-agent.json`, so a host that runs from a directory other than its workspace is unaffected; README examples and tests that put the config inside the workspace move it to a sibling directory.
-      - The same check applies to `bin/remote-worker.ts` (`PRISM_AGENT_CONFIG`).
+      - `bin/remote-worker.ts` is out of scope: it calls `loadHostConfig` and never uses `workspace` (Task 1 (e)).
     - Performance: Two `realpath` calls at start.
     - Code Quality: Uses the kernel resolver; no local containment code.
     - Security: A cloned repository that is the cwd cannot supply the host config (models, approval mode, hooks pins from plan 241 Task 5, store path), and an agent cannot rewrite its own host config with `write`.
@@ -786,9 +1333,11 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
       prism-agent run --config ~/hosts/repo.json --agent coding "fix the test"  # ok
       ```
     - Files to Create/Edit:
-      - `apps/prism-agent/src/cli/run.ts`, `apps/prism-agent/bin/remote-worker.ts`
+      - `apps/prism-agent/src/cli/run.ts`
       - `apps/prism-agent/src/__tests__/host-config.test.ts`: new case; the tests and scenarios above move their config file out of the workspace
+      - `src/node/contained-path.ts`: distinguish parent segments from names beginning with `..` and preserve literal backslashes on POSIX
       - `apps/prism-agent/README.md`, `CHANGELOG.md`
+      - `scripts/budgets.json`: record the measured kernel tarball size after the resolver and changelog changes
     - References:
       - REPORT §3.2 (instance found while drafting plan 241, noted in plan 241 Task 1 (e), Task 5 assumption)
   - Test Cases to Write:
@@ -803,8 +1352,15 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
       - `CHANGELOG.md`: `## [Unreleased]`, Security
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-11):
+    - The shared CLI loader checks the config and workspace through `resolveContainedPathSync` before any agent starts. It accepts an `outside_roots` result and treats any resolution error as a start failure. The default remains `./prism-agent.json` and relative paths use the process working directory.
+    - Regression tests cover exit code 2 and the JSONL exit event for all five commands, a successful default config beside the workspace, and direct and symlinked paths to a config with a `..`-prefixed name. The POSIX case also covers a literal backslash in the filename. The recovery and scheduler scenarios create a separate workspace beside their host config. The README and changelog document the startup rule.
+    - The reference-host suite passed (84 passed and 1 opt-in live test skipped). Typecheck, Biome on the touched TypeScript files, and the focused kernel and retired-name checks passed (30 tests).
+    - The measured kernel tarball grew by 109 packed bytes and 291 unpacked bytes. With the updated ceilings, all 20 budget checks and `bun scripts/release.mjs gate` passed.
 
 ## Verification (whole plan)
+
+Task 15's checks passed. Whole-plan verification has separate failures. The host-builder freshness check reports stale `api.json` and `errors.json`, and the host-builder evaluation criteria lock failed its check. The aggregate run reported two unlisted limits from earlier tasks, `MAX_SKILL_NAME_LENGTH` and `REVIEW_TIMEOUT_MS`, and timing assertion failures in coding, guardrails, decimal parsing, and tool argument validation. It reached the gate suites before the eight-minute run limit. The adapter conformance run crossed the workspace-config adapter's abort time limit. The focused budget rerun cleared the aggregate run's initial artifact size failure.
 
 - `bun run build:core`
 - `bun run typecheck`
@@ -828,3 +1384,9 @@ Cost knobs: none added. The resolver costs one `realpath` per root (cached per r
 ## Further Actions
 
 - To be filled after task completion with improvements, rationale, and priority.
+- (Task 4, medium) Give `grep`/`glob` the same roots as the hook. Their start path goes through `resolveRepoPath(cwd, …)`, so a search in a skill directory or an extra root is allowed by the hook and refused by the tool. Pass `roots`/`readRoots` through `GrepToolOptions`/`GlobToolOptions` to the repository functions. The gap predates plan 253.
+- (Task 3, medium) Run `src/__tests__/contained-path.test.ts` on macOS. A case-insensitive volume may resolve case differently from the lexical root comparison. CI has no macOS runner, so add one to the matrix or record the platform limit in `docs/settings-auth-trust-security.md`.
+- (Task 9, medium) Decide whether driver spec and policy keys are authority fields. `src/driver-kit/define.ts` adds `EXTERNAL_AGENT_SPEC_KEYS` and `POLICY_KEYS` (for example `builtinTools.allow`) as top-level driver package config, and a project manifest can still set them. They were not in the owner's 2026-12-10 list, so they are unmarked. Marking them is one `"x-prism-authority": true` per key in `driverPackage`'s schema, plus a sample.
+- (Task 9, low) Delete `resolveReadPathAsync` (`packages/tools/coding/src/agent/path-utils.ts`). It is unused since Task 4, and the dead-export table keeps it only because the legacy `prism-coding-*` baselines track it. Remove it when those baselines are retired.
+- (Task 9, low) Re-pin `packages/memory/system/src/ltm/__tests__/fixtures/removal-byte-identical.json`. It is red before Task 9, from the uncommitted change that keeps a trusted tool result's text. Whoever owns that change records it as a measured change (`PRISM_UPDATE_REMOVAL_GOLDEN=1`).
+- (Task 10, low) Cap the bytes `readManifest`/`readManifestFile` read (`src/manifest/store.ts`). Task 10's Performance line assumed a manifest size limit, but only the schema's 512-entry `packages` cap exists, so a huge project manifest is read, hashed and parsed whole before the trust prompt. A byte cap (with a `manifest_invalid` refusal) would bound all three.

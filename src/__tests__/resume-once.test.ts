@@ -22,6 +22,7 @@ import {
   type RunResult,
   type SessionEntry,
   type SessionStore,
+  type ToolCallContent,
   toolCallContent,
 } from "../index.js";
 import { providerPackage } from "../provider-kit/index.js";
@@ -63,6 +64,8 @@ function harness(
     readonly hooks?: (registrar: HookRegistrar) => void;
     readonly durability?: "turn";
     readonly toolDelayMs?: number;
+    /** Declared effects let a round of `write` calls run in parallel (plan 226 Task 4). */
+    readonly parallel?: boolean;
   } = {},
 ) {
   const executed: JsonObject[] = [];
@@ -83,6 +86,7 @@ function harness(
         add: [
           {
             name: "write",
+            ...(options.parallel ? { effects: ["write" as const] } : {}),
             parameters: { type: "object", properties: { value: { type: "string" } } },
             execute: async (args: JsonObject, context: { readonly toolCallId: string }) => {
               executed.push(args);
@@ -129,6 +133,102 @@ describe("one approval is one execution (plan 241 Task 9, S1)", () => {
       assert.equal(events.filter((event) => event.type === "decision.pending").length, 1);
     });
   }
+
+  it("parallel_approved_calls_still_execute_once_each", async () => {
+    // Plan 255 Task 8: three approved calls of one parallel-capable round each spend their own entry in
+    // the consumed-approval set when they execute; the provider then repeats all three ids, which ask again.
+    let turn = 0;
+    const ids = ["p1", "p2", "p3"];
+    const provider: ModelProvider = {
+      id: "mock",
+      async *generate() {
+        turn += 1;
+        if (turn <= 2) {
+          for (const id of ids) yield { type: "tool_call" as const, call: toolCallContent(id, "write", { value: id }) };
+          yield providerDone();
+          return;
+        }
+        yield providerTextDelta("finished");
+        yield providerDone();
+      },
+    };
+    const { build, executed } = harness({ provider, parallel: true });
+    const session = await (await build()).session({ id: "s", create: true });
+    const first = await session.run("go");
+    assert.equal(first.status, "suspended");
+    assert.equal(first.pending?.length, 3);
+    const events = await drain(session.resume(decide(first)));
+    assert.deepEqual(executed.map((args) => args.value).sort(), ["p1", "p2", "p3"], "each approved call runs once");
+    assert.equal(events.at(-1)?.type, "run.suspended", "the repeated calls ask again");
+    // The re-suspension holds only the new asks: resuming it runs each repeated call once more, never the first three again.
+    const asked = events.filter((event) => event.type === "decision.pending").at(-1);
+    assert.equal(asked?.type === "decision.pending" ? asked.decisions.length : 0, 3);
+    const again =
+      asked?.type === "decision.pending"
+        ? asked.decisions.map((pending) => ({ approvalId: pending.approvalId, outcome: "allow_once" as const }))
+        : [];
+    const final = await drain(session.resume(again));
+    assert.equal(final.at(-1)?.type, "run.completed");
+    assert.equal(executed.length, 6);
+  });
+
+  it("a_loop_that_re_executes_the_replayed_call_asks_again", async () => {
+    // Plan 255 Task 8: executing a resumed entry spends it (`beforeExecute`). A custom loop that hands the
+    // replayed call to `executeTools` again is a fresh call: it asks, it does not reuse the `allow_once`.
+    let firstCalls: readonly ToolCallContent[] = [];
+    const replayingLoop: LoopStrategy = {
+      name: "re-execute",
+      revision: "1",
+      state: "run",
+      async run(run) {
+        if (firstCalls.length > 0) {
+          await run.executeTools(firstCalls);
+          return;
+        }
+        const turn = await run.turn();
+        firstCalls = turn.toolCalls;
+        await run.executeTools(turn.toolCalls);
+      },
+    };
+    const { build, executed } = harness({ loop: replayingLoop });
+    const session = await (await build()).session({ id: "s", create: true });
+    const first = await session.run("go");
+    assert.equal(first.status, "suspended");
+    const events = await drain(session.resume(decide(first)));
+    assert.equal(executed.length, 1, "one allow_once, one execution");
+    assert.equal(events.at(-1)?.type, "run.suspended", "the re-executed call asks again");
+  });
+
+  it("legacy_pending_runs_once_and_does_not_ride_a_re_suspension", async () => {
+    // Plan 255 Task 8: a pre-0.0.25 suspension holds one `pending` call. Its replay spends it in the
+    // consumed-approval set; the next suspension stores only the new asks, never the legacy call.
+    const store = createMemorySessionStore();
+    const append = store.append.bind(store);
+    let legacyCallId: string | undefined;
+    store.append = async (entry: SessionEntry, options) => {
+      if (entry.kind === "suspended_run" && legacyCallId === undefined) {
+        const data = entry.data as { state: { pendingCalls?: { call: { id: string } }[]; interruption?: object } };
+        const call = data.state.pendingCalls![0]!.call;
+        legacyCallId = call.id;
+        // The legacy shape: one `pending` call, its approval id is the call id, no stored decision list.
+        const interruption = { ...data.state.interruption, pendingDecisions: undefined };
+        const state = { ...data.state, interruption, pendingCalls: undefined, pending: { call, status: "ready" } };
+        return append({ ...entry, data: { ...data, state } } as SessionEntry, options);
+      }
+      return append(entry, options);
+    };
+    const { build, executed } = harness({ store, provider: repeatingProvider(2) });
+    const session = await (await build()).session({ id: "s", create: true });
+    const first = await session.run("go");
+    assert.equal(first.status, "suspended");
+    const events = await drain(session.resume([{ approvalId: legacyCallId!, outcome: "allow_once" }]));
+    assert.equal(executed.length, 1, "the legacy call runs once");
+    assert.equal(events.at(-1)?.type, "run.suspended", "the repeated call asks again");
+    const suspensions = (await store.list("s")).filter((entry) => entry.kind === "suspended_run");
+    const latest = suspensions.at(-1)?.data as { state: { pending?: unknown; pendingCalls?: unknown[] } };
+    assert.equal(latest.state.pending, undefined, "the spent legacy call is not carried forward");
+    assert.equal(latest.state.pendingCalls?.length, 1);
+  });
 
   it("rewrite_in_round_two_still_matches_the_resumed_decision", async () => {
     // A `tool.call` handler that always moves the call: the pending entry holds the rewritten call, and the

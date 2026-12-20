@@ -59,27 +59,47 @@ export function createChannelRuntime(agent: Agent, options: ChannelRuntimeOption
   const admissions = createRuntimeAdmit(ctx, core, turns);
   const recovery = createRuntimeReconcile(ctx, core);
   let ui: ReturnType<typeof registerChannelHostUi>;
+  // Off by default; one sweep at a time, never on the message path.
+  let sweeping = false;
+  const sweepTimer =
+    limits.retentionSweepMs === undefined || journal === undefined
+      ? undefined
+      : setInterval(() => {
+          if (sweeping) return;
+          sweeping = true;
+          void recovery
+            .sweep()
+            .catch(() => {
+              counters.storageFailures += 1;
+            })
+            .finally(() => {
+              sweeping = false;
+            });
+        }, limits.retentionSweepMs);
+  sweepTimer?.unref?.();
   const runtime: ChannelRuntime = {
-    async admit(event) {
+    async admit(event, admitOptions) {
       if (
         ctx.stopped ||
         !core.validEvent(event) ||
         Buffer.byteLength(event.text, "utf8") > limits.maxInputBytes ||
         core.declaredAttachmentBytes(event) > limits.maxAttachmentBytes
       )
-        return admissions.admit(event);
-      return (await ui.admit(event)) ?? (await admissions.admit(event));
+        return admissions.admit(event, admitOptions);
+      return (await ui.admit(event)) ?? (await admissions.admit(event, admitOptions));
     },
     notify: admissions.notifyBinding,
     drain: recovery.drain,
     diagnostics: recovery.diagnostics,
     async stop() {
+      if (sweepTimer !== undefined) clearInterval(sweepTimer);
       ui.close();
       await recovery.stop();
     },
     reconcile: recovery.reconcile,
     listUnresolved: recovery.listUnresolved,
     prune: recovery.prune,
+    sweep: recovery.sweep,
   };
   ui = registerChannelHostUi(runtime, ctx, core);
   return runtime;

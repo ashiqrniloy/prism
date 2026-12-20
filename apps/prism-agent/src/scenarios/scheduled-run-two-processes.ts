@@ -54,7 +54,8 @@ async function until(label: string, check: () => Promise<boolean>, timeoutMs = 2
 
 /** Two `prism-agent schedule` processes share one SQLite file and one fake clock file. */
 export async function scheduledRunTwoProcesses(options: ScheduledRunOptions): Promise<ScheduledRunResult> {
-  mkdirSync(options.root, { recursive: true });
+  const workspace = join(options.root, "workspace");
+  mkdirSync(workspace, { recursive: true });
   const clockPath = join(options.root, "clock");
   const configPath = join(options.root, "prism-agent.json");
   const storePath = join(options.root, "s.db");
@@ -62,7 +63,7 @@ export async function scheduledRunTwoProcesses(options: ScheduledRunOptions): Pr
   const config: HostConfig = {
     models: { orchestrator: model, coding: model, research: model },
     storePath,
-    workspace: options.root,
+    workspace,
     approval: "ask",
     web: { backend: "obscura" },
     schedule: { tz: "UTC", missed: options.missed, brief: { cron: "* * * * *", prompt: "Write the daily brief." } },

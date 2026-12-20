@@ -39,7 +39,59 @@ Nothing on an agent. It now also owns `prepareRunFeedback`, the in-memory feedba
 | Cursors | `encodeBranchCursor`, `decodeBranchCursor` (entry cursors ride on the mappers) | Opaque keyset-pagination cursors used by entry, branch, and session pages. |
 | Ownership | `ownershipColumns`, `ownershipScopeMatches`, `assertOwnershipScope`, `assertOwnershipRequired`, `ownershipScope` | The single ownership-scope comparison both SQL adapters route through. |
 | Search | `entrySearchFields`, `clipSearchSnippet`, `parseSessionMetadata`, `safeSearchMetadata` | FTS dual-write fields and the safe (title/workspace-only) metadata subset in search hits. |
+| Query builders | `StoreDialect`, `sqliteDialect`, `postgresDialect`, `sqlParams`, `storeTables`, `tablePageQuery`, `toKeysetPage`, `sessionEntryQuery`, `sessionListQuery`, `sessionSearchTail`, `runQuery`, `agentEventQuery`, `toolCallQuery`, `usageQuery`, `sessionRecordQuery`, `evaluationQuery`, `experimentReportQuery`, `runFeedbackQuery`, … | The query text both SQL stores run, written once; see [Store dialect and query builders](#store-dialect-and-query-builders). |
+| Shared stores | `StoreDriver`, `createSqlLeaseStore`, `createSqlCheckpointStore`, `createSqlLifecycleStore`, `SqlLeaseStoreOptions`, `SqlCheckpointStoreOptions`, `SqlLifecycleStoreOptions`, `SqlSessionDeleteOutcome` | The lease, checkpoint and lifecycle stores both SQL stores run, over a small driver; see [Store driver and shared stores](#store-driver-and-shared-stores). |
 | Companion rows | `assertCheckpointInput`, `assertLeaseInput`, `encodeCheckpointJson`, `decodeCheckpointCursor`, `parseStringArray`, `deepFreeze`, `throwIfAborted`, … | Checkpoint, lease, feedback, and lifecycle row helpers. |
+
+## Store dialect and query builders
+
+The SQLite and Postgres stores write each read query once, through these builders. A builder takes a
+`StoreDialect` and the store's table names and returns bound SQL: `{ sql, params }`, plus the page limit
+and cursor fields for a keyset page. The store runs it on its own driver and maps the rows. The dialect
+holds what the two SQL languages spell differently: the placeholder (`?` or `$n`), null-safe equality,
+JSON reads, substring match, `LIMIT … OFFSET`, and the recursive branch walk. The full-text match (FTS5
+or tsvector) and the search select list stay in each store.
+
+```ts
+import { postgresDialect, runQuery, storeTables, toKeysetPage } from "@arnilo/prism-extensions/store-codecs";
+
+const tables = storeTables((table) => `"app"."${table}"`); // SQLite: storeTables()
+const page = runQuery(postgresDialect, tables, { sessionId, status: ["failed"], limit: 50 }, 500);
+// page.sql: SELECT * FROM "app"."prism_runs" WHERE session_id = $1 AND status IN ($2) ORDER BY started_at ASC, id ASC LIMIT $3
+const result = toKeysetPage(page, (await pool.query(page.sql, [...page.params])).rows, mapRow);
+```
+
+Table and column names come only from the stores' constants, and JSON keys in the text must be plain
+identifiers (anything else throws). Every value from a query object is a bound parameter. The page
+limit is checked with `storePageLimit` (evaluations and experiment reports keep their own 1–1000 check).
+
+## Store driver and shared stores
+
+The lease, checkpoint and lifecycle (legal hold, retention, tenant quota) stores are written once and run on
+both SQL stores. Each takes a `StoreDriver`: `run(sql, params)` (answers `{ changes }`), `all`, `get`,
+`transaction(fn)`, and the driver's `StoreDialect`. `@arnilo/prism-extensions/store-sqlite` and
+`@arnilo/prism-extensions/store-postgres` build their own driver (`bun:sqlite`, a `pg` pool) and keep their
+exported constructors (`createSqliteLeaseStore`, `createPostgresCheckpointStore`,
+`createPostgresPersistenceLifecycle`, …), which now pass that driver to these stores.
+
+```ts
+import { createSqlLeaseStore, postgresDialect, type StoreDriver } from "@arnilo/prism-extensions/store-codecs";
+
+const driver: StoreDriver = {
+  dialect: postgresDialect,
+  run: async (sql, params = []) => ({ changes: (await pool.query(sql, [...params])).rowCount ?? 0 }),
+  all: async (sql, params = []) => (await pool.query(sql, [...params])).rows,
+  get: async (sql, params = []) => (await pool.query(sql, [...params])).rows[0],
+  transaction: async (fn) => fn(driver), // a real driver checks out one client for BEGIN … COMMIT
+};
+const leases = createSqlLeaseStore(driver, { table: '"app"."prism_leases"' });
+```
+
+The table names are the store's own constants, already qualified. `ready` (lease and checkpoint stores) is
+awaited before each statement; a standalone store uses it for its table setup. The lifecycle store takes the
+store's session delete (`deleteSession`) and, where a hold and a delete must serialize, `lockSession`, which
+runs inside the hold insert's `transaction` (Postgres takes the session row lock; SQLite passes none, since its
+writers are already serialized). The time arithmetic of a lease is the database's own clock in both dialects.
 
 ## Cost, security, and failure behavior
 

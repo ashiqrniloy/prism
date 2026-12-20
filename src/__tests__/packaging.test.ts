@@ -188,6 +188,15 @@ describe("packaging guard", () => {
             false,
             "fixtures and workspaces stay out of the data",
           );
+          // Plan 266 Task 9: `data/examples/**` is git-ignored and written by the package's `prepack`, which
+          // `npm pack --dry-run` and `bun pm pack` both run, so every indexed path must still be packed.
+          const index = JSON.parse(readFileSync(join(repoRoot, pkg.dir, "host-builder/data/examples.json"), "utf8")) as {
+            readonly examples: readonly { readonly path: string }[];
+            readonly support: readonly string[];
+          };
+          for (const path of [...index.examples.map((row) => row.path), ...index.support]) {
+            assert.ok(files.includes(`host-builder/data/${path}`), `${pkg.name} missing generated host-builder/data/${path} in pack`);
+          }
         });
       }
 
@@ -206,6 +215,15 @@ describe("packaging guard", () => {
             assert.ok(files.includes(`templates/package/${file}.tmpl`), `${pkg.name} missing templates/package/${file}.tmpl`);
           }
           assert.ok(files.includes("templates/README.md"), `${pkg.name} missing templates README`);
+        });
+
+        it("packed_kernel_ships_only_package_and_provider_templates", () => {
+          const files = getPackList(pkg.dir, pkg.name);
+          assert.ok(files.includes("templates/provider/package.json.tmpl"), `${pkg.name} missing templates/provider`);
+          const trees = new Set(
+            files.filter((file) => file.startsWith("templates/") && file.split("/").length > 2).map((file) => file.split("/")[1]),
+          );
+          assert.deepEqual([...trees].sort(), ["package", "provider"], `${pkg.name} ships unexpected template trees`);
         });
       }
 

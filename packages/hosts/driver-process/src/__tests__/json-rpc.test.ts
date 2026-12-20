@@ -71,7 +71,7 @@ test("json_rpc_handler_throw_fails_and_redacts", async () => {
       source: rpcSource("await request('bad');"),
       adapter: (base) => ({
         ...rpcAdapter(base),
-        configure: () => ({ env: { SECRET: "canary-rpc-secret" } }),
+        configure: () => ({ env: { SECRET: "canary-rpc-secret" }, secretEnv: ["SECRET"] }),
         requests: {
           bad: () => {
             throw Error("canary-rpc-secret");

@@ -7,7 +7,7 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import type { JsonObject, SessionContext, SessionEntry, ToolDefinition, ToolExecutionContext, ToolResult } from "@arnilo/prism";
-import { createAgent, validateJsonSchema } from "@arnilo/prism";
+import { createAgent, formatUntrustedToolText, UNTRUSTED_EXTERNAL_TRUST, validateJsonSchema } from "@arnilo/prism";
 import { createHashEmbedder, createMemoryVectorStore } from "@arnilo/prism-memory-system/core";
 import memorySystem, {
   createLongTermMemory,
@@ -172,6 +172,31 @@ describe("one recall surface (plan 219 Task 4)", () => {
       contextFor(fakeSession(branch)),
     );
     assert.doesNotMatch(text(plain), /This session/);
+  });
+
+  it("memory_recall_sends_the_model_its_page_not_every_whole_note", async () => {
+    // Gate M-4.1 FrontierMemory: the result's value carries every hit's whole note for hosts, and the kernel sends a
+    // trusted value as the payload, so the model read each note in full and the recall budget never reached it.
+    // A lexical store (no embedder): the product's default retrieval, where a long note still matches its terms.
+    const memory = createMemory({ tenantId: "t1", resourceId: "u1", threadId: "th1", vectorStore: createMemoryVectorStore() });
+    const fabric = createLongTermMemory({ memory, consolidate: false });
+    const tools = createLongTermMemoryTools({ memory, remember: fabric.remember, recall: fabric.recall, forget: fabric.forget })();
+    const filler = Array.from({ length: 80 }, (_, index) => `step ${index} wrote output line ${index}`).join(". ");
+    const long = await fabric.remember({ kind: "fact", content: `The release checklist names the canary gate. ${filler}` });
+    const result = await find(tools, "memory.recall").execute(
+      { query: "release checklist canary" } as JsonObject,
+      contextFor(fakeSession([])),
+    );
+    const value = result.value as { hits: readonly { id: string; content: string }[] };
+    assert.equal(value.hits[0]?.id, long.id, text(result));
+    const whole = value.hits[0]?.content.length ?? 0;
+    assert.ok(whole > 2_000, `hosts still read the whole note (${whole})`);
+    // An untrusted result's payload is its text in the envelope (the kernel's wire form), never its value.
+    assert.equal(result.metadata?.trust, UNTRUSTED_EXTERNAL_TRUST);
+    const payload = formatUntrustedToolText(result);
+    assert.ok((payload as string).includes(long.id) && (payload as string).includes("release checklist"));
+    assert.ok((payload as string).length < 1_500, `the page is the recall's excerpt, not the note (${(payload as string).length})`);
+    assert.match(payload as string, /untrusted_external_content tool="memory.recall"/, "stored notes are data, in the envelope");
   });
 
   it("memory_recall_treats_empty_optional_arguments_as_unset", async () => {

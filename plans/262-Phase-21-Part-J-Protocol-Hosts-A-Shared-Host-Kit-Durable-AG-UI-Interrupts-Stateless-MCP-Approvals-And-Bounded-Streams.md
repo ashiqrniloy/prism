@@ -9,7 +9,7 @@
 
 ## Expected Outcome
 
-- `@arnilo/prism-hosts/kit` is a host library subpath exporting `hostOriginGate`, `bearerMatches`, `resolveTokenRef`, `readBoundedBody`, `createSseWriter`, `parseSseStream`, `createSessionRegistry`, `principalKeyOf`, `hostErrorBody`, `pendingFromSuspension`, `pendingFromRunSuspended` and `validDecisionAnswer`. Remote, devtools, MCP server, AG-UI, A2A, ACP and headless import them; their local copies are deleted.
+- `@arnilo/prism-hosts/kit` is a host library subpath exporting `hostOriginGate`, `bearerMatches`, `resolveTokenRef`, `readBoundedBody`, `createSseWriter`, `parseSseStream`, `createSessionRegistry`, `principalKeyOf`, `hostErrorBody`, `pendingFromSuspension`, `pendingFromRunSuspended`, `requestForPending`, `decisionForAnswer` and `validDecisionAnswer`. Remote, devtools, MCP server, AG-UI, A2A, ACP and headless import them; their local copies are deleted.
 - An empty `allowedHosts` or `allowedOrigins` denies every request. Remote, A2A and MCP callers get fixed error text with a correlation id; the detail goes to the host's logger.
 - One session registry (idle TTL, LRU, per-principal cap, explicit close) serves AG-UI, remote, A2A contexts and MCP stateful sessions; 32 MCP clients that exit without `DELETE` no longer lock out new ones.
 - The kernel exports `pendingSuspensionOf`; AG-UI, A2A, remote and headless derive pending decisions from the session's durable `suspended_run` entry, so an AG-UI resume works after a restart or on another replica.
@@ -25,7 +25,7 @@ Cost knobs: the session registry's `idleSessionMs`, `maxOpenSessions` and `maxSe
 
 ## Tasks
 
-- [ ] Task 1: Phase review (read-only)
+- [x] Task 1: Phase review (read-only)
   - Acceptance Criteria:
     - Functional: The task note records, citing `file:line` on the tree after plans 247 and 254:
       - (a) **Copies.** Every copy the kit replaces, with its behavioral differences: Host/Origin gate (`remote/src/http-gate.ts:6-20`, `mcp-server/src/server.ts:181-192`, `devtools/src/security.ts:25-55`), bearer and token refs (`remote/src/auth.ts`, `devtools/src/security.ts:58-80`), body reader (`a2a/src/serve.ts:833-856`, `ag-ui/src/handler.ts:548-575`, `mcp-server/src/server.ts:231-276`, `remote/src/http-gate.ts:22-43`), SSE writer (`a2a/src/serve.ts:757-831`, `ag-ui/src/handler.ts:496-546`, `remote/src/transports/network.ts:144-183`, `devtools/src/serve.ts:178-229`), SSE parser (`a2a/src/connect.ts:365-401`, `remote/src/sse.ts`), registries (plan 247 Task 4's AG-UI and remote modules, `a2a/src/serve.ts:160-210`, `mcp-server/src/server.ts:54, 78, 158-160`), principal key (`remote/src/serve.ts:88`, `a2a/src/serve.ts:720`), pending mapping (`remote/src/host-ui.ts:121-152`, `a2a/src/proxy.ts:145-173`, `headless/src/resume.ts:15-64`), `validAnswer` (`remote/src/host-ui.ts:98`, `headless/src/route.ts:134`), `run.suspended` fallback (`a2a/src/serve.ts:397-410`, `ag-ui/src/handler.ts:425-438`), the tip rule (`a2a/src/pending.ts:3`, `remote/src/pending.ts`, `headless/src/pending.ts` against `src/suspended-run.ts:112`), `elicit()` and `session-map.ts` (`acp/src/serve.ts:274-301`, `mcp-server/src/serve.ts:260-287`).
@@ -63,16 +63,231 @@ Cost knobs: the session registry's `idleSessionMs`, `maxOpenSessions` and `maxSe
       - none
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-16):
+    - Read-only. The tree is plans 247 and 253–261 complete (all tasks checked), with a large uncommitted working tree. The paths below are relative to `packages/hosts/` unless they start with `src/`, and the line numbers are today's. Two subagents swept the copies (gate, body, SSE, errors; registries, pending, remote input), and I spot-checked their key claims against the source.
+    - **Verdict: Tasks 2–11 go ahead, with the corrections below.** Each correction is also written into its task as an "Amended by Task 1" line. No owner question is open.
+    - **(a) Copies, with today's spans and differences**
+      - **Host/Origin gate: five copies, not three.**
+        - The three the plan lists:
+          - remote `remote/src/http-gate.ts:6-20`, called at `transports/network.ts:105-113`.
+          - mcp web handler `mcp-server/src/server.ts:185-196`, called at `:114`.
+          - devtools `devtools/src/security.ts:25-55`, called at `serve.ts:113`.
+        - All three run the same algorithm:
+          - The `?.length` test turns the gate off for both `undefined` and `[]`. Remote and devtools substitute their default loopback list only when the option is `undefined` (`network.ts:106-111`, `devtools/src/serve.ts:85-92`), so an explicit `[]` disables the gate in both.
+          - A missing `Host` header is refused only when a list is set.
+          - Hosts are compared exactly after lowercasing, port included.
+          - A missing `Origin` is allowed.
+        - **Missed:** `mcp-server/src/serve.ts:42, 130, 138, 387-399`. `loopbackHost` serves as `serveMcp`'s default when `http.allowedHosts === undefined`. It parses the hostname with `new URL`, accepts any port and refuses an unparsable host. With no `Host` header it falls back to `request.url`. It never checks `Origin`.
+        - **Missed:** `ag-ui/src/mcp-apps.ts:90-91, 102-103` checks Origin only. The list is required; a missing `Origin` is refused; matching is case-sensitive; a refusal is a JSON-RPC `-32001` "Unavailable".
+        - **The refusal bodies all differ:**
+          - remote: `{error:"forbidden_host"}`
+          - mcp: `{error:{message:"Invalid Host header"}}`
+          - devtools: `{error:{code:"ERR_PRISM_DEVTOOLS_FORBIDDEN_HOST",message}}`, plus no-store and nosniff headers.
+        - A2A, AG-UI `handler.ts`, headless and ACP have no gate.
+      - **Bearer and token refs**
+        - `remote/src/auth.ts:26-30` and `devtools/src/security.ts:75-80` are byte-identical: `timingSafeEqual` after a length check, so the token's length leaks.
+        - The token-ref resolvers differ:
+          - remote `auth.ts:5-24` is async. It accepts `env:` and `keyring:`. `undefined` mints a random 32-byte token; a literal fails `literal_secret`.
+          - devtools `security.ts:57-72` is synchronous and accepts `env:` only. `undefined` means no guard.
+          - A2A `connect.ts:73` uses a looser `env|keyring:.+` pattern.
+        - `channels/src/{slack,telegram}.ts` hash both sides before comparing, so they leak no length. Those are signature checks, not part of this plan.
+      - **Body reader: five copies plus one unbounded read**
 
-- [ ] Task 2: The host kit subpath: gate, bearer, body reader, SSE writer and parser, error mapping, principal key
+        | Copy | Content-Length precheck | Cancels past the cap | Handles abort | Over the cap |
+        |---|---|---|---|---|
+        | remote `http-gate.ts:22-43` | no | yes | no | `body_too_large` → 413 |
+        | mcp `server.ts:235-280` | yes, after a 415 content-type check first | yes | yes, abort → 408 | 413 |
+        | a2a `serve.ts:841-864` | yes; a missing header counts as 0 | no, only `releaseLock` | no | 413 JSON-RPC |
+        | ag-ui `handler.ts:702-729` | no | no | yes, but an abort → 400 `ERR_PRISM_AG_UI_INPUT` | 413 |
+        | ag-ui `mcp-apps.ts:212-236` (missed) | no | no | yes | 400 |
+
+        The mcp copy is the strictest. Devtools `serve.ts:149` (`POST /api/compare`) reads `await request.text()` with no cap at all.
+      - **SSE writers**
+
+        | Copy | Model | Backpressure | Keep-alives |
+        |---|---|---|---|
+        | a2a `serve.ts:765-839` | pull-based | waits, but its listener queue (`:770-774`) is unbounded | none |
+        | ag-ui `handler.ts:616-700` | pull over an iterator | waits | none |
+        | remote `transports/network.ts:141-185` | push | **closes** on `desiredSize <= 0`, `highWaterMark: maxQueuedEvents` | yes (`keepAliveMs`) |
+        | devtools `serve.ts:190-248` | push | no check, no `highWaterMark`; enqueues without limit | none |
+      - **SSE parsers**
+        - a2a `connect.ts:365-405` rescans the whole buffer per chunk (`buffer.search`). It has **no per-frame cap**: only the whole-stream `maxResponseBytes` (`:303`) and `maxStreamEvents`, which throws `A2AClientError("a2a_transport")`.
+        - remote `remote/src/sse.ts:4-38` already scans incrementally into a fixed `cap+64` buffer and throws `frame_too_large`.
+      - **Registries.** Plan 247 Task 4 wrote no registry modules; both of its registries are inline.
+
+        | Registry | Where | Key | Idle TTL | Caps | Busy entries | Error when full |
+        |---|---|---|---|---|---|---|
+        | AG-UI `createThreadRegistry` | `ag-ui/src/handler.ts:215-312` | `[threadId, tenantId, accountId, userId]` | one timer | global `maxOpenSessions` LRU; no per-principal cap | protected | 409 `BUSY`, 429 `OVERLOADED`, 503 `CLOSED` |
+        | remote | `remote/src/serve.ts:128-138, 237-310, 633-706` | `principalKey → sessionId` | one timer | per-principal `maxSessionsPerPrincipal`, evicting that principal's LRU idle entry; no global cap | protected | `overloaded` |
+        | A2A | `a2a/src/serve.ts:167-218` | `contextId` only; principal checked on a hit at `:184` | none | global `maxContexts` LRU | skipped | 429 |
+        | MCP stateful | `mcp-server/src/server.ts:25, 53-54, 78, 154-163` | session id | none | `maxSessions`, no LRU | — | `McpBridgeError` thrown inside `sessionIdGenerator` (unverified: likely a 500, not a clean refusal) |
+
+        - Remote handles survive a disconnect so a client can reconnect.
+        - A2A's `close()` (`:731-743`) sets no closed flag.
+        - MCP entries are removed only by `DELETE`, which calls `onSessionEnd`; `close()` does not.
+        - **Missed:** `serveMcp` keeps a second, unbounded `sessions` table (`mcp-server/src/serve.ts:74`), keyed by `ctx.sessionId ?? instanceId` (`:424-426`).
+      - **Principal key**
+        - `remote/src/serve.ts:111-113` exports `principalKeyOf`, which returns `${kind.length}:${kind}:${id}` or `""` (not on the subpath index). `a2a/src/serve.ts:866-869` is the same format but requires a principal.
+        - `principalOwnership` is also duplicated: `remote/src/serve.ts:120-122` and `a2a/src/serve.ts:872-874`.
+        - `cloneOwnership`/`sameOwnership` are duplicated in `ag-ui/src/handler.ts:597-608` and `mcp-server/src/serve.ts:410-418`.
+      - **Pending mapping**
+        - remote `remote/src/host-ui.ts:121-152` and a2a `a2a/src/proxy.ts:145-173` are identical apart from names.
+        - headless `headless/src/resume.ts:15-64` differs:
+          - The confirm title is `pending.reason`.
+          - A single required string-enum elicitation becomes a `select`, and the answer is wrapped as `{[property]: value}`.
+          - **`dismissed` becomes `reject_once`.** Remote and A2A leave a dismissed elicitation pending.
+        - **Missed:** a fourth, MCP-specific mapping at `mcp-server/src/serve.ts:289-303, 465-470`.
+      - **`validAnswer`.** `remote/src/host-ui.ts:98-118` and `headless/src/route.ts:134-153` differ in one behavior: for an unknown kind, remote returns `true` and headless returns `value === undefined`.
+      - **`run.suspended` fallback**
+        - `a2a/src/serve.ts:403-422` and `ag-ui/src/handler.ts:545-559` build the same fallback.
+        - They differ when the result is empty: A2A fails the task; AG-UI throws `ERR_PRISM_AG_UI_EVENT` and also enforces `maxInputInterrupts`.
+        - MCP (`serve.ts:262`), ACP (`serve.ts:181`) and remote (`serve.ts:334`) use a plain `?? []`.
+      - **Tip rule**
+        - remote `remote/src/pending.ts:10-22` and headless `headless/src/pending.ts:4-16` are identical `pendingDecisionsOf(branch, bounds)`. **The remote copy is public** (`remote/src/index.ts:22`; compat baseline line 712).
+        - a2a `a2a/src/pending.ts:11-27` (`suspensionOf`) passes **no bounds**, so a host with raised ceilings misses real suspensions. It returns `undefined` when nothing is pending.
+        - All three catch a parse error and return empty.
+      - **`elicit()` and `session-map.ts`**
+        - `acp/src/serve.ts:293-320` and `mcp-server/src/serve.ts:436-462` build the same schema and map answers the same way. ACP redacts and clips the title and detail; MCP does neither. The message shapes differ: ACP sends a separate title and detail; MCP sends `title\ndetail`.
+        - `acp/src/session-map.ts` (49 lines) and `mcp-server/src/session-map.ts` (47 lines) are identical apart from renames, plus ACP's `notify`/`cancelPermission`. Neither is public.
+      - **Public surface.** None of the gate, body, SSE, bearer or token helpers is exported from a subpath index, so moving them changes no compat baseline. The exceptions are remote's `pendingDecisionsOf` and ACP's `capabilities.ts` exports.
+      - **No copies in the reference host.** `apps/` has no gate, bearer, body or SSE copy, so Task 11 leaves `apps/prism-agent` unchanged.
+    - **(b) Subpath rules**
+      - A new `kind: "library"` subpath needs:
+        - a `scripts/bundles.json` hosts row
+        - in `packages/hosts/package.json`: `exports["./kit"]`, and `files` entries `kit/src`, `!kit/src/**/__tests__` and `kit/README.md`
+        - **`kit/src` added to `scripts.test`**, which lists every subpath folder explicitly
+        - a `scripts/coverage-thresholds.json` row: `coverage-summary.mjs:254` fails on a workspace with no threshold. Measure it twice and take the minimum minus 3pp.
+        - a `biome.json` override, only if needed
+        - the README and the `docs/index.md` link
+      - `packages/hosts/tsconfig.json` includes `*/src/**/*`, so it needs no edit.
+      - The gates that check the subpath are `bundle_exports_match_map`, `bundle_files_ship_every_subpath_asset` and the packed install test. `hosts_headless_import_loads_no_protocol_sdk` (`scripts/hosts-bundle.test.mjs:8`) fails if headless loads `@modelcontextprotocol`, `@ag-ui`, `@agentclientprotocol` or `zod`. **So the kit must have no runtime import of a protocol SDK**, and the `elicit`/`session-map` move in Task 6 keeps only its local types.
+      - Static imports between host subpaths are allowed. The bundle is published as TypeScript source and nothing re-bundles it. No test forbids such imports (the only import-isolation test covers provider siblings, `scripts/bundles.test.mjs:124`). Today's examples are lazy: `driver-process/src/driver.ts:184-187` and `host-builder/bin/prism-host-builder.ts:116`.
+      - **Correction to Task 2's rejected option.** A relative import would neither duplicate code nor break the packed test, because there is no bundling step. The public subpath is still the right choice: host builders reuse it, and it gives one import specifier.
+      - The hosts export count measures 1071 today against a baseline of 1067. That drift predates this plan; Task 2 rebaselines with a reason.
+    - **(c) Kernel export**
+      - `src/suspended-run.ts:112-119`: `pendingSuspensionOf(branch, bounds?: RunStateBounds)`, where `RunStateBounds` is `{stateBytes, skillBodyBytes}`. It is not on the root barrel: `src/index.ts:483-484` exports `loadSuspendedRunEntry`, `parseSuspendedRunEntry` and the schema version, and `:4, :11` export `RunStateBounds` and `runStateBounds`.
+      - **Exporting it does not replace the host copies one for one:**
+        - The kernel **throws** on a malformed entry; plan 255 made opening a session fail closed on one. The copies return empty instead.
+        - The kernel returns the entry even when `pendingDecisions` is empty.
+        - So the kit's wrapper keeps the copies' rule: a malformed or empty suspension yields `[]`, so it never resumes, and it takes `bounds` from `runStateBounds(resolveCeilings(agent.config.ceilings))`. That also fixes A2A's missing bounds.
+      - **Budget cost: +0.** `countDirExports` (`scripts/budget-gates.mjs:167-192`) dedupes by name across `src/`, and the name is already a source export. The kernel count measures 1841 against a ceiling of 1736 today. That is a pre-existing red from the uncommitted plans 253–261, not this plan's.
+    - **(d) MCP SDK**
+      - `@modelcontextprotocol/server` **2.4.0** is installed; the peer range is `^2.3.0`. I checked the 2.3.0 tarball: it already ships `createRequestStateCodec`, so **no peer bump is needed**.
+      - The codec (`dist/index.d.mts:357-461`) is **HMAC-SHA256 signed, not encrypted.** The client can read the payload in the clear.
+        - `key` must be at least 32 bytes, or it throws a `RangeError`.
+        - `ttlSeconds` defaults to 600.
+        - `bind(ctx)` is stored only as an HMAC tag.
+        - `mint(payload, ctx)` is **async**.
+        - `verify` throws `malformed|mac|expired|bind`. The SDK answers that with the frozen `-32602` "Invalid or expired requestState" (`data.reason: "invalid_request_state"`), and the reason goes only to `onerror`.
+        - `ServerOptions.requestState.verify`'s resolved value feeds `ctx.mcpReq.requestState<T>()`.
+      - **HP-07's unverified half is confirmed.** Modern-era requests carry no `ctx.sessionId`: the SDK builds `sessionId: capturedTransport?.sessionId` (`dist/src-DdvbAHrR.mjs:6522`), and `PerRequestHTTPServerTransport` (`dist/mcp-oHn3ureC.mjs:83`) has no `sessionId`. Legacy stateless requests (`sessionIdGenerator: undefined`) carry none either. So `serveMcp`'s approval map (`serve.ts:75, 186-245, 295`) falls back to a per-request `instanceId` and cannot resume.
+    - **(e) Remote input**
+      - `remote/src/wire.ts:47-52` accepts any string, object or array and casts it.
+      - The kernel has **no user-only block type.** `Message.role` is `system|user|assistant|tool` (`src/contracts-core/content.ts:141-146`). `ContentBlock` (`:40-50`) is text, image, audio, file, document, video, thinking, tool_call_delta, tool_call or tool_result.
+      - First-party senders:
+        - `remote/src/session-proxy.ts:204-216` (`run`/`stream`/`steer`) passes the caller's input through unchanged.
+        - `apps/prism-agent` sends strings: the scenarios at `src/scenarios/remote-approval-through-local-host-ui.ts:26` and `remote-worker-attribution.ts:67, 90`, and the workflow `agentNode` inputs at `src/host/workflow.ts:44-65`.
+        - None sends another role.
+    - **(f) Error tables and limits**
+      - remote: `remote/src/errors.ts` (21 `RemoteErrorCode`s), `remote/src/limits.ts` `REMOTE_LIMITS`/`resolveRemoteLimits`.
+      - a2a: `a2a/src/errors.ts`; `a2a/src/limits.ts` `A2A_LIMITS` (`resolveA2ALimits` is not exported).
+      - ag-ui: `ag-ui/src/errors.ts` (9 codes), `ag-ui/src/limits.ts`.
+      - devtools: `devtools/src/errors.ts` (free-form codes) and no limits file.
+      - mcp-server: **no `errors.ts` or `limits.ts`.** Defaults are at `server.ts:21-25`, options at `types.ts:100-111`, and `McpHttpError` (`server.ts:318`) is private.
+      - **What callers see on an internal error today:**
+        - remote `dispatcher.ts:158-169`: the raw message (500 characters) plus `cause.code`. This is the HP-S6 leak.
+        - A2A `serve.ts:708-711` and the MCP HTTP path `server.ts:167-169` already send fixed text.
+        - A2A `run.failed` (`serve.ts:429-432`) and MCP tool results (`serve.ts:354-370`) send the redacted, clipped run error text.
+      - **No host has a logger option**, but the kernel's `HostPort.log` (`src/host/types.ts:110-121`, exported type `Logger`) is on every agent.
+    - **Security (strictest rule).** For Host, `serveMcp`'s `loopbackHost` is the strictest: it parses the header, refuses a missing or unparsable host, and is case-insensitive. For Origin, `mcp-apps` is: it refuses a missing Origin. The kit's gate refuses a missing `Host` whenever it gates. It compares case-insensitively. An empty list denies everything. A missing `Origin` is still allowed, because non-browser clients send none; `mcp-apps` keeps its required-Origin rule through a `requireOrigin` option.
+    - **Already fixed since the 2026-12-05 review, so these scenarios no longer reproduce:**
+      - HP-11 (devtools): `cancel()` closes only its own feed (`devtools/src/serve.ts:242-245`).
+      - HP-04 (remote, as written): a repeat `initialize` calls `detach?.()` and `stopAgentEvents?.()` before it rebinds (`remote/src/serve.ts:810-829`).
+    - Task-by-task corrections ("Task N assumed X; the code does Y; Task N changes to Z"):
+      - **Task 2**
+        - *Gate*: assumed three copies with one body; the code has five copies and four bodies.
+          - The kit gate returns a reason (`"forbidden_host" | "forbidden_origin"`) and each host renders its own body, which keeps the wire format.
+          - It takes `loopback: { port }` for the exact-list default (remote, devtools) or `loopback: "any-port"` (`serveMcp`).
+          - `mcp-apps` adopts it with `requireOrigin: true`.
+        - *Token refs*: assumed devtools' rules; remote's are wider.
+          - `resolveTokenRef` is async and takes `env:` and `keyring:`. A literal fails.
+          - Each host keeps its `undefined` meaning: random token in remote, no guard in devtools.
+          - `bearerMatches` hashes both sides, so it leaks no length.
+        - *Body reader*: five copies.
+          - The kit follows the mcp copy: Content-Length precheck, cancel, abort.
+          - Each host maps the kit's typed error to its own status. AG-UI maps an abort to 499/400 as today; A2A treats a missing Content-Length as unknown rather than 0.
+          - Devtools `POST /api/compare` adopts it, closing the unbounded read.
+        - *SSE writer*: a2a and ag-ui are pull-based and already wait.
+          - `createSseWriter` takes an async source (pull) or a push mode with `highWaterMark` and `maxStalledMs`.
+          - Remote's close-on-full becomes a close after `maxStalledMs`.
+          - A2A's listener queue gets the `maxSubscribersPerTask` bound from Task 9 plus a per-listener cap.
+        - *SSE parser*: the "existing A2A frame-size error" does not exist.
+          - A2A gains a `maxFrameBytes` limit (default: remote's), failing with `A2AClientError("a2a_transport")`.
+          - The kit parser takes remote's incremental algorithm.
+        - *Errors*: `hostErrorBody` logs through `agent.config.host?.log` (the `HostPort.log`) when the host passes no logger, so hosts need no new required option.
+          - HP-S6 changes remote's dispatcher.
+          - A2A `run.failed` and MCP tool-result errors keep their redacted, clipped run error, which is the caller's own run outcome. Only non-Prism throws become the fixed text.
+        - *Subpath chores*: add the `scripts.test` folder, the coverage row and the export rebaseline (b).
+      - **Task 3**
+        - Assumed plan 247 registry modules to delete; the registries are inline (`ag-ui/src/handler.ts:215-312`, `remote/src/serve.ts:128-310`), so Task 3 removes the inline code.
+        - The kit registry must support both a global `maxOpen` with global LRU (AG-UI, A2A, MCP) and a per-principal cap that evicts that principal's LRU idle entry (remote).
+        - It must keep a closed state (AG-UI 503) and leave handles open across a disconnect (remote).
+        - A2A's key adds the principal.
+        - MCP covers both tables: `server.ts:54` and `serve.ts:74`. The full error becomes a clean status: 503 with `ERR_PRISM_MCP_SESSION_LIMIT` when nothing idle is left, instead of a throw inside `sessionIdGenerator`.
+        - Files: `mcp-server/src/{server,serve,types}.ts`; mcp-server has no `limits.ts` or `bounds.ts` limits.
+      - **Task 4**
+        - Assumed the export fixes the copies exactly; it does not (c). `pendingFromSuspension` wraps the kernel call: catch → `[]`, empty → `[]`, with bounds from the agent's ceilings.
+        - Remote's public `pendingDecisionsOf` is removed (baseline plus retired-names sweep).
+        - The headless mapping differs (`dismissed` → `reject_once`, `select`, property wrap, title). The kit mapping takes `{ onDismiss: "pending" | "reject", property? }` and headless passes its own.
+        - `validDecisionAnswer` takes headless's stricter unknown-kind rule (`value === undefined`).
+        - `pendingFromRunSuspended` returns the list, and each host keeps its own empty handling.
+        - The MCP elicitation mapping stays in mcp-server.
+      - **Task 5**: the line refs drifted.
+        - The run options are at `handler.ts:369-396` (`runSource`); `resumeSource` at `:398-423` drops all three.
+        - The positional calls are at `:471` and `:520`.
+        - The pending Map is at `:138, :564-568`.
+        - HP-05 still reproduces (`input.ts:35, 104`).
+      - **Task 6**
+        - Assumed AES-GCM sealing; the SDK codec is signed only. The payload carries `{sessionId, decisionIds}` only, never the principal key. The principal goes through `bind`, stored as an HMAC tag.
+        - `mint` is awaited.
+        - A forged, expired or other-principal state gets the SDK's `-32602` "Invalid or expired requestState".
+        - `bind(ctx)` must read Prism's authorized principal. The SDK's `ctx.http.authInfo` is not where `serveMcp` keeps it, so Task 6 threads the `authorize` result to the context.
+        - The requirement on the 32-byte key matches the SDK's `RangeError`.
+        - The extracted `elicit()` redacts and clips for MCP too, as ACP already does.
+        - The kit takes only local types (b).
+      - **Task 7**
+        - The HP-04 leak is fixed for a repeat with the same capabilities. The remaining defects:
+          - A repeat that drops `hostUi` or `agentEvents` leaves the old binding live while `canHostUi` is false.
+          - A repeat re-runs `authorize` and redelivers pending decisions.
+        - The refusal stands. The test asserts the refusal and that one subscription remains; it does not assert a leak today.
+        - The line refs drifted: dispatcher `:111-114, 132-155`; network `:186-221`; `forward` `:530-567` with `seen.push` at `:547`.
+        - The network check also requires `method` to be a string.
+        - The allowed blocks are the kernel's input media kinds: text, image, audio, file, document, video. thinking, tool_call*, tool_result and every non-user role are refused. There is no "kernel user block type".
+      - **Task 8**
+        - The HP-11 cancel fix is already in. The test stays as a regression (it passes today).
+        - Replay already pages its output (`replay.ts`, `REPLAY_MAX_LIMIT = 500`) but reads every entry first (`serve.ts:135-138`), and `/entries` returns everything (`:157-162`).
+        - `maxPageSize` keeps a default of 500, not 200, so today's callers see no change.
+        - Devtools has no keep-alives and no backpressure bound; it gets the Task 2 writer.
+      - **Task 9**: line refs drifted.
+        - The context LRU is at `serve.ts:167-218`.
+        - Task eviction is at `register :221-231`. It also drops `input-required` tasks, which `lookup :252-266` recovers from the session.
+        - `close()` is at `:731-743`.
+        - The listener queue is at `:770-774`.
+      - **Task 10**
+        - ACP's `clip` (`acp/src/serve.ts:283-287`) slices UTF-16 units, not bytes, so it can return more than `maxTextBytes`. The fix is a byte cut.
+        - `capabilities.ts` is public (`acp/src/index.ts:1-13`), and serve advertises a literal `{ loadSession: true }` (`serve.ts:76`). Wiring it is still the default.
+      - **Task 11**: no copies in `apps/` (confirmed); the reference host is unchanged.
+
+- [x] Task 2: The host kit subpath: gate, bearer, body reader, SSE writer and parser, error mapping, principal key
+  - Amended by Task 1 (2026-12-16): gate returns a reason and each host renders its own body; five gate copies incl. `serveMcp` `loopbackHost` and `ag-ui/src/mcp-apps.ts` (`requireOrigin`); async `resolveTokenRef` with `env:`/`keyring:`; hashed `bearerMatches`; five body readers plus devtools `/api/compare`; pull and push SSE writer modes; A2A gains `maxFrameBytes`; `hostErrorBody` defaults to `HostPort.log`; also add `kit/src` to `packages/hosts/package.json` `scripts.test` and a `scripts/coverage-thresholds.json` row; the kit has no runtime protocol-SDK import. See Task 1 notes.
   - Acceptance Criteria:
     - Functional:
       - New subpath `@arnilo/prism-hosts/kit` (`packages/hosts/kit/`, `kind: "library"`). It exports:
-        - `hostOriginGate({ allowedHosts?, allowedOrigins?, loopbackDefault? })` → `(request) => Response | undefined`. An empty array denies every request (403 with the host's error body); `undefined` keeps each host's current default (loopback for remote and devtools; plan 247 Task 8's loopback default for `serveMcp`).
-        - `bearerMatches(header, token)` (constant-time) and `resolveTokenRef(ref)` (`env:NAME` / literal rules from `devtools/src/security.ts`).
+        - `hostOriginGate({ allowedHosts?, allowedOrigins?, loopback?: { port } | "any-port", requireOrigin?, hostFromUrl? })` → `(request) => "forbidden_host" | "forbidden_origin" | undefined` (amended at execution: a reason, and each host renders its own 403 body). An empty array denies every request; `undefined` keeps each host's current default (`loopback: { port }` for remote and devtools, Host and `http://` Origin; `loopback: "any-port"`, Host only, with `hostFromUrl` for `serveMcp`'s plan 247 Task 8 default).
+        - `bearerMatches(header, token)` (both sides hashed, then constant-time) and `resolveTokenRef(ref, { env?, keyring? })` (`env:NAME` synchronously, `keyring:NAME` as a promise; `TokenRefError` reasons `literal`, `unset`, `unsupported`).
         - `readBoundedBody(request, maxBytes, signal?)` → `Uint8Array`, refusing on `Content-Length` before reading and cancelling the stream past the cap; the four copies' 413 behavior is kept.
-        - `createSseWriter({ keepAliveMs = 15_000, highWaterMark })` with keep-alive comments and backpressure (waits on `desiredSize <= 0` instead of closing; closes after `maxStalledMs`), and `parseSseStream(stream, { maxFrameBytes })`, which scans only newly appended bytes for the frame boundary.
-        - `hostErrorBody(error, { logger?, correlationId? })` → `{ message: <fixed text per code>, code, correlationId }`; the original message and cause go to `logger.error` only.
+        - `createSseWriter({ keepAliveMs = 15_000, signal?, onClose?, openComment?, ... })` in push mode (`highWaterMark`, `maxStalledMs`: `write` waits on `desiredSize <= 0` instead of closing, and closes after `maxStalledMs`) or pull mode (`source`, `onError`), and `parseSseStream(stream, { maxFrameBytes })`, which scans only newly appended bytes for the frame boundary (`SseFrameTooLargeError`).
+        - `hostErrorBody(error, { logger?, correlationId?, code?, expose?, context? })` → `{ message, code, correlationId? }`: a caller error (`CALLER_ERROR_CODES`, kernel limit and session-not-found errors, or what `expose` names) keeps its text; anything else is `"Internal error"` with a correlation id, and the original message, error code and cause go to `logger.error` only.
         - `principalKeyOf(principal)` (the canonical form remote and A2A use today).
       - Remote, devtools and the MCP web handler use `hostOriginGate`, `bearerMatches`/`resolveTokenRef` and `readBoundedBody`; A2A and AG-UI use `readBoundedBody`; all four SSE writers become `createSseWriter`; A2A's `connect.ts` and remote's client use `parseSseStream`. The copies are deleted.
       - Scenario (`HP-S5`, read): `serveRemote({ allowedHosts: [] })`, a request with `Host: evil.example` → today accepted (the check runs only when the list is non-empty, `remote/src/http-gate.ts:10, 14`; `mcp-server/src/server.ts:182, 186`; `devtools/src/security.ts:26, 40`). After: 403 on all three hosts.
@@ -87,7 +302,7 @@ Cost knobs: the session registry's `idleSessionMs`, `maxOpenSessions` and `maxSe
       - The copies in Task 1 (a); `scripts/bundles.json` hosts entry (`:338-380`), `packages/hosts/package.json:6-30`
       - WHATWG HTML "Server-sent events" (comment lines, frame boundary), Fetch `ReadableStream` `desiredSize`
     - Options Considered:
-      - An internal module imported by relative path from each host — rejected: host subpaths are separate entry points in the published bundle; a relative import across subpath folders duplicates the code in every entry and breaks the packed-bundle test.
+      - An internal module imported by relative path from each host — rejected: it would work (the bundle ships TypeScript source and nothing re-bundles it; Task 1 (b)), but host builders could not reuse it and the hosts would import past the `exports` map.
       - Put the kit in the kernel — rejected: HTTP gating and SSE writing are host concerns (references/prism.md §1); the kernel has no HTTP server code.
       - Keep the empty-list behavior and document it — rejected: an empty allow-list that allows everything is the opposite of what the name says.
     - Chosen Approach:
@@ -96,11 +311,13 @@ Cost knobs: the session registry's `idleSessionMs`, `maxOpenSessions` and `maxSe
       ```ts
       import { hostOriginGate, readBoundedBody, createSseWriter } from "@arnilo/prism-hosts/kit";
       const gate = hostOriginGate({ allowedHosts: ["agent.example.com"] });
-      const refusal = gate(request); if (refusal) return refusal;
+      const refusal = gate(request); if (refusal) return Response.json({ error: refusal }, { status: 403 });
       ```
     - Files to Create/Edit:
       - `packages/hosts/kit/src/{index,gate,auth,body,sse,errors,principal}.ts`, `packages/hosts/kit/README.md`, `packages/hosts/kit/LICENSE`, `packages/hosts/kit/bunfig.toml`: new
-      - `packages/hosts/kit/src/__tests__/{gate,body,sse,errors}.test.ts`: new
+      - `packages/hosts/kit/src/__tests__/{gate,auth,body,sse,errors,principal}.test.ts`: new
+      - `packages/hosts/remote/src/{limits,transports/client}.ts`, `packages/hosts/devtools/src/compare.ts`, `packages/hosts/mcp-server/src/types.ts`, `packages/hosts/a2a/src/{codec,limits}.ts`, `packages/hosts/ag-ui/src/mcp-apps.ts` (added at execution)
+      - `scripts/budgets.json` (hosts export count and tarball, kernel pack for the docs), `scripts/coverage-thresholds.json`, `scripts/hosts-bundle.test.mjs`, `packages/hosts/CHANGELOG.md` (added at execution)
       - `scripts/bundles.json`, `packages/hosts/package.json` (`exports`, `files`), `packages/hosts/README.md`, `packages/hosts/tsconfig.json` (if it lists subpaths; tentative)
       - `packages/hosts/remote/src/{http-gate,auth,sse,dispatcher,serve}.ts`, `packages/hosts/remote/src/transports/network.ts`
       - `packages/hosts/devtools/src/{security,serve}.ts`; `packages/hosts/mcp-server/src/{server,serve}.ts`; `packages/hosts/a2a/src/{serve,connect}.ts`; `packages/hosts/ag-ui/src/handler.ts`
@@ -118,7 +335,7 @@ Cost knobs: the session registry's `idleSessionMs`, `maxOpenSessions` and `maxSe
     - `sse_parser_scans_each_byte_once`: a counting wrapper over the boundary search reads `O(n)` bytes for one 8 MiB frame. Fails with the regex rescan.
     - `sse_writer_waits_on_backpressure_and_sends_keep_alives` (fake timers).
     - `body_reader_refuses_by_content_length_without_reading`.
-    - `kit_subpath_is_packed_and_importable` (`scripts/bundles-packed.test.mjs`, `scripts/hosts-bundle.test.mjs`).
+    - `kit_subpath_is_packed_and_importable` (`scripts/hosts-bundle.test.mjs`; `scripts/bundles-packed.test.mjs` already covers every bundles.json subpath).
     - Every existing host suite stays green.
   - Documentation/Wiki Assessment:
     - Public API or behavior impacted: yes — a new subpath; empty allow-lists deny; error text changes
@@ -131,14 +348,44 @@ Cost knobs: the session registry's `idleSessionMs`, `maxOpenSessions` and `maxSe
       - `CHANGELOG.md`: `## [Unreleased]`, Added (kit), Security (HP-S5, HP-S6)
     - `docs/index.md` update: yes — the new `@arnilo/prism-hosts/kit` entry
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-16):
+    - **What changed.**
+      - New subpath `packages/hosts/kit/` (`kind: "library"` in `scripts/bundles.json`; `exports`, `files` and `scripts.test` in `packages/hosts/package.json`). Files `src/{gate,auth,body,sse,errors,principal,index}.ts`, README, LICENSE, bunfig.toml. No import of another host subpath or protocol SDK; the keyring is a lazy `import("bun")`.
+      - Remote: `http-gate.ts` and `sse.ts` deleted. `auth.ts` is now only `resolveToken` over the kit. `transports/network.ts` uses the gate, `bearerMatches`, `readBoundedBody` and a push writer (`highWaterMark = maxQueuedEvents`, new `limits.maxStalledMs` 30,000). `transports/client.ts` uses `parseSseStream` and `readBoundedBody`. `dispatcher.ts` takes `logger` and answers non-`RemoteError` failures through `hostErrorBody` (`data.correlationId`). `serve.ts` passes `agent.config.host.log` and imports `principalKeyOf` from the kit (the remote export of the same name is gone; it was internal, not in the remote barrel).
+      - Devtools: `security.ts` is the token ref and 403 rendering only. `serve.ts` uses the kit gate (`loopback: { port }`), bearer, a 64 KiB bounded `/api/compare` body (413 `ERR_PRISM_DEVTOOLS_LIMIT`; `MAX_COMPARE_BYTES` exported from `compare.ts`), and a push writer for `/api/events` with new `keepAliveMs`/`maxStalledMs` options. Its `onClose` removes only that stream's feed.
+      - MCP: the web handler uses the kit gate and body reader. Its 500 answers `{ error: { message: "MCP request failed", correlationId } }` and logs through the new `CreatePrismMcpWebHandlerOptions.logger`. `serveMcp` uses `hostOriginGate({ loopback: "any-port", hostFromUrl: true })` in place of `loopbackHost`, defaults the logger to `agent.config.host.log`, and a thrown tool call answers `ERR_PRISM_MCP_RUN: Internal error (correlation id …)`.
+      - A2A: served SSE is a pull writer with keep-alives (`limits.keepAliveMs` 15,000). Internal errors use `hostErrorBody` (`-32603`, `data.correlationId`). Bodies use `readBoundedBody`. `connectA2A` parses with `parseSseStream` under the new `limits.maxFrameBytes` (1 MiB); an oversize frame fails `a2a_transport` "Stream frame exceeds maxFrameBytes".
+      - AG-UI: `handler.ts` SSE is a pull writer with `keepAliveMs: 0` (behavior unchanged, see Further Actions), and its body reader is the kit's. `mcp-apps.ts` uses `hostOriginGate({ allowedOrigins, requireOrigin: true })` and the kit body reader. `public-api.test.ts` allows the kit import.
+      - Docs: kit README; `packages/hosts/README.md` subpath row; `docs/index.md`, `docs/host-security.md` (three bullets: empty lists deny, fixed error text and correlation ids, token refs and bounded bodies), `docs/host.md` (build your own host → kit); remote, devtools, mcp-server and a2a READMEs; root and hosts CHANGELOG (Added, Security).
+    - **Tests (all pass).** Kit: 25 tests, including `empty_allowed_hosts_denies`, `empty_allowed_origins_denies`, `internal_error_text_is_not_sent`, `typed_caller_errors_keep_their_text`, `sse_parser_scans_each_byte_once` (a counting `indexOf` over one 8 MiB frame in 64 KiB chunks reads no more than the total), `sse_writer_waits_on_backpressure_and_sends_keep_alives`, `body_reader_refuses_by_content_length_without_reading`, and the keyring path. Per host: HP-S5 in remote (`http-gate.test.ts`), devtools and the MCP web handler; HP-S6 in remote (`dispatcher.test.ts`), A2A and MCP (`server.test.ts`, `serve-defaults.test.ts`); keep-alives in remote, devtools and A2A; A2A frame cap; devtools compare 413. `scripts/hosts-bundle.test.mjs` `kit_subpath_is_packed_and_importable`. Hosts `bun run test` 1151 pass, 0 fail; hosts typecheck clean; biome clean on every changed file; `scripts/bundles*.test.mjs`, `hosts-bundle.test.mjs`, `host-builder-index.test.mjs` and host-builder tests green.
+    - **Deviations from the task text** (the text above is amended to match).
+      - The gate returns a reason, not a `Response`: the five hosts answer in four wire formats.
+      - `hostFromUrl` exists for `serveMcp` only. In-process requests built with `new Request(url)` carry no `Host` header, and plan 247 Task 8 already checks the URL host there.
+      - `loopback: "any-port"` checks Host only, as `loopbackHost` did. `serveMcp`'s default still sets no Origin check (Further Actions).
+      - `hostErrorBody` keeps the text of a failed run where Task 1 said so: remote `run.failed` events and an MCP run that settles `failed` carry the run's redacted, clipped error. Only thrown failures are masked.
+      - The remote HTTP stream no longer closes at the first full buffer: the sender waits, and the stream closes after `maxStalledMs`. Keep-alives are sent only when the stream is idle, not on a fixed tick.
+      - The pull writer's `close` does not wait for a source read in flight (an async generator's `return()` queues behind its pending `next()`). `onClose(sourceEnded)` receives that promise; A2A wakes its waiter in `onClose`, AG-UI awaits `sourceEnded` before releasing its lease.
+    - **Baseline diff** (`scripts/compat-baseline/arnilo__prism-hosts.txt`, `runGates` with `updateBaseline` for the hosts package only; the full `release.mjs gate` is blocked by unrelated release evidence): +31 `./kit` exports; changed shapes `A2A_LIMITS`, `REMOTE_LIMITS`, `DevtoolsOptions`, `CreatePrismMcpWebHandlerOptions`, `DispatcherOptions` (new optional fields). No removals, so `retired-names` needs no new entry: `bun scripts/retired-names.mjs` → 0 hits in 2343 files.
+    - **Budgets.** Hosts export count 1067 → 1097 (+30 kit; 1071 before the task was earlier drift). Hosts tarball `packedBytes` 963,755 → 1,020,660: 1,009,027 without the kit and its index entries (inside the band; that growth is the uncommitted plans 253–261), +11,633 for the kit. Kernel tarball ceilings +1,457 packed / +4,150 unpacked for the root CHANGELOG and shipped docs only (measured with only this task's docs reverted).
+    - **Limits and coverage.** `scripts/limits-inventory.json` rows for `A2A_LIMITS.keepAliveMs`/`maxFrameBytes`, `REMOTE_LIMITS.maxStalledMs`, kit `DEFAULT_SSE_HIGH_WATER_MARK`/`DEFAULT_SSE_KEEP_ALIVE_MS`/`DEFAULT_SSE_MAX_STALLED_MS` (policy) and `FRAME_OVERHEAD_BYTES` (format); only these rows were added, other rows restored from a backup after `--update`. `docs/limits.md` re-emitted (diff is these rows and the counts). `scripts/coverage-thresholds.json` row `packages/hosts/kit`: lines 93.84, functions 91.48 (measured 96.84 / 91.48 twice). Host-builder `api.json`/`errors.json` regenerated.
+    - **Pre-existing reds, not from this task:** `scripts/budget-gate.test.mjs` (kernel, extensions and ai export and pack counts, non-null budgets in extensions/knowledge), 4 `scripts/limits-inventory.test.mjs` rows, the extensions typecheck (`fetch.preconnect`, `SQLQueryBindings`, `src/provider-kit/transport.ts` read result), and the phase 21/24/26/27 freeze tests (deleted packages and files).
+    - **For later tasks.**
+      - Task 3: the registry belongs in the kit beside these exports; remote and A2A already key sessions with the kit's `principalKeyOf`.
+      - Task 6: `resolveTokenRef` resolves `http.requestStateKey` (`keyring:` returns a promise; resolve it before the server starts). MCP streams come from the SDK, not the kit writer.
+      - Task 8: devtools' stream `onClose` already removes only its own feed; HP-11 stays a regression test. Token mode can reuse `bearerMatches` for the cookie value.
+      - Task 9: A2A's SSE now runs on the pull writer; listener bounds go in its `frames()` generator and `onClose`.
+      - Task 11: the kit README example is the starting point for the `docs/host.md` "Build a host" example; `graft grep` for `timingSafeEqual`, `text/event-stream` and `allowedHosts` outside `kit/` should find only option plumbing.
 
-- [ ] Task 3: One session registry with idle TTL, LRU and per-principal caps for AG-UI, remote, A2A and MCP stateful sessions
+- [x] Task 3: One session registry with idle TTL, LRU and per-principal caps for AG-UI, remote, A2A and MCP stateful sessions
+  - Amended at execution (2026-12-16): one `RegistryError` with `reason` (`full`, `busy`, `closed`, `foreign`) instead of `RegistryFullError`; holds are `exclusive`, `shared` or `false`, and a synchronous `hold()` takes an open entry; the MCP stateful leg gets one transport and `McpServer` per session (the SDK transport serves one session; a bare instance is refused); `serveMcp`'s own table is bounded through `onSessionEnd`; A2A keeps no idle TTL. See the notes.
+  - Amended by Task 2 (2026-12-16): put the registry in `packages/hosts/kit/` beside the other exports; remote and A2A already use the kit's `principalKeyOf`. See Task 2 notes.
+  - Amended by Task 1 (2026-12-16): registries are inline (no plan 247 modules to delete); kit supports global LRU and per-principal cap; A2A key adds the principal; MCP covers `server.ts:54` and `serve.ts:74`, full → 503 `ERR_PRISM_MCP_SESSION_LIMIT`; no mcp `limits.ts`. See Task 1 notes.
   - Acceptance Criteria:
     - Functional:
-      - The kit exports `createSessionRegistry<K, V>({ idleMs, maxOpen, maxPerPrincipal?, close(value), now? })` with `acquire(key, principal, open)`, `release(key)`, `close(key)`, `closeAll()`, `size`. A held (running) entry is never evicted; the least recently released idle entry goes first; with none idle, `acquire` throws `RegistryFullError` (each host maps it to its own 429 / `overloaded` / `ERR_PRISM_MCP_SESSION_LIMIT`). One timer per registry.
+      - The kit exports `createSessionRegistry<K, V>({ idleMs?, maxOpen?, maxPerPrincipal?, close(value, { held, reason }), now? })` with `acquire(key, principal, open, { hold })`, `hold(key, principal, mode?)`, `release(key, value?)`, `get(key, principal?)`, `principalOf(key)`, `isHeld(key)`, `valuesOf(principal)`, `makeRoom(principal)`, `close(key, principal?)`, `closeAll()`, `size`, `closed` (amended at execution). A held (running) or opening entry is never evicted; the least recently released idle entry goes first; with none idle, `acquire` throws `RegistryError` with `reason: "full"` (each host maps it to its own 429 / `overloaded` / `ERR_PRISM_MCP_SESSION_LIMIT`). One timer per registry.
       - Plan 247 Task 4's AG-UI registry (keyed by `threadId` plus ownership, 409 `ERR_PRISM_AG_UI_BUSY`, `limits.idleSessionMs` 900,000, `limits.maxOpenSessions` 256) and remote registry (`sessions.close`, `limits.idleSessionMs` 900,000, `limits.maxSessionsPerPrincipal` 32) are rebuilt on it with the same option names, defaults and errors; their tests pass unchanged.
       - A2A's context LRU (`maxContexts`, `a2a/src/serve.ts:160-210`) moves onto it; its eviction stays per principal (Task 9).
-      - `createPrismMcpWebHandler`'s stateful session table (`mcp-server/src/server.ts:54, 78, 158-160`) uses it with new limits `idleSessionMs` (default 900,000) and the existing `maxSessions` (32). Eviction calls plan 247 Task 3's `onSessionEnd(sessionId)`, so `serveMcp` closes the agent handle; a request with an evicted MCP session id gets 404, which tells an MCP client to re-initialize (Streamable HTTP rule).
+      - `createPrismMcpWebHandler`'s stateful session table (`mcp-server/src/server.ts:54, 78, 158-160`) uses it with new limits `idleSessionMs` (default 900,000) and the existing `maxSessions` (32). Eviction calls plan 247 Task 3's `onSessionEnd(sessionId)`, so `serveMcp` closes the agent handle; a request with an evicted MCP session id gets 404, which tells an MCP client to re-initialize (Streamable HTTP rule). Each session has its own `WebStandardStreamableHTTPServerTransport` and `McpServer` from the factory (added at execution: the one shared transport answered a second `initialize` 400, so the scenario below could not happen); a bare `McpServer` instance is refused.
       - Scenario (`HP-09`, read): 32 MCP clients `initialize` and exit without `DELETE` → today every later `initialize` fails with `ERR_PRISM_MCP_SESSION_LIMIT` until restart. After: the 33rd `initialize` evicts the least recently used idle session; after `idleSessionMs` all 32 are gone.
     - Performance: One timer per registry; memory bounded by `maxOpen` handles.
     - Code Quality: Plan 247's two registry modules and A2A's LRU are deleted; no host keeps its own eviction code.
@@ -161,8 +408,10 @@ Cost knobs: the session registry's `idleSessionMs`, `maxOpenSessions` and `maxSe
       - `packages/hosts/kit/src/registry.ts`, `packages/hosts/kit/src/__tests__/registry.test.ts`: new
       - `packages/hosts/ag-ui/src/handler.ts`, `ag-ui/src/limits.ts` and plan 247's registry module (deleted); `packages/hosts/remote/src/serve.ts` and plan 247's registry module (deleted); `packages/hosts/a2a/src/serve.ts`; `packages/hosts/mcp-server/src/{server,types}.ts`, `mcp-server/src/limits.ts` (or `bounds.ts`; tentative)
       - `packages/hosts/mcp-server/src/__tests__/session-lifetime.test.ts` (plan 247's file, extended)
+      - `packages/hosts/remote/src/__tests__/{isolation,session-lifetime}.test.ts` (added at execution: two tests poked the deleted internal maps)
       - `scripts/limits-inventory.json`, `docs/limits.md`; `scripts/compat-baseline/arnilo__prism-hosts.txt`; `packages/hosts/host-builder/data/api.json`
-      - `packages/hosts/mcp-server/README.md`, `packages/hosts/kit/README.md`, `CHANGELOG.md`
+      - `scripts/budgets.json` (hosts export count, kernel pack for the docs), `scripts/coverage-thresholds.json` (kit functions) (added at execution)
+      - `packages/hosts/mcp-server/README.md`, `packages/hosts/kit/README.md`, `CHANGELOG.md`, `packages/hosts/CHANGELOG.md`
     - References:
       - hosts-protocol HP-09; REPORT §6.1 "Host kit" (session registry with idle TTL); plan 247 Task 4
   - Test Cases to Write:
@@ -180,8 +429,26 @@ Cost knobs: the session registry's `idleSessionMs`, `maxOpenSessions` and `maxSe
       - `CHANGELOG.md`: `## [Unreleased]`, Fixed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-16):
+    - **What changed.**
+      - Kit: `packages/hosts/kit/src/registry.ts` (`createSessionRegistry`, `RegistryError`, `RegistryErrorReason`, `RegistryHold`, `RegistryCloseReason`, `SessionRegistry`, `SessionRegistryOptions`), exported from the kit index; README section with an example. Entries keep two LRU orders (global and per principal); concurrent first acquires share one `open`; an entry closed while it opened closes its value and refuses `closed`; a throwing `close` callback is ignored.
+      - AG-UI (`handler.ts`): `createThreadRegistry` is a thin wrapper over the kit registry (exclusive holds, `maxOpen = maxOpenSessions`, principal = the ownership scope, key = thread id + scope). `RegistryError` maps to 409 `BUSY`, 429 `OVERLOADED`, 503 `CLOSED`. The inline LRU, sweep and timer code is gone.
+      - Remote (`serve.ts`): `ServerState.sessions` is the registry (`maxPerPrincipal`, `idleMs`); `sessionOwners`, `lastUsed`, `idle`, `active` and `resuming` and the helpers `isBusy`, `touch`, `forget`, `release`, `armIdleSweep`, `sweepIdle`, `makeRoom` are deleted. A run, continue or resume takes an exclusive `hold` (busy → `RemoteError("busy")` with the same messages); `sessions.open` opens, then `acquire(..., { hold: false })` (a concurrent winner's handle is kept and this one closed, as before); `sessions.close` is `close(id, principalKey)`. `closeServerSessions` is `closeAll()`.
+      - A2A (`serve.ts`): contexts are a registry keyed `JSON.stringify([principalKey, contextId])` with `maxOpen = maxContexts`; `ContextEntry.busy` is gone (a task holds its context exclusively; `reserve` refuses not-found when the context was evicted after lookup). `close()` cancels working tasks, awaits them, then `closeAll()`. No idle TTL (A2A has no such limit; not added).
+      - MCP (`server.ts`, `types.ts`): one transport and `McpServer` per legacy session, held in the registry (`idleMs = idleSessionMs`, new, default 900,000; `maxOpen = maxSessions`). A request with a session id takes a shared hold for the request; an `initialize` without one makes room (503 `ERR_PRISM_MCP_SESSION_LIMIT` when nothing is idle) and registers the new session; a successful `DELETE` closes it. The registry's `close` closes the transport and server and calls `onSessionEnd`, so expiry, eviction and `close()` now end sessions too. Any bare `McpServer` instance is refused (`server factory` error; it already was for stateless handlers). The `legacyNotifier` and `InMemoryServerEventBus` fallback are gone (`notify`/`bus` are always the modern handler's). `serveMcp`'s own `sessions` table (`serve.ts:74`) keeps its code: its stateful entries are released by `onSessionEnd`, so it is now bounded by the web handler's `maxSessions` plus in-flight stateless calls (`maxConcurrentRequests`).
+      - Docs: kit README (registry), mcp-server README (session expiry, `idleSessionMs`, memory bound, factory only, listen-only clients), root and hosts CHANGELOG (Fixed, Added), `docs/limits.md` re-emitted.
+    - **Tests (all pass).** Kit `registry.test.ts`: 13 tests incl. `held_entries_are_never_evicted`, `registry_full_with_none_idle_throws`, LRU order, per-principal cap, idle expiry, exclusive/shared holds, sync `hold`, principal scoping, shared concurrent open, `closeAll` with an open in flight, replaced-value release, throwing close. MCP `session-lifetime.test.ts`: `full_mcp_table_evicts_the_least_recently_used_idle_session (HP-09)` (32 abandoned clients, the 33rd `initialize` evicts `mcp-2` after `mcp-1` is pinged), `evicted_mcp_session_id_gets_404_and_its_handle_is_closed`, `abandoned_mcp_sessions_expire (HP-09)`. Plan 247's AG-UI `session-registry.test.ts` and remote `session-lifetime.test.ts` pass; two remote tests were edited only where they poked deleted internals: `remote_lru_idle_handle_is_closed_at_the_principal_cap` marks sessions running with `state.sessions.hold` instead of `state.active.add`, and `routing_is_constant_time` spies on `state.sessions.principalOf`/`get`/`valuesOf` instead of the deleted maps (same assertion: one keyed lookup, no scan). Hosts `bun run test` 1166 pass, 0 fail; hosts and prism-agent typecheck clean; biome clean on every changed file; `host-builder-index.test.mjs` and `hosts-bundle.test.mjs` green; `retired-names` 0 hits.
+    - **Baseline diff** (`scripts/compat-baseline/arnilo__prism-hosts.txt`, `runGates` with `updateBaseline` for the hosts package only, as in Task 2): +7 `./kit` exports (`createSessionRegistry`, `RegistryError`, `RegistryErrorReason`, `RegistryHold`, `RegistryCloseReason`, `SessionRegistry`, `SessionRegistryOptions`); changed shape `CreatePrismMcpWebHandlerOptions` (+`idleSessionMs`). No removals (the four registries were unexported), so no retired-names entry.
+    - **Budgets.** Hosts export count 1097 → 1104 (+7). Kernel tarball ceilings +459 packed / +1,392 unpacked for the root CHANGELOG entry and the `docs/limits.md` row (measured with only this task's docs reverted). Kit coverage: 97.58 lines (threshold 93.84 stands), functions re-recorded 91.27 (not gated). Limits inventory: one row, mcp-server `DEFAULT_IDLE_SESSION_MS` (policy, 900,000), added by hand; `--emit-docs` diff is that row and the counts.
+    - **Pre-existing reds, unchanged by this task:** the four `limits-inventory.test.mjs` rows, `budget-gate.test.mjs` kernel pack/exports/lines and the non-null rows (`packages/hosts/remote/src` 6 vs 4 is in `authorize-method`, `wire` and an unchanged `isolation` line), the release-evidence and version-range checks of the full `release.mjs gate`.
+    - **For later tasks.**
+      - Task 6: an MCP request holds its session only until `handleRequest` returns; the slot fix there (release on body end) should release the registry hold at the same point, so a live `GET` stream counts as use. The approval reopen "through the registry" is `serveMcp`'s own table, not the web handler's.
+      - Task 9: A2A contexts are already per principal in the registry key; "after `close()` every request answers 503" can map `RegistryError` `closed` (today mapped to not-found in `contextFor`). Splitting `serve.ts` moves `contextFor` into `registry.ts` unchanged.
+      - Task 11: the kit README registry example is the one to reuse.
 
-- [ ] Task 4: Pending decisions come from the durable suspension: a kernel export, one host mapping, and AG-UI interrupts that survive a restart
+- [x] Task 4: Pending decisions come from the durable suspension: a kernel export, one host mapping, and AG-UI interrupts that survive a restart
+  - Amended at execution (2026-12-17): the kit mapping is five functions, not one: `pendingFromSuspension(branch, bounds?)` returns `{ runId, version, pending }` or `undefined`, `requestForPending(sessionId, pending, { selectEnum? })` returns `{ request, property? }`, `decisionForAnswer(pending, answer, { onDismiss?, property?, dismissReason? })`, `validDecisionAnswer(request, answer)` and `pendingFromRunSuspended(event)`. One confirm form for every host (`Approve <tool>`, reason as detail), so headless prompts change title. A foreign-scope AG-UI resume now answers 404 (the thread opens with the caller's ownership before the interrupts are read), not 400; two AG-UI tests were updated. Added files: `ag-ui/src/__tests__/{handler,isolation,public-api}.test.ts`, `remote/src/testing-fixtures/serve-stdio.ts`, `remote/src/__tests__/host-ui.test.ts`, `headless/src/__tests__/resume.test.ts`, `scripts/{budgets,host-surface-allowlist,retired-names}.json`, `packages/hosts/kit/README.md`, `packages/hosts/CHANGELOG.md`. See the notes.
+  - Amended by Task 1 (2026-12-16): kernel export throws on malformed and returns empty suspensions, so the kit wraps it (catch/empty → `[]`, bounds from agent ceilings, fixing A2A's missing bounds); remote's public `pendingDecisionsOf` is removed with baseline and retired-names; mapping takes `{ onDismiss, property? }` for headless; stricter unknown-kind answer rule. See Task 1 notes.
   - Acceptance Criteria:
     - Functional:
       - The kernel exports `pendingSuspensionOf(branch, bounds?)` from `src/index.ts` beside `loadSuspendedRunEntry` (`src/index.ts:452-453`). `a2a/src/pending.ts`, `remote/src/pending.ts` and `headless/src/pending.ts` (`suspensionOf`, `pendingDecisionsOf`) are deleted and their callers use the export.
@@ -230,8 +497,28 @@ Cost knobs: the session registry's `idleSessionMs`, `maxOpenSessions` and `maxSe
       - `CHANGELOG.md`: `## [Unreleased]`, Added (export), Fixed (HP-06)
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-17):
+    - **What changed.**
+      - Kernel: `pendingSuspensionOf` is exported from `src/index.ts` beside `loadSuspendedRunEntry`; `FROZEN_VALUE_EXPORTS` gains it, and `kernel_exports_pending_suspension_of (plan 262 Task 4)` pins the root import and the tip rule on empty and non-suspension branches. `docs/agent.md` (suspension section) names it with its throw-on-malformed rule and bounds.
+      - Kit `packages/hosts/kit/src/pending.ts`: `pendingFromSuspension` wraps the kernel call (throw → `undefined`, no pending decision → `undefined`) and also returns the run-state `version`; `pendingFromRunSuspended` is the old A2A/AG-UI fallback (the list; each host keeps its own empty handling); `requestForPending`; `decisionForAnswer` (approval dismissed → `reject_once` always; elicitation dismissed → pending, or `reject_once` with `onDismiss: "reject"`; `dismissReason` recorded); `validDecisionAnswer` (headless's stricter unknown-kind rule: no value). README section with an example.
+      - Remote: `pending.ts` deleted, `pendingDecisionsOf` removed from the index; `host-ui.ts` loses `validAnswer`, `requestForPending` and `decisionFromAnswer` (the `remoteHostUi` answer check is the kit's); `serve.ts` uses the kit, and reconnect delivery now checks the client's answer with `validDecisionAnswer` before mapping it (a non-object answer used to throw inside `decisionFromAnswer`). The serve-stdio test fixture uses the kit.
+      - A2A: `pending.ts` deleted; `serve.ts` reads stored suspensions with `pendingFromSuspension(entries, runStateBounds(ceilings))` (the bounds fix) and maps `run.suspended` with `pendingFromRunSuspended`; `proxy.ts` loses `requestFor`/`decisionFrom`.
+      - Headless: `pending.ts` deleted; `resume.ts` loses `requestFor`/`decisionFrom` and passes `{ selectEnum: true }` and `{ onDismiss: "reject", dismissReason: "dismissed via <route>", property }`; `route.ts` uses `validDecisionAnswer`. The approval confirm is now `Approve <tool>` with the reason as detail (was the reason as title), the same as remote and A2A.
+      - AG-UI (`handler.ts`): the `pending` Map, `PendingInterrupt`, `cloneOwnership` and `sameOwnership` are deleted. A resume acquires the thread (create false, caller's ownership), then reads `pendingFromSuspension(await lease.session.entries(), bounds)`; an interrupt id is `interruptIdOf(runId, version, index)`, the same id the `run.suspended` event produced. Unknown, stale or repeated ids → 400 "Resume does not match the pending interrupt" (the lease is released). `runSource`/`resumeSource`/`mapped` lose the `pending` argument and `mapped` loses `authorization`. `interruptEvent` uses `pendingFromRunSuspended` and keeps `ERR_PRISM_AG_UI_EVENT` and `maxInputInterrupts`.
+    - **Tests.** Kit `pending.test.ts` (4): `pending_tip_rule_ignores_stale_or_malformed_suspensions` (real suspended agent), `listed_decisions_pass_through_and_a_bare_tool_interruption_becomes_one`, `pending_mapping_round_trips_every_decision_kind`, `valid_decision_answer_checks_the_kind_shape`. AG-UI `interrupts.test.ts` (3): `ag_ui_resume_works_on_a_new_handler_instance` (the HP-06 scenario: new agent and handler over the same store; a second resume of the consumed interrupt is 400), `ag_ui_resume_with_wrong_interrupt_id_is_400` (other run, suffixed id, wrong version, repeated id; the stored suspension still resumes after the refusals), `ag_ui_keeps_no_per_suspension_state` (the thread handle idles out, the resume still works). Remote's two pending tests moved to the kit; headless's `branch_tip_reader_matches_remote` is deleted (one function now). Test edits: `ag_ui_handler_rejects_foreign_interrupt` reads its first stream before resuming (the resume now takes the thread lease, so an unread stream is 409 busy); `foreign_interrupt_resume_rejected` and `same_user_resumes` expect 404 `ERR_PRISM_AG_UI_NOT_FOUND` for the other user's resume (was 400); `public-api.test.ts` allows the `phase19` names (`resolveCeilings`, `runStateBounds`). Hosts `bun run test` 1171 pass, 0 fail; `public-export-contract.test.ts` 41 pass; hosts and root typecheck clean; `host-builder-index`, `hosts-bundle`, `retired-names` tests green; biome clean on every changed file.
+    - **Baseline diff.** `arnilo__prism.txt`: +`pendingSuspensionOf`. `arnilo__prism-hosts.txt`: +9 `./kit` (`pendingFromSuspension`, `pendingFromRunSuspended`, `requestForPending`, `decisionForAnswer`, `validDecisionAnswer`, `PendingSuspension`, `PendingRequest`, `PendingRequestOptions`, `DecisionAnswerOptions`); −1 `./remote pendingDecisionsOf` (replaced by the kit's `pendingFromSuspension`). Written with `runGates({ updateBaseline, packageName })` per package, as in Tasks 2–3.
+    - **Sweep.** `bun scripts/retired-names.mjs --generate`: +`pendingDecisionsOf` (from `@arnilo/prism`, `@arnilo/prism-hosts`); `SSE_HEADERS` dropped from the list because Task 2's kit exports it again. `bun scripts/retired-names.mjs`: 0 hits. The kernel's internal `pendingDecisionsOf` (`src/agent-approval.ts`) is not an import from a specifier, so the sweep does not match it.
+    - **Budgets.** Hosts export count 1104 → 1108 (+4: +9 kit names, the deleted remote/headless/A2A names). Kernel exports +0 (the name was already a source export). Kernel tarball +780 packed / +2,067 unpacked for the CHANGELOG entries and the `docs/agent.md` paragraph (measured with only this task's docs reverted). `scripts/host-surface-allowlist.json` `phase21` gains `pendingSuspensionOf`. Kit coverage: `pending.ts` 100% lines.
+    - **Pre-existing reds, unchanged by this task:** the four `limits-inventory.test.mjs` rows; `budget-gate.test.mjs` kernel pack/files/exports/lines, extensions and ai export counts, non-null rows; `@arnilo/prism-extensions` typecheck (Bun `fetch.preconnect` and SQLite binding types in files this task does not touch); biome organize-imports findings in `a2a/src/index.ts`, `headless/src/authority.ts`, `remote/src/wire.ts` and two headless tests, none edited here.
+    - **For later tasks.**
+      - Task 5: the AG-UI positional calls are shorter now (`runSource` and `resumeSource` take 7 arguments, `mapped` 6); the resume reads the branch after the lease, so the run-options object can carry the same fields to both.
+      - Task 6: `pendingFromSuspension` is the read for the MCP follow-up (it returns `runId` and `version` too); the MCP elicitation mapping stays in mcp-server as Task 1 said.
+      - Task 11: the kit README example is the pending-decision snippet to reuse.
 
-- [ ] Task 5: AG-UI: per-message input bounds, one run-options object, a request context, and no ACP caps
+- [x] Task 5: AG-UI: per-message input bounds, one run-options object, a request context, and no ACP caps
+  - Amended at execution (2026-12-17): the retired-names sweep has no interface-field category (it matches exports, error codes, packages and CLI flags), and four of the thirteen field names (`acpDiffBytes`, `acpLocationsPerUpdate`, `acpImageBytes`, `acpCommandsPerUpdate`) are live `serveAcp` limits in `acp/src/limits.ts`, so the removed fields are not added to `scripts/retired-names.json`; typecheck catches a live use of a removed field. The total-bytes refusal reads "messages exceed maxInputTotalBytes". See the notes.
+  - Amended by Task 4 (2026-12-17): the `pending` Map and argument are gone; `runSource`/`resumeSource` take 7 positional arguments and `mapped` 6 (no `authorization`); a resume reads the thread's stored suspension after it takes the lease. See Task 4 notes.
+  - Amended by Task 1 (2026-12-16): line refs drifted (`runSource` `handler.ts:369-396`, `resumeSource` `:398-423`, calls `:471`, `:520`); HP-05 still reproduces. See Task 1 notes.
   - Acceptance Criteria:
     - Functional:
       - `parseAgUiInput` (`ag-ui/src/input.ts:35, 99-104`) checks `maxJsonProperties` and `maxInputTextBytes` per message, and a separate total `maxInputTotalBytes` (new limit, default 1 MiB) over all messages; `maxInputMessages` (128) stays.
@@ -276,8 +563,25 @@ Cost knobs: the session registry's `idleSessionMs`, `maxOpenSessions` and `maxSe
       - `CHANGELOG.md`: `## [Unreleased]`, Fixed and Removed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-17):
+    - **What changed.**
+      - `input.ts`: `parseAgUiInput` checks each message with `assertBoundedJson(message, maxInputTextBytes, limits, "messages[i]")` (so `maxJsonProperties`, depth, array items and bytes are per message, and the refusal names the index), and sums the serialized bytes against the new `maxInputTotalBytes`. `assertBoundedJson` now returns the serialized byte count (it computed it already), so the total costs no second serialization. `maxInputMessages` (128) bounds the count, as before.
+      - `limits.ts`: `DEFAULT_MAX_INPUT_TOTAL_BYTES` (1 MiB, exported from the index) and the `maxInputTotalBytes` field; the thirteen `DEFAULT_MAX_ACP_*` constants (never exported from the index) and the `acp*` fields of `AgUiLimitOptions`/`ResolvedAgUiLimits`/`DEFAULT_AG_UI_LIMITS` are deleted. ACP keeps its own `ACP_LIMITS` (`acp/src/limits.ts`), untouched.
+      - `handler.ts`: `runSource` and `resumeSource` are gone. One `RequestContext` (`session`, `input`, `authorization`, `options`, `limits`, `signal`) is built per request and passed to `mapped(context, source)`, `withCoWork(context, base)` and `mapperFor(context)`. `runOptionsFor(context)` builds the options for both `session.stream` and `session.resume` (`ownership`, `redactor`, `signal`, `interactive: false`, `maxQueuedEvents`, `overflow: "coalesce"`); its return type is `NonNullable<Parameters<Session["stream"]>[1]>` because `ag_ui_host_library_uses_public_api` refuses `SubscribeOptions` as a kernel-internal name.
+    - **Tests.** `handler.test.ts` "AG-UI input bounds": `normal_chat_history_is_accepted` (128 three-key messages → 200), `one_oversized_message_is_refused_with_its_index` (133 properties in `messages[2]` → 413 "messages[2] exceeds maxJsonProperties"), `total_input_bytes_are_bounded` (two 3,000-byte messages pass an 8 KiB total, three → 413). `interrupts.test.ts` `resume_uses_the_first_runs_options` (two gated turns: the resumed run ends in a second interrupt for `call-2`; a spy on `session.stream`/`session.resume` asserts `interactive: false`, `maxQueuedEvents: 77`, `overflow: "coalesce"` on both calls). All four fail with the old `input.ts` check and the old resume options, and pass now. Hosts `bun run test` 1175 pass, 0 fail; hosts typecheck clean; `host-builder-index`, `retired-names`, `hosts-bundle` tests green; biome clean on `packages/hosts/ag-ui`.
+    - **Baseline diff** (`arnilo__prism-hosts.txt`, per-package `runGates({ updateBaseline, packageName })`): +`./ag-ui DEFAULT_MAX_INPUT_TOTAL_BYTES`; `./ag-ui AgUiLimitOptions` and `./ag-ui ResolvedAgUiLimits` change (−13 `acp*` fields, +`maxInputTotalBytes`). No export removed.
+    - **Sweep.** `bun scripts/retired-names.mjs --generate`: no change (the `DEFAULT_MAX_ACP_*` names were already listed; fields are outside the sweep, see the amendment). `bun scripts/retired-names.mjs`: 0 hits.
+    - **Limits.** `scripts/limits-inventory.json`: −13 `DEFAULT_MAX_ACP_*` ag-ui rows, +`DEFAULT_MAX_INPUT_TOTAL_BYTES` (policy, `createAgUiHandler(agent, { limits: { maxInputTotalBytes } })`); `docs/limits.md` re-emitted (the emitted file differed from the hand edit only in this task's rows and counts). The inventory check has no ag-ui finding left; its other findings are pre-existing.
+    - **Budgets.** Hosts export count 1108 → 1096 (−12: the thirteen source constants out, one in). Kernel tarball packed ceiling 1,580,318 → 1,580,512 (+194; unpacked −741) for the root CHANGELOG entries less the thirteen limits rows, measured with only this task's docs reverted.
+    - **Docs.** `packages/hosts/ag-ui/README.md` (per-message input bounds with an example; the shared run options), root `CHANGELOG.md` (Fixed HP-05 behavior-changing, Fixed HP-12, Removed `acp*` fields), `packages/hosts/CHANGELOG.md`, `packages/hosts/host-builder/data/api.json` regenerated.
+    - **Pre-existing reds, unchanged by this task:** the `limits-inventory.test.mjs` rows (driver-process `DEFAULT_MAX_LINE_BYTES`/`MAX_LINE_BYTES_CEILING` unlisted and others); `budget-gate.test.mjs` root tarball, kernel/ai/extensions export counts and non-null rows; `@arnilo/prism-extensions` typecheck.
+    - **For later tasks.** `maxRequestBytes` (64 KiB) still caps the body before the per-message bounds apply, so a long history needs both raised; the README says so. Task 11's AG-UI docs can point at the README's input-bounds example. The README "Defaults / hard" paragraph still names hard ceilings that plan 239 removed; left for Task 11's docs pass.
 
-- [ ] Task 6: MCP: approvals resume over stateless HTTP, and event streams hold their slot until they end
+- [x] Task 6: MCP: approvals resume over stateless HTTP, and event streams hold their slot until they end
+  - Amended at execution (2026-12-17): `bind` cannot read the `authorize` result. The SDK runs `requestState.verify`, and so `bind`, before the handler, and `bind` is synchronous. So `bind` is the method plus `ctx.http.authInfo.clientId`. The payload also carries `scope`, a keyed HMAC tag of the ownership key, which the handler checks after `authorize`: a mismatch answers `ERR_PRISM_MCP_SESSION_NOT_FOUND`, not `-32602`. The kit function is `elicitWith`, because `elicit` is a retired `@arnilo/prism-ag-ui` export (`scripts/retired-names.json`). The session map is `createHostSessionMap<T>()` in the kit; `acp/src/session-map.ts` and `mcp-server/src/session-map.ts` stay as five-line wrappers that bind it to their own bound-session type, and no `kit/src/session-map.ts` copy remains per host. The key option lives on a new `ServeMcpHttpOptions` (it extends `CreatePrismMcpWebHandlerOptions`, where the key means nothing). A follow-up without `requestState` still resumes the session already bound to its 2025-era MCP session or stdio connection, from the stored suspension: `principal-isolation` and `ownership` tests use that path, and the session id there is server-minted and principal-bound. A request over `maxConcurrentRequests` answers 503 (was 429), as the scenario says. See the notes.
+  - Amended by Task 4 (2026-12-17): read the durable suspension with the kit's `pendingFromSuspension(entries, runStateBounds(...))` (returns `runId`, `version`, `pending`). See Task 4 notes.
+  - Amended by Task 3 (2026-12-16): stateful sessions now have one transport and server each in the kit registry; release the session's shared registry hold where the request slot is released (body end), so an open stream keeps its session from idle expiry. See Task 3 notes.
+  - Amended by Task 1 (2026-12-16): codec is HMAC-signed, not encrypted: payload `{sessionId, decisionIds}` only, principal through `bind`; `mint` is async; failures are the SDK's `-32602` "Invalid or expired requestState"; thread the `authorize` principal into `bind`; SDK 2.3.0 already has the codec (no peer bump); modern-era `ctx.sessionId` confirmed absent. See Task 1 notes.
   - Acceptance Criteria:
     - Functional:
       - `serveMcp` mints the approval continuation with the SDK's `createRequestStateCodec({ key, ttlSeconds, bind })` and returns it through `inputRequired({ inputRequests, requestState })`; the follow-up call's state is read with `ctx.mcpReq.requestState()` after `ServerOptions.requestState.verify` checks it. The sealed state carries the session id, the run's pending decision ids and the principal key; `bind(ctx)` binds it to the authorized principal, so another caller's state is refused.
@@ -289,7 +593,7 @@ Cost knobs: the session registry's `idleSessionMs`, `maxOpenSessions` and `maxSe
       - `elicit()` and `session-map.ts` shared by ACP and MCP (`acp/src/serve.ts:274-301`, `mcp-server/src/serve.ts:260-287`) move to the kit.
     - Performance: One seal and one verify per approval round trip; no per-approval memory.
     - Code Quality: No host-side continuation table.
-    - Security: The state is sealed (AES-GCM by the SDK), time-limited and bound to the principal; a forged or replayed-by-another-principal state fails verification with the SDK's invalid-params error.
+    - Security: The state is signed (HMAC-SHA256 by the SDK; readable by the client, so it carries no secret and no raw principal), time-limited and bound to the principal through `bind`; a forged, expired or replayed-by-another-principal state fails verification with the SDK's `-32602` "Invalid or expired requestState".
   - Approach:
     - Documentation Reviewed:
       - `packages/hosts/mcp-server/src/serve.ts:45-290`, `server.ts:150-290`; `acp/src/serve.ts:260-301`
@@ -328,7 +632,63 @@ Cost knobs: the session registry's `idleSessionMs`, `maxOpenSessions` and `maxSe
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 7: Remote: one `initialize` per connection, every POST answered, user-only run input, and no per-run event set
+  - Notes (executed 2026-12-17):
+    - **What changed.**
+      - Kit: `kit/src/elicit.ts` (`elicitWith(request, send, { clip })`, `elicitForm`, and the `ElicitRequest`, `ElicitResult`, `ElicitForm`, `ElicitResponse`, `ElicitOptions` types) and `kit/src/session-map.ts` (`createHostSessionMap<T>()`, `HostSessionMap`). No protocol SDK import: the host passes `send`.
+      - ACP: `serve.ts` asks through `elicitWith` (same clip as before); `session-map.ts` wraps the kit map; `permission.ts` loses `elicitationRequest` (its only caller was `elicit`).
+      - MCP `serve.ts`:
+        - The `pending` Map and `BoundPending` are deleted.
+        - `approvalKey(options)` gives stdio and a host transport a per-process `randomBytes(32)`. `{ http }` gets `http.requestStateKey`, resolved through `resolveTokenRef` (a literal string is refused) or as bytes, at least 32 either way, else `ERR_PRISM_MCP_CONFIG`; `approvals: "deny"` turns it off. A `keyring:` key resolves in the lazy `init()` before the web handler exists.
+        - `approvalCodec(key)` wraps `createRequestStateCodec<ApprovalState>({ key, ttlSeconds: 600, bind })` plus `scopeTag(ownership)`; the factory passes `requestState: { verify }` to each `McpServer`.
+        - `suspend` mints `{ sessionId, decisionIds, scope }` and returns `inputRequired({ inputRequests, requestState })`.
+        - A call with a verified state or non-empty `inputResponses` goes to `resumeTool` and never runs the prompt again. It checks the scope tag, reopens the session (`sessionFor(key, ctx, auth, state.sessionId)` opens `agent.session({ id, ownership })` without `create`), and reads `pendingFromSuspension(await session.entries(), runStateBounds(resolveCeilings(...)))`. The pending ids must equal the state's ids; then `settleStream` resumes the run.
+        - The stateless handle still closes at call end (`releasingStateless`).
+        - `elicitClient` uses the kit, so 2025-era package elicitation now redacts and clips.
+      - MCP `server.ts`:
+        - The handler's `finish()` releases the slot, the timer, the client-abort listener and the stateful session's shared hold.
+        - An event-stream response is relayed by `relayUntilEnd`, which is pull-driven. It calls `finish` when the body ends, errors or is cancelled. The request's abort (timeout or client) closes the relayed stream and cancels the source.
+        - Buffered (JSON) responses finish in `finally`, as before. `DELETE` releases its hold before `sessions.close`. Busy is 503.
+      - `types.ts`: `ServeMcpHttpOptions { requestStateKey?: string | Uint8Array }`, `ServeMcpOptions.http?: ServeMcpHttpOptions`, `approvals?: "elicit" | "deny"`; exported from `./mcp-server`.
+    - **Tests (all pass).**
+      - `mcp-server/src/__tests__/approval-resume.test.ts` (5), with a modern-era SDK client (pinned 2026-07-28, auto-fulfil). Every follow-up checks `sessionId` is `undefined` in `authorize`, which confirms Task 1 (d).
+        - `stateless_approval_resumes_on_a_new_request`: two agents and two handlers over one store, the follow-up routed to the second; a replay of the follow-up then answers `ERR_PRISM_MCP_APPROVAL_REQUIRED` and runs nothing.
+        - `request_state_from_another_principal_is_refused`: bob's token answers `-32602`; the same follow-up under alice still resumes.
+        - `request_state_under_another_ownership_scope_is_not_found`.
+        - `expired_request_state_is_refused` (`setSystemTime` +601 s).
+        - `http_with_approvals_and_no_state_key_refuses_to_start`: no key, a literal string and 16 bytes are refused; an `env:` ref starts; `approvals: "deny"` starts without a key and answers approval-required.
+      - `mcp-server/src/__tests__/streams.test.ts` (3):
+        - `event_streams_count_against_concurrency_until_they_end (HP-10)`: cap 4, four 2025-era `GET` streams; the fifth stream and a ping get 503; one cancel frees a slot.
+        - `event_stream_past_timeout_is_ended`: 100 ms.
+        - `an_open_stream_keeps_its_session_from_idle_expiry`.
+      - Kit `elicit.test.ts` (3): the form per kind with `clip`, every answer shape, and the session map bound only on branded ports.
+      - Mutation checks:
+        - Ignoring the verified state reproduces HP-07 ("Approval cannot be resumed") in the scenario test.
+        - Restoring the early `finally` release fails all three stream tests; the timeout test hangs to 30 s.
+      - Test edits:
+        - Every `serveMcp({ http })` test passes `requestStateKey: STATE_KEY` (`new Uint8Array(32).fill(7)`) in `serve`, `serve-defaults`, `session-lifetime`, `ownership` and `principal-isolation`.
+        - `session-lifetime.test.ts`'s `abandon()` now closes its client (`client.close()` aborts the `GET` stream and sends no `DELETE`). The old helper left the client connected with its `GET` stream open, which now counts as use, so HP-09's "exit without DELETE" is modelled by an actual exit.
+      - Totals: hosts `bun run test` 1186 pass, 2 skip, 0 fail; hosts typecheck clean; `retired-names`, `host-builder-index`, `hosts-bundle`, `bundles` tests 26 pass. Biome is clean on every changed file except older `!` assertions in `ownership.test.ts` lines 236, 237 and 574 (not touched) and an older `useOptionalChain` warning in `serve.ts` `authorize`.
+    - **Baseline diff** (`arnilo__prism-hosts.txt`, per-package `runGates({ updateBaseline, packageName })`): +`./kit` `ElicitForm`, `ElicitOptions`, `ElicitRequest`, `ElicitResponse`, `ElicitResult`, `HostSessionMap`, `createHostSessionMap`, `elicitForm`, `elicitWith`; +`./mcp-server ServeMcpHttpOptions`; changed `./mcp-server ServeMcpOptions` (`approvals`, `http: ServeMcpHttpOptions`). No removals.
+    - **Sweep.** `bun scripts/retired-names.mjs`: 0 hits after the `elicit` → `elicitWith` rename (the first name revived a retired `@arnilo/prism-ag-ui` export). No new retired name: nothing public was removed.
+    - **Limits.** `scripts/limits-inventory.json`: +`MIN_REQUEST_STATE_KEY_BYTES` (format, "crypto floor: the MCP SDK's request-state codec refuses a shorter HMAC key"); `docs/limits.md` row and counts by hand; `--emit-docs` renders the same page (checked against a backup, then restored). `REQUEST_STATE_TTL_SECONDS` (600, the SDK default) is not caught by the scanner's suffixes and is no option: the TTL is fixed.
+    - **Budgets.** Hosts export count 1096 → 1101 (+5). Kernel tarball ceilings +1,157 packed / +3,427 unpacked for the root CHANGELOG entries, the two `docs/host-security.md` bullets and the `docs/limits.md` row. This was measured with only this task's docs reverted; no kernel code changed.
+    - **Generated.** `bun scripts/host-builder-index.mjs`: `errors.json` gains `ERR_PRISM_MCP_CONFIG`; `data/examples/mcp-server.ts` follows `examples/mcp-server.ts` (the `http` comment names `requestStateKey`). The regen also carries other uncommitted example edits already in the tree.
+    - **Docs.** `packages/hosts/mcp-server/README.md`:
+      - `{ http }` bullets: `requestStateKey`, and stream slots and timeout.
+      - The stateless bullet no longer says "cannot be resumed".
+      - The streaming-session note is corrected.
+      - The approval round trip, with its fail-closed table.
+      - The package-elicitation paragraph names the kit.
+      - A Security bullet on the key.
+      Also: `packages/hosts/kit/README.md` (`elicitWith`/`elicitForm`/`createHostSessionMap` with an example), `docs/host-security.md` (two bullets), root `CHANGELOG.md` (Fixed HP-07 with Breaking, Fixed HP-10, the kit additions), `packages/hosts/CHANGELOG.md`.
+    - **Pre-existing reds, unchanged by this task:** root `bun run typecheck` fails in `@arnilo/prism-extensions` (`fetch.preconnect`, `store-sqlite` bindings; uncommitted extension work), every other workspace is clean. `limits-inventory.test.mjs` lists other packages' unlisted or stale rows. `budget-gate.test.mjs` shows the kernel tarball, the `@arnilo/prism`/`-ai`/`-extensions` export counts and the non-null budget over their ceilings. `release.mjs gate` is blocked by release evidence (coverage artifact, `PRISM_TEST_POSTGRES_URL`).
+    - **For later tasks.**
+      - **Breaking for hosts:** `serveMcp({ http })` without `requestStateKey` or `approvals: "deny"` now throws at construction. Task 11's host-builder recipes and any `serveMcp({ http })` snippet must pass a key ref.
+      - A stream now ends at `requestTimeoutMs` (default 60 s), so a modern `subscriptions/listen` client reconnects each minute unless the host raises it. A per-stream timeout separate from the request timeout is Further Actions material.
+      - `createPrismMcpWebHandler` has no `logger` call for a stream that errors mid-body; it just ends.
+
+- [x] Task 7: Remote: one `initialize` per connection, every POST answered, user-only run input, and no per-run event set
+  - Amended by Task 1 (2026-12-16): the repeat-`initialize` leak is fixed for same capabilities (`serve.ts:810-829`); refusal stands for dropped capabilities and repeated authorize; network check also requires a string `method`; allowed blocks text, image, audio, file, document, video. See Task 1 notes.
   - Acceptance Criteria:
     - Functional:
       - The dispatcher refuses a second `initialize` on a connection with `invalid_request` "already initialized" (`remote/src/dispatcher.ts:96-98, 118-134`); `detach` and `stopAgentEvents` (`serve.ts:561-580`) are set once.
@@ -354,7 +714,7 @@ Cost knobs: the session registry's `idleSessionMs`, `maxOpenSessions` and `maxSe
       ```
     - Files to Create/Edit:
       - `packages/hosts/remote/src/{dispatcher,wire,serve}.ts`, `packages/hosts/remote/src/transports/network.ts`
-      - `packages/hosts/remote/src/__tests__/dispatcher.test.ts`, `packages/hosts/remote/src/__tests__/network.test.ts`, `packages/hosts/remote/src/__tests__/wire.test.ts` (tentative names: the existing remote suites)
+      - `packages/hosts/remote/src/__tests__/initialize-once.test.ts` (new; one file for the four behaviors instead of the tentative `dispatcher`/`network`/`wire` suites), `packages/hosts/remote/src/errors.ts` (new `invalid_request` code)
       - `packages/hosts/remote/README.md`, `docs/host-security.md`, `CHANGELOG.md`
     - References:
       - hosts-protocol HP-04, hosts-protocol HP-15 (remote item), hosts-protocol HP-S7; hosts-protocol perf item "remote/src/serve.ts:334-345: `forward` keeps every event"
@@ -371,16 +731,46 @@ Cost knobs: the session registry's `idleSessionMs`, `maxOpenSessions` and `maxSe
       - `CHANGELOG.md`: `## [Unreleased]`, Fixed and Security
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-17):
+    - **What changed** (paths under `packages/hosts/remote/src/`):
+      - `dispatcher.ts` `handleInitialize`: a server refuses `initialize` once one has succeeded **or is in flight** (`initializing` is set before `onInitialize` awaits, cleared in `finally`), answering `invalid_request` "already initialized". A failed `initialize` (`protocol_unsupported`, `invalid_params`, a throwing `onInitialize`) leaves the connection uninitialized, so a retry works. The client's `maxFrameBytes` now lowers the outbound bound only after `onInitialize` returns.
+      - `errors.ts`: new `RemoteErrorCode` `invalid_request` → `-32600`. The plan named this code but it did not exist; `invalid_frame` (also `-32600`) means a malformed frame, so a new code reads better on the wire.
+      - `serve.ts` `onInitialize`: the `detach?.()` and `stopAgentEvents?.()` before rebinding are gone, since `onInitialize` now runs once per connection. `forward` keeps only events for which the new `retainedForProjection(event)` is true (`message.completed` and the terminal events). It is exported from `serve.ts` only, not from the subpath index.
+      - `transports/network.ts` `POST /rpc`: a parsed body that is not a JSON-RPC 2.0 object is answered `400` with `{jsonrpc:"2.0", id:null, error:{code:-32600, data:{code:"invalid_frame"}}}` and never reaches the dispatcher. Only a frame with a string `method` and a string or number `id` records `connection.pending`. Unparsable text still goes to the dispatcher, which answers a parse error over SSE, and the POST gets `202` as before. The dispatcher keeps its own `jsonrpc` check for stdio and WebSocket, so each path checks once.
+      - `wire.ts` `parseInput`: accepts a string, or one or a list of messages with `role: "user"` and a `content` array whose blocks are `text`, `image`, `audio`, `file`, `document` or `video`. Errors name the field (`input[0].role must be "user"`, `input.content[1].type must be one of …`). `steer` uses the same parser.
+    - **Tests**: `__tests__/initialize-once.test.ts`, 7 tests:
+      - the HP-04 probe: one `agent.subscribe()`, no second `authorize`, and one iterator `return()` on disconnect
+      - a concurrent `initialize` while the first is in flight
+      - a failed `initialize` that is retried
+      - `post_with_bad_jsonrpc_gets_an_error_response`, over real HTTP: today it would hang until the 2 s abort
+      - `run_input_with_system_role_is_refused` (system, assistant, and tool in a list)
+      - `run_input_with_unknown_block_type_is_refused` (tool_result, thinking, tool_call, and a bare string block), plus a valid user run
+      - `forward_retains_only_projected_events`: 10,002 events, of which 2 are retained. It tests the predicate `forward` uses, not a live 10,000-event run, because the retained list is not observable from outside.
+    - **Checks**: remote suite 110 pass; hosts `bun run test` 1193 pass, 2 skip, 0 fail; `apps/prism-agent` `remote.test.ts` and `workflow.test.ts` 10 pass. `retired-names`, `host-builder-index` and `hosts-bundle` tests: 19 pass. No hosts typecheck error. Biome is clean on the changed files; it also sorted one existing import in `wire.ts`. `authorize-method.test.ts` keeps an older unused-import warning.
+    - **Baseline diff** (`arnilo__prism-hosts.txt`, per-package `runGates({ updateBaseline, packageName })`): `./remote RemoteErrorCode` gains `"invalid_request"`. No removals.
+    - **Sweep**: nothing public removed, so no retired name.
+    - **Budgets**:
+      - Hosts export count 1101 → 1102 (`retainedForProjection`).
+      - Kernel tarball ceilings +632 packed and +1,829 unpacked, for the root CHANGELOG entries and the `docs/host-security.md` bullet. Measured with only this task's docs reverted.
+      - The kernel tarball and other packages' export and non-null reds are pre-existing, as in Task 6.
+    - **Generated**: `bun scripts/host-builder-index.mjs` regenerated the index. `errors.json` keeps one `invalid_request` row, the kernel's `DecisionsErrorCode`, because the index dedupes by code. The regen also carries other uncommitted example edits already in the tree.
+    - **Docs**:
+      - `packages/hosts/remote/README.md`: the one-`initialize` rule, the HTTP `400` for a non-2.0 POST, and the `run`/`steer` input rule in the method table.
+      - `docs/host-security.md`: a remote-input bullet.
+      - Root `CHANGELOG.md`: Security (HP-S7); Fixed (HP-04, HP-15, projected events).
+      - `packages/hosts/CHANGELOG.md`: one entry.
+    - **For later tasks**: none. `apps/prism-agent` sends only strings, so Task 11 needs no change for the input rule.
 
-- [ ] Task 8: Devtools: each stream closes only its own feed, token mode has a working UI, and replay pages
+- [x] Task 8: Devtools: each stream closes only its own feed, token mode has a working UI, and replay pages
+  - Amended by Task 1 (2026-12-16): HP-11 cancel is already fixed (regression test passes today); replay already pages output but reads all entries; `maxPageSize` default 500 (today's `REPLAY_MAX_LIMIT`). See Task 1 notes.
   - Acceptance Criteria:
     - Functional:
       - A stream's `cancel()` (`devtools/src/serve.ts:224-226`) closes only the feed that stream opened, not all of `context.feeds`.
       - Scenario (`HP-11`, probe): two `/api/events` clients; aborting the first ends the second. After: the second keeps receiving events.
       - Token mode: `GET /?code=<one-time code>` exchanges a single-use code (printed by the devtools CLI next to the URL, valid 60 s) for an `HttpOnly; SameSite=Strict; Path=/` session cookie; API and SSE requests accept the cookie or the bearer header. `ui/inspector.ts` (`:56, 128`) then works with plain `fetch` and `EventSource`. Today with `token` set (required off loopback) the page and its calls answer 401.
-      - Replay reads one page of entries per request (`serve.ts:135-138`) and `/entries` takes `limit` and `cursor` (`:149-151`), bounded by a new `maxPageSize` (default 200).
+      - Replay reads one page of entries per request (`serve.ts:135-138`) and `/entries` takes `limit` and `cursor` (`:149-151`), bounded by a new `maxPageSize` (default 500, per Task 1). *Amended at execution:* each request returns at most one page, but still loads the branch once — the public `Agent` has no paged entry read (see Notes and Compromises).
       - `docs/host-security.md:250` stops describing a devtools `remoteAuthorize` callback and decision resume the package no longer has.
-    - Performance: Replay and `/entries` read at most `maxPageSize` entries per request.
+    - Performance: Replay and `/entries` read at most `maxPageSize` entries per request. *Amended at execution:* met for what a request returns; not for what it reads (compromise, kernel follow-up in Further Actions).
     - Code Quality: Feeds are owned by their stream object.
     - Security: The code is single-use and short-lived; the cookie is `HttpOnly` and `SameSite=Strict`; the Origin gate (Task 2) still applies; the token never appears in a URL.
   - Approach:
@@ -417,8 +807,28 @@ Cost knobs: the session registry's `idleSessionMs`, `maxOpenSessions` and `maxSe
       - `CHANGELOG.md`: `## [Unreleased]`, Fixed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-17):
+    - **What changed** (paths under `packages/hosts/devtools/`):
+      - `src/login.ts` (new, not exported from the subpath): `DevtoolsLogin` mints random 16-byte codes (`LOGIN_CODE_TTL_MS` 60 s, single use: an exchange spends the code whether or not it is valid) and trades one for a random 32-byte session id (12 h, `MAX_LOGIN_SESSIONS` 64, `MAX_PENDING_CODES` 16, oldest dropped first). Only SHA-256 digests of codes and ids are kept. Cookie `prism_devtools_session=<id>; HttpOnly; SameSite=Strict; Path=/`.
+      - `src/serve.ts`: `DevtoolsServer.loginUrl()` returns `<url>/?code=<code>` in token mode, `undefined` without a token. `GET /?code=` runs after the Host/Origin gate and before auth; a good code answers `303 Location: /` with the cookie (`no-store`, `no-referrer`), a bad one 401. Every route accepts the bearer header or a live cookie. New `maxPageSize` option (default `REPLAY_MAX_LIMIT` 500; not a positive integer → `ERR_PRISM_DEVTOOLS_OPTIONS`). One `entriesPage` helper serves `/api/replay` (default limit 100) and `/api/sessions/:id/entries` (now `{ sessionId, entries, nextCursor? }`, `limit`/`cursor`, default limit `maxPageSize`). The 401 message now says to open a fresh login URL.
+      - `src/replay.ts`: `replayPage` takes `maxLimit` (default `REPLAY_MAX_LIMIT`).
+      - `src/args.ts`, `bin/prism-devtools.ts`: `--token env:NAME`; the bin prints `open <loginUrl> (one-time login code, valid 60 s)` under the server URL. The bin stays loopback-only.
+      - `src/ui/inspector.ts`: `fetch` passes `credentials: "same-origin"` explicitly; `EventSource` already sends same-origin cookies, so no other UI change was needed.
+      - HP-11 was already fixed (Task 1); `feeds.test.ts` is the regression test. Feeds were already owned by their stream's writer; `context.feeds` only holds closers for `close()`.
+    - **Finding (compromise):** the public `Agent` has no paged entry read. `Session.entries()` returns the whole branch, and `agent.session({ id })` loads the branch on open anyway, so devtools cannot read fewer than all entries. Each request now returns at most `maxPageSize` and reads the branch once (as before). A kernel read such as `agent.sessions.entries(id, { cursor, limit })` over `SessionStore.readBranchPath` is handed to Further Actions.
+    - **Tests**: `__tests__/feeds.test.ts` `one_client_disconnect_does_not_end_other_feeds` (passes, as Task 1 predicted). `__tests__/token-ui.test.ts`: `one_time_code_sets_a_cookie_and_is_single_use`, the Origin gate refusing an exchange without spending the code, code expiry at 60 s (fake clock), `api_accepts_the_session_cookie_in_token_mode` (page, script, `/api/inspect`, `/api/sessions`, `/api/events`, bearer still works, forged cookie 401), no login URL without a token. `serve.test.ts`: `replay_reads_one_page` (one entry per page at `maxPageSize: 1`, over-limit 400 on both routes, `/entries` cursor walk equals `session.entries()`) and the `maxPageSize` option check. `bin.test.ts`: `--token` parses.
+    - **Checks**: devtools 53 pass; hosts `bun run test` 1201 pass, 2 skip, 0 fail. No devtools typecheck error (the repo typecheck has 21 errors in other uncommitted files: `mcp-server/src/server.ts`, `src/provider-kit/transport.ts`, and Bun `fetch.preconnect` type drift in `knowledge/rag`). Biome clean. Release gate: no export or baseline finding (blocked only on release evidence: coverage artifact, `PRISM_TEST_POSTGRES_URL`). `host-builder-index --check` fresh after regen.
+    - **Baseline diff**: none; no export moved (`DevtoolsServer.loginUrl`, `DevtoolsOptions.maxPageSize`, `DevtoolsArgs.token` are new members).
+    - **Sweep**: nothing removed, so no retired name.
+    - **Limits**: `scripts/limits-inventory.json` hand-edited: four `login.ts` rows (format, security/bookkeeping bounds) and `REPLAY_MAX_LIMIT` format → policy (`serveDevtools(agent, { maxPageSize }) / replayPage({ maxLimit })`). `--emit-docs` diffed against a backup changed only these rows and the counts, so it was kept. The limits test's 4 reds are other uncommitted rows (`DEFAULT_ASK_PREVIEW_CHARS`, removed guardrail/mcp/coding constants, workflow literal fallbacks).
+    - **Budgets**: devtools non-null assertions kept at the recorded 12 (helpers instead of `!`). The hosts export count (1105 vs 1102), kernel tarball and other packages' reds are not this task's.
+    - **Generated**: `bun scripts/host-builder-index.mjs` regenerated `api.json` and `errors.json` (new `ERR_PRISM_DEVTOOLS_OPTIONS`); the regen also carries other uncommitted edits already in the tree.
+    - **Docs**: `packages/hosts/devtools/README.md` (token mode section, `--token`, paged routes, bounds); `docs/host-security.md` dev-surface bullet rewritten (no `remoteAuthorize` or decision resume); `docs/limits.md`; root `CHANGELOG.md` Fixed (two entries); `packages/hosts/CHANGELOG.md` one entry.
+    - **For later tasks**: Task 11 (host-builder docs/example) should show `--token` and `loginUrl()` if it covers devtools.
 
-- [ ] Task 9: A2A: `connectA2A` keeps its pending task, and the server bounds listeners, principals and evictions
+- [x] Task 9: A2A: `connectA2A` keeps its pending task, and the server bounds listeners, principals and evictions
+  - Amended by Task 3 (2026-12-16): contexts are a kit registry keyed by principal and context id; the 503-after-close item maps `RegistryError` `closed` (now not-found in `contextFor`). See Task 3 notes.
+  - Amended by Task 1 (2026-12-16): line refs drifted (contexts `serve.ts:167-218`, `register` `:221-231`, `close()` `:731-743`, listener queue `:770-774`). See Task 1 notes.
   - Acceptance Criteria:
     - Functional:
       - `connectA2A`'s proxy (`a2a/src/proxy.ts:~347`) clears `state.task` only when the task reaches a final state that is not `input-required`/`auth-required`; a transport error leaves it set, so the next `resume()` retries the same task. The final text prefers the terminal snapshot's artifacts over accumulated deltas (`:~282`).
@@ -457,17 +867,47 @@ Cost knobs: the session registry's `idleSessionMs`, `maxOpenSessions` and `maxSe
     - Public API or behavior impacted: yes — a new limit; resume retry behavior
     - Docs pages to create/edit:
       - `packages/hosts/a2a/README.md`: `maxSubscribersPerTask`, resume after a transport error
-      - `docs/limits.md`: regenerated
-      - `CHANGELOG.md`: `## [Unreleased]`, Fixed
+      - `docs/limits.md`: hand-edited (two file paths); the page has stale rows from other work, so `--emit-docs` was not run
+      - `CHANGELOG.md`: `## [Unreleased]`, Fixed (proxy, server bounds) and Security (per-principal eviction)
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-17):
+    - **Proxy (`proxy.ts`).**
+      - `state.task` is cleared only when the run was canceled or timed out (the proxy sends `CancelTask` for both), or reached a terminal state without a failure. An interrupted state replaces it, as before. A transport error, `a2a_auth_required` or any other failure leaves it, so `resume()` retries the same task.
+      - **Changed approach for the final text.** The reply text is now one piece per artifact id (`replyText`). A delta appends to its artifact, or starts it when `append` is false. A task snapshot replaces the pieces of the artifacts it holds, in task order.
+      - Why not "use the terminal snapshot": the server's terminal frame is a `statusUpdate` with no artifacts, and its snapshots hold only closed artifacts (`record.current` is not in them). So after a cut (`recover`), when the final state did not come from a snapshot, the proxy reads `GetTask` once more and takes its artifacts. That is one extra call, and only after a cut.
+      - A resumed segment's first `WORKING` snapshot names the artifacts the earlier run reported. They become a baseline and stay out of the resumed text, so `resume()` text does not change.
+    - **Server split.** `serve.ts` (311 lines; `serveA2A` ≈ 75, no function over 200) keeps the options types, the method handlers (module-level functions over a `Server` record), `authorizeCall` and `close`.
+      - `registry.ts`: contexts (Task 3's kit registry plus `contextFor`), `TaskTable`, `newRecord`, `WorkingCounts`, `TaskRecord`/`Listener`.
+      - `task-runner.ts`: `createTaskRunner` with `startTask`, `resumeTask`, `pump`, `apply`, `reserve`, `history`, and `subscribe`. `MAX_ARTIFACTS` and `MAX_STATUS_TEXT_BYTES` moved here.
+      - `transport.ts`: `sseStream`, `jsonResponse`, `readJson`, and `createHttpHandler` (card, version, content type, body, error mapping).
+      - None of these is exported from `index.ts`.
+    - **Bounds.**
+      - `limits.maxSubscribersPerTask` (8) is checked in `SseStream.attach`, so a `SubscribeToTask` past the cap answers 429 `-32000` before any frame. The listener leaves the task's set on writer close, client cancel, `maxStreamMs`, overflow or `discard`.
+      - Per-listener queue: past `maxStreamEvents` unread frames, the stream detaches and ends with the existing stream-limit error. This is the "per-listener cap" from Task 2's note.
+      - `WorkingCounts` deletes a principal's key at 0.
+      - `TaskTable.register` evicts only the requester's oldest settled records. Otherwise it answers 429.
+      - `close()` sets a flag: every request, the Agent Card included, answers 503 `-32000` "The A2A server is closed". `contextFor` maps `RegistryError` `closed` to the same error.
+    - **Tests (all pass).** `__tests__/proxy.test.ts` (new, fake transport): `failed_resume_keeps_the_pending_task`, `final_text_prefers_terminal_artifacts` (asserts the call order `SendStreamingMessage, GetTask, SubscribeToTask, GetTask`), and a resumed-segment baseline test. `__tests__/serve.test.ts`: `listeners_per_task_are_capped_and_detached_ones_removed`, `idle_principal_leaves_working_map` (unit, on `WorkingCounts`), `one_principal_cannot_evict_anothers_task`, `requests_after_close_get_503`.
+    - **Checks.**
+      - a2a: 43 pass. Hosts `bun test`: 1209 pass, 0 fail.
+      - Hosts `tsc` is clean. The repo typecheck reds are the known `@arnilo/prism-extensions` ones (`fetch.preconnect`, SQLite bindings, `mcp-server/src/server.ts:362`), all in files this task does not touch.
+      - Biome is clean on the touched files. `host-builder-index --check` is fresh.
+    - **Baseline diff** (`arnilo__prism-hosts.txt`, per-package `runGates({ updateBaseline, packageName })`):
+      - `./a2a A2A_LIMITS` changes (+`maxSubscribersPerTask`). No export was removed or added, so there is no retired-names sweep.
+      - The same regen also wrote three devtools rows left from Task 8 (`DevtoolsArgs.token`, `DevtoolsOptions.maxPageSize`, `DevtoolsServer.loginUrl`, `replayPage` `maxLimit`).
+    - **Limits.** `scripts/limits-inventory.json` and `docs/limits.md` were hand-edited: `MAX_ARTIFACTS` and `MAX_STATUS_TEXT_BYTES` now point at `task-runner.ts`. `A2A_LIMITS` is one ceiling row (its default text is truncated), so nothing was added. The five `limits-inventory.test.mjs` reds predate this task, and none names a2a.
+    - **Budgets.** The hosts export count (1129 vs 1102) and the remote non-null reds are not this task's: it adds no export and no `!`.
+    - **Compromise.** A full task table whose settled records all belong to other principals answers 429 until those principals start new tasks or the process restarts. There is no task TTL. Carry this to Compromises Made at plan close; a per-principal task quota or a settled-record TTL is the follow-up.
 
-- [ ] Task 10: ACP and headless: truncation is reported, clips are byte-safe, offers are pruned, and the scheduler decodes once
+- [x] Task 10: ACP and headless: truncation is reported, clips are byte-safe, offers are pruned, and the scheduler decodes once
+  - Amended at execution (2026-12-17): the answer log has no per-offer row to delete. It writes one row per attempted route at settle time, so "pruned" became a retention bound: durable rows per scope are capped at `maxAnswers` (oldest deleted). Wiring `capabilities.ts` advertises `sessionCapabilities.close`, so `serveAcp` now handles `session/close`. `clipUtf8` also replaced the ACP mapper's and AG-UI errors' own byte-truncate copies. See the notes.
+  - Amended by Task 1 (2026-12-16): ACP `clip` slices UTF-16 units and can exceed `maxTextBytes`; `capabilities.ts` is public and serve advertises a literal `{ loadSession: true }`. See Task 1 notes.
   - Acceptance Criteria:
     - Functional:
       - ACP: past `maxStreamEvents` (`acp/src/serve.ts:172`) the server sends one `agent_message_chunk` notice "output truncated at <n> events" and then drops; `clip` (`:264-268`) cuts at a UTF-8 byte limit without splitting a code point. (`close()` aborting runs and closing sessions is plan 247 Task 3.)
       - ACP `capabilities.ts`: Task 1 records its callers (`acp/src/index.ts:13` exports it; `mapper.ts:3` uses its type); the advertised capabilities in `serve.ts:76` are built from it, so the module either drives what the server advertises or is removed with its export (retired-names sweep). The default is to wire it.
-      - Headless `answers.ts` (`:25-38`) deletes an offer's checkpoint row when the offer is answered or expires, and lists with a bound.
+      - Headless `answers.ts` (`:25-38`) deletes an offer's checkpoint row when the offer is answered or expires, and lists with a bound. *(As built: each record writes one row; durable rows of the log's scope are kept to the newest `maxAnswers`, so storage and `answers()` reads are bounded.)*
       - Headless scheduler (`scheduler/index.ts:246-256`, `state.ts:107-119`): a wake decodes each schedule once and caches decoded rows by `(id, updatedAt)`; `schedule()`'s capacity check (`:291`) uses a count, not a full list.
     - Performance: Scheduler wakes do one list and at most one decode per changed row; answers storage stays bounded by open offers.
     - Code Quality: One clip helper (the kit's byte-safe clip, also used by Task 2's error mapping).
@@ -505,7 +945,35 @@ Cost knobs: the session registry's `idleSessionMs`, `maxOpenSessions` and `maxSe
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 11: Host-builder, docs and a runnable example use the kit
+  - Notes (executed 2026-12-17):
+    - **Kit.** `packages/hosts/kit/src/text.ts`: `clipUtf8(text, maxBytes)` uses `TextEncoder.encodeInto` into a `maxBytes` buffer and slices at `read`, so it never splits a code point and costs O(`maxBytes`). A short string (`length * 3 <= maxBytes`) returns without encoding. It is exported from `./kit` with a README section.
+      - One clip helper: ACP `serve.ts` `clip`, the ACP mapper's `truncate` (ellipsis inside the budget) and AG-UI `errors.ts` `truncate` now call it. Task 2's `hostErrorBody` does not clip, so it was not touched. Other copies (MCP server `truncateUtf8`, tools packages) are outside this plan.
+    - **ACP (`serve.ts`).**
+      - Truncation: `sent` and a `truncated` flag now live per prompt (they were per `consume` call, so each resume restarted the count). When an update would pass `maxStreamEvents`, the server sends one `agent_message_chunk` "output truncated at <n> events" and drops every later update of that prompt. The stop reason is unchanged.
+      - Capabilities: `served = { sessions: { load } }` (`satisfies AcpCapabilitiesSource`) and `initialize` returns `resolveAcpAgentCapabilities(served)`. The `session/load` handler goes through the same `load` seam. The module always advertises `sessionCapabilities.close`, so `serveAcp` gained a `session/close` handler: it drops the handle from the map, wakes any permission waiters, unbinds the host session, aborts and closes. An unknown id is `invalid_params`.
+      - `capabilities.ts` stays public, so there is no removal and no retired-names sweep.
+    - **Headless answers (`answers.ts`).** The log reads its scope's stored keys once (lazily, on the first write), sorts them by `(at, seq)`, prunes past `maxAnswers`, and then keeps the key list in step with each write: one save and at most one delete per record. `answers()` reads the scope's rows through the same `storedRows` reader. A failed first read resets so the next write retries. Rows of other scopes are never deleted.
+    - **Headless scheduler (`scheduler/state.ts`, `index.ts`).**
+      - `decode` caches the decoded state by id while the row's `(version, updatedAt)` is unchanged. Each `rows()` scan drops ids it no longer sees, so the cache holds at most the listed schedules.
+      - Decoded states are shared, so `list()` returns copies and a firing gets `structuredClone(state.input)`. Every other caller already spreads (`{ ...state, ... }`).
+      - New `store.count()` (one scan, cached decodes) replaces `(await list()).length` in `schedule()`.
+    - **Tests (all pass).**
+      - ACP `serve.test.ts`: `acp_truncation_sends_a_notice` (`maxStreamEvents: 3`, 6 deltas: 3 updates then the notice), `acp_clip_never_splits_a_code_point` (a command description of ten 😀 at `maxTextBytes: 17` is four 😀), `acp_advertises_capabilities_from_the_module` (equal to the module's output; `session/close` then prompt and a second close are rejected). `connect()` takes optional limits.
+      - Kit `text.test.ts`: `clip_utf8_cuts_at_a_byte_limit_without_splitting_a_code_point`.
+      - Headless `answers.test.ts`: `answered_offer_checkpoint_is_deleted` (bound 2 over 4 answers: 2 deletes, 2 rows; another scope's row kept; a restart with bound 1 prunes to 1).
+      - Headless `scheduler.test.ts`: `scheduler_wake_decodes_each_row_once` counts `row.value` reads through a wrapping store. The start scan plus the first wake read only the one new row once (`{ c: 1 }`), and `list()` plus a fourth `schedule()` reread no unchanged row. With the cache bypassed it measured 4 reads per row.
+    - **Checks.**
+      - Hosts `bun test`: 1215 pass, 3 skip, 0 fail. Hosts `tsc` clean. Biome clean on every touched file (it also sorted a pre-existing import in `answers.test.ts`).
+      - `host-builder-index` regenerated, now fresh. The diff is mostly line drift from other uncommitted kernel work in the tree, plus `clipUtf8`. Host-builder tests 82 pass. `hosts-bundle`, `host-builder-index` and `retired-names` script tests: 19 pass.
+      - `bun scripts/release.mjs gate` stops at release evidence (anthropic/bedrock coverage, `PRISM_TEST_POSTGRES_URL`), which is not this task's. The hosts baseline was regenerated per package with `runGates({ updateBaseline, skipTarball, packageName: "@arnilo/prism-hosts" })`.
+    - **Baseline diff** (`arnilo__prism-hosts.txt`): `+ ./kit clipUtf8 function clipUtf8(text: string, maxBytes: number): string`. Nothing was removed, so there is no sweep.
+    - **Budgets.** The hosts export count goes 1129 → 1130 (+1 `clipUtf8`), against the 1102 ceiling that was already red before this task. The root tarball and non-null budget reds were also red before. Rebaselining stays with the plan's close.
+    - **Compromise.** Two routers writing the same scope at the same time each prune only the keys they know, so the store can hold up to `maxAnswers` per router until the next router starts and prunes on its first write. Carry this to Compromises Made at plan close.
+
+- [x] Task 11: Host-builder, docs and a runnable example use the kit
+  - Amended at execution (2026-12-17): the copy sweep found bounded body readers outside Task 1's list, in `channels/src/{slack,discord,telegram}.ts` (four readers) and `mcp-server/src/server.ts` `boundResponse`; they now call `readBoundedBody`. `docs/host.md` had no "Build a host" section, so the task added one. The Task 6 amendment found one HTTP snippet without `requestStateKey` (`docs/migration.md`, the 0.15.0 section); a new unreleased migration bullet covers it. See the notes.
+  - Amended by Task 6 (2026-12-17): `serveMcp({ http })` now needs `http.requestStateKey` (an `env:`/`keyring:` ref) or `approvals: "deny"`; every host-builder recipe or doc snippet that serves MCP over HTTP must pass one. The kit also holds `elicitWith`/`elicitForm`/`createHostSessionMap` for hosts whose UI asks form questions. See Task 6 notes.
+  - Amended by Task 5 (2026-12-17): `packages/hosts/ag-ui/README.md` "Limits and security" still lists "Defaults / hard" ceilings that plan 239 removed; rewrite it with the docs pass. See Task 5 notes.
   - Acceptance Criteria:
     - Functional:
       - The Prism Agent reference host (`apps/prism-agent/`) has no copy of the gate, body reader, bearer compare or SSE writer today (grep for `allowedHosts`, `text/event-stream`, `timingSafeEqual` outside tests finds none on 2026-12-05); it serves through the host libraries, so it changes only if Task 1 (a) finds a copy. Reference host impact: none beyond the libraries it already imports.
@@ -543,6 +1011,28 @@ Cost knobs: the session registry's `idleSessionMs`, `maxOpenSessions` and `maxSe
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
+  - Notes (executed 2026-12-17):
+    - **Example.** `examples/host-kit-http.ts` (new): `createKitHost(agent, { allowedHosts, tokenRef, maxBodyBytes? })` returns `{ fetch, sessions, close }`. Order: `hostOriginGate` (403), `resolveTokenRef` + `bearerMatches` (401), `readBoundedBody` (413 / 400), `createSessionRegistry` acquire keyed by session id under one `principalKeyOf` principal (`RegistryError` → 429 `full`, else 409), then a pull-mode `createSseWriter` over `session.stream(prompt, { signal })` whose `onClose` waits for the source and releases the session; `onError` sends a `hostErrorBody` frame. The demo calls `fetch` in-process (no socket, mock provider) with `allowedHosts: ["agent.example.test"]` and `env:HOST_KIT_DEMO_TOKEN` (a dummy set only when unset): foreign Host 403, wrong bearer 401, 2 KiB body over a 1 KiB cap 413, two turns on one session 200 with `run.completed`, one open session, `parseSseStream` on the client side.
+      - Added to the `examples_demos_run_to_completion_and_emit_no_secret` list with assertions on the four statuses, `completed`, `openSessions: 1` and the dummy token never printed. `examples/README.md` lists it.
+    - **Docs.**
+      - `docs/host.md`: new "Build a host" section (the kit composition, cut down from the example) before "Extension and configuration notes"; the kit bullet there links it.
+      - `packages/hosts/ag-ui/README.md` "Limits and security" (Task 5 amendment): the "Defaults / hard" line is replaced by host-set defaults from `ag-ui/src/limits.ts`, grouped by request, stream, sessions and resume, with the construction minimums. The resume bound is `ceilings.pendingDecisions` (each decision matches a distinct stored interrupt) and 64 KiB per payload; the old "128 entries, 8 KiB reasons" no longer described the code.
+      - `docs/migration.md` unreleased section: `serveMcp({ http })` needs `http.requestStateKey` or `approvals: "deny"` (Task 6 amendment). The 0.15.0-section snippet stays as that release's record. No other host-builder recipe or doc snippet serves MCP over HTTP; `examples/mcp-server.ts`'s comment and the MCP server README already pass the key.
+      - `docs/limits.md:1026`: dropped "(plan 262 Task 8)" from the devtools login-code row; `docs_next_is_promoted` refuses plan narrative on live pages.
+      - `CHANGELOG.md` `## [Unreleased]` Changed: one entry.
+    - **Host-builder.** `references/recipes.md` "Serve an agent" names `examples/host-kit-http.ts` and the kit README for a custom HTTP/SSE endpoint. `bun scripts/host-builder-index.mjs` regenerated (`data/examples/host-kit-http.ts` new; 121 examples); `--check` fresh. Host-builder tests 82 pass.
+    - **Copy sweep** (`grep` over `packages/hosts` and `apps`, tests, `kit/src` and `host-builder/data` excluded, for `getReader()`, `timingSafeEqual`, `text/event-stream`, `content-length`, `principalKey`, `validAnswer`, `allowedHosts`):
+      - Migrated: Slack and Discord `readBody` (now a 3-line wrapper: a message with no body reads as empty, because Discord answers 204), Telegram `readJson`, `readRequestJson` and `readBytes` (the caller's own `content-length` pre-check is gone; the kit refuses a declared oversize before reading), and MCP `boundResponse` (507 on `too_large`). Request-side 413 now comes from `BodyReadError` `too_large`, not `RangeError`; a declared `Content-Length` over the cap is refused before any byte is read, which is new for the three channels.
+      - Left, not copies: MCP `relayUntilEnd` (`server.ts:339`, a pass-through relay, not a bounded read); Slack's `timingSafeEqual` (an HMAC signature compare) and Telegram's `constantTimeEqual` (the `X-Telegram-Bot-Api-Secret-Token` header, not `Bearer`), neither of which `bearerMatches` fits; the `allowedHosts` hits are option plumbing into `hostOriginGate`; the AG-UI and A2A `SSE_HEADERS` constants are protocol headers (`no-cache, no-transform`, `a2a-version`) passed to the kit writer, which merges them over its own.
+      - `apps/`: no copy (Task 1 (a) confirmed); the reference host is unchanged.
+      - Tests: `slack.test.ts` `oversized_request_is_413_before_signature_check` and `discord.test.ts` `oversized_interaction_is_413_before_signature_check` (`maxRequestBytes: 1_024`, a 2 KiB signed body → 413, no run). They guard the new `BodyReadError` mapping; Telegram's existing 413 test covers its webhook.
+    - **Checks.**
+      - Hosts `tsc` clean. Hosts `bun test channels mcp-server kit`: 300 pass, 3 skip, 1 fail; `channels` alone 168 pass, 3 skip, 0 fail. The failure is `session-lifetime.test.ts` `abandoned_mcp_sessions_expire (HP-09)`, a 50 ms idle timer under host load (load average ~47). It fails 3 of 4 runs with the old `boundResponse` swapped back in, so it is not this change.
+      - Biome: clean after `--write` on the four touched files (import order in the three channel files was already unsorted at HEAD).
+      - `docs.test.ts`: 69 pass, 2 fail. `docs_next_is_promoted` was the limits row, fixed (passes). `examples_demos_run_to_completion_and_emit_no_secret` stops at the examples emit, on Bun `fetch.preconnect` / `SQLQueryBindings` type drift in files this task did not touch (also the root `bun run typecheck` reds, as Task 8 recorded). The new demo run by hand passes all of its assertions.
+      - `scripts/examples-execution.test.mjs`: 19 examples time out under the same load; `host-kit-http.ts` is not respawned there (it is in the demo list).
+    - **Baseline diff**: none; no export moved. **Sweep**: nothing retired.
+
 ## Verification (whole plan)
 
 - `bun run build:core`
@@ -558,10 +1048,26 @@ Cost knobs: the session registry's `idleSessionMs`, `maxOpenSessions` and `maxSe
 - `env -u CLAUDECODE bun run test`
 - `bun scripts/release.mjs gate`
 
+- Result (run 2026-12-17, after Task 11, host load average ~47):
+  - Pass: `build:core`; `--filter @arnilo/prism-hosts test` (1214 pass, 2 skip, 0 fail); `--filter @arnilo/prism-agent test` (84 pass, 1 skip); `public-export-contract` (41 pass); `bundles`, `hosts-bundle`, `bundles-packed` (`bundles-packed` timed out at the default 5 s under load and passes with `--timeout=0`); `retired-names --generate` then its test (7 pass); `host-builder-index --check` fresh.
+  - Red, not this plan's: `bun run typecheck` (Bun `fetch.preconnect` / `SQLQueryBindings` / stream-result type drift in store-sqlite, rag, governance, mcp extensions, `provider-kit/transport.ts` and the untouched `relayUntilEnd` in `mcp-server/src/server.ts`); `docs.test.ts` `examples_demos_run_to_completion_and_emit_no_secret` (the examples emit stops on the same drift; the new demo passes by hand); `limits-inventory` (52 findings, none in a file this plan changed; the hosts ones are `driver-process` `DEFAULT_MAX_LINE_BYTES` / `MAX_LINE_BYTES_CEILING`); `release.mjs gate` (release evidence only: anthropic/bedrock coverage, `PRISM_TEST_POSTGRES_URL`).
+  - Not run: `env -u CLAUDECODE bun run test`. Under the same load the examples execution gate timed out 19 unrelated examples, so the full suite needs a quiet host.
+
 ## Compromises Made
 
-- To be filled after tasks are completed and tests pass.
+- (Task 8) Devtools replay and `/entries` return one page but still read the whole branch per request: the public `Agent` has no paged entry read, and `agent.session({ id })` loads the branch on open.
+- (Task 9) An A2A task table full of other principals' settled records answers 429 until those principals start new tasks or the process restarts; there is no task TTL.
+- (Task 10) Two headless routers writing one answers scope each prune only the keys they know, so the store can hold up to `maxAnswers` per router until a router restarts and prunes on its first write.
+- (Task 6) An MCP event stream now ends at `requestTimeoutMs` (default 60 s), so a modern `subscriptions/listen` client reconnects each minute unless the host raises the timeout.
+- (Task 2) AG-UI's SSE sends no keep-alives (`keepAliveMs: 0`), as before.
+- (Task 11) Slack's signature compare and Telegram's secret-header compare keep their own constant-time code: neither is a `Bearer` header, so `bearerMatches` does not fit.
 
 ## Further Actions
 
-- To be filled after task completion with improvements, rationale, and priority.
+- (From Task 11, high) Fix the Bun type drift that turns `bun run typecheck` and the examples emit red (`fetch.preconnect` on test fetch stubs, `SQLQueryBindings` in store-sqlite, `ReadableStreamReadResult` in `mcp-server/src/server.ts` `relayUntilEnd`). Rationale: while the emit fails, `examples_demos_run_to_completion_and_emit_no_secret` runs no demo at all, so every example, `host-kit-http.ts` included, is unchecked in CI.
+- (From Task 9, medium) A per-principal A2A task quota or a settled-record TTL. Rationale: the Task 9 compromise above; one principal's settled tasks can hold the table full for others.
+- (From Task 6, low) A per-stream MCP timeout separate from `requestTimeoutMs`. Rationale: long-lived `subscriptions/listen` streams reconnect every minute at the default.
+- (From Task 10, low) Prune the headless answers log by a store-side bound (list the scope on each prune, or a store count), not only the router's own key list. Rationale: the Task 10 compromise above.
+- (From Task 2, medium) `serveMcp({ http })` checks no Origin by default: `loopback: "any-port"` is Host-only, as `loopbackHost` was. A browser page on another loopback port can still reach it when it can send the bearer the host requires. Rationale: adding a default Origin list changes who can connect, so it needs its own decision. Candidate: default `allowedOrigins` to loopback `http://` origins on any port.
+- (From Task 8, medium) A paged entry read on the public `Agent`, for example `agent.sessions.entries(id, { cursor, limit })` over `SessionStore.readBranchPath`, that does not open a session. Rationale: devtools replay and `/entries` return one page but still load the whole branch per request, because `Session.entries()` has no paging and `agent.session()` loads the branch on open. This is a kernel API change (export budget, store conformance), so it needs its own plan task.
+- (From Task 2, low) AG-UI's SSE sends no keep-alives (`keepAliveMs: 0`, unchanged behavior). Rationale: AG-UI clients may treat a comment line as an error; check the AG-UI client SDK before turning it on.

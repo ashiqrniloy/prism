@@ -1,4 +1,4 @@
-import type { JsonObject, Message, SecretRedactor } from "@arnilo/prism";
+import type { JsonObject, JsonValue, Message, SecretRedactor } from "@arnilo/prism";
 import type { MemoryDirectoryQuery, MemoryTagCount, MemoryTopTagsQuery } from "./directory.js";
 import type { MemoryLimits, MemoryLimitsInput } from "./limits.js";
 
@@ -90,6 +90,12 @@ export interface MemoryVectorHit extends MemoryVectorRecord {
    * keeps its meaning in a store of 8 notes and one of 80,000: recall floors (`RecallOptions.minSimilarity`) read it.
    */
   readonly termShare?: number;
+  /**
+   * Whether this record holds the query's most distinctive term: the analyzed term (or synonym group) with the highest
+   * IDF, any of them on a tie. A query whose rarest term no hit holds asks about something the store may not know;
+   * metamemory then reads its best match as partial, never as an answer. Set on every lexical hit.
+   */
+  readonly distinctive?: boolean;
   /** Composite-score components, present only when `RecallOptions.scoring` is enabled. */
   readonly similarity?: number;
   readonly recency?: number;
@@ -307,8 +313,13 @@ export interface VectorListResourcesQuery {
   readonly signal?: AbortSignal;
 }
 
-/** The counters a store keeps: the scope clock is the only name today (plan 188.4 Task 2). */
-export type ScopeCounterName = "sessions";
+/**
+ * The counters a store keeps: the scope clock (`sessions`, plan 188.4 Task 2) and the change sequence (`changes`, plan
+ * 221 Task 2). The store advances `changes` once per write call (`upsert`, a `delete` that removed rows, `invalidate`,
+ * `clearInvalidation`) for each resource it touched, and `increment` refuses it. A derived index may restart it, so a
+ * reader treats any difference from its last read as "changed", never a lower value as "older".
+ */
+export type ScopeCounterName = "sessions" | "changes";
 
 export interface ScopeCounterKey {
   readonly tenantId: string;
@@ -320,6 +331,23 @@ export interface ScopeCounterKey {
 export interface ScopeCounterStore {
   get(key: ScopeCounterKey, options?: { readonly signal?: AbortSignal }): Promise<number>;
   increment(key: ScopeCounterKey, options?: { readonly signal?: AbortSignal }): Promise<number>;
+}
+
+/** One named mark of one resource (plan 221 Task 2). `name` is 1-128 characters. */
+export interface ScopeMarkKey {
+  readonly tenantId: string;
+  readonly resourceId: string;
+  readonly name: string;
+}
+
+/**
+ * Small per-resource JSON values a store keeps beside its notes (plan 221 Task 2: Sleep's cursor). A mark is not a
+ * note: setting one never advances the `changes` counter, and recall never reads it. A value is at most
+ * `HARD_SCOPE_MARK_BYTES` (4 KiB) of JSON.
+ */
+export interface ScopeMarkStore {
+  get(key: ScopeMarkKey, options?: { readonly signal?: AbortSignal }): Promise<JsonValue | undefined>;
+  set(key: ScopeMarkKey, value: JsonValue, options?: { readonly signal?: AbortSignal }): Promise<void>;
 }
 
 export interface VectorStore {
@@ -350,6 +378,8 @@ export interface VectorStore {
   listResources?(query: VectorListResourcesQuery): Promise<readonly string[]>;
   /** Per-resource counters of the fixed {@link ScopeCounterName} enum. Absent = no scope clock. */
   readonly scopeCounter?: ScopeCounterStore;
+  /** Per-resource JSON marks (plan 221 Task 2). Absent = nothing durable outside the notes. */
+  readonly scopeMarks?: ScopeMarkStore;
   /** Lexical retrieval modes this store can execute; absent = no lexical leg. */
   readonly lexicalModes?: readonly LexicalMode[];
   lexicalQuery?(query: VectorLexicalQuery): Promise<readonly MemoryLexicalCandidate[]>;

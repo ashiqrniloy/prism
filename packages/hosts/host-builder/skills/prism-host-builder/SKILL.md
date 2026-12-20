@@ -5,8 +5,9 @@ description: Use when building, changing, upgrading, or debugging a host or pack
 
 # Building a Prism host
 
-Prism 0.13 is a small kernel plus native packages. A host is code that calls `await createAgent({ model, packages })`
-and serves the agent. Your memory of Prism 0.12 is wrong for this version: read the installed docs, never recall.
+Prism is a small kernel plus native packages. A host is code that calls `await createAgent({ model, packages })`
+and serves the agent. The installed version is `version` in `node_modules/@arnilo/prism/package.json`. Your memory of
+Prism 0.12 or earlier is wrong for it: read the installed docs, never recall.
 
 ## Where the facts are
 

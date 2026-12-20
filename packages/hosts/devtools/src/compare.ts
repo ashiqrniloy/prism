@@ -41,7 +41,8 @@ export interface InspectorComparison {
   readonly qualityWinner: InspectorCompareWinner;
 }
 
-const MAX_COMPARE_BYTES = 64 * 1024;
+/** The largest `POST /api/compare` body. */
+export const MAX_COMPARE_BYTES = 64 * 1024;
 
 export function compareInspectorRuns(left: InspectorCompareSide, right: InspectorCompareSide): InspectorComparison {
   const invariantBlocked = left.aggregate?.invariantsPassed === false || right.aggregate?.invariantsPassed === false;

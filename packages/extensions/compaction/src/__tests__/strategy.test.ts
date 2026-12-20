@@ -1,10 +1,11 @@
-import assert from "node:assert/strict";
 import { test } from "bun:test";
+import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
 import {
+  createSessionEntry,
   type ModelConfig,
   type ModelProvider,
   type ProviderRequest,
-  createSessionEntry,
   providerError,
   providerTextDelta,
   type SessionEntry,
@@ -65,13 +66,21 @@ test("llm_compaction_strategy_builds_provider_request_and_returns_compaction_ent
   assert.equal(prompt.text.includes("secret-value"), false);
 });
 
-test("llm_compaction_strategy_updates_previous_summary_and_split_turn_prefix", async () => {
-  const requests: ProviderRequest[] = [];
+test("split_turn_summaries_run_concurrently_with_combined_summary_text_unchanged", async () => {
+  const calls: string[] = [];
+  const provider: ModelProvider = {
+    id: "mock",
+    async *generate(request) {
+      const prompt = request.messages[1]?.content[0];
+      assert.equal(prompt?.type, "text");
+      const summary = prompt.text.includes("<previous-summary>\nprevious summary") ? "history" : "prefix";
+      calls.push(summary);
+      await delay(100);
+      yield providerTextDelta(summary);
+    },
+  };
   const strategy = createLlmCompactor({
-    clientFor: summaryClient(
-      createMockProvider([providerTextDelta("summary"), { type: "done" }], { onRequest: (request) => requests.push(request) }),
-      model,
-    ),
+    clientFor: summaryClient(provider, model),
     keepRecentTokens: 50,
   });
   const previous = createSessionEntry({
@@ -90,13 +99,13 @@ test("llm_compaction_strategy_updates_previous_summary_and_split_turn_prefix", a
     textEntry("a4", "assistant", `work ${"x".repeat(400)}`, "u3"),
   ];
 
+  const start = performance.now();
   const result = await strategy.compact({ sessionId: "s1", entries });
+  const elapsed = performance.now() - start;
 
-  assert.equal(requests.length, 2);
-  const historyPrompt = requests[0]?.messages[1]?.content[0];
-  assert.equal(historyPrompt.type, "text");
-  assert.match(historyPrompt.text, /<previous-summary>\nprevious summary/);
-  assert.match(result.summary, /\*\*Turn Context \(split turn\):\*\*/);
+  assert.ok(elapsed < 180, `two 100 ms summaries took ${elapsed} ms`);
+  assert.deepEqual(calls.sort(), ["history", "prefix"]);
+  assert.equal(result.summary, "history\n\n**Turn Context (split turn):**\n\nprefix");
   assert.equal((result.entries?.[0]?.data as { isSplitTurn?: boolean })?.isSplitTurn, true);
 });
 
@@ -138,8 +147,8 @@ test("llm_compaction_strategy_replaces_the_summary_system_prompt_when_configured
     entries: [textEntry("u1", "user", "old"), textEntry("a2", "assistant", "new", "u1")],
   });
 
-  const system = requests[0]?.messages[0]?.content[0];
-  assert.equal(system?.type === "text" ? system.text : undefined, "Summarize in one line.");
+  const systems = requests.map((request) => request.messages[0]?.content[0]);
+  assert.ok(systems.some((system) => system?.type === "text" && system.text === "Summarize in one line."));
   assert.equal(result.summary.length, 8);
 });
 

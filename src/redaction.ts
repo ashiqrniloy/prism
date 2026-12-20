@@ -16,6 +16,10 @@ const SINGLE_PASS_MIN_CHARS = 16 * 1024;
 // alternation compile grows with k, so the loop is no slower beyond it. Raise if a host
 // redacts with much larger secret sets.
 const SINGLE_PASS_MAX_NEEDLES = 32;
+// Plan 257 Task 14: a needle shorter than this is redacted only as a whole token (both
+// neighbors non-alphanumeric or the string edge), so a 1-character secret does not blank
+// every matching letter of every event. Longer needles match anywhere, as before.
+const MIN_SUBSTRING_NEEDLE_CHARS = 8;
 
 export interface SecretRedactor {
   redact<T>(value: T): T;
@@ -55,8 +59,15 @@ export function resolveRedactor(redactor?: SecretRedactor, secrets?: readonly (s
 }
 
 export function redactSecrets<T>(value: T, secrets: readonly (string | undefined)[]): T {
-  const needles = secrets.filter((secret): secret is string => Boolean(secret));
+  // Longest first, deduplicated: a secret that is a prefix of another must not run first
+  // and leave the longer one's tail visible.
+  const needles = [...new Set(secrets.filter((secret): secret is string => Boolean(secret)))].sort((a, b) => b.length - a.length);
   if (needles.length === 0) return value;
+  const passes = needles.map((needle): ((text: string) => string) => {
+    if (needle.length >= MIN_SUBSTRING_NEEDLE_CHARS) return (text) => text.split(needle).join(REDACTED);
+    const token = new RegExp(`(?<![A-Za-z0-9])${escapeRegExpLiteral(needle)}(?![A-Za-z0-9])`, "g");
+    return (text) => text.replace(token, REDACTED);
+  });
 
   // Decided lazily on the first large string, and only once per call: a redaction of many
   // small strings never pays the set check and never regresses against the loop.
@@ -66,7 +77,7 @@ export function redactSecrets<T>(value: T, secrets: readonly (string | undefined
       if (singlePass === undefined) singlePass = singlePassMatcher(needles);
       if (singlePass) return text.replace(singlePass, REDACTED);
     }
-    return needles.reduce((current, secret) => current.split(secret).join(REDACTED), text);
+    return passes.reduce((current, pass) => pass(current), text);
   };
 
   const redactKey = (key: unknown): string => {
@@ -120,7 +131,7 @@ function escapeRegExpLiteral(literal: string): string {
 
 /**
  * Compiled single-pass matcher for `needles`, or null when the set is not provably
- * equivalent to the ordered reduce/split/join in `redactSecrets`. Equivalence holds when
+ * equivalent to the ordered (longest-first) passes in `redactSecrets`. Equivalence holds when
  * no needle occurrence can overlap another needle's occurrence (overlap would make the
  * result depend on which needle is mentioned first rather than on position) and no needle
  * can occur inside or across the edges of a produced "[REDACTED]" placeholder (a later
@@ -129,6 +140,8 @@ function escapeRegExpLiteral(literal: string): string {
  */
 function singlePassMatcher(needles: readonly string[]): RegExp | null {
   if (needles.length < 2 || needles.length > SINGLE_PASS_MAX_NEEDLES) return null;
+  // Short needles need token boundaries: the ordered passes handle them.
+  if (needles.some((needle) => needle.length < MIN_SUBSTRING_NEEDLE_CHARS)) return null;
   for (const needle of needles) {
     if (needleTouchesPlaceholder(needle)) return null;
   }

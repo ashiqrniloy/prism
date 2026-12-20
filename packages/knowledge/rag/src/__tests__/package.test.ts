@@ -1,22 +1,21 @@
+import { afterEach, describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readdirSync as readdirSyncSync, readFileSync as readFileSyncSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { readFileSync as readFileSyncSync, readdirSync as readdirSyncSync } from "node:fs";
-import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, it } from "bun:test";
 
 import {
+  createAgent,
+  definePackage,
   type EmbeddingsProvider,
   type JsonObject,
   type ModelProvider,
   type PackageInstance,
   type ProviderRequest,
-  createAgent,
-  definePackage,
 } from "@arnilo/prism";
-import { createHashEmbedder, type Embedder } from "@arnilo/prism-memory-system/core";
 import {
   createMockProvider,
   mockProvider,
@@ -26,6 +25,7 @@ import {
   providerToolCall,
   toolCallContent,
 } from "@arnilo/prism/testing";
+import { createHashEmbedder, type Embedder } from "@arnilo/prism-memory-system/core";
 
 import memoryRag, { createRagSearchTool, type RagConfig } from "../index.js";
 
@@ -333,6 +333,132 @@ describe("@arnilo/prism-knowledge/rag package (plan 158 Task 3)", () => {
     assert.equal(probe.inert, true);
     assert.equal(probe.before, false, "the local reranker runtime is absent from the module graph");
     assert.equal(probe.after, false, "resolveReranker(none) never loads the runtime");
+  });
+
+  /** An embeddings provider whose calls wait on `open()`, with the peak number of calls in flight. */
+  function gatedEmbeddings() {
+    const embedder = createHashEmbedder({ dimensions: 8, id: "fake-embeddings" });
+    let release: () => void = () => {};
+    let gate: Promise<void> = Promise.resolve();
+    let calls = 0;
+    let active = 0;
+    let peak = 0;
+    let firstCall: () => void = () => {};
+    const called = new Promise<void>((resolve) => {
+      firstCall = resolve;
+    });
+    const provider: EmbeddingsProvider = {
+      id: "fake-embeddings",
+      async embedMany({ inputs }) {
+        calls += 1;
+        active += 1;
+        peak = Math.max(peak, active);
+        firstCall();
+        try {
+          await gate;
+          const vectors = await embedder.embed([...inputs]);
+          return { vectors, usage: {}, dimensions: embedder.dimensions };
+        } finally {
+          active -= 1;
+        }
+      },
+    };
+    return {
+      provider,
+      calls: () => calls,
+      peak: () => peak,
+      called,
+      close: () => {
+        gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      },
+      open: () => release(),
+    };
+  }
+
+  it("first_callers_abort_does_not_abort_the_shared_index", async () => {
+    const root = await tempRoot();
+    await writeFile(
+      join(root, "approval.md"),
+      "# Durable approval\n\nA resumed tool rechecks current execution policy before side effects.",
+    );
+    const embeddings = gatedEmbeddings();
+    embeddings.close();
+    const requests: ProviderRequest[] = [];
+    const provider = mockProvider(
+      [
+        [providerToolCall(toolCallContent("a1", "rag_search", { query: "durable approval" })), providerDone()],
+        [providerToolCall(toolCallContent("b1", "rag_search", { query: "durable approval" })), providerDone()],
+        [providerTextDelta("answered"), providerDone()],
+      ],
+      { embeddings: embeddings.provider, onRequest: (request) => requests.push(request) },
+    );
+    const agent = await createAgent({
+      model: { provider: "mock", model: "main" },
+      packages: [provider, memoryRag(baseConfig({ sources: [{ path: root }] }))],
+    });
+    const a = await agent.session({ id: "rag-abort-a", create: true });
+    const aRun = a.run("find the approval note").then(
+      () => "settled",
+      () => "settled",
+    );
+    await embeddings.called;
+    a.abort(new Error("caller A gave up"));
+    assert.equal(await aRun, "settled", "caller A's wait ends while the index is still blocked");
+    const b = await agent.session({ id: "rag-abort-b", create: true });
+    const bRun = b.run("find the approval note");
+    embeddings.open();
+    await bRun;
+    assert.match(toolResultText(requests), /resumed tool rechecks current execution policy/, "caller B answers from the shared index");
+    // One index run: one embed for the file, plus caller B's query embedding.
+    assert.equal(embeddings.calls(), 2);
+    await a.close();
+    await b.close();
+    await agent.dispose();
+  });
+
+  it("reindex_replaces_the_cached_promise_and_never_overlaps", async () => {
+    const root = await tempRoot();
+    await writeFile(join(root, "approval.md"), "# Durable approval\n\nApproval rechecks policy.");
+    const embeddings = gatedEmbeddings();
+    const requests: ProviderRequest[] = [];
+    const provider = mockProvider(
+      [
+        [providerToolCall(toolCallContent("c1", "rag_search", { query: "approval" })), providerDone()],
+        [providerTextDelta("first"), providerDone()],
+        [providerToolCall(toolCallContent("c2", "rag_search", { query: "zebra migration schedule" })), providerDone()],
+        [providerTextDelta("second"), providerDone()],
+      ],
+      { embeddings: embeddings.provider, onRequest: (request) => requests.push(request) },
+    );
+    const agent = await createAgent({
+      model: { provider: "mock", model: "main" },
+      packages: [provider, memoryRag(baseConfig({ sources: [{ path: root }] }))],
+    });
+    const session = await agent.session({ id: "rag-reindex", create: true });
+    await session.run("search once");
+    const afterFirst = embeddings.calls();
+
+    await writeFile(join(root, "zebra.md"), "# Zebra migration\n\nThe zebra migration schedule starts in July.");
+    embeddings.close();
+    const one = agent.commands.run("rag:reindex", {}) as Promise<JsonObject>;
+    const two = agent.commands.run("rag:reindex", {}) as Promise<JsonObject>;
+    const search = session.run("search again");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(embeddings.calls(), afterFirst + 1, "only the first reindex embeds; the second waits for it");
+    embeddings.open();
+    const [first, second] = await Promise.all([one, two]);
+    await search;
+    assert.equal(embeddings.peak(), 1, "two index runs never embed at the same time");
+    assert.equal(first.files, 2);
+    assert.equal(second.files, 2);
+    assert.equal(second.deleted, 0);
+    // zebra.md embedded once (first reindex), the second reindex hash-skips both files, plus one query embedding.
+    assert.equal(embeddings.calls(), afterFirst + 2);
+    assert.match(toolResultText(requests), /zebra migration schedule starts in July/, "the lazy search waited for the reindex");
+    await session.close();
+    await agent.dispose();
   });
 });
 

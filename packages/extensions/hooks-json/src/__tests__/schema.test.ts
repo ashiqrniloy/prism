@@ -1,20 +1,20 @@
+import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it } from "bun:test";
 import { createAgent, PackageLoadError, providerDone } from "@arnilo/prism";
+import { mockProvider } from "@arnilo/prism/testing";
 import {
   compileMatcher,
   createContextQueue,
   estimateContextTokens,
   HooksConfigError,
-  hookCommandHash,
   type HooksJsonConfig,
+  hookCommandHash,
   hooksJson,
   tokenizeCommand,
 } from "../index.js";
-import { mockProvider } from "@arnilo/prism/testing";
 
 async function load(config: object) {
   return createAgent({
@@ -66,6 +66,16 @@ describe("hooks.json schema", () => {
     await invalid({ Stop: [{ hooks: [{ type: "webhook", url: "https://x" }] }] });
     await invalid({ Stop: [{ hooks: [{ type: "command", command: "" }] }] });
     await invalid({ additionalContextLimit: -1 });
+  });
+
+  it("accepts onFailure continue/block and rejects other values or block on an async handler", async () => {
+    await load({ Stop: [{ hooks: [{ type: "command", command: "node x.js", onFailure: "block" }] }] });
+    await load({ Stop: [{ hooks: [{ type: "mcp_tool", server: "s", tool: "t", onFailure: "continue" }] }] });
+    await invalid({ Stop: [{ hooks: [{ type: "command", command: "node x.js", onFailure: "deny" }] }] });
+    await assert.rejects(
+      load({ Stop: [{ hooks: [{ type: "command", command: "node x.js", async: true, onFailure: "block" }] }] }),
+      /onFailure "block" needs a synchronous handler/,
+    );
   });
 });
 

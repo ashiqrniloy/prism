@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { hash } from "../lifecycle/io.mjs";
 import { loadMultiSessionFixture } from "../multi-session.mjs";
 import { requestContextBlocks, verifiedByKind } from "../multi-session-live.mjs";
+import { toolResultHitIds } from "../recall-page.mjs";
 import { digest, events, packages, responder } from "./harness.mjs";
 
 export const STM_MODEL = "worker/stm";
@@ -285,7 +286,7 @@ export function shownIds(request, turnStart) {
   for (const message of request.messages.slice(turnStart)) {
     if (message.role !== "tool") continue;
     for (const block of message.content ?? []) {
-      for (const hit of block.result?.hits ?? block.value?.hits ?? []) if (typeof hit?.id === "string") ids.add(hit.id);
+      for (const id of toolResultHitIds(block)) ids.add(id);
       for (const match of textOf([block]).matchAll(/(?:^|\n)([a-f0-9]{12}) (?:project|user|path|agent|team) \[/g)) ids.add(match[1]);
     }
   }
@@ -295,9 +296,11 @@ export function shownIds(request, turnStart) {
 
 /**
  * Run one seed's 24 sessions. `config` overlays the memory-system options (the control arm lowers
- * `rehearsal.triggerTokens`). Returns plain data: no store stays open.
+ * `rehearsal.triggerTokens`; plan 221 Task 6 adds `config.sleep`). `sleepModel(request)` answers the worker requests
+ * that are neither STM nor Rehearsal (Sleep's calls), and `afterSession(context)` runs after each session's work and
+ * before its agent is disposed (plan 221 Task 6 sleeps there). Returns plain data: no store stays open.
  */
-export async function runSeed(seedFixture, { config = {}, sessions: only, uncitedSupersessions = false } = {}) {
+export async function runSeed(seedFixture, { config = {}, sessions: only, uncitedSupersessions = false, sleepModel, afterSession } = {}) {
   const { prism, testing } = await packages();
   const memory = await import("@arnilo/prism-memory-system");
   const { createSqliteMemoryStores } = await import("@arnilo/prism-memory-system/core/sqlite");
@@ -375,9 +378,10 @@ export async function runSeed(seedFixture, { config = {}, sessions: only, uncite
         log.rehearsalOutputTokens += Math.ceil(JSON.stringify(response).length / 4);
         return response;
       }
+      if (sleepModel) return sleepModel(request);
       return ev.say("");
     });
-    for (const session of seedFixture.sessions) {
+    for (const [index, session] of seedFixture.sessions.entries()) {
       if (only && !only.includes(session.id)) continue;
       const projectRoot = join(root, session.project);
       await mkdir(projectRoot, { recursive: true });
@@ -398,6 +402,7 @@ export async function runSeed(seedFixture, { config = {}, sessions: only, uncite
               ...(uncitedSupersessions ? { delivery: { probation: false } } : {}),
               ...(config.ltm ?? {}),
             },
+            ...(config.sleep === undefined ? {} : { sleep: config.sleep }),
           }),
         ],
         slots: { store },
@@ -481,6 +486,11 @@ export async function runSeed(seedFixture, { config = {}, sessions: only, uncite
           await settle();
           current.recallIds = undefined;
           out.recall = { ids, text: results.join("\n") };
+        }
+        if (afterSession) {
+          current.turn = undefined;
+          await afterSession({ agent, live, session, index, settle, sqlite, tenantId: seedFixture.personaId });
+          await settle();
         }
       } finally {
         await agent.dispose();

@@ -54,13 +54,21 @@ export interface WorkLimits {
   readonly maxAggregateItems?: number;
   readonly maxRequestBytes?: number;
   readonly maxResponseBytes?: number;
-  readonly maxAttachmentBytes?: number;
   readonly maxFileBytes?: number;
   readonly maxStdoutBytes?: number;
   readonly maxStderrBytes?: number;
   readonly timeoutMs?: number;
+  /** CLI processes one runner runs at once; a call past it waits in the runner's FIFO queue. */
   readonly maxConcurrency?: number;
+  /** CLI calls that may wait for a process slot; one more is `ERR_PRISM_WORK_BUSY` (retryable). */
+  readonly maxQueuedCalls?: number;
+  /**
+   * HTTP adapters: retries of a read (`GET`) on `429`/`503`, waiting `Retry-After` (capped at
+   * `timeoutMs`) or 500 ms × 2^attempt with jitter. A write is never retried by the connector.
+   * The write tools also pass `maxRetries + 1` as the idempotency claim's attempt count.
+   */
   readonly maxRetries?: number;
+  /** UTF-8 bytes of an idempotency claim key or the kernel's call key; a longer one is `ERR_PRISM_WORK_LIMIT`. */
   readonly maxIdempotencyKeyBytes?: number;
   readonly maxJsonDepth?: number;
   readonly maxJsonProperties?: number;
@@ -143,7 +151,7 @@ export interface WorkDraft {
   readonly recipients?: readonly string[];
   readonly createdAt: string;
   readonly updatedAt: string;
-  readonly status: "pending" | "pending_approval" | "approved" | "executed" | "rejected" | "unknown";
+  readonly status: "pending" | "pending_approval" | "approved" | "executing" | "executed" | "rejected" | "unknown";
   readonly approval?: WorkDraftApproval;
   readonly concurrencyToken?: string;
   readonly executedAt?: string;
@@ -160,6 +168,7 @@ export interface WorkDraftCreateInput {
   readonly payload: JsonObject;
   readonly policyRevision?: string;
   readonly signal?: AbortSignal;
+  readonly caller?: ToolExecutionContext;
 }
 
 export interface WorkDraftRefInput {
@@ -167,6 +176,7 @@ export interface WorkDraftRefInput {
   readonly identity: AgentIdentity;
   readonly provider?: WorkProvider;
   readonly signal?: AbortSignal;
+  readonly caller?: ToolExecutionContext;
 }
 
 export interface WorkDraftUpdateInput {
@@ -177,6 +187,7 @@ export interface WorkDraftUpdateInput {
   readonly expectedConcurrencyToken?: string;
   readonly policyRevision?: string;
   readonly signal?: AbortSignal;
+  readonly caller?: ToolExecutionContext;
 }
 
 export interface WorkDraftApproveInput {
@@ -185,6 +196,7 @@ export interface WorkDraftApproveInput {
   readonly approval: WorkDraftApproval;
   readonly expectedConcurrencyToken?: string;
   readonly signal?: AbortSignal;
+  readonly caller?: ToolExecutionContext;
 }
 
 export interface WorkDraftMarkInput {
@@ -194,6 +206,7 @@ export interface WorkDraftMarkInput {
   readonly concurrencyToken?: string;
   readonly expectedConcurrencyToken?: string;
   readonly signal?: AbortSignal;
+  readonly caller?: ToolExecutionContext;
 }
 
 export interface WorkDraftStore {
@@ -232,9 +245,12 @@ export interface WorkMutationKey {
   readonly key: string;
   readonly op: string;
   readonly signal?: AbortSignal;
+  readonly caller?: ToolExecutionContext;
 }
 
 export interface WorkMutationBeginInput extends WorkMutationKey {
+  /** The kernel's per-call idempotency key of the call that claims, recorded for audit. */
+  readonly callKey?: string;
   readonly claimTtlMs?: number;
   readonly maxAttempts?: number;
 }
@@ -252,6 +268,8 @@ export interface WorkMutationRecord extends OwnershipScope {
   readonly attempt: number;
   readonly version: number;
   readonly claimToken?: string;
+  /** The kernel's per-call idempotency key of the call that holds or held the claim. */
+  readonly callKey?: string;
   readonly result?: WorkMutationResult;
   readonly failure?: WorkMutationFailure;
   readonly createdAt: string;
@@ -326,6 +344,7 @@ export interface WorkTokenProvider {
   tokenEnv(
     identity: AgentIdentity,
     signal?: AbortSignal,
+    caller?: ToolExecutionContext,
   ): Promise<Readonly<Record<string, string>> | undefined> | Readonly<Record<string, string>> | undefined;
 }
 
@@ -334,8 +353,8 @@ export interface Microsoft365Adapter {
   readonly identity: AgentIdentity;
   readonly allowedOps: ReadonlySet<Microsoft365Op>;
   readonly draftStore?: WorkDraftStore;
-  ensureReady(signal?: AbortSignal): Promise<string>;
-  runOp(op: Microsoft365Op, args: JsonObject, signal?: AbortSignal): Promise<unknown>;
+  ensureReady(signal?: AbortSignal, caller?: ToolExecutionContext): Promise<string>;
+  runOp(op: Microsoft365Op, args: JsonObject, signal?: AbortSignal, caller?: ToolExecutionContext): Promise<unknown>;
   createDraft(
     op: Microsoft365Op,
     payload: JsonObject,
@@ -348,7 +367,12 @@ export interface Microsoft365Adapter {
     options?: { expectedRevision?: number; concurrencyToken?: string },
   ): Promise<WorkDraft> | WorkDraft;
   approveDraft?(approval: WorkDraftApproval): Promise<WorkDraft> | WorkDraft;
-  markDraft(draftId: string, status: WorkDraft["status"], concurrencyToken?: string): Promise<WorkDraft> | WorkDraft;
+  markDraft(
+    draftId: string,
+    status: WorkDraft["status"],
+    concurrencyToken?: string,
+    expectedConcurrencyToken?: string,
+  ): Promise<WorkDraft> | WorkDraft;
 }
 
 export interface GoogleWorkspaceAdapter {
@@ -356,8 +380,8 @@ export interface GoogleWorkspaceAdapter {
   readonly identity: AgentIdentity;
   readonly allowedOps: ReadonlySet<GoogleWorkspaceOp>;
   readonly draftStore?: WorkDraftStore;
-  ensureReady(signal?: AbortSignal): Promise<string>;
-  runOp(op: GoogleWorkspaceOp, args: JsonObject, signal?: AbortSignal): Promise<unknown>;
+  ensureReady(signal?: AbortSignal, caller?: ToolExecutionContext): Promise<string>;
+  runOp(op: GoogleWorkspaceOp, args: JsonObject, signal?: AbortSignal, caller?: ToolExecutionContext): Promise<unknown>;
   createDraft(
     op: GoogleWorkspaceOp,
     payload: JsonObject,
@@ -370,7 +394,12 @@ export interface GoogleWorkspaceAdapter {
     options?: { expectedRevision?: number; concurrencyToken?: string },
   ): Promise<WorkDraft> | WorkDraft;
   approveDraft?(approval: WorkDraftApproval): Promise<WorkDraft> | WorkDraft;
-  markDraft(draftId: string, status: WorkDraft["status"], concurrencyToken?: string): Promise<WorkDraft> | WorkDraft;
+  markDraft(
+    draftId: string,
+    status: WorkDraft["status"],
+    concurrencyToken?: string,
+    expectedConcurrencyToken?: string,
+  ): Promise<WorkDraft> | WorkDraft;
 }
 
 export interface WorkFileArtifactStore {

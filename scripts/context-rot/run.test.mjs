@@ -1,8 +1,8 @@
+import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "bun:test";
 import { effectiveInputBudget, gradeCoding, gradeNeedle, gradeToolState, prepareWorkspace, wilson } from "./grade.mjs";
 import { EXPRESS_PIN, loadPinnedBytes } from "./history.mjs";
 import { run } from "./run.mjs";
@@ -85,6 +85,7 @@ test("context_rot_grader_is_deterministic", async () => {
     assert.equal(await gradeNeedle("  The blue ceramic pot. ", "the blue ceramic pot"), true);
     const toolTask = tasks.tools[0];
     for (const workspace of [first, second]) {
+      await mkdir(join(workspace, "data"), { recursive: true });
       await writeFile(join(workspace, "data/records.json"), toolTask.expect["data/records.json"]);
     }
     assert.deepEqual(await gradeToolState(first, toolTask), await gradeToolState(second, toolTask));

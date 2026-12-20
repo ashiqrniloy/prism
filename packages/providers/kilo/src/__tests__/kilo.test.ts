@@ -106,6 +106,48 @@ describe("Kilo routes", () => {
     assert.deepEqual(on.body.provider, { data_collection: "deny" });
   });
 
+  it("data_collection_keeps_host_provider_pins", async () => {
+    for (const model of [chatModel, responsesModel, messagesModel]) {
+      const req = request(model, {
+        options: { sessionId: "s", extra: { provider: { only: ["anthropic"], data_collection: "allow" } } },
+      });
+      const { body } = await capture(req, { dataCollection: "deny" });
+      assert.deepEqual(
+        body.provider,
+        { only: ["anthropic"], data_collection: "deny" },
+        `${model.compat?.route}: host pins survive, configured value wins`,
+      );
+    }
+  });
+
+  it("encode_shows_data_collection", async () => {
+    const provider = createKiloProvider({ dataCollection: "allow" }) as ReturnType<typeof createKiloProvider> & {
+      encode(request: ProviderRequest): Promise<JsonObject>;
+    };
+    for (const model of [chatModel, responsesModel, messagesModel]) {
+      const body = await provider.encode(request(model));
+      assert.deepEqual(body.provider, { data_collection: "allow" }, String(model.compat?.route));
+    }
+    const responses = await provider.encode(request(responsesModel, { options: { sessionId: "s", cacheKey: "k" } }));
+    assert.equal("prompt_cache_key" in responses, false, "the Responses transform still runs");
+  });
+
+  it("no_data_collection_leaves_body_unchanged", async () => {
+    const plain = createKiloProvider() as ReturnType<typeof createKiloProvider> & {
+      encode(request: ProviderRequest): Promise<JsonObject>;
+    };
+    const withData = createKiloProvider({ dataCollection: "deny" }) as typeof plain;
+    for (const model of [chatModel, responsesModel, messagesModel]) {
+      const req = request(model, { options: { sessionId: "s", extra: { provider: { order: ["a"] } } } });
+      const before = await plain.encode(req);
+      assert.deepEqual(before.provider, { order: ["a"] }, "unset dataCollection adds nothing");
+      const after = await withData.encode(req);
+      const { provider: _a, ...restAfter } = after;
+      const { provider: _b, ...restBefore } = before;
+      assert.equal(JSON.stringify(restAfter), JSON.stringify(restBefore), "only provider differs");
+    }
+  });
+
   it("kilo_messages_cache_breakpoints_match_cli", async () => {
     const long = "x".repeat(2000);
     const req = request(messagesModel, {

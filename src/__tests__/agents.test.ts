@@ -1433,7 +1433,8 @@ describe("agent session runtime", () => {
       | "restoreLoadedSkills"
       | "resume"
       | "continue"
-      | "continueStream";
+      | "continueStream"
+      | typeof Symbol.asyncDispose;
     type Exactly<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
     const exact: Exactly<keyof Session, Documented> = true;
     assert.equal(exact, true);

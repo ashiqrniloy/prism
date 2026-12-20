@@ -428,6 +428,187 @@ DELETE FROM prism_migrations WHERE name = '015_session_owner_columns';
 COMMIT;
 `;
 
+/** Shared lease table DDL used by both migration 016 and standalone `createSqliteLeaseStore`. */
+export const SQLITE_LEASES_DDL = `
+CREATE TABLE IF NOT EXISTS prism_leases (
+  namespace TEXT NOT NULL, key TEXT NOT NULL, owner_id TEXT NOT NULL, token TEXT NOT NULL,
+  fencing_token INTEGER NOT NULL, tenant_id TEXT, account_id TEXT, user_id TEXT,
+  acquired_at TEXT NOT NULL, expires_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  PRIMARY KEY (namespace, key)
+);
+CREATE INDEX IF NOT EXISTS prism_leases_expiry_idx ON prism_leases (namespace, expires_at);
+`;
+
+/** Shared checkpoint table DDL used by both migration 016 and standalone `createSqliteCheckpointStore`. */
+export const SQLITE_CHECKPOINTS_DDL = `
+CREATE TABLE IF NOT EXISTS prism_checkpoints (
+  namespace TEXT NOT NULL,
+  key TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  fencing_token INTEGER,
+  category TEXT,
+  tenant_id TEXT,
+  account_id TEXT,
+  user_id TEXT,
+  value TEXT NOT NULL,
+  metadata TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (namespace, key)
+);
+CREATE INDEX IF NOT EXISTS prism_checkpoints_list_idx
+  ON prism_checkpoints (namespace, category, tenant_id, updated_at DESC, key);
+`;
+
+/** Guarded column add for pre-fencing SQLite `prism_checkpoints` tables (SQLite has no `ADD COLUMN IF NOT EXISTS`). */
+export const SQLITE_CHECKPOINTS_ADD_FENCING_TOKEN_DDL = "ALTER TABLE prism_checkpoints ADD COLUMN fencing_token INTEGER";
+
+/** Backup table holding every original row of any duplicate quota group merged by migration 016. */
+export const MIGRATION_016_QUOTA_BACKUP_TABLE_DDL = `
+CREATE TABLE IF NOT EXISTS prism_tenant_quota_backup (
+  id TEXT NOT NULL PRIMARY KEY,
+  tenant_id TEXT,
+  account_id TEXT,
+  user_id TEXT,
+  resource_kind TEXT NOT NULL,
+  limit_count INTEGER NOT NULL,
+  used_count INTEGER NOT NULL,
+  updated_at TEXT NOT NULL,
+  migrated_at TEXT NOT NULL
+);
+`;
+
+/** Expression unique index enforcing one quota row per coalesced owner and resource kind (migration 016). */
+export const MIGRATION_016_QUOTA_UNIQUE_INDEX_DDL = `
+CREATE UNIQUE INDEX IF NOT EXISTS prism_tenant_quotas_owner_kind_uidx
+  ON prism_tenant_quotas (COALESCE(tenant_id, ''), COALESCE(account_id, ''), COALESCE(user_id, ''), resource_kind);
+`;
+
+/**
+ * Reverses migration 016 before serving quota writes on schema 16: drops the coalesced unique index, restores
+ * every backed-up quota row (survivor counters and merged-away duplicates), drops the backup table, and deletes
+ * the 016 history row. `prism_leases` and `prism_checkpoints` remain in place so a 0.15.x store opens the file.
+ */
+export const ROLLBACK_016_STORE_SERVICES = `
+BEGIN IMMEDIATE;
+DROP INDEX IF EXISTS prism_tenant_quotas_owner_kind_uidx;
+UPDATE prism_tenant_quotas SET
+  tenant_id = b.tenant_id,
+  account_id = b.account_id,
+  user_id = b.user_id,
+  resource_kind = b.resource_kind,
+  limit_count = b.limit_count,
+  used_count = b.used_count,
+  updated_at = b.updated_at
+  FROM prism_tenant_quota_backup AS b
+  WHERE prism_tenant_quotas.id = b.id;
+INSERT OR IGNORE INTO prism_tenant_quotas (id, tenant_id, account_id, user_id, resource_kind, limit_count, used_count, updated_at)
+  SELECT id, tenant_id, account_id, user_id, resource_kind, limit_count, used_count, updated_at
+  FROM prism_tenant_quota_backup;
+DROP TABLE IF EXISTS prism_tenant_quota_backup;
+DELETE FROM prism_migrations WHERE name = '016_store_services';
+COMMIT;
+`;
+
+/**
+ * Unwritten tables dropped by migration 017 in FK-safe drop order (`prism_accounts` before `prism_tenants`).
+ */
+export const MIGRATION_017_UNWRITTEN_TABLES = [
+  "prism_branches",
+  "prism_agent_definitions",
+  "prism_accounts",
+  "prism_users",
+  "prism_tenants",
+] as const;
+
+/**
+ * Reverses migration 017: recreates the five never-written tables and their three indexes empty (in FK-safe
+ * order: `prism_tenants` before `prism_accounts`) and removes the 017 history row so a schema-16 store can
+ * reopen the file.
+ */
+export const ROLLBACK_017_DROP_UNWRITTEN_TABLES = `
+BEGIN IMMEDIATE;
+CREATE TABLE IF NOT EXISTS prism_tenants (
+  id TEXT NOT NULL PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  metadata TEXT
+);
+CREATE TABLE IF NOT EXISTS prism_accounts (
+  id TEXT NOT NULL PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  metadata TEXT,
+  FOREIGN KEY (tenant_id) REFERENCES prism_tenants(id)
+);
+CREATE TABLE IF NOT EXISTS prism_users (
+  id TEXT NOT NULL PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  account_id TEXT,
+  name TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  metadata TEXT
+);
+CREATE TABLE IF NOT EXISTS prism_agent_definitions (
+  id TEXT NOT NULL PRIMARY KEY,
+  name TEXT NOT NULL,
+  version TEXT NOT NULL,
+  source TEXT,
+  agent_definition TEXT NOT NULL,
+  tenant_id TEXT,
+  account_id TEXT,
+  user_id TEXT,
+  created_at TEXT NOT NULL,
+  created_by TEXT,
+  metadata TEXT,
+  UNIQUE (name, version)
+);
+CREATE TABLE IF NOT EXISTS prism_branches (
+  id TEXT NOT NULL PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  name TEXT,
+  root_entry_id TEXT,
+  parent_branch_id TEXT,
+  leaf_entry_id TEXT,
+  created_at TEXT NOT NULL,
+  metadata TEXT,
+  FOREIGN KEY (session_id) REFERENCES prism_sessions(id)
+);
+CREATE INDEX IF NOT EXISTS prism_branches_session_name_idx ON prism_branches (session_id, name);
+CREATE INDEX IF NOT EXISTS prism_branches_leaf_idx ON prism_branches (leaf_entry_id);
+CREATE INDEX IF NOT EXISTS prism_agent_definitions_name_version_idx
+  ON prism_agent_definitions (name, version);
+DELETE FROM prism_migrations WHERE name = '017_drop_unwritten_tables';
+COMMIT;
+`;
+
+/**
+ * Migration 018 (plan 261 Task 10): FTS5 cannot index `session_id`, so a `WHERE session_id = ?` delete scans every
+ * search row. This map names each session's FTS rowids; a session delete reads it by primary key and deletes the
+ * FTS rows by rowid. FTS5 keeps rowids in its own content table, so `VACUUM` does not renumber them.
+ */
+export const MIGRATION_018_SESSION_SEARCH_ROWID = `
+CREATE TABLE IF NOT EXISTS prism_session_search_rowid (
+  session_id TEXT NOT NULL,
+  fts_rowid INTEGER NOT NULL,
+  PRIMARY KEY (session_id, fts_rowid)
+) WITHOUT ROWID;
+INSERT OR IGNORE INTO prism_session_search_rowid (session_id, fts_rowid)
+  SELECT session_id, rowid FROM prism_session_search_fts;
+`;
+
+/**
+ * Reverses migration 018: drops the rowid map and deletes the 018 history row, so a schema-17 store opens the
+ * file (it deletes search rows by `session_id` again). Run it as is: it is one transaction.
+ */
+export const ROLLBACK_018_SESSION_SEARCH_ROWID = `
+BEGIN IMMEDIATE;
+DROP TABLE IF EXISTS prism_session_search_rowid;
+DELETE FROM prism_migrations WHERE name = '018_session_search_rowid';
+COMMIT;
+`;
+
 export const MIGRATION_005_LIFECYCLE_HOLD_QUOTA = `
 CREATE TABLE IF NOT EXISTS prism_legal_holds (
   id TEXT NOT NULL PRIMARY KEY,
@@ -461,12 +642,7 @@ CREATE INDEX IF NOT EXISTS prism_tenant_quotas_owner_kind_idx
 `;
 
 export const ADAPTER_TABLE_NAMES = [
-  "prism_tenants",
-  "prism_accounts",
-  "prism_users",
-  "prism_agent_definitions",
   "prism_sessions",
-  "prism_branches",
   "prism_session_entries",
   "prism_session_append_idempotency",
   "prism_runs",
@@ -480,6 +656,8 @@ export const ADAPTER_TABLE_NAMES = [
   "prism_retention_policies",
   "prism_legal_holds",
   "prism_tenant_quotas",
+  "prism_leases",
+  "prism_checkpoints",
   "prism_migrations",
 ] as const;
 
@@ -492,8 +670,6 @@ export const ADAPTER_INDEX_NAMES = [
   "prism_sessions_link_workflow_idx",
   "prism_sessions_link_delegation_idx",
   "prism_sessions_link_actor_idx",
-  "prism_branches_session_name_idx",
-  "prism_branches_leaf_idx",
   "prism_session_entries_session_parent_idx",
   "prism_session_entries_session_kind_ts_idx",
   "prism_session_entries_session_run_ts_idx",
@@ -524,11 +700,12 @@ export const ADAPTER_INDEX_NAMES = [
 
   "prism_run_feedback_run_created_idx",
   "prism_run_feedback_trace_created_idx",
-  "prism_agent_definitions_name_version_idx",
   "prism_legal_holds_owner_resource_idx",
   "prism_legal_holds_resource_idx",
   "prism_legal_holds_created_id_idx",
   "prism_tenant_quotas_owner_kind_idx",
+  "prism_leases_expiry_idx",
+  "prism_checkpoints_list_idx",
   "prism_migrations_name_version_idx",
 ] as const;
 

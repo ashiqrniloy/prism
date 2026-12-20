@@ -31,6 +31,7 @@ import { snapshotLoadedSkillBodies } from "../../skill-load.js";
 import { createSuspendedRunEntry } from "../../suspended-run.js";
 import { isDurableLoop, randomId } from "../helpers.js";
 import { isSessionScopedHookId } from "../runtime-registry.js";
+import type { RunScope } from "./run-scope.js";
 import type { RoundContext, SessionHost } from "./types.js";
 
 /** Definition revision of a kernel suspension; the fingerprint binds to it on resume. */
@@ -45,9 +46,10 @@ export async function persistDurableRaw(
   session: SessionHost,
   state: StoredAgentRunState,
 ): Promise<{ readonly state: StoredAgentRunState; readonly publicValue: AgentRunState }> {
-  const durable = session.activeDurable;
+  const durable = session.durable;
   if (!durable) throw new AgentRunStateError("Durable run state is not configured");
-  const withGrant = session.activeToolNames !== undefined ? { ...state, toolNames: session.activeToolNames } : state;
+  const toolNames = session.runScope?.toolNames;
+  const withGrant = toolNames !== undefined ? { ...state, toolNames } : state;
   const persistSessionState = durable.options.persistSessionState === true;
   const bounds = runStateBounds(ceilingsOf(session.agent));
   const sessionState = {
@@ -57,7 +59,7 @@ export async function persistDurableRaw(
           ...(durable.options.includeSkillBodies
             ? {
                 loadedSkillBodies: snapshotLoadedSkillBodies(
-                  session.activeRunSkills,
+                  session.runScope?.skills ?? [],
                   session.loadedSkills,
                   session.restoredSkillBodies.length
                     ? new Map(session.restoredSkillBodies.map((e) => [e.name, e.instructions]))
@@ -73,8 +75,8 @@ export async function persistDurableRaw(
   const saved = await saveAgentRunState({
     cell: durable.options.cell,
     state: persisted,
-    redactor: session.activeRedactor,
-    maxStateBytes: durable.options.maxStateBytes ?? session.activeLimits?.limits.maxRunStateBytes,
+    redactor: session.runScope?.redactor,
+    maxStateBytes: durable.options.maxStateBytes ?? session.runScope?.limits?.limits.maxRunStateBytes,
     bounds,
   });
   durable.state = saved.state;
@@ -86,11 +88,11 @@ export async function persistDurableRaw(
  * `snapshot()`. JSON-normalized and bounded here, at persist time (plan 231 Task 4).
  */
 function currentLoopState(session: SessionHost): StoredAgentRunState["loopState"] {
-  const loop = session.activeLoop;
+  const loop = session.runScope?.loop;
   if (!loop) return undefined;
   const revision = loop.revision ?? "1";
   if (loop.state === "run") {
-    const recorded = session.activeLoopCheckpoint;
+    const recorded = session.runScope?.loopCheckpoint;
     return recorded ? boundedLoopSnapshot(loop.name, revision, recorded.value) : undefined;
   }
   return loop.snapshot ? boundedLoopSnapshot(loop.name, revision, loop.snapshot()) : undefined;
@@ -110,22 +112,22 @@ export async function suspendDurable(
     readonly nestedRuns?: readonly NestedRunRef[];
   },
 ): Promise<AgentRunState> {
-  const loop = session.activeLoop;
+  const loop = session.runScope?.loop;
   // Suspension needs no store: the `suspended_run` entry below is the durable anchor and carries the
   // whole redacted state. The run gets a private in-memory cell for the bounded, versioned value, and a
   // custom loop must be snapshot/restore capable to suspend.
-  if (!session.activeDurable) {
+  if (!session.durable) {
     if (loop && !isDurableLoop(loop)) {
       throw new AgentLoopStateError(
         "ERR_PRISM_LOOP_NOT_DURABLE",
         'Custom LoopStrategy on a suspendable run requires state: "run" or snapshot and restore hooks',
       );
     }
-    session.activeDurable = {
+    session.durable = {
       options: { cell: createMemoryRunStateCell(), definitionRevision: KERNEL_SUSPENSION_REVISION, persistSessionState: true },
     };
   }
-  const durable = session.activeDurable;
+  const durable = session.durable;
   const loopState = currentLoopState(session);
   const state =
     durable.state ??
@@ -152,7 +154,9 @@ export async function suspendDurable(
     status: "suspended",
     interruption: input.interruption,
     ...(input.messages ? { input: input.messages } : {}),
-    ...(input.pending ? { pending: input.pending } : {}),
+    // A resumed run's legacy single `pending` was replayed (run, denied, or staged again into
+    // `pendingCalls`); a re-suspension must not carry it forward to run a second time (plan 255 Task 8).
+    pending: input.pending,
     ...(input.pendingCalls ? { pendingCalls: input.pendingCalls } : {}),
     nestedRuns: input.nestedRuns ?? state.nestedRuns,
     ...(loopState ? { loopState } : {}),
@@ -199,7 +203,7 @@ export async function writeRunCheckpoint(
   const loopState = currentLoopState(session);
   const options = {
     cell: createMemoryRunStateCell(),
-    definitionRevision: session.activeDurable?.options.definitionRevision ?? KERNEL_SUSPENSION_REVISION,
+    definitionRevision: session.durable?.options.definitionRevision ?? KERNEL_SUSPENSION_REVISION,
   };
   const base = initialAgentRunState({
     agent: session.agent,
@@ -217,12 +221,12 @@ export async function writeRunCheckpoint(
     cell: options.cell,
     state: {
       ...base,
-      ...(session.activeToolNames !== undefined ? { toolNames: session.activeToolNames } : {}),
+      ...(session.runScope?.toolNames !== undefined ? { toolNames: session.runScope?.toolNames } : {}),
       ...(loopState ? { loopState } : {}),
       ...stallWindow(input.limits),
       ...(sessionLimits ? { sessionLimits } : {}),
     },
-    redactor: session.activeRedactor,
+    redactor: session.runScope?.redactor,
     maxStateBytes: input.limits.limits.maxRunStateBytes,
     bounds: runStateBounds(ceilingsOf(session.agent)),
   });
@@ -280,7 +284,7 @@ export function parseRunCheckpoint(entry: SessionEntry, bounds?: RunStateBounds)
 export async function persistSucceeded(ctx: RoundContext, loopUsage: Usage | undefined): Promise<RunResult> {
   const { session, runId, runUsage } = ctx;
   const usage = runUsage.value() ?? loopUsage;
-  if (usage && session.activeLedger) {
+  if (usage && session.runScope?.ledger) {
     const usageRecord: UsageRecord = {
       id: randomId("usage"),
       sessionId: session.id,
@@ -288,18 +292,18 @@ export async function persistSucceeded(ctx: RoundContext, loopUsage: Usage | und
       scope: "run_total",
       usage,
       recordedAt: new Date().toISOString(),
-      ...session.activeOwnership,
+      ...session.runScope?.ownership,
     };
-    await session.activeLedger.appendUsage(redactRunLedgerRecord(usageRecord, session.activeRedactor));
+    await session.runScope?.ledger.appendUsage(redactRunLedgerRecord(usageRecord, session.runScope?.redactor));
   }
   await session.drainLedger();
   // A clean run-end stop keeps the frontier and marks the state continuable — a `turn.before`
   // stop (`hook_stop`) or a `run.end` continuation cap (`hook_limit`). Every other succeeded
   // state drops its loop state and is final.
   const continuableStop = ctx.loopFinishReason === "hook_stop" || ctx.loopFinishReason === "hook_limit" ? ctx.loopFinishReason : undefined;
-  const runState = session.activeDurable?.state
+  const runState = session.durable?.state
     ? await persistDurable(session, {
-        ...session.activeDurable.state,
+        ...session.durable.state,
         status: "succeeded",
         ...(continuableStop ? { stopReason: continuableStop, leafId: session.currentLeafId } : {}),
         pending: undefined,
@@ -336,9 +340,8 @@ export async function persistSucceeded(ctx: RoundContext, loopUsage: Usage | und
 
 export async function cleanupRun(input: {
   session: SessionHost;
-  controller: AbortController;
+  scope: RunScope;
   cleanupSignal: () => void;
-  runId: string;
   model: ModelConfig | undefined;
   startedAt: string;
   runStatus: AgentRunStatus;
@@ -347,29 +350,20 @@ export async function cleanupRun(input: {
   stopReason?: import("../../contracts.js").AgentFinishReason;
   stopDetail?: string;
 }): Promise<void> {
-  const { session, controller, cleanupSignal, runId, model, startedAt, runStatus, runError } = input;
-  if (session.activeRun === controller) session.activeRun = undefined;
-  session.activeRunId = undefined;
-  session.activeLoop = undefined;
-  session.activeLoopCheckpoint = undefined;
-  session.activeLoopHistory = undefined;
-  session.activeGatedRound = undefined;
-  session.activeNestedRound = undefined;
-  session.activeToolCallIds = undefined;
-  session.activeProviderTurnAbort = undefined;
-  session.pendingSoftInterrupt = false;
-  session.pendingSteers = [];
-  session.pendingSteerBytes = 0;
+  const { session, scope, cleanupSignal, model, startedAt, runStatus, runError } = input;
+  const { id: runId, controller, ledger } = scope;
+  // The run no longer holds the session; its redactor, ledger and ownership still serve the records below.
+  scope.settling = true;
   try {
     await session.drainLedger();
-    if (session.activeLedger) {
+    if (ledger) {
       const finishRecord = {
         id: runId,
         sessionId: session.id,
         branchId: session.currentLeafId,
         model,
         ...(model ? { provider: model.provider } : {}),
-        idempotencyKey: session.activeIdempotencyKey,
+        idempotencyKey: scope.idempotencyKey,
         status: runStatus,
         startedAt,
         finishedAt: new Date().toISOString(),
@@ -377,39 +371,24 @@ export async function cleanupRun(input: {
         ...(input.runStatus === "succeeded" && input.stopDetail ? { stopDetail: input.stopDetail } : {}),
         abortReason: controller.signal.aborted ? String(controller.signal.reason) : undefined,
         error: runError,
-        ...(session.activePromptVersion ? { promptVersion: session.activePromptVersion } : {}),
-        ...session.activeOwnership,
+        ...(scope.promptVersion ? { promptVersion: scope.promptVersion } : {}),
+        ...scope.ownership,
       };
-      await session.activeLedger.appendRun(redactRunLedgerRecord(finishRecord, session.activeRedactor));
-      if (isFlushableRunLedger(session.activeLedger) && session.activeLedger.durability === "flush_on_terminal")
-        await session.activeLedger.flush();
+      await ledger.appendRun(redactRunLedgerRecord(finishRecord, scope.redactor));
+      if (isFlushableRunLedger(ledger) && ledger.durability === "flush_on_terminal") await ledger.flush();
     }
     if (runStatus !== "suspended" && session.hasSessionLimits()) {
       if (runStatus === "succeeded") await session.appendSessionLimits(runId);
       else await session.appendSessionLimits(runId).catch(() => undefined);
     }
   } finally {
-    session.sessionLimitsTracker.setRunExceededHandler(undefined);
-    session.activeLedger = undefined;
-    session.activeEffectStore = undefined;
-    session.activeOwnership = undefined;
-    session.activePrincipal = undefined;
-    session.activeIdempotencyKey = undefined;
-    session.activeMetadata = undefined;
-    session.activePromptVersion = undefined;
-    session.activeLimits?.dispose();
-    session.activeToolNames = undefined;
-    session.activeLimits = undefined;
-    session.activePackageUsage = undefined;
-    session.activeChargeTo = undefined;
-    session.activeRecentToolCalls = undefined;
-    session.activeLimitOutputBuffer = false;
-    session.activeRedactor = undefined;
-    session.activeProvider = undefined;
-    session.activeRunMessages = [];
-    session.activeRunSkills = [];
-    session.tailSegments.clear();
-    if (input.runStatus !== "suspended") session.activeDurable = undefined;
+    scope.limits.dispose();
+    // The whole run goes at once. A run that claimed the session while this one settled keeps its own state.
+    if (session.runScope === scope) {
+      session.runScope = undefined;
+      session.sessionLimitsTracker.setRunExceededHandler(undefined);
+      if (runStatus !== "suspended") session.durable = undefined;
+    }
     cleanupSignal();
     session.closeRunSubscribers();
   }

@@ -7,6 +7,7 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { createMemoryVectorStore } from "@arnilo/prism-memory-system/core";
+import { forgetPass } from "../../__tests__/forget-pass.js";
 import { resolveLifecycleConfig } from "../../config.js";
 import { createLongTermMemory } from "../../create.js";
 import { createMemory } from "../../memory.js";
@@ -39,7 +40,7 @@ describe("capacity budgets (plan 188.4 Task 5)", () => {
     await fabric.remember({ kind: "fact", content: "CI runs bun with a timeout", key: "ci.runner" });
     await fabric.remember({ kind: "fact", content: "The release gate reads budgets.json", key: "gate.budget" });
 
-    const report = await fabric.maintain();
+    const report = await forgetPass(fabric);
     // One duplicate folded, which is enough: the scope is back inside its three-note budget.
     assert.equal(report.merged, 1);
     assert.equal(report.evicted, 0);
@@ -72,7 +73,7 @@ describe("capacity budgets (plan 188.4 Task 5)", () => {
     const weakA = await fabric.remember({ kind: "fact", content: "Weak note one", key: "weak.one" });
     const weakB = await fabric.remember({ kind: "fact", content: "Weak note two", key: "weak.two" });
 
-    const report = await fabric.maintain();
+    const report = await forgetPass(fabric);
     assert.equal(report.archived, 0, "the grace window keeps the archive pass out of this");
     assert.equal(report.evicted, 2);
     assert.deepEqual(report.overBudget, [], "pinned plus high storage strength is exactly the budget");
@@ -104,7 +105,7 @@ describe("capacity budgets (plan 188.4 Task 5)", () => {
       await fabric.pin(note.id);
     }
 
-    const report = await fabric.maintain();
+    const report = await forgetPass(fabric);
     assert.equal(report.archived, 0);
     assert.equal(report.merged, 0);
     assert.equal(report.evicted, 0);
@@ -126,7 +127,7 @@ describe("capacity budgets (plan 188.4 Task 5)", () => {
     });
     const fact = await fabric.remember({ kind: "fact", content: "Launch date is Monday", key: "launch.date" });
 
-    const report = await fabric.maintain();
+    const report = await forgetPass(fabric);
     assert.equal(report.evicted, 1, "the exchange tier demotes the over-budget exchange");
     assert.equal(report.archived, 0, "the archive rule did not need to act at clock 0");
     const entry = await memory.getEntry(exchange.id);
@@ -156,7 +157,7 @@ describe("capacity budgets (plan 188.4 Task 5)", () => {
     const newest = await writeEpisode("03");
     const oldest = await writeEpisode("01");
     const middle = await writeEpisode("02");
-    assert.deepEqual(await fabric.maintain(), { archived: 0, merged: 0, evicted: 2, overBudget: [] });
+    assert.deepEqual(await forgetPass(fabric), { archived: 0, merged: 0, evicted: 2, overBudget: [] });
     for (const episode of [oldest, middle]) {
       assert.equal((await memory.getEntry(episode.id))?.metadata?.status, "archived");
     }
@@ -168,7 +169,7 @@ describe("capacity budgets (plan 188.4 Task 5)", () => {
       hits.map(({ id }) => id),
       [oldest.id],
     );
-    assert.equal((await fabric.maintain()).evicted, 0);
+    assert.equal((await forgetPass(fabric)).evicted, 0);
   });
 
   it("episode_capacity_counts_excerpts_and_preserves_pins", async () => {
@@ -191,7 +192,7 @@ describe("capacity budgets (plan 188.4 Task 5)", () => {
     const oldest = await writeEpisode("01");
     const newest = await writeEpisode("02");
     assert.equal(await fabric.pin(oldest.id), true);
-    const report = await fabric.maintain();
+    const report = await forgetPass(fabric);
     assert.equal(report.evicted, 1);
     assert.equal(report.overBudget[0]?.limitTokens, 50);
     assert.equal((await memory.getEntry(newest.id))?.metadata?.status, "archived");
@@ -207,7 +208,7 @@ describe("capacity budgets (plan 188.4 Task 5)", () => {
       content: "user: the migration runbook uses the blue-green cutover\n\nassistant: I will use the blue-green cutover.",
     });
 
-    await fabric.maintain();
+    await forgetPass(fabric);
     assert.equal((await memory.getEntry(exchange.id))?.metadata?.status, "archived");
     const hits = (await fabric.recall("blue-green cutover runbook", { kinds: ["exchange"], includeArchived: true, minSimilarity: 0 })).hits;
     assert.ok(
@@ -230,7 +231,7 @@ describe("capacity budgets (plan 188.4 Task 5)", () => {
       ids.push(note.id);
     }
 
-    const report = await fabric.maintain();
+    const report = await forgetPass(fabric);
     assert.ok(report.evicted > 0, "the hot tier bounded the exchange set");
     let hotTokens = 0;
     for (const id of ids) {
@@ -261,7 +262,7 @@ describe("capacity budgets (plan 188.4 Task 5)", () => {
     const c = await fabric.remember({ kind: "fact", content: "Alpha gate budget", key: "gate.budget" });
     const shared = await fabric.remember({ kind: "preference", content: "Drain the canary pool before rollback", key: "drain.order" });
 
-    const report = await fabric.maintain();
+    const report = await forgetPass(fabric);
     assert.equal(report.merged, 1);
     // The user note shares the key but lives in another resource: it is never an input to the merge.
     const entry = await user.getEntry(shared.id);

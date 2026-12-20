@@ -64,7 +64,7 @@ export async function demo(): Promise<{ composed: string; reachedProvider: boole
   };
 }
 
-// Runnable smoke test: `node examples/system-project-prompts.ts`. Network-free.
+// Runnable smoke test: `bun examples/system-project-prompts.ts`. Network-free.
 export async function main(): Promise<void> {
   console.log(JSON.stringify(await demo()));
 }

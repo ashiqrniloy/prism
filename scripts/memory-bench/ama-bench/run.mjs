@@ -45,8 +45,14 @@ import {
 import { tokens } from "../injection-log.mjs";
 import { requireAttemptReservation, stableHash } from "../journal.mjs";
 import { isQuotaText, QUOTA_EXIT_CODE, QUOTA_FAILURE, QuotaExhausted } from "../quota.mjs";
-import { liveProviders, loadEnv, missingUsageCount, refOf } from "../run.mjs";
-import { BASELINE_ARM_IDS, baselineArmConfigHash, createBaselineRuntime, mem0Settings } from "../work-outcome/baseline-arms.mjs";
+import { estimatedUsage, liveProviders, loadEnv, missingUsageCount, refOf } from "../run.mjs";
+import {
+  BASELINE_ARM_IDS,
+  baselineArmConfigHash,
+  createBaselineRuntime,
+  mem0Settings,
+  stopLiveMem0Embedder,
+} from "../work-outcome/baseline-arms.mjs";
 import { M3_DISPOSE_TIMEOUT_MS, M3_WORK_ARMS, RT_LIVE_ARM_IDS, SESSION_SCOPE } from "../work-outcome/memory-arms.mjs";
 import { AMA_BENCH_DRAW_FILE, AMA_BENCH_PARTITIONS, AMA_BENCH_UPSTREAM } from "./draw.mjs";
 
@@ -474,7 +480,7 @@ async function makeAgent({ routes, config, instructions, dir, episodeId, task, r
           },
         },
       },
-      limits: { ...RUN_LIMITS },
+      limits: { ...(routes.runLimits ?? RUN_LIMITS) },
     });
     if (runtime) BASELINE_RUNTIMES.set(agent, runtime);
     return agent;
@@ -578,9 +584,15 @@ async function answerQuestion({ episode, qa, config, routes, dir, snapshot, quot
   }
 }
 
-/** The notes an answer run's tool results carry: every `{ id, kind }` object, deduplicated by id. */
+/**
+ * The notes an answer run's tool results carry: every `{ id, kind }` object, and every `<id> <level> [<kind>]` line of a
+ * recall page (a recall's payload is its page text, plan 220.1 Task 12), deduplicated by id.
+ */
 const collectNotes = (value, out = new Map()) => {
   if (Array.isArray(value)) for (const item of value) collectNotes(item, out);
+  else if (typeof value === "string")
+    for (const match of value.matchAll(/(?:^|\n)([^\s"[\]]+) (?:project|user|path|agent|team|global) \[(\w+)\]/g))
+      out.set(match[1], match[2]);
   else if (value && typeof value === "object") {
     if (typeof value.id === "string" && typeof value.kind === "string") out.set(value.id, value.kind);
     for (const item of Object.values(value)) collectNotes(item, out);
@@ -737,7 +749,7 @@ export function episodeCheckpoint({ job, protocol, root = AMA_BENCH_CHECKPOINTS 
 }
 
 /** Everything that makes two jobs comparable; a changed value starts the episodes over. */
-export function amaProtocol({ arm, config, model, worker, judges, drawSha256, datasetSha256, productHash, ingestFrom }) {
+export function amaProtocol({ arm, config, model, worker, judges, drawSha256, datasetSha256, productHash, ingestFrom, runLimits }) {
   const body = {
     // Plan 219.1 Task 9: an arm answering from a shared ingest is a different protocol (its ingest is the producer's).
     ...(ingestFrom ? { ingest: "shared" } : {}),
@@ -757,7 +769,7 @@ export function amaProtocol({ arm, config, model, worker, judges, drawSha256, da
     prompts: sha256(
       [AMA_INGEST_INSTRUCTIONS, AMA_ANSWER_INSTRUCTIONS, amaQuestionMessage("{question}"), AMA_JUDGE_PROMPT].join("\n\u0000\n"),
     ),
-    runLimits: RUN_LIMITS,
+    runLimits: runLimits ?? RUN_LIMITS,
   };
   return { hash: stableHash(body), body };
 }
@@ -1147,6 +1159,23 @@ export async function runAmaOffline({
 /* ---------------------------------------------------------------------------------------------------------------- */
 /* CLI and live                                                                                                      */
 
+const RUN_LIMIT_KEYS = Object.freeze(Object.keys(RUN_LIMITS));
+function parseRunLimits(text) {
+  let value;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new Error("AmaBenchArguments: --run-limits must be a JSON object");
+  }
+  const keys = value && typeof value === "object" && !Array.isArray(value) ? Object.keys(value).sort() : [];
+  if (
+    JSON.stringify(keys) !== JSON.stringify([...RUN_LIMIT_KEYS].sort()) ||
+    keys.some((key) => !Number.isSafeInteger(value[key]) || value[key] < 1)
+  )
+    throw new Error(`AmaBenchArguments: --run-limits needs exactly ${RUN_LIMIT_KEYS.join(", ")}, each a positive integer`);
+  return Object.freeze(Object.fromEntries(RUN_LIMIT_KEYS.map((key) => [key, value[key]])));
+}
+
 export function parseAmaArgs(argv) {
   const options = { partition: "dev", concurrency: 1, offline: false };
   for (let index = 0; index < argv.length; index++) {
@@ -1166,6 +1195,9 @@ export function parseAmaArgs(argv) {
     else if (arg === "--output") options.output = next();
     else if (arg === "--episodes") options.episodes = next().split(",").filter(Boolean);
     else if (arg === "--concurrency") options.concurrency = Number(next());
+    // Plan 220.1 Task 12: gate M-4.1 raises the per-run caps above any model's use (owner, 2026-12-10); a JSON object of
+    // the five run limits, each a positive integer. Without it the gate M-3 caps stay (and so its protocol hash).
+    else if (arg === "--run-limits") options.runLimits = parseRunLimits(next());
     // Plan 219.1 Task 9: keep each post-ingest store for read-time arms (`--share-ingest`), or answer from one (`--ingest-from`).
     else if (arg === "--share-ingest") options.shareIngest = resolve(next());
     else if (arg === "--ingest-from") options.ingestFrom = resolve(next());
@@ -1226,13 +1258,18 @@ export async function runAmaLive(options) {
   let answer,
     judges,
     datasetEpisodes = [];
-  const sum = (rows) => ({
-    inputTokens: rows.reduce((n, row) => n + (row.inputTokens ?? 0), 0),
-    cacheReadTokens: rows.reduce((n, row) => n + (row.cacheReadTokens ?? 0), 0),
-    outputTokens: rows.reduce((n, row) => n + (row.outputTokens ?? 0), 0),
-    exchanges: rows.length,
-    usageMissingExchanges: missingUsageCount(rows),
-  });
+  // An exchange that reported no usage but carries the proxy's estimate is charged at the estimate (plan 220.1 Task 12).
+  const sum = (rows) => {
+    const estimated = estimatedUsage(rows);
+    return {
+      inputTokens: rows.reduce((n, row) => n + (row.inputTokens ?? 0), 0) + estimated.inputTokens,
+      cacheReadTokens: rows.reduce((n, row) => n + (row.cacheReadTokens ?? 0), 0),
+      outputTokens: rows.reduce((n, row) => n + (row.outputTokens ?? 0), 0) + estimated.outputTokens,
+      exchanges: rows.length,
+      usageMissingExchanges: missingUsageCount(rows) - estimated.exchanges,
+      usageEstimatedExchanges: estimated.exchanges,
+    };
+  };
   const account = async () => {
     // Per route, so each paid route's spend is read from its own rows.
     const answerRows = await usageRows(answer?.proxies ?? []);
@@ -1243,6 +1280,7 @@ export async function runAmaLive(options) {
     usage.cacheReadTokens = all.cacheReadTokens;
     usage.outputTokens = all.outputTokens;
     usage.usageMissingExchanges = all.usageMissingExchanges;
+    usage.usageEstimatedExchanges = all.usageEstimatedExchanges;
     usage.usageComplete = all.usageMissingExchanges === 0;
     if (usage.inputTokens >= options.maxInputTokens) throw new Error("AmaBenchTokenCeiling");
   };
@@ -1286,6 +1324,7 @@ export async function runAmaLive(options) {
       drawSha256,
       datasetSha256: fileSha256,
       ingestFrom: options.ingestFrom,
+      runLimits: options.runLimits,
     });
     answer = await liveProviders([refOf(options.model), refOf(options.worker)], join(wire, "answer"), {
       freeOnly: false,
@@ -1305,7 +1344,12 @@ export async function runAmaLive(options) {
       episodes: datasetEpisodes,
       arm: options.arm,
       config: amaArmConfig(options.arm, { worker: workerModel }),
-      routes: { providers: answer.providers, model: answer.models.get(options.model), thinkingLevel: AMA_SAMPLING.thinkingLevel },
+      routes: {
+        providers: answer.providers,
+        model: answer.models.get(options.model),
+        thinkingLevel: AMA_SAMPLING.thinkingLevel,
+        ...(options.runLimits ? { runLimits: options.runLimits } : {}),
+      },
       judges: options.judges.map((ref) => ({
         id: ref,
         providers: judges.providers,
@@ -1397,5 +1441,8 @@ if (import.meta.main) {
   } catch (error) {
     console.error(`${error.name}: ${error.message}`);
     process.exitCode = 1;
+  } finally {
+    // The mem0 arm's llama-server child would keep this process alive after the report (gate M-4.1, 2026-12-10).
+    await stopLiveMem0Embedder();
   }
 }

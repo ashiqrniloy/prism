@@ -17,6 +17,8 @@ export interface DevtoolsArgs {
   readonly trustProject: boolean;
   /** Loopback port. `0` picks a free one. */
   readonly port: number;
+  /** Token ref (`env:NAME`). Set, every route needs it or a session cookie from the printed one-time login URL. */
+  readonly token?: string;
 }
 
 export class DevtoolsArgsError extends Error {
@@ -47,7 +49,7 @@ function parsePort(value: string | undefined): number {
 }
 
 export function parseDevtoolsArgs(argv: readonly string[]): DevtoolsArgs {
-  let values: { root?: string; model?: string; "trust-project"?: boolean; port?: string };
+  let values: { root?: string; model?: string; "trust-project"?: boolean; port?: string; token?: string };
   try {
     values = parseArgs({
       args: [...argv],
@@ -56,6 +58,7 @@ export function parseDevtoolsArgs(argv: readonly string[]): DevtoolsArgs {
         model: { type: "string" },
         "trust-project": { type: "boolean" },
         port: { type: "string" },
+        token: { type: "string" },
       },
       allowPositionals: false,
     }).values as typeof values;
@@ -67,5 +70,6 @@ export function parseDevtoolsArgs(argv: readonly string[]): DevtoolsArgs {
     model: parseModel(values.model),
     trustProject: values["trust-project"] === true,
     port: parsePort(values.port),
+    ...(values.token === undefined ? {} : { token: values.token }),
   };
 }

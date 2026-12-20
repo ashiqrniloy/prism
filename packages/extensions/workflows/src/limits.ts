@@ -13,7 +13,7 @@ export const DEFAULT_MAX_GATE_ITERATIONS = 64;
 export const WORKFLOW_LOOP_ITERATION_SCHEMA_VERSION = 1 as const;
 export const DEFAULT_MAX_CONCURRENCY = 8;
 export const DEFAULT_MAX_NODE_OUTPUT_BYTES = 4 * 1024 * 1024;
-export const DEFAULT_MAX_CHECKPOINT_BYTES = 1 * 1024 * 1024;
+export const DEFAULT_MAX_CHECKPOINT_BYTES = 8 * 1024 * 1024;
 export const DEFAULT_EVENT_BUFFER = 2048;
 export const DEFAULT_LIST_PAGE_SIZE = 100;
 /** Largest `list({ limit })` page a checkpoint adapter returns; `createWorkflowCheckpointAdapter({ maxListLimit })`. */

@@ -4,6 +4,7 @@ export * from "./codecs/openai-chat.js";
 export { serializeOpenAIChatMessage } from "./codecs/openai-chat.js";
 export * from "./codecs/openai-responses.js";
 export * from "./conformance.js";
+export * from "./json.js";
 export * from "./media.js";
 export * from "./openai-compatible.js";
 export * from "./openai-primitives.js";

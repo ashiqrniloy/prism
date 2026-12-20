@@ -1,21 +1,27 @@
 import { readFileSync } from "node:fs";
-import type {
-  AgentConfig,
-  HookRegistrar,
-  HostPort,
-  HostUi,
-  ModelRef,
-  OwnershipScope,
-  PackageInstance,
-  RunLimits,
-  SessionLimits,
+import { dirname, isAbsolute, resolve } from "node:path";
+import {
+  type AgentConfig,
+  type HookRegistrar,
+  type HostPort,
+  type HostUi,
+  type JsonSchema,
+  type ModelRef,
+  type OwnershipScope,
+  type PackageInstance,
+  type RunLimits,
+  type SessionLimits,
+  validateJsonSchema,
 } from "@arnilo/prism";
-import type { ToolsWebCacheConfig, ToolsWebDomainsConfig, ToolsWebFetchConfig } from "@arnilo/prism-tools/web";
+import type { CodingSandboxKind, ToolsCodingE2BConfig } from "@arnilo/prism-tools/coding";
+import type { ToolsWebBackend, ToolsWebCacheConfig, ToolsWebDomainsConfig, ToolsWebFetchConfig } from "@arnilo/prism-tools/web";
+import { hostConfigSchema } from "./config-schema.js";
 
 /** Modes the approval package owns. Passed through; the package validates. */
 export type HostApprovalMode = "deny" | "ask" | "edits" | "auto";
 
-export type HostWebBackend = "brave" | "exa" | "firecrawl" | "obscura" | "searxng" | "tavily" | "kagi";
+/** The tools-web package's own backends; the host schema reads its enum from the package config schema. */
+export type HostWebBackend = ToolsWebBackend;
 
 /**
  * Refs, paths, and modes only. Package options stay in each factory call.
@@ -30,6 +36,18 @@ export interface HostConfig {
   readonly storePath: string;
   readonly workspace: string;
   readonly approval: HostApprovalMode;
+  /**
+   * The coding worker's shell and file backend (`@arnilo/prism-tools/coding` `sandbox`). Default `"none"` (the host).
+   * `"docker"` is refused at start: it needs a host-built runner and digest-pinned image, which this host does not wire.
+   */
+  readonly sandbox?: CodingSandboxKind;
+  /** For `sandbox: "e2b"`: the API key ref (`env:` / `keyring:`) and an optional template id. */
+  readonly e2b?: ToolsCodingE2BConfig;
+  /**
+   * `approval: "auto"` with `sandbox: "none"` runs every tool on the host without a prompt; the coding worker refuses
+   * to start unless this is `true`.
+   */
+  readonly allowUnsandboxedAuto?: boolean;
   readonly web: {
     readonly backend: HostWebBackend;
     readonly apiKey?: string;
@@ -70,8 +88,9 @@ export interface HostConfig {
    */
   readonly gate?: {
     readonly command: readonly string[];
+    /** Kill the gate (its whole process group) after this many ms. Default 600 000; bounds 1 000–3 600 000. */
+    readonly timeoutMs?: number;
   };
-  /** The external worker's driver binary (a Phase 15 reference adapter). `args` are argv, never a shell string. */
   /** Scheduled firings. Targets are the fixed research and build agents; cron and prompt are config, never model output. */
   readonly schedule?: {
     /** IANA zone for both crons. Default `UTC`. */
@@ -104,6 +123,7 @@ export interface HostConfig {
     readonly allowCommands?: Readonly<Record<string, string>>;
     readonly env?: Readonly<Record<string, string>>;
   };
+  /** The external worker's driver binary (a Phase 15 reference adapter). `args` are argv, never a shell string. */
   readonly external?: {
     readonly binary: string;
     readonly args?: readonly string[];
@@ -141,290 +161,113 @@ export function hostPortOf(deps: HostDeps): HostPort | undefined {
   return deps.ui === undefined ? undefined : { ui: deps.ui };
 }
 
-const HOST_KEYS = new Set([
-  "models",
-  "storePath",
-  "workspace",
-  "approval",
-  "web",
-  "embeddings",
-  "memory",
-  "compaction",
-  "ontology",
-  "ontologyModel",
-  "maxRepairs",
-  "gate",
-  "external",
-  "schedule",
-  "recovery",
-  "sessionLimits",
-  "hooks",
-]);
-const HOOKS_KEYS = new Set(["allowCommands", "env"]);
-const SESSION_LIMIT_KEYS = new Set(["maxCost", "maxTotalTokens", "maxRuns", "deadline"]);
-const RECOVERY_KEYS = new Set(["olderThanMs"]);
-const GATE_KEYS = new Set(["command"]);
-const MODEL_KEYS = new Set(["orchestrator", "coding", "research"]);
-const WEB_KEYS = new Set(["backend", "apiKey", "obscuraBinary", "searxngOrigin", "fetch", "domains", "cache"]);
-const WEB_FETCH_KEYS = new Set(["backend", "apiKey"]);
-const WEB_DOMAIN_KEYS = new Set(["allow", "block"]);
-const WEB_CACHE_KEYS = new Set(["ttlSeconds", "maxEntries", "maxBytes"]);
-const FETCH_BACKENDS = new Set(["native", "firecrawl", "off"]);
-const EMBED_KEYS = new Set(["model"]);
-const SCHEDULE_KEYS = new Set(["tz", "missed", "brief", "build"]);
-const EXTERNAL_KEYS = new Set(["binary", "args", "profile", "profilesRoot"]);
-const MODES = new Set<HostApprovalMode>(["deny", "ask", "edits", "auto"]);
-const BACKENDS = new Set<HostWebBackend>(["brave", "exa", "firecrawl", "obscura", "searxng", "tavily", "kagi"]);
+type SchemaError = ReturnType<typeof validateJsonSchema>["errors"][number];
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+/** The schema node a JSON pointer names, following `properties`, `additionalProperties`, and `items`. */
+function schemaAt(pointer: string): JsonSchema | undefined {
+  let node: JsonSchema | undefined = hostConfigSchema;
+  for (const segment of pointerSegments(pointer)) {
+    if (node === undefined) return undefined;
+    const child: JsonSchema | undefined = node.properties?.[segment];
+    if (child !== undefined) node = child;
+    else if (node.items !== undefined) node = node.items;
+    else node = typeof node.additionalProperties === "object" ? node.additionalProperties : undefined;
+  }
+  return node;
 }
 
-function assertKeys(value: Record<string, unknown>, allowed: Set<string>, label: string): void {
-  for (const key of Object.keys(value)) {
-    if (!allowed.has(key)) throw new Error(`prism-agent config ${label} has unknown key ${key}`);
+function pointerSegments(pointer: string): string[] {
+  return pointer === "/" || pointer === ""
+    ? []
+    : pointer
+        .slice(1)
+        .split("/")
+        .map((segment) => segment.replaceAll("~1", "/").replaceAll("~0", "~"));
+}
+
+function listOf(values: readonly unknown[]): string {
+  const names = values.map(String);
+  if (names.length <= 2) return names.join(" or ");
+  return `${names.slice(0, -1).join(", ")}, or ${names.at(-1)}`;
+}
+
+const TYPE_NOUN: Readonly<Record<string, string>> = {
+  object: "an object",
+  array: "an array",
+  string: "a string",
+  integer: "an integer",
+  number: "a number",
+  boolean: "a boolean",
+  null: "null",
+};
+
+/** One schema error in the host's text form: `<field> <reason>`, never the offending value. */
+function describe(error: SchemaError): string {
+  const segments = pointerSegments(error.path);
+  const label = segments.join(".");
+  const field = label === "" ? "" : `${label} `;
+  const node = schemaAt(error.path);
+  switch (error.rule) {
+    case "unknown_key":
+      return `${field}has unknown key ${error.message.replace(/^unknown key "(.*)"$/, "$1")}`;
+    case "required": {
+      const parent = segments.slice(0, -1).join(".");
+      return `${parent === "" ? "" : `${parent} `}needs ${segments.at(-1)}`;
+    }
+    case "enum":
+      return `${field}must be ${listOf(node?.enum ?? [])}`;
+    case "type":
+    case "shape":
+    case "length":
+      if (node?.title !== undefined) return `${field}must be ${node.title}`;
+      if (error.rule === "type" && node?.type !== undefined) return `${field}must be ${TYPE_NOUN[node.type]}`;
+      return `${field}${error.message}`;
+    default:
+      return `${field}${error.message}`;
   }
 }
 
-function modelRef(value: unknown, label: string): ModelRef {
-  if (typeof value === "string" && value.length > 0) return value;
-  if (isRecord(value) && typeof value.provider === "string" && typeof value.model === "string") {
-    // A test or offline host may pin limits the provider catalog cannot supply; real refs resolve them.
-    // `compat` and `cache` pass through too: `parseModelRef` keeps every field a model object carries, and some
-    // providers read them off the model spec (Command Code picks its wire from `compat.route` and places
-    // `cache_control` markers only when `cache.kind` says so), so a host that dropped them would run those
-    // models on the default wire with no prompt cache.
-    return {
-      provider: value.provider,
-      model: value.model,
-      ...(isRecord(value.limits) ? { limits: value.limits as never } : {}),
-      ...(isRecord(value.compat) ? { compat: value.compat as never } : {}),
-      ...(isRecord(value.cache) ? { cache: value.cache as never } : {}),
-      ...(isRecord(value.capabilities) ? { capabilities: value.capabilities as never } : {}),
-    };
-  }
-  throw new Error(`prism-agent config ${label} must be a model ref`);
+/** Relative paths in the config resolve against the config file's directory, not the process cwd. */
+function pathFrom(base: string, path: string): string {
+  return isAbsolute(path) || path === ":memory:" ? path : resolve(base, path);
 }
 
-/** Load `prism-agent.json`. Does not reject a literal secret — the package does. */
+/** A bare binary name stays a `PATH` lookup; a relative path resolves like any other path field. */
+function binaryFrom(base: string, binary: string): string {
+  return binary.includes("/") || binary.includes("\\") ? pathFrom(base, binary) : binary;
+}
+
+/**
+ * Load `prism-agent.json`, validated by `hostConfigSchema` through the kernel's `validateJsonSchema`. Relative
+ * `storePath`, `workspace`, `external.profilesRoot`, and path-like binaries resolve against the config file's
+ * directory. Does not reject a literal secret — the package does.
+ */
 export function loadHostConfig(path: string): HostConfig {
   const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-  if (!isRecord(parsed)) throw new Error("prism-agent config must be an object");
-  assertKeys(parsed, HOST_KEYS, "");
-  if (!isRecord(parsed.models)) throw new Error("prism-agent config models must be an object");
-  assertKeys(parsed.models, MODEL_KEYS, "models");
-  if (typeof parsed.storePath !== "string" || parsed.storePath.length === 0) throw new Error("prism-agent config needs storePath");
-  if (typeof parsed.workspace !== "string" || parsed.workspace.length === 0) throw new Error("prism-agent config needs workspace");
-  if (!MODES.has(parsed.approval as HostApprovalMode)) throw new Error("prism-agent config approval must be deny, ask, edits, or auto");
-  if (!isRecord(parsed.web)) throw new Error("prism-agent config web must be an object");
-  assertKeys(parsed.web, WEB_KEYS, "web");
-  if (!BACKENDS.has(parsed.web.backend as HostWebBackend)) throw new Error("prism-agent config web.backend is not a tools-web backend");
-  if (parsed.web.apiKey !== undefined && typeof parsed.web.apiKey !== "string")
-    throw new Error("prism-agent config web.apiKey must be a string");
-  if (parsed.web.obscuraBinary !== undefined && typeof parsed.web.obscuraBinary !== "string") {
-    throw new Error("prism-agent config web.obscuraBinary must be a string");
-  }
-  if (parsed.web.searxngOrigin !== undefined && typeof parsed.web.searxngOrigin !== "string") {
-    throw new Error("prism-agent config web.searxngOrigin must be a string");
-  }
-  let fetch: HostConfig["web"]["fetch"];
-  if (parsed.web.fetch !== undefined) {
-    if (!isRecord(parsed.web.fetch)) throw new Error("prism-agent config web.fetch must be an object");
-    assertKeys(parsed.web.fetch, WEB_FETCH_KEYS, "web.fetch");
-    if (!FETCH_BACKENDS.has(parsed.web.fetch.backend as string)) {
-      throw new Error("prism-agent config web.fetch.backend must be native, firecrawl, or off");
-    }
-    if (parsed.web.fetch.apiKey !== undefined && typeof parsed.web.fetch.apiKey !== "string") {
-      throw new Error("prism-agent config web.fetch.apiKey must be a string");
-    }
-    fetch = {
-      backend: parsed.web.fetch.backend as NonNullable<HostConfig["web"]["fetch"]>["backend"],
-      ...(typeof parsed.web.fetch.apiKey === "string" ? { apiKey: parsed.web.fetch.apiKey } : {}),
-    };
-  }
-  let domains: HostConfig["web"]["domains"];
-  if (parsed.web.domains !== undefined) {
-    if (!isRecord(parsed.web.domains)) throw new Error("prism-agent config web.domains must be an object");
-    assertKeys(parsed.web.domains, WEB_DOMAIN_KEYS, "web.domains");
-    for (const key of ["allow", "block"] as const) {
-      const list = parsed.web.domains[key];
-      if (list !== undefined && (!Array.isArray(list) || list.some((entry) => typeof entry !== "string"))) {
-        throw new Error(`prism-agent config web.domains.${key} must be an array of strings`);
-      }
-    }
-    domains = {
-      ...(Array.isArray(parsed.web.domains.allow) ? { allow: parsed.web.domains.allow as string[] } : {}),
-      ...(Array.isArray(parsed.web.domains.block) ? { block: parsed.web.domains.block as string[] } : {}),
-    };
-  }
-  let cache: HostConfig["web"]["cache"];
-  if (parsed.web.cache !== undefined) {
-    if (!isRecord(parsed.web.cache)) throw new Error("prism-agent config web.cache must be an object");
-    assertKeys(parsed.web.cache, WEB_CACHE_KEYS, "web.cache");
-    if (typeof parsed.web.cache.ttlSeconds !== "number" || !Number.isInteger(parsed.web.cache.ttlSeconds)) {
-      throw new Error("prism-agent config web.cache.ttlSeconds must be an integer");
-    }
-    for (const key of ["maxEntries", "maxBytes"] as const) {
-      const value = parsed.web.cache[key];
-      if (value !== undefined && (typeof value !== "number" || !Number.isInteger(value))) {
-        throw new Error(`prism-agent config web.cache.${key} must be an integer`);
-      }
-    }
-    cache = {
-      ttlSeconds: parsed.web.cache.ttlSeconds,
-      ...(typeof parsed.web.cache.maxEntries === "number" ? { maxEntries: parsed.web.cache.maxEntries } : {}),
-      ...(typeof parsed.web.cache.maxBytes === "number" ? { maxBytes: parsed.web.cache.maxBytes } : {}),
-    };
-  }
-  let embeddings: HostConfig["embeddings"];
-  if (parsed.embeddings !== undefined) {
-    if (!isRecord(parsed.embeddings)) throw new Error("prism-agent config embeddings must be an object");
-    assertKeys(parsed.embeddings, EMBED_KEYS, "embeddings");
-    embeddings = { model: modelRef(parsed.embeddings.model, "embeddings.model") };
-  }
-  if (parsed.memory !== undefined && parsed.memory !== "conversational" && parsed.memory !== "coding") {
-    throw new Error("prism-agent config memory must be conversational or coding");
-  }
-  if (parsed.compaction !== undefined && parsed.compaction !== "llm" && parsed.compaction !== "session-memory") {
-    throw new Error("prism-agent config compaction must be llm or session-memory");
-  }
-  if (parsed.ontology !== undefined && typeof parsed.ontology !== "boolean") {
-    throw new Error("prism-agent config ontology must be a boolean");
-  }
-  if (parsed.ontologyModel !== undefined && parsed.ontology !== true) {
+  const result = validateJsonSchema(hostConfigSchema, parsed);
+  if (!result.ok) throw new Error(`prism-agent config ${result.errors.map(describe).join("; ")}`);
+  const { $schema: _editorHint, ...config } = result.value as unknown as HostConfig & { $schema?: string };
+  if (config.ontologyModel !== undefined && config.ontology !== true)
     throw new Error("prism-agent config ontologyModel needs ontology: true");
-  }
-  if (parsed.maxRepairs !== undefined && (typeof parsed.maxRepairs !== "number" || !Number.isInteger(parsed.maxRepairs))) {
-    throw new Error("prism-agent config maxRepairs must be an integer");
-  }
-  let gate: HostConfig["gate"];
-  if (parsed.gate !== undefined) {
-    if (!isRecord(parsed.gate)) throw new Error("prism-agent config gate must be an object");
-    assertKeys(parsed.gate, GATE_KEYS, "gate");
-    if (
-      !Array.isArray(parsed.gate.command) ||
-      parsed.gate.command.length === 0 ||
-      parsed.gate.command.some((arg) => typeof arg !== "string" || arg.length === 0)
-    ) {
-      throw new Error("prism-agent config gate.command must be a non-empty argv");
-    }
-    gate = { command: parsed.gate.command as string[] };
-  }
-  let external: HostConfig["external"];
-  if (parsed.external !== undefined) {
-    if (!isRecord(parsed.external)) throw new Error("prism-agent config external must be an object");
-    assertKeys(parsed.external, EXTERNAL_KEYS, "external");
-    if (typeof parsed.external.binary !== "string" || parsed.external.binary.length === 0) {
-      throw new Error("prism-agent config external needs a binary path");
-    }
-    if (
-      parsed.external.args !== undefined &&
-      (!Array.isArray(parsed.external.args) || parsed.external.args.some((arg) => typeof arg !== "string"))
-    ) {
-      throw new Error("prism-agent config external.args must be an array of strings");
-    }
-    for (const key of ["profile", "profilesRoot"] as const) {
-      if (parsed.external[key] !== undefined && typeof parsed.external[key] !== "string") {
-        throw new Error(`prism-agent config external.${key} must be a string`);
-      }
-    }
-    external = {
-      binary: parsed.external.binary,
-      ...(Array.isArray(parsed.external.args) ? { args: parsed.external.args as string[] } : {}),
-      ...(typeof parsed.external.profile === "string" ? { profile: parsed.external.profile } : {}),
-      ...(typeof parsed.external.profilesRoot === "string" ? { profilesRoot: parsed.external.profilesRoot } : {}),
-    };
-  }
-  let schedule: HostConfig["schedule"];
-  if (parsed.schedule !== undefined) {
-    if (!isRecord(parsed.schedule)) throw new Error("prism-agent config schedule must be an object");
-    assertKeys(parsed.schedule, SCHEDULE_KEYS, "schedule");
-    const { tz, missed, brief, build } = parsed.schedule;
-    if (tz !== undefined && typeof tz !== "string") throw new Error("prism-agent config schedule.tz must be a string");
-    if (missed !== undefined && missed !== "skip" && missed !== "run-once") {
-      throw new Error("prism-agent config schedule.missed must be skip or run-once");
-    }
-    let briefOut: { cron: string; prompt: string } | undefined;
-    if (brief !== undefined) {
-      if (!isRecord(brief)) throw new Error("prism-agent config schedule.brief must be an object");
-      assertKeys(brief, new Set(["cron", "prompt"]), "schedule.brief");
-      if (typeof brief.cron !== "string" || typeof brief.prompt !== "string" || brief.prompt.length === 0) {
-        throw new Error("prism-agent config schedule.brief needs a cron and a prompt");
-      }
-      briefOut = { cron: brief.cron, prompt: brief.prompt };
-    }
-    let buildOut: { cron: string } | undefined;
-    if (build !== undefined) {
-      if (!isRecord(build)) throw new Error("prism-agent config schedule.build must be an object");
-      assertKeys(build, new Set(["cron"]), "schedule.build");
-      if (typeof build.cron !== "string") throw new Error("prism-agent config schedule.build needs a cron");
-      buildOut = { cron: build.cron };
-    }
-    schedule = {
-      ...(tz === undefined ? {} : { tz }),
-      ...(missed === undefined ? {} : { missed }),
-      ...(briefOut === undefined ? {} : { brief: briefOut }),
-      ...(buildOut === undefined ? {} : { build: buildOut }),
-    };
-  }
-  let recovery: { olderThanMs?: number } | undefined;
-  if (parsed.recovery !== undefined) {
-    if (!isRecord(parsed.recovery)) throw new Error("prism-agent config recovery must be an object");
-    assertKeys(parsed.recovery, RECOVERY_KEYS, "recovery");
-    const olderThanMs = parsed.recovery.olderThanMs;
-    if (olderThanMs !== undefined && (typeof olderThanMs !== "number" || !Number.isFinite(olderThanMs) || olderThanMs < 0)) {
-      throw new Error("prism-agent config recovery.olderThanMs must be a non-negative number");
-    }
-    recovery = olderThanMs === undefined ? {} : { olderThanMs };
-  }
-  if (parsed.sessionLimits !== undefined) {
-    if (!isRecord(parsed.sessionLimits)) throw new Error("prism-agent config sessionLimits must be an object");
-    assertKeys(parsed.sessionLimits, SESSION_LIMIT_KEYS, "sessionLimits");
-  }
-  let hooks: { allowCommands?: Record<string, string>; env?: Record<string, string> } | undefined;
-  if (parsed.hooks !== undefined) {
-    if (!isRecord(parsed.hooks)) throw new Error("prism-agent config hooks must be an object");
-    assertKeys(parsed.hooks, HOOKS_KEYS, "hooks");
-    hooks = {};
-    for (const key of ["allowCommands", "env"] as const) {
-      const map = parsed.hooks[key];
-      if (map === undefined) continue;
-      if (!isRecord(map) || Object.values(map).some((value) => typeof value !== "string")) {
-        throw new Error(`prism-agent config hooks.${key} must be an object of strings`);
-      }
-      hooks[key] = map as Record<string, string>;
-    }
-  }
+  if (config.sandbox === "docker")
+    throw new Error(
+      'prism-agent config sandbox "docker" needs a host-built runner and digest-pinned image, which the reference host does not wire; use native or e2b',
+    );
+  const base = dirname(resolve(path));
+  const { web, external } = config;
   return {
-    models: {
-      orchestrator: modelRef(parsed.models.orchestrator, "models.orchestrator"),
-      coding: modelRef(parsed.models.coding, "models.coding"),
-      research: modelRef(parsed.models.research, "models.research"),
-    },
-    storePath: parsed.storePath,
-    workspace: parsed.workspace,
-    approval: parsed.approval as HostApprovalMode,
-    web: {
-      backend: parsed.web.backend as HostWebBackend,
-      ...(typeof parsed.web.apiKey === "string" ? { apiKey: parsed.web.apiKey } : {}),
-      ...(typeof parsed.web.obscuraBinary === "string" ? { obscuraBinary: parsed.web.obscuraBinary } : {}),
-      ...(typeof parsed.web.searxngOrigin === "string" ? { searxngOrigin: parsed.web.searxngOrigin } : {}),
-      ...(fetch === undefined ? {} : { fetch }),
-      ...(domains === undefined ? {} : { domains }),
-      ...(cache === undefined ? {} : { cache }),
-    },
-    ...(embeddings === undefined ? {} : { embeddings }),
-    ...(parsed.memory === "conversational" || parsed.memory === "coding" ? { memory: parsed.memory } : {}),
-    ...(parsed.compaction === "llm" || parsed.compaction === "session-memory" ? { compaction: parsed.compaction } : {}),
-    ...(parsed.ontology === true ? { ontology: true } : {}),
-    ...(parsed.ontologyModel === undefined ? {} : { ontologyModel: modelRef(parsed.ontologyModel, "ontologyModel") }),
-    ...(typeof parsed.maxRepairs === "number" ? { maxRepairs: parsed.maxRepairs } : {}),
-    ...(gate === undefined ? {} : { gate }),
-    ...(external === undefined ? {} : { external }),
-    ...(schedule === undefined ? {} : { schedule }),
-    ...(recovery === undefined ? {} : { recovery }),
-    // Shape only here: `createAgent` validates every axis and fails closed.
-    ...(parsed.sessionLimits === undefined ? {} : { sessionLimits: parsed.sessionLimits as SessionLimits }),
-    ...(hooks === undefined ? {} : { hooks }),
+    ...config,
+    storePath: pathFrom(base, config.storePath),
+    workspace: pathFrom(base, config.workspace),
+    web: web.obscuraBinary === undefined ? web : { ...web, obscuraBinary: binaryFrom(base, web.obscuraBinary) },
+    ...(external === undefined
+      ? {}
+      : {
+          external: {
+            ...external,
+            binary: binaryFrom(base, external.binary),
+            ...(external.profilesRoot === undefined ? {} : { profilesRoot: pathFrom(base, external.profilesRoot) }),
+          },
+        }),
   };
 }

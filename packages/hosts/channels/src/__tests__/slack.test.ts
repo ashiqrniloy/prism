@@ -1,6 +1,6 @@
+import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { describe, it } from "bun:test";
 import {
   askEveryTool,
   createAgent,
@@ -14,15 +14,15 @@ import {
 } from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
 import {
-  channelHostUi,
-  ChannelTokenLiteralError,
   CHANNEL_TOKEN_LITERAL_CODE,
+  ChannelTokenLiteralError,
+  channelHostUi,
   createChannelPairingStore,
   createChannelRuntime,
 } from "../index.js";
 import { createMemoryCheckpointStore } from "../memory-stores.js";
 import { chunkSlackText, connectSlack, createSlackAdapter, parseSlackBlockActions, type SlackSocket } from "../slack.js";
-import type { ChannelAuthorizeInput, ChannelAuthorization } from "../types.js";
+import type { ChannelAuthorization, ChannelAuthorizeInput } from "../types.js";
 
 const SIGNING = "slack-signing-secret-0123456789abcdef";
 const BOT = "xoxb-slack-bot-token-0123456789";
@@ -61,6 +61,14 @@ function fakeSlack(responder?: Responder) {
   }) as typeof globalThis.fetch;
   const posts = () => calls.filter((call) => call.method === "chat.postMessage");
   return { calls, fetch, posts };
+}
+
+async function waitFor(predicate: () => boolean, attempts = 200): Promise<void> {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error("timed out");
 }
 
 function identityFor(input: ChannelAuthorizeInput): ChannelAuthorization {
@@ -263,10 +271,10 @@ describe("plan 236 Slack channel", () => {
     });
     const stale = Math.floor(Date.now() / 1000) - 10 * 60;
     const responses = (await Promise.all([
-      handle.handle(signedRequest(mention("hi"), { signature: null })),
-      handle.handle(signedRequest(mention("hi"), { secret: "wrong-secret" })),
-      handle.handle(signedRequest(mention("hi"), { timestamp: stale })),
-      handle.handle(signedRequest(mention("hi"), { signature: "v0=deadbeef" })),
+      handle.handleRequest(signedRequest(mention("hi"), { signature: null })),
+      handle.handleRequest(signedRequest(mention("hi"), { secret: "wrong-secret" })),
+      handle.handleRequest(signedRequest(mention("hi"), { timestamp: stale })),
+      handle.handleRequest(signedRequest(mention("hi"), { signature: "v0=deadbeef" })),
     ])) as Response[];
     assert.deepEqual(
       responses.map((response) => response.status),
@@ -282,9 +290,25 @@ describe("plan 236 Slack channel", () => {
       authorize,
       fetch: slack.fetch,
     });
-    assert.equal(((await socketOnly.handle(signedRequest(mention("hi")))) as Response).status, 401);
+    assert.equal(((await socketOnly.handleRequest(signedRequest(mention("hi")))) as Response).status, 401);
     await handle.close();
     await socketOnly.close();
+  });
+
+  it("oversized_request_is_413_before_signature_check", async () => {
+    const calls = { count: 0 };
+    const handle = await connectSlack(await textAgent(calls), {
+      token: "env:TEST_SLACK_BOT",
+      signingSecret: "env:TEST_SLACK_SIGNING",
+      authorize,
+      fetch: fakeSlack().fetch,
+      maxRequestBytes: 1_024,
+    });
+    const big = (await handle.handleRequest(signedRequest(mention("x".repeat(2_048))))) as Response;
+    assert.equal(big.status, 413);
+    await handle.drain();
+    assert.equal(calls.count, 0);
+    await handle.close();
   });
 
   it("url_verification_challenge_is_answered_only_when_signed", async () => {
@@ -295,10 +319,10 @@ describe("plan 236 Slack channel", () => {
       fetch: fakeSlack().fetch,
     });
     const challenge = { type: "url_verification", token: "legacy", challenge: "chal-123" };
-    const ok = (await handle.handle(signedRequest(challenge))) as Response;
+    const ok = (await handle.handleRequest(signedRequest(challenge))) as Response;
     assert.equal(ok.status, 200);
     assert.deepEqual(await ok.json(), { challenge: "chal-123" });
-    const unsigned = (await handle.handle(signedRequest(challenge, { signature: null }))) as Response;
+    const unsigned = (await handle.handleRequest(signedRequest(challenge, { signature: null }))) as Response;
     assert.equal(unsigned.status, 401);
     assert.equal((await unsigned.text()).includes("chal-123"), false);
     await handle.close();
@@ -314,8 +338,8 @@ describe("plan 236 Slack channel", () => {
       fetch: slack.fetch,
     });
     const event = mention("hello");
-    assert.equal(((await handle.handle(signedRequest(event))) as Response).status, 200);
-    assert.equal(((await handle.handle(signedRequest(event, { retry: "1" }))) as Response).status, 200);
+    assert.equal(((await handle.handleRequest(signedRequest(event))) as Response).status, 200);
+    assert.equal(((await handle.handleRequest(signedRequest(event, { retry: "1" }))) as Response).status, 200);
     await handle.drain();
     assert.equal(calls.count, 1, "a Slack retry with the same event_id runs once");
     assert.equal(slack.posts().length, 1);
@@ -352,7 +376,7 @@ describe("plan 236 Slack channel", () => {
         event: { type: "message", channel_type: "channel", user: "U1", channel: "C1", ts: "1700000000.1", text: "chatter" },
       },
     ];
-    for (const payload of ignored) assert.equal(((await handle.handle(signedRequest(payload))) as Response).status, 200);
+    for (const payload of ignored) assert.equal(((await handle.handleRequest(signedRequest(payload))) as Response).status, 200);
     await handle.drain();
     assert.equal(calls.count, 0);
     assert.equal(slack.calls.length, 0);
@@ -427,7 +451,7 @@ describe("plan 236 Slack channel", () => {
       draftIntervalMs: 100,
       fetch: slack.fetch,
     });
-    await handle.handle(signedRequest(mention("stream please")));
+    await handle.handleRequest(signedRequest(mention("stream please")));
     await handle.drain();
     const writes = slack.calls.filter(
       (call) =>
@@ -455,6 +479,36 @@ describe("plan 236 Slack channel", () => {
     await handle.close();
   });
 
+  it("failed_reply_closes_its_preview", async () => {
+    // Plan 263 Task 3: a refused final reply still deletes the preview and frees its entry.
+    let refuse = false;
+    const slack = fakeSlack((call) =>
+      refuse && call.method === "chat.postMessage" ? Response.json({ ok: false, error: "channel_not_found" }) : undefined,
+    );
+    const adapter = createSlackAdapter({
+      connectionId: "slack-1",
+      botToken: async () => BOT,
+      fetch: slack.fetch,
+      sendDrafts: true,
+      draftIntervalMs: 100,
+    });
+    const delta = { connectionId: "slack-1", externalConversationId: "T1:D1", text: "partial" };
+    adapter.sendDraft(delta);
+    await waitFor(() => slack.posts().length === 1);
+    const previewTs = `1700000000.${1001}`;
+    refuse = true;
+    const result = await adapter.send({ ...delta, kind: "final", text: "final answer" });
+    assert.deepEqual(result, { delivered: false, reason: "slack_forbidden" });
+    const deletes = slack.calls.filter((call) => call.method === "chat.delete");
+    assert.equal(deletes.length, 1, "the preview is deleted after a failed reply");
+    assert.equal(deletes[0]?.body.ts, previewTs);
+    refuse = false;
+    adapter.sendDraft({ ...delta, text: "next turn" });
+    await waitFor(() => slack.posts().length === 3);
+    assert.equal(slack.calls.filter((call) => call.method === "chat.update").length, 0, "a new preview, not the closed one");
+    await adapter.stop();
+  });
+
   it("unauthorized_sender_starts_no_session_work", async () => {
     const calls = { count: 0 };
     const ids = new Set<string>();
@@ -465,7 +519,7 @@ describe("plan 236 Slack channel", () => {
       authorize,
       fetch: slack.fetch,
     });
-    await handle.handle(signedRequest(mention("let me in", {}, { user: "U9" })));
+    await handle.handleRequest(signedRequest(mention("let me in", {}, { user: "U9" })));
     await handle.drain();
     assert.equal(calls.count, 0);
     assert.equal(ids.size, 0);
@@ -476,7 +530,7 @@ describe("plan 236 Slack channel", () => {
       signingSecret: "env:TEST_SLACK_SIGNING",
       fetch: slack.fetch,
     } as unknown as Parameters<typeof connectSlack>[1]);
-    const admission = (await open.handle(mention("hello"))) as { status: string };
+    const admission = (await open.handleVerified(mention("hello"))) as { status: string };
     await open.drain();
     assert.equal(admission.status, "denied");
     assert.equal(calls.count, 0);
@@ -496,9 +550,9 @@ describe("plan 236 Slack channel", () => {
       fetch: slack.fetch,
     });
     const root = "1700000500.000100";
-    await handle.handle(signedRequest(mention("first", {}, { ts: root })));
+    await handle.handleRequest(signedRequest(mention("first", {}, { ts: root })));
     await handle.drain();
-    await handle.handle(signedRequest(mention("second", {}, { ts: "1700000500.000200", thread_ts: root })));
+    await handle.handleRequest(signedRequest(mention("second", {}, { ts: "1700000500.000200", thread_ts: root })));
     await handle.drain();
     assert.equal(calls.count, 2);
     assert.equal(ids.size, 1, "two mentions in one thread continue one session");
@@ -507,13 +561,13 @@ describe("plan 236 Slack channel", () => {
       [root, root],
     );
     // Another thread in the same channel is another session.
-    await handle.handle(signedRequest(mention("elsewhere", {}, { ts: "1700000600.000100" })));
+    await handle.handleRequest(signedRequest(mention("elsewhere", {}, { ts: "1700000600.000100" })));
     await handle.drain();
     assert.equal(ids.size, 2);
     // `!new` (Slack intercepts a leading `/`) starts a new generation in the first thread.
-    await handle.handle(signedRequest(mention("!new", {}, { ts: "1700000500.000300", thread_ts: root })));
+    await handle.handleRequest(signedRequest(mention("!new", {}, { ts: "1700000500.000300", thread_ts: root })));
     await handle.drain();
-    await handle.handle(signedRequest(mention("after new", {}, { ts: "1700000500.000400", thread_ts: root })));
+    await handle.handleRequest(signedRequest(mention("after new", {}, { ts: "1700000500.000400", thread_ts: root })));
     await handle.drain();
     assert.equal(ids.size, 3, "the thread's next turn runs in a fresh session");
     await handle.close();
@@ -528,7 +582,7 @@ describe("plan 236 Slack channel", () => {
       authorize,
       fetch: slack.fetch,
     });
-    await handle.handle(signedRequest(direct("long please")));
+    await handle.handleRequest(signedRequest(direct("long please")));
     await handle.drain();
     const texts = slack.posts().map((call) => String(call.body.text));
     assert.equal(texts.length, 2);
@@ -550,7 +604,7 @@ describe("plan 236 Slack channel", () => {
       fetch: slack.fetch,
     });
     const root = "1700000700.000100";
-    await handle.handle(signedRequest(mention("write it", {}, { ts: root })));
+    await handle.handleRequest(signedRequest(mention("write it", {}, { ts: root })));
     await handle.drain();
     const prompt = slack.posts()[0];
     assert.equal(prompt?.body.thread_ts, root);
@@ -558,11 +612,11 @@ describe("plan 236 Slack channel", () => {
     assert.ok(allow);
     const message = { ts: "1700000700.000200", thread_ts: root };
     // U2 is allowed to talk to the bot, but the control is bound to U1.
-    const foreign = (await handle.handle(signedRequest(blockAction(allow.value, "U2", message), { form: true }))) as Response;
+    const foreign = (await handle.handleRequest(signedRequest(blockAction(allow.value, "U2", message), { form: true }))) as Response;
     assert.equal(foreign.status, 200);
     await handle.drain();
     assert.equal(calls.tool, 0, "another user's click never resumes the run");
-    const own = (await handle.handle(signedRequest(blockAction(allow.value, "U1", message), { form: true }))) as Response;
+    const own = (await handle.handleRequest(signedRequest(blockAction(allow.value, "U1", message), { form: true }))) as Response;
     assert.equal(own.status, 200);
     await handle.drain();
     assert.equal(calls.tool, 1);
@@ -580,15 +634,15 @@ describe("plan 236 Slack channel", () => {
       authorize,
       fetch: slack.fetch,
     });
-    await handle.handle(direct("write it"));
+    await handle.handleVerified(direct("write it"));
     await handle.drain();
     const allow = controlsOf(slack.posts()[0]).find((control) => control.text.text === "Allow once");
     assert.ok(allow);
     const message = { ts: "1700000800.000200", channel: "D1" };
-    await handle.handle(blockAction(allow.value, "U1", message));
+    await handle.handleVerified(blockAction(allow.value, "U1", message));
     await handle.drain();
     assert.equal(calls.tool, 1);
-    const replay = (await handle.handle(blockAction(allow.value, "U1", message))) as { status: string };
+    const replay = (await handle.handleVerified(blockAction(allow.value, "U1", message))) as { status: string };
     await handle.drain();
     assert.equal(replay.status, "denied", "a consumed control is refused");
     assert.equal(calls.tool, 1);
@@ -603,14 +657,18 @@ describe("plan 236 Slack channel", () => {
       fetch: slack2.fetch,
       limits: { approvalTtlMs: 30 },
     });
-    await short.handle(direct("write it"));
+    await short.handleVerified(direct("write it"));
     await short.drain();
     const late = controlsOf(slack2.posts()[0]).find((control) => control.text.text === "Allow once");
     assert.ok(late);
     await new Promise((resolve) => setTimeout(resolve, 80));
-    const expired = (await short.handle(blockAction(late.value, "U1", { ts: "1700000900.000200", channel: "D1" }))) as { status: string };
+    const expired = (await short.handleVerified(blockAction(late.value, "U1", { ts: "1700000900.000200", channel: "D1" }))) as {
+      status: string;
+    };
     await short.drain();
-    assert.equal(expired.status, "denied");
+    // Plan 263 Task 1: the bound actor's expired click re-issues fresh controls instead.
+    assert.equal(expired.status, "accepted");
+    assert.equal(slack2.posts().at(-1)?.body.text, "That approval expired; here it is again.");
     assert.equal(expiring.tool, 0, "an expired control never resumes the run");
     await short.close();
   });
@@ -626,7 +684,7 @@ describe("plan 236 Slack channel", () => {
       authorize,
       fetch: slack.fetch,
     });
-    await handle.handle(direct("hello"));
+    await handle.handleVerified(direct("hello"));
     await handle.drain();
     const posts = slack.posts();
     assert.equal(posts.length, 2);
@@ -657,7 +715,7 @@ describe("plan 236 Slack channel", () => {
     const admitted = await runtime.admit(event);
     await runtime.drain();
     const identity = identityFor({ ...event, action: "message", receivedAt: new Date().toISOString() }).identity;
-    const unresolved = await runtime.listUnresolved({ identity });
+    const unresolved = (await runtime.listUnresolved({ identity })).items;
     assert.equal(unresolved[0]?.replyState, "delivery_unknown");
     const resolved = await runtime.reconcile({
       identity,
@@ -667,7 +725,7 @@ describe("plan 236 Slack channel", () => {
       acknowledgeDuplicateRisk: true,
     });
     assert.equal(resolved.outcome, "reply_delivered");
-    assert.equal((await runtime.listUnresolved({ identity })).length, 0);
+    assert.equal((await runtime.listUnresolved({ identity })).items.length, 0);
     await runtime.stop();
     await adapter.stop();
   });
@@ -736,9 +794,9 @@ describe("plan 236 Slack channel", () => {
       checkpoints,
       fetch: slack.fetch,
     });
-    await handle.handle(signedRequest(direct("leak")));
+    await handle.handleRequest(signedRequest(direct("leak")));
     await handle.drain();
-    await handle.handle(signedRequest(direct("again")));
+    await handle.handleRequest(signedRequest(direct("again")));
     await handle.drain();
     const sent = JSON.stringify(slack.calls.map((call) => call.body));
     // The model's own transcript is the agent redactor's concern; the channel owns what it sends and journals.
@@ -779,13 +837,15 @@ describe("plan 236 Slack channel", () => {
       await until(() => slack.posts().length === 1);
       const yes = controlsOf(slack.posts()[0]).find((control) => control.text.text === "Yes");
       assert.ok(yes);
-      await connection.handle(signedRequest(blockAction(yes.value, "U1", { ts: "1700001000.000100", channel: "D1" }), { form: true }));
+      await connection.handleRequest(
+        signedRequest(blockAction(yes.value, "U1", { ts: "1700001000.000100", channel: "D1" }), { form: true }),
+      );
       assert.deepEqual(await confirm, { status: "answered", value: true });
       const input = ui.request({ kind: "input", title: "Name?" });
       await until(() => slack.posts().length === 2);
       const token = /\/answer ([A-Za-z0-9_-]{43})/.exec(String(slack.posts()[1]?.body.text))?.[1];
       assert.ok(token);
-      await connection.handle(signedRequest(direct(`!answer ${token} prism`)));
+      await connection.handleRequest(signedRequest(direct(`!answer ${token} prism`)));
       assert.deepEqual(await input, { status: "answered", value: "prism" });
       assert.equal(calls.count, 0, "host UI answers never start a model turn");
     } finally {

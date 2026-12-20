@@ -70,6 +70,38 @@ describe("retry policy", () => {
     assert.equal(isTransientErrorInfo({ message: "socket connection aborted", code: "ECONNABORTED" }), true);
   });
 
+  describe("explicit transientCodes (plan 257 Task 3)", () => {
+    const decide = (policy: ReturnType<typeof createDefaultRetryPolicy>, error: RetryContext["error"]) =>
+      policy.decide({ sessionId: "s1", runId: "r1", attempt: 1, error });
+
+    it("explicit_transient_code_retries_a_permanent_4xx", async () => {
+      const conflict = { message: "409 conflict", code: 409, failureClass: "permanent" as const };
+      assert.equal((await decide(createDefaultRetryPolicy(), conflict)).retry, false, "not without the host set");
+      assert.equal((await decide(createDefaultRetryPolicy({ transientCodes: [409], baseDelayMs: 1 }), conflict)).retry, true);
+      assert.equal(isTransientErrorInfo(conflict, undefined, new Set([409])), true);
+      // A provider error built the normal way carries the status as `code` and `permanent` as its class.
+      const built = providerError(Object.assign(new Error("request failed: 409"), { code: 409, failureClass: "permanent" })).error;
+      assert.equal((await decide(createDefaultRetryPolicy({ transientCodes: [409], baseDelayMs: 1 }), built)).retry, true);
+    });
+
+    it("explicit_transient_code_never_retries_auth", async () => {
+      const policy = createDefaultRetryPolicy({ transientCodes: [401, 429, 400], baseDelayMs: 1 });
+      assert.equal((await decide(policy, { message: "401", code: 401, failureClass: "auth" })).retry, false);
+      assert.equal((await decide(policy, { message: "429 quota", code: 429, failureClass: "quota" })).retry, false);
+      assert.equal((await decide(policy, { message: "400 too long", code: 400, failureClass: "context_overflow" })).retry, false);
+    });
+
+    it("default_set_does_not_override_permanent", async () => {
+      const policy = createDefaultRetryPolicy({ baseDelayMs: 1 });
+      assert.equal((await decide(policy, { message: "400", code: 400, failureClass: "permanent" })).retry, false);
+      // 503 is in the default table, but a provider that called it permanent is believed.
+      assert.equal((await decide(policy, { message: "503", code: 503, failureClass: "permanent" })).retry, false);
+      assert.equal(isTransientErrorInfo({ message: "503", code: 503, failureClass: "permanent" }), false);
+      // A numeric code with no class still retries from the default table (custom providers).
+      assert.equal((await decide(policy, { message: "408", code: 408 })).retry, true);
+    });
+  });
+
   it("a quota 429 is never retried while a rate limited 429 still is", async () => {
     const policy = createDefaultRetryPolicy({ maxAttempts: 3, baseDelayMs: 1 });
     const quota = {

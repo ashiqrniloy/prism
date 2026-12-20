@@ -102,27 +102,57 @@ describe("metamemory (plan 219.1 Task 8)", () => {
     assert.equal(none.text, "mode=lookup (inferred)\nconfidence=none\nno matching memory for: orchid; scopes: project; archive: searched");
   });
 
+  it("a_match_without_the_distinctive_term_is_partial", async () => {
+    // Gate M-4.1 FrontierMemory: "Word2Vec NLTK Gensim preprocessing" read as an answer from notes about OCR
+    // preprocessing; the rarest terms, the ones the question is about, were in no note.
+    assert.equal(readConfidence([candidate("a", 0.9, 1, { distinctive: false })]).outcome, "partial");
+    assert.equal(readConfidence([candidate("a", 0.9, 1, { distinctive: true })]).outcome, "answer");
+    // One match holding it is enough; unknown (a vector hit) never demotes; the RT-meta ablation keeps no partial.
+    assert.equal(
+      readConfidence([candidate("a", 0.9, 1, { distinctive: false }), candidate("b", 0.5, 0.5, { distinctive: true })]).outcome,
+      "answer",
+    );
+    assert.equal(readConfidence([candidate("a", 0.9, 1)]).outcome, "answer");
+    assert.equal(readConfidence([candidate("a", 0.9, 1, { distinctive: false })], resolveMetamemoryConfig(false)).outcome, "answer");
+
+    // Through the tool: the shared words match the target, the distinctive one ("kubeflow", in no note) does not.
+    const { ask, target } = await harness();
+    const missing = await ask("campaign retry budget kubeflow");
+    assert.equal(missing.value.confidence, "partial");
+    assert.deepEqual(
+      missing.value.hits.map((hit) => hit.id),
+      [target.id],
+      "the hits are still shown",
+    );
+    assert.ok((missing.value.unmatchedTerms as string[]).includes("kubeflow"));
+    assert.equal((await ask("campaign retry budget")).value.confidence, "answer");
+  });
+
   it("partial_lists_matched_missing_and_suggested_terms", async () => {
     const { ask } = await harness();
     const partial = await ask("retry kubernetes helm chart rollout");
     assert.equal(
       partial.text.split("\n")[1],
-      "confidence=partial matched=[retry] missing=[kubernete, helm, chart, rollout] try=[maxAttempts, campaign.mjs]",
+      "confidence=partial matched=[retry] missing=[kubernet, helm, chart, rollout] try=[maxAttempts, campaign.mjs]",
     );
     assert.deepEqual(partial.value.matchedTerms, ["retry"]);
-    assert.deepEqual(partial.value.unmatchedTerms, ["kubernete", "helm", "chart", "rollout"]);
+    assert.deepEqual(partial.value.unmatchedTerms, ["kubernet", "helm", "chart", "rollout"]);
     assert.deepEqual(partial.value.suggestedTerms, ["maxAttempts", "campaign.mjs"]);
-    // An answer suggests nothing; it still names a missing term.
-    const answer = await ask("retry budget deploy kubernetes rollout");
+    // An answer suggests nothing.
+    const answer = await ask("retry budget deploy");
     assert.equal(answer.value.confidence, "answer");
     assert.equal(answer.value.suggestedTerms, undefined);
-    assert.match(answer.text.split("\n")[1]!, /^confidence=answer matched=\[retry, budget, deploy\] missing=\[kubernete, rollout\]$/);
+    // A query term no note holds is the most distinctive one: the shared words match, so the result is partial and
+    // names it (it was an answer before gate M-4.1's finding).
+    const unknown = await ask("retry budget deploy kubernetes rollout");
+    assert.equal(unknown.value.confidence, "partial");
+    assert.match(unknown.text.split("\n")[1]!, /^confidence=partial matched=\[retry, budget, deploy\] missing=\[kubernet, rollout\]/);
     // Gather renders compact lines without their own terms: the result states them once.
     const gather = await ask("list every retry kubernetes helm chart rollout");
     assert.equal(gather.value.mode, "gather");
     assert.equal(
       gather.text.split("\n")[1],
-      "confidence=partial matched=[retry] missing=[kubernete, helm, chart, rollout] try=[maxAttempts, campaign.mjs]",
+      "confidence=partial matched=[retry] missing=[kubernet, helm, chart, rollout] try=[maxAttempts, campaign.mjs]",
     );
     assert.doesNotMatch(gather.text.split("\n").slice(2).join("\n"), /matched=\[/);
     // Pure: query words are never suggested, the analyzed form dedupes, the most shared comes first, at most three.

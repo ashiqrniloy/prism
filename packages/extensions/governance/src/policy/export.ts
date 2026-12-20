@@ -22,6 +22,7 @@ export async function* exportPolicyDecisions(
       tenantId: options.tenantId,
       accountId: options.accountId,
       userId: options.userId,
+      ...(options.scope !== undefined ? { scope: options.scope } : {}),
       policyId: options.policyId,
       policyVersion: options.policyVersion,
       cursor,

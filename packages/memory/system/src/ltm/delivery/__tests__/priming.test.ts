@@ -203,7 +203,7 @@ describe("priming (plan 220 Task 5)", () => {
     assert.doesNotMatch(String((await off.primingBlock())?.content ?? ""), /episode Billing/);
   });
 
-  it("priming_false_turns_every_mechanism_off", () => {
+  it("priming_false_turns_every_mechanism_off; scope_priming_is_off_by_default", () => {
     const off = resolveMemoryFabricConfig({ delivery: { priming: false } });
     assert.deepEqual(off.delivery.priming, {
       enabled: false,
@@ -221,7 +221,19 @@ describe("priming (plan 220 Task 5)", () => {
     assert.notEqual(on.delivery.priming.cues, false, "cues default on");
     assert.notEqual(on.delivery.priming.directory, false, "the directory defaults on with semantic notes");
     assert.equal(on.delivery.priming.inject, false, "the passive tail defaults off");
-    assert.deepEqual(on.delivery.priming.scope, { maxTokens: DEFAULT_PRIMING_SCOPE_TOKENS }, "scope pre-activation defaults on");
+    // Plan 220.1 Task 12.2 (gate M-4.1 row N5, no gain): scope pre-activation is off unless a host turns it on.
+    assert.equal(on.delivery.priming.scope, false, "scope pre-activation defaults off");
+    assert.deepEqual(
+      resolveMemoryFabricConfig({ delivery: { priming: { scope: true } } }).delivery.priming.scope,
+      { maxTokens: DEFAULT_PRIMING_SCOPE_TOKENS },
+      "scope: true turns it on at the default budget",
+    );
+    assert.deepEqual(
+      resolveMemoryFabricConfig({ delivery: { priming: { exemplar: true } } }).delivery.priming.scope,
+      { maxTokens: DEFAULT_PRIMING_SCOPE_TOKENS },
+      "exemplar priming turns the block it rides on when scope is unset",
+    );
+    assert.equal(resolveMemoryFabricConfig({ delivery: { priming: { exemplar: true, scope: false } } }).delivery.priming.scope, false);
     assert.equal(on.delivery.priming.exemplar, false, "exemplar priming is opt-in");
     assert.ok(on.retrieval.terms.priming > 0);
     // A preset's priming fields are replaced field by field, and `priming: false` replaces them all.

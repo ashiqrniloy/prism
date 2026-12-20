@@ -8,6 +8,8 @@ export type PackageLoadErrorCode =
   | "secret_literal"
   /** A config schema that uses a keyword outside the supported subset, or a malformed keyword. */
   | "config_schema_unsupported"
+  /** The project manifest set a config key the schema marks `x-prism-authority`: only host, code, or user scope may. */
+  | "config_scope_denied"
   /** The definition is malformed: name, version, `requires`, capabilities, `setup`, or a reserved name. */
   | "definition_invalid"
   /** The kernel version does not satisfy `requires.prism`. */

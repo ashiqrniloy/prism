@@ -184,3 +184,43 @@ describe("search controls", () => {
     await assert.rejects(() => search.search("q", { includeDomains: [`${"a".repeat(64)}.example`] }), input("include_domains"));
   });
 });
+
+describe("unsafe result rows", () => {
+  const braveWith = (results: unknown[]) =>
+    createBraveSearch({ credentials: async () => "key", fetch: async () => json({ web: { results } }) });
+
+  it("unsafe_result_row_is_skipped", async () => {
+    const search = braveWith([
+      { url: "javascript:alert(1)", title: "bad" },
+      { url: "not a url", title: "malformed" },
+      { url: "https://user:pw@example.com/", title: "credentialed" },
+      { url: "https://example.com/good", title: "good" },
+      { title: "no url" },
+    ]);
+    const response = await search.search("q", { count: 5 });
+    assert.deepEqual(
+      response.results.map((row) => row.url),
+      ["https://example.com/good"],
+    );
+    assert.equal(response.skipped, 4, "every row without a usable URL is counted");
+  });
+
+  it("a_clean_response_reports_no_skipped_count", async () => {
+    const response = await braveWith([{ url: "https://example.com/a" }]).search("q");
+    assert.equal(response.skipped, undefined);
+  });
+
+  it("all_rows_unsafe_still_fails", async () => {
+    const search = braveWith([{ url: "javascript:alert(1)" }, { url: "ftp://example.com/x" }]);
+    await assert.rejects(
+      () => search.search("q"),
+      (error: unknown) => error instanceof WebToolError && error.code === "ERR_PRISM_WEB_RESPONSE" && /no results/u.test(error.message),
+    );
+  });
+
+  it("an_empty_provider_list_is_still_an_empty_answer", async () => {
+    const response = await braveWith([]).search("q");
+    assert.deepEqual(response.results, []);
+    assert.equal(response.skipped, undefined);
+  });
+});

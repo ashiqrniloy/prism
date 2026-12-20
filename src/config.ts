@@ -1,4 +1,5 @@
 import type { JsonObject, JsonValue } from "./contracts.js";
+import { assertSafeKey, isPlainObject, mergeJson } from "./json-safe.js";
 
 export interface ConfigLoadContext {
   readonly signal?: AbortSignal;
@@ -40,39 +41,9 @@ export function mergeConfigLayers(layers: readonly ConfigLayer[]): JsonObject {
   let merged: JsonObject = {};
   for (const layer of layers) {
     assertJsonObject(layer.config, `config layer ${layer.name}`);
-    merged = mergeObjects(merged, layer.config);
+    merged = mergeJson(merged, layer.config);
   }
   return merged;
-}
-
-function mergeObjects(base: JsonObject, override: JsonObject, path = "config"): JsonObject {
-  const result: Record<string, JsonValue> = { ...cloneJsonObject(base, path) };
-  for (const [key, value] of Object.entries(override)) {
-    const childPath = `${path}.${key}`;
-    assertSafeJsonKey(key, childPath);
-    const current = result[key];
-    result[key] =
-      isPlainObject(current) && isPlainObject(value)
-        ? mergeObjects(current as JsonObject, value as JsonObject, childPath)
-        : cloneJsonValue(value, childPath);
-  }
-  return result;
-}
-
-function cloneJsonObject(value: JsonObject, path = "value"): JsonObject {
-  const result: Record<string, JsonValue> = {};
-  for (const [key, entry] of Object.entries(value)) {
-    const childPath = `${path}.${key}`;
-    assertSafeJsonKey(key, childPath);
-    result[key] = cloneJsonValue(entry, childPath);
-  }
-  return result;
-}
-
-function cloneJsonValue(value: JsonValue, path = "value"): JsonValue {
-  if (Array.isArray(value)) return value.map((entry, index) => cloneJsonValue(entry, `${path}[${index}]`));
-  if (isPlainObject(value)) return cloneJsonObject(value as JsonObject, path);
-  return value;
 }
 
 function isJsonValue(value: unknown): value is JsonValue {
@@ -103,21 +74,7 @@ function assertSafeJsonValue(value: JsonValue, path: string): void {
   if (!isPlainObject(value)) return;
   for (const [key, entry] of Object.entries(value)) {
     const childPath = `${path}.${key}`;
-    assertSafeJsonKey(key, childPath);
+    assertSafeKey(key, childPath);
     assertSafeJsonValue(entry, childPath);
   }
-}
-
-function assertSafeJsonKey(key: string, path: string): void {
-  if (!isSafeJsonKey(key)) throw new Error(`${path} uses forbidden JSON key: ${key}`);
-}
-
-function isSafeJsonKey(key: string): boolean {
-  return key !== "__proto__" && key !== "prototype" && key !== "constructor";
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
 }

@@ -1,5 +1,44 @@
 # Migration guide
 
+## 0.15.x → next release (unreleased)
+
+- **`@arnilo/prism-extensions/hooks-json` command hooks get a base environment.** A hook no longer inherits every variable of the host process: it starts from `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_*`, `TZ`, `TERM`, `TMPDIR` and `PWD` (on Windows also `SystemRoot`, `windir`, `PATHEXT`, `COMSPEC`, `TEMP`, `TMP`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`), plus the `env` refs. A hook that read another parent variable (`GIT_DIR`, `SSH_AUTH_SOCK`, a token) sees nothing now. Name it in host code: `hooksJson({ config, allowCommands, inheritEnv: ["GIT_DIR", "SSH_AUTH_SOCK"] })`, pass a secret as an `env` ref, or set `inheritEnv: "all"` for the old behavior. `inheritEnv` is a factory option, never hooks-file config. Also: oversized hook context now spills to a private per-agent directory removed on dispose, not `<tmpdir>/hook_outputs`; `defaultHookOutputDir` is gone, and `createContextQueue` needs its `outputDir`. A `hookOutputDir` that is a symlink or group- or world-writable now fails the load. A handler that should fail closed sets `onFailure: "block"`. See [hooks-json](../packages/extensions/hooks-json/README.md#failure-behavior).
+
+- **Manifest integrity covers installed optional dependencies.** A package whose installed tree includes an `optionalDependencies` entry or an optional peer now hashes it too, so `prism verify` and `loadManifest` report that package as `integrity_mismatch` once. Run `prism add <name>` again for each such package to record the new hash; other packages keep their recorded hash. See [manifest.md § Integrity](manifest.md#integrity).
+
+- **Stores: schema v16 (`016_store_services`) and atomic tenant quotas** (`@arnilo/prism-extensions/store-sqlite`, `@arnilo/prism-extensions/store-postgres`; `PERSISTENCE_SCHEMA_VERSION` 15 → 16):
+  - `prism_leases` and `prism_checkpoints` (with `fencing_token`, `prism_leases_expiry_idx`, and `prism_checkpoints_list_idx`) are now created by migration `016_store_services` under the migration lock and verified by the shared schema shape check. Existing tables and rows created by 0.15.x stores migrate in place. Persistence-owned lease and checkpoint stores skip their own DDL setup; standalone `createPostgresLeaseStore`/`createPostgresCheckpointStore` retry setup after a transient failure instead of caching a rejected promise.
+  - `016_store_services` deduplicates any `prism_tenant_quotas` rows sharing `(COALESCE(tenant_id, ''), COALESCE(account_id, ''), COALESCE(user_id, ''), resource_kind)` into the oldest row (largest `used_count`, most recently updated `limit_count`), backs up every original row of each merged group to `prism_tenant_quota_backup`, and creates the unique expression index `prism_tenant_quotas_owner_kind_uidx`. `consumeTenantQuota` is now one atomic conditional `UPDATE`, and `setTenantQuota` is one `INSERT … ON CONFLICT` upsert.
+  - **Rollback to schema 15 (before serving quota writes on schema 16):** stop every store on the database and run `ROLLBACK_016_STORE_SERVICES` (SQLite) or `buildRollback016Ddl(schema)` (Postgres). `prism_leases` and `prism_checkpoints` stay in place for 0.15.x stores. Once rollback is no longer needed, `DROP TABLE prism_tenant_quota_backup` reclaims space.
+
+- **Stores: removed dead query APIs and schema v17 (`017_drop_unwritten_tables`)** (`@arnilo/prism`, `@arnilo/prism-extensions/store-codecs`, `@arnilo/prism-extensions/store-sqlite`, `@arnilo/prism-extensions/store-postgres`; `PERSISTENCE_SCHEMA_VERSION` 16 → 17):
+  - Removed `ProductionPersistenceStore.queryBranches`, `ProductionPersistenceStore.queryAgentDefinitions`, `BranchRecord`, `BranchQuery`, `AgentDefinitionRecord`, and `AgentDefinitionQuery` from `@arnilo/prism`, and removed `rowToBranchRecord` and `rowToAgentDefinitionRecord` from `SessionRowMappers` in `@arnilo/prism-extensions/store-codecs`. Nothing in Prism wrote to those tables (branches are derived from session entries; agent definitions live in host config). No alias. `queryRetentionPolicies` and `prism_retention_policies` remain.
+  - Migration `017_drop_unwritten_tables` drops `prism_branches`, `prism_agent_definitions`, `prism_accounts`, `prism_users`, and `prism_tenants` (and their three indexes) after verifying all five tables are empty (under `BEGIN IMMEDIATE` on SQLite and `LOCK TABLE ... IN ACCESS EXCLUSIVE MODE` on Postgres) and without `CASCADE` so host-owned dependent objects are never dropped silently. If any table holds rows written outside Prism, migration 017 fails closed with `PersistenceMigrationError` (`ERR_PRISM_PERSISTENCE_MIGRATION`) naming the non-empty table(s) and drops nothing; export and empty the named table(s) before retrying (see the SQLite and Postgres store READMEs).
+  - **Rollback to schema 16:** stop every store on the database and run `ROLLBACK_017_DROP_UNWRITTEN_TABLES` (SQLite) or `buildRollback017Ddl(schema)` (Postgres), which recreate the five tables and three indexes empty and delete the `017_drop_unwritten_tables` history row.
+
+- **Stores: schema v18 (`018_session_search_rowid`)** (`@arnilo/prism-extensions/store-codecs`, `@arnilo/prism-extensions/store-sqlite`, `@arnilo/prism-extensions/store-postgres`; `PERSISTENCE_SCHEMA_VERSION` 17 → 18):
+  - SQLite adds `prism_session_search_rowid (session_id, fts_rowid)`, backfilled from `prism_session_search_fts` inside the migration transaction, so a session delete removes its search rows by FTS5 rowid instead of scanning the search table. PostgreSQL records the step and changes nothing. No action is needed; the migration runs on first open.
+  - **Rollback to schema 17:** stop every store on the database and run `ROLLBACK_018_SESSION_SEARCH_ROWID` (SQLite: drops the map and deletes the 018 history row) or `buildRollback018Ddl(schema)` (Postgres: deletes the 018 history row). Re-applying 018 later maps every search row again, including rows a schema-17 store wrote in between. Rolling back to schema 16 or earlier runs this rollback first.
+
+- **`@arnilo/prism-hosts/mcp-server` over HTTP needs `http.requestStateKey`.** Approvals now resume over stateless HTTP through a signed `requestState`, so `serveMcp(agent, { http })` throws `ERR_PRISM_MCP_CONFIG` unless `http.requestStateKey` is set (an `env:` or `keyring:` ref to 32+ bytes, the same on every instance behind one endpoint) or `approvals: "deny"` is passed. stdio and a custom `transport` need neither. See [host security](host-security.md).
+  ```ts
+  serveMcp(agent, {
+    http: { allowedHosts: ["mcp.internal:8080"], requestStateKey: "env:PRISM_MCP_STATE_KEY" },
+    authorize: ({ authInfo }) => (authInfo?.token ? { allowed: true } : false),
+  });
+  ```
+
+- **`@arnilo/prism-hosts/channels`: `handle` is split, Signal needs `policy`, Slack actors name the user's team** (plan 263 Tasks 6–7):
+  - `ChannelConnectionHandle.handle(update)` is removed. Mount `handleRequest(request)` for HTTP (the Slack Events API, Discord Interactions, the Telegram webhook; it checks the signature or secret first and returns a `Response`). Pass already-verified input (a pre-parsed `ChannelInboundEvent`, a Gateway dispatch, a Telegram update from your own receiver, a signal-cli notification) to `handleVerified(update)`, which runs no signature check. Each refuses the other's input with `TypeError`.
+    ```ts
+    Bun.serve({ fetch: (request) => slack.handleRequest(request) }); // was slack.handle(request)
+    await connection.handleVerified(event);                           // was connection.handle(event)
+    ```
+  - `connectSignal` requires `policy`; it used to fill in an attestation for you. Without it, `connectSignal` throws `ChannelPolicyRequiredError` (`ERR_PRISM_CHANNEL_POLICY_REQUIRED`, a `TypeError`): pass `policy: { acceptableUse: "operator_approved", gplDistribution: "operator_approved", termsVersion: "<your terms version>" }`.
+  - Slack `externalActorId` is `<userTeamId>:<user>`, and claims gain `userTeamId`, `enterpriseId` and `isExternalShared`. Members of the installing workspace keep their ids. A Slack Connect guest's id changes from `<installing team>:<user>` to `<guest team>:<user>`; an allow list or pairing keyed on the old form no longer matches that guest. Authorize on `claims.userTeamId`, not `claims.teamId`.
+  - A failed turn's chat notice is now `Something went wrong; the request was not completed. Reference: <id>` instead of `Request failed: <error>`; the redacted error goes to the agent's host logger (`host.log`) under the same id.
+  - `runtime.listUnresolved(...)` returns `{ items, nextCursor? }` instead of an array (plan 263 Task 6).
+
 ## 0.14.x → 0.15.0
 
 0.15.0 is a hardening and memory-track release under semver 0.x ([compatibility.md](compatibility.md)). The kernel keeps API level **2** with no removed or narrowed kernel exports; several bundles introduce breaking security defaults, removals, and schema migrations listed below.
@@ -635,7 +674,7 @@ Runtime skill activation remains explicit: `RunOptions.activeSkills` narrows per
 ## Security and performance notes
 
 
-- **Never store provider credentials or secrets in the persistence contract.** `ProductionPersistenceStore`, `RunLedger`, `AgentEventRecord`, `ToolCallRecord`, `UsageRecord`, and `AgentDefinitionRecord` never require API keys, resolvers, or provider instances. Redact `SessionEntry` / event / tool-call / usage payloads before storage; the runtime redacts `AgentEvent`s via `redactAgentEvent` and ledger records via `redactRunLedgerRecord` before calling the adapter.
+- **Never store provider credentials or secrets in the persistence contract.** `ProductionPersistenceStore`, `RunLedger`, `AgentEventRecord`, `ToolCallRecord`, and `UsageRecord` never require API keys, resolvers, or provider instances. Redact `SessionEntry` / event / tool-call / usage payloads before storage; the runtime redacts `AgentEvent`s via `redactAgentEvent` and ledger records via `redactRunLedgerRecord` before calling the adapter.
 - **JSONL is a development-only adapter.** No cross-process lock, no durable idempotency table, no tenant isolation, no retention enforcement, no migrations. Do not use it as a production multi-writer store.
 - **Avoid full-session scans in production.** Implement `readBranchPath(query)` with a recursive CTE / ancestor query and cursor-paginate `query*` from indexed columns. `list(sessionId)` + in-memory parent walk is the development fallback only.
 - **`toolNames` enforcement is fail-closed.** A skill demanding an inactive tool throws at activation, before any provider turn — for both the old and new migration paths.

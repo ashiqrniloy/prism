@@ -14,7 +14,7 @@ import type { SecretRedactor } from "@arnilo/prism";
 import { DocumentsCapError, DocumentsParseError } from "../documents/errors.js";
 import { reviveWorkerTaskError, runInPool, shouldOffloadToPool } from "../runtime/worker-pool.js";
 import { DocumentReaderError } from "./errors.js";
-import { createDocxParser, createOoxmlParser, createPdfParser } from "./parsers.js";
+import { createDocxParser, createOoxmlParser, createPdfParser, poolFormatOf } from "./parsers.js";
 
 export { createDocxParser, createOoxmlParser, createPdfParser } from "./parsers.js";
 export { DocumentReaderError };
@@ -43,6 +43,8 @@ export interface DocumentReaderResult {
 export const DEFAULT_MAX_DOCUMENT_BYTES = 32 * 1024 * 1024;
 export const DEFAULT_MAX_DOCUMENT_PAGES = 1000;
 export const DEFAULT_MAX_DOCUMENT_TEXT_BYTES = 2 * 1024 * 1024;
+/** Deadline for one extraction that runs on the worker pool (plan 265 Task 10). */
+export const DEFAULT_DOCUMENT_EXTRACT_TIMEOUT_MS = 30_000;
 
 /** A host-set cap: a positive integer. The host's value is the cap (plan 239 Task 5). */
 function validateCap(name: string, value: number): number {
@@ -83,6 +85,11 @@ export interface CreateDocumentReaderOptions {
   readonly parsers?: readonly DocumentParser[];
   /** Optional redactor applied to extracted text at the adapter boundary. */
   readonly redactor?: SecretRedactor;
+  /**
+   * Deadline in ms for one extraction on the worker pool (default 30,000). Past it the extraction
+   * fails and its worker is terminated. An in-process parse (a host or OCR parser) is not bounded by it.
+   */
+  readonly extractTimeoutMs?: number;
 }
 
 /**
@@ -95,7 +102,7 @@ export async function createDocumentReader(options: CreateDocumentReaderOptions 
   const maxBytes = validateCap("maxBytes", options.maxBytes ?? DEFAULT_MAX_DOCUMENT_BYTES);
   const maxPages = validateCap("maxPages", options.maxPages ?? DEFAULT_MAX_DOCUMENT_PAGES);
   const maxTextBytes = validateCap("maxTextBytes", options.maxTextBytes ?? DEFAULT_MAX_DOCUMENT_TEXT_BYTES);
-  const usesDefaultParsers = options.parsers === undefined;
+  const extractTimeoutMs = validateCap("extractTimeoutMs", options.extractTimeoutMs ?? DEFAULT_DOCUMENT_EXTRACT_TIMEOUT_MS);
   const parsers = options.parsers ?? [
     // Default wiring: the optional peers, probed once at creation (fail closed).
     await createPdfParser(),
@@ -122,12 +129,14 @@ export async function createDocumentReader(options: CreateDocumentReaderOptions 
       // value plus up to `maxPages` page spans back (a cloned string is shared rather than copied:
       // 27 KiB and 2 MB text payloads both clone in ~0.06 ms, evidence §12). The inline estimate is
       // the measured ~1 ms per KiB of PDF (§3: 250-378 ms for the 281 KiB fixture).
-      // Host-supplied parsers are functions and stay in-process; caps, redaction and the result
-      // shape stay here. The parser itself never honors a mid-parse abort either, so checking the
-      // signal before and after preserves the existing observable behavior.
+      // Offload is decided per parser (plan 265 Task 10): only a built-in parser carries the pool
+      // mark, so a package-built reader offloads its PDF/Office parsers, while host-supplied and OCR
+      // parsers (functions, or network-bound) stay in-process. Caps, redaction and the result shape
+      // stay here. On the pool the call's signal and `extractTimeoutMs` terminate a stuck parse.
       let result: Omit<DocumentReaderResult, "format">;
+      const poolFormat = poolFormatOf(parser);
       if (
-        usesDefaultParsers &&
+        poolFormat !== undefined &&
         shouldOffloadToPool({
           inputBytes: input.buffer.byteLength,
           resultValues: 1 + maxPages * 4,
@@ -135,10 +144,10 @@ export async function createDocumentReader(options: CreateDocumentReaderOptions 
         })
       ) {
         try {
-          result = await runInPool({
-            kind: "document.extract",
-            payload: { format: parser.format, bytes: input.buffer, maxPages, maxTextBytes },
-          });
+          result = await runInPool(
+            { kind: "document.extract", payload: { format: poolFormat, bytes: input.buffer, maxPages, maxTextBytes } },
+            { ...(input.signal ? { signal: input.signal } : {}), timeoutMs: extractTimeoutMs },
+          );
         } catch (error) {
           throw reviveWorkerTaskError(error, [DocumentReaderError, DocumentsCapError, DocumentsParseError]) ?? error;
         }

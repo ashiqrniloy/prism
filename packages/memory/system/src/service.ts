@@ -1,12 +1,13 @@
 /**
  * The `memory.system` service (design §6): one entry point other packages and hosts reach the memory system through.
- * `status()`, `setScope()` (plan 218 Task 1), `endEpisode()` and `rehearse()` (plan 219 Task 2) answer now; `sleep`
- * (plan 221) is declared and rejects with `not_available_yet` until its plan lands.
+ * `status()`, `setScope()` (plan 218 Task 1), `endEpisode()` and `rehearse()` (plan 219 Task 2), and `sleep()` (plan 221
+ * Task 2).
  */
 import type { SessionContext } from "@arnilo/prism";
 import { type MemorySystemComponents, MemorySystemError } from "./components.js";
 import type { SessionTiers } from "./session/setup.js";
 import type { RehearsalReport } from "./session/types.js";
+import type { SleepOptions, SleepReport } from "./sleep/index.js";
 
 export const MEMORY_SYSTEM_SERVICE = "memory.system";
 
@@ -37,18 +38,22 @@ export interface MemorySystemService {
   endEpisode(session: SessionContext): Promise<RehearsalReport | undefined>;
   /** One Rehearsal pass now. Rejects with `component_off` unless `stm`, `rehearsal` and `ltm` are on. */
   rehearse(session: SessionContext): Promise<RehearsalReport>;
-  /** Runs an offline consolidation pass. Plan 221. */
-  sleep(...args: readonly unknown[]): Promise<never>;
+  /**
+   * One offline Sleep pass (plan 221 Task 2), the same run as `memory:sleep`: it emits `memory.sleep.completed` and
+   * answers the report. Rejects with `component_off` unless `ltm` and `sleep` are on, and with `sleep_in_progress`
+   * when another run holds every requested scope. It needs no session.
+   */
+  sleep(options?: SleepOptions): Promise<SleepReport>;
 }
 
-const notYet = (method: string, plan: number) => async (): Promise<never> => {
-  throw new MemorySystemError("not_available_yet", `memory.system ${method} arrives with plan ${plan}`);
-};
-
-/** `tiers` answers once the session tiers' setup has run; it is absent while `stm` is off. */
+/**
+ * `tiers` answers once the session tiers' setup has run; it is absent while `stm` is off. `sleep` answers once long-term
+ * memory set up with the `sleep` component on.
+ */
 export function createMemorySystemService(
   components: MemorySystemComponents,
   tiers: () => SessionTiers | undefined = () => undefined,
+  sleep: () => ((options?: SleepOptions) => Promise<SleepReport>) | undefined = () => undefined,
 ): MemorySystemService {
   const status: MemorySystemStatus = Object.freeze({ components: Object.freeze({ ...components }) });
   return Object.freeze({
@@ -71,6 +76,10 @@ export function createMemorySystemService(
       if (!current?.rehearse) throw new MemorySystemError("component_off", "memory.system rehearse needs the rehearsal component");
       return current.rehearse(session);
     },
-    sleep: notYet("sleep", 221),
+    async sleep(options?: SleepOptions): Promise<SleepReport> {
+      const run = sleep();
+      if (!run) throw new MemorySystemError("component_off", "memory.system sleep needs the ltm and sleep components");
+      return run(options);
+    },
   });
 }

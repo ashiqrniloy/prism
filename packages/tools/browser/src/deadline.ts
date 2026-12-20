@@ -4,6 +4,8 @@
  * session's queue forever.
  */
 
+import { BrowserError } from "./errors.js";
+
 export type DeadlineReason = "timeout" | "abort";
 
 /**
@@ -63,4 +65,13 @@ export function withDeadline<T>(
       (error: unknown) => finish(() => reject(error)),
     );
   });
+}
+
+/** A caller's `timeoutMs`, or `hard` when unset; outside 1..`hard` is refused, never clamped silently. */
+export function clampTimeout(value: number | undefined, hard: number): number {
+  if (value === undefined) return hard;
+  if (!Number.isSafeInteger(value) || value < 1 || value > hard) {
+    throw new BrowserError("ERR_PRISM_BROWSER_LIMIT", `timeoutMs must be 1..${hard}`);
+  }
+  return value;
 }

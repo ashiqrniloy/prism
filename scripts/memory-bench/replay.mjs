@@ -45,6 +45,7 @@ import {
   ONTOLOGY_SETTLE_MS,
   ontologyCounts,
 } from "./ontology-arm.mjs";
+import { toolResultHitIds } from "./recall-page.mjs";
 import { refOf } from "./run.mjs";
 import { createBaselineRuntime, mem0Settings } from "./work-outcome/baseline-arms.mjs";
 
@@ -744,9 +745,7 @@ export function mockProvider(state) {
           ...new Set(
             request.messages
               .flatMap((m) => (Array.isArray(m.content) ? m.content : []))
-              .flatMap((block) =>
-                block.type === "tool_result" && Array.isArray(block.result?.hits) ? block.result.hits.map((hit) => hit.id) : [],
-              )
+              .flatMap((block) => (block.type === "tool_result" ? toolResultHitIds(block) : []))
               .filter((id) => typeof id === "string"),
           ),
         ].slice(0, 8);
@@ -1695,6 +1694,8 @@ export async function replay(question, options, providers, state) {
           ...(tempRoot ? { tools: { root: tempRoot } } : {}),
           ...config.fabric,
         },
+        // Plan 221 Task 2: the maintain-then-answer arm's pass is Sleep's `forget` job.
+        ...(options.maintainBeforeAnswer ? { sleep: {} } : {}),
       }),
     );
   }
@@ -1832,9 +1833,8 @@ export async function replay(question, options, providers, state) {
           for (const message of request.messages)
             for (const block of message.content ?? []) {
               if (block.type !== "tool_result" || !block.name?.startsWith("memory.")) continue;
-              for (const note of [...(block.result?.hits ?? []), ...(block.result?.notes ?? [])]) {
-                if (typeof note.id === "string") recordRecalled([note.id]);
-              }
+              for (const note of block.result?.notes ?? []) if (typeof note.id === "string") recordRecalled([note.id]);
+              recordRecalled(toolResultHitIds(block));
               if (block.name === "memory.read" && typeof block.result?.text === "string") {
                 const id = readNoteId(block.result, knownNotes);
                 if (id && knownNotes.has(id)) recordRecalled([id]);
@@ -1989,10 +1989,11 @@ export async function replay(question, options, providers, state) {
     }
     session = await agent.session({ id: sessionId, create: true });
     parentId = session.leafId;
-    // Plan 210 Task 5: the maintain-then-answer arm runs one product maintenance pass before the answer.
+    // Plan 210 Task 5: the maintain-then-answer arm runs one product forgetting pass (Sleep's `forget` job) before the answer.
     if (options.maintainBeforeAnswer && usesFabric) {
-      const maintained = await agent.commands.run("memory:maintain", {}, { session });
-      if (maintained?.ok !== true) throw new Error(`MemoryBenchMaintain:${String(maintained?.reason ?? "failed")}`);
+      const slept = await agent.commands.run("memory:sleep", { jobs: ["forget"] }, { session });
+      if (slept?.ok !== true) throw new Error(`MemoryBenchMaintain:${String(slept?.reason ?? "failed")}`);
+      const maintained = slept.jobs?.forget?.detail ?? {};
       state.maintain = {
         archived: Number(maintained.archived ?? 0),
         evicted: Number(maintained.evicted ?? 0),

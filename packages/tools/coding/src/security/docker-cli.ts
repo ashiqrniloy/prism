@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import { access } from "node:fs/promises";
 import { isAbsolute } from "node:path";
+import { redactSecrets } from "@arnilo/prism";
 
 const DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 
@@ -64,14 +65,8 @@ export async function assertAbsoluteExecutable(path: string, label: string): Pro
 export function createSecretRedactor(secrets: readonly string[] = []): (text: string) => string {
   const needles = secrets.filter((s) => s.length > 0);
   if (needles.length === 0) return (text) => text;
-  return (text: string): string => {
-    let out = text;
-    for (const secret of needles) {
-      if (!secret) continue;
-      out = out.split(secret).join("[REDACTED]");
-    }
-    return out;
-  };
+  // The kernel rule: longest secret first, short secrets only as whole tokens.
+  return (text: string): string => redactSecrets(text, needles);
 }
 
 /** Spawn the host Docker CLI with an argument array. Never uses a shell. */

@@ -1,6 +1,6 @@
+import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { Duplex } from "node:stream";
-import { describe, it } from "bun:test";
 import {
   askEveryTool,
   createAgent,
@@ -12,23 +12,23 @@ import {
   type SessionStore,
   toolCallContent,
 } from "@arnilo/prism";
-import { createMemoryCheckpointStore, createMemoryLeaseStore } from "../memory-stores.js";
 import { providerPackage } from "@arnilo/prism/provider-kit";
 import {
+  CHANNEL_AUTHORIZE_REQUIRED_CODE,
+  CHANNEL_TOKEN_LITERAL_CODE,
   type ChannelAuthorization,
   type ChannelAuthorizeInput,
   ChannelAuthorizeRequiredError,
-  CHANNEL_AUTHORIZE_REQUIRED_CODE,
   ChannelTokenLiteralError,
-  CHANNEL_TOKEN_LITERAL_CODE,
   channelHostUi,
-  createChannelPairingStore,
-  connectTelegram,
   connectSignal,
+  connectTelegram,
+  createChannelPairingStore,
   resolveChannelSecretRef,
   type SignalConnectOptions,
   type TelegramConnectOptions,
 } from "../index.js";
+import { createMemoryCheckpointStore, createMemoryLeaseStore } from "../memory-stores.js";
 import { createTelegramWebhookHandler, type TelegramAdapterOptions, type TelegramWebhookHandlerOptions } from "../telegram.js";
 
 /** Plan 248 Task 1: connect* requires `authorize`; this grants each sender its own verified user identity. */
@@ -132,6 +132,7 @@ function defaultSignalHandler(request: RpcRequest, socket: FakeSignalSocket): vo
 
 const SIGNAL_ACCOUNT = "+15550001111";
 const SIGNAL_SENDER_UUID = "11111111-2222-4333-8444-555555555555";
+const SIGNAL_POLICY = { acceptableUse: "operator_approved", gplDistribution: "operator_approved", termsVersion: "current" } as const;
 
 let signalTimestamp = 1693064367769;
 
@@ -196,7 +197,7 @@ describe("plan 248 Task 1: Telegram and Signal are closed by default", () => {
     });
     try {
       const request = forgedUpdate();
-      const response = (await handle.handle(request)) as Response;
+      const response = (await handle.handleRequest(request)) as Response;
       assert.equal(response.status, 401);
       assert.equal(request.bodyUsed, false);
       await handle.drain();
@@ -220,10 +221,12 @@ describe("plan 248 Task 1: Telegram and Signal are closed by default", () => {
       authorize: allowSender,
     });
     try {
-      const wrong = (await handle.handle(forgedUpdate({ "x-telegram-bot-api-secret-token": "wrong" }))) as Response;
+      const wrong = (await handle.handleRequest(forgedUpdate({ "x-telegram-bot-api-secret-token": "wrong" }))) as Response;
       assert.notEqual(wrong.status, 200);
       assert.notEqual(wrong.status, 204);
-      const response = (await handle.handle(forgedUpdate({ "x-telegram-bot-api-secret-token": "signed-webhook-secret" }))) as Response;
+      const response = (await handle.handleRequest(
+        forgedUpdate({ "x-telegram-bot-api-secret-token": "signed-webhook-secret" }),
+      )) as Response;
       assert.ok(response.status === 200 || response.status === 204, `status ${response.status}`);
       await handle.drain();
       assert.equal(calls.count, 1);
@@ -297,10 +300,10 @@ describe("connectTelegram and connectSignal host bindings", () => {
       fetch: mockFetch,
     });
 
-    const adm1 = await handle.handle(telegramMessage(1, "message 1"));
+    const adm1 = await handle.handleVerified(telegramMessage(1, "message 1"));
     assert.ok(adm1);
     await handle.drain();
-    const adm2 = await handle.handle(telegramMessage(2, "message 2"));
+    const adm2 = await handle.handleVerified(telegramMessage(2, "message 2"));
     assert.ok(adm2);
     await handle.drain();
 
@@ -363,7 +366,7 @@ describe("connectTelegram and connectSignal host bindings", () => {
       fetch: mockFetch,
     });
 
-    await handle.handle(telegramMessage(1, "trigger tool"));
+    await handle.handleVerified(telegramMessage(1, "trigger tool"));
     await handle.drain();
     assert.equal(calls.tool, 0, "gated tool did not execute yet");
     assert.equal(sent.length, 1);
@@ -378,7 +381,7 @@ describe("connectTelegram and connectSignal host bindings", () => {
     const allowData = allowBtn.callback_data;
 
     // Send allow callback query
-    await handle.handle(telegramCallbackQuery(2, allowData, 202));
+    await handle.handleVerified(telegramCallbackQuery(2, allowData, 202));
     await handle.drain();
     assert.equal(calls.tool, 1, "tool executed exactly once upon approval");
     assert.equal(sent.length, 2);
@@ -446,7 +449,7 @@ describe("connectTelegram and connectSignal host bindings", () => {
       fetch: mockFetch1,
     });
 
-    await handle1.handle(telegramMessage(1, "trigger tool"));
+    await handle1.handleVerified(telegramMessage(1, "trigger tool"));
     await handle1.drain();
     const replyMarkup = sent1[0]?.body.reply_markup as
       | { inline_keyboard?: Array<Array<{ text: string; callback_data: string }>> }
@@ -478,7 +481,7 @@ describe("connectTelegram and connectSignal host bindings", () => {
     });
 
     // Deliver approval to rebuilt connection
-    await handle2.handle(telegramCallbackQuery(2, allowData, 202));
+    await handle2.handleVerified(telegramCallbackQuery(2, allowData, 202));
     await handle2.drain();
     assert.equal(calls.tool, 1, "tool runs once after restart");
     assert.equal(sent2[0]?.body.text, "answer after restart");
@@ -531,7 +534,7 @@ describe("connectTelegram and connectSignal host bindings", () => {
       fetch: mockFetch,
     });
 
-    await handle.handle(telegramMessage(1, "trigger tool"));
+    await handle.handleVerified(telegramMessage(1, "trigger tool"));
     await handle.drain();
     const replyMarkup = sent[0]?.body.reply_markup as
       | { inline_keyboard?: Array<Array<{ text: string; callback_data: string }>> }
@@ -542,7 +545,7 @@ describe("connectTelegram and connectSignal host bindings", () => {
     const allowData = allowBtn.callback_data;
 
     // Foreign user (999 instead of 202) attempts approval
-    const result = await handle.handle(telegramCallbackQuery(2, allowData, 999));
+    const result = await handle.handleVerified(telegramCallbackQuery(2, allowData, 999));
     await handle.drain();
     assert.deepEqual(result, { status: "denied", reason: "rejected" });
     assert.equal(calls.tool, 0, "foreign user decision is rejected and tool never runs");
@@ -576,6 +579,7 @@ describe("connectTelegram and connectSignal host bindings", () => {
       async () => {
         await connectSignal(dummyAgent, {
           authorize: allowSender,
+          policy: SIGNAL_POLICY,
           account: "+15551234567",
           socketPath: "/tmp/fake.sock",
         });
@@ -628,8 +632,6 @@ describe("connectTelegram and connectSignal host bindings", () => {
           botToken: async () => "t",
           ...literal,
           admit: async () => ({ status: "duplicate" }) as never,
-          leases: createMemoryLeaseStore(),
-          cursorOwnership: { tenantId: "t", accountId: "a", userId: "u" },
         }),
       /secret source, not a literal/,
     );
@@ -671,7 +673,7 @@ describe("connectTelegram and connectSignal host bindings", () => {
       fetch: mockFetch,
     });
 
-    await handle.handle(telegramMessage(1, "trigger"));
+    await handle.handleVerified(telegramMessage(1, "trigger"));
     await handle.drain();
     assert.equal(sent.length, 1);
     const replyText = String(sent[0]?.body.text);
@@ -725,6 +727,7 @@ describe("connectTelegram and connectSignal host bindings", () => {
 
     const handle = await connectSignal(agent, {
       authorize: allowSender,
+      policy: SIGNAL_POLICY,
       account: "env:TEST_SIGNAL_ACCOUNT",
       socketPath: "/run/prism/signal.sock",
       connect: () => {
@@ -736,14 +739,14 @@ describe("connectTelegram and connectSignal host bindings", () => {
     await handle.start();
 
     // Turn 1: normal turn
-    await handle.handle(signalDirectMessage("hello turn 1"));
+    await handle.handleVerified(signalDirectMessage("hello turn 1"));
     await handle.drain();
     const sends1 = socket.requests.filter((r) => r.method === "send");
     assert.equal(sends1.length, 1);
     assert.equal(sends1[0]?.params?.message, "first signal answer");
 
     // Turn 2: gated tool turn
-    await handle.handle(signalDirectMessage("trigger gated tool"));
+    await handle.handleVerified(signalDirectMessage("trigger gated tool"));
     await handle.drain();
     const sends2 = socket.requests.filter((r) => r.method === "send");
     assert.equal(sends2.length, 2);
@@ -754,7 +757,7 @@ describe("connectTelegram and connectSignal host bindings", () => {
     const token = match[1];
 
     // Approve the gated tool
-    await handle.handle(signalDirectMessage(`/approve ${token}`));
+    await handle.handleVerified(signalDirectMessage(`/approve ${token}`));
     await handle.drain();
     assert.equal(calls.tool, 1, "tool runs once upon /approve in Signal");
     const sends3 = socket.requests.filter((r) => r.method === "send");
@@ -794,6 +797,7 @@ it("signal_host_ui_confirm_select_input_notify_use_paired_replies_without_model_
   await pairs.consume({ ...ownership, connectionId: "signal-default", token: pair.token });
   const connection = await connectSignal(agent, {
     account: "env:TEST_SIGNAL_UI_ACCOUNT",
+    policy: SIGNAL_POLICY,
     socketPath: "/run/prism/signal.sock",
     checkpoints,
     authorize: (input) =>
@@ -818,7 +822,7 @@ it("signal_host_ui_confirm_select_input_notify_use_paired_replies_without_model_
     await ready(1);
     const command = /Reply (\/answer [A-Za-z0-9_-]{43} 0)/.exec(latest())?.[1];
     assert.ok(command);
-    assert.deepEqual(await connection.handle(signalDirectMessage(command)), { status: "accepted" });
+    assert.deepEqual(await connection.handleVerified(signalDirectMessage(command)), { status: "accepted" });
     assert.deepEqual(await confirm, { status: "answered", value: true });
     const select = ui.request({
       kind: "select",
@@ -830,12 +834,12 @@ it("signal_host_ui_confirm_select_input_notify_use_paired_replies_without_model_
     });
     await ready(2);
     const selectToken = /\/answer ([A-Za-z0-9_-]{43})/.exec(latest())?.[1];
-    await connection.handle(signalDirectMessage(`/answer ${selectToken} 1`));
+    await connection.handleVerified(signalDirectMessage(`/answer ${selectToken} 1`));
     assert.deepEqual(await select, { status: "answered", value: "b" });
     const input = ui.request({ kind: "input", title: "Enter text" });
     await ready(3);
     const inputToken = /\/answer ([A-Za-z0-9_-]{43})/.exec(latest())?.[1];
-    await connection.handle(signalDirectMessage(`/answer ${inputToken} private signal answer`));
+    await connection.handleVerified(signalDirectMessage(`/answer ${inputToken} private signal answer`));
     assert.deepEqual(await input, { status: "answered", value: "private signal answer" });
     assert.deepEqual(await ui.request({ kind: "notify", level: "info", message: "<b>plain</b>" }), {
       status: "answered",
@@ -850,7 +854,7 @@ it("signal_host_ui_confirm_select_input_notify_use_paired_replies_without_model_
     assert.equal(latest().length, 2000, "a full-sized request is one Signal message");
     const boundaryToken = /\/answer ([A-Za-z0-9_-]{43})/.exec(latest())?.[1];
     assert.ok(boundaryToken);
-    await connection.handle(signalDirectMessage(`/answer ${boundaryToken} 0`));
+    await connection.handleVerified(signalDirectMessage(`/answer ${boundaryToken} 0`));
     assert.equal((await boundary).status, "answered");
     assert.deepEqual(await ui.request({ kind: "confirm", title: `${title}x` }), { status: "unavailable" });
     await ready(5);

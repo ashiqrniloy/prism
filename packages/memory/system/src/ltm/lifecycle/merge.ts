@@ -4,10 +4,10 @@
  * `create.ts` only performs the writes the plan names.
  */
 
-import { lexicalDice, analyzeLexical } from "@arnilo/prism-memory-system/core";
+import { analyzeLexical, lexicalDice } from "@arnilo/prism-memory-system/core";
 import { unionStrings } from "../consolidate.js";
 import { mergeNoteLinks } from "../links.js";
-import type { MemoryNoteLink, MemoryNoteMetadata, MemoryNotePromotionStamp } from "../types.js";
+import { MAX_MERGED_FROM, type MemoryNoteLink, type MemoryNoteMetadata, type MemoryNotePromotionStamp } from "../types.js";
 import { type CapacityNote, compareNotes } from "./capacity.js";
 import { MAX_USE_EVENTS, type MemoryNoteUseEvent, readUseEvents } from "./events.js";
 import { type StorageWeights, storageStrength } from "./strength.js";
@@ -34,7 +34,11 @@ function scopeIdentity(note: CapacityNote): string {
  * duplicate: an episode is an immutable record of what happened, not a note that can repeat.
  */
 function mergeable(note: CapacityNote): boolean {
-  return note.text !== undefined && note.metadata.pinned !== true && note.metadata.kind !== "episode";
+  // A flagged note (a trust class, or a refused source) neither absorbs nor is absorbed: it could otherwise retire a
+  // clean note it holds every term of (plan 221 Task 7 follow-up 3), as Sleep's `conflicts` already skips it.
+  return (
+    note.text !== undefined && note.metadata.pinned !== true && note.metadata.kind !== "episode" && (note.metadata.flags?.length ?? 0) === 0
+  );
 }
 
 function byStrength(notes: readonly CapacityNote[], weights?: StorageWeights) {
@@ -45,8 +49,19 @@ function byStrength(notes: readonly CapacityNote[], weights?: StorageWeights) {
 }
 
 /**
- * Duplicate groups: notes of one kind in one scope with an equal `key`, or with term-set Dice at or
- * above `duplicateDice`. The survivor is the note with the higher storage strength; the rest fold in.
+ * True when every term of `inner` is also in `outer`: archiving `inner` into `outer` loses no term. Close Dice alone
+ * is not enough: "Keep the A renderer small" and "Keep the B renderer small" share all but their subject (plan 221
+ * Task 7, gate M-5).
+ */
+export function termsWithin(inner: ReadonlySet<string>, outer: ReadonlySet<string>): boolean {
+  for (const term of inner) if (!outer.has(term)) return false;
+  return true;
+}
+
+/**
+ * Duplicate groups: notes of one kind in one scope with an equal `key`, or keyless notes with term-set Dice at or
+ * above `duplicateDice` whose terms one holds all of the other's. The survivor is the note with the higher storage
+ * strength; a keyless note folds in only when the survivor holds all its terms.
  * One note joins at most one group, so the pass never archives a note into another that just left.
  */
 export function duplicateGroups(
@@ -79,11 +94,17 @@ export function duplicateGroups(
     const peers = alive().filter(
       (other) => other.id !== note.id && scopeIdentity(other) === scopeIdentity(note) && other.metadata.key === undefined,
     );
-    const similar = peers.filter((other) => lexicalDice(analyzeLexical(note.text!), analyzeLexical(other.text!)) >= dice);
+    const terms = analyzeLexical(note.text!);
+    const similar = peers.filter((other) => {
+      const theirs = analyzeLexical(other.text!);
+      return lexicalDice(terms, theirs) >= dice && (termsWithin(terms, theirs) || termsWithin(theirs, terms));
+    });
     if (similar.length === 0) continue;
-    const members = [note, ...similar];
-    const [survivor, ...others] = byStrength(members, options.weights);
-    for (const member of members) grouped.add(member.id);
+    const [survivor, ...rest] = byStrength([note, ...similar], options.weights);
+    const kept = analyzeLexical(survivor!.text!);
+    const others = rest.filter((other) => termsWithin(analyzeLexical(other.text!), kept));
+    if (others.length === 0) continue;
+    for (const member of [survivor!, ...others]) grouped.add(member.id);
     groups.push({ survivor: survivor!, others });
   }
   return groups;
@@ -97,8 +118,15 @@ function bestPromotion(notes: readonly MemoryNoteMetadata[]): MemoryNotePromotio
   return best;
 }
 
-/** The survivor keeps its own claims (text, key, scope) and inherits everything the others learned. */
-export function mergedMetadata(survivor: MemoryNoteMetadata, others: readonly MemoryNoteMetadata[]): MemoryNoteMetadata {
+/**
+ * The survivor keeps its own claims (text, key, scope) and inherits everything the others learned. With `otherIds`
+ * (Sleep's duplicates, plan 221 Task 3) it also records the lineage: `mergedFrom` gains those ids and theirs.
+ */
+export function mergedMetadata(
+  survivor: MemoryNoteMetadata,
+  others: readonly MemoryNoteMetadata[],
+  otherIds?: readonly string[],
+): MemoryNoteMetadata {
   const sorted = [survivor, ...others];
   const uses = sorted
     .flatMap((note) => readUseEvents(note.uses) ?? [])
@@ -122,8 +150,15 @@ export function mergedMetadata(survivor: MemoryNoteMetadata, others: readonly Me
   const sourceEntryIds = sorted.reduce<readonly string[] | undefined>((all, note) => unionStrings(all, note.sourceEntryIds), undefined);
   const { mergedInto: _mergedInto, ...base } = survivor;
   const promotion = bestPromotion(sorted);
+  const mergedFrom =
+    otherIds === undefined
+      ? survivor.mergedFrom
+      : [...new Set([...(survivor.mergedFrom ?? []), ...others.flatMap((note) => note.mergedFrom ?? []), ...otherIds])].slice(
+          -MAX_MERGED_FROM,
+        );
   return {
     ...base,
+    ...(mergedFrom === undefined || mergedFrom.length === 0 ? {} : { mergedFrom }),
     ...(keywords === undefined ? {} : { keywords }),
     ...(tags === undefined ? {} : { tags }),
     ...(links === undefined ? {} : { links }),

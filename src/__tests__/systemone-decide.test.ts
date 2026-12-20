@@ -171,3 +171,43 @@ describe("@arnilo/prism/provider-kit (systemone decide)", () => {
     assert.throws(() => provider(impl, { path: "v1/systemone" }), /must start with/);
   });
 });
+
+describe("@arnilo/prism/provider-kit (systemone credential abort, plan 257 Task 4)", () => {
+  const stalled = (fetchImpl: typeof fetch) =>
+    createSystemOneDecisionProvider({
+      id: "typesafe",
+      label: "TypeSafe Jev",
+      baseUrl: "https://api.typesafe.ai",
+      apiKey: () => new Promise<string>(() => {}),
+      fetch: fetchImpl,
+      maxRetries: 0,
+      models: [TEXT_MODEL, IMAGE_MODEL],
+    });
+
+  it("systemone_stalled_key_is_aborted", async () => {
+    const { impl, calls } = fakeFetch(() => jsonResponse(DECIDE_RESPONSE));
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new Error("turn aborted")), 10);
+    const request = {
+      ...generateRequest(TEXT_MODEL, [{ role: "user", content: [{ type: "text", text: "ticket" }] }]),
+      signal: controller.signal,
+    };
+    const events = await collect(stalled(impl).generate(request));
+    const error = events.find((event) => event.type === "error");
+    assert.ok(error && error.type === "error");
+    assert.match(error.error.message, /turn aborted/);
+    assert.equal(calls.length, 0);
+  });
+
+  it("systemone_decisions_stalled_key_is_aborted", async () => {
+    const { impl, calls } = fakeFetch(() => jsonResponse(DECIDE_RESPONSE));
+    const controller = new AbortController();
+    const reason = new Error("decision aborted");
+    setTimeout(() => controller.abort(reason), 10);
+    await assert.rejects(
+      stalled(impl).decisions!().decide({ model: "jev-latest", state: "ticket", questions: QUESTIONS, signal: controller.signal }),
+      (error) => error === reason,
+    );
+    assert.equal(calls.length, 0);
+  });
+});

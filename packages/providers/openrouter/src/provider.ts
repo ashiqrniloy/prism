@@ -2,13 +2,12 @@ import type { JsonObject, ModelProvider, ProviderRequest, Usage } from "@arnilo/
 import {
   createRoutedProvider,
   mapOpenAIChatUsage,
-  parseRetryAfterMs,
-  providerHttpError,
   type ProviderTransportConfig,
-  resolveReasoningObject,
+  providerHttpErrorMapper,
   type RoutedProviderRoute,
-  sanitizeCacheKey,
+  resolveReasoningObject,
   type SecretSource,
+  sanitizeCacheKey,
 } from "@arnilo/prism/provider-kit";
 import { OPENROUTER_DEFAULT_BASE_URL } from "./models.js";
 
@@ -58,20 +57,25 @@ export function mapOpenRouterUsage(raw: unknown, chunk?: JsonObject): Usage | un
   };
 }
 
+const OPENROUTER_POLICY_HINT =
+  "Check the account free-model privacy setting and routing.data_collection (or routing.zdr); no endpoint satisfies this policy. ";
+/** The data-policy hint replaces any status hint: no endpoint satisfies the routing policy. */
+const policyOr = (fallback: string) => (body: string) =>
+  /data.policy|privacy|data.collection/i.test(body) ? OPENROUTER_POLICY_HINT : fallback;
+
+const OPENROUTER_HTTP_ERROR = providerHttpErrorMapper({
+  name: "OpenRouter",
+  hints: {
+    401: policyOr("Check the OPENROUTER_API_KEY ref and API key permissions. "),
+    402: policyOr("Add OpenRouter credits or increase the key budget. "),
+    // The shared classifier recognizes quota text; OpenRouter calls it the free daily limit.
+    429: (body) => policyOr("")(body) + (/daily|per.day/i.test(body) ? "Daily quota exhausted. " : ""),
+    default: policyOr(""),
+  },
+});
+
 export function mapOpenRouterHttpError(response: Response, bodyText: string, secrets: readonly (string | undefined)[]): Error {
-  let hint = "";
-  if (response.status === 401) hint = "Check the OPENROUTER_API_KEY ref and API key permissions. ";
-  if (response.status === 402) hint = "Add OpenRouter credits or increase the key budget. ";
-  if (/data.policy|privacy|data.collection/i.test(bodyText))
-    hint = "Check the account free-model privacy setting and routing.data_collection (or routing.zdr); no endpoint satisfies this policy. ";
-  // The shared classifier recognizes quota text; OpenRouter calls it the free daily limit.
-  if (response.status === 429 && /daily|per.day/i.test(bodyText)) hint += "Daily quota exhausted. ";
-  return providerHttpError(
-    "OpenRouter",
-    { status: response.status, code: response.status, retryAfterMs: parseRetryAfterMs(response.headers) },
-    hint + bodyText,
-    secrets,
-  );
+  return OPENROUTER_HTTP_ERROR(response, bodyText, secrets);
 }
 
 export function createOpenRouterProvider(options: OpenRouterProviderOptions = {}): ModelProvider {

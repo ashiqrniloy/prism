@@ -29,6 +29,8 @@ import { createMarkdownMemoryStores } from "@arnilo/prism-memory-system/core/fab
 import memorySystem, { createMemory, MEMORY_SKILL_ACCEPT_SERVICE, type MemorySkillAcceptHandler } from "../../index.js";
 import { resolveMemoryFabricConfig } from "../../ltm/config.js";
 import { stepOutcomePatterns } from "../../ltm/delivery/procedures.js";
+import { fixProcedureFromSteps } from "../../ltm/fix-procedures.js";
+import { TRANSCRIPT_SIGNAL_PATTERNS } from "../../ltm/transcript-signals.js";
 import { parseMemoryNoteMetadata } from "../../ltm/types.js";
 
 const dirs: string[] = [];
@@ -374,7 +376,78 @@ describe("procedure writers end to end (plan 220.1 Task 3)", () => {
     );
     const written = await note(w, (kind, text) => kind === "procedure" && text.startsWith("Runner config missing"));
     expect(written!.metadata.generated?.by).toBe("rehearsal");
+    // Plan 220.1 Task 12.5: the same failure's deterministic candidate shares the key, and Rehearsal's richer note replaces it.
+    expect(written!.metadata.key).toMatch(/^fix-[0-9a-f]{12}$/);
+    expect((await note(w, (kind, text) => kind === "procedure" && text.startsWith("When `npm test` fails")))?.status).not.toBe("candidate");
     await verifyAndDeliver(w, (kind, text) => kind === "procedure" && text.startsWith("Runner config missing"));
+  });
+
+  // Plan 220.1 Task 12.5: a failed-then-passed run in the step trace is a procedure candidate, with no model call.
+  const fixSession = (w: World, id: string) =>
+    runSession(w, id, [
+      { user: "Make the tests pass", steps: [bash("npm test", "b1"), bash("npm run setup", "b2"), bash("npm test", "b3"), "Fixed."] },
+    ]);
+  const isFix = (kind: string, text: string) => kind === "procedure" && text.startsWith("When `npm test` fails");
+
+  it("verified_success_writes_one_procedure_candidate", async () => {
+    const w = await world({ lessons: { nudge: false } });
+    await fixSession(w, "s1");
+    const written = await note(w, isFix);
+    expect(written).toMatchObject({ status: "candidate" });
+    expect(written!.metadata.generated?.by).toBe("host");
+    expect(written!.metadata.key).toMatch(/^fix-[0-9a-f]{12}$/);
+    expect(written!.metadata.procedure?.when).toEqual({ tool: "bash" });
+    expect(written!.metadata.procedure?.steps).toEqual(["bash `npm run setup`", "Re-run `npm test`; it passes"]);
+    expect(written!.metadata.tags).toEqual([`failure:${written!.metadata.key!.slice(4)}`]);
+  });
+
+  it("repeated_success_updates_not_duplicates", async () => {
+    const w = await world({ lessons: { nudge: false } });
+    await fixSession(w, "s1");
+    const first = await note(w, isFix);
+    await fixSession(w, "s2");
+    const second = await note(w, isFix);
+    expect(second!.id).toBe(first!.id);
+    expect(second!.metadata.procedure).toMatchObject({ successes: 1 });
+    // A retry with nothing between the failure and the pass teaches nothing: no procedure.
+    expect(
+      fixProcedureFromSteps(
+        [
+          { tool: "bash", argument: "npm test", outcome: "error", error: "boom", signature: "0123456789ab", entryId: "e1" },
+          { tool: "bash", argument: "npm test", outcome: "ok", entryId: "e2" },
+        ],
+        TRANSCRIPT_SIGNAL_PATTERNS.outcomes,
+      ),
+    ).toBeUndefined();
+  });
+
+  // Plan 220.1 Task 12.6: the default maturity rule (5 successes, 3 sessions, failure share at most 0.2) proposes the
+  // deterministic writer's procedure once it is verified by use; gate M-4.1's 0 proposals came from no procedure, not the rule.
+  it("mature_procedure_from_verified_successes_is_proposed", async () => {
+    const w = await world({ lessons: { nudge: false } });
+    await fixSession(w, "s1");
+    const id = (await note(w, isFix))!.id;
+    // The cue is the bash tool: the pointer shows after the first bash call; a candidate is read, a verified one delivered.
+    const reuse: Step[] = [
+      bash("npm run setup", "b1"),
+      (seen) => {
+        const pointer = POINTER.exec(seen)?.[1];
+        return pointer === undefined ? bash("npm test", "b2") : call("memory.read", { id: pointer }, "r1");
+      },
+      bash("npm test", "b3"),
+      "Done.",
+    ];
+    for (const sid of ["s2", "s3", "s4", "s5", "s6"]) await runSession(w, sid, [{ user: "Make the tests pass", steps: reuse }]);
+    const mature = await note(w, isFix);
+    expect(mature).toMatchObject({ id, status: "verified" });
+    expect(mature!.metadata.procedure!.successes ?? 0).toBeGreaterThanOrEqual(5);
+    const run = await session(w, "p1", []);
+    try {
+      const result = (await run.agent.commands.run("memory:skills:propose", {})) as JsonObject;
+      expect(JSON.stringify(result.proposals)).toContain(id);
+    } finally {
+      await run.close();
+    }
   });
 
   it("procedure_from_user_statement_end_to_end", async () => {

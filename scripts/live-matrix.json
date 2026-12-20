@@ -484,6 +484,22 @@
       "cost": "1-2 export requests to your own service."
     },
     {
+      "id": "work/gws-argv-live",
+      "package": "@arnilo/prism-tools/work",
+      "status": "active",
+      "source": "packages/tools/work/src/connectors/__tests__/gws-live.test.ts",
+      "command": "bun test --timeout=0 work/src/connectors/__tests__/gws-live.test.ts",
+      "cwd": "packages/tools",
+      "requires": [
+        "PRISM_LIVE_GWS",
+        "PRISM_LIVE_GWS_BIN",
+        "PRISM_LIVE_GWS_TO"
+      ],
+      "scope": "gws binary signed in to a throwaway Google test account; checks that `--name=value` carries a value starting with `-` (plan 265 Task 9).",
+      "cost": "1 Gmail send to the test account's own mailbox.",
+      "plan": "plans/265-Phase-21-Part-M-Work-OpenAPI-Computer-Use-And-Research-Drafts-That-Execute-Once-Honest-Failures-Pages-And-Queues-Bounded-Schemas-Device-Sessions-And-Per-Run-Repairs.md"
+    },
+    {
       "id": "coding-tools/docker-sandbox",
       "package": "@arnilo/prism-tools/coding",
       "status": "active",

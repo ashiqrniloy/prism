@@ -1,6 +1,6 @@
 /**
- * One maintenance pass (plan 188.4 Tasks 4-5): archive, capacity — in that
- * order, once per active scope.
+ * The forgetting pass (plan 188.4 Tasks 4-5; Sleep's `forget` job since plan 221 Task 2): archive, capacity — in that
+ * order, once per active scope. `memory:maintain` and `maintain()` are retired; Sleep is the only caller.
  *
  * The pass is where the lifecycle's slow work happens: no turn waits for it, nothing here runs on
  * the read path, and every step stops where the store says it cannot go.
@@ -15,8 +15,6 @@ import {
 import type { ResolvedLifecycleConfig } from "../config.js";
 import {
   estimateNoteTokens,
-  type MemoryFabricMaintainOptions,
-  type MemoryFabricMaintenanceReport,
   type MemoryFabricScopeBudget,
   type MemoryNoteMetadata,
   type MemoryNoteScope,
@@ -54,6 +52,24 @@ export interface MaintenanceDeps {
   readonly notify?: (message: string) => void;
   /** The process-wide scope ordinal, used when the store has no counter. */
   readonly clock?: () => number;
+}
+
+export interface ForgetPassOptions {
+  /** One resource id; the pass runs for that scope only. */
+  readonly scope?: string;
+  readonly signal?: AbortSignal;
+}
+
+/** What one forgetting pass changed. `scanned` counts the active notes it read. */
+export interface ForgetPassReport {
+  readonly archived: number;
+  /** Notes archived because a duplicate absorbed them. */
+  readonly merged: number;
+  /** Notes archived to bring a scope back inside its capacity budget. */
+  readonly evicted: number;
+  /** Scopes still over budget after eviction (every note left is pinned or holds storage strength). */
+  readonly overBudget: readonly MemoryFabricScopeBudget[];
+  readonly scanned: number;
 }
 
 interface ActiveRow {
@@ -120,7 +136,7 @@ async function capacityNotes(memory: Memory, rows: readonly ActiveRow[], signal?
 }
 
 /** The scope's own session ordinal, so an idle scope is never aged by another scope's work. */
-async function scopeClock(deps: MaintenanceDeps, memory: Memory): Promise<number> {
+export async function scopeClock(deps: MaintenanceDeps, memory: Memory): Promise<number> {
   const counter = deps.store?.scopeCounter;
   if (counter !== undefined) {
     const value = await counter.get({
@@ -195,14 +211,11 @@ async function enforceCapacity(
   return { merged, evicted, kept: live() };
 }
 
-export async function runMaintenance(
-  deps: MaintenanceDeps,
-  options: MemoryFabricMaintainOptions = {},
-): Promise<MemoryFabricMaintenanceReport> {
+export async function runMaintenance(deps: MaintenanceDeps, options: ForgetPassOptions = {}): Promise<ForgetPassReport> {
   const signal = options.signal;
   signal?.throwIfAborted();
   const scanMetadata = deps.store?.scanMetadata;
-  if (scanMetadata === undefined) throw new MemoryValidationError("maintenance requires scanMetadata");
+  if (scanMetadata === undefined) throw new MemoryValidationError("forgetting requires scanMetadata");
   const now = Date.now();
   const lifecycle = deps.lifecycle;
   const decision = {
@@ -212,17 +225,19 @@ export async function runMaintenance(
     .map((memory, index) => ({ memory, index }))
     .filter(({ memory }) => options.scope === undefined || memory.scope.resourceId === options.scope);
   if (options.scope !== undefined && targets.length === 0) {
-    throw new MemoryValidationError(`unknown maintenance scope: ${options.scope}`);
+    throw new MemoryValidationError(`unknown sleep scope: ${options.scope}`);
   }
 
   let archived = 0;
   let merged = 0;
   let evicted = 0;
+  let scanned = 0;
   const overBudget: MemoryFabricScopeBudget[] = [];
   for (const { memory, index } of targets) {
     const level: MemoryNoteScope = deps.levels[index] ?? "project";
     const clock = await scopeClock(deps, memory);
     const rows = await scanActiveRows(scanMetadata, { tenantId: memory.scope.tenantId, resourceId: memory.scope.resourceId }, signal);
+    scanned += rows.length;
     const survivors: ActiveRow[] = [];
     for (const row of rows) {
       // Metadata only: archiving never re-embeds and never sets `validTo`.
@@ -316,5 +331,5 @@ export async function runMaintenance(
     }
   }
 
-  return { archived, merged, evicted, overBudget };
+  return { archived, merged, evicted, overBudget, scanned };
 }

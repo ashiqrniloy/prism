@@ -98,6 +98,7 @@ export type {
   RagContextBuild,
   RagContextProviderOptions,
   RagContextResult,
+  RagContextTarget,
   RagHit,
   RagProvenance,
   RagScope,

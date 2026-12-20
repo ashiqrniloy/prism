@@ -7,7 +7,7 @@ import { mockProvider, providerDone, providerTextDelta, providerToolCall, toolCa
  * `exclusive` tool, a tool with no `effects`, or an unknown tool name stays serial, and
  * `tools.concurrency: 1` restores the 0.14.0 behavior. Imports only `@arnilo/prism` and
  * `@arnilo/prism/testing`. Network-free.
- * Run: npm run build:core && node examples/parallel-tools.ts
+ * Run: bun examples/parallel-tools.ts
  */
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));

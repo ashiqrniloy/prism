@@ -6,7 +6,7 @@ import compaction from "@arnilo/prism-extensions/compaction";
 import contextEngineering from "@arnilo/prism-extensions/context-engineering";
 import { contextFiles } from "@arnilo/prism-extensions/context-files";
 import { type HooksJsonConfig, hookCommandHash, hooksJson, parseHooksConfig } from "@arnilo/prism-extensions/hooks-json";
-import { toolsCoding } from "@arnilo/prism-tools/coding";
+import { type ToolsCodingConfig, toolsCoding } from "@arnilo/prism-tools/coding";
 import type { HostConfig, HostDeps } from "./config.js";
 import { hostPortOf, sessionLimitsConfig } from "./config.js";
 import { compactionTriggerFor, contextBudgetNotice, foldClearAtLeastTokensFor } from "./context-budgets.js";
@@ -61,7 +61,22 @@ export function hooksFromWorkspace(config: HostConfig) {
   return hooksJson({ ...trust, config: file as HooksJsonConfig });
 }
 
+/**
+ * The coding worker's `sandbox` / `e2b` package config. `approval: "auto"` without a sandbox runs every tool on the
+ * host unprompted, so it is refused unless the host config acknowledges it with `allowUnsandboxedAuto: true`.
+ */
+export function codingSandboxConfig(config: HostConfig): Pick<ToolsCodingConfig, "sandbox" | "e2b"> {
+  const sandbox = config.sandbox ?? "none";
+  if (config.approval === "auto" && sandbox === "none" && config.allowUnsandboxedAuto !== true) {
+    throw new HostStartError(
+      'approval "auto" runs every tool without a prompt; set sandbox, or set allowUnsandboxedAuto: true to accept that',
+    );
+  }
+  return { ...(sandbox === "none" ? {} : { sandbox }), ...(config.e2b === undefined ? {} : { e2b: config.e2b }) };
+}
+
 export async function createCodingWorker(config: HostConfig, deps: HostDeps = {}): Promise<Agent> {
+  const sandbox = codingSandboxConfig(config);
   const host = hostPortOf(deps);
   // One compaction system per agent (plan 218.3 Task 2): session memory, or LLM compaction with tool-result folding.
   const sessionCompaction = sessionMemoryCompacts(config);
@@ -82,7 +97,7 @@ export async function createCodingWorker(config: HostConfig, deps: HostDeps = {}
     ...(graduation === undefined ? {} : { skills: { dirs: [graduation.dir] } }),
     packages: [
       sqlitePackage(config.storePath),
-      toolsCoding({ root: config.workspace, principal: { id: "prism-agent" } }),
+      toolsCoding({ root: config.workspace, principal: { id: "prism-agent" }, ...sandbox }),
       approvalPackage({ mode: config.approval }),
       // Session memory is the default compaction system (plan 240 Task 6); `memory` adds long-term memory.
       ...memoryPackagesFor(config, config.models.coding),

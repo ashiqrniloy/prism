@@ -479,7 +479,7 @@ export interface ResolvedFabricExchangesOptions {
 }
 
 /** The preset names. A later name is additive; each one is a written contract (README `## Conversational preset`). */
-export type MemoryFabricPresetName = "conversational" | "coding";
+export type MemoryFabricPresetName = "conversational" | "coding" | "agent";
 
 /**
  * Bumped when a preset's contents change inside its contract (ranking, budgets, delivery, read path).
@@ -487,6 +487,7 @@ export type MemoryFabricPresetName = "conversational" | "coding";
  */
 export const CONVERSATIONAL_PRESET_REVISION = 2;
 export const CODING_PRESET_REVISION = 3;
+export const AGENT_PRESET_REVISION = 1;
 
 /** The `ltm` section of `@arnilo/prism-memory-system`'s `packageConfig`, validated. */
 export interface MemoryFabricConfig {
@@ -503,7 +504,7 @@ export interface MemoryFabricConfig {
   /**
    * Passive delivery. `priming` (plan 220 Task 5) gathers every priming mechanism: `directory` (the long-term memory
    * index in the prefix), `rules` (standing rules), `cues` (path cues), `inject` (the passive tail), `scope` (the scope
-   * pre-activation block, default on, `maxTokens` 400) and `exemplar` (one past successful episode as a pointer line,
+   * pre-activation block, default off, `maxTokens` 400 when on) and `exemplar` (one past successful episode as a pointer line,
    * default off). `priming: false` turns all of them off and sets the `priming` activation term to 0. The old top-level
    * `ltm.directory`, `ltm.rules`, `ltm.cues` and `ltm.inject` fail with `priming_fields_moved`.
    * `probation`: at most `maxNotes` (2)
@@ -687,7 +688,7 @@ const fabricConfigSchema: JsonSchema = {
   type: "object",
   additionalProperties: false,
   properties: {
-    preset: { enum: ["conversational", "coding"] },
+    preset: { enum: ["conversational", "coding", "agent"] },
     enabled: { type: "boolean", default: true },
     semantic: { type: "boolean", default: true },
     // Moved (plan 220 Task 5): any value reaches the resolver, which fails with `priming_fields_moved`.
@@ -1218,11 +1219,24 @@ const PRESETS: Readonly<Record<MemoryFabricPresetName, Readonly<MemoryFabricConf
     }),
     semantic: true,
   }),
+  // The setup gate M-4.1 measured (plan 220.1 Task 12.2, owner decision 2026-12-17-ltm-default-setup): the arms' common
+  // base (conversational history with step traces) plus the two lanes that gained over it, conditioned responses
+  // (row N1, sensitization as shipped) and cue-delivered procedures (row N4). Opt-in until plan 223's leave-one-out round.
+  agent: Object.freeze({
+    exchanges: Object.freeze({ steps: true }),
+    delivery: Object.freeze({
+      priming: Object.freeze({ inject: Object.freeze({ query: "task", kinds: Object.freeze(["exchange"] as const) }) }),
+      procedures: true,
+    }),
+    triggers: true,
+    semantic: true,
+  }),
 });
 
 const PRESET_REVISIONS: Readonly<Record<MemoryFabricPresetName, number>> = {
   conversational: CONVERSATIONAL_PRESET_REVISION,
   coding: CODING_PRESET_REVISION,
+  agent: AGENT_PRESET_REVISION,
 };
 
 /** The preset's own fields, cloned so a caller may mutate them (the bench ablations do). */

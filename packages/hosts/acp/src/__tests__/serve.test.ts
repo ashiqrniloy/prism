@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { ClientSideConnection, ndJsonStream, PROTOCOL_VERSION, type SessionNotification } from "@agentclientprotocol/sdk";
 import { type Agent, createAgent, definePackage } from "@arnilo/prism";
 import { mockProvider, providerDone, providerTextDelta, providerToolCall, toolCallContent } from "@arnilo/prism/testing";
-import { acpHost, serveAcp } from "../index.js";
+import { type AcpLimitOptions, acpHost, resolveAcpAgentCapabilities, serveAcp } from "../index.js";
 
 const MODEL = { provider: "mock", model: "demo" } as const;
 
@@ -16,14 +16,18 @@ function streams() {
   };
 }
 
-function connect(agent: Agent, permission?: (toolCallId: string) => "allow_once" | "allow_always" | "reject_once" | "hold") {
+function connect(
+  agent: Agent,
+  permission?: (toolCallId: string) => "allow_once" | "allow_always" | "reject_once" | "hold",
+  limits?: AcpLimitOptions,
+) {
   const pair = streams();
   const updates: SessionNotification[] = [];
   let release: (value: "allow_once" | "allow_always" | "reject_once") => void = () => undefined;
   const held = new Promise<"allow_once" | "allow_always" | "reject_once">((resolve) => {
     release = resolve;
   });
-  const server = serveAcp(agent, { stream: pair.agent });
+  const server = serveAcp(agent, { stream: pair.agent, ...(limits ? { limits } : {}) });
   const client = new ClientSideConnection(
     () => ({
       sessionUpdate: (params) => {
@@ -241,6 +245,71 @@ describe("serveAcp", () => {
     const { client, server } = connect(agent);
     await client.initialize({ protocolVersion: PROTOCOL_VERSION });
     await assert.rejects(client.newSession({ cwd: "/tmp", mcpServers: [{ name: "x", command: "/bin/false", args: [], env: [] }] }));
+    await server.close();
+  });
+
+  it("acp_truncation_sends_a_notice", async () => {
+    const agent = await createAgent({
+      model: MODEL,
+      packages: [mockProvider([[...["a", "b", "c", "d", "e", "f"].map((text) => providerTextDelta(text)), providerDone()]])],
+    });
+    const { client, updates, server } = connect(agent, undefined, { maxStreamEvents: 3 });
+    await client.initialize({ protocolVersion: PROTOCOL_VERSION });
+    const created = await client.newSession({ cwd: "/tmp", mcpServers: [] });
+    const prompt = await client.prompt({ sessionId: created.sessionId, prompt: [{ type: "text", text: "hi" }] });
+    assert.equal(prompt.stopReason, "end_turn");
+    const texts = updates
+      .map((update) => update.update)
+      .filter((update) => update.sessionUpdate !== "available_commands_update")
+      .map((update) =>
+        update.sessionUpdate === "agent_message_chunk" && update.content.type === "text" ? update.content.text : update.sessionUpdate,
+      );
+    // Three updates, then exactly one notice, then nothing: the drop is reported, not silent.
+    assert.equal(texts.length, 4);
+    assert.equal(texts[3], "output truncated at 3 events");
+    await server.close();
+  });
+
+  it("acp_clip_never_splits_a_code_point", async () => {
+    const agent = await createAgent({
+      model: MODEL,
+      packages: [
+        mockProvider([[providerTextDelta("nope"), providerDone()]]),
+        definePackage({
+          name: "emoji-pkg",
+          version: "0.1.0",
+          requires: { api: 2 },
+          setup(api) {
+            api.commands.register({ name: "smile", description: "😀".repeat(10), run: () => "ok" });
+          },
+        }),
+      ],
+    });
+    const { client, updates, server } = connect(agent, undefined, { maxTextBytes: 17 });
+    await client.initialize({ protocolVersion: PROTOCOL_VERSION });
+    await client.newSession({ cwd: "/tmp", mcpServers: [] });
+    const listed = updates.map((update) => update.update).find((update) => update.sessionUpdate === "available_commands_update");
+    assert.ok(listed && listed.sessionUpdate === "available_commands_update");
+    const description = listed.availableCommands[0]?.description ?? "";
+    // 17 bytes hold four 4-byte emoji; a UTF-16 slice would have kept 17 units (8.5 emoji, 34+ bytes).
+    assert.equal(description, "😀".repeat(4));
+    assert.ok(Buffer.byteLength(description, "utf8") <= 17);
+    assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(description));
+    await server.close();
+  });
+
+  it("acp_advertises_capabilities_from_the_module", async () => {
+    const agent = await textAgent("hello");
+    const { client, server } = connect(agent);
+    const init = await client.initialize({ protocolVersion: PROTOCOL_VERSION });
+    const expected = resolveAcpAgentCapabilities({ sessions: { load: () => ({ session: {} as never }) } });
+    assert.deepEqual(init.agentCapabilities, expected);
+    assert.deepEqual(expected, { loadSession: true, sessionCapabilities: { close: {} } });
+    // `close` is advertised, so it is served: a closed session no longer takes prompts.
+    const created = await client.newSession({ cwd: "/tmp", mcpServers: [] });
+    await client.closeSession({ sessionId: created.sessionId });
+    await assert.rejects(client.prompt({ sessionId: created.sessionId, prompt: [{ type: "text", text: "hi" }] }));
+    await assert.rejects(client.closeSession({ sessionId: created.sessionId }));
     await server.close();
   });
 });
