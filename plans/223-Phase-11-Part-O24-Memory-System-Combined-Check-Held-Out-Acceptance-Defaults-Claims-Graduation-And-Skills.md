@@ -14,6 +14,8 @@
 
 > **Dropped 2026-12-05 (owner; plan 219.3 Task 2):** the dense leg's offline screen failed its registered rule and the owner closed the leg, so gate M-D never runs. Every item below marked as from plan 219.3 or conditional on gate M-D is dropped. Retrieval stays lexical (`docs/_evidence/memory-bench/219.3/`).
 
+> **Amended 2026-12-21 (owner, gate M-5 closed; [plan 221](221-Phase-11-Part-O22-Memory-System-Sleep-Offline-Consolidation-Semanticization-Procedure-Extraction-And-Forgetting.md) plan end):** gate M-5 closed on six-session personas with Z4 pass, Z3 miss and Z1/Z2 missing by rule. Its two open questions move here as Task 0.6, before the freeze: Sleep on long-lived stores, and a scale fixture that holds the tools its procedures name. Task 1 reproduces M-5's closed direction and reads Task 0.6 beside it.
+
 ## Objectives
 
 - Accept the rebuilt memory system and the wiki **once**, on held-out partitions, and set what ships from the verdicts. This is the work plan 210 Tasks 8 (the freeze), 9, 10 and 11 carried until 2026-11-08, re-pointed at the final product.
@@ -69,6 +71,38 @@ This implements the acceptance and graduation step of roadmap Phase 11 "Memory m
   - Documentation/Wiki Assessment:
     - Public API or behavior impacted: only if a stage's default changes (then the README defaults and `docs/memory.md`).
     - Docs pages to create/edit: the evidence README.
+    - `docs/index.md` update: no
+    - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+
+- [ ] Task 0.6: Sleep on long-lived stores, with a fixed scale fixture (added 2026-12-21, owner, from plan 221 gate M-5)
+  - Context: gate M-5 ran three times on gate M-4.1's six-session personas: the gate on `56d4961d`, then re-runs on `e19834f3` and `e2ff3a54` (plan 221 Task 7, follow-ups 4 and 5). At that horizon Sleep barely deduplicates: after the different-subject merges were removed, `conflicts` merged 4 notes, so Sleep's stores grew 2.3% [0.2, 4.6] (Z3 miss). Separately, the scale family's fixture holds no `Makefile` or `ship.sh`. Sessions learn that true-in-fixture fact, Sleep consolidates it ("the repo has no ship.sh or Makefile"), and the agent stops following the seeded recipe (`full` 4/47 first-attempt in the second re-run). So the scale family measures its fixture.
+  - Acceptance Criteria:
+    - Functional: **The scale fixture holds its tools.** Each scale persona's fixture contains the `Makefile` targets and `ship.sh` its seeded procedures name, so a file listing agrees with the simulated commands. A new harness version (`m41` → `m41.1`, new persona content hashes) is recorded; gate M-4.1's frozen records keep their own hash.
+    - Functional: **Long-lived personas.** The acquisition, scale and recurring-failure families gain at least 12 sessions per persona, enough that `forget` archives notes and duplicates and recurrences accumulate across Sleep passes (Task 6 of plan 221 measured that offline). The design is registered before any paid run.
+    - Functional: **Z1 and Z3 re-read** on the development partitions, `full` (Sleep every third session) against `no-sleep`, paired, on one route. The result sits beside gate M-5's closed verdict, never in place of it. It informs Task 1's freeze and Task 3's Sleep default and schedule.
+    - Performance: Reports Sleep's calls and tokens per pass (Z4's budget) and cost per arm.
+    - Code Quality: Gate M-5's `sleep-gate.mjs` phases and campaign machinery are reused; no new row.
+    - Security: Evidence carries counts, ids and hashes only. Held-out partitions stay unread.
+  - Approach:
+    - Documentation Reviewed:
+      - plan 221 Task 7 Notes (follow-ups 1–5), `docs/_evidence/memory-bench/221/README.md`, `owner-gate-m5.json`;
+      - `scripts/memory-bench/work-outcome/m41-families.mjs` (`scale` sessions and fixture files), `m41-metrics.mjs` (`gradeScale`).
+    - Options Considered:
+      - A fourth M-5 re-run on six sessions. Rejected (owner, 2026-12-21): it cannot answer Z3, and the fixture confound stays.
+      - Fix the fixture inside gate M-4.1's frozen harness. Rejected: it would move M-4.1's recorded hashes.
+    - Chosen Approach:
+      - A versioned harness with the fixed fixture and longer personas, run once here as a development reading before the freeze.
+    - Files to Create/Edit:
+      - `scripts/memory-bench/work-outcome/m41-families.mjs` (fixture files, session count by harness version) and its partition record;
+      - `scripts/memory-bench/sleep-gate.mjs` (a long-lived phase), `m5-evidence.mjs`;
+      - `docs/_evidence/memory-bench/223/sleep-long/*`.
+  - Test Cases to Write:
+    - `scale_fixture_lists_the_tools_its_procedures_name`.
+    - `long_lived_personas_sleep_at_least_four_times`.
+    - `m41_frozen_hashes_unchanged_by_the_new_version`.
+  - Documentation/Wiki Assessment:
+    - Public API or behavior impacted: only if Sleep's default or schedule changes (Task 3).
+    - Docs pages to create/edit: the evidence README; the "Gate M-5" section of `scripts/memory-bench/README.md`.
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 

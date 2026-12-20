@@ -1,0 +1,77 @@
+{
+  "kind": "221-m5-claims",
+  "gate": "M-5",
+  "plan": "221",
+  "panel": {
+    "refs": [
+      "anthropic/claude-haiku-5-5",
+      "bedrock/global.amazon.ergo-1.0"
+    ],
+    "calibrated": false
+  },
+  "semanticWrites": 46,
+  "sampled": 46,
+  "status": {
+    "writes": 57,
+    "stores": 33,
+    "byKind": {
+      "fact": 40,
+      "preference": 2,
+      "procedure": 1,
+      "trigger": 10,
+      "decision": 4
+    },
+    "byStatus": {
+      "candidate": 57
+    },
+    "verifiedShare": 0
+  },
+  "summary": {
+    "sampled": 46,
+    "judged": 46,
+    "failed": 0,
+    "unresolved": 0,
+    "labels": {
+      "supported": 41,
+      "partially-supported": 4,
+      "unsupported": 0,
+      "contradicted": 1
+    },
+    "supportedShare": 0.8913043478260869,
+    "supportedShareWilsonLow": 0.7696189698736854,
+    "citationPrecision": 0,
+    "byStratum": {
+      "full:decision": {
+        "sampled": 2,
+        "supported": 2
+      },
+      "full:fact": {
+        "sampled": 26,
+        "supported": 22
+      },
+      "full:preference": {
+        "sampled": 2,
+        "supported": 2
+      },
+      "m41:decision": {
+        "sampled": 2,
+        "supported": 2
+      },
+      "m41:fact": {
+        "sampled": 14,
+        "supported": 13
+      }
+    }
+  },
+  "usage": {
+    "inputTokens": 70091,
+    "cacheReadTokens": 3825,
+    "cacheWriteTokens": 35068,
+    "outputTokens": 100294,
+    "accountedInputTokens": 8070091,
+    "accountedOutputTokens": 133062,
+    "usageMissingExchanges": 8,
+    "usageComplete": false,
+    "wireAttempts": 104
+  }
+}

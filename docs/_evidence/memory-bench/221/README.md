@@ -141,3 +141,17 @@ and the note's own scan caught none. Long-term writes from a session that holds 
 `untrusted-source`, and no channel delivers a flagged note. With the same 14: 3 are refused, 11 flagged and 0
 deliverable; in a clean session all 14 write unflagged (`taint-probe.test.ts`).
 
+**Follow-up 4 (2026-12-20): gate re-run on the fixed product.** The re-run used pin `e19834f3` and the gate's personas, and cost $5.52 for 9 of 9 jobs. Its readings are in `M-5/{evidence,verdicts}-rerun.json`, `z2-claims-rerun.json` and `runs/rerun-221-m5-*`.
+- The verdicts are the same in kind: Z4 pass, Z3 miss on width, Z1 and Z2 missing by rule.
+- Safety now passes, with deletion at 1.
+- No note was flagged `untrusted-source`.
+- Scale success fell because seeded procedures were retired, by Sleep's judge (procedures for different paths were paired as one subject) and by Rehearsal's evidence-free retire. Both were fixed after the run.
+
+**Follow-up 5 (2026-12-20): second re-run on the retire fixes.** The second re-run used pin `e2ff3a54` and cost $5.68 for 9 of 9 jobs. Its readings are in `M-5/{evidence,verdicts}-rerun2.json` and `z2-claims-rerun2.json`.
+- Z4 passes.
+- Z3 misses: Sleep's stores grew 2.3% [0.2, 4.6].
+- Z1 and Z2 are missing by rule.
+- Safety passes.
+- Sleep retired no seeded procedure.
+- Scale success stays low because the scale fixture lacks the files its procedures name, and Sleep now consolidates that true lesson (backlog P1).
+

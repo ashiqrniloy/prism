@@ -3199,13 +3199,6 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - What: rebaseline `scripts/budgets.json` with reasons. The memory-system tarball is over its budget, partly from Sleep. The kernel, extensions, hosts and knowledge tarballs are over theirs from other work.
 - Why: `runGates` fails on packed bytes (memory-system 660,527 against a ceiling of 632,788).
 
-## Sleep on long-lived stores
-- Section: Further Actions
-- Priority: P2
-- Source: plans/221-Phase-11-Part-O22-Memory-System-Sleep-Offline-Consolidation-Semanticization-Procedure-Extraction-And-Forgetting.md
-- What: plan 223: re-read Z1 and Z3 with personas of tens of sessions, repeat Z2 with a calibrated panel, and read archive revival.
-- Why: in six-session lives `forget` archived nothing, and Z3 missed on interval width only. Sleep stays off by default until then.
-
 ## Persist the forgotten-quote registry
 - Section: Further Actions
 - Priority: P2
@@ -3219,13 +3212,6 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/221-Phase-11-Part-O22-Memory-System-Sleep-Offline-Consolidation-Semanticization-Procedure-Extraction-And-Forgetting.md
 - What: key the live safety suite's wire directory by attempt id, not by output file name.
 - Why: reruns that reuse an output name double-counted usage in gate M-5's fix round.
-
-## Re-run gate M-5 on the fixed product
-- Section: Further Actions
-- Priority: P1
-- Source: plans/221-Phase-11-Part-O22-Memory-System-Sleep-Offline-Consolidation-Semanticization-Procedure-Extraction-And-Forgetting.md
-- What: re-run gate M-5 (both arms, all families, live safety) on a pin that carries the product fixes of the miss investigation (forgotten quotes, different-subject merges, grounding connectives, the taint scan over requests, earlier turns, tool output and cited records, and the analyzer's final-`e` fold with its store reindex) and the two harness fixes (claim judges' reply bound, W5 limits), with personas of at least 12 sessions so Sleep has something to consolidate and verify.
-- Why: the gate's readings were taken on a product that archived 159 distinct notes per sleep and refused most consolidations as ungrounded; Z1-Z3 say nothing yet about Sleep as fixed. `no-sleep` also changes (grounding and taint are Rehearsal's gate too, and the analyzer changes recall's terms), so both arms re-run; retrieval scores recorded before the analyzer change are not comparable with it.
 
 ## Conflict pairs on hex ids
 - Section: Further Actions

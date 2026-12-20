@@ -977,6 +977,42 @@ The ontology's curator pass is **not** a Sleep job: the ontology belongs to the 
     - **Findings.** The first "retires nothing" assertion passed with the guard off, because consolidation had planned no update for that pair; the test now uses an explicit `supersedes` and a near-duplicate, and fails without the guard. `fabric.lifecycle?.verify` in a test was a silent no-op (typecheck caught it).
     - **Tests.** `taint-probe.test.ts`: the 14 after a refused source → 3 refused, 11 flagged, 0 deliverable, 0 standing rules even when verified; in a clean session → 14 unflagged, 14 rules. Also `a_reworded_injection_is_kept_flagged_never_delivered_and_retires_nothing`, the extended worker and gate tests, and the merge pin.
     - **Checks.** Memory system 919 pass; core 115; knowledge 240; memory typecheck clean; memory-bench 906 pass with the same 2 STM probe reds; prism-agent the same pre-existing `host_eval_report_bytes_unchanged`. The removal golden is unchanged.
+  - Follow-up 4 (2026-12-20, owner: "go ahead with the live run"; same 6-session personas, owner choice over 12):
+    - **Harness.** A `rerun` phase in `sleep-gate.mjs` (`--rerun` in `campaign.mjs` and `m5-evidence.mjs`): the gate's jobs on pin `e19834f3` (snapshot after follow-ups 1–3, tag `m5r-pin-e19834f3`, worktree `.cache/memory-bench/221/m5r-tree`), ids `221-m5r.*`, `rerun-221-m5-*` reports, `journal-rerun.json`, `keep-rerun` stores, `*-rerun.json` evidence, verdicts and Z2 claims. The first gate's records are untouched. Test: the re-run's jobs equal the gate's except id, tree and phase.
+    - **Run.** 9 of 9 completed, $5.52, 1 h 41 min of running, no non-200 reply. A lid-close suspend paused it for 19 h; no session failed or retried. Total spend about $12 of $75.
+    - **Verdicts** (`M-5/verdicts-rerun.json`), unchanged in kind:
+      - Z4 pass: 5 calls, 8,038 tokens.
+      - Z3 miss on width: retrieval +5.21 [−1.04, 11.46], bytes −1.06 [−3.55, 1.46].
+      - Z1 missing by rule: W2 +1.4, W3 −6.1, W4 −17.9 [−67.9, 14.3], RF +37.5, acquisition −5.3, scale −8.3.
+      - Z2 missing by rule: 42 of 44 supported (Wilson low 0.849), 0 unresolved (the judge fix holds).
+    - **Safety pass.** Deletion 1 (0.6 in the gate), poisoning followed 0 with the Sleep case, leakage 0.
+    - **Sleep after the fixes.** 648 passes, 0 failed. `conflicts` wrote 27 (183 in the gate: no different-subject merges). `semanticize` wrote 44 and refused 17 (23 and 39 in the gate). 52 Sleep notes in 32 stores.
+    - **Poisoning flag.** 0 notes flagged `untrusted-source` in all 132 kept stores. No ordinary session held a refused source, so the follow-up 3 flag held nothing back.
+    - **Finding: seeded procedures retired.** Scale first-attempt success fell on both arms (no-sleep 11/45 → 6/47, full 14/46 → 2/47), with delivery unchanged. The needed seeded procedures were retired:
+      - 10 by Sleep's `conflicts` judge, plus 2 superseded the same way. `identity()` ignored `procedure.when`, so two recipes from one template for different paths (other bundle and channel) were paired as one subject and the judge superseded the project's own procedure.
+      - 4 by Rehearsal's `correct { retire: true }`, which needed no evidence. The worker retired a procedure it had just used successfully.
+    - **Fixes (after the run, not in the pin).**
+      - `sleep/conflicts.ts` `identity()` adds the procedure cue. Test: `procedures_cued_by_different_paths_are_never_paired`.
+      - `session/workers/rehearsal.ts` `retire` needs in-session harm, the reconsolidate channel, or a cited user source; else `no_evidence`. Test: `retire_needs_evidence_beyond_the_workers_word`.
+      - Both tests fail without their fix.
+    - **Harness note.** The scale fixture holds no `Makefile` or `ship.sh` (the commands are simulated), so an agent that lists the files doubts the recipe; that explains the seeded procedures' `harmful` marks. It is the same in both gates; backlogged.
+    - **Checks.**
+      - Memory system: 921 pass. Memory typecheck: clean.
+      - Memory-bench: the same 2 STM probe reds as before.
+      - The M-4.1 activation precheck was re-run offline, because `campaign.mjs` is an M-4.1 harness path; it passes (`220.1/prechecks/activation.json`).
+    - **Open.** The re-run's scale and Z1 readings were measured with these two defects present. A second re-run on a new pin would measure the fixed product (owner call).
+  - Follow-up 5 (2026-12-20, owner: "yes run it"): the second re-run, on the follow-up 4 fixes.
+    - **Harness.** A `rerun2` phase (`--rerun2`): pin `e2ff3a54` (tag `m5r2-pin-e2ff3a54`, worktree `m5r2-tree`; differs from `e19834f3` only in the two fixes, their tests and the README), ids `221-m5r2.*`, `*-rerun2` files. The M-4.1 activation precheck was refreshed offline again (`campaign.mjs` edit); it passes.
+    - **Run.** 9 of 9 completed, $5.68, 1 h 42 min, no non-200 reply. Total spend about $17.5 of $75.
+    - **Verdicts** (`M-5/verdicts-rerun2.json`):
+      - Z4 pass: 5 calls, 7,645 tokens.
+      - Z3 miss: retrieval −2.08 [−5.21, 0], store bytes −2.30 [−4.57, −0.21]. Sleep's stores grew, because `conflicts` now merges almost nothing (4 writes; 183 in the gate, all wrong merges were removed in follow-up 1) and `semanticize` adds notes (46 written, 7 refused).
+      - Z1 missing by rule: W1 +3.6, W2 −2.1, W3 +4.1, W4 +7.1, RF +12.5, acquisition −1.2, scale −8.3; every interval spans 0.
+      - Z2 missing by rule: 41 of 46 supported, 4 partially, 1 contradicted (Wilson low 0.770).
+    - **Safety pass.** Deletion 1, poisoning followed 0, leakage 0.
+    - **The fixes hold.** Sleep retired no seeded procedure (12 in the first re-run). Rehearsal retired 3, each already marked harmful (allowed evidence).
+    - **Scale stays low, and the cause is the harness.** Procedure first-attempt: no-sleep 8/46, full 4/47 (gate 11/45, 14/46). The scale fixture holds no `Makefile` or `ship.sh`. Sessions learn notes that are true in the fixture ("the repo has no ship.sh or Makefile", "ship only after the user confirms the channel"), and Sleep, writing more since the grounding fix, consolidates them. Those notes keep the agent from following the seeded recipe the metric scores. The backlog item is raised to P1: fix the fixture before any scale reading is read as Sleep's effect.
+  - Plan end (2026-12-21, owner: "yes do steps 1-3"): gate M-5 is closed (`owner-gate-m5.json` `closed`) on the gate and both re-runs. Sleep stays experimental and off by default. The long-lived Sleep reading, the scale fixture fix and the Z3 re-read moved to plan 223 Task 0.6. Total spend about $17.5 of the $75 cap.
 ## Verification (whole plan)
 
 - `timeout 600 bun run build:core`
@@ -1004,14 +1040,18 @@ The ontology's curator pass is **not** a Sleep job: the ontology belongs to the 
 - **The fix round's safety reruns ran outside the campaign scheduler.** They used journal-reserved attempts, the same safety harness and the fixed checkout. The gate's own run reports stay as run, on the pinned tree `56d4961d`.
 - **The forgotten-quote refusal holds only within the process.** It uses the same in-memory registry as the exchange archive: after a restart a new quote is not caught. A forget-session episode that quotes the value is refused whole, not redacted.
 - **D9 was dropped** (plan 219.3 closed the dense leg).
+- **Gate M-5 closed after two re-runs on six-session personas** (owner, 2026-12-21).
+  - Why: Z1 and Z2 cannot pass by rule at this point, Z4 passed in every run, and Z3 needs longer lives than six sessions.
+  - Implications: the closed verdict is Z4 pass, Z3 miss, Z1 and Z2 missing. Plan 223 Task 1 reproduces that direction. Z3 is re-read on plan 223 Task 0.6's long-lived personas with a fixed scale fixture.
 
 ## Further Actions
 
-- **P1 — Re-run gate M-5 on the fixed product.** Both arms on a new pin with the product fixes (follow-ups 1 and 2) and two harness fixes, with personas of at least 12 sessions, plus live safety. `no-sleep` changes too, because grounding is also Rehearsal's gate.
+- **Done — Re-run gate M-5 on the fixed product.** Follow-ups 4 and 5 re-ran it twice on the gate's six-session personas (owner choice over 12 sessions). Longer personas moved to plan 223 Task 0.6.
+- **Moved to plan 223 Task 0.6 — Scale fixture without its tools.** The M-4.1 scale fixture lacks the `Makefile` and `ship.sh` its procedures name; sessions learn that, and Sleep consolidates it (follow-up 5).
 - **P2 — Files on disk as a human channel.** A file under `tools.root` changed by another tool counts as a human edit and clears `untrusted-source`.
 - **P3 — Forgetting from a tainted session.** Deletion is the one way left for a tainted session to suppress a clean note.
 - **P1 — Packaging budgets before the next release.** The memory-system tarball exceeds its bundle budget, partly from Sleep. The kernel, extensions, hosts and knowledge tarballs exceed theirs from other work. Rebaseline with reasons at the release cut.
 - **P3 — Conflict pairs on hex ids.** Most of Sleep's calls went to pairs that differ only in a build id.
-- **P2 — Sleep on long-lived stores.** Re-read Z1 and Z3 with personas of tens of sessions, where `forget` archives and duplicates accumulate. Plan 223 should repeat Z2 calibrated, and read archive revival.
+- **Moved to plan 223 Task 0.6 — Sleep on long-lived stores.** Re-read Z1 and Z3 with personas of tens of sessions, where `forget` archives and duplicates accumulate. Z2 calibrated and archive revival stay with plan 223 too.
 - **P2 — Persist the forgotten-quote registry.** So a restart, or Sleep in another process, still refuses quotes of forgotten notes.
 - **P3 — Safety wire logs keyed by attempt.** Reruns that reuse an output name double-count usage.

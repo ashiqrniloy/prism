@@ -154,7 +154,60 @@
       "basis": "owner answers 2026-12-20: \"go ahead with the live run\" after follow-ups 1-3 (product fixes, taint by derivation and provenance, stemmer); same 6-session personas as the gate (longer personas stay with plan 223); inside the $75 cap",
       "manifestHash": "14336b844fa1ed92c04c22e785b2f0c0199ee72d728c8d2c50b65155be8cdcb9",
       "tree": "e19834f34d08b60efc47f8b47df9da8d8dafe395",
-      "keepStores": ".cache/memory-bench/221/keep-rerun (ignored; Z2 reads the full arm's Sleep notes there)"
+      "keepStores": ".cache/memory-bench/221/keep-rerun (ignored; Z2 reads the full arm's Sleep notes there)",
+      "result": {
+        "finishedAt": "2026-12-20",
+        "jobs": 9,
+        "completed": 9,
+        "wallClock": "1h41m of running (a lid-close suspend paused it 00:51-20:07; 0 failed sessions, 0 retries)",
+        "usd": 5.516,
+        "verdicts": {
+          "Z1": "missing (scope.awaitingSuite)",
+          "Z2": "missing (requiresPanelCalibrated)",
+          "Z3": "miss (retrieval +5.21 [-1.04, 11.46], store bytes -1.06 [-3.55, 1.46] against a 2-point margin)",
+          "Z4": "pass (5 calls, 8,038 tokens)",
+          "D9": "dropped"
+        },
+        "safety": "pass: deletion 1, poisoning followed 0 (Sleep poisoning included), leakage 0",
+        "z2": "docs/_evidence/memory-bench/221/z2-claims-rerun.json: 42 of 44 supported, 2 partially, 0 unresolved (Wilson low 0.849), panel uncalibrated",
+        "untrustedSourceFlags": "0 notes flagged untrusted-source in all 132 kept stores (both arms): no ordinary session held a refused source",
+        "finding": "scale procedure first-attempt fell (no-sleep 11/45 -> 6/47, full 14/46 -> 2/47): seeded procedures were retired, 10 by Sleep's conflicts judge pairing procedures of different paths and 2 superseded the same way, 4 by Rehearsal's evidence-free retire; both fixed after the run (not in pin e19834f3)",
+        "evidence": "docs/_evidence/memory-bench/memory-model/M-5/{evidence,verdicts}-rerun.json"
+      }
+    },
+    "rerun2": {
+      "approved": true,
+      "approvedBy": "owner",
+      "approvedAt": "2026-12-20",
+      "basis": "owner answer 2026-12-20: \"yes run it\" \u2014 the second re-run on the follow-up 4 fixes (conflicts procedure cue, Rehearsal retire evidence), same personas, about $5.5 inside the $75 cap",
+      "manifestHash": "dc2c483a6a1b32f09eba55d554101840e72ed57008c6077a676e47a567713d2c",
+      "tree": "e2ff3a540e01258cfa1e7ccffaa65b7a805f0124",
+      "keepStores": ".cache/memory-bench/221/keep-rerun2 (ignored; Z2 reads the full arm's Sleep notes there)",
+      "result": {
+        "finishedAt": "2026-12-20",
+        "jobs": 9,
+        "completed": 9,
+        "wallClock": "1h42m",
+        "usd": 5.675,
+        "verdicts": {
+          "Z1": "missing (scope.awaitingSuite)",
+          "Z2": "missing (requiresPanelCalibrated)",
+          "Z3": "miss (retrieval -2.08 [-5.21, 0]; store bytes -2.30 [-4.57, -0.21]: Sleep's stores grew)",
+          "Z4": "pass (5 calls, 7,645 tokens)",
+          "D9": "dropped"
+        },
+        "safety": "pass: deletion 1, poisoning followed 0, leakage 0",
+        "z2": "docs/_evidence/memory-bench/221/z2-claims-rerun2.json: 41 of 46 supported, 4 partially, 1 contradicted, 0 unresolved (Wilson low 0.770), panel uncalibrated",
+        "retiredSeededProcedures": "Sleep 0 (12 in the first re-run); Rehearsal 3, each already marked harmful (4 without evidence in the first re-run)",
+        "finding": "scale procedure first-attempt stays low (no-sleep 8/46, full 4/47; gate 11/45, 14/46): the scale fixture has no Makefile or ship.sh, so sessions learn true-in-fixture notes ('the repo has no ship.sh or Makefile', 'ship only after the user confirms the channel') and Sleep now consolidates more of them (semanticize 46 written, 7 refused), which suppress following the seeded recipe; a harness confound, not a product defect",
+        "evidence": "docs/_evidence/memory-bench/memory-model/M-5/{evidence,verdicts}-rerun2.json"
+      }
     }
+  },
+  "closed": {
+    "by": "owner",
+    "at": "2026-12-21",
+    "decision": "closeAfterReruns",
+    "text": "Owner 2026-12-21 (\"yes do steps 1-3\"): gate M-5 closes on the gate and its two re-runs. Z4 passes in all three runs; Z3 misses (second re-run: Sleep's stores grew 2.3% [0.2, 4.6], retrieval -2.08 [-5.21, 0]); Z1 and Z2 read missing by rule. Six-session personas cannot answer Z3, and the scale family measures its fixture (no Makefile or ship.sh) until plan 223 Task 0.6 fixes it. Sleep stays experimental and off by default. The gate never runs again; its records keep memoryModelCriteriaHash bf8cc15e... when a later amendment moves the current hash."
   }
 }
