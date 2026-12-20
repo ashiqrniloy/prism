@@ -48,13 +48,24 @@ export const M5_REVISION = "56d4961d4013e0b5feb276e15a58ca59ba2824c1";
  */
 export const M5_RERUN_REVISION = "e19834f34d08b60efc47f8b47df9da8d8dafe395";
 export const M5_RERUN_WORKTREE = `${M5_CACHE}/m5r-tree`;
-/** The phases: the owner's smoke, the gate, and the re-run on the fixed product (the gate's personas). */
-export const M5_PHASES = Object.freeze(["smoke", "gate", "rerun"]);
+/**
+ * Plan 221 Task 7 follow-up 5 (owner 2026-12-20: "yes run it"): the second re-run, on the follow-up 4 fixes (the
+ * conflicts job's procedure cue and Rehearsal's evidence for retire), with the gate's personas again.
+ */
+export const M5_RERUN2_REVISION = "e2ff3a540e01258cfa1e7ccffaa65b7a805f0124";
+export const M5_RERUN2_WORKTREE = `${M5_CACHE}/m5r2-tree`;
+/** The phases: the owner's smoke, the gate, and the re-runs on the fixed product (the gate's personas). */
+export const M5_PHASES = Object.freeze(["smoke", "gate", "rerun", "rerun2"]);
+const isRerun = (phase) => phase === "rerun" || phase === "rerun2";
 const treeOf = (phase) =>
-  phase === "rerun" ? { revision: M5_RERUN_REVISION, worktree: M5_RERUN_WORKTREE } : { revision: M5_REVISION, worktree: M5_WORKTREE };
-/** Persona counts: the re-run reads the gate's. */
-const personasOf = (spec, phase) => spec[phase === "rerun" ? "gate" : phase];
-const ID_TAG = Object.freeze({ smoke: "s", gate: "", rerun: "r" });
+  phase === "rerun"
+    ? { revision: M5_RERUN_REVISION, worktree: M5_RERUN_WORKTREE }
+    : phase === "rerun2"
+      ? { revision: M5_RERUN2_REVISION, worktree: M5_RERUN2_WORKTREE }
+      : { revision: M5_REVISION, worktree: M5_WORKTREE };
+/** Persona counts: a re-run reads the gate's. */
+const personasOf = (spec, phase) => spec[isRerun(phase) ? "gate" : phase];
+const ID_TAG = Object.freeze({ smoke: "s", gate: "", rerun: "r", rerun2: "r2" });
 export const M5_LEG = Object.freeze({ key: "h55", answer: "anthropic/claude-haiku-5-5", provider: "anthropic" });
 /** The W5 claim panel of the work-outcome jobs and Z2's dev panel (owner 2026-12-19: Haiku and Ergo). */
 export const M5_PANEL = Object.freeze(["anthropic/claude-haiku-5-5", "bedrock/global.amazon.ergo-1.0"]);
@@ -78,7 +89,7 @@ export const M5_CAPS = Object.freeze({
   judgeCalls: 200,
 });
 /** Journal ceilings in input tokens (every route); the owner's cash cap is watched beside them. */
-export const M5_CEILING = Object.freeze({ smoke: 40_000_000, gate: 900_000_000, rerun: 900_000_000 });
+export const M5_CEILING = Object.freeze({ smoke: 40_000_000, gate: 900_000_000, rerun: 900_000_000, rerun2: 900_000_000 });
 /** Owner's cash cap over smoke, gate and one fix round (USD). */
 export const M5_CASH_CAP_USD = 75;
 export const M5_HARNESS_PATHS = Object.freeze([
@@ -117,7 +128,12 @@ async function writeAtomic(path, value) {
 
 /** `phase` wins; `smoke: true` is the smoke; otherwise the gate. */
 /** Run-report file prefixes per phase. */
-export const M5_OUTPUT_PREFIX = Object.freeze({ smoke: "smoke-221-m5", gate: "run-221-m5", rerun: "rerun-221-m5" });
+export const M5_OUTPUT_PREFIX = Object.freeze({
+  smoke: "smoke-221-m5",
+  gate: "run-221-m5",
+  rerun: "rerun-221-m5",
+  rerun2: "rerun2-221-m5",
+});
 const phaseOf = (smoke, phase) => {
   const out = phase ?? (smoke ? "smoke" : "gate");
   if (!M5_PHASES.includes(out)) throw new Error(`M5Arguments: unknown phase ${out}`);
@@ -310,7 +326,11 @@ async function readRecord(root, path) {
 }
 
 /** The executable manifest: the owner's approval of exactly this manifest, then the run fields. */
-export async function buildExecutableM5Manifest({ root = ".", phase = process.env.PRISM_MEMORY_BENCH_221_PHASE || "gate", gateRecord } = {}) {
+export async function buildExecutableM5Manifest({
+  root = ".",
+  phase = process.env.PRISM_MEMORY_BENCH_221_PHASE || "gate",
+  gateRecord,
+} = {}) {
   const manifest = await buildM5Manifest({ root, phase });
   const gate = assertM5Gate(gateRecord ?? (await readRecord(root, M5_GATE)), manifest);
   return {
@@ -378,9 +398,10 @@ if (import.meta.main) {
   try {
     const argv = process.argv.slice(2);
     for (const arg of argv)
-      if (arg !== "--manifest" && arg !== "--smoke" && arg !== "--rerun") throw new Error(`M5Arguments: unknown flag ${arg}`);
-    if (!argv.includes("--manifest")) throw new Error("M5Arguments: --manifest [--smoke | --rerun]");
-    const { manifest, path } = await writeM5Manifest({ phase: argv.includes("--rerun") ? "rerun" : argv.includes("--smoke") ? "smoke" : "gate" });
+      if (!["--manifest", "--smoke", "--rerun", "--rerun2"].includes(arg)) throw new Error(`M5Arguments: unknown flag ${arg}`);
+    if (!argv.includes("--manifest")) throw new Error("M5Arguments: --manifest [--smoke | --rerun | --rerun2]");
+    const phase = argv.includes("--rerun2") ? "rerun2" : argv.includes("--rerun") ? "rerun" : argv.includes("--smoke") ? "smoke" : "gate";
+    const { manifest, path } = await writeM5Manifest({ phase });
     console.log(`manifest ${manifest.manifestHash}; ${manifest.jobs.length} jobs; ${path}`);
   } catch (error) {
     console.error(`${error.name}: ${error.message}`);

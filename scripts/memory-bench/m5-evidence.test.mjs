@@ -12,7 +12,7 @@ const repoJson = (path) => JSON.parse(readFileSync(new URL(`../../${path}`, impo
 
 describe("gate M-5 (plan 221 Task 7)", () => {
   test("gate_m5_arms_paired_on_identical_items", () => {
-    for (const phase of ["smoke", "gate", "rerun"]) {
+    for (const phase of ["smoke", "gate", "rerun", "rerun2"]) {
       const jobs = m5Jobs({ phase });
       expect(() => assertM5JobsPaired(jobs)).not.toThrow();
       const suites = new Set(jobs.filter((job) => job.kind !== "m3-script").map((job) => job.suite));
@@ -27,6 +27,8 @@ describe("gate M-5 (plan 221 Task 7)", () => {
     // The re-run (follow-up 4) is the gate's jobs on its own tree and ids: nothing else differs.
     const strip = ({ id: _id, cwd: _cwd, phase: _phase, ...rest }) => rest;
     expect(m5Jobs({ phase: "rerun" }).map(strip)).toEqual(m5Jobs({ phase: "gate" }).map(strip));
+    expect(m5Jobs({ phase: "rerun2" }).map(strip)).toEqual(m5Jobs({ phase: "gate" }).map(strip));
+    expect(m5Jobs({ phase: "rerun2" }).every((job) => job.id.startsWith("221-m5r2.") && job.cwd.endsWith("/m5r2-tree"))).toBe(true);
     expect(m5Jobs({ phase: "rerun" }).every((job) => job.id.startsWith("221-m5r.") && job.cwd.endsWith("/m5r-tree"))).toBe(true);
     // An arm that changes anything beyond the arm (here the personas) is refused.
     const jobs = m5Jobs();

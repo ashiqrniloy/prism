@@ -517,11 +517,11 @@ function runSpec(mode) {
     const m5 = () => import("./sleep-gate.mjs");
     // `--rerun`: the gate's personas on the fixed product (plan 221 Task 7 follow-up 4), its own pin and files.
     const phase = process.env.PRISM_MEMORY_BENCH_221_PHASE || "gate";
-    const prefixes = { smoke: "smoke-221-m5", gate: "run-221-m5", rerun: "rerun-221-m5" };
+    const prefixes = { smoke: "smoke-221-m5", gate: "run-221-m5", rerun: "rerun-221-m5", rerun2: "rerun2-221-m5" };
     if (!prefixes[phase]) throw new Error(`M5Arguments: unknown phase ${phase}`);
     return {
       evidence: "docs/_evidence/memory-bench/221/runs",
-      logs: `.cache/memory-bench/221/logs${phase === "rerun" ? "-rerun" : ""}`,
+      logs: `.cache/memory-bench/221/logs${phase.startsWith("rerun") ? `-${phase}` : ""}`,
       outputPrefix: prefixes[phase],
       summaryPath: `docs/_evidence/memory-bench/221/runs/execution-${phase}.json`,
       journalPath: `.cache/memory-bench/221/journal-${phase}.json`,
@@ -1819,6 +1819,7 @@ export const CAMPAIGN_FLAGS = Object.freeze({
     "--pilot",
     "--smoke",
     "--rerun",
+    "--rerun2",
     "--screen",
     "--baseline-202",
     "--task5",
@@ -1844,9 +1845,11 @@ export function assertCampaignArgv(argv) {
     throw new Error("MemoryBenchArguments: --pilot belongs to --gate M-4.1");
   if (argv.includes("--smoke") && !(argv.includes("--gate") && argv[argv.indexOf("--gate") + 1] === "M-5"))
     throw new Error("MemoryBenchArguments: --smoke belongs to --gate M-5");
-  if (argv.includes("--rerun") && !(argv.includes("--gate") && argv[argv.indexOf("--gate") + 1] === "M-5"))
-    throw new Error("MemoryBenchArguments: --rerun belongs to --gate M-5");
-  if (argv.includes("--rerun") && argv.includes("--smoke")) throw new Error("MemoryBenchArguments: --rerun and --smoke are two phases");
+  for (const flag of ["--rerun", "--rerun2"])
+    if (argv.includes(flag) && !(argv.includes("--gate") && argv[argv.indexOf("--gate") + 1] === "M-5"))
+      throw new Error(`MemoryBenchArguments: ${flag} belongs to --gate M-5`);
+  if (["--smoke", "--rerun", "--rerun2"].filter((flag) => argv.includes(flag)).length > 1)
+    throw new Error("MemoryBenchArguments: --smoke, --rerun and --rerun2 are separate phases");
   return argv;
 }
 
@@ -2040,7 +2043,7 @@ if (import.meta.main) {
       console.error(`M5Partition: gate M-5 reads the dev partition only, not ${partition ?? "(none)"}`);
       process.exit(1);
     }
-    const phase = process.argv.includes("--rerun") ? "rerun" : process.argv.includes("--smoke") ? "smoke" : "gate";
+    const phase = ["rerun2", "rerun", "smoke"].find((name) => process.argv.includes(`--${name}`)) ?? "gate";
     process.env.PRISM_MEMORY_BENCH_221_PHASE = phase;
     if (process.argv.includes("--manifest")) {
       const { writeM5Manifest } = await import("./sleep-gate.mjs");

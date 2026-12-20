@@ -31,12 +31,16 @@ const BASE = "no-sleep";
 const ARM = "full";
 const round = (value, digits = 4) => (typeof value === "number" ? Number(value.toFixed(digits)) : value);
 const completed = (body) => body?.status === "completed";
-/** `smoke` is the phase flag of every reader here: `true` the smoke, `"rerun"` the re-run (follow-up 4), else the gate. */
-const jobIdOf = (suite, arm, smoke) => `221-m5${smoke === "rerun" ? "r" : smoke ? "s" : ""}.${M5_LEG.key}.${suite}.${arm}`;
-const prefixOf = (smoke) => (smoke === "rerun" ? "rerun-221-m5" : smoke ? "smoke-221-m5" : M5_RUN_PREFIX);
+/**
+ * `smoke` is the phase flag of every reader here: `true` the smoke, `"rerun"` / `"rerun2"` the re-runs (follow-ups 4
+ * and 5), else the gate.
+ */
+const RERUN_TAG = Object.freeze({ rerun: "r", rerun2: "r2" });
+const jobIdOf = (suite, arm, smoke) => `221-m5${RERUN_TAG[smoke] ?? (smoke ? "s" : "")}.${M5_LEG.key}.${suite}.${arm}`;
+const prefixOf = (smoke) => (RERUN_TAG[smoke] ? `${smoke}-221-m5` : smoke ? "smoke-221-m5" : M5_RUN_PREFIX);
 const evidenceFileOf = (smoke) =>
-  smoke === "rerun"
-    ? M5_EVIDENCE_FILE.replace("evidence.json", "evidence-rerun.json")
+  RERUN_TAG[smoke]
+    ? M5_EVIDENCE_FILE.replace("evidence.json", `evidence-${smoke}.json`)
     : smoke
       ? M5_EVIDENCE_FILE.replace("evidence.json", "evidence-smoke.json")
       : M5_EVIDENCE_FILE;
@@ -180,7 +184,10 @@ export async function buildM5Evidence({ root = ".", reports, smoke = false } = {
   const sleep = m5SleepTotals(all, suites, { smoke });
   const maxCalls = Math.max(0, ...Object.values(sleep).map((entry) => entry.maxPassCalls));
   const maxTokens = Math.max(0, ...Object.values(sleep).map((entry) => entry.maxPassTokens));
-  const claims = await readJson(root, smoke === "rerun" ? M5_CLAIMS_FILE.replace("z2-claims.json", "z2-claims-rerun.json") : M5_CLAIMS_FILE);
+  const claims = await readJson(
+    root,
+    RERUN_TAG[smoke] ? M5_CLAIMS_FILE.replace("z2-claims.json", `z2-claims-${smoke}.json`) : M5_CLAIMS_FILE,
+  );
   const safety = all.get(jobIdOf("safety", ARM, smoke));
   const rows = {
     Z1: { tests: Object.keys(metrics).length ? { "cross-session": { metrics } } : {} },
@@ -216,7 +223,7 @@ export async function buildM5Evidence({ root = ".", reports, smoke = false } = {
     plan: "221",
     task: 7,
     partition: "dev",
-    ...(smoke ? { phase: smoke === "rerun" ? "rerun" : "smoke" } : {}),
+    ...(smoke ? { phase: RERUN_TAG[smoke] ? smoke : "smoke" } : {}),
     ...memoryModelManifestPin({ gate: "M-5" }),
     live: true,
     reading: `${ARM} against ${BASE} paired inside the one leg (${M5_LEG.answer}) on identical dev personas, clustered by persona; points, positive is better`,
@@ -273,7 +280,7 @@ export async function writeM5Evidence({ root = ".", smoke = false } = {}) {
 }
 
 if (import.meta.main) {
-  const smoke = process.argv.includes("--rerun") ? "rerun" : process.argv.includes("--smoke");
+  const smoke = ["rerun2", "rerun"].find((name) => process.argv.includes(`--${name}`)) ?? process.argv.includes("--smoke");
   const evidence = await writeM5Evidence({ smoke });
   console.log(JSON.stringify({ rows: evidence.rows, sleep: evidence.beside.sleep, usd: evidence.beside.usdTotal }, null, 1));
 }

@@ -3402,6 +3402,8 @@ timeout 86400 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate M
 # The re-run on the fixed product (follow-up 4): the gate's jobs, pin e19834f3 at .cache/memory-bench/221/m5r-tree,
 # job ids 221-m5r.*, rerun-221-m5-* reports, journal-rerun.json, keep stores in .cache/memory-bench/221/keep-rerun.
 timeout 86400 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate M-5 --partition dev --rerun --parallel-arms 3
+# The second re-run on the follow-up 4 fixes (pin e2ff3a54, m5r2-tree, ids 221-m5r2.*, *-rerun2 files).
+timeout 86400 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate M-5 --partition dev --rerun2 --parallel-arms 3
 # Z2 and the verified share: Sleep's notes in the kept full-arm stores, judged by Haiku 5.5 and Ergo 1.0.
 timeout 3600 bun scripts/memory-bench/m5-claims.mjs --stores .cache/memory-bench/221/keep
 timeout 3600 bun scripts/memory-bench/m5-claims.mjs --stores .cache/memory-bench/221/keep-rerun --out docs/_evidence/memory-bench/221/z2-claims-rerun.json
