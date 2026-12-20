@@ -345,6 +345,43 @@ describe("Rehearsal judges the notes a session used (plan 219 Task 5)", () => {
     expect(await s.meta(other.id)).toMatchObject({ status: "retired" });
   });
 
+  it("retire_needs_evidence_beyond_the_workers_word", async () => {
+    // Gate M-5 re-run: a worker retired a seeded procedure it had just used successfully, on its own doubt.
+    const s = stack();
+    const id = await s.candidate("Ship with the two-step recipe: bundle first, then the agreed channel.");
+    const entries = [entry("e-cite")];
+    const recalled: RecalledNote[] = [{ id, via: { cited: { at: "2026-11-30T10:00:00.000Z", entryId: "e-cite" } } }];
+    const results: unknown[] = [];
+    await pass(
+      s.port,
+      [rec("Routine detail")],
+      await offer(s.port, recalled, [], entries),
+      () => [call("correct", { note: id, retire: true }), call("judge", { release: [{ n: 1, reason: "done" }] })],
+      {
+        episodeEnd: true,
+        results,
+      },
+    );
+    expect(results[0]).toMatchObject({ ok: false, reason: "no_evidence" });
+    expect((await s.meta(id))?.status).not.toBe("retired");
+    // The user's own words, cited, are evidence.
+    const said = rec("User: that recipe is gone, we ship from the console now", { attribution: "user" });
+    const accepted: unknown[] = [];
+    await pass(
+      s.port,
+      [said],
+      await offer(s.port, recalled, [], entries),
+      () => [call("correct", { note: id, retire: true, sources: [1] }), call("judge", { release: [{ n: 1, reason: "done" }] })],
+      {
+        episodeEnd: true,
+        results: accepted,
+        session: "s3",
+      },
+    );
+    expect(accepted[0]).toMatchObject({ ok: true, retired: id });
+    expect((await s.meta(id))?.status).toBe("retired");
+  });
+
   it("strengthen_after_overlapping_passed_outcome_counts_as_use_without_citation", async () => {
     const s = stack();
     const paired = await s.candidate("Run scripts/deploy.sh with --dry-run before a release.", {

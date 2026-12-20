@@ -695,6 +695,18 @@ export async function runRehearsal(options: RunRehearsalOptions): Promise<Rehear
                   reason: "episode_immutable",
                   text: "an episode is never retired here; write a correcting episode",
                 });
+              // Retiring leaves nothing in the note's place, so it needs evidence (gate M-5 re-run: a worker retired a
+              // seeded procedure it had just used successfully): a correction or failed outcome after its use here,
+              // a note already reopened by harmful evidence, or the user's own words cited. Otherwise flag it.
+              const cited = args.sources === undefined ? [] : sourcesOf(args.sources);
+              if (cited === undefined) return answer(context, "correct", { ok: false, reason: "unknown_source" });
+              const userSaid = cited.some((record) => record.attribution === "user" || record.attribution === "mixed");
+              if (found.item.harm.length === 0 && !found.item.channels.includes("reconsolidate") && !userSaid)
+                return answer(context, "correct", {
+                  ok: false,
+                  reason: "no_evidence",
+                  text: "retire needs a correction or failed outcome after its use, or the user's own words as a source; flag it instead",
+                });
               await found.lifecycle.retire(note.id, options.signal);
               noteVerdicts.set(note.id, "correct");
               return answer(context, "correct", { ok: true, retired: note.id });

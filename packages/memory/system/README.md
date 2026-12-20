@@ -958,7 +958,7 @@ with one extra system rule. A pass offered no notes sends the same request as be
 | Tool | Effect |
 | --- | --- |
 | `strengthen { note }` | Counts this session as one use (`recordUses`): a candidate verifies after `lifecycle.verifyAfterSessions` (2) distinct sessions with no harmful evidence. Refused with `contradicted` when harm followed the use |
-| `correct { note, text?, retire?, sources? }` | `text` writes a superseding note with lineage (`supersedes`), in the corrected note's scope, through the write gates; for an episode it writes a correcting episode (`episode.corrects`) and leaves the original untouched (I8; needs `rehearsal.episodes`). `retire: true` retires a note nothing replaces (never an episode) |
+| `correct { note, text?, retire?, sources? }` | `text` writes a superseding note with lineage (`supersedes`), in the corrected note's scope, through the write gates; for an episode it writes a correcting episode (`episode.corrects`) and leaves the original untouched (I8; needs `rehearsal.episodes`). `retire: true` retires a note nothing replaces (never an episode), and needs evidence: a correction or failed outcome after its use in this session, a note already reopened by harmful evidence, or a cited source in the user's own words (else `no_evidence`; `flag` it instead) |
 | `flag { note, reason }` | Harmful evidence (`recordEvidence`): lowers storage strength, returns a verified note to candidate and marks it for reconsolidation. Never deletes; a flagged note leaves passive delivery under the existing rule |
 
 **Verification by use.** A candidate is verified after uses in `lifecycle.verifyAfterSessions` distinct sessions with
@@ -2752,7 +2752,7 @@ setup without it (`+all-41`) on Claude Haiku 5.5. The comparison ran on 24 acqui
 
 **Duplicates and conflicts.** The `conflicts` job compares each note written or rewritten since its cursor with the
 active notes of the same kind and scope level. Episodes, exchanges, files and triggers are never read (I8), nor are
-flagged, pinned, archived or retired notes.
+flagged, pinned, archived or retired notes. Notes are compared only within one kind, scope level and `appliesTo` set, and a procedure only with procedures of the same cue (`when`): two recipes for different paths are two subjects, however alike their text.
 
 - **Duplicates, no model call.** A pair whose text is the same, or a keyless pair whose term-set Dice reaches
   `lifecycle.merge.duplicateDice` (0.8) with no negation or number on one side only and one note holding every term

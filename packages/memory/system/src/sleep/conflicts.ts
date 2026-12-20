@@ -234,11 +234,27 @@ async function activeNotes(store: VectorStore, memory: Memory, scope: SleepScope
   });
 }
 
-/** One kind, one scope level, one glob set: notes outside it never merge or conflict. */
+/**
+ * One kind, one scope level, one glob set, and for a procedure one cue (`procedure.when`): notes outside it never merge
+ * or conflict. Two procedures cued by different paths, tasks or tools are two recipes, however alike their text (gate
+ * M-5 re-run: the judge superseded a project's procedure with another path's, same template, other bundle and channel).
+ */
 function identity(note: SleepNote): string {
   const level = note.metadata.scope ?? "project";
   const appliesTo = level === "path" ? [...(note.metadata.appliesTo ?? [])].sort().join(",") : "";
-  return `${note.metadata.kind}|${level}|${appliesTo}`;
+  const when = note.metadata.kind === "procedure" ? procedureCue(note.metadata.procedure?.when) : "";
+  return `${note.metadata.kind}|${level}|${appliesTo}|${when}`;
+}
+
+/** A procedure's cue in one canonical form: each field, paths sorted. */
+function procedureCue(when: unknown): string {
+  if (when === null || typeof when !== "object") return "";
+  const record = when as Record<string, unknown>;
+  return JSON.stringify(
+    Object.keys(record)
+      .sort()
+      .map((key) => [key, Array.isArray(record[key]) ? [...(record[key] as unknown[])].map(String).sort() : record[key]]),
+  );
 }
 
 const NEGATION = /\b(?:not|no|never|none|nothing|cannot|without)\b|n't\b/i;

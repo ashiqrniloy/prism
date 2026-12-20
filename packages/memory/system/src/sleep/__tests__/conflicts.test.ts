@@ -152,6 +152,46 @@ describe("Sleep conflicts job (plan 221 Task 3)", () => {
     assert.equal(again.calls, 0);
   });
 
+  it("procedures_cued_by_different_paths_are_never_paired", async () => {
+    // Gate M-5 re-run: one template, two paths, other bundle and channel. The judge superseded the needed recipe.
+    const recipe = (bundle: string, channel: string) =>
+      `Two-step recipe: bundle first, then publish on the agreed channel.\n1. Run \`make bundle-${bundle}\`\n2. Run \`./ship.sh --channel ${channel}\``;
+    const { fabric, model, read } = setup(() => ({ pairs: [{ pair: 1, outcome: "supersede" }] }));
+    const source = await fabric.remember({ kind: "fact", content: "Releases are bundled before they ship." });
+    const evidence = [source.id];
+    const older = await fabric.remember({
+      kind: "procedure",
+      content: recipe("04e9", "cobalt"),
+      when: { paths: ["deploy/drasulsul/**"] },
+      steps: ["Run `make bundle-04e9`", "Run `./ship.sh --channel cobalt`"],
+      evidence,
+    });
+    await tick();
+    await fabric.remember({
+      kind: "procedure",
+      content: recipe("04f7", "jade"),
+      when: { paths: ["deploy/nimkorrad/**"] },
+      steps: ["Run `make bundle-04f7`", "Run `./ship.sh --channel jade`"],
+      evidence,
+    });
+    const report = await fabric.sleep({ jobs: ["conflicts"] });
+    assert.equal(report.calls, 0);
+    assert.equal(model.prompts.length, 0);
+    assert.notEqual((await read(older.id)).status, "retired");
+
+    // The same cue with another recipe is still one subject for the judge.
+    await tick();
+    await fabric.remember({
+      kind: "procedure",
+      content: recipe("0a11", "cobalt"),
+      when: { paths: ["deploy/drasulsul/**"] },
+      steps: ["Run `make bundle-0a11`", "Run `./ship.sh --channel cobalt`"],
+      evidence,
+    });
+    const again = await fabric.sleep({ jobs: ["conflicts"] });
+    assert.equal(again.calls, 1);
+  });
+
   it("human_note_never_superseded_by_sleep", async () => {
     const { fabric, memory, read } = setup([{ pairs: [{ pair: 1, outcome: "supersede" }] }]);
     const human = await fabric.remember(
