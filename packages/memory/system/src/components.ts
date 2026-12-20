@@ -47,6 +47,12 @@ export function resolveMemorySystemComponents(config: MemorySystemConfig = {}): 
   for (const key of ["wm", "recall"]) if (key in config) throw retiredMemorySystemKeyError(key);
   const omitted = (value: unknown) => value === undefined || value === null;
   const stm = config.stm !== false;
+  // Plan 260.2: linked sessions and recorded events are read by the session tier.
+  if (config.sources !== undefined && config.sources !== null && !stm)
+    throw new MemorySystemError(
+      "memory_system_component_missing",
+      'memory-system "sources" needs "stm", which is off; configure "stm" or remove "sources"',
+    );
   const ltm = isOn(config.ltm);
   const rehearsal = omitted(config.rehearsal) ? stm && ltm : config.rehearsal !== false;
   if (rehearsal && !stm) missing("rehearsal", "stm");

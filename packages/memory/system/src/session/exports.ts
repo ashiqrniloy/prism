@@ -42,9 +42,18 @@ export type {
 export { buildObservationalMemoryContextBlocks } from "./recent-messages.js";
 export type { EpisodeScope, ScopeSetData } from "./scope.js";
 export { SCOPE_SET } from "./scope.js";
+// Linked sessions and recorded host events (plan 260.2): the host's reader port, the named refusal, and the config.
+export {
+  MEMORY_SESSION_READER_SERVICE,
+  MemorySessionLinkError,
+  type MemorySessionLinkErrorCode,
+  type MemorySessionReader,
+  type MemorySessionSourcesConfig,
+} from "./sources.js";
 export type {
   BoundaryRecordedData,
   EpisodeEndedData,
+  EventRecordedData,
   FoldedMemoryDetails,
   MemoryAttribution,
   MemoryBoundary,
@@ -56,8 +65,11 @@ export type {
   MemoryObservation,
   MemoryObservationFailure,
   MemoryObservationFallback,
+  MemoryObservationSource,
+  MemoryRecordedEvent,
   MemoryReleaseReason,
   MemoryRelevance,
+  MemorySessionLink,
   MemoryTaskState,
   NotesRecalledData,
   NotesRecalledVia,
@@ -72,16 +84,21 @@ export type {
   RehearsalRecordedData,
   RehearsalReport,
   RehearsalTrigger,
+  SessionLinkRecordedData,
+  SourcesRecordedData,
   TaskStateRecordedData,
 } from "./types.js";
 export {
   BOUNDARY_RECORDED,
   EPISODE_ENDED,
+  EVENT_RECORDED,
   MemorySessionLedgerError,
   memoryObservationFallbackValues,
   NOTES_RECALLED,
   OBSERVATIONS_RECORDED,
   OBSERVATIONS_REPEATED,
   REHEARSAL_RECORDED,
+  SESSION_LINK_RECORDED,
+  SOURCES_RECORDED,
   TASK_STATE_RECORDED,
 } from "./types.js";

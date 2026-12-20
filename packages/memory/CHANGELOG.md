@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- `@arnilo/prism-memory-system` (plan 260.2 Task 3; additive, no behavior change yet): the source-aware ledger types and the reader port for linked sessions and recorded host events.
+  - `MemoryObservation.source?` (`MemoryObservationSource`: `{ kind: "session", sessionId, label }` or `{ kind: "event", label }`). Absent means the owner's own branch, so older ledgers read unchanged.
+  - Record types `SOURCES_RECORDED` (`memory.session.sources.recorded`, the only record that carries source observations, with that source's own coverage), `SESSION_LINK_RECORDED` and `EVENT_RECORDED`, with `SourcesRecordedData`, `SessionLinkRecordedData`, `EventRecordedData`, `MemorySessionLink` and `MemoryRecordedEvent`. 0.16.0's fold skips all three. `foldObservationalMemoryLedger` fills the new optional `sourceCoverage`, `eventCoverage`, `links` and `events`; an `observations.recorded` observation that carries a `source` is skipped, so the owner's coverage, task state and boundaries never see one.
+  - `MEMORY_SESSION_READER_SERVICE` (`memory.system.sessionReader`) and `MemorySessionReader`, the host-provided port for reading a linked session; `MemorySessionLinkError` with `MemorySessionLinkErrorCode`.
+  - Config `sources` (`MemorySessionSourcesConfig`: `maxLinks`, `maxEntriesPerPass`, `maxBytesPerPass`, `labelBytes`, `eventTextBytes`, `maxPendingEvents`, all `tuning`). It needs `stm`: `{ stm: false, sources: {…} }` fails with `memory_system_component_missing`.
+
 ## [0.16.0] (2026-12-15)
 
 - **Breaking (plan 260.1 Task 5):** `@arnilo/prism-memory-system` now targets kernel API level **3** (`requires: { api: 3 }`).

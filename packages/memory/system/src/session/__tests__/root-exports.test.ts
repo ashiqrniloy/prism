@@ -75,6 +75,12 @@ const STABLE = [
   "EPISODE_ENDED",
   "NOTES_RECALLED",
   "REHEARSAL_RECORDED",
+  // Linked sessions and recorded host events (plan 260.2 Task 3): their record types, reader port and refusal.
+  "SOURCES_RECORDED",
+  "SESSION_LINK_RECORDED",
+  "EVENT_RECORDED",
+  "MEMORY_SESSION_READER_SERVICE",
+  "MemorySessionLinkError",
   "activeObservations",
   "buildObservationalMemoryContextBlocks",
   "createMemoryId",
@@ -173,6 +179,10 @@ const INTERNAL_NAMES = [
   "ObservationalMemoryState",
   "ObservationalMemoryLedgerSource",
   "MemoryRecallResult",
+  // Plan 260.2 Task 3: the view's own-branch filter and the resolved source settings stay inside the package.
+  "ownObservations",
+  "resolveSourceSettings",
+  "DEFAULT_SOURCE_SETTINGS",
   "ObservationalCompactorOptions",
   "ObservationalMemoryCompactorOptions",
 ] as const;

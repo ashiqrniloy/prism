@@ -20,8 +20,10 @@
 . DecisionPoint	type DecisionPoint = (typeof DECISION_POINTS)[number]
 . DecisionPointSpec	interface DecisionPointSpec { readonly high: number; readonly low: number; readonly threshold: number; }
 . EPISODE_ENDED	const EPISODE_ENDED = "memory.session.episode.ended"
+. EVENT_RECORDED	const EVENT_RECORDED = "memory.session.event.recorded"
 . EpisodeEndedData	interface EpisodeEndedData { readonly at: string; readonly entryId?: string; readonly scopeHash?: string; readonly type: typeof EPISODE_ENDED; }
 . EpisodeScope	interface EpisodeScope { readonly at: string; readonly bytes: number; readonly hash: string; readonly text: string; }
+. EventRecordedData	interface EventRecordedData extends Omit<MemoryRecordedEvent, "id"> { readonly eventId: MemoryId; readonly type: typeof EVENT_RECORDED; }
 . ExportMemoryOkfOptions	interface ExportMemoryOkfOptions { readonly dir: string; readonly signal?: AbortSignal; readonly stores: MemoryOkfStores; }
 . ExportMemoryOkfResult	interface ExportMemoryOkfResult { readonly invalidations: number; readonly notes: number; }
 . FabricDecisions	interface FabricDecisions { enabled(point: DecisionPoint): boolean; evaluateTurn(input: EvaluateTurnInput): Promise<TurnDecision>; readonly config: ResolvedDecisionsConfig; sufficient(input: SufficientInput): Promise<boolean | undefined>; }
@@ -43,6 +45,7 @@
 . MAX_LTM_PAGE	const MAX_LTM_PAGE = 500
 . MAX_LTM_READ_IDS	const MAX_LTM_READ_IDS = 32
 . MEMORY_LTM_SERVICE	const MEMORY_LTM_SERVICE = "memory.ltm"
+. MEMORY_SESSION_READER_SERVICE	const MEMORY_SESSION_READER_SERVICE = "memory.system.sessionReader"
 . MEMORY_SKILL_ACCEPT_SERVICE	const MEMORY_SKILL_ACCEPT_SERVICE = "memory.system.onSkillAccepted"
 . MEMORY_SYSTEM_COMPONENTS	const MEMORY_SYSTEM_COMPONENTS: readonly ["stm", "rehearsal", "ltm", "sleep"]
 . MEMORY_SYSTEM_SERVICE	const MEMORY_SYSTEM_SERVICE = "memory.system"
@@ -112,21 +115,28 @@
 . MemoryNoteScope	type MemoryNoteScope = FabricScopeLevel | "path"
 . MemoryNoteStatus	type MemoryNoteStatus = "candidate" | "verified" | "archived" | "retired"
 . MemoryNoteUseEvent	interface MemoryNoteUseEvent { readonly at: string; readonly s: number; }
-. MemoryObservation	interface MemoryObservation { readonly attribution?: MemoryAttribution; readonly corrects?: true; readonly count?: number; readonly description: string; readonly durable?: MemoryDurable; readonly failure?: MemoryObservationFailure; readonly fallback?: MemoryObservationFallback; readonly id: MemoryId; readonly kind: MemoryEventKind; readonly lastAt?: string; readonly observedAt?: string; readonly referencedAt?: string; readonly relevance: MemoryRelevance; readonly resolves?: readonly MemoryId[]; readonly sourceEntryIds: readonly string[]; readonly status?: MemoryEventStatus; readonly timestamp: string; readonly tokenCount: number; readonly verbatim?: true; }
+. MemoryObservation	interface MemoryObservation { readonly attribution?: MemoryAttribution; readonly corrects?: true; readonly count?: number; readonly description: string; readonly durable?: MemoryDurable; readonly failure?: MemoryObservationFailure; readonly fallback?: MemoryObservationFallback; readonly id: MemoryId; readonly kind: MemoryEventKind; readonly lastAt?: string; readonly observedAt?: string; readonly referencedAt?: string; readonly relevance: MemoryRelevance; readonly resolves?: readonly MemoryId[]; readonly source?: MemoryObservationSource; readonly sourceEntryIds: readonly string[]; readonly status?: MemoryEventStatus; readonly timestamp: string; readonly tokenCount: number; readonly verbatim?: true; }
 . MemoryObservationFailure	interface MemoryObservationFailure { readonly code?: string; readonly signature: string; readonly tool: string; }
 . MemoryObservationFallback	type MemoryObservationFallback = (typeof memoryObservationFallbackValues)[number]
+. MemoryObservationSource	type MemoryObservationSource = { readonly kind: "session"; readonly sessionId: string; readonly label: string; } | { readonly kind: "event"; readonly label: string; }
 . MemoryOkfStores	interface MemoryOkfStores { readonly vectorStore: VectorStore; }
 . MemoryProcedure	interface MemoryProcedure extends MemoryProcedureInput { readonly failures?: number; readonly lastUsedAt?: string; readonly skill?: MemoryProcedureSkill; readonly successes?: number; }
 . MemoryProcedureInput	interface MemoryProcedureInput { readonly preconditions?: readonly string[]; readonly steps?: readonly string[]; readonly when?: MemoryProcedureWhen; }
 . MemoryProcedureSkill	interface MemoryProcedureSkill { readonly at: string; readonly name: string; readonly reason?: string; readonly state: "proposed" | "graduated"; }
 . MemoryProcedureWhen	interface MemoryProcedureWhen { readonly paths?: readonly string[]; readonly scope?: string; readonly task?: string; readonly tool?: string; }
+. MemoryRecordedEvent	interface MemoryRecordedEvent { readonly at: string; readonly id: MemoryId; readonly key?: string; readonly kind: MemoryEventKind; readonly label: string; readonly text: string; }
 . MemoryReleaseReason	type MemoryReleaseReason = "done" | "written" | "superseded" | "duplicate" | "irrelevant"
 . MemoryRelevance	type MemoryRelevance = "low" | "medium" | "high" | "critical"
 . MemorySensitizationConfig	interface MemorySensitizationConfig { readonly operations?: readonly string[]; readonly tests?: readonly string[]; readonly turns?: number; }
 . MemorySessionComponents	interface MemorySessionComponents { readonly rehearsal: boolean; }
-. MemorySessionConfig	interface MemorySessionConfig { readonly context?: { readonly compaction?: boolean; readonly compactAt?: MemorySystemCompactAt; readonly compactAfterRun?: MemorySystemCompactAfterRun; readonly keepRecentTokens?: number; readonly eviction?: MemorySystemEviction; }; readonly enabled?: boolean; readonly recallLimits?: RecallLimitsConfig; readonly rehearsal?: MemorySystemWorkerConfig & { readonly triggerTokens?: number; readonly targetRatio?: number; readonly disposeTimeoutMs?: number; readonly episodes?: boolean; readonly policy?: MemorySystemRehearsalPolicy; }; readonly scope?: { readonly text?: string; readonly maxBytes?: number; }; readonly stm?: MemorySystemWorkerConfig & { readonly triggerTokens?: number; readonly contextTokens?: number; readonly habituation?: false | { readonly windowEvents?: number; }; readonly boundaries?: boolean; readonly boundaryGapMinutes?: number; readonly verbatimUserChars?: number; }; readonly worker?: MemoryWorkerLimitOptions; }
+. MemorySessionConfig	interface MemorySessionConfig { readonly context?: { readonly compaction?: boolean; readonly compactAt?: MemorySystemCompactAt; readonly compactAfterRun?: MemorySystemCompactAfterRun; readonly keepRecentTokens?: number; readonly eviction?: MemorySystemEviction; }; readonly enabled?: boolean; readonly recallLimits?: RecallLimitsConfig; readonly rehearsal?: MemorySystemWorkerConfig & { readonly triggerTokens?: number; readonly targetRatio?: number; readonly disposeTimeoutMs?: number; readonly episodes?: boolean; readonly policy?: MemorySystemRehearsalPolicy; }; readonly scope?: { readonly text?: string; readonly maxBytes?: number; }; readonly sources?: MemorySessionSourcesConfig; readonly stm?: MemorySystemWorkerConfig & { readonly triggerTokens?: number; readonly contextTokens?: number; readonly habituation?: false | { readonly windowEvents?: number; }; readonly boundaries?: boolean; readonly boundaryGapMinutes?: number; readonly verbatimUserChars?: number; }; readonly worker?: MemoryWorkerLimitOptions; }
 . MemorySessionConfigInput	type MemorySessionConfigInput = Omit<MemorySessionConfig, "stm" | "rehearsal"> & { readonly stm?: MemorySessionConfig["stm"] | false | null; readonly rehearsal?: MemorySessionConfig["rehearsal"] | false | null; }
 . MemorySessionLedgerError	class MemorySessionLedgerError extends Error { constructor(recordType: string); readonly code = "retired_ledger_type"; readonly recordType: string; }
+. MemorySessionLink	interface MemorySessionLink { readonly active: boolean; readonly at: string; readonly label: string; readonly sessionId: string; }
+. MemorySessionLinkError	class MemorySessionLinkError extends Error { constructor(code: MemorySessionLinkErrorCode, message: string); readonly code: MemorySessionLinkErrorCode; }
+. MemorySessionLinkErrorCode	type MemorySessionLinkErrorCode = "session_memory_off" | "reader_missing" | "source_unreachable" | "invalid_input" | "too_many_links"
+. MemorySessionReader	interface MemorySessionReader { get(sessionId: string, entryIds: readonly string[], options?: { readonly signal?: AbortSignal; }): Promise<readonly SessionEntry[]>; read(sessionId: string, options: { readonly afterEntryId?: string; readonly limit: number; readonly signal?: AbortSignal; }): Promise<{ readonly entries: readonly SessionEntry[]; readonly more: boolean; }>; }
+. MemorySessionSourcesConfig	interface MemorySessionSourcesConfig { readonly eventTextBytes?: number; readonly labelBytes?: number; readonly maxBytesPerPass?: number; readonly maxEntriesPerPass?: number; readonly maxLinks?: number; readonly maxPendingEvents?: number; }
 . MemorySkillAcceptHandler	type MemorySkillAcceptHandler = (draft: MemorySkillDraft) => MemorySkillAcceptResult | Promise<MemorySkillAcceptResult>
 . MemorySkillAcceptResult	type MemorySkillAcceptResult = { readonly written: true; readonly path?: string; } | { readonly written: false; readonly reason: string; }
 . MemorySkillDraft	interface MemorySkillDraft { readonly content: string; readonly description: string; readonly evidence: readonly string[]; readonly name: string; readonly procedureId: string; }
@@ -160,7 +170,7 @@
 . OBSERVATIONS_RECORDED	const OBSERVATIONS_RECORDED = "memory.session.observations.recorded"
 . OBSERVATIONS_REPEATED	const OBSERVATIONS_REPEATED = "memory.session.observations.repeated"
 . ObservationalMemoryContextOptions	interface ObservationalMemoryContextOptions extends RecentMessageWindowOptions { readonly advertiseRecall?: boolean; readonly invalidatedIds?: readonly string[]; }
-. ObservationalMemoryLedger	interface ObservationalMemoryLedger { readonly boundaries?: readonly MemoryBoundary[]; readonly dropReasons?: Readonly<Record<string, string>>; readonly droppedObservationIds: readonly string[]; readonly episodes?: number; readonly lastRehearsal?: RehearsalReport; readonly latestDropCoverageId?: string; readonly latestEpisodeEnd?: Omit<EpisodeEndedData, "type">; readonly latestObservationCoverageId?: string; readonly noteDecisions?: Readonly<Record<string, RehearsalNoteDecision>>; readonly observations: readonly MemoryObservation[]; readonly recalledNotes?: readonly RecalledNote[]; readonly rehearsalOutputCapped?: number; readonly rehearsals?: number; readonly taskState?: MemoryTaskState; readonly unrehearsedObservations?: true; }
+. ObservationalMemoryLedger	interface ObservationalMemoryLedger { readonly boundaries?: readonly MemoryBoundary[]; readonly dropReasons?: Readonly<Record<string, string>>; readonly droppedObservationIds: readonly string[]; readonly episodes?: number; readonly eventCoverage?: string; readonly events?: readonly MemoryRecordedEvent[]; readonly lastRehearsal?: RehearsalReport; readonly latestDropCoverageId?: string; readonly latestEpisodeEnd?: Omit<EpisodeEndedData, "type">; readonly latestObservationCoverageId?: string; readonly links?: readonly MemorySessionLink[]; readonly noteDecisions?: Readonly<Record<string, RehearsalNoteDecision>>; readonly observations: readonly MemoryObservation[]; readonly recalledNotes?: readonly RecalledNote[]; readonly rehearsalOutputCapped?: number; readonly rehearsals?: number; readonly sourceCoverage?: Readonly<Record<string, string>>; readonly taskState?: MemoryTaskState; readonly unrehearsedObservations?: true; }
 . ObservationsRecordedData	interface ObservationsRecordedData { readonly coversUpToId?: string; readonly failuresSkipped?: number; readonly observations: readonly unknown[]; readonly type: typeof OBSERVATIONS_RECORDED; }
 . ObservationsRepeatedData	interface ObservationsRepeatedData { readonly count: number; readonly lastAt?: string; readonly observationId: MemoryId; readonly sourceEntryIds: readonly string[]; readonly type: typeof OBSERVATIONS_REPEATED; }
 . QueryTimeCue	type QueryTimeCue = { readonly kind: "interval"; readonly expression: string; readonly from: string; readonly to: string; } | { readonly kind: "anchor"; readonly expression: string; readonly relation: "before" | "after"; readonly terms: readonly string[]; }
@@ -206,8 +216,12 @@
 . RouteAgreement	interface RouteAgreement { readonly association?: boolean; readonly lexical: boolean; readonly time?: boolean; }
 . SCOPE_CLOCK_COUNTER	const SCOPE_CLOCK_COUNTER = "sessions"
 . SCOPE_SET	const SCOPE_SET = "memory.session.scope.set"
+. SESSION_LINK_RECORDED	const SESSION_LINK_RECORDED = "memory.session.link.recorded"
+. SOURCES_RECORDED	const SOURCES_RECORDED = "memory.session.sources.recorded"
 . ScopeLevelValues	type ScopeLevelValues = Readonly<Record<MemoryNoteScope, number>>
 . ScopeSetData	interface ScopeSetData { readonly at: string; readonly bytes: number; readonly cleared?: true; readonly hash?: string; readonly type: typeof SCOPE_SET; }
+. SessionLinkRecordedData	interface SessionLinkRecordedData extends MemorySessionLink { readonly type: typeof SESSION_LINK_RECORDED; }
+. SourcesRecordedData	interface SourcesRecordedData { readonly coversUpToId?: string; readonly cutBytes?: number; readonly cutEntries?: number; readonly failuresSkipped?: number; readonly observations: readonly unknown[]; readonly source: MemoryObservationSource; readonly taskStateSkipped?: number; readonly type: typeof SOURCES_RECORDED; }
 . StorageWeights	interface StorageWeights { readonly explicit: number; readonly harmful: number; readonly helpful: number; readonly outcome: number; readonly sessions: number; }
 . TASK_STATE_RECORDED	const TASK_STATE_RECORDED = "memory.session.task_state.recorded"
 . TaskStateRecordedData	interface TaskStateRecordedData { readonly taskState: MemoryTaskState; readonly type: typeof TASK_STATE_RECORDED; }

@@ -63,12 +63,12 @@ a session runs `memory:session`. To make session memory the agent's compaction s
 memorySystem({ enabled: true }); // STM records and compacts every session; no Rehearsal, no LTM
 ```
 
-The fields of `stm`, `rehearsal`, `context`, `worker`, `recallLimits`, `scope` and `enabled` are in [Session memory → Configuration](#configuration-1); `ltm`'s are in
+The fields of `stm`, `rehearsal`, `context`, `worker`, `recallLimits`, `scope`, `sources` and `enabled` are in [Session memory → Configuration](#configuration-1); `ltm`'s are in
 [Long-term memory → Config](#config).
 
 **Fail-closed composition.** A configured component whose dependency is off fails `createAgent` (`PackageLoadError`
 `setup_failed`) with a `memory_system_component_missing` message naming both components: `rehearsal` without `stm` or
-without `ltm`, and `sleep` without `ltm`. `resolveMemorySystemComponents(config)` runs the same check without an agent
+without `ltm`, `sleep` without `ltm`, and `sources` without `stm`. `resolveMemorySystemComponents(config)` runs the same check without an agent
 and throws `MemorySystemError`. A `wm` key (or `components.wm`) fails closed: the package schema rejects it as an
 unknown key, and `resolveMemorySystemConfig` / `resolveMemorySystemComponents` throw `TypeError: memory-system config:
 "wm" was retired (plan 218.4); session memory is STM-only`.
@@ -358,11 +358,23 @@ defaults below.
 | `recallLimits.pageLimit` | `20` | The `memory.recall { cursor }` page size when the call carries none |
 | `recallLimits.pageBytes` | `16384` | Bytes one session-tier `memory.recall` answer may carry (at least 1,024) |
 | `recallLimits.maxPageLimit` | `100` | The most hits or messages one session-tier `memory.recall` call may ask for; the model's `limit` never raises it |
+| `sources.maxLinks` | `64` | Sessions one session may link; past it, a link is refused with `too_many_links` |
+| `sources.maxEntriesPerPass` | `200` | Linked entries one source pass reads; the rest wait for the next pass (reported `pending`) |
+| `sources.maxBytesPerPass` | `262144` | Bytes of linked text one source pass sends; the rest wait, and an entry over the budget is cut with the marker and counted |
+| `sources.labelBytes` | `64` | Bytes a source label may take (at most 64, one line) |
+| `sources.eventTextBytes` | `2048` | Bytes a recorded event's text may take |
+| `sources.maxPendingEvents` | `256` | Recorded events waiting for a pass; past it, a record call is refused with `backlog_full` and counted |
 
 `recall` (the session recall tool's switch) is retired (plan 219 Task 4): a config that sets it fails with
 `option_retired`. `memory.recall` reaches the session tier whenever `stm` is on.
 | `scope.text` | none | Every session's starting episode scope, until `memory:scope` or `setScope` replaces or clears it ([Episode scope](#episode-scope)) |
 | `scope.maxBytes` | `32768` | Bytes one episode scope may take; longer text fails with `scope_too_large`. The stored scope must also fit the kernel's `ceilings.stateValueBytes` |
+
+`sources` bounds sessions linked to this one's STM and host events recorded into it (plan 260.2). A linked session is
+read only through the host's `memory.system.sessionReader` service (`MEMORY_SESSION_READER_SERVICE`, a
+`MemorySessionReader`), so the host decides which sessions may be read. `sources` needs `stm`: `{ stm: false, sources:
+{…} }` fails with `memory_system_component_missing`. A session with no links and no recorded events is unchanged: its
+ledger, memory block, compaction, `recall` and STM requests are byte-identical to 0.16.0.
 
 `observer` and `dropper` were renamed `stm` and `rehearsal` (2026-11-08) with no alias; `reflector` (renamed `wm`, which
 plan 218.4 removed) now names `stm`. Config validation rejects all three, and `resolveMemorySystemConfig` names the
@@ -3063,6 +3075,13 @@ table against `memorySystemConfigSchema`; a field without a tier, or a tier that
 | `scope` | experimental |
 | `scope.text` | experimental |
 | `scope.maxBytes` | experimental |
+| `sources` | contract |
+| `sources.maxLinks` | tuning |
+| `sources.maxEntriesPerPass` | tuning |
+| `sources.maxBytesPerPass` | tuning |
+| `sources.labelBytes` | tuning |
+| `sources.eventTextBytes` | tuning |
+| `sources.maxPendingEvents` | tuning |
 | `sleep` | experimental |
 | `ltm` | experimental |
 | `ltm.preset` | experimental |

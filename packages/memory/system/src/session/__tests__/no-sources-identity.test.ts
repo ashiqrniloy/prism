@@ -298,12 +298,12 @@ describe("no links, no recorded events: byte-identical to 0.16.0 (plan 260.2 Tas
   });
 
   it("the_transcript_exercises_every_surface", () => {
-    const recall = JSON.parse(files["recall.json"]!) as Record<string, { found?: boolean; records?: unknown[]; hits?: unknown[] }>;
+    const recall = JSON.parse(String(files["recall.json"])) as Record<string, { found?: boolean; records?: unknown[]; hits?: unknown[] }>;
     assert.ok((recall["ids-full"]?.records?.length ?? 0) > 0, "ids full resolved a record");
-    assert.ok(JSON.parse(files["stm-requests.sha256.json"]!).length >= 3, "several STM requests");
-    assert.match(files["view.json"]!, /Build passed/);
-    assert.doesNotMatch(files["context.json"]!, /# Session Memory/, "no pinned block before a compaction (0.16.0)");
-    assert.match(files["context-after-compaction.json"]!, /# Session Memory[^"]*Build passed/);
-    assert.match(files["compaction.json"]!, /entry#/);
+    assert.ok(JSON.parse(String(files["stm-requests.sha256.json"])).length >= 3, "several STM requests");
+    assert.match(String(files["view.json"]), /Build passed/);
+    assert.doesNotMatch(String(files["context.json"]), /# Session Memory/, "no pinned block before a compaction (0.16.0)");
+    assert.match(String(files["context-after-compaction.json"]), /# Session Memory[^"]*Build passed/);
+    assert.match(String(files["compaction.json"]), /entry#/);
   });
 });

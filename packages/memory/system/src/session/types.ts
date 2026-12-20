@@ -23,6 +23,16 @@ export const REHEARSAL_RECORDED = "memory.session.rehearsal.recorded";
  * cited). Ids only. One record per note per channel per session (habituated); Rehearsal reads them.
  */
 export const NOTES_RECALLED = "memory.session.notes.recalled";
+/**
+ * One batch of records from a linked session or from recorded host events (plan 260.2): the only record that carries
+ * observations with a `source`, with that source's own coverage. 0.16.0's fold skips it, so an older reader sees the
+ * owner's own memory only, with its own coverage.
+ */
+export const SOURCES_RECORDED = "memory.session.sources.recorded";
+/** A session linked to (or unlinked from) this one's STM (plan 260.2). The latest record per session id wins. */
+export const SESSION_LINK_RECORDED = "memory.session.link.recorded";
+/** A host event recorded into this session's STM (plan 260.2), observed by a later pass. */
+export const EVENT_RECORDED = "memory.session.event.recorded";
 
 /** The record-type prefix the observational package wrote before the 2026-11-08 rename. */
 export const RETIRED_LEDGER_TYPE_PREFIX = "om.";
@@ -140,7 +150,54 @@ export interface MemoryObservation {
    * matcher's); the message itself is not kept here.
    */
   readonly failure?: MemoryObservationFailure;
+  /**
+   * Where a record came from when it is not the owner's own branch (plan 260.2): a linked session, or recorded host
+   * events. Absent means the owner's own branch, so a ledger written before it reads unchanged. Only a
+   * `memory.session.sources.recorded` batch carries such records.
+   */
+  readonly source?: MemoryObservationSource;
   readonly tokenCount: number;
+}
+
+/**
+ * The source of a record that is not the owner's own (plan 260.2): a session the host linked (`sessionId`, at most
+ * 256 bytes) or the host's recorded events. `label` is the host's name for it: at most 64 bytes, one line.
+ */
+export type MemoryObservationSource =
+  | { readonly kind: "session"; readonly sessionId: string; readonly label: string }
+  | { readonly kind: "event"; readonly label: string };
+
+/** Bytes a source's `sessionId` may take. */
+export const MAX_SOURCE_SESSION_ID_BYTES = 256;
+/** Bytes a source's `label` may take, whatever `sources.labelBytes` is (the config may only lower it). */
+export const MAX_SOURCE_LABEL_BYTES = 64;
+
+const utf8Bytes = (text: string): number => Buffer.byteLength(text, "utf8");
+
+/** A non-empty, one-line source label of at most {@link MAX_SOURCE_LABEL_BYTES} bytes. */
+export function isSourceLabel(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0 && !/[\r\n]/.test(value) && utf8Bytes(value) <= MAX_SOURCE_LABEL_BYTES;
+}
+
+/** A non-empty session id of at most {@link MAX_SOURCE_SESSION_ID_BYTES} bytes. */
+export function isSourceSessionId(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && utf8Bytes(value) <= MAX_SOURCE_SESSION_ID_BYTES;
+}
+
+/** Whether `value` is a well-formed {@link MemoryObservationSource}: a known kind with only its own fields. */
+export function isMemoryObservationSource(value: unknown): value is MemoryObservationSource {
+  if (!isRecord(value) || !isSourceLabel(value.label)) return false;
+  if (value.kind === "session")
+    return (
+      Object.keys(value).every((key) => key === "kind" || key === "sessionId" || key === "label") && isSourceSessionId(value.sessionId)
+    );
+  return value.kind === "event" && Object.keys(value).every((key) => key === "kind" || key === "label");
+}
+
+/** Whether two sources name the same session or the same event label. */
+export function sameObservationSource(a: MemoryObservationSource, b: MemoryObservationSource): boolean {
+  if (a.kind !== b.kind || a.label !== b.label) return false;
+  return a.kind === "event" || a.sessionId === (b as { readonly sessionId: string }).sessionId;
 }
 
 /** The structured failure of a deterministic STM `error` record (plan 220.1 Task 2). */
@@ -201,6 +258,61 @@ export interface ObservationsRecordedData {
   /** Failed tool calls of the batch STM could not record as a failure (plan 220.1 Task 2): skipped and counted. */
   readonly failuresSkipped?: number;
 }
+
+/**
+ * One linked-session or recorded-event batch (plan 260.2). `coversUpToId` is that source's own coverage: the last
+ * linked entry id, or the last event id. Every observation carries the batch's `source`.
+ */
+export interface SourcesRecordedData {
+  readonly type: typeof SOURCES_RECORDED;
+  readonly source: MemoryObservationSource;
+  readonly observations: readonly unknown[];
+  readonly coversUpToId?: string;
+  /** Failed tool calls of the batch STM could not record as a failure: skipped and counted. */
+  readonly failuresSkipped?: number;
+  /** Entries over the pass's byte budget that were cut with the marker, and the bytes cut. */
+  readonly cutEntries?: number;
+  readonly cutBytes?: number;
+  /** `record_task_state` calls the batch made: the task state is the owner's, so they are discarded and counted. */
+  readonly taskStateSkipped?: number;
+}
+
+/** A session linked to this one's STM, as the latest {@link SESSION_LINK_RECORDED} record for its id says. */
+export interface MemorySessionLink {
+  readonly sessionId: string;
+  readonly label: string;
+  /** `false` after an unlink: no new reads, and the records already written stay. */
+  readonly active: boolean;
+  readonly at: string;
+}
+
+export interface SessionLinkRecordedData extends MemorySessionLink {
+  readonly type: typeof SESSION_LINK_RECORDED;
+}
+
+/** A host event recorded into this session's STM (plan 260.2). `text` is stored redacted with the session's secret set. */
+export interface MemoryRecordedEvent {
+  /** 12-hex id the STM worker cites. */
+  readonly id: MemoryId;
+  /** The host's deduplication key: a second event with a stored key is not recorded. At most 256 bytes. */
+  readonly key?: string;
+  readonly kind: MemoryEventKind;
+  readonly label: string;
+  readonly text: string;
+  readonly at: string;
+}
+
+/**
+ * The stored form of a {@link MemoryRecordedEvent}. The id is `eventId`, not `id`: a bare ledger record with a string
+ * `id` and a string `kind` reads as a session entry to the fold (`ledger.ts` `isSessionEntry`), whose 0.16.0 shape is kept.
+ */
+export interface EventRecordedData extends Omit<MemoryRecordedEvent, "id"> {
+  readonly type: typeof EVENT_RECORDED;
+  readonly eventId: MemoryId;
+}
+
+/** Bytes a recorded event's `key` may take. */
+export const MAX_EVENT_KEY_BYTES = 256;
 
 /**
  * Why Rehearsal released a record from the STM surface (plan 219 Task 2): `done` (no longer needed), `written` (kept
@@ -439,6 +551,7 @@ export function isMemoryObservation(value: unknown): value is MemoryObservation 
     isStringArray(value.sourceEntryIds) &&
     isAttribution(value.attribution) &&
     isEventSignals(value) &&
+    (value.source === undefined || isMemoryObservationSource(value.source)) &&
     isNonNegativeNumber(value.tokenCount)
   );
 }
@@ -462,6 +575,45 @@ export function isObservationsRecordedData(value: unknown): value is Observation
     value.type === OBSERVATIONS_RECORDED &&
     Array.isArray(value.observations) &&
     (value.coversUpToId === undefined || typeof value.coversUpToId === "string")
+  );
+}
+
+const isCount = (value: unknown): boolean => value === undefined || (Number.isSafeInteger(value) && (value as number) >= 0);
+
+export function isSourcesRecordedData(value: unknown): value is SourcesRecordedData {
+  return (
+    isRecord(value) &&
+    value.type === SOURCES_RECORDED &&
+    isMemoryObservationSource(value.source) &&
+    Array.isArray(value.observations) &&
+    (value.coversUpToId === undefined || (typeof value.coversUpToId === "string" && value.coversUpToId.length > 0)) &&
+    [value.failuresSkipped, value.cutEntries, value.cutBytes, value.taskStateSkipped].every(isCount)
+  );
+}
+
+export function isSessionLinkRecordedData(value: unknown): value is SessionLinkRecordedData {
+  return (
+    isRecord(value) &&
+    value.type === SESSION_LINK_RECORDED &&
+    isSourceSessionId(value.sessionId) &&
+    isSourceLabel(value.label) &&
+    typeof value.active === "boolean" &&
+    isIsoTime(value.at)
+  );
+}
+
+export function isEventRecordedData(value: unknown): value is EventRecordedData {
+  return (
+    isRecord(value) &&
+    value.type === EVENT_RECORDED &&
+    isMemoryId(value.eventId) &&
+    !("id" in value) &&
+    (value.key === undefined || (typeof value.key === "string" && value.key.length > 0 && utf8Bytes(value.key) <= MAX_EVENT_KEY_BYTES)) &&
+    isEventKind(value.kind) &&
+    isSourceLabel(value.label) &&
+    typeof value.text === "string" &&
+    value.text.length > 0 &&
+    isIsoTime(value.at)
   );
 }
 

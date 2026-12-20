@@ -3,18 +3,24 @@ import {
   assertNotRetiredLedgerRecord,
   type BoundaryRecordedData,
   type EpisodeEndedData,
+  type EventRecordedData,
   foldedMemoryFromEntry,
   isBoundaryRecordedData,
   isEpisodeEndedData,
+  isEventRecordedData,
   isMemoryObservation,
   isNotesRecalledData,
   isObservationsDroppedData,
   isObservationsRecordedData,
   isObservationsRepeatedData,
   isRehearsalRecordedData,
+  isSessionLinkRecordedData,
+  isSourcesRecordedData,
   isTaskStateRecordedData,
   type MemoryBoundary,
   type MemoryObservation,
+  type MemoryRecordedEvent,
+  type MemorySessionLink,
   type MemoryTaskState,
   type NotesRecalledData,
   type NotesRecalledVia,
@@ -26,6 +32,9 @@ import {
   type RehearsalReport,
   rehearsalNoteVerdicts,
   type ScopeSetData,
+  type SessionLinkRecordedData,
+  type SourcesRecordedData,
+  sameObservationSource,
   type TaskStateRecordedData,
 } from "./types.js";
 
@@ -64,6 +73,17 @@ export interface ObservationalMemoryLedger {
   readonly boundaries?: readonly MemoryBoundary[];
   readonly latestObservationCoverageId?: string;
   readonly latestDropCoverageId?: string;
+  /**
+   * Each linked session's own coverage (plan 260.2): the last linked entry id a `memory.session.sources.recorded` batch
+   * covered, by session id. Absent when no linked batch was recorded. It never moves `latestObservationCoverageId`.
+   */
+  readonly sourceCoverage?: Readonly<Record<string, string>>;
+  /** The last recorded event id an event batch covered (plan 260.2). */
+  readonly eventCoverage?: string;
+  /** Sessions linked to this one, in first-link order, each as its latest link record says (plan 260.2). */
+  readonly links?: readonly MemorySessionLink[];
+  /** Host events recorded into this session, in ledger order, one per id (plan 260.2). */
+  readonly events?: readonly MemoryRecordedEvent[];
 }
 
 /** The ledger records a pass appends. A package keeps them in its session log. */
@@ -76,7 +96,10 @@ export type ObservationalMemoryRecord =
   | EpisodeEndedData
   | RehearsalRecordedData
   | NotesRecalledData
-  | ScopeSetData;
+  | ScopeSetData
+  | SourcesRecordedData
+  | SessionLinkRecordedData
+  | EventRecordedData;
 
 /** The key that makes a boundary marker unique: one marker per reason and branch entry. */
 export function boundaryKey(boundary: Pick<MemoryBoundary, "reason" | "entryId">): string {
@@ -109,10 +132,21 @@ export function foldObservationalMemoryLedger(sources: readonly unknown[]): Obse
   let rehearsalOutputCapped = 0;
   const recalled = new Map<string, Partial<Record<NotesRecalledVia, RecalledNoteUse>>>();
   const noteDecisions: Record<string, RehearsalNoteDecision> = {};
+  const sourceCoverage: Record<string, string> = {};
+  let eventCoverage: string | undefined;
+  const links = new Map<string, MemorySessionLink>();
+  const events = new Map<string, MemoryRecordedEvent>();
   const addObservation = (observation: unknown): void => {
     if (!isMemoryObservation(observation) || observations.has(observation.id)) return;
     observations.set(observation.id, observation);
     unrehearsedObservations = true;
+  };
+  // Plan 260.2: the record type is the discriminator. An owner batch never carries a source record, so its coverage,
+  // task state and boundaries never see one; a source batch carries only records of its own source.
+  const addOwnObservation = (observation: unknown): void => {
+    // One key read before the one validation `addObservation` runs: the fold stays as cheap as 0.16.0's.
+    if (typeof observation === "object" && observation !== null && (observation as { source?: unknown }).source !== undefined) return;
+    addObservation(observation);
   };
 
   for (const source of sources) {
@@ -128,7 +162,7 @@ export function foldObservationalMemoryLedger(sources: readonly unknown[]): Obse
     if (isTaskStateRecordedData(data)) {
       taskState = data.taskState;
     } else if (isObservationsRecordedData(data)) {
-      for (const observation of data.observations) addObservation(observation);
+      for (const observation of data.observations) addOwnObservation(observation);
       latestObservationCoverageId = data.coversUpToId ?? latestObservationCoverageId;
     } else if (isObservationsDroppedData(data)) {
       for (const id of data.observationIds) {
@@ -167,6 +201,23 @@ export function foldObservationalMemoryLedger(sources: readonly unknown[]): Obse
     } else if (isBoundaryRecordedData(data)) {
       const { type: _type, ...boundary } = data;
       if (!boundaries.has(boundaryKey(boundary))) boundaries.set(boundaryKey(boundary), boundary);
+    } else if (isSourcesRecordedData(data)) {
+      // Plan 260.2 records last: a 0.16.0 record takes the same checks it always did.
+      const source = data.source;
+      for (const observation of data.observations)
+        if (isMemoryObservation(observation) && observation.source && sameObservationSource(observation.source, source))
+          addObservation(observation);
+      if (data.coversUpToId !== undefined) {
+        if (source.kind === "session") sourceCoverage[source.sessionId] = data.coversUpToId;
+        else eventCoverage = data.coversUpToId;
+      }
+    } else if (isSessionLinkRecordedData(data)) {
+      const { type: _type, ...link } = data;
+      // Re-linking keeps the session's first-link position and takes the latest label and state.
+      links.set(link.sessionId, link);
+    } else if (isEventRecordedData(data)) {
+      const { type: _type, eventId: id, ...event } = data;
+      if (!events.has(id)) events.set(id, { id, ...event });
     }
   }
 
@@ -196,6 +247,10 @@ export function foldObservationalMemoryLedger(sources: readonly unknown[]): Obse
     ...(Object.keys(noteDecisions).length ? { noteDecisions } : {}),
     latestObservationCoverageId,
     latestDropCoverageId,
+    ...(Object.keys(sourceCoverage).length ? { sourceCoverage } : {}),
+    ...(eventCoverage === undefined ? {} : { eventCoverage }),
+    ...(links.size ? { links: [...links.values()] } : {}),
+    ...(events.size ? { events: [...events.values()] } : {}),
   };
 }
 
@@ -232,6 +287,15 @@ function isSessionEntry(source: unknown): source is SessionEntry {
 export function activeObservations(ledger: ObservationalMemoryLedger): readonly MemoryObservation[] {
   const dropped = new Set(ledger.droppedObservationIds);
   return ledger.observations.filter((observation) => !dropped.has(observation.id));
+}
+
+/**
+ * The active records of the owner's own branch: no linked-session or event record (plan 260.2). Serves
+ * `memory:session:view`'s `"own"` filter; every other reader takes {@link activeObservations} (all sources, owner
+ * decision 2026-12-20).
+ */
+export function ownObservations(ledger: ObservationalMemoryLedger): readonly MemoryObservation[] {
+  return activeObservations(ledger).filter((observation) => observation.source === undefined);
 }
 
 export function observationBlockedByInvalidation(

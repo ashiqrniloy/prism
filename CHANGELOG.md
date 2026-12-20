@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- `@arnilo/prism-memory-system` (plan 260.2 Task 3; additive, no behavior change yet): source-aware ledger types (`MemoryObservation.source?`, `SOURCES_RECORDED`, `SESSION_LINK_RECORDED`, `EVENT_RECORDED`), the host reader port `MEMORY_SESSION_READER_SERVICE` / `MemorySessionReader`, `MemorySessionLinkError`, and the `sources` config key (needs `stm`). A session with no links and no recorded events is byte-identical to 0.16.0. See [the package changelog](packages/memory/CHANGELOG.md).
+
 ## [0.16.0] (2026-12-15)
 
 ### Added
