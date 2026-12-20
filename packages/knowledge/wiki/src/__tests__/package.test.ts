@@ -65,9 +65,13 @@ describe("wiki package: knowledge outside memory", () => {
     assert.equal(pkg.peerDependencies["@arnilo/prism"], `^${major}.${minor}.0`);
     // Installing the bundle does not activate the memory package; core is its shared library.
     assert.equal(pkg.peerDependencies["@arnilo/prism-memory-system"], undefined);
-    // Plan 240 Task 7: the memory bundle is stable, so knowledge depends on its range.
+    // Plan 240 Task 7: the memory bundle is stable, so knowledge depends on its minor line. A
+    // memory-system patch does not republish knowledge (plan 260.2 Task 10).
+    const [memoryMajor, memoryMinor] = JSON.parse(
+      readFileSync(join(import.meta.dirname, "../../../../memory/package.json"), "utf8"),
+    ).version.split(".");
     assert.deepEqual(pkg.dependencies, {
-      "@arnilo/prism-memory-system": `^${JSON.parse(readFileSync(join(import.meta.dirname, "../../../../memory/package.json"), "utf8")).version}`,
+      "@arnilo/prism-memory-system": `^${memoryMajor}.${memoryMinor}.0`,
     });
     assert.equal(pkg.publishConfig?.access, "public");
     assert.equal(wikiDefault.name, "@arnilo/prism-knowledge/wiki");

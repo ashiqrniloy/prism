@@ -5033,6 +5033,20 @@
       "reason": "render shape: this session's lines beside long-term hits in a memory.recall query (tier session pages more)"
     },
     {
+      "name": "VIEW_MAX_QUERY_BYTES",
+      "file": "packages/memory/system/src/session/commands.ts",
+      "class": "format",
+      "default": 4096,
+      "reason": "schema bound: the memory:session:view query argument; a longer query is refused, not truncated"
+    },
+    {
+      "name": "VIEW_MIN_BYTES",
+      "file": "packages/memory/system/src/session/commands.ts",
+      "class": "format",
+      "default": 256,
+      "reason": "floor: a memory:session:view maxBytes smaller than this cannot hold its header"
+    },
+    {
       "name": "DEFAULT_COMPACT_AFTER_RUN_TOKENS",
       "file": "packages/memory/system/src/session/config.ts",
       "class": "policy",
@@ -5124,6 +5138,13 @@
       "config": "packageConfig[\"@arnilo/prism-memory-system\"].stm.verbatimUserChars"
     },
     {
+      "name": "MAX_EVENT_RUNTIME_SESSIONS",
+      "file": "packages/memory/system/src/session/events.ts",
+      "class": "format",
+      "default": 256,
+      "reason": "in-memory bookkeeping: sessions the per-process recorded-event map keeps"
+    },
+    {
       "name": "MAX_FOLLOW_UP_PASSES",
       "file": "packages/memory/system/src/session/flush.ts",
       "class": "format",
@@ -5178,6 +5199,13 @@
       "class": "format",
       "default": 1024,
       "reason": "floor: a recall page smaller than this cannot hold its header"
+    },
+    {
+      "name": "MAX_SOURCE_RUNTIME_SESSIONS",
+      "file": "packages/memory/system/src/session/links.ts",
+      "class": "format",
+      "default": 256,
+      "reason": "in-memory bookkeeping: owner sessions the per-process linked-source map keeps"
     },
     {
       "name": "HARD_MAX_FOLDED_PAYLOAD_BYTES",
@@ -5243,6 +5271,13 @@
       "reason": "in-memory bookkeeping: sessions the per-process secret map keeps"
     },
     {
+      "name": "DEFAULT_SOURCE_SETTINGS",
+      "file": "packages/memory/system/src/session/sources.ts",
+      "class": "policy",
+      "default": "Object.freeze({ maxLinks: 64, maxEntriesPerPass: 200, maxBytesPerPass: 262_144, labelBytes: 64, eventTextBytes: 2_048, maxPendingEvents: 256, })",
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].sources (maxLinks, maxEntriesPerPass, maxBytesPerPass, labelBytes, eventTextBytes, maxPendingEvents)"
+    },
+    {
       "name": "DEFAULT_OBSERVATIONS_POOL_MAX_TOKENS",
       "file": "packages/memory/system/src/session/strategy.ts",
       "class": "policy",
@@ -5250,11 +5285,32 @@
       "config": "createObservationalMemoryCompactor({ observationsPoolMaxTokens })"
     },
     {
+      "name": "MAX_EVENT_KEY_BYTES",
+      "file": "packages/memory/system/src/session/types.ts",
+      "class": "format",
+      "default": 256,
+      "reason": "ledger record bound: a recorded event's idempotency key"
+    },
+    {
       "name": "MAX_NOTES_RECALLED",
       "file": "packages/memory/system/src/session/types.ts",
       "class": "format",
       "default": 32,
       "reason": "ledger record bound: note ids one recalled-notes record names; the rest go in the next record"
+    },
+    {
+      "name": "MAX_SOURCE_LABEL_BYTES",
+      "file": "packages/memory/system/src/session/types.ts",
+      "class": "format",
+      "default": 64,
+      "reason": "ledger record bound: a source label; sources.labelBytes may lower it, never raise it"
+    },
+    {
+      "name": "MAX_SOURCE_SESSION_ID_BYTES",
+      "file": "packages/memory/system/src/session/types.ts",
+      "class": "format",
+      "default": 256,
+      "reason": "ledger record bound: a linked session id stored in link and source records"
     },
     {
       "name": "EVIDENCE_CHARS",

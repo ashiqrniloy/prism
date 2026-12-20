@@ -968,4 +968,39 @@ describe("changelog-only package diffs", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  // Plan 260.2 Task 10 (owner decision, 2026-12-21): `__tests__/` files are not packed either, so a
+  // package whose changes are only its changelog and tests is unchanged too.
+  it("tests_only_diff_is_unchanged", () => {
+    const { dir } = lockstepFixture();
+    const git = (...args) => {
+      const result = spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+      assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
+    };
+    try {
+      mkdirSync(join(dir, "packages/core/src/__tests__"), { recursive: true });
+      writeFileSync(join(dir, "packages/core/src/__tests__/a.test.js"), "// base\n");
+      git("init", "-q");
+      git("add", "-A");
+      git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "base");
+      git("tag", "v0.5.7");
+      writeFileSync(join(dir, "packages/core/src/__tests__/a.test.js"), "// fixed\n");
+      writeFileSync(join(dir, "packages/core/CHANGELOG.md"), "# Changelog\n");
+      git("add", "-A");
+      const rootManifest = join(dir, "package.json");
+      writeFileSync(rootManifest, readFileSync(rootManifest, "utf8").replace('"version": "0.5.7"', '"version": "0.5.8"'));
+      const names = (release) => changedPackages(release, { baseline: "v0.5.7" }).map((pkg) => pkg.manifest.name);
+      assert.deepEqual(names(loadRelease(dir)), ["@arnilo/prism"]);
+      assert.doesNotThrow(() => validateReleaseIndependent(loadRelease(dir), { baseline: "v0.5.7" }));
+      writeFileSync(join(dir, "packages/core/src/__tests__.js"), "export {};\n");
+      git("add", "-A"); // a shipped file whose name only starts like a test directory still counts
+      assert.deepEqual(names(loadRelease(dir)).sort(), ["@arnilo/prism", "@arnilo/prism-sample"]);
+      assert.throws(
+        () => validateReleaseIndependent(loadRelease(dir), { baseline: "v0.5.7" }),
+        /@arnilo\/prism-sample changed since v0\.5\.7 .*bump required/,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

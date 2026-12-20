@@ -14,7 +14,7 @@ Patch release (plan 260.2): `@arnilo/prism` 0.16.1 and `@arnilo/prism-hosts` 0.1
 
 ### Changed
 
-- Release tooling (plan 260.2 Task 9, owner decision): `scripts/release.mjs` treats a non-root package whose only change since the baseline tag is its own `CHANGELOG.md` as unchanged, so a release closure's dated changelog sections no longer demand a bump (`changed`, `gate`, `check --independent`). Not part of any published package.
+- Release tooling (plan 260.2 Tasks 9–10, owner decisions): `scripts/release.mjs` treats a non-root package whose only changes since the baseline tag are its own `CHANGELOG.md` or its `__tests__/` files (never packed) as unchanged, so a release closure's dated changelog sections and test-only fixes no longer demand a bump (`changed`, `gate`, `check --independent`). Not part of any published package.
 
 ## [0.16.0] (2026-12-15)
 
