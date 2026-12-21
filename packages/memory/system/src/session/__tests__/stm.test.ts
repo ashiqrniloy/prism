@@ -72,7 +72,9 @@ describe("short-term memory encoder (plan 217 Task 1)", () => {
     assert.match(DEFAULT_STM_INSTRUCTION, /a result only when it adds to the records, an action only while its result is unknown/);
     // Plan 218.3 Task 4: no chunks; recall reads the cited entries from the session store.
     assert.doesNotMatch(DEFAULT_STM_INSTRUCTION, /chunk/i);
-    assert.match(DEFAULT_STM_INSTRUCTION, /leave out tool-call ids and hashes unless the user asked for them/);
+    assert.match(DEFAULT_STM_INSTRUCTION, /leave out tool-call ids and other hashes unless the user asked for them/);
+    // Plan 222 Task 2.1: a recalled note id is kept exact, so a later write can cite where a value came from.
+    assert.match(DEFAULT_STM_INSTRUCTION, /Keep identifiers, recalled note ids, paths/);
     // Gate M-1 S1 re-run: a later task should not search again for what an earlier one found about the setup.
     assert.match(DEFAULT_STM_INSTRUCTION, /setup facts found on the way \(a missing file, how checks are run\)/);
     assert.match(DEFAULT_STM_INSTRUCTION, /record_task_state whenever you record a new request/);

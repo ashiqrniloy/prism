@@ -224,6 +224,63 @@ describe("Rehearsal judges the notes a session used (plan 219 Task 5)", () => {
     expect((await s.meta(id))?.useSessions).toBe(2);
   });
 
+  it("rehearsal_write_cites_an_offered_note_as_evidence", async () => {
+    // Plan 222 Task 2.1 (R3 miss): a write stating what only a recalled note says cites that note by id, stored as an
+    // evidence link, and the note's text grounds the write as a cited record's does.
+    const s = stack();
+    const id = await s.candidate("The user prefers tone brief in every draft record.");
+    const recalled: RecalledNote[] = [{ id, via: { cited: { at: "2026-11-30T10:00:00.000Z", entryId: "e-cite" } } }];
+    const records = [rec("Recalled tone = brief for the draft record and wrote it.")];
+    const offered = await offer(s.port, recalled, records, [entry("e-cite")]);
+    const text = "The user prefers tone brief in every draft record.";
+    const note = (extra: Record<string, unknown>, callId: string) =>
+      call("write_note", { kind: "preference", text, scope: "project", relevance: "high", sources: [1], ...extra }, callId);
+    const results: unknown[] = [];
+    const prompts: string[] = [];
+    await pass(
+      s.port,
+      records,
+      offered,
+      (prompt) => {
+        prompts.push(prompt);
+        return [
+          note({}, "bare"),
+          note({ notes: ["ffffffffffff"] }, "unknown"),
+          note({ notes: [id], scope: "user" }, "wider"),
+          note({ notes: [id], key: "draft.tone", coexistReason: "the same preference, now cited" }, "cited"),
+        ];
+      },
+      { results },
+    );
+    expect(prompts[0]).toContain(`[note ${id}]`);
+    const [bare, unknown, wider, cited] = results as { ok: boolean; reason?: string; id?: string }[];
+    expect(bare).toMatchObject({ ok: false, reason: "ungrounded" });
+    expect(unknown).toMatchObject({ ok: false, reason: "unknown_note" });
+    expect(wider).toMatchObject({ ok: false, reason: "unknown_note" });
+    expect(cited).toMatchObject({ ok: true });
+    expect((await s.meta(must(cited?.id)))?.links).toEqual([{ id, relation: "evidence" }]);
+    // An episode cites the note it draws on the same way.
+    const episodeResults: unknown[] = [];
+    await pass(
+      s.port,
+      records,
+      offered,
+      () => [
+        call("write_episode", {
+          title: "Draft record",
+          narrative: "Wrote the draft record with tone brief, the user's standing preference.",
+          outcome: "done",
+          sources: [1],
+          notes: [id],
+        }),
+      ],
+      { episodeEnd: true, episodes: true, results: episodeResults },
+    );
+    const episode = episodeResults[0] as { ok: boolean; id?: string };
+    expect(episode).toMatchObject({ ok: true });
+    expect((await s.meta(must(episode.id)))?.links).toEqual([{ id, relation: "evidence" }]);
+  });
+
   it("correction_after_citation_does_not_verify", async () => {
     const s = stack();
     const id = await s.candidate("The deploy script publishes to the staging bucket first.");

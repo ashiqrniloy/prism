@@ -552,7 +552,10 @@ export function createLtmRehearsalPort(options: CreateLtmRehearsalPortOptions): 
           input.kind !== "episode" &&
           lexicalCoverage(groundingTerms(grounded, { note: true }), groundingTerms(context.sourceTexts.join("\n"))) !== 1
         )
-          return refuse("ungrounded", "every content term must appear in the cited STM records; narrow the claim or cite its evidence");
+          return refuse(
+            "ungrounded",
+            "every content term must appear in the cited STM records or notes; narrow the claim or cite its evidence",
+          );
         const target = memories.get(level);
         const now = Date.now();
         invalidCause = "applies_to";

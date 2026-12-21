@@ -44,7 +44,7 @@ export const DEFAULT_STM_INSTRUCTION = [
   "In action/observation histories, including quoted replays, record each consequential outcome or change separately with old → new values.",
   "Otherwise record each change, decision and error once, a result only when it adds to the records, an action only while its result is unknown, and a change as old → new.",
   "Kinds: request, statement, action, result, change, decision (with reason), error, outcome.",
-  "Each description is one self-contained line. Keep identifiers, paths, commands, errors and numbers exact; leave out tool-call ids and hashes unless the user asked for them; convert relative times to ISO dates by the message time.",
+  "Each description is one self-contained line. Keep identifiers, recalled note ids, paths, commands, errors and numbers exact; leave out tool-call ids and other hashes unless the user asked for them; convert relative times to ISO dates by the message time.",
   "A fact, number, date, constraint or decision the user states, and each change to an earlier one, is its own statement citing the user's entry, never folded into an outcome, a request or what the assistant suggested; a change sets corrects and supersedes the earlier record. An assistant's plan or estimate is a proposal.",
   "A user message kept word for word needs no request event.",
   "Cite source entry ids. Do not re-record a recent record; to replace one, set supersedes to its id. An identical repeat (polling) may be recorded again; it raises the count.",
