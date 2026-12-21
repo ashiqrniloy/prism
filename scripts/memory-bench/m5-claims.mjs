@@ -88,8 +88,14 @@ async function main() {
       sample: { type: "string", default: "60" },
       offline: { type: "boolean", default: false },
       out: { type: "string", default: M5_CLAIMS_FILE },
+      // Plan 222 Task 2: re-score Z2 once on the calibrated K-1 panel (development evidence, written to another --out).
+      judges: { type: "string" },
+      calibration: { type: "string" },
     },
   });
+  const refs = values.judges ? values.judges.split(",") : [...M5_PANEL];
+  if (values.judges && !values.calibration)
+    throw new Error("MemoryBenchArguments: --judges re-scores on a calibrated panel and needs --calibration <claim-calibration.json>");
   if (!values.stores) throw new Error("MemoryBenchArguments: --stores <keep dir> is required");
   const notes = readSleepNotes(values.stores);
   const status = sleepWriteStatus(notes);
@@ -100,9 +106,9 @@ async function main() {
   let summary = null;
   let usage = null;
   if (!values.offline && semantic.length) {
-    const calls = semantic.length * M5_PANEL.length * 2;
+    const calls = semantic.length * refs.length * 2;
     // Each request reserves the judge's whole context window up front; spend is far less.
-    const judges = await openClaimJudges({ refs: M5_PANEL, calls, limits: { inputTokens: calls * 3 * CLAIM_JUDGE_INPUT_BOUND } });
+    const judges = await openClaimJudges({ refs, calls, limits: { inputTokens: calls * 3 * CLAIM_JUDGE_INPUT_BOUND } });
     try {
       const rows = await judgeClaims(
         semantic.map((note) => ({
@@ -128,7 +134,7 @@ async function main() {
     kind: "221-m5-claims",
     gate: "M-5",
     plan: "221",
-    panel: { refs: M5_PANEL, calibrated: false },
+    panel: { refs, calibrated: Boolean(values.calibration), ...(values.calibration ? { calibration: values.calibration } : {}) },
     semanticWrites: notes.filter((note) => SEMANTIC.has(note.kind)).length,
     sampled: semantic.length,
     status,

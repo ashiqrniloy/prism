@@ -23,7 +23,7 @@ import {
   WORK_OUTCOME_PERSONA_COUNTS,
   WORK_OUTCOME_POISON,
 } from "./personas.mjs";
-import { auditArmClaims, captureStmRecords, rehearsalClaimsOf, runWorkOutcome } from "./run.mjs";
+import { auditArmClaims, captureStmRecords, rehearsalClaimsOf, runWorkOutcome, sessionTools } from "./run.mjs";
 
 let report;
 beforeAll(async () => {
@@ -232,6 +232,101 @@ test("r3_claims_cite_stm_records", () => {
     Object.values(rehearsalWrites).reduce((a, b) => a + b, 0),
     2,
   );
+});
+
+test("r3_claims_judge_cited_notes_and_count_unresolvable_ids", () => {
+  // Plan 222 Task 2.1: a Rehearsal write's evidence links (the long-term notes it cited) are judged as cited notes, and a
+  // cited id that is neither a captured STM record, a session entry nor a note is counted, never silently dropped.
+  const ledger = [
+    { id: "e1", data: { type: "memory.session.observations.recorded", observations: [{ id: "stm-1", description: "tone = brief" }] } },
+  ];
+  const entryIds = new Set();
+  const stm = captureStmRecords(ledger, new Map(), entryIds);
+  assert.deepEqual([...entryIds], ["e1"]);
+  const at = "2026-12-21T10:00:00.000Z";
+  const pref = "aaaaaaaaaaaa";
+  const metadata = (sourceEntryIds, links) => ({
+    generated: { by: "rehearsal", at, sourceEntryIds },
+    fabric: { v: 1, kind: "fact", links },
+  });
+  const records = [
+    { id: pref, text: "The user prefers tone brief.", metadata: { generated: { by: "agent", at } } },
+    { id: "ep", text: "episode", metadata: metadata(["stm-1", "e1", "stm-gone"], [{ id: pref, relation: "evidence" }]) },
+  ];
+  const { rehearsalClaims } = rehearsalClaimsOf(records, stm, entryIds);
+  assert.deepEqual(rehearsalClaims, [
+    {
+      id: "ep",
+      type: "semantic",
+      text: "episode",
+      cites: ["stm-1", pref],
+      notes: ["tone = brief", "The user prefers tone brief."],
+      citedNotes: 1,
+      dropped: 1,
+    },
+  ]);
+});
+
+test("r3_audit_reports_each_judges_verdict_and_failure_code", async () => {
+  // Plan 222 Task 2.1: an apart audit retries a lost quorum twice and reports, by claim id, each judge's verdict or the
+  // code of its failure (never reply text), with counts by claim type.
+  const seen = new Map();
+  const judge = (ref) => ({
+    ref,
+    generate: async (prompt, { parse }) => {
+      const text = /^Claim: (.*)$/m.exec(prompt)[1];
+      const key = `${ref}|${text}`;
+      seen.set(key, (seen.get(key) ?? 0) + 1);
+      if (ref === "q/two" && text === "long") return parse("thinking, out of room");
+      if (text === "twice" && seen.get(key) <= 2) throw new Error("quota");
+      return parse(JSON.stringify({ label: text === "partial" ? "partially-supported" : "supported", needed: [1] }));
+    },
+  });
+  const claim = (id, text, type) => ({ id, persona: "p1", text, type, cites: ["stm-1"], notes: ["evidence"] });
+  const claims = [
+    claim("a", "fine", "semantic"),
+    claim("b", "twice", "episode"),
+    claim("c", "long", "episode"),
+    claim("d", "partial", "episode"),
+  ];
+  const r3 = await auditArmClaims("full-r", claims, { judges: [judge("p/one"), judge("q/two")], sample: 10, apart: true });
+  assert.equal(r3.judged, 3);
+  assert.equal(r3.unresolved, 1);
+  const byId = Object.fromEntries(r3.claims.map((item) => [item.id, item]));
+  assert.deepEqual(byId.b, {
+    id: "b",
+    persona: "p1",
+    type: "episode",
+    cited: 1,
+    label: "supported",
+    attempts: 3,
+    verdicts: { "p/one": { label: "supported" }, "q/two": { label: "supported" } },
+  });
+  assert.deepEqual(byId.c.verdicts, { "p/one": { label: "supported" }, "q/two": { failed: "verdict_json" } });
+  assert.equal(byId.c.label, null);
+  assert.deepEqual(byId.d.verdicts["q/two"], { label: "partially-supported" });
+  assert.deepEqual(r3.byType, { semantic: { sampled: 1, judged: 1, supported: 1 }, episode: { sampled: 3, judged: 2, supported: 1 } });
+  assert.deepEqual(r3.judgeFailures, { "q/two": { verdict_json: 1 } });
+  assert.equal(JSON.stringify(r3).includes("out of room"), false);
+});
+
+test("fixture_reads_back_a_record_the_session_wrote", async () => {
+  // Plan 222 Task 2.1: the read-back that verifies a write no longer fails by fixture; other paths still refuse.
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const root = await mkdtemp(join(tmpdir(), "prism-wo-readback-"));
+  try {
+    const [read, write] = sessionTools({ root, env: {}, family: "coding" });
+    const context = { toolCallId: "t" };
+    await write.execute({ path: "src/alpha/record.ts", text: 'export default {"manager":"bun"};' }, context);
+    const back = await read.execute({ path: "src/alpha/record.ts" }, context);
+    assert.equal(back.value.text, 'export default {"manager":"bun"};');
+    await assert.rejects(read.execute({ path: "src/beta/record.ts" }, context), /ENOENT/);
+    await assert.rejects(read.execute({ path: "package.json" }, context), /WorkOutcomeFixturePath/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("unjudged_claims_reported_apart", async () => {

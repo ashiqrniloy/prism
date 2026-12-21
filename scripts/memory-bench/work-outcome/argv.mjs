@@ -27,6 +27,7 @@ export function screen209WorkArgv(job, { output, maxInput }) {
     "--output",
     output,
     ...(job.personaLimit ? ["--personas", String(job.personaLimit)] : []),
+    ...(job.personaIds ? ["--persona-ids", job.personaIds.join(",")] : []),
     ...(job.freeOnly ? ["--free-only"] : []),
     ...(job.fabricOverlay ? ["--fabric-overlay", JSON.stringify(job.fabricOverlay)] : []),
     ...(job.worker ? ["--worker", job.worker] : []),

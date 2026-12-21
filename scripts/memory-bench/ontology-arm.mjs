@@ -15,8 +15,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { definePackage } from "@arnilo/prism";
-import { MEMORY_LTM_SERVICE } from "@arnilo/prism-memory-system";
 import { createMarkdownWikiStore, createWikiOntology, parseConceptBody, wiki } from "@arnilo/prism-knowledge/wiki";
+import { MEMORY_LTM_SERVICE } from "@arnilo/prism-memory-system";
 import { bundleFromConcepts } from "./ontology-audit.mjs";
 
 /** Bounded wait per history for background concept passes (plan 208 Task 3). */
@@ -220,7 +220,19 @@ export function createOntologyArm({ config = {}, settleMs = ONTOLOGY_SETTLE_MS }
           if (cursor === undefined) break;
         }
       }
-      return { concepts, notes, noteText: (id) => notes.get(id)?.text, scopes: [...service.scopes()], noteCount, bound };
+      return {
+        concepts,
+        notes,
+        noteText: (id) => notes.get(id)?.text,
+        // Plan 222 Task 2: the times the curator saw, shown to the claim judge beside the note text.
+        noteDate: (id) => {
+          const view = notes.get(id);
+          return view?.createdAt ? { recorded: view.createdAt, ...(view.tRef ? { refers: view.tRef } : {}) } : undefined;
+        },
+        scopes: [...service.scopes()],
+        noteCount,
+        bound,
+      };
     },
   };
   return arm;
@@ -290,6 +302,7 @@ export function claimBundle({ arm, model, suite, partition, history, snapshot, q
     history,
     concepts: snapshot.concepts,
     noteText: snapshot.noteText,
+    noteDate: snapshot.noteDate,
     ...(question ? { questions: [question] } : {}),
   });
 }

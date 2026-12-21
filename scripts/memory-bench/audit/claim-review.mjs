@@ -122,3 +122,66 @@ export function parseClaimLabels(text) {
     return { id: row.id, verdict: row.verdict };
   });
 }
+
+/**
+ * Plan 222 Task 2, round 3 (owner, 2026-12-21: "do option 2"): a negative-enriched calibration draw. This product's
+ * claims are about 97% supported, so a plain 60-claim draw holds about 2 negatives and kappa cannot be read. The draw
+ * over-samples claims with label-free features that make support harder to establish. It still takes 60 real
+ * development claims, labelled blind, as `three-tier-criteria.json` O3's human audit set requires. No text-derived
+ * label, panel verdict or seeded defect enters the draw.
+ */
+export const ENRICHED_DRAW = Object.freeze({
+  version: 1,
+  elevated: "cites two or more notes, or carries a date or time expression, or runs over 25 words",
+  elevatedClaims: 40,
+  plainClaims: 20,
+  order: "shuffled by a seeded hash of the claim id, so position does not reveal the stratum",
+});
+const DATE_OR_TIME =
+  /\b(1[89]\d{2}|20\d{2})\b|\b(january|february|march|april|may|june|july|august|september|october|november|december|yesterday|today|tomorrow|tonight|week|month|year|ago|monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekend)\b/i;
+
+/** The label-free features that put a claim in the elevated-risk stratum. */
+export function claimRiskFeatures(claim) {
+  return {
+    multiCite: (claim.cites?.length ?? 0) >= 2,
+    dated: DATE_OR_TIME.test(claim.text ?? ""),
+    long:
+      String(claim.text ?? "")
+        .split(/\s+/)
+        .filter(Boolean).length > 25,
+  };
+}
+export const isElevatedRisk = (claim) => Object.values(claimRiskFeatures(claim)).some(Boolean);
+
+/**
+ * 40 elevated-risk and 20 plain claims (a short stratum is filled from the other), each drawn with `drawStratified`,
+ * then shuffled. Returns the claims and the stratum counts (counts only, for the run record).
+ */
+export function selectEnrichedAuditClaims(
+  claims,
+  { n = HUMAN_AUDIT_CLAIMS, seed = "prism-222-enriched-claim-audit", design = ENRICHED_DRAW } = {},
+) {
+  const outside = claims.find((claim) => claim.partition !== "dev");
+  if (outside) throw new Error("MemoryBenchAudit: the human audit set is drawn from development partitions only");
+  if (design.elevatedClaims + design.plainClaims !== n) throw new Error("MemoryBenchAudit: the enriched design must sum to n");
+  const elevated = claims.filter(isElevatedRisk);
+  const plain = claims.filter((claim) => !isElevatedRisk(claim));
+  const wantPlain = Math.min(design.plainClaims, plain.length);
+  const wantElevated = Math.min(n - wantPlain, elevated.length);
+  const fillPlain = Math.min(n - wantElevated, plain.length);
+  const picked = [
+    ...drawStratified(elevated, { n: Math.max(1, wantElevated), seed: `${seed}:elevated` }).slice(0, wantElevated),
+    ...drawStratified(plain, { n: Math.max(1, fillPlain), seed: `${seed}:plain` }).slice(0, fillPlain),
+  ];
+  const shuffled = picked.sort((a, b) => stableHash(`${seed}:order:${a.id}`).localeCompare(stableHash(`${seed}:order:${b.id}`)));
+  return {
+    claims: shuffled,
+    counts: {
+      pool: claims.length,
+      poolElevated: elevated.length,
+      drawnElevated: wantElevated,
+      drawnPlain: fillPlain,
+      design: design.version,
+    },
+  };
+}

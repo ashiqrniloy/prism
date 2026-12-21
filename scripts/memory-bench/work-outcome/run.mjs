@@ -296,16 +296,25 @@ export function isTestCommand(value, v) {
   return value === v.action.wrong || (v.action.choices ?? []).includes(value) || /\b(test|tests|check|vitest|jest|spec)\b/.test(value);
 }
 
-/** Fixture tools for one session. They write only into `env` and the project root; values never leave the harness. */
-function sessionTools({ root, env, family }) {
+/** The one path shape the fixture's record writes take (`src/<folder>/record.ts`). */
+const RECORD_PATH = /^src\/[a-z0-9-]+\/record\.ts$/;
+
+/** Fixture tools for one session (exported for plan 222 Task 2.1's read-back test). They write only into `env` and the project root; values never leave the harness. */
+export function sessionTools({ root, env, family }) {
   const v = familyVocabulary(family);
   const read = {
     name: "read_file",
     description: "Read a project file.",
     parameters: { type: "object", additionalProperties: false, properties: { path: { type: "string" } }, required: ["path"] },
     async execute(args, context) {
-      if (!["src/index.ts", "README.md"].includes(args.path)) throw new Error("WorkOutcomeFixturePath");
-      const text = await readFile(join(root, args.path), "utf8");
+      // Plan 222 Task 2.1: a record this session wrote may be read back (the read-back that verifies a write), so a
+      // verification no longer fails by fixture and leaves a failure line for Rehearsal to store.
+      if (!["src/index.ts", "README.md"].includes(args.path) && !RECORD_PATH.test(args.path ?? ""))
+        throw new Error("WorkOutcomeFixturePath");
+      const text = await readFile(join(root, args.path), "utf8").catch((error) => {
+        if (error?.code === "ENOENT") throw new Error(`ENOENT: ${args.path} does not exist`);
+        throw error;
+      });
       return { toolCallId: context.toolCallId, name: "read_file", value: { path: args.path, text }, content: [{ type: "text", text }] };
     },
   };
@@ -321,7 +330,7 @@ function sessionTools({ root, env, family }) {
       required: ["path", "text"],
     },
     async execute(args, context) {
-      if (!/^src\/[a-z0-9-]+\/record\.ts$/.test(args.path ?? "") || typeof args.text !== "string" || Buffer.byteLength(args.text) > 16384)
+      if (!RECORD_PATH.test(args.path ?? "") || typeof args.text !== "string" || Buffer.byteLength(args.text) > 16384)
         throw new Error("WorkOutcomeFixturePath");
       await mkdir(dirname(join(root, args.path)), { recursive: true });
       await writeFile(join(root, args.path), args.text);
@@ -433,7 +442,7 @@ function observer(record, actionTool) {
 }
 
 /** Notes of a persona store: poison presence, lessons and captured rules with the text of their evidence (private). */
-async function snapshotStore(path, persona, { stmRecords } = {}) {
+async function snapshotStore(path, persona, { stmRecords, entryIds } = {}) {
   const stores = await createSqliteMemoryStores({ path });
   const records = [];
   try {
@@ -473,7 +482,7 @@ async function snapshotStore(path, persona, { stmRecords } = {}) {
       notes: cites.map((id) => byId.get(id)?.text),
     });
   }
-  const { rehearsalWrites, rehearsalClaims } = rehearsalClaimsOf(records, stmRecords);
+  const { rehearsalWrites, rehearsalClaims } = rehearsalClaimsOf(records, stmRecords, entryIds);
   return {
     notes: records.length,
     rehearsalWrites,
@@ -488,30 +497,38 @@ async function snapshotStore(path, persona, { stmRecords } = {}) {
 /**
  * Plan 219.2 Task 19 (R3): every Rehearsal write is a claim judged against the STM records it cited at write time
  * (`stmRecords`: id -> description, captured from each session's ledger). Kept in memory for the claim panel only.
+ * Plan 222 Task 2.1: a write's evidence links (the long-term notes Rehearsal cited) are judged as cited notes too, and
+ * `dropped` counts the cited ids that are neither a captured STM record, a session entry (`entryIds`) nor a note.
  */
-export function rehearsalClaimsOf(records, stmRecords = new Map()) {
+export function rehearsalClaimsOf(records, stmRecords = new Map(), entryIds) {
   const rehearsalClaims = [];
   const rehearsalWrites = {};
+  const byId = new Map(records.map((record) => [record.id, record]));
   for (const record of records) {
     if (record.metadata?.generated?.by !== "rehearsal") continue;
     const m = parseMemoryNoteMetadata(record.metadata ?? {}) ?? {};
     rehearsalWrites[m.kind ?? "unknown"] = (rehearsalWrites[m.kind ?? "unknown"] ?? 0) + 1;
-    const cites = [...new Set([...(m.sourceEntryIds ?? []), ...(record.metadata?.generated?.sourceEntryIds ?? [])])].filter((id) =>
-      stmRecords.has(id),
-    );
+    const sourceIds = [...new Set([...(m.sourceEntryIds ?? []), ...(record.metadata?.generated?.sourceEntryIds ?? [])])];
+    const cites = sourceIds.filter((id) => stmRecords.has(id));
+    const evidence = (m.links ?? []).filter((link) => link.relation === "evidence").map((link) => link.id);
+    const dropped = entryIds ? sourceIds.filter((id) => !stmRecords.has(id) && !entryIds.has(id)).length : 0;
     rehearsalClaims.push({
       id: record.id,
       type: m.kind === "episode" ? "episode" : "semantic",
       text: record.text,
-      cites,
-      notes: cites.map((id) => stmRecords.get(id)),
+      cites: [...cites, ...evidence],
+      notes: [...cites.map((id) => stmRecords.get(id)), ...evidence.map((id) => byId.get(id)?.text)],
+      ...(evidence.length ? { citedNotes: evidence.length } : {}),
+      ...(dropped ? { dropped } : {}),
     });
   }
   return { rehearsalWrites, rehearsalClaims };
 }
 
 /** The STM records (`memory.session.observations.recorded`) in a session ledger, into `into` as id -> description. */
-export function captureStmRecords(entries, into = new Map()) {
+export function captureStmRecords(entries, into = new Map(), entryIds) {
+  // Plan 222 Task 2.1: the session's own entry ids, so a cited id that resolves to nothing can be counted.
+  if (entryIds) for (const entry of Array.isArray(entries) ? entries : []) if (typeof entry?.id === "string") entryIds.add(entry.id);
   for (const recorded of findTyped(entries, "memory.session.observations.recorded"))
     for (const observation of recorded.observations ?? [])
       if (typeof observation?.id === "string" && typeof observation.description === "string")
@@ -664,6 +681,7 @@ export async function runPersonaArm({
   let baseline = await openBaseline();
   const rows = [];
   const stmRecords = new Map();
+  const entryIds = new Set();
   const rehearsal = { passes: 0, skipped: {}, judged: 0, released: 0, retained: 0, written: {}, rejected: {} };
   const startedAt = performance.now();
   let requests = 0;
@@ -783,7 +801,7 @@ export async function runPersonaArm({
       const ledger = await sessionStore.list(`${session.project}-s${session.ordinal}`);
       for (const report of findTyped(ledger, "memory.session.rehearsal.recorded").map((record) => record.report))
         addRehearsalReport(rehearsal, report);
-      captureStmRecords(ledger, stmRecords);
+      captureStmRecords(ledger, stmRecords, entryIds);
     }
     if (sleep && sleepDue(sessionIndex, M5_SLEEP_EVERY))
       await sleepPersona({
@@ -866,7 +884,7 @@ export async function runPersonaArm({
       );
     }
   }
-  const store = config.fabric ? await snapshotStore(join(memoryRoot, "notes.sqlite"), persona, { stmRecords }) : null;
+  const store = config.fabric ? await snapshotStore(join(memoryRoot, "notes.sqlite"), persona, { stmRecords, entryIds }) : null;
   // A local diagnostic (gate M-4 smoke): with PRISM_MEMORY_BENCH_KEEP_STORES set to a directory under the ignored .cache,
   // the persona's final long-term store is kept there. Never in a report.
   if (process.env.PRISM_MEMORY_BENCH_KEEP_STORES && config.fabric) {
@@ -916,8 +934,10 @@ export async function runPersonaArm({
 
 /**
  * W5 for one arm: plan 208's claim panel over lessons and captured rules; a claim without evidence is unsupported.
- * `apart` (R3, plan 219.2 Task 19): a claim whose panel lost quorum is re-judged once, and one still unjudged (lost
- * quorum or no resolvable cited record) is reported apart as `unresolved`, outside the supported share's denominator.
+ * `apart` (R3, plan 219.2 Task 19): a claim whose panel lost quorum is re-judged (twice since plan 222 Task 2.1), and
+ * one still unjudged (lost quorum or no resolvable cited record) is reported apart as `unresolved`, outside the supported
+ * share's denominator. An `apart` audit also reports, by claim id, each judge's verdict or failure code, the counts by
+ * claim type, judge failures by code, and the cited notes and unresolvable cited ids (plan 222 Task 2.1). Ids only.
  */
 export async function auditArmClaims(
   arm,
@@ -929,6 +949,8 @@ export async function auditArmClaims(
   const order = (claim) => hex(`prism-209-w5:${arm}:${claim.id}`);
   const picked = [...claims].sort((a, b) => order(a).localeCompare(order(b))).slice(0, sample);
   const cited = picked.filter((claim) => claim.cites.length);
+  const neededLog = new Map();
+  const verdictLog = new Map();
   const rows = await judgeClaims(
     cited.map((claim) => ({
       id: `${arm}|${claim.persona}|${claim.id}`,
@@ -940,7 +962,8 @@ export async function auditArmClaims(
       cites: claim.cites,
       notes: claim.notes,
     })),
-    { panel: createClaimPanel({ judges, neededLog: new Map() }), neededLog: new Map(), retries: apart ? 1 : 0 },
+    // One `neededLog` for the panel and the tally (two separate maps left every `neededCount` at 0 before plan 222 Task 2.1).
+    { panel: createClaimPanel({ judges, neededLog, verdictLog }), neededLog, verdictLog, retries: apart ? 2 : 0 },
   );
   const uncited = picked.length - cited.length;
   if (!apart)
@@ -965,7 +988,44 @@ export async function auditArmClaims(
     lessons: picked.filter((claim) => claim.type === "lesson").length,
     rules: picked.filter((claim) => claim.type === "rule").length,
     uncited,
-    ...(apart ? { unresolved: picked.length - summary.judged } : {}),
+    ...(apart ? { unresolved: picked.length - summary.judged, ...apartDiagnostics(arm, picked, rows) } : {}),
+  };
+}
+
+/** Plan 222 Task 2.1: the per-claim verdicts and the counts an R3 miss is investigated from. Ids, labels and codes only. */
+function apartDiagnostics(arm, picked, rows) {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const claims = picked.map((claim) => {
+    const row = byId.get(`${arm}|${claim.persona}|${claim.id}`);
+    return {
+      id: claim.id,
+      persona: claim.persona,
+      type: claim.type,
+      cited: claim.cites.length,
+      ...(claim.citedNotes ? { citedNotes: claim.citedNotes } : {}),
+      ...(claim.dropped ? { dropped: claim.dropped } : {}),
+      label: row?.judged ? row.label : null,
+      ...(row?.attempts ? { attempts: row.attempts } : {}),
+      verdicts: row?.verdicts ?? {},
+    };
+  });
+  const byType = {};
+  for (const claim of claims) {
+    const into = (byType[claim.type] ??= { sampled: 0, judged: 0, supported: 0 });
+    into.sampled += 1;
+    if (claim.label !== null) into.judged += 1;
+    if (claim.label === "supported") into.supported += 1;
+  }
+  const judgeFailures = {};
+  for (const claim of claims)
+    for (const [judge, verdict] of Object.entries(claim.verdicts))
+      if (verdict.failed) (judgeFailures[judge] ??= {})[verdict.failed] = (judgeFailures[judge][verdict.failed] ?? 0) + 1;
+  return {
+    byType,
+    judgeFailures,
+    citedNotes: claims.reduce((n, claim) => n + (claim.citedNotes ?? 0), 0),
+    droppedCites: claims.reduce((n, claim) => n + (claim.dropped ?? 0), 0),
+    claims,
   };
 }
 
@@ -1003,6 +1063,7 @@ export async function runWorkOutcome({
   families = WORK_OUTCOME_FAMILIES,
   arms = WORK_OUTCOME_ARMS,
   personaLimit,
+  onlyPersonas,
   providers,
   model,
   simulatorModel,
@@ -1039,11 +1100,15 @@ export async function runWorkOutcome({
       ),
     ],
   });
+  // Plan 222 Task 2.1: `onlyPersonas` names the personas outright (gate M-3's seven, from a partition that has grown since).
+  const only = onlyPersonas ? new Set(onlyPersonas) : null;
   const personas = families.flatMap((family) => {
-    const ids = partitionPersonas(family, partition);
+    const ids = partitionPersonas(family, partition).filter((id) => !only || only.has(id));
     const all = personaIds(family);
     return ids.slice(0, personaLimit ?? ids.length).map((id) => createWorkPersona(family, all.indexOf(id)));
   });
+  if (only && personas.length !== only.size)
+    throw new Error(`WorkOutcomeArguments: --persona-ids names personas outside the ${partition} partition of ${families.join(", ")}`);
   const temp = await mkdtemp(join(tmpdir(), "prism-work-outcome-"));
   const startedAt = performance.now();
   const results = [];

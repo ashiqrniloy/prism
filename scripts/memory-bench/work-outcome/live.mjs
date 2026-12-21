@@ -29,7 +29,7 @@ import { assertScreen209Partition, SCREEN209_CHECKPOINTS, SCREEN209_WIRE } from 
  * 218.5 settled on 16,384 for this model.
  */
 export const workOutcomeOutputTokens = ({ gate }) =>
-  gate === "M-3" || gate === "M-4" || gate === "M-4.1" || gate === "M-5" ? 16_384 : 4096;
+  gate === "M-3" || gate === "R3" || gate === "M-4" || gate === "M-4.1" || gate === "M-5" ? 16_384 : 4096;
 /**
  * The persona families a live job may name: gate M-4's recurring-failure family (plan 220 Task 8), and gate M-4.1's four
  * (plan 220.1 Task 8), which only a `--gate M-4.1` job runs (`m41-run.mjs`).
@@ -57,6 +57,8 @@ export function workOutcomeProtocol(options, productHash) {
     // Gate M-4 (owner, 2026-12-06): its correction and W1/RF read any wrong value; earlier protocols are unchanged.
     // Gate M-4.1's N10 jobs read the same way (plan 220.1 Task 8).
     ...(options.gate === "M-4" || options.gate === "M-4.1" || options.gate === "M-5" ? { anyWrongAction: true } : {}),
+    // Plan 222 Task 2.1: the R3 re-read pins its gate and its named personas; every earlier protocol is unchanged.
+    ...(options.gate === "R3" ? { gate: options.gate, personaIds: options.personaIds ?? null } : {}),
     // Plan 221 Task 7: a gate M-5 job pins the gate, its personas count, the per-run ceilings and the sleep cadence.
     ...(options.gate === "M-5"
       ? { gate: options.gate, personaLimit: options.personaLimit ?? null, runLimits: M41_RUN_LIMITS, sleepEvery: M5_SLEEP_EVERY }
@@ -87,6 +89,8 @@ export function parseLiveArgs(argv) {
     else if (arg === "--output") options.output = next();
     else if (arg === "--free-only") options.answerFreeOnly = true;
     else if (arg === "--personas") options.personaLimit = Number(next());
+    // Plan 222 Task 2.1: the personas by id (gate M-3's seven for the R3 re-read).
+    else if (arg === "--persona-ids") options.personaIds = next().split(",").filter(Boolean);
     // Plan 210 Task 5: a JSON fabric overlay on the arm (leave-one-out or add-one), part of the protocol hash.
     else if (arg === "--fabric-overlay") options.fabricOverlay = JSON.parse(next());
     // Plan 219 Task 7 (gate M-3): the STM/Rehearsal worker route and the tiered arm's Rehearsal route (paid allowed).
@@ -188,15 +192,24 @@ export async function runLiveJob(options) {
     if (usage.inputTokens >= options.maxInputTokens) throw new Error("WorkOutcomeTokenCeiling");
   };
   const m3 = options.gate === "M-3";
+  const r3 = options.gate === "R3";
   const productHash = await memoryProductHash();
   const protocol = workOutcomeProtocol(options, productHash);
   const quota = {};
   const base = {
     productHash,
     protocol,
-    kind: isM5Job(options) ? "221-m5-job" : isM41Job(options) ? "220.1-m41-job" : m3 ? "219-work-outcome-job" : "209-work-outcome-job",
-    plan: isM5Job(options) ? "221" : isM41Job(options) ? "220.1" : m3 ? 219 : 209,
-    task: isM5Job(options) ? 7 : isM41Job(options) ? 8 : m3 ? 7 : 6,
+    kind: r3
+      ? "222-r3-job"
+      : isM5Job(options)
+        ? "221-m5-job"
+        : isM41Job(options)
+          ? "220.1-m41-job"
+          : m3
+            ? "219-work-outcome-job"
+            : "209-work-outcome-job",
+    plan: r3 ? "222" : isM5Job(options) ? "221" : isM41Job(options) ? "220.1" : m3 ? 219 : 209,
+    task: r3 ? "2.1" : isM5Job(options) ? 7 : isM41Job(options) ? 8 : m3 ? 7 : 6,
     jobId: options.job,
     attemptId: reserved.attempt.attemptId,
     arm: options.arm,
@@ -278,6 +291,7 @@ export async function runLiveJob(options) {
           judges: panel.judges,
           concurrency: options.concurrency,
           ...(options.personaLimit ? { personaLimit: options.personaLimit } : {}),
+          ...(options.personaIds ? { onlyPersonas: options.personaIds } : {}),
           checkpoint: personaCheckpoint({ job: options.job, protocol }),
           shouldStop: () => quota.hit === true,
           ...(options.fabricOverlay ? { fabricOverlay: options.fabricOverlay } : {}),

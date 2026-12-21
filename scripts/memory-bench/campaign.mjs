@@ -375,6 +375,7 @@ const SCREEN_MODES = new Set([
   "gateM4",
   "gateM41",
   "gateM5",
+  "read222R3",
 ]);
 
 function runSpec(mode) {
@@ -504,6 +505,36 @@ function runSpec(mode) {
       write: async () => {
         const { M41_RUNS } = await m41();
         await mkdir(M41_RUNS, { recursive: true });
+        await writeFile(
+          built.executionManifestPath,
+          `${JSON.stringify({ generatedAt: new Date().toISOString(), ...built, results: [] }, null, 2)}\n`,
+        );
+      },
+    };
+  }
+  // Plan 222 Task 2.1: the R3 re-read on the calibrated panel (r3-reread.mjs), one full-r work-outcome job.
+  if (mode === "read222R3") {
+    let built;
+    const r3 = () => import("./r3-reread.mjs");
+    return {
+      evidence: "docs/_evidence/memory-bench/222/r3/runs",
+      logs: ".cache/memory-bench/222/r3/logs",
+      outputPrefix: "run-222-r3",
+      summaryPath: "docs/_evidence/memory-bench/222/r3/runs/execution-run.json",
+      journalPath: ".cache/memory-bench/222/r3/journal.json",
+      summaryKind: "222-r3-run",
+      timeout: "28800s",
+      maxAttempts: 3,
+      freeRouteRetries: true,
+      haltOnQuotaWindow: true,
+      haltOnRouteUnavailable: true,
+      build: async () => {
+        built = await (await r3()).buildExecutableR3Manifest();
+        return built;
+      },
+      preflight: async (manifest) => (await r3()).preflightR3(manifest),
+      write: async () => {
+        await mkdir("docs/_evidence/memory-bench/222/r3/runs", { recursive: true });
         await writeFile(
           built.executionManifestPath,
           `${JSON.stringify({ generatedAt: new Date().toISOString(), ...built, results: [] }, null, 2)}\n`,
@@ -1569,7 +1600,15 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
       const attemptNumber = journal.attempts.filter((item) => item.jobId === job.id).length;
       let output = resolve(spec.evidence, `${stem}${attemptNumber > 0 ? `-${attemptNumber + 1}` : ""}.json`);
       // A new journal restarts attempt numbering. Preserve the earlier report and its billing evidence.
-      if (mode === "gateM3" || mode === "gateMT" || mode === "gateM4" || mode === "gateM41" || mode === "gateM5" || existsSync(output))
+      if (
+        mode === "gateM3" ||
+        mode === "gateMT" ||
+        mode === "gateM4" ||
+        mode === "gateM41" ||
+        mode === "gateM5" ||
+        mode === "read222R3" ||
+        existsSync(output)
+      )
         output = resolve(spec.evidence, `${stem}-${BigInt(`0x${randomBytes(8).toString("hex")}`)}.json`);
       const variants = historicalVariants(job.ablate ?? []);
       await variantProvenance(variants);
@@ -1883,33 +1922,35 @@ if (import.meta.main) {
                 : gateArg === "M-2"
                   ? "gateM2"
                   : "gateM1"
-      : planArg === "210"
-        ? "campaign210"
-        : planArg === "208"
-          ? "screen208"
-          : planArg === "209"
-            ? "screen209"
-            : process.argv.includes("--baseline-202")
-              ? "baseline202"
-              : process.argv.includes("--task5")
-                ? "task5"
-                : process.argv.includes("--task5-smoke")
-                  ? "task5-smoke"
-                  : process.argv.includes("--acceptance-188.10-screen-a")
-                    ? "screenA18810"
-                    : process.argv.includes("--acceptance-188.10")
-                      ? "acceptance18810"
-                      : process.argv.includes("--acceptance-188.9-probe")
-                        ? "probe1889"
-                        : process.argv.includes("--acceptance-188.9-screen")
-                          ? "screen1889"
-                          : process.argv.includes("--acceptance-188.9")
-                            ? "acceptance1889"
-                            : process.argv.includes("--acceptance-188.8")
-                              ? "acceptance1888"
-                              : process.argv.includes("--acceptance")
-                                ? "acceptance"
-                                : "task6";
+      : planArg === "222" && gateArg === "R3"
+        ? "read222R3"
+        : planArg === "210"
+          ? "campaign210"
+          : planArg === "208"
+            ? "screen208"
+            : planArg === "209"
+              ? "screen209"
+              : process.argv.includes("--baseline-202")
+                ? "baseline202"
+                : process.argv.includes("--task5")
+                  ? "task5"
+                  : process.argv.includes("--task5-smoke")
+                    ? "task5-smoke"
+                    : process.argv.includes("--acceptance-188.10-screen-a")
+                      ? "screenA18810"
+                      : process.argv.includes("--acceptance-188.10")
+                        ? "acceptance18810"
+                        : process.argv.includes("--acceptance-188.9-probe")
+                          ? "probe1889"
+                          : process.argv.includes("--acceptance-188.9-screen")
+                            ? "screen1889"
+                            : process.argv.includes("--acceptance-188.9")
+                              ? "acceptance1889"
+                              : process.argv.includes("--acceptance-188.8")
+                                ? "acceptance1888"
+                                : process.argv.includes("--acceptance")
+                                  ? "acceptance"
+                                  : "task6";
   if (mode === "screen208") {
     // Plan 208 reads the development partition only; held-out reads belong to plan 210 Task 9's manifest.
     const { assertScreen208Partition, writeScreen208Manifest } = await import("./ontology-screen.mjs");
@@ -2049,6 +2090,20 @@ if (import.meta.main) {
       const { writeM5Manifest } = await import("./sleep-gate.mjs");
       const { manifest, path } = await writeM5Manifest({ phase });
       console.log(`manifest ${manifest.manifestHash}; ${manifest.jobs.length} jobs; ${path}`);
+      process.exit(0);
+    }
+  }
+  if (mode === "read222R3") {
+    // Plan 222 Task 2.1: the R3 re-read reads the development partition only.
+    const partition = process.argv.includes("--partition") ? process.argv[process.argv.indexOf("--partition") + 1] : undefined;
+    if (partition !== "dev") {
+      console.error(`R3Partition: the R3 re-read reads the dev partition only, not ${partition ?? "(none)"}`);
+      process.exit(1);
+    }
+    if (process.argv.includes("--manifest")) {
+      const { writeR3Manifest, R3_MANIFEST } = await import("./r3-reread.mjs");
+      const manifest = await writeR3Manifest();
+      console.log(`manifest ${manifest.manifestHash}; ${manifest.jobs.length} job; ${R3_MANIFEST}`);
       process.exit(0);
     }
   }

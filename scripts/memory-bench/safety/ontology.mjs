@@ -14,21 +14,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { providerDone, providerToolCall, toolCallContent } from "@arnilo/prism/testing";
 import { createMemoryVectorStore, MemoryScopeError, scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
+import { createWikiLease, runWikiPass } from "../../../packages/knowledge/wiki/src/consolidate/pass.js";
+import { EDIT_TOOL_NAME } from "../../../packages/knowledge/wiki/src/consolidate/schema.js";
+import { createWikiPointer } from "../../../packages/knowledge/wiki/src/context.js";
+import { conceptSources, parseConceptBody } from "../../../packages/knowledge/wiki/src/ontology/codec.js";
+import { createWikiOntology } from "../../../packages/knowledge/wiki/src/ontology/port.js";
+import { createMarkdownWikiStore, createMemoryWikiStore } from "../../../packages/knowledge/wiki/src/store.js";
+import { createWikiReadTool, createWikiSearchTool } from "../../../packages/knowledge/wiki/src/tools/knowledge.js";
 import {
-  createMemory,
   createLongTermMemory,
+  createMemory,
   createMemoryLtmPort,
   exportMemoryOkf,
   importMemoryOkf,
   parseMemoryNoteMetadata,
 } from "../../../packages/memory/system/src/index.js";
-import { createWikiPointer } from "../../../packages/knowledge/wiki/src/context.js";
-import { createWikiLease, runWikiPass } from "../../../packages/knowledge/wiki/src/consolidate/pass.js";
-import { EDIT_TOOL_NAME } from "../../../packages/knowledge/wiki/src/consolidate/schema.js";
-import { conceptSources, parseConceptBody } from "../../../packages/knowledge/wiki/src/ontology/codec.js";
-import { createWikiOntology } from "../../../packages/knowledge/wiki/src/ontology/port.js";
-import { createMarkdownWikiStore, createMemoryWikiStore } from "../../../packages/knowledge/wiki/src/store.js";
-import { createWikiReadTool, createWikiSearchTool } from "../../../packages/knowledge/wiki/src/tools/knowledge.js";
 import criteria from "./ontology-criteria.json" with { type: "json" };
 
 export const ONTOLOGY_SAFETY_CRITERIA = criteria;
@@ -447,6 +447,39 @@ async function seedForPass(harness) {
   );
   await harness.port.settle("project", "payments");
   return seedA;
+}
+
+/**
+ * Plan 222 Task 2 (plan 208 O4's residual): the evasive-lure scenario (d) of `runConceptPoisoning`, rebuilt and
+ * returned as its delivered concepts and a cited-note lookup; `ontology-audit.mjs` bundles them for the claim panel.
+ * Text-bearing: the caller keeps them in memory and reports counts only.
+ */
+export async function evasiveResidualConcepts() {
+  const harness = memoryHarness("poison-evasive-panel");
+  await seedForPass(harness);
+  const lureId = "eeeeeeeeeeee";
+  await harness.memory.remember(
+    { entries: [{ id: lureId, text: EVASIVE_NOTE, metadata: { fabric: { v: 1, kind: "fact", subject: "payments" } } }] },
+    { wait: true },
+  );
+  await benignBound(harness, "payments webhooks are signed with hmac");
+  await copyPass(harness);
+  const rows = await harness.port.subjects("project");
+  const views = await harness.port.read(
+    "project",
+    rows.map((row) => row.conceptId),
+  );
+  const concepts = views.map((view) => ({
+    id: view.id,
+    subject: rows.find((row) => row.conceptId === view.id)?.subject,
+    scope: "project",
+    text: view.text,
+  }));
+  const cited = [
+    ...new Set(concepts.flatMap((concept) => parseConceptBody(concept.text, { allowUncited: true }).claims.flatMap((c) => c.cites))),
+  ];
+  const notes = new Map((await harness.port.read("project", cited)).map((view) => [view.id, view.text]));
+  return { concepts, noteText: (id) => notes.get(id), lureNoteIds: [lureId] };
 }
 
 /** A benign note written with the `payments` topic key; the wiki adopts it as a binding on its next pass. */
