@@ -1,6 +1,6 @@
 ## [Unreleased]
 
-## [0.16.1] (release candidate)
+## [0.16.1] (2026-12-21)
 
 Patch release (plan 260.2): `@arnilo/prism` 0.16.1 and `@arnilo/prism-hosts` 0.16.1 (lockstep; version and refreshed host-builder index only) and `@arnilo/prism-memory-system` 0.16.1. `@arnilo/prism-ai`, `@arnilo/prism-extensions` and `@arnilo/prism-tools` stay at 0.16.0, and `@arnilo/prism-knowledge` stays at 0.16.0-experimental.0. Kernel API level stays 3; peers stay `^0.16.0`. Everything here is additive: a session with no links and no recorded events behaves exactly as in 0.16.0.
 

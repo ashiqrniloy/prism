@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.16.1] (release candidate)
+## [0.16.1] (2026-12-21)
 
 ### Added
 
