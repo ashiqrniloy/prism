@@ -6,7 +6,7 @@ Additive patch: nothing to change. Upgrade `@arnilo/prism`, `@arnilo/prism-hosts
 
 ## 0.15.x → 0.16.0
 
-Upgrade the kernel, hosts, AI, extensions, tools and memory-system together to `0.16.0`. If you use knowledge, pin it to `0.16.0-experimental.0` from the `experimental` dist-tag. Third-party packages that support this kernel should peer `@arnilo/prism` at `^0.16.0`. These are the release candidate versions. Publication is pending.
+Upgrade the kernel, hosts, AI, extensions, tools and memory-system together to `0.16.0`. If you use knowledge, pin it to `0.16.0-experimental.0` from the `experimental` dist-tag. Third-party packages that support this kernel should peer `@arnilo/prism` at `^0.16.0`. Published 2026-12-15.
 
 ### Package definitions and host lifecycle
 

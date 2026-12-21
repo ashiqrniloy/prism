@@ -603,6 +603,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 
 ## Carry the out-of-run model-call seams
 - Review (plan 174 Task 1, 2026-10-14): post-0.13. Additive feature or a break that waits for 0.14. Not a public 0.13 contract change small enough for plan 174 Tasks 2–11.
+- Review (plan 260.2 Task 12, 2026-12-21): still open and now P2 for 0.17.0. 0.16.1 records host event text and returns linked originals through recall; both are masked only with the secret set the kernel hands the `compaction` slot, which is empty before a session's first compaction (plan 260.2 Compromises, Task 5 and Task 8 finding 1). A kernel-provided per-session secret set for packages closes it.
 - Section: Further Actions
 - Priority: P2
 - Source: plans/157-Phase-8-Part-A-Observational-Memory-And-Compaction-Packages.md
@@ -2078,6 +2079,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 
 ## Knowledge npm latest dist-tag
 - Review (plan 260.1 Task 10, 2026-12-15): unchanged after 0.16.0 — `experimental` is `0.16.0-experimental.0` while `latest` still names `0.14.0-experimental.0`; needs an owner `npm dist-tag add` decision.
+- Review (plan 260.2 Task 11, 2026-12-21): unchanged; `experimental` is `0.16.0-experimental.0`, `latest` still `0.14.0-experimental.0`.
 - Section: Further Actions
 - Priority: P3
 - Source: plans/240-Phase-11-Part-AK-Release-0.14.0-Session-Memory-STM-As-The-Default-Compaction.md
@@ -2094,6 +2096,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 ## Load-tolerant timing tests
 - Review (plan 219.3 Task 10, 2026-12-06): still open. `enrichment stays below two milliseconds per exchange` (`candidate-enrichment.test.ts`) failed in the memory package run at load average 46 and passed alone; add it to this item.
 - Review (plan 260.1 Task 10, 2026-12-15): the 0.16.0 release added `hard_deny_decision_budget` (51.1 ms against `<50`) and `native HTML conversion conversion_does_not_block_the_event_loop` (100 ms gap against `<100`), which failed `verify` on the `@arnilo/prism-extensions@0.16.0` run and passed on a rerun of the same commit; add them. Locally the same release hit `manifest_load_time_with_shared_tree`, work `envelope`, `dead-export evidence table`, `long_session_turn_overhead_stays_flat` and `per_run_cost_growth_is_bounded` under a 19–25 load average on 16 cores.
+- Review (plan 260.2 Task 11, 2026-12-21): `hard_deny_decision_budget` failed `verify` twice on the `v0.16.1` tag run (181.3 ms, 177.2 ms against `<50`; 3/3 locally) and passed on the third attempt of the same SHA.
 - Section: Further Actions
 - Priority: P3
 - Source: plans/240-Phase-11-Part-AK-Release-0.14.0-Session-Memory-STM-As-The-Default-Compaction.md
@@ -2903,6 +2906,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 
 ## Drop stale experimental dist-tag on @arnilo/prism-memory-system
 - Review (plan 260.1 Task 10, 2026-12-15): still present; `latest` is now `0.16.0` and `experimental` still names `0.13.0-experimental.0`.
+- Review (plan 260.2 Task 11, 2026-12-21): still present; `latest` is now `0.16.1`.
 - Section: Further Actions
 - Priority: P4
 - Source: plans/252-Phase-20-Part-L-Front-Door-Package-Example-Dependency-Advisories-And-The-0.15.0-Release.md
@@ -3013,3 +3017,38 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/260.1-Release-0.16.0.md
 - What: Files matching `phase\d+-(freeze|release).test.mjs` are kept out of `bun run test` by convention, so either run them in one sweep or delete the ones whose contracts the live gate now owns.
 - Why: `scripts/phase30-release.test.mjs` still asserted plan 070's enumerated trigger list, retired by plan 215 Task 36, and failed on any run until plan 260.1 Task 9 fixed the assertion.
+
+## Merge 0.16.0 and 0.16.1 into wip/0.17.0
+- Section: Further Actions
+- Priority: P1
+- Source: plans/260.2-Release-0.16.1.md
+- What: Merge `main` (0.16.1, `b3dd9365`) into `wip/0.17.0` (based on `8adbf977`) as the first step of the 0.17.0 plan; regenerate host-builder data and compat baselines instead of hand-merging; `release/0.16.1`'s copy of plan 260.2 wins.
+- Why: A dry run reports 142 conflicting files, 23 of them also touched by 0.16.1 (plan 260.2 Task 12 notes).
+
+## Decide whether memory recall reads unlinked sessions
+- Section: Further Actions
+- Priority: P2
+- Source: plans/260.2-Release-0.16.1.md
+- What: Owner decision: keep recall of originals cited by records from a session linked with `active: false`, or refuse it in 0.17.0.
+- Why: Unlinking stops observation but not recall (plan 260.2 Task 6 finding 1, a Compromise pending owner confirmation).
+
+## Distinct recall reason for an unreadable linked entry
+- Section: Further Actions
+- Priority: P3
+- Source: plans/260.2-Release-0.16.1.md
+- What: Add a reason such as `"source_unavailable"` to `RecallEntryPageResult.reason` in 0.17.0.
+- Why: 0.16.1 reuses `entry_not_found` because widening the exported union reads as breaking in a patch (Task 6).
+
+## Runnable linked-sessions example
+- Section: Further Actions
+- Priority: P3
+- Source: plans/260.2-Release-0.16.1.md
+- What: Add an `examples/` file for link → record → observe → view → recall with a host reader service, mirrored into the host-builder examples.
+- Why: Left out of the 0.16.1 patch to keep the hosts tarball small; the README recipe and `post-publish:smoke` cover it today.
+
+## `bump` syncs the kernel version literal in src/index.ts
+- Section: Further Actions
+- Priority: P3
+- Source: plans/260.2-Release-0.16.1.md
+- What: Let `syncKernelVersion` also rewrite `export const version` in `src/index.ts` and the `docs/index.md` "Current line" banner.
+- Why: Both were hand-edited in 0.16.0 and 0.16.1 after `version-literal-gate.test.mjs` caught them (plan 260.2 Task 9).
