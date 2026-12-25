@@ -29,7 +29,7 @@ The bare definition uses the schema defaults, so `packages: [kilo]` is the same 
 | `apiKey` | `env:`/`keyring:` ref | `env:KILO_API_KEY` | Resolved per request; wins over the login. A literal key is rejected (`secret_literal`). |
 | `credential` | writable `keyring:` ref | `keyring:kilo` | Where the device login stores its token. An `env:` ref is refused at load. |
 | `baseUrl` | string | `https://ai-gateway.kilo.ai/api/v1` | Gateway base. |
-| `transport` | object | transport defaults | Wire ceilings the host sets; a provider response never raises them. `maxEventBytes` (SSE event, default 256 KiB), `maxBufferBytes` (SSE buffer, default 512 KiB), `maxResponseBodyBytes` (an error body, default 64 KiB). `maxCatalogBytes` bounds the `/models` catalog body (default 4 MiB). |
+| `transport` | object | transport defaults | Wire ceilings the host sets; a provider response never raises them. `maxEventBytes` (SSE event, default 256 KiB, 4 MiB on Messages and Responses routes), `maxBufferBytes` (SSE buffer, default 512 KiB, 8 MiB on those routes), `maxResponseBodyBytes` (an error body, default 64 KiB). `maxCatalogBytes` bounds the `/models` catalog body (default 4 MiB). |
 | `organizationId` | string | — | Sends `X-KILOCODE-ORGANIZATIONID` and switches discovery to `/organizations/{id}/models`. |
 | `dataCollection` | `"allow"` \| `"deny"` | — | Body `provider.data_collection`, only when set. Merged into a host `extra.provider` object (`only`, `order`, … survive); the configured value overwrites a host `data_collection`. |
 | `mode` | string | — | `x-kilocode-mode`, sent only on `kilo-auto/*` models. The CLI sends its agent name on every request; Prism deliberately sends fewer invented bytes. |
@@ -141,8 +141,18 @@ limited to 200 requests per hour per the docs; 429 carries `Retry-After`.
 
 ## Cost
 
-The paid exemplars are Claude Haiku 5.5 (Messages), GPT-6 Luna (Responses) and Gemma 4 26B A4B (Chat),
-with costs in USD per million tokens from the 2026-10-31 catalog. A live run is roughly 30 requests,
+Kilo reports the cost of each call, and that number is what `Usage.cost` carries. The catalog price is used only
+when a response has no cost. Discovery reads it from `/models`; the offline models carry these prices in USD per
+million tokens (<https://ai-gateway.kilo.ai/api/v1/models>, read 2026-12-24):
+
+| model | input | output | cache read | cache write |
+| --- | --- | --- | --- | --- |
+| `google/gemma-4-26b-a4b-it` (Chat) | 0.15 | 0.60 | 0.015 | not published |
+| `openai/gpt-6-luna` (Responses) | 0.10 | 0.50 | 0.01 | 0.125 |
+| `anthropic/claude-haiku-5.5` (Messages) | 0.10 | 0.50 | 0.01 | 0.125 |
+| `nvidia/nemotron-3.5-super-vl:free` (Chat) | 0 | 0 | | |
+
+A live run is roughly 30 requests,
 under $0.05 at those rates. Point `PRISM_LIVE_KILO_*_MODEL` at free ids such as
 `nvidia/nemotron-3.5-super-vl:free` for a zero-cost run; the wire fixtures were captured that way.
 `organizationId` and `mode` add no requests.

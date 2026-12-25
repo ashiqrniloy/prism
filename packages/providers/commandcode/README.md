@@ -29,7 +29,7 @@ The bare definition uses the schema defaults, so `packages: [commandcode]` is th
 | --- | --- | --- | --- |
 | `apiKey` | `env:`/`keyring:` ref | `env:COMMAND_CODE_API_KEY` | Resolved through the credentials slot on every request. A literal key is rejected (`secret_literal`). |
 | `baseUrl` | string | `https://api.commandcode.ai/provider/v1` | Official base. |
-| `transport` | object | transport defaults | Wire ceilings the host sets; a provider response never raises them. `maxEventBytes` (SSE event, default 256 KiB), `maxBufferBytes` (SSE buffer, default 512 KiB), `maxResponseBodyBytes` (an error body, default 64 KiB). `maxCatalogBytes` bounds the `/models` catalog body (default 64 KiB). |
+| `transport` | object | transport defaults | Wire ceilings the host sets; a provider response never raises them. `maxEventBytes` (SSE event, default 256 KiB, 4 MiB on Messages and Responses routes), `maxBufferBytes` (SSE buffer, default 512 KiB, 8 MiB on those routes), `maxResponseBodyBytes` (an error body, default 64 KiB). `maxCatalogBytes` bounds the `/models` catalog body (default 64 KiB). |
 | `zdr` | boolean | `false` | Sends the provider-owned `x-cmd-zdr: 1` header on every route. |
 | `models` | `ModelConfig[]` | — | Static catalog. When absent, `models()` asks `GET /models`. A failed discovery (no key, an HTTP error, a body over `transport.maxCatalogBytes`) answers the offline catalog (`commandCodeModels`) instead of an empty one. |
 
@@ -77,8 +77,22 @@ runs must compare the same session with and without the lever (plan 184). **Meas
 `gpt-5.6-luna`) and 1.000 (Messages, `claude-haiku-5-5`) — turns 2–4 read 8 704, 8 333 and 16 898 of the
 prefix each. A two-turn headless reference run on the same models read 9 734, 8 310 and 14 291 tokens,
 so neither harness has a lever advantage; Chat reaches ~100% without any cache field on either side.
-Cost fields carry the published per-million rates; `gpt-5.6-luna` and `claude-haiku-5-5` have context-tier
-and peak/off-peak rates that `ModelCost` cannot express, so those are noted, not modelled.
+
+## Cost
+
+The three offline models carry the published price in USD per million tokens
+(<https://commandcode.ai/docs/resources/pricing-limits>, read 2026-12-24):
+
+| model | input | output | cache read | cache write |
+| --- | --- | --- | --- | --- |
+| `minimax/minimax-m3.1-flash` | 0.15 | 0.60 | 0.015 | not published |
+| `gpt-5.6-luna` | 0.20 | 1.20 | 0.02 | 0.25 |
+| `claude-haiku-5-5` | 0.10 | 0.50 | 0.01 | 0.125 |
+
+`GET /models` returns no prices. A discovered model with one of these ids keeps its offline price; every other
+discovered model is unpriced. For those, pass `models:` with a `cost`, or give the agent a cost catalog.
+`gpt-5.6-luna` and `claude-haiku-5-5` cost more for long prompts (above 272K and 100K tokens). `ModelCost`
+cannot express that, so a run with longer prompts costs more than Prism reports.
 
 ## Zero data retention
 

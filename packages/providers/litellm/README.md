@@ -68,7 +68,8 @@ of deployments, so every claim is the conservative one:
   claim;
 - `capabilities.input` includes `image` only if every deployment sets `supports_vision`;
 - `cost` per 1M tokens: the **largest** per-token cost in the group, so a report never understates spend;
-  an unknown cost stays `undefined`, never `0`;
+  an unknown cost stays `undefined`, never `0`, and one deployment without an input or output price
+  leaves the whole group unpriced;
 - `compat.deployments`: the deployment count, and `compat.litellmProviders`: the sorted distinct
   `litellm_provider` values (for diagnostics, not routing).
 
@@ -102,6 +103,10 @@ record into `usage.metadata.litellm` on both the `usage` and `done` events:
 }
 ```
 
+The headers are read through the shared route's `onResponse`, so the same record is also on
+`turn.completed` as `metadata.response.litellm` (and `error.details.response.litellm` on a failed call),
+next to the proxy's request id and rate limits when it sends them.
+
 Rules that matter for reconciliation:
 
 - Each header value is capped at 256 bytes; a longer value is **dropped**, not truncated.
@@ -117,7 +122,9 @@ Rules that matter for reconciliation:
 
 `Usage.cost` (USD) comes from `x-litellm-response-cost` when it is present, finite and non-negative. `0` is
 a real cost and is reported as `0`. When the header is absent, `cost` stays `undefined` and the kernel
-prices from the catalog's `ModelConfig.cost` like it does for every other provider.
+prices from the catalog's `ModelConfig.cost` like it does for every other provider. That cost comes from your
+proxy's `/model/info` (USD per million tokens). There is no offline price: a model the proxy gives no price, or
+one read through the ids-only `/v1/models` fallback, is unpriced unless you set `cost` in `models`.
 
 **Streams carry no total cost header.** LiteLLM builds streaming response headers when the response
 commits, before the stream has a cost, and drops empty values; the `x-litellm-response-cost-*` component

@@ -223,6 +223,7 @@ describe("Kilo package", () => {
     assert.equal(original.cost?.output, 0.5);
     assert.equal(original.cost?.cacheRead, 0.01);
     assert.equal(original.cost?.cacheWrite, 0.125);
+    assert.equal(original.cost?.unit, "per_million_tokens");
     assert.equal(original.compat?.isFree, undefined);
     const free = mapKiloModel({
       id: "~anthropic/claude-haiku-latest",

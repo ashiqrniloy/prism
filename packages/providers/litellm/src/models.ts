@@ -47,12 +47,12 @@ function rate(value: unknown): number | undefined {
 }
 
 function minimum(values: readonly (number | null | undefined)[]): number | undefined {
-  const known = values.filter((value): value is number => value !== undefined);
+  const known = values.filter((value): value is number => typeof value === "number");
   return known.length > 0 ? Math.min(...known) : undefined;
 }
 
 function maximum(values: readonly (number | null | undefined)[]): number | undefined {
-  const known = values.filter((value): value is number => value !== undefined);
+  const known = values.filter((value): value is number => typeof value === "number");
   return known.length > 0 ? Math.max(...known) : undefined;
 }
 
@@ -90,8 +90,9 @@ export function groupLiteLLMModelInfo(
     const chat = members.filter((member) => member.model_info?.mode == null || member.model_info.mode === "chat");
     if (chat.length === 0) continue;
     const infos = chat.map((member) => member.model_info ?? {});
-    const cost: ModelCost = {
-      currency: "USD",
+    // A call can land on any deployment, so one without a price leaves the whole group without one.
+    const priced = infos.every((info) => rate(info.input_cost_per_token) !== undefined && rate(info.output_cost_per_token) !== undefined);
+    const rates: ModelCost = {
       ...(rate(maximum(infos.map((info) => info.input_cost_per_token))) !== undefined
         ? { input: rate(maximum(infos.map((info) => info.input_cost_per_token))) }
         : {}),
@@ -129,7 +130,7 @@ export function groupLiteLLMModelInfo(
         contextWindow: minimum(infos.map((info) => positive(info.max_input_tokens))),
         maxOutputTokens: minimum(infos.map((info) => positive(info.max_output_tokens))),
       },
-      ...(Object.keys(cost).length > 1 ? { cost } : {}),
+      ...(priced ? { cost: { ...rates, currency: "USD", unit: "per_million_tokens" } } : {}),
       cache: { kind: "implicit" },
       compat: { deployments: chat.length, litellmProviders: providers },
     });

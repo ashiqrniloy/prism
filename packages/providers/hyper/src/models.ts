@@ -71,8 +71,8 @@ interface HyperModelsResponse {
  * - Anthropic-shaped explicit-write pricing (`cache_create = 1.25× input`,
  *   `cache_hit = 0.1× input`) — today only `qwen3.6-*` — served on the
  *   `/v1/messages` route where `cache_control` is a standard Anthropic parameter.
- * - `cache_create = 0.5× input`, `cache_hit: 0` (gemma-4, glm-5, glm-5.1,
- *   gpt-oss-120b, kimi-k2.5, llama-*, minimax-m2.7, qwen3-coder, qwen3-next) —
+ * - `cache_create = 0.5× input`, `cache_hit: 0` (glm-5, glm-5.1, kimi-k2.5,
+ *   llama-*, minimax-m2.7, qwen3-coder, qwen3-next) —
  *   billed cache writes, zero read price. No cache knob is documented for the
  *   chat route; stays implicit with the write fee recorded in `cost.cacheWrite`.
  */
@@ -210,6 +210,11 @@ type FeaturedMeta = Omit<HyperModelConfig, "provider" | "model"> & { readonly mo
  * (31 models, fetched 2026-07) with limits, vision, reasoning effort defaults
  * and per-Mtok pricing incl. cache create/hit. Prefer `listHyperModels()` for
  * the current live set.
+ *
+ * Prices were read again on 2026-12-24 for the ids the endpoint still listed:
+ * deepseek-v4-pro-0813, gemma-4-26b-a4b-it, glm-5.3, glm-5.3-flash, gpt-oss-120b,
+ * kimi-k3, minimax-m3 and the four qwen3.8 ids. The other ids are no longer listed
+ * and keep the last price the vendor published for them (the 2026-07 snapshot).
  * @see https://hyper.charm.land/docs/models.html
  */
 const FEATURED: readonly FeaturedMeta[] = [
@@ -245,7 +250,7 @@ const FEATURED: readonly FeaturedMeta[] = [
     model: "gemma-4-26b-a4b-it",
     displayName: "Gemma 4 26B A4B",
     limits: { contextWindow: 256_000, maxOutputTokens: 25_600 },
-    cost: { input: 0.116, output: 0.38, cacheWrite: 0.058, currency: "USD", unit: "per_million_tokens" },
+    cost: { input: 0.098, output: 0.334, cacheRead: 0.049, currency: "USD", unit: "per_million_tokens" },
   },
   {
     model: "glm-5",
@@ -285,7 +290,7 @@ const FEATURED: readonly FeaturedMeta[] = [
     model: "gpt-oss-120b",
     displayName: "GPT-OSS 120B",
     limits: { contextWindow: 128_072, maxOutputTokens: 13_107 },
-    cost: { input: 0.188, output: 0.7, cacheWrite: 0.094, currency: "USD", unit: "per_million_tokens" },
+    cost: { input: 0.178, output: 0.68, cacheRead: 0.089, currency: "USD", unit: "per_million_tokens" },
     compat: { reasoning_effort: "medium", effortLevels: ["none", "minimal", "low", "medium", "high", "xhigh", "max"] },
   },
   {

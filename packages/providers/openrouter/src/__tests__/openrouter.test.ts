@@ -205,7 +205,7 @@ describe("OpenRouter", () => {
   });
   it("openrouter_catalog_declares_context_windows", () => {
     assert.equal(model.limits?.contextWindow, 65536);
-    assert.equal(model.cost?.input, 0);
+    assert.deepEqual(model.cost, { input: 0, output: 0, currency: "USD", unit: "per_million_tokens" });
     assert.equal(mapOpenRouterModel({ id: "unknown/model" }).limits?.contextWindow, undefined);
   });
   it("list_openrouter_models_maps_capabilities_cost_and_cache_kind", async () => {
@@ -236,6 +236,7 @@ describe("OpenRouter", () => {
     assert.equal(first.capabilities?.tools, true);
     assert.equal(first.capabilities?.structuredOutput, "json_schema");
     assert.equal(first.cost?.currency, "USD");
+    assert.equal(first.cost?.unit, "per_million_tokens");
     assert.equal(first.cost?.input, 1);
     assert.equal(first.cost?.output, 5);
     assert.ok(Math.abs((first.cost?.cacheRead ?? 0) - 0.1) < 1e-12);

@@ -153,13 +153,18 @@ export function defineOllamaCloudDecisionModel(config: OllamaCloudModelConfig): 
   };
 }
 
-/** Task 1 (e) exemplars, with the measured windows and thinking values. */
+/**
+ * Exemplars with the measured windows and thinking values. Prices are the published rates at https://ollama.com/pricing,
+ * read 2026-12-24. A model with an off-peak rate carries the higher one, so a spend cap never under-counts.
+ */
 export const ollamaCloudModels: readonly ModelConfig[] = [
   defineOllamaCloudModel({
     model: "gemma4:31b",
     displayName: "Gemma 4 31B",
     capabilities: { input: ["text", "image"], reasoning: true, tools: true, structuredOutput: "json_schema" },
     limits: { contextWindow: 262_144 },
+    // The pricing row names the family `gemma4`, not the tag.
+    cost: { input: 0.14, output: 0.4, cacheRead: 0.05, currency: "USD", unit: "per_million_tokens" },
     compat: { thinkingValues: [false, true], thinkingDefault: false },
   }),
   defineOllamaCloudModel({
@@ -167,6 +172,7 @@ export const ollamaCloudModels: readonly ModelConfig[] = [
     displayName: "GPT-OSS 20B",
     capabilities: { reasoning: true, tools: true, structuredOutput: "json_schema" },
     limits: { contextWindow: 131_072 },
+    cost: { input: 0.07, output: 0.3, cacheRead: 0.035, currency: "USD", unit: "per_million_tokens" },
     compat: { thinkingValues: ["low", "medium", "high"], thinkingDefault: "medium" },
   }),
   defineOllamaCloudModel({
@@ -174,6 +180,7 @@ export const ollamaCloudModels: readonly ModelConfig[] = [
     displayName: "DeepSeek V4.1 Flash",
     capabilities: { input: ["text", "image"], reasoning: true, tools: true, structuredOutput: "json_schema" },
     limits: { contextWindow: 1_048_576 },
+    cost: { input: 0.3, output: 1.2, cacheRead: 0.006, currency: "USD", unit: "per_million_tokens" },
     compat: { thinkingValues: [false, "low", "high", "max"], thinkingDefault: "high" },
   }),
   defineOllamaCloudModel({
@@ -181,6 +188,7 @@ export const ollamaCloudModels: readonly ModelConfig[] = [
     displayName: "Kimi K3",
     capabilities: { input: ["text", "image"], reasoning: true, tools: true, structuredOutput: "json_schema" },
     limits: { contextWindow: 1_048_576 },
+    cost: { input: 3, output: 15, cacheRead: 0.3, currency: "USD", unit: "per_million_tokens" },
     compat: { thinkingValues: [false, "low", "high", "max"], thinkingDefault: "max" },
   }),
   defineOllamaCloudModel({
@@ -188,6 +196,7 @@ export const ollamaCloudModels: readonly ModelConfig[] = [
     displayName: "Mistral Large 4",
     capabilities: { input: ["text", "image"], reasoning: true, tools: true, structuredOutput: "json_schema" },
     limits: { contextWindow: 1_048_576 },
+    cost: { input: 0.7, output: 2.1, cacheRead: 0.07, currency: "USD", unit: "per_million_tokens" },
   }),
 ];
 

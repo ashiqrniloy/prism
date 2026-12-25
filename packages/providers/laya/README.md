@@ -36,6 +36,10 @@ Set config through the code instance (`laya({ baseUrl: "http://127.0.0.1:8000" }
 `AgentConfig.packageConfig` (which wins). Factory-only options — `id` and `fetch` — are not JSON and
 cannot come from a manifest.
 
+## Cost
+
+Laya is self-hosted, so nothing is billed per token. Every catalog entry, and every model declared with `defineLayaModel`, costs `0`, which counts as a real price under `maxCost`. To charge your own hosting to a run, set `cost` on the model.
+
 ## Behaviour
 
 - **A decision model, not a chat model.** The primary call is `prism.models.decisions("laya/laya").decide({ state, questions })`, which returns raw answers with probabilities, confidence, legends, usage, and timing. A `generate()` request must carry `options.structuredOutput` with a JSON schema; tools are rejected up front and there is no streaming. One `POST /v1/systemone` round trip returns the rendered, schema-valid JSON as a single text delta.

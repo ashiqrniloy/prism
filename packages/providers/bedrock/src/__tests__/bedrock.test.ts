@@ -477,6 +477,41 @@ describe("@arnilo/prism-ai/bedrock wire", () => {
   });
 });
 
+describe("@arnilo/prism-ai/bedrock inline reasoning", () => {
+  const stream = async (contents: string[]) => {
+    const chunk = (data: object) => `data: ${JSON.stringify(data)}\n\n`;
+    const provider = createBedrockProvider({
+      apiKey: async () => KEY,
+      fetch: (async () =>
+        sse([
+          ...contents.map((content) => chunk({ choices: [{ index: 0, delta: { content } }] })),
+          chunk({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }),
+          chunk({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 3, total_tokens: 13 } }),
+          "data: [DONE]\n\n",
+        ])) as unknown as typeof fetch,
+    });
+    const out = { text: "", thinking: "" };
+    for await (const event of provider.generate(requestFor(byId("nvidia.nemotron-super-3-120b")))) {
+      if (event.type === "error") throw new Error(event.error.message);
+      if (event.type !== "content_delta") continue;
+      if (event.content.type === "text" || event.content.type === "thinking") out[event.content.type] += event.content.text;
+    }
+    return out;
+  };
+
+  it("reads each wrapped delta as thinking and leaves the answer clean", async () => {
+    assert.deepEqual(await stream(["<reasoning>17*20=340,</reasoning>", "<reasoning> plus 51\n</reasoning>", "391"]), {
+      text: "391",
+      thinking: "17*20=340, plus 51\n",
+    });
+  });
+
+  it("keeps a tag the answer itself mentions as text", async () => {
+    const answer = "Use a <reasoning>note</reasoning> tag.";
+    assert.deepEqual(await stream([answer]), { text: answer, thinking: "" });
+  });
+});
+
 describe("@arnilo/prism-ai/bedrock package", () => {
   it("bedrock_passes_package_conformance", async () => {
     const result = await packageConformance(bedrockDefinition, { config: { apiKey: "env:PRISM_TEST_BEDROCK_CONFORMANCE" } });

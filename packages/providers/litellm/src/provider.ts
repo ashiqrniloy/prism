@@ -6,8 +6,9 @@ import {
   providerHttpErrorMapper,
   type RoutedProviderRoute,
   type SecretSource,
+  standardResponseMetadata,
 } from "@arnilo/prism/provider-kit";
-import { LITELLM_CALL_ID_HEADER, type LiteLLMTelemetry, liteLLMUsageMetadata, readLiteLLMHeaders } from "./headers.js";
+import { LITELLM_CALL_ID_HEADER, liteLLMUsageMetadata, readLiteLLMHeaders } from "./headers.js";
 import { LITELLM_DEFAULT_BASE_URL } from "./models.js";
 
 /** `request.metadata` key carrying the minted call id from the `generate` wrapper to the route header. */
@@ -105,7 +106,7 @@ function chatRoute(cacheBlocks: boolean): RoutedProviderRoute<"openai-chat"> {
       const callId = callIdOf(request);
       return callId ? { [LITELLM_CALL_ID_HEADER]: callId } : {};
     },
-    mapUsage: mapLiteLLMUsage,
+    mapUsage: (raw, chunk, response) => withTelemetry(mapLiteLLMUsage(raw, chunk), response),
     mapHttpError: litellmHttpError,
     codec: {
       reasoningReplay: "reasoning_content",
@@ -116,48 +117,41 @@ function chatRoute(cacheBlocks: boolean): RoutedProviderRoute<"openai-chat"> {
   };
 }
 
-/**
- * The header seam (plan 214 Task 1 (a)): the shared route reads no response headers, so the provider
- * wraps `fetch` and keeps the `x-litellm-*` values keyed by the call id it minted for that request.
- * One map entry per in-flight call; `generate` deletes it in `finally`.
- */
-export function createLiteLLMProvider(options: LiteLLMProviderOptions = {}): ModelProvider {
-  const telemetry = new Map<string, LiteLLMTelemetry>();
-  const fetchImpl = options.fetch ?? fetch;
-  const observingFetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
-    const callId = new Headers(init?.headers).get(LITELLM_CALL_ID_HEADER) ?? undefined;
-    const response = await fetchImpl(input, init);
-    if (callId) telemetry.set(callId, readLiteLLMHeaders(response.headers, callId));
-    return response;
-  }) as typeof fetch;
+/** `response` is what `onResponse` read from the same response; its `litellm` record goes on the usage. */
+function withTelemetry(usage: Usage | undefined, response: JsonObject | undefined): Usage | undefined {
+  const found = response?.litellm as JsonObject | undefined;
+  if (!usage || !found) return usage;
+  const cost = found.responseCost;
+  return {
+    ...usage,
+    // The header is the proxy's own accounting. `0` is a real cost and is kept; absent means the
+    // kernel prices from the catalog (streams carry no total cost header).
+    ...(usage.cost === undefined && typeof cost === "number" ? { cost, currency: "USD" } : {}),
+    metadata: {
+      ...(usage.metadata ?? {}),
+      litellm: { ...((usage.metadata?.litellm as JsonObject | undefined) ?? {}), ...found },
+    },
+  };
+}
 
+/** One Chat provider. The `generate` wrapper mints the call id, which the route sends and an error message names. */
+export function createLiteLLMProvider(options: LiteLLMProviderOptions = {}): ModelProvider {
   const provider = createRoutedProvider({
     ...(options.transport === undefined ? {} : { streamLimits: options.transport }),
     id: options.id ?? "litellm",
     baseUrl: options.baseUrl ?? LITELLM_DEFAULT_BASE_URL,
     ...(options.apiKey !== undefined ? { apiKey: options.apiKey } : {}),
-    fetch: observingFetch,
+    fetch: options.fetch,
+    onResponse: ({ headers }, request) => {
+      const callId = callIdOf(request);
+      return {
+        ...standardResponseMetadata(headers),
+        ...(callId ? { litellm: liteLLMUsageMetadata(readLiteLLMHeaders(headers, callId)) } : {}),
+      };
+    },
     routeFor: (request) => (request.model.compat?.cacheControl === "anthropic-blocks" ? "blocks" : "chat"),
     routes: { chat: chatRoute(false), blocks: chatRoute(true) },
   });
-
-  const withTelemetry = (usage: Usage, callId: string): Usage => {
-    const found = telemetry.get(callId);
-    if (!found) return usage;
-    return {
-      ...usage,
-      // The header is the proxy's own accounting. `0` is a real cost and is kept; absent means the
-      // kernel prices from the catalog (streams carry no total cost header, measured in Task 1b).
-      ...(usage.cost === undefined && found.responseCost !== undefined ? { cost: found.responseCost, currency: "USD" } : {}),
-      metadata: {
-        ...(usage.metadata ?? {}),
-        litellm: {
-          ...((usage.metadata?.litellm as JsonObject | undefined) ?? {}),
-          ...(liteLLMUsageMetadata(found) as unknown as JsonObject),
-        },
-      },
-    };
-  };
 
   return {
     ...provider,
@@ -167,21 +161,11 @@ export function createLiteLLMProvider(options: LiteLLMProviderOptions = {}): Mod
         ...request,
         metadata: { ...(request.metadata ?? {}), [LITELLM_CALL_ID_METADATA]: callId },
       };
-      try {
-        for await (const event of provider.generate(tagged)) {
-          if (event.type === "usage") {
-            yield { type: "usage", usage: withTelemetry(event.usage, callId) };
-          } else if (event.type === "done") {
-            yield event.usage ? { ...event, usage: withTelemetry(event.usage, callId) } : event;
-          } else if (event.type === "error") {
-            // The id is the only handle a failed call leaves: the proxy writes its spend row under it.
-            yield { type: "error", error: { ...event.error, message: `${event.error.message} (litellm call id ${callId})` } };
-          } else {
-            yield event;
-          }
-        }
-      } finally {
-        telemetry.delete(callId);
+      for await (const event of provider.generate(tagged)) {
+        // The id is the only handle a failed call leaves: the proxy writes its spend row under it.
+        yield event.type === "error"
+          ? { type: "error", error: { ...event.error, message: `${event.error.message} (litellm call id ${callId})` } }
+          : event;
       }
     },
   };

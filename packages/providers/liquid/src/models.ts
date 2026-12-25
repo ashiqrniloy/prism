@@ -21,21 +21,32 @@ const DECISION_CAPABILITIES = {
   decisions: true,
 } as const;
 
-const ZERO_COST = { input: 0, output: 0, currency: "USD", unit: "per_million_tokens" } as const;
+/** Liquid bills input only, on both the hosted API and (as no bill at all) a local server. */
+const FREE_OUTPUT = { output: 0, currency: "USD", unit: "per_million_tokens" } as const;
 
 export interface LiquidModelConfig extends Omit<ModelConfig, "provider"> {
   readonly provider?: "liquid" | "liquid-local";
   readonly compat?: JsonObject;
 }
 
-/** Declares a Liquid decision model for either provider; `d1` has no text output, so `maxOutputTokens` is 0. */
+/**
+ * Declares a Liquid decision model for either provider; `d1` has no text output, so `maxOutputTokens` is 0. A local model
+ * costs 0. A hosted model declared without a `cost` stays unpriced: it is billed, and Prism does not know the rate.
+ */
 export function defineLiquidModel(config: LiquidModelConfig): ModelConfig {
+  const provider = config.provider ?? "liquid";
+  const cost =
+    provider === "liquid-local"
+      ? { input: 0, ...FREE_OUTPUT, ...config.cost }
+      : config.cost === undefined
+        ? undefined
+        : { ...FREE_OUTPUT, ...config.cost };
   return {
     ...config,
-    provider: config.provider ?? "liquid",
+    provider,
     capabilities: { ...DECISION_CAPABILITIES, ...config.capabilities },
     limits: { maxOutputTokens: 0, ...config.limits },
-    cost: { ...ZERO_COST, ...config.cost },
+    ...(cost === undefined ? {} : { cost }),
   };
 }
 

@@ -2,6 +2,7 @@ import type { JsonObject, ProviderRequest } from "@arnilo/prism";
 import {
   anthropicAdaptiveThinking,
   createRoutedProvider,
+  isRecord,
   type ProviderTransportConfig,
   type RoutedProvider,
   type RoutedProviderRoute,
@@ -54,12 +55,42 @@ export function anthropicBetaHeaders(request: ProviderRequest): Record<string, s
   return { "anthropic-beta": values.join(",") };
 }
 
+/**
+ * The body fields `POST /v1/messages/count_tokens` documents, the beta ones that change the count included. The
+ * others (`stream`, `max_tokens`, sampling, `metadata`) do not change it. A field the endpoint refuses, such as
+ * `mcp_servers`, stays in: leaving it out would give a count that is too low instead of no count.
+ * @see https://platform.claude.com/docs/en/api/beta/messages/count_tokens
+ */
+const COUNTED_FIELDS = [
+  "model",
+  "messages",
+  "system",
+  "tools",
+  "tool_choice",
+  "thinking",
+  "output_config",
+  "cache_control",
+  "speed",
+  "context_management",
+  "compaction",
+  "mcp_servers",
+] as const;
+
+function countedBody(body: JsonObject): JsonObject {
+  return Object.fromEntries(COUNTED_FIELDS.flatMap((field) => (body[field] === undefined ? [] : [[field, body[field]]]))) as JsonObject;
+}
+
 export const ANTHROPIC_MESSAGES_ROUTE: RoutedProviderRoute<"anthropic-messages"> = {
   format: "anthropic-messages",
   path: "/messages",
   auth: "x-api-key",
   headers: anthropicBetaHeaders,
   codec: { thinking: anthropicThinking, structuredOutput: true },
+  countTokens: {
+    path: "/messages/count_tokens",
+    body: countedBody,
+    tokens: (response) => (isRecord(response) && typeof response.input_tokens === "number" ? response.input_tokens : undefined),
+  },
 };
 
 export interface AnthropicProviderOptions {

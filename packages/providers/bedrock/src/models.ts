@@ -111,6 +111,12 @@ export const bedrockModels: readonly ModelConfig[] = [
     },
   }),
   defineBedrockModel({
+    model: "nvidia.nemotron-super-3-120b",
+    displayName: "NVIDIA Nemotron 3 Super 120B",
+    limits: { contextWindow: 256_000, maxOutputTokens: 32_000 },
+    capabilities: { reasoning: true, structuredOutput: false, thinkingLevels: ["none", "low", "medium", "high"] },
+  }),
+  defineBedrockModel({
     model: "openai.gpt-oss-120b-1:0",
     displayName: "gpt-oss-120b",
     limits: { contextWindow: 128_000, maxOutputTokens: 16_000 },

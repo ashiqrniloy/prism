@@ -109,6 +109,39 @@ describe("LiteLLM Chat route", () => {
     }
   });
 
+  it("litellm_telemetry_without_fetch_wrapper", async () => {
+    const exchange = fixture("text");
+    const headers = { ...(exchange.headers as Record<string, string>), "x-request-id": "req-1", "x-litellm-response-cost": "0.5" };
+    const { seen, fetch } = capture({ ...exchange, headers });
+    const events = await collectProviderEvents(createLiteLLMProvider({ apiKey: async () => secret, fetch }), request());
+    const callId = seen[0]?.headers.get(LITELLM_CALL_ID_HEADER);
+    const expected = { ...readLiteLLMHeaders(new Headers(headers), String(callId)) };
+    const done = events.at(-1);
+    assert.ok(done?.type === "done");
+    assert.equal(done.response?.requestId, "req-1");
+    assert.deepEqual(done.response?.litellm, expected);
+    assert.deepEqual(done.usage?.metadata?.litellm, expected);
+    assert.equal(done.usage?.cost, 0.5);
+    assert.equal(done.usage?.currency, "USD");
+  });
+
+  it("litellm_http_error_carries_the_response_metadata", async () => {
+    const provider = createLiteLLMProvider({
+      apiKey: async () => secret,
+      fetch: (async () =>
+        new Response("bad gateway", {
+          status: 502,
+          headers: { "x-litellm-model-id": "chat-scout", "x-litellm-model-api-base": "https://user:pass@internal.example/v1?key=leak" },
+        })) as unknown as typeof fetch,
+    });
+    const last = (await collectProviderEvents(provider, request())).at(-1);
+    assert.ok(last?.type === "error");
+    const litellm = last.error.details?.response?.litellm as JsonObject;
+    assert.equal(litellm.modelId, "chat-scout");
+    assert.equal(litellm.apiBase, "https://internal.example");
+    assert.ok(last.error.message.endsWith(`(litellm call id ${litellm.callId})`));
+  });
+
   it("litellm_api_base_reduced_to_origin_and_long_values_dropped", () => {
     const headers = new Headers({
       "x-litellm-call-id": "id-1",
@@ -340,11 +373,22 @@ describe("LiteLLM catalog", () => {
     assert.equal(group?.capabilities?.structuredOutput, false);
     assert.equal(group?.cost?.input, 3, "the maximum per-token cost, per million");
     assert.equal(group?.cost?.output, 2);
+    assert.equal(group?.cost?.unit, "per_million_tokens");
     assert.equal(group?.compat?.deployments, 2);
     assert.deepEqual(group?.compat?.litellmProviders, ["azure", "openai"]);
 
     const unknown = groupLiteLLMModelInfo([{ model_name: "free", model_info: { mode: "chat" } }]);
     assert.equal(unknown[0]?.cost, undefined, "unknown cost stays undefined, never zero");
+    const costOf = (...prices: (number | null)[]) =>
+      groupLiteLLMModelInfo(
+        prices.map((price) => ({
+          model_name: "x",
+          model_info: { mode: "chat", input_cost_per_token: price, output_cost_per_token: price },
+        })),
+      )[0]?.cost;
+    assert.equal(costOf(null), undefined, "the proxy sends null for a price it does not know");
+    assert.equal(costOf(1e-6, null), undefined, "the call may land on the deployment without a price");
+    assert.equal(costOf(0)?.input, 0, "a price of 0 is a price");
     assert.equal(unknown[0]?.limits?.contextWindow, undefined);
   });
 

@@ -214,14 +214,14 @@ describe("@arnilo/prism-ai/hyper package", () => {
   it("hyper_provider_resolves_its_model_without_a_host_provider", async () => {
     const previous = process.env.PRISM_TEST_HYPER_KEY;
     process.env.PRISM_TEST_HYPER_KEY = "prism-test-hyper-key";
-    let url = "";
+    const urls: string[] = [];
     const agent = await createAgent({
       model,
       packages: [
         hyper({
           apiKey: "env:PRISM_TEST_HYPER_KEY",
           fetch: (async (input) => {
-            url = String(input);
+            urls.push(String(input));
             return ok(completion());
           }) as typeof fetch,
         }),
@@ -230,7 +230,8 @@ describe("@arnilo/prism-ai/hyper package", () => {
     try {
       const session = await agent.session();
       await session.run("hi").catch(() => undefined);
-      assert.match(url, /\/chat\/completions$/);
+      // The reply has no cost, so one catalog read may follow it to price the turn.
+      assert.match(urls[0] ?? "", /\/chat\/completions$/);
     } finally {
       await agent.dispose();
       if (previous === undefined) delete process.env.PRISM_TEST_HYPER_KEY;

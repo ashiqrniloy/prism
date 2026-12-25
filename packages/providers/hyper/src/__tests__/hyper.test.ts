@@ -74,6 +74,8 @@ describe("@arnilo/prism-ai/hyper", () => {
     assert.equal(qwen36?.compat?.route, "anthropic");
     assert.equal(qwen36?.cache?.kind, "cache_control");
     assert.equal(qwen36?.cost?.cacheWrite, 2.5);
+    const gptOss = byId.get("gpt-oss-120b");
+    assert.deepEqual(gptOss?.cost, { input: 0.178, output: 0.68, cacheRead: 0.089, currency: "USD", unit: "per_million_tokens" });
     const kimi3 = byId.get("kimi-k3");
     assert.deepEqual(kimi3?.capabilities?.input, ["text", "image"]);
     assert.equal(kimi3?.compat?.reasoning_effort, "max");

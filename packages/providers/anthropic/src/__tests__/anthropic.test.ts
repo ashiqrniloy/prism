@@ -1,5 +1,6 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createAgent, type ModelConfig, type ProviderEvent, type ProviderRequest } from "@arnilo/prism";
 import { providerConformance } from "@arnilo/prism/provider-kit";
 import { packageConformance } from "@arnilo/prism/testing";
@@ -265,13 +266,24 @@ describe("@arnilo/prism-ai/anthropic package", () => {
 
   it("anthropic_passes_recorded_conformance", async () => {
     const key = "sk-ant-recorded-key-should-not-surface";
-    const result = await providerConformance((fetchImpl) => createAnthropicProvider({ apiKey: async () => key, fetch: fetchImpl }), {
-      recordings: new URL("./wire/", import.meta.url),
-      models: anthropicModels,
-      secrets: [key],
-    });
+    const sent: { messages: { role: string; content: { type: string }[] }[] }[] = [];
+    const recording = new URL("./wire/", import.meta.url);
+    const result = await providerConformance(
+      (fetchImpl) => {
+        const spy = (async (input: RequestInfo | URL, init?: RequestInit) => {
+          sent.push(JSON.parse(String(init?.body)));
+          return fetchImpl!(input, init);
+        }) as typeof fetch;
+        return createAnthropicProvider({ apiKey: async () => key, fetch: spy });
+      },
+      { recordings: recording, models: anthropicModels, secrets: [key] },
+    );
     assert.equal(result.ok, true);
-    assert.equal(result.scenarios.length, 6);
+    assert.equal(result.scenarios.length, 7);
+    // The recorded search, its result and its citation go back exactly as they came.
+    const search = JSON.parse(readFileSync(new URL("web-search.json", recording), "utf8"));
+    const replayed = sent.find((body) => body.messages.some((message) => message.content[0]?.type === "server_tool_use"));
+    assert.deepEqual(replayed?.messages, search[1].requestBody.messages);
   });
 
   it("anthropic_default_api_key_ref_is_the_vendor_env_var", () => {

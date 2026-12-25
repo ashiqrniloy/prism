@@ -2,8 +2,20 @@
 
 ## [Unreleased]
 
+### Added
+
+- `./bedrock`: the offline catalog lists NVIDIA Nemotron 3 Super (`nvidia.nemotron-super-3-120b`).
+- `./ollama-cloud`: the five offline models carry their published price; a discovered model with one of these ids keeps it (plan 273 Task 2). A provider-run tool of another provider becomes a short text note (plan 273 Task 8).
+- `./opencode-go`: discovery reads the price from each `/models` entry (`OpenCodeGoModelEntry.cost`), and it wins over the offline price (plan 273 Task 2). Where the vendor varies a rate by hour or by cache lifetime, the highest one is used. Go prices are the rate at which a call uses up the plan's allowance, not an extra bill.
+- `./anthropic`: counts tokens with `POST /v1/messages/count_tokens` for agents with `models.countTokens: "native"` (plan 273 Task 7). Requests with provider-run tools or the MCP connector are refused by the endpoint; those turns use the estimate.
+
 ### Fixed
 
+- `./bedrock`: Chat Completions reasoning (gpt-oss, Nemotron), which Bedrock streams as `<reasoning>` elements inside `content`, is thinking instead of answer text. Needs the kernel release with the Chat codec option `inlineReasoning`.
+- Offline prices read again on 2026-12-24 (plan 273 Task 2): `./kilo` `google/gemma-4-26b-a4b-it` (was 15 to 20 times too low), `./hyper` `gpt-oss-120b` and `gemma-4-26b-a4b-it`, `./opencode-go` `deepseek-v4-pro` (peak-hours rate) and `kimi-k3` (cache write), `./typesafe` Jev models (0.042 instead of 0.04). `./anthropic` cache writes are priced at 2x input, the rate of the 1-hour writes the package requests.
+- `./kilo`, `./openrouter` and `./litellm` discovery sets `unit: "per_million_tokens"` on every price (plan 273 Task 2). Without it, the model router read the price as per token, one million times too high.
+- `./opencode-go` no longer guesses a price for `minimax-*` models it does not know (plan 273 Task 2).
+- `./litellm`: a group with a deployment that has no input or output price is unpriced instead of free (plan 273 Task 2).
 - `./anthropic`: a failed `GET /v1/models` (an HTTP error, a page over the bound) answers the offline catalog instead of an empty one, so the model keeps its `limits`, `cache` and thinking fields; the package now registers through the provider-kit's `registerKeyedProvider` (plan 257 Task 19, providers P11). `transport.maxCatalogBytes` bounds each discovery page (`ListAnthropicModelsOptions.maxBodyBytes`; default stays 64 KiB).
 - `./bedrock`: a `guardrail` with `endpoint: "mantle"` fails `createAgent` at setup, naming both fields, instead of failing every request. An Ergo cache breakpoint the runtime Chat or Responses route cannot honor (another location, the long TTL, a tools checkpoint without enabled tools, a system checkpoint without a system prompt) is dropped with one `warn` status note per reason instead of failing every turn (new `BedrockProviderOptions.note`). The China Regions (`cn-*`) get `https://bedrock-runtime.<region>.amazonaws.com.cn`. The package registers through `registerKeyedProvider` with its offline catalog (plan 257 Task 19, providers P14).
 - `./openai-codex`: a token-endpoint request (exchange, refresh, revoke) fails after 30 s with `openai_codex_token_timeout` (new `OPENAI_CODEX_TOKEN_TIMEOUT_MS`; `tokenTimeoutMs` on `OpenAICodexOAuthConfig`), combined with the caller's signal (plan 257 Task 18, providers P8). Before, a stalled token endpoint hung the turn and every other turn waiting on the same grant's refresh. A model call now hands its signal to the grant read, so an aborted turn stops waiting at once; the shared refresh is no longer tied to the first caller's signal and keeps running under its own timeout for the other turns. The unused `baseUrl` passed to `openAICodexApiKey` is gone.
@@ -13,6 +25,10 @@
 
 ### Changed
 
+- **Behavior-changing (plan 273 Task 2):** `./liquid`: `defineLiquidModel` no longer prices a hosted model at 0 when it has no `cost`; the model is unpriced, so a run with `maxCost` stops on it. Set `cost: { input }`. `liquid-local` models still cost 0.
+- `./opencode-go`: the default bound for the `/models` body is 4 MiB instead of 64 KiB (plan 273 Task 2). `transport.maxCatalogBytes` still overrides it.
+- `./litellm` reads its response headers through `onResponse` and no longer wraps `fetch` (plan 273 Task 6). `usage.metadata.litellm` is unchanged; the same record is now also on `turn.completed` as `metadata.response.litellm`.
+- `./openai-codex` (plan 267 Task 4): the credential re-read wait is the kernel's `delay` from `@arnilo/prism/util` (same behavior). `./kilo` keeps its own sleep, which rejects with `ERR_KILO_AUTH_ABORTED`. Needs the kernel release that ships `@arnilo/prism/util`; the release that publishes Phase 21 raises the `@arnilo/prism` peer range with the kernel version.
 - **Behavior-changing:** `commandcode`, `hyper`, `kilo` and `opencode-go` Messages routes (through the provider-kit's `anthropicMessagesBody`) send the results of parallel tool calls as one `user` message with one `tool_result` block per call, in order. A round with one result is unchanged (plan 257 Task 12).
 - `commandcode`, `hyper`, `kilo`, `litellm`, `ollama-cloud` and `openrouter` build their HTTP error mappers with the provider-kit's `providerHttpErrorMapper` (one hints table each). Exported mapper names and signatures are unchanged and every message is byte-identical (plan 257 Task 7).
 - `commandcode`, `hyper`, `opencode-go`, `ollama-cloud`, `liquid`, `openrouter` and `litellm` register through the provider-kit's `registerKeyedProvider`; `kilo` keeps its own setup and answers `models()` through `keyedCatalog`. Package names, config schemas and exports are unchanged (plan 257 Task 6).

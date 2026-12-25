@@ -119,6 +119,25 @@ Every static and discovered model declares `limits.contextWindow` when `/api/sho
 model whose window is unknown is left undefined (never guessed) and named in `docs/live-testing.md`'s
 live evidence when encountered.
 
+## Cost
+
+The five offline models carry the published price in USD per million tokens (<https://ollama.com/pricing>,
+read 2026-12-24):
+
+| model | input | output | cache read |
+| --- | --- | --- | --- |
+| `gemma4:31b` | 0.14 | 0.40 | 0.05 |
+| `gpt-oss:20b` | 0.07 | 0.30 | 0.035 |
+| `deepseek-v4.1-flash` | 0.30 | 1.20 | 0.006 |
+| `kimi-k3` | 3.00 | 15.00 | 0.30 |
+| `mistral-large-4` | 0.70 | 2.10 | 0.07 |
+
+`deepseek-v4.1-flash` costs half outside 12:00-18:00 UTC on weekdays. The catalog has the full rate, so a
+spend cap never under-counts. Ollama publishes no cache-write rate.
+
+`/api/tags` returns no prices. A discovered model with one of these ids keeps its offline price; every
+other discovered model is unpriced. For those, pass `models:` with a `cost`, or give the agent a cost catalog.
+
 ## Thinking
 
 `think` is derived from the model's declared `/api/show` values:

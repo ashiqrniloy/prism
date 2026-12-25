@@ -18,7 +18,11 @@ const DECISION_CAPABILITIES = {
 } as const;
 
 const DECISION_LIMITS = { contextWindow: 32_000, maxOutputTokens: 0 } as const;
-const DECISION_COST = { input: 0.04, output: 0, currency: "USD", unit: "per_million_tokens" } as const;
+/**
+ * The standard rate from https://docs.typesafe.ai/models.md, read 2026-12-24; output is free. `jev-1.16` costs half until
+ * the end of 2026, which is not used here, so a spend cap does not under-count once the offer ends.
+ */
+const DECISION_COST = { input: 0.042, output: 0, currency: "USD", unit: "per_million_tokens" } as const;
 
 export interface TypeSafeModelConfig extends Omit<ModelConfig, "provider"> {
   readonly provider?: "typesafe";

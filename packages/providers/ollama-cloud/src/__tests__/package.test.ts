@@ -133,6 +133,11 @@ describe("@arnilo/prism-ai/ollama-cloud package", () => {
       const listed = await agent.models.list();
       assert.deepEqual(urls, ["https://ollama.com/api/tags", "https://ollama.com/api/show"]);
       assert.ok(listed.some((entry) => entry.model === "gemma4:31b" && entry.limits?.contextWindow === 262_144));
+      assert.equal(
+        listed.find((entry) => entry.model === "gemma4:31b")?.cost?.input,
+        0.14,
+        "`/api/tags` has no price: the offline one stays",
+      );
     } finally {
       await agent.dispose();
       if (previous === undefined) delete process.env.PRISM_TEST_OLLAMA_CLOUD_KEY;

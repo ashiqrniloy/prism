@@ -426,6 +426,16 @@ describe("@arnilo/prism-ai/ollama-cloud discovery and balance", () => {
     assert.equal(mapped.capabilities?.structuredOutput, "json_schema");
   });
 
+  it("ollama_cloud_offline_models_carry_the_published_price", () => {
+    for (const model of ollamaCloudModels) {
+      assert.ok((model.cost?.input ?? 0) > 0 && (model.cost?.output ?? 0) > 0 && (model.cost?.cacheRead ?? 0) > 0, model.model);
+      assert.equal(model.cost?.currency, "USD");
+      assert.equal(model.cost?.unit, "per_million_tokens");
+    }
+    // The weekday daytime rate, not the off-peak half: a spend cap must not under-count.
+    assert.equal(ollamaCloudModels.find((model) => model.model === "deepseek-v4.1-flash")?.cost?.input, 0.3);
+  });
+
   it("list_ollama_cloud_models_bounded_concurrency", async () => {
     let active = 0;
     let maxActive = 0;
@@ -631,6 +641,33 @@ describe("@arnilo/prism-ai/ollama-cloud native media budget (plan 245 Task 4)", 
     assert.ok(wire[0]!.content.includes("[image omitted: older than this request's media budget]"));
     assert.equal(wire[0]!.images, undefined);
     assert.equal(messages.filter((message) => message.content.some((block) => block.type === "image")).length, 33);
+  });
+});
+
+describe("@arnilo/prism-ai/ollama-cloud history from another provider", () => {
+  it("a_server_tool_of_another_provider_becomes_a_note", async () => {
+    const { body } = await ollamaCloudNativeBody({
+      model: gemma,
+      messages: [
+        { role: "user", content: [{ type: "text", text: "q" }] },
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "server_tool",
+              id: "s1",
+              name: "web_search",
+              status: "completed",
+              provider: "anthropic",
+              wire: { type: "web_search_tool_result" },
+            },
+            { type: "text", text: "answer" },
+          ],
+        },
+      ],
+    });
+    const [, assistant] = body.messages as { content: string }[];
+    assert.equal(assistant!.content, "[web_search result omitted: it cannot be sent to this provider]\nanswer");
   });
 });
 

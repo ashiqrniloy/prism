@@ -17,5 +17,6 @@
   - `tool-loop.json`: `tool_use` streamed as `input_json_delta` chunks, then the `tool_result` turn.
   - `thinking.json`: adaptive thinking block with `thinking_delta` and `signature_delta`.
   - `cache.json`: `cache_control` system block, write turn then read turn.
+  - `web-search.json`: a `server_tool_use` call, its `web_search_tool_result` and a cited text, then the turn that sends them back.
   - `error-overloaded.json`: HTTP 529 `overloaded_error`.
   - `error-stream.json`: an `error` event mid-stream after a 200.

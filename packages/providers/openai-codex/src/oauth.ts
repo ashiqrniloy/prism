@@ -19,6 +19,7 @@
 
 import type { AuthContext, AuthMethod, ProviderRequest, Secret } from "@arnilo/prism";
 import { isRecord, nonEmptyString as text } from "@arnilo/prism/provider-kit";
+import { delay, ignore } from "@arnilo/prism/util";
 import { verifyIdToken } from "./jwt.js";
 
 /** The `AuthMethod` id a host uses to find this login. */
@@ -523,7 +524,7 @@ interface Discovery {
 
 async function discovery(config: OpenAICodexOAuthConfig): Promise<Discovery> {
   const response = await (config.fetch ?? fetch)(OPENAI_CODEX_OIDC_URL, { headers: { accept: "application/json" }, signal: config.signal });
-  const body = (await response.json().catch(() => undefined)) as unknown;
+  const body = (await response.json().catch(ignore("a non-JSON discovery body reads as unavailable below"))) as unknown;
   const issuer = isRecord(body) ? text(body.issuer) : undefined;
   const jwksUri = isRecord(body) ? text(body.jwks_uri) : undefined;
   if (!response.ok || !issuer || !jwksUri)
@@ -533,7 +534,7 @@ async function discovery(config: OpenAICodexOAuthConfig): Promise<Discovery> {
 
 async function jwks(config: OpenAICodexOAuthConfig, uri: string): Promise<{ keys?: readonly Record<string, unknown>[] } | undefined> {
   const response = await (config.fetch ?? fetch)(uri, { headers: { accept: "application/json" }, signal: config.signal });
-  const body = (await response.json().catch(() => undefined)) as unknown;
+  const body = (await response.json().catch(ignore("a non-JSON key set body means no usable keys"))) as unknown;
   if (!response.ok || !isRecord(body)) return undefined;
   const keys = Array.isArray(body.keys) ? body.keys.filter(isRecord) : [];
   return { keys };
@@ -655,26 +656,11 @@ const refreshes = new Map<string, Promise<OpenAICodexCredentialRecord>>();
  */
 const REFRESH_REREAD_DELAYS_MS: readonly number[] = [250, 500, 1_000, 2_000];
 
-function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(signal.reason);
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(signal?.reason);
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
 /** Re-reads the record until it holds a refresh token other than `sent`, with backoff; `undefined` when it never moves. */
 async function rereadRotated(config: OpenAICodexOAuthConfig, sent: string): Promise<OpenAICodexCredentialRecord | undefined> {
-  const sleep = config.sleep ?? abortableSleep;
-  for (const delay of REFRESH_REREAD_DELAYS_MS) {
-    await sleep(delay, config.signal);
+  const sleep = config.sleep ?? delay;
+  for (const waitMs of REFRESH_REREAD_DELAYS_MS) {
+    await sleep(waitMs, config.signal);
     const current = await readRecord(config);
     if (current && current.refresh !== sent) return current;
   }
@@ -778,8 +764,7 @@ export function openAICodexApiKey(config: OpenAICodexOAuthConfig): (signal?: Abo
     const settled = refresh.finally(() => {
       if (refreshes.get(key) === refresh) refreshes.delete(key);
     });
-    // The shared promise may reject after every waiter left; nobody else observes it.
-    settled.catch(() => {});
+    settled.catch(ignore("the shared refresh may reject after every waiter left; nobody else observes it"));
     return (await abortable(settled, signal)).access;
   };
 }

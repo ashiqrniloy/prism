@@ -14,6 +14,7 @@ import {
   assertNotAborted,
   assertStructuredOutputRequestSupported,
   budgetProviderMedia,
+  toWireServerTools,
   bytesToBase64,
   cleanObject,
   createToolNameMap,
@@ -58,7 +59,7 @@ export async function ollamaCloudNativeBody(
 ): Promise<OllamaCloudNativePreparedRequest> {
   assertStructuredOutputRequestSupported(request.model, request.options);
   const toolNames = createToolNameMap(request.tools);
-  const messages = budgetProviderMedia(request.messages);
+  const messages = budgetProviderMedia(toWireServerTools(request.messages, request.model.provider));
   const media = await resolveProviderMediaMessages(messages, request.model, {
     signal: request.signal,
     cache: bodyOptions.mediaCache,

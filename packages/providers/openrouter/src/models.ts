@@ -39,7 +39,11 @@ export function mapOpenRouterModel(entry: OpenRouterModelEntry, options: { reado
     cacheWrite: rate(pricing?.input_cache_write),
   };
   const cost = Object.values(rates).some((value) => value !== undefined)
-    ? { currency: "USD", ...Object.fromEntries(Object.entries(rates).filter(([, value]) => value !== undefined)) }
+    ? {
+        currency: "USD",
+        unit: "per_million_tokens",
+        ...Object.fromEntries(Object.entries(rates).filter(([, value]) => value !== undefined)),
+      }
     : undefined;
   return {
     provider: options.provider ?? "openrouter",

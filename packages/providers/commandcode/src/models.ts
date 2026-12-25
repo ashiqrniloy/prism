@@ -298,8 +298,8 @@ interface FeaturedMeta {
 
 /**
  * Offline bootstrap catalog: the three live exemplars from plan 205, one per wire.
- * Costs are the published rates (USD per million tokens) read 2026-10-23; renewal and
- * peak/off-peak variants are noted in the README, not modelled. Windows come from
+ * Costs are the published rates (USD per million tokens) read 2026-12-24; context-tier
+ * and time-of-day variants are noted in the README, not modelled. Windows come from
  * `GET /models`, max output from the live error bodies in Task 1b.
  */
 const FEATURED: readonly FeaturedMeta[] = [
@@ -311,7 +311,7 @@ const FEATURED: readonly FeaturedMeta[] = [
     displayName: "MiniMax M3.1 Flash via Command Code",
     route: "openai",
     limits: { contextWindow: 1_000_000 },
-    cost: { input: 0.15, output: 0.6, cacheRead: 0.015, cacheWrite: 0, currency: "USD", unit: "per_million_tokens" },
+    cost: { input: 0.15, output: 0.6, cacheRead: 0.015, currency: "USD", unit: "per_million_tokens" },
     capabilities: { input: ["text", "image"], structuredOutput: "json_schema" },
   },
   {

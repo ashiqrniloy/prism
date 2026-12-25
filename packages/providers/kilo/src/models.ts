@@ -4,7 +4,7 @@ import { readBoundedResponseJson, readBoundedResponseText, type SecretSource } f
 /** Kilo AI Gateway base: `/chat/completions`, `/responses`, `/messages`, `/models`. */
 export const KILO_DEFAULT_BASE_URL = "https://ai-gateway.kilo.ai/api/v1";
 
-/** Public catalog the static costs were read from (2026-10-31). */
+/** Public catalog the static costs were read from (2026-12-24). */
 export const KILO_PRICING_SOURCE = "https://ai-gateway.kilo.ai/api/v1/models";
 
 /** Wire that serves a model. `anthropic` is Messages, `responses` is Responses, `chat` is Chat Completions. */
@@ -93,7 +93,11 @@ export function mapKiloModel(entry: KiloModelEntry, options: { readonly provider
     cacheWrite: rate(pricing?.input_cache_write),
   };
   const cost = Object.values(rates).some((value) => value !== undefined)
-    ? ({ currency: "USD", ...Object.fromEntries(Object.entries(rates).filter(([, value]) => value !== undefined)) } as ModelCost)
+    ? ({
+        currency: "USD",
+        unit: "per_million_tokens",
+        ...Object.fromEntries(Object.entries(rates).filter(([, value]) => value !== undefined)),
+      } as ModelCost)
     : undefined;
   const route = routeFromAiSdkProvider(entry.opencode?.ai_sdk_provider);
   return {
@@ -159,7 +163,7 @@ interface Featured {
 }
 
 /**
- * Offline bootstrap: one exemplar per wire from the 2026-10-31 catalog. All three are paid
+ * Offline bootstrap: one exemplar per wire from the 2026-10-31 catalog, prices read again 2026-12-24. All three are paid
  * on the reference account; the free `nvidia/nemotron-3.5-super-vl:free` row below keeps a
  * keyless install usable and is the model the wire fixtures were captured on.
  */
@@ -169,7 +173,7 @@ const FEATURED: readonly Featured[] = [
     displayName: "Gemma 4 26B A4B via Kilo",
     route: "chat",
     limits: { contextWindow: 262_144, maxOutputTokens: 235_929 },
-    cost: { input: 0.01, output: 0.03, cacheRead: 0.005, currency: "USD", unit: "per_million_tokens" },
+    cost: { input: 0.15, output: 0.6, cacheRead: 0.015, currency: "USD", unit: "per_million_tokens" },
     capabilities: { input: ["text", "image", "video"], output: ["text"], tools: true, reasoning: true, structuredOutput: "json_schema" },
   },
   {

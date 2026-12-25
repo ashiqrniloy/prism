@@ -29,11 +29,27 @@ The bare definition uses the schema defaults, so `packages: [opencodeGo]` is the
 | --- | --- | --- | --- |
 | `apiKey` | `env:`/`keyring:` ref | `env:OPENCODE_GO_API_KEY` | Resolved through the credentials slot on every request. A literal key is rejected (`secret_literal`). |
 | `baseUrl` | string | `https://opencode.ai/zen/go/v1` | Official base. |
-| `transport` | object | transport defaults | Wire ceilings the host sets; a provider response never raises them. `maxEventBytes` (SSE event, default 256 KiB), `maxBufferBytes` (SSE buffer, default 512 KiB), `maxResponseBodyBytes` (an error body, default 64 KiB). `maxCatalogBytes` bounds the `/models` catalog body (default 64 KiB). |
+| `transport` | object | transport defaults | Wire ceilings the host sets; a provider response never raises them. `maxEventBytes` (SSE event, default 256 KiB, 4 MiB on Messages and Responses routes), `maxBufferBytes` (SSE buffer, default 512 KiB, 8 MiB on those routes), `maxResponseBodyBytes` (an error body, default 64 KiB). `maxCatalogBytes` bounds the `/models` catalog body (default 4 MiB). |
 | `models` | `ModelConfig[]` | — | Static catalog. When absent, `models()` asks the vendor's `/models` endpoint. A failed discovery (no key, an HTTP error, a body over `transport.maxCatalogBytes`) answers the offline catalog (`openCodeGoModels`) instead of an empty one. |
 
 Set config through the code instance (`opencodeGo({ apiKey: "env:OPENCODE_GO_API_KEY" })`) or through `AgentConfig.packageConfig`
 (which wins). Factory-only options — `id`, `fetch` — are not JSON and cannot come from a manifest.
+
+## Cost
+
+Prices are in USD per million tokens. **OpenCode Go is a subscription:** a price is the rate at which a
+call uses up the plan's allowance, so `Usage.cost` is allowance value and not an extra bill.
+
+- **Live discovery** reads the price from each `/models` entry. It always wins over the offline price. A model
+  whose entry has no price keeps the offline one; without either it stays unpriced. A price is never guessed.
+- **Offline** (`openCodeGoModels`): `kimi-k3`, `minimax-m3`, `qwen3.7-plus` and `deepseek-v4-pro` carry the
+  price from <https://opencode.ai/zen/go/v1/models>, read 2026-12-24. The other ids are no longer listed there
+  and keep the last price the Go usage table gave for them.
+- **One flat rate.** Where the vendor varies a rate by hour, or a cache write by cache lifetime, the catalog has
+  the highest one, so a spend cap never under-counts. `deepseek-v4-pro` costs half outside 01:00-04:00 and
+  06:00-10:00 UTC on weekdays.
+- **Not modelled:** the higher rates for long prompts, for example `minimax-m3` above 512K and `qwen3.7-plus`
+  above 256K tokens. A run with longer prompts costs more than Prism reports.
 
 ## Behaviour
 

@@ -23,7 +23,9 @@ if (!process.env.ANTHROPIC_API_KEY) {
       const m = /^(?:export\s+)?ANTHROPIC_API_KEY=(.*)$/.exec(line.trim());
       if (m) process.env.ANTHROPIC_API_KEY = (m[1] ?? "").trim().replace(/^(["'])(.*)\1$/, "$2");
     }
-  } catch {}
+  } catch {
+    // No readable env file: fall back to the process environment.
+  }
 }
 const key = process.env.ANTHROPIC_API_KEY;
 if (!key) {

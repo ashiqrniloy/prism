@@ -95,7 +95,7 @@ export const BEDROCK_CHAT_ROUTE: RoutedProviderRoute<"openai-chat"> = {
   format: "openai-chat",
   path: "/openai/v1/chat/completions",
   auth: "bearer",
-  codec: { transformBody: (body, request) => ergoSystemCache(body, request, "chat", dropSilently) },
+  codec: { inlineReasoning: true, transformBody: (body, request) => ergoSystemCache(body, request, "chat", dropSilently) },
 };
 
 /**

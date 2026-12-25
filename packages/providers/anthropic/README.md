@@ -28,7 +28,7 @@ const agent = await createAgent({
 | --- | --- | --- | --- |
 | `apiKey` | `env:`/`keyring:` ref | `env:ANTHROPIC_API_KEY` | Resolved per request. A literal key is rejected (`secret_literal`). |
 | `baseUrl` | string | `https://api.anthropic.com/v1` | API base. |
-| `transport` | object | transport defaults | Wire ceilings the host sets. A provider response never raises them. `maxCatalogBytes` bounds each `GET /v1/models` page (default 64 KiB). |
+| `transport` | object | transport defaults | Wire ceilings the host sets. A provider response never raises them. `maxEventBytes` (one stream event) defaults to 4 MiB and `maxBufferBytes` to 8 MiB. `maxCatalogBytes` bounds each `GET /v1/models` page (default 64 KiB). |
 | `models` | `ModelConfig[]` | none | Static catalog. When absent, `models()` asks `GET /v1/models`. Without a key, or when discovery fails (an HTTP error, a page over `transport.maxCatalogBytes`), it returns the offline catalog (`anthropicModels`), so the model keeps its limits, cache and thinking fields; the agent asks again after 60 s. |
 
 Factory-only options: `id` (default `anthropic`) and `fetch` (test seam).
@@ -44,6 +44,15 @@ A ref that resolves to nothing adds the `warn` note `anthropic: no API key at <r
 - **Prompt caching.** Cache breakpoints become `cache_control: {type: "ephemeral"}` markers, at most 4. `cacheRetention: "long"` adds `ttl: "1h"`. Usage reports `cache_read_input_tokens` and `cache_creation_input_tokens` as subsets of an inclusive `inputTokens`.
 - **Structured output.** `options.structuredOutput` becomes `output_config.format: {type: "json_schema", schema}`. The schema is sent as given. The API rejects some JSON Schema features (`additionalProperties` other than `false`, numeric and string bounds, recursive schemas) with a 400. See the [limitations](https://platform.claude.com/docs/en/build-with-claude/structured-outputs#json-schema-limitations).
 - **Media.** Images and PDFs (`document`, or a `file` with a PDF media type) go inline as base64.
+- **Server tools.** Pass Anthropic tools such as web search in `providerOptions.extra.tools`; they are added after the agent's tools.
+  See [Tools the provider runs](../../../docs/models.md#tools-the-provider-runs-citations-and-refusals) for what Prism does not control and for their cost.
+- **Token counting.** With `createAgent({ models: { countTokens: "native" } })` the package calls
+  `POST /v1/messages/count_tokens` before each request. That is one extra request per model request, with the body uploaded
+  twice. Anthropic does not bill it and gives it its own requests-per-minute limit (5,000 to 20,000 by usage tier). Anthropic calls
+  the number an estimate: billed input can differ a little. The endpoint refuses requests with server tools (all except
+  the advisor tool), the MCP connector, or `url`/`file` media; such a turn uses Prism's estimate, at the cost of one refused request. A proxy
+  `baseUrl` without this endpoint behaves the same way. See
+  [Counting input before a send](../../../docs/models.md#counting-input-before-a-send).
 - **Errors.** HTTP errors go through the shared classifier: 429 is `rate_limited`, 529 `overloaded_error` and 5xx are `transient`, and `prompt is too long` is `context_overflow`. Mid-stream `error` events are classified by their `error.type`.
 
 ## Models
@@ -58,7 +67,14 @@ A ref that resolves to nothing adds the `warn` note `anthropic: no API key at <r
 | `capabilities.effort.<level>` | `capabilities.thinkingLevels` |
 | `capabilities.thinking.types.adaptive` | `compat.adaptiveThinking` (only `false` is written) |
 
-The Models API publishes no prices. Discovered models have no `cost`, and the offline catalog carries the published list prices. Retired models are dropped.
+Retired models are dropped.
+
+### Cost
+
+The Models API publishes no prices. A discovered model takes the list price of the offline entry with the same id; any other model has no `cost`. Two rates can differ from your bill:
+
+- **Cache writes** are priced at the 1-hour rate, twice the input price, so a cost cap never under-counts. A write with the default 5-minute lifetime costs 1.25 times the input price, so its reported cost is too high.
+- **`claude-haiku-5-5`** carries the price for prompts up to 100,000 tokens. Longer prompts cost five times as much (0.50 input, 2.50 output, 0.05 cache read, 1.00 one-hour cache write per million tokens), so their reported cost, and what `maxCost` counts, is too low. If you send them, set `cost` on the model.
 
 ## Live tests
 

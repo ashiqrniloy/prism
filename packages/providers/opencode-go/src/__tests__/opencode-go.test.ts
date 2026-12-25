@@ -8,6 +8,7 @@ import {
   listOpenCodeGoModels,
   mapOpenCodeGoModel,
   OPENCODE_GO_DEFAULT_BASE_URL,
+  type OpenCodeGoModelEntry,
   openCodeGoModels,
   opencodeGo,
   routeForOpenCodeGoModel,
@@ -405,6 +406,58 @@ describe("@arnilo/prism-ai/opencode-go", () => {
         assert.ok(error.message.includes("[REDACTED]"), "token was not redacted");
         return true;
       },
+    );
+  });
+
+  it("map_opencode_go_model_reads_the_live_price", () => {
+    const usd = { currency: "USD", unit: "per_million_tokens" };
+    const cost = (entry: OpenCodeGoModelEntry) => mapOpenCodeGoModel(entry).cost;
+    const peak = { when: { utc_days: { in: ["mon"] } }, factor: 2 };
+    assert.deepEqual(cost({ id: "minimax-m4", cost: { text: { input: { price: 0.8, cache: { read: 0.05 } }, output: { price: 3.1 } } } }), {
+      input: 0.8,
+      output: 3.1,
+      cacheRead: 0.05,
+      ...usd,
+    });
+    assert.deepEqual(
+      cost({
+        id: "qwen4-max",
+        cost: { text: { input: { price: 1.5, cache: { read: 0.075, write: { "5m": 1.875, "1h": 3 } } }, output: { price: 4.5 } } },
+      }),
+      { input: 1.5, output: 4.5, cacheRead: 0.075, cacheWrite: 3, ...usd },
+      "a write rate per cache lifetime: the highest one",
+    );
+    assert.deepEqual(
+      cost({
+        id: "deepseek-v4-pro",
+        cost: { text: { input: { price: 0.5, cache: { read: 0.25 } }, output: { price: 2 } }, multipliers: [peak] },
+      }),
+      { input: 1, output: 4, cacheRead: 0.5, ...usd },
+      "the live price wins over the offline one, at the peak-hours rate",
+    );
+    assert.deepEqual(cost({ id: "beam-contributor", cost: { text: { input: { price: 0 }, output: { price: 0 } } } }), {
+      input: 0,
+      output: 0,
+      ...usd,
+    });
+  });
+
+  it("map_opencode_go_model_without_a_usable_live_price", () => {
+    const offline = openCodeGoModels.find((model) => model.model === "kimi-k3")?.cost;
+    assert.equal(offline?.cacheWrite, 3);
+    assert.deepEqual(mapOpenCodeGoModel({ id: "kimi-k3" }).cost, offline);
+    assert.equal(mapOpenCodeGoModel({ id: "minimax-m4" }).cost, undefined, "a price is never guessed from the model family");
+    for (const text of [{}, { input: { price: -1 }, output: { price: "2" } }, { input: null, output: null }]) {
+      assert.equal(mapOpenCodeGoModel({ id: "new-model", cost: { text } } as unknown as OpenCodeGoModelEntry).cost, undefined);
+    }
+  });
+
+  it("list_opencode_go_models_reads_a_listing_over_64_kib", async () => {
+    const data = [{ id: "kimi-k3", description: "x".repeat(100_000) }];
+    const models = await listOpenCodeGoModels({ fetch: (async () => Response.json({ data })) as unknown as typeof fetch });
+    assert.deepEqual(
+      models.map((model) => model.model),
+      ["kimi-k3"],
     );
   });
 

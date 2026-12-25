@@ -79,6 +79,10 @@ is imported. Import/setup performs no network calls.
 
 ## Cost, security, and failure behavior
 
+OpenRouter reports the cost of each call, and that number is what `Usage.cost` carries. The catalog price (USD per
+million tokens) is used only when a response has no cost. `openrouter/free` costs `0`, which is a real price
+(<https://openrouter.ai/api/v1/models>, read 2026-12-24); a router entry without a known price stays unpriced.
+
 A failed `/models` discovery (no key, an HTTP error, a body over `transport.maxCatalogBytes`) answers the offline catalog (`openRouterModels`) instead of an empty one.
 
 Missing key records a `warn` status note and still registers the provider; a run fails with

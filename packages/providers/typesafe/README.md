@@ -37,6 +37,13 @@ Set config through the code instance (`typesafe({ apiKey: "env:TYPESAFE_API_KEY"
 `AgentConfig.packageConfig` (which wins). Factory-only options — `id` and `fetch` — are not JSON and
 cannot come from a manifest.
 
+## Cost
+
+Jev bills input tokens only: `$0.042` per million, output free (<https://docs.typesafe.ai/models.md>, read
+2026-12-24). Both catalog aliases and every pin declared with `defineTypeSafeModel` carry that rate. Two things
+differ from it: `jev-1.16` (today's `jev-preview`) is billed at half until 2026-12-31, and the US endpoint
+(`api.us.typesafe.ai`) costs 1.1 times as much. If you use that endpoint, set `cost` on the model.
+
 ## Behaviour
 
 - **A decision model, not a chat model.** The primary call is `prism.models.decisions("typesafe/jev-latest").decide({ state, questions })`, which returns raw answers with probabilities, confidence, legends, usage, and timing. A `generate()` request must carry `options.structuredOutput` with a JSON schema; tools are rejected up front and there is no streaming. One `POST /v1/systemone` round trip returns the rendered, schema-valid JSON as a single text delta.

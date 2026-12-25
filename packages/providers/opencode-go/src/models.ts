@@ -4,6 +4,9 @@ import { readBoundedResponseJson, readBoundedResponseText, type SecretSource, ty
 /** Official OpenCode Go API base (`/chat/completions`, `/messages`, `/models`). */
 export const OPENCODE_GO_DEFAULT_BASE_URL = "https://opencode.ai/zen/go/v1";
 
+/** The `/models` listing outgrew the 64 KiB completion-body cap (57 KB for about 40 models on 2026-12-24). */
+const OPENCODE_GO_CATALOG_BYTES = 4_194_304;
+
 export type OpenCodeGoRoute = "openai" | "anthropic" | "responses";
 
 export interface OpenCodeGoModelConfig extends Omit<ModelConfig, "provider" | "compat"> {
@@ -23,7 +26,7 @@ export interface OpenCodeGoModelConfig extends Omit<ModelConfig, "provider" | "c
 }
 
 export interface ListOpenCodeGoModelsOptions {
-  /** The catalog body ceiling (`transport.maxCatalogBytes`); defaults to the transport's non-streamed body bound (64 KiB). */
+  /** Catalog body ceiling (`transport.maxCatalogBytes`); default OPENCODE_GO_CATALOG_BYTES. */
   readonly maxBodyBytes?: number;
   readonly apiKey?: SecretSource;
   readonly fetch?: typeof fetch;
@@ -35,9 +38,9 @@ export interface ListOpenCodeGoModelsOptions {
 }
 
 /**
- * Sparse official `GET /zen/go/v1/models` entry (`id` / `object` / `created` / `owned_by`).
- * If the payload gains capability fields, `capabilities.structured_output` is
- * honored as gateway-authoritative (see `discoveryStructuredOutput`).
+ * The fields this package reads from an official `GET /zen/go/v1/models` entry.
+ * `capabilities.structured_output` is honored as gateway-authoritative (see
+ * `discoveryStructuredOutput`), and `cost` is the current price.
  * @see https://opencode.ai/docs/go/
  */
 export interface OpenCodeGoModelEntry {
@@ -45,8 +48,21 @@ export interface OpenCodeGoModelEntry {
   readonly object?: string;
   readonly created?: number;
   readonly owned_by?: string;
-  /** Forward-compatible capability block; absent from the current sparse payload. */
   readonly capabilities?: { readonly structured_output?: boolean | "json_schema" };
+  /**
+   * USD per million tokens. A cache-write rate can be keyed by cache lifetime (`5m`, `1h`), and `multipliers` raise the
+   * price at some hours of the week. Context-size `overrides` are not read.
+   */
+  readonly cost?: {
+    readonly text?: {
+      readonly input?: {
+        readonly price?: number;
+        readonly cache?: { readonly read?: number; readonly write?: number | Readonly<Record<string, number>> };
+      };
+      readonly output?: { readonly price?: number };
+    };
+    readonly multipliers?: readonly { readonly factor?: number }[];
+  };
 }
 
 interface OpenCodeGoModelsResponse {
@@ -134,8 +150,8 @@ export function routeForOpenCodeGoModel(modelId: string): OpenCodeGoRoute {
 /**
  * Caller-gated OpenCode Go model discovery via official `GET /models`.
  * Never invoked by `opencodeGoPackage` — hosts call this and pass
- * results via `models:` (or register themselves). Payload is sparse; route /
- * limits / cache kind are inferred from the official Go docs endpoint table.
+ * results via `models:` (or register themselves). The price comes from the payload;
+ * route / limits / cache kind are inferred from the official Go docs endpoint table.
  * @see https://opencode.ai/docs/go/
  */
 export async function listOpenCodeGoModels(options: ListOpenCodeGoModelsOptions = {}): Promise<ModelConfig[]> {
@@ -152,16 +168,48 @@ export async function listOpenCodeGoModels(options: ListOpenCodeGoModelsOptions 
     throw new Error(`OpenCode Go model discovery failed: ${response.status} ${redactSecrets(body, [token])}`);
   }
   const payload = await readBoundedResponseJson<OpenCodeGoModelsResponse>(response, {
-    ...(options.maxBodyBytes === undefined ? {} : { maxResponseBodyBytes: options.maxBodyBytes }),
+    maxResponseBodyBytes: options.maxBodyBytes ?? OPENCODE_GO_CATALOG_BYTES,
   });
   if (!Array.isArray(payload.data)) throw new Error("OpenCode Go model discovery response missing data array");
   return payload.data.map((entry) => mapOpenCodeGoModel(entry, { provider }));
 }
 
+function rate(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function highest(values: readonly unknown[]): number | undefined {
+  const rates = values.map(rate).filter((value) => value !== undefined);
+  return rates.length > 0 ? Math.max(...rates) : undefined;
+}
+
 /**
- * Map a sparse official `/models` entry to Prism `ModelConfig`.
- * Official payload is id/created/owned_by only — route/cache/limits are heuristic
- * from the docs endpoint + featured metadata tables.
+ * The live price as one flat rate per token kind. Where the vendor varies a rate by hour or by cache lifetime this takes
+ * the highest, so a spend cap never under-counts; `ModelCost` cannot express the variants.
+ */
+function costFromOpenCodeGoEntry(cost: OpenCodeGoModelEntry["cost"]): ModelCost | undefined {
+  const text = cost?.text;
+  const input = rate(text?.input?.price);
+  const output = rate(text?.output?.price);
+  if (input === undefined || output === undefined) return undefined;
+  const cache = text?.input?.cache;
+  const cacheRead = rate(cache?.read);
+  const cacheWrite = typeof cache?.write === "object" ? highest(Object.values(cache.write ?? {})) : rate(cache?.write);
+  const peak = Math.max(1, highest((cost?.multipliers ?? []).map((multiplier) => multiplier?.factor)) ?? 1);
+  return {
+    input: input * peak,
+    output: output * peak,
+    ...(cacheRead === undefined ? {} : { cacheRead: cacheRead * peak }),
+    ...(cacheWrite === undefined ? {} : { cacheWrite: cacheWrite * peak }),
+    currency: "USD",
+    unit: "per_million_tokens",
+  };
+}
+
+/**
+ * Map an official `/models` entry to Prism `ModelConfig`. The live price wins over
+ * the featured one; route/cache/limits are heuristic from the docs endpoint +
+ * featured metadata tables.
  */
 export function mapOpenCodeGoModel(entry: OpenCodeGoModelEntry, options: { readonly provider?: string } = {}): ModelConfig {
   if (!entry || typeof entry.id !== "string" || entry.id.length === 0) {
@@ -176,12 +224,11 @@ export function mapOpenCodeGoModel(entry: OpenCodeGoModelEntry, options: { reado
       displayName: featured.displayName,
       capabilities: { ...featured.capabilities, structuredOutput: discoveryStructuredOutput(entry, id, featured.route) },
       limits: featured.limits,
-      cost: featured.cost,
+      cost: costFromOpenCodeGoEntry(entry.cost) ?? featured.cost,
       compat: { route: featured.route, preserveThinking: true, ...featured.compat },
     });
   }
   const route = routeForOpenCodeGoModel(id);
-  const meta = heuristicsForOpenCodeGoModel(id);
   return defineOpenCodeGoModel({
     provider: (options.provider as "opencode-go" | undefined) ?? "opencode-go",
     model: id,
@@ -194,8 +241,8 @@ export function mapOpenCodeGoModel(entry: OpenCodeGoModelEntry, options: { reado
       streaming: true,
       structuredOutput: discoveryStructuredOutput(entry, id, route),
     },
-    limits: meta.limits,
-    cost: meta.cost,
+    limits: limitsForOpenCodeGoModel(id),
+    cost: costFromOpenCodeGoEntry(entry.cost),
     compat: { route, preserveThinking: true },
   });
 }
@@ -216,8 +263,8 @@ function defaultStructuredOutput(modelId: string, route: OpenCodeGoRoute): "json
  * Discovery-driven structured-output mapping. When the `/models` entry carries
  * `capabilities.structured_output`, the gateway is authoritative:
  * `"json_schema"`/`true` → verified support, `false`/other → explicitly absent
- * (overrides the static verified set). Sparse entries (today's payload) fall
- * back to the live-verified static set.
+ * (overrides the static verified set). Entries without the field fall back to
+ * the live-verified static set.
  */
 function discoveryStructuredOutput(entry: OpenCodeGoModelEntry, modelId: string, route: OpenCodeGoRoute): "json_schema" | undefined {
   if (entry.capabilities && "structured_output" in entry.capabilities) {
@@ -240,9 +287,12 @@ interface FeaturedMeta {
 
 /**
  * Docs-verified featured aliases (offline bootstrap). Official Go list is open
- * coding models only — not Zen GPT/Claude ids. Pricing from the official Go
- * usage table; context/output limits cross-checked against Pi secondary metadata
- * when official docs omit them.
+ * coding models only — not Zen GPT/Claude ids. A Go price is the rate the plan's
+ * allowance is metered at, not a separate bill. The prices of kimi-k3, minimax-m3,
+ * qwen3.7-plus and deepseek-v4-pro (its peak-hours rate) were read from the live
+ * `/models` on 2026-12-24. The other ids are no longer listed there and keep the
+ * last price read from the official Go usage table. Context/output limits are
+ * cross-checked against Pi secondary metadata when official docs omit them.
  * @see https://opencode.ai/docs/go/
  */
 const FEATURED: readonly FeaturedMeta[] = [
@@ -274,7 +324,7 @@ const FEATURED: readonly FeaturedMeta[] = [
     displayName: "Kimi K3 via OpenCode Go",
     route: "openai",
     limits: { contextWindow: 1_048_576, maxOutputTokens: 131_072 },
-    cost: { input: 3, output: 15, cacheRead: 0.3, currency: "USD", unit: "per_million_tokens" },
+    cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3, currency: "USD", unit: "per_million_tokens" },
     compat: { reasoning_effort: "max" },
   },
   {
@@ -357,7 +407,7 @@ const FEATURED: readonly FeaturedMeta[] = [
     displayName: "DeepSeek V4 Pro via OpenCode Go",
     route: "openai",
     limits: { contextWindow: 1_000_000, maxOutputTokens: 384_000 },
-    cost: { input: 0.435, output: 0.87, cacheRead: 0.003625, currency: "USD", unit: "per_million_tokens" },
+    cost: { input: 1.32, output: 3.96, cacheRead: 0.044, currency: "USD", unit: "per_million_tokens" },
   },
   {
     model: "deepseek-v4-flash",
@@ -385,36 +435,12 @@ export const openCodeGoModels = FEATURED.map((entry) =>
   }),
 ) as readonly ModelConfig[];
 
-function heuristicsForOpenCodeGoModel(id: string): {
-  readonly limits: NonNullable<ModelConfig["limits"]>;
-  readonly cost?: ModelCost;
-} {
+function limitsForOpenCodeGoModel(id: string): NonNullable<ModelConfig["limits"]> {
   const lower = id.toLowerCase();
-  if (lower.startsWith("minimax-")) {
-    return {
-      limits: { contextWindow: 204_800, maxOutputTokens: 131_072 },
-      cost: { input: 0.3, output: 1.2, cacheRead: 0.06, currency: "USD", unit: "per_million_tokens" },
-    };
-  }
-  if (lower.startsWith("qwen")) {
-    return {
-      limits: { contextWindow: 1_000_000, maxOutputTokens: 65_536 },
-    };
-  }
-  if (lower.startsWith("kimi-")) {
-    return {
-      limits: { contextWindow: 262_144, maxOutputTokens: 65_536 },
-    };
-  }
-  if (lower.startsWith("glm-")) {
-    return {
-      limits: { contextWindow: 200_000, maxOutputTokens: 32_768 },
-    };
-  }
-  if (lower.startsWith("deepseek-") || lower.startsWith("mimo-")) {
-    return {
-      limits: { contextWindow: 1_000_000, maxOutputTokens: 128_000 },
-    };
-  }
-  return { limits: { contextWindow: 200_000, maxOutputTokens: 64_000 } };
+  if (lower.startsWith("minimax-")) return { contextWindow: 204_800, maxOutputTokens: 131_072 };
+  if (lower.startsWith("qwen")) return { contextWindow: 1_000_000, maxOutputTokens: 65_536 };
+  if (lower.startsWith("kimi-")) return { contextWindow: 262_144, maxOutputTokens: 65_536 };
+  if (lower.startsWith("glm-")) return { contextWindow: 200_000, maxOutputTokens: 32_768 };
+  if (lower.startsWith("deepseek-") || lower.startsWith("mimo-")) return { contextWindow: 1_000_000, maxOutputTokens: 128_000 };
+  return { contextWindow: 200_000, maxOutputTokens: 64_000 };
 }

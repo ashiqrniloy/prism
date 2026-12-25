@@ -113,4 +113,16 @@ describe("@arnilo/prism-ai/liquid", () => {
     assert.equal(custom.provider, "liquid");
     assert.equal(custom.limits?.maxOutputTokens, 0);
   });
+
+  it("hosted_model_without_a_price_stays_unpriced", () => {
+    assert.equal(defineLiquidModel({ model: "d1-custom" }).cost, undefined, "a billed model is never declared free");
+    // Liquid bills input only, so a declared input rate is a complete price.
+    assert.deepEqual(defineLiquidModel({ model: "d1-custom", cost: { input: 0.02 } }).cost, {
+      input: 0.02,
+      output: 0,
+      currency: "USD",
+      unit: "per_million_tokens",
+    });
+    assert.equal(defineLiquidModel({ provider: "liquid-local", model: "mine" }).cost?.input, 0, "a local server sends no bill");
+  });
 });

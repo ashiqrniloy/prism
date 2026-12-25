@@ -64,7 +64,7 @@ describe("@arnilo/prism-ai/typesafe", () => {
         decisions: true,
       });
       assert.deepEqual(entry.limits, { contextWindow: 32_000, maxOutputTokens: 0 });
-      assert.deepEqual(entry.cost, { input: 0.04, output: 0, currency: "USD", unit: "per_million_tokens" });
+      assert.deepEqual(entry.cost, { input: 0.042, output: 0, currency: "USD", unit: "per_million_tokens" });
     }
     const pinned = defineTypeSafeModel({ model: "jev-1.13.0", displayName: "Jev 1.13.0" });
     assert.equal(pinned.provider, "typesafe");

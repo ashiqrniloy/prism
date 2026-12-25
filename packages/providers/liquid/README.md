@@ -58,9 +58,13 @@ Set config through the code instance (`liquid({ localBaseUrl })`) or `AgentConfi
 | --- | --- | --- | --- | --- |
 | `liquid` | `d1.1` | text, image | — (not documented) | $0.02 / MTok |
 | `liquid` | `d1-ultra` | text, image | — (not documented) | $0.042 / MTok |
-| `liquid-local` | `d1-3B` | text, image | 32,768 | free |
+| `liquid-local` | `d1-3B` | text, image | 32,768 | $0 (self-hosted) |
 
-Tokens are billed on input only (output is free, cached input costs the same), and an image is charged again for every question in the request. Prices are Liquid's 2026-10-23 list; `d1.1` has no row of its own and is charged at the `d1` row. Each hosted catalog entry records the source in `metadata.priceSource`. The legacy `d1` id is not shipped; it is the earlier model that Liquid now serves through OpenRouter/Vercel.
+Tokens are billed on input only (output is free, cached input costs the same), and an image is charged again for every question in the request. Prices are Liquid's 2026-10-23 list; `d1.1` has no row of its own and is charged at the `d1` row. On 2026-12-24 the price page listed neither id any more (Liquid calls both deprecated but still serves them), so they keep the 2026-10-23 rate. Each hosted catalog entry records the source in `metadata.priceSource`. The legacy `d1` id is not shipped; it is the earlier model that Liquid now serves through OpenRouter/Vercel.
+
+## Cost
+
+Both hosted entries carry their input price. A hosted model you declare yourself with `defineLiquidModel` has no price unless you set `cost: { input }`; Prism does not call a billed model free, so a run with `maxCost` treats it as unpriced. A `liquid-local` model costs `0`.
 
 ## Behaviour
 

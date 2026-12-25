@@ -161,8 +161,8 @@ export async function listAnthropicModels(options: ListAnthropicModelsOptions = 
 }
 
 function cost(input: number, output: number, cacheRead: number): ModelCost {
-  // Cache writes: 1.25x input for the 5-minute TTL (the default marker).
-  return { input, output, cacheRead, cacheWrite: input * 1.25, ...USD_PER_MTOK };
+  // 2x input is the 1-hour rate. The 5-minute one is 1.25x, but one price must cover both, and a cost cap must not under-count.
+  return { input, output, cacheRead, cacheWrite: input * 2, ...USD_PER_MTOK };
 }
 
 /**
@@ -174,6 +174,6 @@ export const anthropicModels: readonly ModelConfig[] = [
   { model: "claude-opus-5-5", displayName: "Claude Opus 5.5", cost: cost(4, 20, 0.2) },
   { model: "claude-fable-5-2", displayName: "Claude Fable 5.2", cost: cost(8, 40, 0.2) },
   { model: "claude-sonnet-5-5", displayName: "Claude Sonnet 5.5", cost: cost(2, 10, 0.1) },
-  // "From $0.10 / $0.50": the lowest published tier.
+  // For prompts up to 100,000 tokens. Longer ones cost five times as much: 0.50 / 2.50, cache read 0.05 (read 2026-12-24).
   { model: "claude-haiku-5-5", displayName: "Claude Haiku 5.5", cost: cost(0.1, 0.5, 0.01) },
 ].map((entry) => defineAnthropicModel({ ...entry, limits: { contextWindow: 1_000_000, maxOutputTokens: 128_000 } }));
