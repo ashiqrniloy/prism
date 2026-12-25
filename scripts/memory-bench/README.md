@@ -3420,6 +3420,30 @@ timeout 600 bun scripts/memory-bench/acceptance-report.mjs --plan memory-model -
 - **Reports carry counts only.** A sleep pass reports scopes, per-job read/written/rejected/calls, usage, millis and a
   stop code; `m5-claims.mjs` writes ids, counts and labels, never note text.
 
+## Gate M-T's deferred rows (plan 223 Task 0.5)
+
+Gate M-T's owner cut (2026-12-04) deferred 19 live jobs: the seven retrieval leave-one-outs, `full-r-noprobation` and
+`full-r-tiered` on work-outcome W1–W3 and the live multi-session lifecycle, and the lifecycle `full-r` arm.
+`deferred-mt.mjs` runs them with one added job, the work-outcome comparator `full-r`. `RT` and `full-r` are one
+configuration on this product, so `full-r` is every pair's comparator. Gate M-T's own manifest and reports are untouched.
+
+```sh
+# From a worktree at the pinned snapshot (DMT_REVISION) with its dependencies installed; the campaign refuses any other.
+timeout 60 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate M-T --deferred --partition dev --manifest [--smoke]
+timeout 86400 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate M-T --deferred --partition dev --parallel-arms 5 [--smoke]
+timeout 60 bun scripts/memory-bench/deferred-mt.mjs --spend
+timeout 300 bun scripts/memory-bench/deferred-mt.mjs --evidence [--smoke]   # 223/deferred-mt/evidence.json
+```
+
+- **Record.** `docs/_evidence/memory-bench/223/deferred-mt/owner-gate.json` binds each phase's manifest hash, the models and
+  the cash cap. Before each job, `dmtBudgetGate` halts the campaign once finished attempts reach the cap
+  (judges priced apart from the arm). Closed 2026-12-24: results are in `223/deferred-mt/README.md`.
+- **Verdicts** (`deferredDisposition`). A stage gate M-T switched off goes back to the owner if its removal is worse on
+  W1–W3 or the lifecycle. A stage it kept goes off only when removal is non-inferior on every row, gate M-T's included. A
+  row nobody read never switches a stage. A stage whose removal is better on agent work goes to the owner.
+- **The lifecycle row** is R1's use-verified share, paired by seed (seven seeds, so its interval is wide).
+  `summary.verifiedByChannel` adds the share by note kind and delivery channel (probation, recall, undelivered).
+
 ## Offline retrieval bench (plan 219.1 Task 2)
 
 `retrieval-bench.mjs` measures retrieval with no model call, for gate M-T rows T1, T2, T4, T5, T6 and T8. The question is the query, and the real `memory.recall` tool runs as the agent would call it, at its default 1,200-token budget. A row records:

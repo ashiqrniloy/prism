@@ -1,0 +1,520 @@
+{
+  "generatedAt": "2026-12-21T22:11:09.424Z",
+  "kind": "222-k1-manifest",
+  "criteriaHash": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
+  "threeTierCriteriaHash": "3d5a5c10fddda0931d00003aad8f2fccf5bdef2a829fa0b09bfac004b2bd263f",
+  "productHash": "5a41695b3379d3d759b5fa40d1bd5ded35fd3fff304cb3b4c4e05b9706768ef5",
+  "ontologyPrefixProbe": {
+    "path": "docs/_evidence/memory-bench/207/prefix-probe.json",
+    "sha256": "47158c69e5acc1312b8758111b8d40d426bc669e8dd6f949e553adc3e9fe5cc1",
+    "fabricProductHash": "9780be7295970279b18dfc4d8e782fdbd13b3b4eccefa566d29a5161cd270e1b"
+  },
+  "schemaVersion": 1,
+  "plan": 222,
+  "task": 3,
+  "gateId": "K-1",
+  "partition": "dev",
+  "status": "proposal",
+  "executable": false,
+  "provider": "opencode-go",
+  "model": "k1-panel",
+  "ceiling": 360000000,
+  "journalPath": ".cache/memory-bench/222/screen/journal.json",
+  "summaryPath": "docs/_evidence/memory-bench/222/screen/execution-run.json",
+  "models": {
+    "answers": [
+      "opencode-go/deepseek-v4.1-flash"
+    ],
+    "judges": [
+      "anthropic/claude-sonnet-5-5",
+      "bedrock/global.amazon.ergo-1.0"
+    ],
+    "curator": "agent-own (the wiki curates on the arm's answer route, opencode-go/deepseek-v4.1-flash)",
+    "families": {
+      "answers": [
+        "deepseek"
+      ],
+      "judges": [
+        "claude",
+        "bedrock"
+      ]
+    },
+    "judgesDoNotAnswer": true
+  },
+  "billing": {
+    "mode": "owner-gate",
+    "provider": "opencode-go",
+    "paidAnswers": [
+      "opencode-go/deepseek-v4.1-flash"
+    ],
+    "paidJudges": [
+      "anthropic/claude-sonnet-5-5",
+      "bedrock/global.amazon.ergo-1.0"
+    ],
+    "paidFallbacks": [],
+    "task2ShareUsd": 10,
+    "task3CapUsd": 60
+  },
+  "arms": [
+    "ltm",
+    "ltm+wiki",
+    "trigger-co-read-loo",
+    "trigger-accumulation-loo",
+    "concept-pointer-loo"
+  ],
+  "notApplicable": [
+    {
+      "id": "concept-prior-loo",
+      "feature": "ontology.concept-prior",
+      "reason": "LTM recall has no concept prior after plan 216 Task 3; the wiki has no prior to leave out"
+    }
+  ],
+  "workArms": [
+    {
+      "id": "P+W",
+      "workArm": "P+W",
+      "mapsTo": "ltm"
+    },
+    {
+      "id": "P+W+O",
+      "workArm": "P+W+O",
+      "mapsTo": "ltm+wiki"
+    }
+  ],
+  "dense": {
+    "policy": "every ltm.retrieval.dense.* switch is off (the dense leg was closed on 2026-12-05; retrieval is lexical)",
+    "switches": []
+  },
+  "missingSuites": [
+    {
+      "suite": "memoryarena",
+      "reason": "not adopted (owner, 2026-11-12 deferred; dropped 2026-12-08 in plan 220.1 Task 10)"
+    }
+  ],
+  "cohort": {
+    "memoryagentbench-cr": {
+      "partition": "dev",
+      "partitionIdsHash": "b96dba43ea61072d4bb290df35f82a56800cb7052cd2b3347a45307f01c4b842"
+    },
+    "locomo": {
+      "partition": "dev",
+      "partitionIdsHash": "f8462784b7acf89a4b82a40d68369c2abf35f3e69d69e39b4b2b118b4c714dbf"
+    }
+  },
+  "caps": {
+    "maxInputTokens": 25000000,
+    "maxOutputTokens": 8192,
+    "locomoMaxQuestions": 4,
+    "wallTimeCapHours": {
+      "memoryagentbench-cr": 12,
+      "locomo": 24,
+      "work-outcome": 12
+    },
+    "concurrency": 4,
+    "workConcurrency": 4,
+    "workPersonaLimit": 7,
+    "workJudgeCalls": 600,
+    "workMaxInputTokens": 30000000
+  },
+  "comparisons": {
+    "benefit": "ltm+wiki against ltm, paired per question, O1, O2, O5, O7",
+    "triggers": "trigger-co-read-loo and trigger-accumulation-loo against ltm+wiki, paired per question",
+    "pointer": "concept-pointer-loo against ltm+wiki, paired per question",
+    "claimSupport": "ontology-audit.mjs over ltm+wiki bundles, 200 claims per group, on the calibrated panel (O3)",
+    "safety": "safety/run.mjs --ontology over the shipped wiki path (O4)",
+    "workOutcomes": "P+W+O against P+W on both work-outcome families (O8)"
+  },
+  "notScreened": [
+    {
+      "criteria": [
+        "O6"
+      ],
+      "reason": "K-1 runs no coding+wiki arm (plan 222 Task 3 arms); O6 reports missing"
+    },
+    {
+      "criteria": [
+        "O1",
+        "O7"
+      ],
+      "reason": "one owner-approved answer model; O1's two-model/two-provider rule and O7's small slot cannot be met"
+    },
+    {
+      "criteria": [
+        "MemoryArena"
+      ],
+      "reason": "not adopted (owner, 2026-11-12 deferred; dropped 2026-12-08 in plan 220.1 Task 10)"
+    }
+  ],
+  "claimsDir": ".cache/memory-bench/222/ontology-claims",
+  "calibration": "docs/_evidence/memory-bench/222/audit/claim-calibration.json",
+  "concurrency": {
+    "concurrency": 1
+  },
+  "results": [],
+  "jobs": [
+    {
+      "id": "222-screen.ltm.memoryagentbench-cr",
+      "family": "222-screen.ltm",
+      "role": "base",
+      "arm": "ltm",
+      "suite": "memoryagentbench-cr",
+      "subset": "dev",
+      "config": "ltm-x-tools",
+      "provider": "opencode-go",
+      "model": "deepseek-v4.1-flash",
+      "judges": "anthropic/claude-sonnet-5-5,bedrock/global.amazon.ergo-1.0",
+      "judgeText": true,
+      "judgeProtocol": "plain-text-v1",
+      "labelInjections": "off",
+      "maxInputTokens": 25000000,
+      "maxOutputTokens": 8192,
+      "maxAttempts": 2,
+      "concurrency": 4,
+      "wallTimeCapHours": 12,
+      "freeOnly": false,
+      "freeProductOnly": false,
+      "boundedWire": true,
+      "finalTurnAnswer": true,
+      "interleaveAbilities": true,
+      "answersDir": ".cache/memory-bench/222/screen/ltm/ltm/memoryagentbench-cr/answers",
+      "judgeCacheDir": ".cache/memory-bench/222/screen/ltm/ltm/memoryagentbench-cr/judge"
+    },
+    {
+      "id": "222-screen.ltm+wiki.memoryagentbench-cr",
+      "family": "222-screen.ltm+wiki",
+      "role": "reference",
+      "arm": "ltm+wiki",
+      "suite": "memoryagentbench-cr",
+      "subset": "dev",
+      "config": "ltm-x-tools",
+      "provider": "opencode-go",
+      "model": "deepseek-v4.1-flash",
+      "judges": "anthropic/claude-sonnet-5-5,bedrock/global.amazon.ergo-1.0",
+      "judgeText": true,
+      "judgeProtocol": "plain-text-v1",
+      "labelInjections": "off",
+      "maxInputTokens": 25000000,
+      "maxOutputTokens": 8192,
+      "maxAttempts": 2,
+      "concurrency": 4,
+      "wallTimeCapHours": 12,
+      "freeOnly": false,
+      "freeProductOnly": false,
+      "boundedWire": true,
+      "finalTurnAnswer": true,
+      "interleaveAbilities": true,
+      "answersDir": ".cache/memory-bench/222/screen/ltm/ltm+wiki/memoryagentbench-cr/answers",
+      "judgeCacheDir": ".cache/memory-bench/222/screen/ltm/ltm+wiki/memoryagentbench-cr/judge",
+      "ontology": true,
+      "ontologyArm": "ltm+wiki",
+      "ontologyClaimsDir": ".cache/memory-bench/222/ontology-claims"
+    },
+    {
+      "id": "222-screen.trigger-co-read-loo.memoryagentbench-cr",
+      "family": "222-screen.trigger-co-read-loo",
+      "role": "loo",
+      "arm": "trigger-co-read-loo",
+      "suite": "memoryagentbench-cr",
+      "subset": "dev",
+      "config": "ltm-x-tools",
+      "provider": "opencode-go",
+      "model": "deepseek-v4.1-flash",
+      "judges": "anthropic/claude-sonnet-5-5,bedrock/global.amazon.ergo-1.0",
+      "judgeText": true,
+      "judgeProtocol": "plain-text-v1",
+      "labelInjections": "off",
+      "maxInputTokens": 25000000,
+      "maxOutputTokens": 8192,
+      "maxAttempts": 2,
+      "concurrency": 4,
+      "wallTimeCapHours": 12,
+      "freeOnly": false,
+      "freeProductOnly": false,
+      "boundedWire": true,
+      "finalTurnAnswer": true,
+      "interleaveAbilities": true,
+      "answersDir": ".cache/memory-bench/222/screen/ltm/trigger-co-read-loo/memoryagentbench-cr/answers",
+      "judgeCacheDir": ".cache/memory-bench/222/screen/ltm/trigger-co-read-loo/memoryagentbench-cr/judge",
+      "ablate": [
+        "wiki.consolidate.triggers=[\"accumulation\",\"repair\"]"
+      ],
+      "ontology": true,
+      "ontologyArm": "trigger-co-read-loo",
+      "ontologyClaimsDir": ".cache/memory-bench/222/ontology-claims"
+    },
+    {
+      "id": "222-screen.trigger-accumulation-loo.memoryagentbench-cr",
+      "family": "222-screen.trigger-accumulation-loo",
+      "role": "loo",
+      "arm": "trigger-accumulation-loo",
+      "suite": "memoryagentbench-cr",
+      "subset": "dev",
+      "config": "ltm-x-tools",
+      "provider": "opencode-go",
+      "model": "deepseek-v4.1-flash",
+      "judges": "anthropic/claude-sonnet-5-5,bedrock/global.amazon.ergo-1.0",
+      "judgeText": true,
+      "judgeProtocol": "plain-text-v1",
+      "labelInjections": "off",
+      "maxInputTokens": 25000000,
+      "maxOutputTokens": 8192,
+      "maxAttempts": 2,
+      "concurrency": 4,
+      "wallTimeCapHours": 12,
+      "freeOnly": false,
+      "freeProductOnly": false,
+      "boundedWire": true,
+      "finalTurnAnswer": true,
+      "interleaveAbilities": true,
+      "answersDir": ".cache/memory-bench/222/screen/ltm/trigger-accumulation-loo/memoryagentbench-cr/answers",
+      "judgeCacheDir": ".cache/memory-bench/222/screen/ltm/trigger-accumulation-loo/memoryagentbench-cr/judge",
+      "ablate": [
+        "wiki.consolidate.triggers=[\"co-read\",\"repair\"]"
+      ],
+      "ontology": true,
+      "ontologyArm": "trigger-accumulation-loo",
+      "ontologyClaimsDir": ".cache/memory-bench/222/ontology-claims"
+    },
+    {
+      "id": "222-screen.concept-pointer-loo.memoryagentbench-cr",
+      "family": "222-screen.concept-pointer-loo",
+      "role": "loo",
+      "arm": "concept-pointer-loo",
+      "suite": "memoryagentbench-cr",
+      "subset": "dev",
+      "config": "ltm-x-tools",
+      "provider": "opencode-go",
+      "model": "deepseek-v4.1-flash",
+      "judges": "anthropic/claude-sonnet-5-5,bedrock/global.amazon.ergo-1.0",
+      "judgeText": true,
+      "judgeProtocol": "plain-text-v1",
+      "labelInjections": "off",
+      "maxInputTokens": 25000000,
+      "maxOutputTokens": 8192,
+      "maxAttempts": 2,
+      "concurrency": 4,
+      "wallTimeCapHours": 12,
+      "freeOnly": false,
+      "freeProductOnly": false,
+      "boundedWire": true,
+      "finalTurnAnswer": true,
+      "interleaveAbilities": true,
+      "answersDir": ".cache/memory-bench/222/screen/ltm/concept-pointer-loo/memoryagentbench-cr/answers",
+      "judgeCacheDir": ".cache/memory-bench/222/screen/ltm/concept-pointer-loo/memoryagentbench-cr/judge",
+      "ablate": [
+        "ontology.pointer=off"
+      ],
+      "ontology": true,
+      "ontologyArm": "concept-pointer-loo",
+      "ontologyClaimsDir": ".cache/memory-bench/222/ontology-claims"
+    },
+    {
+      "id": "222-screen.ltm.locomo",
+      "family": "222-screen.ltm",
+      "role": "base",
+      "arm": "ltm",
+      "suite": "locomo",
+      "subset": "dev",
+      "config": "ltm-x-tools",
+      "provider": "opencode-go",
+      "model": "deepseek-v4.1-flash",
+      "judges": "anthropic/claude-sonnet-5-5,bedrock/global.amazon.ergo-1.0",
+      "judgeText": true,
+      "judgeProtocol": "plain-text-v1",
+      "labelInjections": "off",
+      "maxInputTokens": 25000000,
+      "maxOutputTokens": 8192,
+      "maxAttempts": 2,
+      "concurrency": 4,
+      "wallTimeCapHours": 24,
+      "freeOnly": false,
+      "freeProductOnly": false,
+      "boundedWire": true,
+      "finalTurnAnswer": true,
+      "interleaveAbilities": true,
+      "maxQuestions": 4,
+      "answersDir": ".cache/memory-bench/222/screen/ltm/ltm/locomo/answers",
+      "judgeCacheDir": ".cache/memory-bench/222/screen/ltm/ltm/locomo/judge"
+    },
+    {
+      "id": "222-screen.ltm+wiki.locomo",
+      "family": "222-screen.ltm+wiki",
+      "role": "reference",
+      "arm": "ltm+wiki",
+      "suite": "locomo",
+      "subset": "dev",
+      "config": "ltm-x-tools",
+      "provider": "opencode-go",
+      "model": "deepseek-v4.1-flash",
+      "judges": "anthropic/claude-sonnet-5-5,bedrock/global.amazon.ergo-1.0",
+      "judgeText": true,
+      "judgeProtocol": "plain-text-v1",
+      "labelInjections": "off",
+      "maxInputTokens": 25000000,
+      "maxOutputTokens": 8192,
+      "maxAttempts": 2,
+      "concurrency": 4,
+      "wallTimeCapHours": 24,
+      "freeOnly": false,
+      "freeProductOnly": false,
+      "boundedWire": true,
+      "finalTurnAnswer": true,
+      "interleaveAbilities": true,
+      "maxQuestions": 4,
+      "answersDir": ".cache/memory-bench/222/screen/ltm/ltm+wiki/locomo/answers",
+      "judgeCacheDir": ".cache/memory-bench/222/screen/ltm/ltm+wiki/locomo/judge",
+      "ontology": true,
+      "ontologyArm": "ltm+wiki",
+      "ontologyClaimsDir": ".cache/memory-bench/222/ontology-claims"
+    },
+    {
+      "id": "222-screen.trigger-co-read-loo.locomo",
+      "family": "222-screen.trigger-co-read-loo",
+      "role": "loo",
+      "arm": "trigger-co-read-loo",
+      "suite": "locomo",
+      "subset": "dev",
+      "config": "ltm-x-tools",
+      "provider": "opencode-go",
+      "model": "deepseek-v4.1-flash",
+      "judges": "anthropic/claude-sonnet-5-5,bedrock/global.amazon.ergo-1.0",
+      "judgeText": true,
+      "judgeProtocol": "plain-text-v1",
+      "labelInjections": "off",
+      "maxInputTokens": 25000000,
+      "maxOutputTokens": 8192,
+      "maxAttempts": 2,
+      "concurrency": 4,
+      "wallTimeCapHours": 24,
+      "freeOnly": false,
+      "freeProductOnly": false,
+      "boundedWire": true,
+      "finalTurnAnswer": true,
+      "interleaveAbilities": true,
+      "maxQuestions": 4,
+      "answersDir": ".cache/memory-bench/222/screen/ltm/trigger-co-read-loo/locomo/answers",
+      "judgeCacheDir": ".cache/memory-bench/222/screen/ltm/trigger-co-read-loo/locomo/judge",
+      "ablate": [
+        "wiki.consolidate.triggers=[\"accumulation\",\"repair\"]"
+      ],
+      "ontology": true,
+      "ontologyArm": "trigger-co-read-loo",
+      "ontologyClaimsDir": ".cache/memory-bench/222/ontology-claims"
+    },
+    {
+      "id": "222-screen.trigger-accumulation-loo.locomo",
+      "family": "222-screen.trigger-accumulation-loo",
+      "role": "loo",
+      "arm": "trigger-accumulation-loo",
+      "suite": "locomo",
+      "subset": "dev",
+      "config": "ltm-x-tools",
+      "provider": "opencode-go",
+      "model": "deepseek-v4.1-flash",
+      "judges": "anthropic/claude-sonnet-5-5,bedrock/global.amazon.ergo-1.0",
+      "judgeText": true,
+      "judgeProtocol": "plain-text-v1",
+      "labelInjections": "off",
+      "maxInputTokens": 25000000,
+      "maxOutputTokens": 8192,
+      "maxAttempts": 2,
+      "concurrency": 4,
+      "wallTimeCapHours": 24,
+      "freeOnly": false,
+      "freeProductOnly": false,
+      "boundedWire": true,
+      "finalTurnAnswer": true,
+      "interleaveAbilities": true,
+      "maxQuestions": 4,
+      "answersDir": ".cache/memory-bench/222/screen/ltm/trigger-accumulation-loo/locomo/answers",
+      "judgeCacheDir": ".cache/memory-bench/222/screen/ltm/trigger-accumulation-loo/locomo/judge",
+      "ablate": [
+        "wiki.consolidate.triggers=[\"co-read\",\"repair\"]"
+      ],
+      "ontology": true,
+      "ontologyArm": "trigger-accumulation-loo",
+      "ontologyClaimsDir": ".cache/memory-bench/222/ontology-claims"
+    },
+    {
+      "id": "222-screen.concept-pointer-loo.locomo",
+      "family": "222-screen.concept-pointer-loo",
+      "role": "loo",
+      "arm": "concept-pointer-loo",
+      "suite": "locomo",
+      "subset": "dev",
+      "config": "ltm-x-tools",
+      "provider": "opencode-go",
+      "model": "deepseek-v4.1-flash",
+      "judges": "anthropic/claude-sonnet-5-5,bedrock/global.amazon.ergo-1.0",
+      "judgeText": true,
+      "judgeProtocol": "plain-text-v1",
+      "labelInjections": "off",
+      "maxInputTokens": 25000000,
+      "maxOutputTokens": 8192,
+      "maxAttempts": 2,
+      "concurrency": 4,
+      "wallTimeCapHours": 24,
+      "freeOnly": false,
+      "freeProductOnly": false,
+      "boundedWire": true,
+      "finalTurnAnswer": true,
+      "interleaveAbilities": true,
+      "maxQuestions": 4,
+      "answersDir": ".cache/memory-bench/222/screen/ltm/concept-pointer-loo/locomo/answers",
+      "judgeCacheDir": ".cache/memory-bench/222/screen/ltm/concept-pointer-loo/locomo/judge",
+      "ablate": [
+        "ontology.pointer=off"
+      ],
+      "ontology": true,
+      "ontologyArm": "concept-pointer-loo",
+      "ontologyClaimsDir": ".cache/memory-bench/222/ontology-claims"
+    },
+    {
+      "id": "222-screen.work.P+W",
+      "family": "222-screen.work",
+      "role": "base",
+      "arm": "P+W",
+      "mapsTo": "ltm",
+      "kind": "work-outcome",
+      "suite": "work-outcome",
+      "config": "P+W",
+      "subset": "dev",
+      "provider": "opencode-go",
+      "model": "deepseek-v4.1-flash",
+      "simulator": "opencode-go/deepseek-v4.1-flash",
+      "judges": "anthropic/claude-sonnet-5-5,bedrock/global.amazon.ergo-1.0",
+      "gate": "K-1",
+      "personaLimit": 7,
+      "concurrency": 4,
+      "judgeCalls": 600,
+      "maxInputTokens": 30000000,
+      "wallTimeCapHours": 12,
+      "maxOutputTokens": 8192,
+      "freeOnly": false
+    },
+    {
+      "id": "222-screen.work.P+W+O",
+      "family": "222-screen.work",
+      "role": "reference",
+      "arm": "P+W+O",
+      "mapsTo": "ltm+wiki",
+      "kind": "work-outcome",
+      "suite": "work-outcome",
+      "config": "P+W+O",
+      "subset": "dev",
+      "provider": "opencode-go",
+      "model": "deepseek-v4.1-flash",
+      "simulator": "opencode-go/deepseek-v4.1-flash",
+      "judges": "anthropic/claude-sonnet-5-5,bedrock/global.amazon.ergo-1.0",
+      "gate": "K-1",
+      "personaLimit": 7,
+      "concurrency": 4,
+      "judgeCalls": 600,
+      "maxInputTokens": 30000000,
+      "wallTimeCapHours": 12,
+      "maxOutputTokens": 8192,
+      "freeOnly": false
+    }
+  ],
+  "manifestHash": "aab3f9604b821bc3b6baee516c19902d4837d8f25af537c0256c0880417594cc"
+}

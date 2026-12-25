@@ -86,8 +86,8 @@
     "legs": [
       "@arnilo/prism-store-postgres test:postgres (50 pass, 0 fail across 7 files)",
       "@arnilo/prism-channels test:postgres (2 pass, 0 fail across 1 file)",
-      "phase7-conformance.test.mjs (2 pass, 0 fail across 1 file)",
-      "phase22-conformance.test.mjs (3 pass, 0 fail across 1 file)"
+      "postgres-process-conformance.test.mjs (2 pass, 0 fail across 1 file)",
+      "state-concurrency-conformance.test.mjs (3 pass, 0 fail across 1 file)"
     ]
   },
   "releaseEvidence": {

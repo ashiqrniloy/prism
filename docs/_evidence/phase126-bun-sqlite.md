@@ -1,6 +1,6 @@
 # Phase 126 — `bun:sqlite` mapping (Task 1)
 
-Citations: `packages/prism-core/src/governance/prompts/sqlite.ts:L202`, `packages/prism-core/src/sessions/sqlite/migrations.ts:L32`, `packages/prism-core/src/sessions/sqlite/ddl.ts:L287`, `packages/prism-core/src/sessions/sqlite/persistence.ts:L69`, `scripts/run-all-tests.mjs:L104`, `scripts/phase126-sqlite-mapping.test.mjs`.
+Citations: `packages/prism-core/src/governance/prompts/sqlite.ts:L202`, `packages/prism-core/src/sessions/sqlite/migrations.ts:L32`, `packages/prism-core/src/sessions/sqlite/ddl.ts:L287`, `packages/prism-core/src/sessions/sqlite/persistence.ts:L69`, `scripts/run-all-tests.mjs:L104`, `scripts/bun-sqlite-mapping.test.mjs`.
 
 Plan [126](../../plans/126-Bun-Native-Sqlite.md) Task 1. Measurement only. No driver swap in source.
 
@@ -31,7 +31,7 @@ SQL bind sites use positional `?` only. No `$name` / `:name` / `@name` binds. No
 
 ## 2. Binding, integers, blobs
 
-Probe: `bun /tmp/phase126-probe.mjs` (session scratch, not shipped). Lock: `scripts/phase126-sqlite-mapping.test.mjs`.
+Probe: `bun /tmp/phase126-probe.mjs` (session scratch, not shipped). Lock: `scripts/bun-sqlite-mapping.test.mjs`.
 
 | Row | better-sqlite3 | `bun:sqlite` | Task 2 |
 | --- | --- | --- | --- |

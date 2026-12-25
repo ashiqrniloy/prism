@@ -259,8 +259,8 @@ missing; the roadmap asks for rejection, stability, and bounded cleanup — all 
 | Primitive | Location | What it gives this item |
 | --- | --- | --- |
 | Conformance-helper pattern | `src/testing/agent-event-source-conformance.ts:8` (`assertAgentEventSourceConforms(factory)`), `src/testing/run-ledger-conformance.ts`, `src/testing/session-store-conformance.ts`, `src/testing/tool-effect-store-conformance.ts` | Runner-free async assert functions parameterized by a store factory — the exact shape for a state-concurrency harness. |
-| Durable gate | `package.json` `test:postgres` (line 153) | `require-postgres-url.mjs` + workspace Postgres/SQLite/enterprise tests + `phase7-conformance.test.mjs` + `phase12-restart-recovery.test.mjs`. |
-| Threat-suite gate | `package.json` `security:threat-suites` (line 159) | `phase8-11` + `phase20-security` + `phase21-security` legs. |
+| Durable gate | `package.json` `test:postgres` (line 153) | `require-postgres-url.mjs` + workspace Postgres/SQLite/enterprise tests + `postgres-process-conformance.test.mjs` + `phase12-restart-recovery.test.mjs`. |
+| Threat-suite gate | `package.json` `security:threat-suites` (line 159) | `phase8-11` + `security-resume-env-sandbox` + `security-transport-trust` legs. |
 | Approval/cursor/checkpoint/idempotency domains | `src/approval.ts`-related stores, `AgentEventSource` cursors (HMAC-signed), `CheckpointStore`, idempotency stores (Postgres `work-idempotency.ts`, memory) | Each domain already has isolated conformance; none exercises all seven domains against memory + durable in one concurrency harness. |
 | No-timing-sleeps rule | conformance tests today | Existing helpers use deterministic await/assert; the harness keeps the rule (grep `setTimeout(` → zero in new files). |
 
@@ -284,7 +284,7 @@ conversation branch/archive/create valid-state-or-conflict; abandoned-reservatio
 reconciliation). Factories: memory (default `npm test`), Postgres + SQLite (`test:postgres`),
 NATS (workspace `npm test` via fake-jetstream; real-NATS durable probes stay protected
 evidence). New `./testing/state-concurrency-conformance` subpath export mirrors the existing
-conformance subpaths. A `phase22-conformance.test.mjs` leg asserts the harness ran against every
+conformance subpaths. A `state-concurrency-conformance.test.mjs` leg asserts the harness ran against every
 available store and that missing protected env records blocked-not-skipped.
 
 ---
@@ -300,7 +300,7 @@ available store and that missing protected env records blocked-not-skipped.
 | `EventMultiplexer` single-consumer | core `src/event-multiplexer.ts` maintainer | Unit + built/packed (no protected env) |
 | NATS restart-stable durable identity | `@arnilo/prism-session-store-nats` maintainer | Fake-seam conformance + built/packed; **protected real-NATS restart evidence** (blocked, not skipped) |
 | Workflow registry bounded lifecycle | `@arnilo/prism-workflows` maintainer | Unit + built/packed (no protected env) |
-| Multi-process conformance harness | core `src/testing/` maintainer | Memory in default `npm test`; durable in `test:postgres` + workspace NATS; `phase22-conformance` gate |
+| Multi-process conformance harness | core `src/testing/` maintainer | Memory in default `npm test`; durable in `test:postgres` + workspace NATS; `state-concurrency-conformance` gate |
 | Release/security sign-off | Prism operator `arn` | Full phase-22 baseline exit evidence, signed tag, OIDC provenance |
 
 ### Migration decisions
@@ -407,7 +407,7 @@ available store and that missing protected env records blocked-not-skipped.
 
 | # | Threat | Mitigating task | Named tests |
 | --- | --- | --- | --- |
-| T1 | Parallel admissions collectively exceed the window budget (TOCTOU `readBudget`+`addUsage`) | Task 1 + Task 4 | `model-router.test.ts` parallel `reserveBudget(max/N+1)` admits N−1, denies the last; memory/Postgres conformance agreement; `phase22-security.test.mjs` built admission |
+| T1 | Parallel admissions collectively exceed the window budget (TOCTOU `readBudget`+`addUsage`) | Task 1 + Task 4 | `model-router.test.ts` parallel `reserveBudget(max/N+1)` admits N−1, denies the last; memory/Postgres conformance agreement; `security-state-concurrency.test.mjs` built admission |
 | T2 | Abandoned reservation (crash/lease expiry) leaks budget forever | Task 1 + Task 4 | TTL-expiry releases the reservation; late `commitBudget` charges reserved amount + one redacted `unknown_usage` diagnostic |
 | T3 | Stale/foreign committer releases or cancels another's reservation | Task 1 | stale/foreign `fencingToken` rejected (`ERR_PRISM_MODEL_ROUTER_STATE`) |
 | T4 | Rate/budget maps grow unbounded (memory) or uncapped (Postgres) | Task 1 | cap/evict: insert beyond `maxRateKeys`/`maxBudgetKeys` evicts LRU; held reservation rows never evicted |
@@ -420,6 +420,6 @@ available store and that missing protected env records blocked-not-skipped.
 | T11 | NATS restart resumes from stream head / loses cursor (random durable name) | Task 3 + Task 5 | restart-stable `prism_<hmac16>` reuse across re-open; orphaned random-suffixed consumer reclaimed; cross-ownership cannot reuse a durable consumer |
 | T12 | Leaked active-workflow registration blocks duplicate `runId` forever | Task 3 | sweep on registry close/abort and cap overflow evicts oldest leaked entry; cross-tenant `getActiveWorkflowRun` undefined |
 | T13 | Memory and durable stores disagree under concurrency (approval/cursor/checkpoint/idempotency/reservation/conversation/unknown-outcome) | Task 4 | `assertStateConcurrencyConforms` run against memory + Postgres + SQLite + NATS fake seam; no `setTimeout(` in harness files |
-| T14 | Durable conformance silently skipped when the protected env is absent | Task 4 + Task 6 | `phase22-conformance.test.mjs`: missing protected env records blocked, not green |
-| T15 | TS types hide a runtime validation gap (packed plain-JS consumer) | Task 5 + Task 6 | packed tarball consumer asserts all four blockers with no TS compiler; `security:threat-suites` includes `phase22-security.test.mjs` |
+| T14 | Durable conformance silently skipped when the protected env is absent | Task 4 + Task 6 | `state-concurrency-conformance.test.mjs`: missing protected env records blocked, not green |
+| T15 | TS types hide a runtime validation gap (packed plain-JS consumer) | Task 5 + Task 6 | packed tarball consumer asserts all four blockers with no TS compiler; `security:threat-suites` includes `security-state-concurrency.test.mjs` |
 | T16 | New dependency/package sneaks in | Task 6 | freeze test: package/dependency count unchanged at 50; deterministic pack dry-run twice |

@@ -5,14 +5,17 @@
  */
 import { test } from "bun:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { providerDone, providerTextDelta, providerToolCall, toolCallContent } from "@arnilo/prism/testing";
 import { memoryConfigs, resolvedMemoryConfigs } from "./ablations.mjs";
 import { assertOntologyManifestPin, ONTOLOGY_PREFIX_PROBE, ontologyManifestBlockers, ontologyManifestPins } from "./audit/readiness.mjs";
 import { buildOntologyManifest, ontologyJobArgs, ontologyTwin } from "./campaign.mjs";
-import { ONTOLOGY_SETTLE_MS, seriesPartition, summarizeOntology } from "./ontology-arm.mjs";
-import { flattenClaims, loadClaimBundles } from "./ontology-audit.mjs";
+import { claimBundle, isCuratorRequest, ONTOLOGY_SETTLE_MS, seriesPartition, summarizeOntology } from "./ontology-arm.mjs";
+import { evidenceReach, flattenClaims, loadClaimBundles } from "./ontology-audit.mjs";
+import { mockCuratorEdits, replay } from "./replay.mjs";
 import { summarize } from "./report.mjs";
 import { threeTierCriteriaHash } from "./robustness.mjs";
 import { parseArgs, protocolFingerprint, runBench } from "./run.mjs";
@@ -414,6 +417,207 @@ test("series_mode_offline_run_scores_only_later_questions_and_reports_warmup", a
       assert.ok(Number.isFinite(row.phaseTiming.ontologyWarmup));
     }
     assert.ok(report.timing.phases.ontologyWarmup, "the warm-up is its own phase, apart from answer latency");
+  } finally {
+    await dir.done();
+  }
+});
+
+test("replay_isolates_wiki_root_outside_ltm_and_suppresses_answer_phase_curator", async () => {
+  // Plan 222 Task 6 (H1, H2): wiki.root sits beside ltm.tools.root (zero wiki/ paths mirrored in LTM directory or
+  // noteStatus), reused ontology histories skip throwaway settle stalls, answer-phase curator passes are suppressed,
+  // and curator requests never inflate turns or trace.requests.
+  const dir = await scratch();
+  const cache = join(dir.root, "ontology-stores");
+  try {
+    const fixture = JSON.parse(await Bun.file(new URL("./fixtures/synthetic.json", import.meta.url)).text());
+    const question = { ...fixture.questions[0], sessions: fixture.sessions, date: fixture.sessions.at(-1).date };
+    const curatorPhases = [];
+    const seenAnswerRequests = [];
+    const customProvider = {
+      id: "mock",
+      async *generate(request) {
+        if (isCuratorRequest(request)) {
+          curatorPhases.push(
+            request.messages
+              .map((m) => JSON.stringify(m))
+              .join("\n")
+              .includes("edit_concept")
+              ? "curator"
+              : "curator",
+          );
+          const hasTool = request.messages.some((m) => m.role === "tool");
+          if (!hasTool) yield providerToolCall(toolCallContent("cur-1", "edit_concept", { edits: mockCuratorEdits(request) }));
+          yield providerDone({ inputTokens: 10, outputTokens: 2, totalTokens: 12, cacheReadTokens: 0 });
+          return;
+        }
+        seenAnswerRequests.push(request);
+        yield providerTextDelta("cobalt");
+        yield providerDone({ inputTokens: 10, outputTokens: 2, totalTokens: 12, cacheReadTokens: 0 });
+      },
+    };
+    const makeState = () => ({
+      phase: "ingest",
+      calls: { product: 0, consolidate: 0, ontology: 0 },
+      ceilingReached: () => false,
+      injections: [],
+      injectionText: new Map(),
+      turns: 0,
+      injectedContextTokens: 0,
+      phaseTiming: {},
+      mockInputTokens: 0,
+    });
+    const opts = {
+      offline: true,
+      config: "fabric-x-tools",
+      suite: "locomo",
+      ontology: true,
+      ontologyStoreCache: cache,
+      ontologySettleMs: 5_000,
+      inputCap: 32_000,
+      modelConfig: { provider: "mock", model: "test", limits: { contextWindow: 128_000, maxOutputTokens: 4096 } },
+    };
+    const state1 = makeState();
+    const first = await replay(question, opts, [customProvider], state1);
+    assert.ok(first.ontology.concepts >= 1, "first build creates concepts");
+    // H1: zero wiki/ or .wiki-state.json files appear in LTM directory blocks or noteStatus.
+    const allRequestText = JSON.stringify(first.trace.requests);
+    assert.equal(allRequestText.includes(".wiki-state.json"), false, "no .wiki-state.json in LTM directory");
+    assert.equal(allRequestText.includes("wiki/"), false, "no wiki/ paths in LTM directory");
+    assert.equal(first.noteStatus.total, first.ingest.archived, "LTM holds only archived exchanges, no mirrored wiki files");
+    // H2: answer phase ran zero curator calls, turns === 1 (answer turn only), trace.requests has no curator calls.
+    assert.equal(first.turns, 1, "turns counts answer turns only");
+    assert.equal(first.trace.requests.length, 1, "trace.requests excludes curator calls");
+
+    // H2: reused ontology store restores both ltm/ and wiki/, runs zero curator calls, and skips throwaway settle.
+    const cacheDirs = (await readdir(cache)).filter((name) => !name.includes("."));
+    assert.equal(cacheDirs.length, 1);
+    assert.equal(existsSync(join(cache, cacheDirs[0], "root", "ltm", "notes")), true, "cached store separates ltm/");
+    assert.equal(existsSync(join(cache, cacheDirs[0], "root", "wiki")), true, "cached store separates wiki/");
+    curatorPhases.length = 0;
+    const state2 = makeState();
+    const second = await replay(question, opts, [customProvider], state2);
+    assert.equal(second.ontology.ontologyReused, true);
+    assert.equal(curatorPhases.length, 0, "reused store triggers zero curator calls (no throwaway or answer-phase settle)");
+    assert.equal(second.ontology.curator.calls, 0);
+    assert.equal(second.turns, 1);
+    assert.equal(second.trace.requests.length, 1);
+  } finally {
+    await dir.done();
+  }
+});
+
+test("replay_tracks_wiki_read_and_search_concepts_in_recalled_ids_and_evidence_reach", async () => {
+  // Plan 222 Task 6 (H3): wiki.search and wiki.read are logged in trace.tools, extract concept IDs for
+  // recalledConcepts/conceptStage/evidenceReach without altering LTM round-evidence grading, and wiki:pointer is
+  // logged in injections under source "wiki-pointer".
+  const dir = await scratch();
+  try {
+    const fixture = JSON.parse(await Bun.file(new URL("./fixtures/synthetic.json", import.meta.url)).text());
+    const question = {
+      ...fixture.questions[0],
+      sessions: fixture.sessions,
+      date: fixture.sessions.at(-1).date,
+      evidence: ["s1-u", "s2-u"],
+      question: "What is the current project color for project cobalt?",
+    };
+    const createdConceptSubject = "project-cobalt";
+    const provider = {
+      id: "mock",
+      async *generate(request) {
+        const hasTool = request.messages.some((m) => m.role === "tool");
+        if (isCuratorRequest(request)) {
+          if (!hasTool) {
+            const text = request.messages
+              .filter((m) => m.role === "user")
+              .map((m) => (typeof m.content === "string" ? m.content : m.content.map((p) => p.text ?? "").join("")))
+              .join("\n");
+            const payload = JSON.parse(text.slice(text.indexOf("{")));
+            const evidence = payload.evidence ?? [];
+            const edits = [
+              { op: "create_subject", subject: createdConceptSubject, title: "Project cobalt color", conceptType: "topic", aliases: [] },
+              {
+                op: "add_claim",
+                text: "The project cobalt color is cobalt.",
+                cites: evidence.slice(0, 2).map((n) => n.id),
+              },
+              ...evidence.map((n) => ({ op: "bind", noteId: n.id, subject: createdConceptSubject })),
+            ];
+            yield providerToolCall(toolCallContent("cur-h3", "edit_concept", { edits }));
+          }
+          yield providerDone({ inputTokens: 10, outputTokens: 2, totalTokens: 12, cacheReadTokens: 0 });
+          return;
+        }
+        const called = (name) =>
+          request.messages.some((m) => Array.isArray(m.content) && m.content.some((b) => b.type === "tool_call" && b.name === name));
+        if (!called("wiki.search")) {
+          yield providerToolCall(toolCallContent("ws-1", "wiki.search", { query: "project cobalt color" }));
+        } else if (!called("wiki.read")) {
+          yield providerToolCall(toolCallContent("wr-1", "wiki.read", { subject: createdConceptSubject }));
+        } else {
+          yield providerTextDelta("cobalt");
+        }
+        yield providerDone({ inputTokens: 10, outputTokens: 2, totalTokens: 12, cacheReadTokens: 0 });
+      },
+    };
+    const state = {
+      phase: "ingest",
+      calls: { product: 0, consolidate: 0, ontology: 0 },
+      ceilingReached: () => false,
+      injections: [],
+      injectionText: new Map(),
+      turns: 0,
+      injectedContextTokens: 0,
+      phaseTiming: {},
+      mockInputTokens: 0,
+    };
+    const res = await replay(
+      question,
+      {
+        offline: true,
+        config: "fabric-x-tools",
+        suite: "locomo",
+        ontology: true,
+        ontologySettleMs: 5_000,
+        inputCap: 32_000,
+        modelConfig: { provider: "mock", model: "test", limits: { contextWindow: 128_000, maxOutputTokens: 4096 } },
+      },
+      [provider],
+      state,
+    );
+    // trace.tools records wiki.search and wiki.read with completed results.
+    const wikiTools = res.trace.tools.filter((tool) => tool.name === "wiki.search" || tool.name === "wiki.read");
+    assert.deepEqual(
+      wikiTools.map((t) => [t.name, t.pending]),
+      [
+        ["wiki.search", false],
+        ["wiki.read", false],
+      ],
+    );
+    assert.ok(Array.isArray(wikiTools[0].value?.concepts) && wikiTools[0].value.concepts.length > 0);
+    assert.ok(Array.isArray(wikiTools[1].value?.found) && wikiTools[1].value.found.length > 0);
+    // Concept IDs populate recalledConcepts, conceptsRecalled, conceptStage === "concept", and evidenceReach.
+    assert.ok(res.recalledConcepts.length >= 1, "recalledConcepts captures read/searched concepts");
+    assert.equal(res.ontology.conceptsRecalled, res.recalledConcepts.length);
+    assert.equal(res.ontology.conceptStage, "concept");
+    // LTM round-evidence grading is unaltered: concept IDs are not mixed into recalledIds.
+    for (const cid of res.recalledConcepts) assert.equal(res.recalledIds.includes(cid), false);
+    // wiki:pointer injection is logged under source "wiki-pointer".
+    assert.ok(
+      state.injections.some((item) => item.source === "wiki-pointer"),
+      "wiki:pointer block logged under source wiki-pointer",
+    );
+    assert.ok(res.visibleChannels.includes("wiki-pointer"));
+    // evidenceReach becomes non-zero when the bundle's question is marked correct.
+    const bundle = claimBundle({
+      arm: "ltm+wiki",
+      model: "mock/test",
+      suite: "locomo",
+      partition: "dev",
+      history: question.id,
+      snapshot: res.claimBundleDraft.snapshot,
+      question: { ...res.claimBundleDraft.question, correct: true },
+    });
+    assert.deepEqual(evidenceReach([bundle]), { answered: 1, reached: 1, share: 1 });
   } finally {
     await dir.done();
   }

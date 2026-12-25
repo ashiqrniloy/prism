@@ -97,7 +97,7 @@ reads state, never needs the agent, and never serializes checkpoint data.
 
 | Risk | Boundary | Test to write |
 | --- | --- | --- |
-| Unknown legacy decision (`"sideways"`) executes suspended tool | Shape gate before CAS/dispatch | `run-decisions.test.ts` "unknown legacy decision": stable invalid error; checkpoint version/state unchanged; tool counter zero. Same assertion in `scripts/phase20-security.test.mjs` (built public entry) and packed plain-JS consumer (Task 5). |
+| Unknown legacy decision (`"sideways"`) executes suspended tool | Shape gate before CAS/dispatch | `run-decisions.test.ts` "unknown legacy decision": stable invalid error; checkpoint version/state unchanged; tool counter zero. Same assertion in `scripts/security-resume-env-sandbox.test.mjs` (built public entry) and packed plain-JS consumer (Task 5). |
 | Non-string/primitive legacy decision falls through | Same gate | "malformed top-level inputs" matrix. |
 | Malformed batch entries crash with raw TypeError or pass partially | Entry shape gate | "malformed batches" matrix: non-array/empty/over-cap/primitive entries/missing or non-string approvalId/unknown outcome/non-string or oversized reason/cyclic or oversized payloads. |
 | Stale/foreign/duplicate approvals bypassed by malformed shape | Unchanged `resolveRunDecisions` | Existing stale/foreign/duplicate tests stay green as regression (no behavior change for typed callers). |
@@ -166,7 +166,7 @@ dependency. The absolute-path requirement is two `path.isAbsolute()` checks in
 
 | Risk | Boundary | Test to write |
 | --- | --- | --- |
-| Ambient secret inheritance (`PRISM_PROOF_SECRET` proof) | Minimal base allow-list; no `process.env` spread | "ambient canary": set unrelated env var; exec seam and real child both prove absence. Same in `phase20-security.test.mjs` and packed consumer (Task 5). |
+| Ambient secret inheritance (`PRISM_PROOF_SECRET` proof) | Minimal base allow-list; no `process.env` spread | "ambient canary": set unrelated env var; exec seam and real child both prove absence. Same in `security-resume-env-sandbox.test.mjs` and packed consumer (Task 5). |
 | Token env overrides fixed isolation fields (HOME, telemetry) | Reserved keys set last; override rejected | "explicit map": allowed env and late-bound token reach child; reserved keys unchanged; attempted override errors before spawn. |
 | Relative/empty/NUL binary or configDir (path hijack) | `path.isAbsolute()` + existing empty/NUL checks | "validation": all three refuse before spawn with `ERR_PRISM_WORK_*`. |
 | Env name/value abuse (NUL, non-string, duplicates, unbounded count/bytes) | Validation + fixed internal caps | "validation": over-count, over-byte, NUL, case-variant duplicate keys (Windows PATH/system-key casing) all refuse. |
@@ -347,14 +347,14 @@ restored. No data migration rollback exists or is needed.
 
 | # | Threat | Mitigating task | Named tests |
 | --- | --- | --- | --- |
-| T1 | Unknown legacy decision executes suspended tool | Task 2 (gate) + Task 5 (built/packed) | `run-decisions.test.ts` unknown-legacy-decision; `phase20-security.test.mjs` built public core; install-smoke packed plain JS |
+| T1 | Unknown legacy decision executes suspended tool | Task 2 (gate) + Task 5 (built/packed) | `run-decisions.test.ts` unknown-legacy-decision; `security-resume-env-sandbox.test.mjs` built public core; install-smoke packed plain JS |
 | T2 | Malformed batch crashes/partially applies | Task 2 | `run-decisions.test.ts` malformed top-level inputs + malformed batches; lifecycle/stream no-side-effect |
 | T3 | Stale/foreign/duplicate approval regression | Task 2 (untouched resolver) | existing `run-decisions.test.ts`/`server.test.ts` suites stay green |
-| T4 | Ambient secret inheritance | Task 3 + Task 5 | work-tools "ambient canary"; `phase20-security.test.mjs` built work-tools; packed consumer |
+| T4 | Ambient secret inheritance | Task 3 + Task 5 | work-tools "ambient canary"; `security-resume-env-sandbox.test.mjs` built work-tools; packed consumer |
 | T5 | Token env overrides fixed isolation fields | Task 3 | work-tools "explicit map" reserved-key cases |
 | T6 | Relative/path-hijacked executable/config | Task 3 | work-tools "validation" absolute-path matrix |
 | T7 | Output exhaustion / quadratic capture | Task 3 | work-tools "output capture" near-cap chunks + cap kill |
-| T8 | Custom capability spoof or omission | Task 4 + Task 5 | coding-security "custom unknown" + "explicit custom attestation"; `phase20-security.test.mjs` built coding-security |
+| T8 | Custom capability spoof or omission | Task 4 + Task 5 | coding-security "custom unknown" + "explicit custom attestation"; `security-resume-env-sandbox.test.mjs` built coding-security |
 | T9 | Native filesystem overclaim | Task 4 | coding-security "native composition" |
 | T10 | Docker custom-network ambiguity | Task 4 | coding-security "Docker matrix" |
 | T11 | Mixed wiring misread as contained | Task 4 | coding-security "host/mixed modes" + workspace-consistency suite |

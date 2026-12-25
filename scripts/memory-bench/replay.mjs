@@ -19,6 +19,7 @@ import { createProviderEmbedder, probeEmbedderDimensions } from "@arnilo/prism-k
 import memorySystem, {
   createLongTermMemory,
   createMemory,
+  MEMORY_LTM_SERVICE,
   parseMemoryNoteMetadata,
   resolveMemoryFabricConfig,
 } from "@arnilo/prism-memory-system";
@@ -865,8 +866,8 @@ export function measuredProvider(provider, state) {
         return;
       }
       // A clean answer fork re-opens package state from the copied branch; do not re-run workers
-      // against messages the original session already observed.
-      if ((kind || curator) && state.suppressWorkers) {
+      // against messages the original session already observed. Also honor curator suppression (plan 222 Task 6, H2).
+      if ((kind && state.suppressWorkers) || (curator && (state.suppressWorkers || state.suppressCurator))) {
         yield providerDone();
         return;
       }
@@ -1303,7 +1304,8 @@ export async function ontologyStoreKey({ sourceHash, model, config, settleMs, po
   return createHash("sha256")
     .update(
       JSON.stringify({
-        v: 1,
+        // v: 2 (plan 222 Task 6, H1): sibling `ltm/` and `wiki/` dirs under tempRoot; never reuse v1 contaminated caches.
+        v: 2,
         sourceHash,
         model: model ?? null,
         config: config ?? null,
@@ -1364,6 +1366,29 @@ async function verifyImportedSources(root, sessions, index, counts) {
   } finally {
     await stores.close();
   }
+}
+
+/**
+ * Plan 222 Task 3: the share of long-term-memory notes a run's store holds that are verified. Reads the agent's own
+ * `memory.ltm` service (no second store open): one metadata page per 500 notes, an absent status counting as verified.
+ * Counts only.
+ */
+export async function ltmNoteStatusFromPort(ltm) {
+  let total = 0;
+  let verified = 0;
+  for (const scope of ltm.scopes()) {
+    let cursor;
+    do {
+      const page = await ltm.scanMetadata(scope, { limit: 500, ...(cursor === undefined ? {} : { cursor }) });
+      for (const note of page.notes) {
+        if (note.kind === "episode") continue;
+        total += 1;
+        if (note.status === "verified") verified += 1;
+      }
+      cursor = page.cursor;
+    } while (cursor !== undefined);
+  }
+  return { total, verified, verifiedShare: total ? verified / total : null };
 }
 
 /**
@@ -1450,8 +1475,12 @@ export async function replay(question, options, providers, state) {
   // note maps to every round its sources cite (`rehearsalNoteRounds`); no other arm has such notes.
   const roundsOf = (id) => noteRounds?.get(id) ?? [exchangeRounds?.get(id) ?? id];
   const knownNotes = { has: (id) => exchangeRounds?.has(id) === true || noteRounds?.has(id) === true };
-  const recordRecalled = (ids) => {
+  const recordRecalled = (ids, { concept = false } = {}) => {
     for (const id of ids) {
+      if (concept) {
+        metrics.recalledConceptIds.add(id);
+        continue;
+      }
       metrics.recalledIds.push(...roundsOf(id));
       if (noteRounds?.has(id)) metrics.rehearsalRecalledIds.add(id);
       else metrics.otherRecalledRounds.add(roundsOf(id)[0]);
@@ -1464,6 +1493,7 @@ export async function replay(question, options, providers, state) {
     retrievedSnippetTokens: 0,
     sourceMessageTokens: 0,
     recalledIds: [],
+    recalledConceptIds: new Set(),
     answerRetries: 0,
     mutating: false,
     writes: [],
@@ -1480,7 +1510,9 @@ export async function replay(question, options, providers, state) {
   const seenBlocks = new Set();
 
   let tempRoot = null;
+  let ltmRoot = null;
   let embedder = null;
+  let ltmAccess = null;
 
   if (isHybrid) {
     if (options.offline) {
@@ -1571,9 +1603,11 @@ export async function replay(question, options, providers, state) {
     }
     if (usesFabric) {
       tempRoot = await mkdtemp(join(tmpdir(), "prism-bench-fabric-"));
-      // The wiki's store sits beside the notes, so a cached history restores both (plan 216 Task 3).
+      // Plan 222 Task 6 (H1): isolate wiki.root beside (never inside) ltm.tools.root so LTM file reconciliation cannot
+      // mirror wiki files, while both live under tempRoot so ontology store save/restore covers both atomically.
+      ltmRoot = join(tempRoot, "ltm");
       ontologyArm?.useRoot(join(tempRoot, "wiki"));
-      const notesDir = join(tempRoot, "notes");
+      const notesDir = join(ltmRoot, "notes");
       await mkdir(notesDir, { recursive: true });
       if (ontologyCache) {
         ontologyReused = await restoreOntologyStore(ontologyCache, tempRoot);
@@ -1586,11 +1620,11 @@ export async function replay(question, options, providers, state) {
       // re-ingesting, and refuses to run without it. The producer snapshots the store it just built.
       if (seeded) {
         if (!existsSync(seeded)) throw new Error(`MemoryBenchWriteSideMissing: no snapshot for ${question.id}`);
-        await cp(seeded, tempRoot, { recursive: true, force: true });
+        await cp(seeded, ltmRoot, { recursive: true, force: true });
         // The bench's sidecars are read from the snapshot below; in the restored store they would be indexed as `file`
         // notes the producer never had (found by plan 219.1 Task 3: IDF counts every note, so they moved rankings).
         for (const sidecar of [EXCHANGE_ROUNDS_FILE, REHEARSAL_ROUNDS_FILE, INGEST_REPORT_FILE])
-          await rm(join(tempRoot, sidecar), { force: true });
+          await rm(join(ltmRoot, sidecar), { force: true });
         // The producer records note id → round id: exchange note ids carry a per-run session id, so a
         // read-side arm cannot recompute them, and evidence grading needs the mapping.
         const indexFile = join(seeded, EXCHANGE_ROUNDS_FILE);
@@ -1612,7 +1646,7 @@ export async function replay(question, options, providers, state) {
       } else if (ontologyReused) {
         // Restored with its concepts: nothing to ingest.
       } else if (productIngest && question.sourceKind === "fact-list") {
-        const imported = await ingestSourceFactsCached(sessions, tempRoot, config.fabric, allRounds);
+        const imported = await ingestSourceFactsCached(sessions, ltmRoot, config.fabric, allRounds);
         ingest = imported.counts;
         exchangeRounds = imported.index;
       } else if (!productIngest) {
@@ -1633,6 +1667,14 @@ export async function replay(question, options, providers, state) {
   }
 
   const packages = [
+    definePackage({
+      name: "memory-bench-ltm-capture",
+      version: "0.13.0",
+      requires: { api: 2 },
+      setup(prism) {
+        ltmAccess = () => prism.services.consume(MEMORY_LTM_SERVICE);
+      },
+    }),
     definePackage({
       name: "memory-bench-recall-observer",
       version: "0.13.0",
@@ -1691,7 +1733,7 @@ export async function replay(question, options, providers, state) {
       memorySystem({
         ...sessionTiers,
         ltm: {
-          ...(tempRoot ? { tools: { root: tempRoot } } : {}),
+          ...(ltmRoot ? { tools: { root: ltmRoot } } : {}),
           ...config.fabric,
         },
         // Plan 221 Task 2: the maintain-then-answer arm's pass is Sleep's `forget` job.
@@ -1767,7 +1809,8 @@ export async function replay(question, options, providers, state) {
             metrics.recallCalls++;
             metrics.explicitRecallCalls++;
           }
-          if (call.name.startsWith("memory."))
+          const trackedTool = call.name.startsWith("memory.") || call.name === "wiki.search" || call.name === "wiki.read";
+          if (trackedTool)
             trace.tools.push({
               id: call.callId,
               name: call.name,
@@ -1791,26 +1834,30 @@ export async function replay(question, options, providers, state) {
         });
         prism.hooks.on("tool.result", (result) => {
           if (state.phase !== "answer") return;
-          if (result.name.startsWith("memory.")) {
+          const isMemoryTool = result.name.startsWith("memory.");
+          const isWikiTool = result.name === "wiki.search" || result.name === "wiki.read";
+          if (isMemoryTool || isWikiTool) {
             const call = trace.tools.findLast((tool) => tool.id === result.toolCallId && tool.pending);
             if (call) {
               call.pending = false;
               call.content = result.content;
               call.value = result.value;
             }
-            if (!result.error) {
-              const returned =
-                result.name === "memory.read" ? result.value?.notes : result.name === "memory.recall" ? result.value?.hits : [];
-              for (const note of returned ?? [])
-                if (typeof note.id === "string") for (const round of roundsOf(note.id)) metrics.toolResultIds.add(round);
-            }
-            for (const note of result.name === "memory.read" ? (result.value?.notes ?? []) : [])
-              if (typeof note.id === "string") for (const round of roundsOf(note.id)) metrics.candidateIds.add(round);
-            if (result.name === "memory.read" && typeof result.value?.text === "string") {
-              const id = readNoteId(result.value, knownNotes);
-              if (id && knownNotes.has(id)) {
-                for (const round of roundsOf(id)) metrics.candidateIds.add(round);
-                if (!result.error) for (const round of roundsOf(id)) metrics.toolResultIds.add(round);
+            if (isMemoryTool) {
+              if (!result.error) {
+                const returned =
+                  result.name === "memory.read" ? result.value?.notes : result.name === "memory.recall" ? result.value?.hits : [];
+                for (const note of returned ?? [])
+                  if (typeof note.id === "string") for (const round of roundsOf(note.id)) metrics.toolResultIds.add(round);
+              }
+              for (const note of result.name === "memory.read" ? (result.value?.notes ?? []) : [])
+                if (typeof note.id === "string") for (const round of roundsOf(note.id)) metrics.candidateIds.add(round);
+              if (result.name === "memory.read" && typeof result.value?.text === "string") {
+                const id = readNoteId(result.value, knownNotes);
+                if (id && knownNotes.has(id)) {
+                  for (const round of roundsOf(id)) metrics.candidateIds.add(round);
+                  if (!result.error) for (const round of roundsOf(id)) metrics.toolResultIds.add(round);
+                }
               }
             }
             const text = result.content?.map((c) => (c.type === "text" ? c.text : "")).join("\n") ?? "";
@@ -1820,6 +1867,8 @@ export async function replay(question, options, providers, state) {
         let passiveRecallCounted = false;
         prism.hooks.on("model.request", (request) => {
           if (state.phase !== "answer") return;
+          // Plan 222 Task 6 (H2): background curator calls never count as answer turns or pollute answer traces.
+          if (isCuratorRequest(request)) return;
           if (!workerKind(request)) metrics.agentSteps++;
           // Exact provider-view text is private evidence of delivery, including full read results.
           trace.requests.push(
@@ -1832,12 +1881,21 @@ export async function replay(question, options, providers, state) {
           );
           for (const message of request.messages)
             for (const block of message.content ?? []) {
-              if (block.type !== "tool_result" || !block.name?.startsWith("memory.")) continue;
-              for (const note of block.result?.notes ?? []) if (typeof note.id === "string") recordRecalled([note.id]);
-              recordRecalled(toolResultHitIds(block));
-              if (block.name === "memory.read" && typeof block.result?.text === "string") {
-                const id = readNoteId(block.result, knownNotes);
-                if (id && knownNotes.has(id)) recordRecalled([id]);
+              if (block.type !== "tool_result") continue;
+              if (block.name?.startsWith("memory.")) {
+                for (const note of block.result?.notes ?? []) if (typeof note.id === "string") recordRecalled([note.id]);
+                recordRecalled(toolResultHitIds(block));
+                if (block.name === "memory.read" && typeof block.result?.text === "string") {
+                  const id = readNoteId(block.result, knownNotes);
+                  if (id && knownNotes.has(id)) recordRecalled([id]);
+                }
+              } else if (block.name === "wiki.read") {
+                // Plan 222 Task 6 (H3): record returned concept IDs without altering LTM round-evidence grading.
+                for (const entry of block.result?.found ?? [])
+                  if (entry?.kind === "concept" && typeof entry.id === "string") recordRecalled([entry.id], { concept: true });
+              } else if (block.name === "wiki.search") {
+                for (const concept of block.result?.concepts ?? [])
+                  if (typeof concept?.id === "string") recordRecalled([concept.id], { concept: true });
               }
             }
           if (passiveFabric) {
@@ -1949,7 +2007,7 @@ export async function replay(question, options, providers, state) {
         rehearse: fullR,
       });
       exchangeRounds = exchangeRoundIndex(ordered, sessionId, allRounds);
-      if (fullR) noteRounds = await rehearsalNoteRounds(tempRoot, allRounds, exchangeRounds);
+      if (fullR) noteRounds = await rehearsalNoteRounds(ltmRoot, allRounds, exchangeRounds);
     }
     if (baseline) {
       state.phase = "ingest";
@@ -1962,16 +2020,16 @@ export async function replay(question, options, providers, state) {
     }
     if (productIngest && ingest !== null) {
       const expectedCoverage = seeded ? ingest.coveredSourceMessages : undefined;
-      await verifyImportedSources(tempRoot, sessions, exchangeRounds, ingest);
+      await verifyImportedSources(ltmRoot, sessions, exchangeRounds, ingest);
       if (expectedCoverage !== undefined && ingest.coveredSourceMessages !== expectedCoverage)
         throw new Error("MemoryBenchWriteSideMismatch: persisted source coverage changed");
     }
     // A question that restored its conversation's shared snapshot leaves it as the first question wrote it.
-    if (usesFabric && tempRoot !== null && options.writeSnapshot && !(seeded && seeded === sharedTarget)) {
+    if (usesFabric && ltmRoot !== null && options.writeSnapshot && !(seeded && seeded === sharedTarget)) {
       const target = join(options.writeSnapshot, snapshotKey);
       const staging = `${target}.tmp-${randomUUID()}`;
       await mkdir(dirname(target), { recursive: true });
-      await cp(tempRoot, staging, { recursive: true });
+      await cp(ltmRoot, staging, { recursive: true });
       if (exchangeRounds !== undefined)
         await writeFile(join(staging, EXCHANGE_ROUNDS_FILE), `${JSON.stringify(Object.fromEntries(exchangeRounds))}\n`);
       if (noteRounds !== undefined)
@@ -1987,20 +2045,31 @@ export async function replay(question, options, providers, state) {
       stopIngestion?.();
       return { writeOnly: true, ingest, storage: { fabric: tempRoot ? "disposable" : "none", sessions: "ephemeral" } };
     }
-    session = await agent.session({ id: sessionId, create: true });
-    parentId = session.leafId;
-    // Plan 210 Task 5: the maintain-then-answer arm runs one product forgetting pass (Sleep's `forget` job) before the answer.
-    if (options.maintainBeforeAnswer && usesFabric) {
-      const slept = await agent.commands.run("memory:sleep", { jobs: ["forget"] }, { session });
-      if (slept?.ok !== true) throw new Error(`MemoryBenchMaintain:${String(slept?.reason ?? "failed")}`);
-      const maintained = slept.jobs?.forget?.detail ?? {};
-      state.maintain = {
-        archived: Number(maintained.archived ?? 0),
-        evicted: Number(maintained.evicted ?? 0),
-        merged: Number(maintained.merged ?? 0),
-      };
+    // Plan 222 Task 6 (H2): never open/close an unsuppressed throwaway session before `if (ontologyReused)` — doing so
+    // triggered `session.opened` -> `wiki.consolidate` and stalled reused ontology histories up to backgroundSettleMs.
+    if (!ontologyArm || options.maintainBeforeAnswer) {
+      ontologyArm?.setCuratorSuppressed(true);
+      state.suppressCurator = true;
+      try {
+        session = await agent.session({ id: sessionId, create: true });
+        parentId = session.leafId;
+        // Plan 210 Task 5: the maintain-then-answer arm runs one product forgetting pass (Sleep's `forget` job) before the answer.
+        if (options.maintainBeforeAnswer && usesFabric) {
+          const slept = await agent.commands.run("memory:sleep", { jobs: ["forget"] }, { session });
+          if (slept?.ok !== true) throw new Error(`MemoryBenchMaintain:${String(slept?.reason ?? "failed")}`);
+          const maintained = slept.jobs?.forget?.detail ?? {};
+          state.maintain = {
+            archived: Number(maintained.archived ?? 0),
+            evicted: Number(maintained.evicted ?? 0),
+            merged: Number(maintained.merged ?? 0),
+          };
+        }
+        await session.close();
+      } finally {
+        ontologyArm?.setCuratorSuppressed(false);
+        state.suppressCurator = false;
+      }
     }
-    await session.close();
     state.phase = "ingest";
     if (ontologyArm) {
       // The concept passes run as they would for a user, in the background of reopened sessions; the bench waits for
@@ -2013,8 +2082,9 @@ export async function replay(question, options, providers, state) {
         const settled = await ontologyArm.settle(agent, sessionId);
         stopSettle?.();
         ontologyReport = { ...settled };
-        // A settle that timed out or aborted is not a finished memory: it is never kept for other questions.
-        if (ontologyCache && !settled.ontologySettleTimeout)
+        // Plan 222 Task 3: the 120 s settle bound aborts every long history (Task 2 finding). The snapshot it leaves
+        // is kept for later questions on the same history, as ontology reuse does, and its timeout stays reported.
+        if (ontologyCache)
           await publishOntologyStore(ontologyCache, tempRoot, {
             ingest: Object.fromEntries(Object.entries(ingest ?? {}).filter(([key]) => key !== "ontologyReused")),
             exchangeRounds: [...(exchangeRounds ?? new Map())],
@@ -2064,6 +2134,7 @@ export async function replay(question, options, providers, state) {
           explicitRecallCalls: 0,
           automaticRecallCalls: 0,
         });
+        metrics.recalledConceptIds.clear();
         metrics.candidateIds.clear();
         metrics.toolResultIds.clear();
         seenBlocks.clear();
@@ -2079,6 +2150,10 @@ export async function replay(question, options, providers, state) {
         };
       }
       ontologySnapshot = await ontologyArm.snapshot();
+      // Plan 222 Task 6 (H2): suppress background curator during single-question answer turns so live curator calls
+      // cannot race the answer model or block it behind proxy.drain().
+      ontologyArm.setCuratorSuppressed(true);
+      state.suppressCurator = true;
     }
     let chunkTokens = 0;
     const checkpoint = async () => {
@@ -2179,6 +2254,7 @@ export async function replay(question, options, providers, state) {
       if (clean.leafId) parentId = clean.leafId;
       // Failed attempts remain in the private trace, but cannot credit the final answer's evidence.
       metrics.recalledIds = [];
+      metrics.recalledConceptIds.clear();
       metrics.rehearsalRecalledIds.clear();
       metrics.otherRecalledRounds.clear();
       metrics.candidateIds.clear();
@@ -2217,6 +2293,7 @@ export async function replay(question, options, providers, state) {
     const candidatesObserved =
       trace.recalls.some((item) => item.attempt === metrics.answerRetries) ||
       trace.tools.some((item) => item.attempt === metrics.answerRetries && item.name === "memory.read" && !item.pending);
+    const noteStatus = usesFabric && ltmAccess?.() ? await ltmNoteStatusFromPort(ltmAccess()) : null;
     return {
       answer: runLimit ? "" : response.text,
       trace,
@@ -2231,6 +2308,7 @@ export async function replay(question, options, providers, state) {
       retrievedSnippetTokens: metrics.retrievedSnippetTokens,
       sourceMessageTokens: metrics.sourceMessageTokens,
       recalledIds: metrics.recalledIds,
+      ...(ontologyArm ? { recalledConcepts: [...metrics.recalledConceptIds] } : {}),
       answerRetries: metrics.answerRetries,
       turns: metrics.agentSteps,
       turnTrace: metrics.turnTrace,
@@ -2243,6 +2321,7 @@ export async function replay(question, options, providers, state) {
       ],
       storage: { fabric: tempRoot ? "disposable" : "none", sessions: "ephemeral" },
       ...(ingest === null ? {} : { ingest }),
+      ...(noteStatus ? { noteStatus } : {}),
       ...(baseline ? { baseline: { arm: baseline.arm, ...baseline.stats } } : {}),
       ...(fullR ? fullRResult({ ingest, noteRounds, evidence, metrics }) : {}),
       ...(ontologyArm
@@ -2252,7 +2331,7 @@ export async function replay(question, options, providers, state) {
             report: ontologyReport,
             snapshot: ontologySnapshot,
             curator: curatorStats(state),
-            recalledIds: metrics.recalledIds,
+            recalledIds: [...metrics.recalledIds, ...metrics.recalledConceptIds],
             exchangeRounds,
             evidence,
             questionId: question.id,

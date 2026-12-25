@@ -6,6 +6,7 @@ import {
   calibratedPanel,
   preflightR3,
   R3_PERSONAS,
+  R3_RERUN_PERSONAS,
   R3_ROUTE,
   r3Reading,
 } from "./r3-reread.mjs";
@@ -85,5 +86,68 @@ describe("plan 222 Task 2.1: R3 re-read", () => {
     const report = await runWorkOutcome({ offline: true, arms: ["P"], onlyPersonas: ["wc6", "wa3"] });
     expect(report.personas.map((persona) => persona.id).sort()).toEqual(["wa3", "wc6"]);
     await expect(runWorkOutcome({ offline: true, arms: ["P"], onlyPersonas: ["wc6", "zz9"] })).rejects.toThrow(/--persona-ids/);
+  });
+
+  test("r3_rerun_manifest_runs_40_dev_personas_bound_to_task2_1_rerun_and_keeps_per_claim_verdicts", async () => {
+    const manifest = await buildR3Manifest({ rerun: true });
+    expect(manifest.personas).toHaveLength(40);
+    expect(new Set(manifest.personas).size).toBe(40);
+    expect(manifest.personas.filter((id) => id.startsWith("wc"))).toHaveLength(23);
+    expect(manifest.personas.filter((id) => id.startsWith("wa"))).toHaveLength(17);
+    expect(manifest.personas).toEqual([...R3_RERUN_PERSONAS]);
+    expect(manifest.caps).toMatchObject({ concurrency: 4, wallTimeCapHours: 12, judgeCalls: 600 });
+    expect(manifest.cashShareUsd).toBe(15);
+    expect(manifest.summaryPath).toContain("runs-rerun");
+    expect(manifest.journalPath).toContain("r3-rerun");
+
+    const baseGate = {
+      kind: "memory-model-owner-gate",
+      plan: "222",
+      gate: "K-1",
+      memoryModelCriteriaHash: manifest.memoryModelCriteriaHash,
+      task2_1: { approved: true, approvedBy: "owner", manifestHash: manifest.manifestHash, models: { route: R3_ROUTE, judges: PANEL } },
+    };
+    expect(() => assertR3Gate(baseGate, manifest, { rerun: true })).toThrow(/not approved/);
+    const rerunGate = {
+      ...baseGate,
+      task2_1_rerun: {
+        approved: true,
+        approvedBy: "owner",
+        manifestHash: manifest.manifestHash,
+        models: { route: R3_ROUTE, judges: PANEL },
+      },
+    };
+    expect(assertR3Gate(rerunGate, manifest, { rerun: true })).toBe(rerunGate);
+
+    const panel = calibratedPanel(record(0.815));
+    const claims = [{ id: "c1", persona: "wc6", type: "episode", cited: 2, citedNotes: 1, dropped: 0, label: "supported", verdicts: {} }];
+    const reading = r3Reading(
+      {
+        status: "completed",
+        report: {
+          judges: PANEL,
+          rehearsalClaims: {
+            "full-r": {
+              sampled: 1,
+              judged: 1,
+              unresolved: 0,
+              uncited: 0,
+              labels: { supported: 1, "partially-supported": 0, unsupported: 0, contradicted: 0 },
+              byType: { episode: { sampled: 1, judged: 1, supported: 1 } },
+              judgeFailures: { [PANEL[1]]: { verdict_needed: 1 } },
+              citedNotes: 1,
+              droppedCites: 0,
+              claims,
+            },
+          },
+        },
+      },
+      panel,
+    );
+    expect(reading.byType).toEqual({ episode: { sampled: 1, judged: 1, supported: 1 } });
+    expect(reading.judgeFailures).toEqual({ [PANEL[1]]: { verdict_needed: 1 } });
+    expect(reading.citedNotes).toBe(1);
+    expect(reading.droppedCites).toBe(0);
+    expect(reading.claims).toEqual(claims);
   });
 });

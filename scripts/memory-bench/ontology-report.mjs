@@ -79,14 +79,21 @@ function analysis(a, b) {
 }
 
 /** O1, O2, O7 and the per-ability table for one answer model's `P` against `P+O`. */
-export function pairedCriteria({ reports, model, baseArm = "P", otherArm = "P+O" }) {
+export function pairedCriteria({
+  reports,
+  model,
+  baseArm = "P",
+  otherArm = "P+O",
+  suiteList = SCREEN208_SUITES,
+  jobId = (slot, arm, suite) => `208-screen.${slot.key}.${arm}.${suite}`,
+}) {
   const sensitive = { a: [], b: [] };
   const other = { a: [], b: [] };
   let unpaired = 0;
   const suites = [];
-  for (const suite of SCREEN208_SUITES) {
-    const base = reports.get(`208-screen.${model.key}.${baseArm}.${suite}`);
-    const twin = reports.get(`208-screen.${model.key}.${otherArm}.${suite}`);
+  for (const suite of suiteList) {
+    const base = reports.get(jobId(model, baseArm, suite));
+    const twin = reports.get(jobId(model, otherArm, suite));
     if (!base || !twin) continue;
     const paired = pair(base, twin, suite);
     unpaired += paired.unpaired;
@@ -109,6 +116,7 @@ export function pairedCriteria({ reports, model, baseArm = "P", otherArm = "P+O"
     );
   }
   return {
+    model: model.model,
     suites,
     unpairedDropped: unpaired,
     sensitive: analysis(sensitive.a, sensitive.b),

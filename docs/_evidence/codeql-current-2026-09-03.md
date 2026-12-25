@@ -75,8 +75,8 @@ CodeQL rule totals:
 | 85 | high | `js/polynomial-redos` | `packages/office/src/sheets/decimal.ts:90` |
 | 84 | high | `js/polynomial-redos` | `packages/office/src/sheets/decimal.ts:36` |
 | 83 | high | `js/insecure-temporary-file` | `scripts/phase27-dr.test.mjs:116` |
-| 82 | high | `js/insecure-temporary-file` | `scripts/fixtures/phase26-coding-journey.mjs:903` |
-| 81 | high | `js/insecure-temporary-file` | `scripts/fixtures/phase26-coding-journey.mjs:236` |
+| 82 | high | `js/insecure-temporary-file` | `scripts/fixtures/coding-journey.mjs:903` |
+| 81 | high | `js/insecure-temporary-file` | `scripts/fixtures/coding-journey.mjs:236` |
 | 75 | high | `js/file-system-race` | `src/__tests__/provider-transport.test.ts:191` |
 | 74 | high | `js/file-system-race` | `scripts/with-build-lock.mjs:70` |
 | 73 | high | `js/file-system-race` | `scripts/scan-secrets.mjs:37` |

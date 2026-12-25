@@ -68,7 +68,7 @@ third; `root suites` (15.2 s) is already parallel across files.
 
 The file set is exactly the runner's `GATE_FILES` list (41 files), not a
 `scripts/*.test.mjs` glob — that glob is 81 files and includes 40 files the
-default suite never runs (`scripts/phase23-security.test.mjs`, the retired
+default suite never runs (`scripts/security-build-coverage-integrity.test.mjs`, the retired
 `phase11-freeze` … `phase34-freeze` gates). One-shot run over the list:
 
 ```text
@@ -86,10 +86,10 @@ and the reporter's `duration_ms`. All 41 exit 0:
 | `scripts/release-gate.test.mjs` | 264 | 166 | 0 |
 | `scripts/tooling-gate.test.mjs` | 743 | 664 | 0 |
 | `scripts/run-all-tests.test.mjs` | 148 | 97 | 0 |
-| `scripts/phase8-conformance.test.mjs` | 502 | 462 | 0 |
-| `scripts/phase9-conformance.test.mjs` | 1403 | 1351 | 0 |
+| `scripts/durable-run-conformance.test.mjs` | 502 | 462 | 0 |
+| `scripts/coding-tools-conformance.test.mjs` | 1403 | 1351 | 0 |
 | `scripts/phase10-conformance.test.mjs` | 590 | 530 | 0 |
-| `scripts/phase11-conformance.test.mjs` | 958 | 902 | 0 |
+| `scripts/identity-policy-conformance.test.mjs` | 958 | 902 | 0 |
 | `scripts/benchmark-0.1.0.test.mjs` | 139 | 88 | 0 |
 | `scripts/benchmark-multi-agent.test.mjs` | 815 | 767 | 0 |
 | `scripts/benchmark-tool-search.test.mjs` | 225 | 197 | 0 |
@@ -103,16 +103,16 @@ and the reporter's `duration_ms`. All 41 exit 0:
 | `scripts/host-completeness-evidence.test.mjs` | 89 | 57 | 0 |
 | `scripts/attention-measurements.test.mjs` | 217 | 187 | 0 |
 | `scripts/plan-review-gate.test.mjs` | 87 | 56 | 0 |
-| `scripts/phase23-quality-gates.test.mjs` | 11368 | 11336 | 0 |
-| `scripts/phase24-truth.test.mjs` | 244 | 208 | 0 |
-| `scripts/phase25-bounded-accumulation.test.mjs` | 1509 | 1475 | 0 |
+| `scripts/quality-gates.test.mjs` | 11368 | 11336 | 0 |
+| `scripts/package-truth.test.mjs` | 244 | 208 | 0 |
+| `scripts/bounded-accumulation.test.mjs` | 1509 | 1475 | 0 |
 | `scripts/phase27-ha.test.mjs` | 206 | 174 | 0 |
 | `scripts/phase27-erp-journey.test.mjs` | 196 | 167 | 0 |
-| `scripts/phase37-provider-matrix.test.mjs` | 87 | 54 | 0 |
-| `scripts/phase26-index-benchmark.test.mjs` | 264 | 230 | 0 |
+| `scripts/provider-matrix.test.mjs` | 87 | 54 | 0 |
+| `scripts/index-benchmark.test.mjs` | 264 | 230 | 0 |
 | `scripts/obscura-host-conformance.test.mjs` | 5816 | 5785 | 0 |
-| `scripts/phase54-package-map.test.mjs` | 339 | 313 | 0 |
-| **`scripts/phase54-legacy-registry.test.mjs`** | **33391** | **33363** | **0** |
+| `scripts/package-map.test.mjs` | 339 | 313 | 0 |
+| **`scripts/legacy-registry.test.mjs`** | **33391** | **33363** | **0** |
 | `scripts/truth-current.test.mjs` | 209 | 177 | 0 |
 | `scripts/scan-secrets.test.mjs` | 102 | 73 | 0 |
 | `scripts/packaging-current.test.mjs` | 6126 | 6096 | 0 |
@@ -130,8 +130,8 @@ Decomposition of the stage (same session):
 | command | wall | note |
 | --- | ---: | --- |
 | `node scripts/with-build-lock.mjs node --test <all 41 GATE_FILES>` | 39.1 s | reproduces the suite stage 37.9–39.7 s |
-| same list minus `scripts/phase54-legacy-registry.test.mjs` | 15.9 s | the rest of the stage is bounded by `scripts/sweep-unused.test.mjs` (13.4 s) and `scripts/phase23-quality-gates.test.mjs` (11.4 s) |
-| `node --test scripts/phase54-legacy-registry.test.mjs` | 33.4 s | the critical file alone |
+| same list minus `scripts/legacy-registry.test.mjs` | 15.9 s | the rest of the stage is bounded by `scripts/sweep-unused.test.mjs` (13.4 s) and `scripts/quality-gates.test.mjs` (11.4 s) |
+| `node --test scripts/legacy-registry.test.mjs` | 33.4 s | the critical file alone |
 
 The gate stage is therefore the critical file plus 5.7 s of dispatch/startup
 overhead (39.1 − 33.4). The plan's test case expected the stage within 10 % of
@@ -139,7 +139,7 @@ the critical file's serial test time; measured it is +17 %, and the
 decomposition shows the excess is not a second bounded file — the rest of the
 stage alone finishes in 15.9 s. The critical path is still unambiguous: the
 next-largest file is 13.4 s, 2.5× below the critical file. Inside
-`scripts/phase54-legacy-registry.test.mjs` (six tests, each scenario with its own
+`scripts/legacy-registry.test.mjs` (six tests, each scenario with its own
 `mkdtemp()` scratch dir) the three slow tests are `:L159` dry-run 6.0 s,
 `:L182` apply-idempotent 13.8 s, `:L209` fail-closed/repair 13.5 s — run
 serially inside the one file.
@@ -268,7 +268,7 @@ gate 38915, race 10451, workspace 28690; total 100.82 s.
 
 | candidate | method (named) | projected stage | recovery | evidence |
 | --- | --- | ---: | ---: | --- |
-| split the critical-path file | one file per independent `mkdtemp()` scenario (`scripts/phase54-legacy-registry.test.mjs:L159/L182/L209`) so `node --test` workers overlap them; stage ≈ max(rest-of-stage, slowest split file) + dispatch | 16–17 s | 22–23 s | rest-of-stage alone 15.9 s; slowest split scenario 13.2 s alone (`--test-name-pattern`), dry-run 6.0 s, repair 13.1 s |
+| split the critical-path file | one file per independent `mkdtemp()` scenario (`scripts/legacy-registry.test.mjs:L159/L182/L209`) so `node --test` workers overlap them; stage ≈ max(rest-of-stage, slowest split file) + dispatch | 16–17 s | 22–23 s | rest-of-stage alone 15.9 s; slowest split scenario 13.2 s alone (`--test-name-pattern`), dry-run 6.0 s, repair 13.1 s |
 | shared-reader lock + concurrent workspace executor | readers take a shared lock, `tsc` keeps the exclusive one; the runner executes packages concurrently | 6–7 s | 22–23 s | lock probe control D2 span 5.54 s = max(5.54, 4.67) for two leaves; slowest package 5.43 s (web-tools); `bun run --workspaces --parallel test` 28.55 s with the exclusive lock |
 | leave both and raise the number | rewrite `docs/release-and-install.md:317` / `:466` to the measured baseline | 100.8 s | 0 | this inventory |
 
@@ -284,8 +284,8 @@ runs decide; this projection does not promise the claim.
 The coverage stage is not a default-suite stage: `STAGES` has seven entries and
 none is `test:coverage` (`scripts/run-all-tests.mjs:L104`–`L134`); `npm run
 test:coverage` is a separate `package.json` script (core `bun test --coverage`
-+ `scripts/coverage-summary.mjs` + `scripts/phase23-coverage.test.mjs` +
-`scripts/phase23-skip-manifest.test.mjs`). Plan 114's move to the Bun instrument
++ `scripts/coverage-summary.mjs` + `scripts/coverage-artifact.test.mjs` +
+`scripts/release-skip-manifest.test.mjs`). Plan 114's move to the Bun instrument
 therefore changes no number in §2–§4 of this file. The ~66 s / ~170 s coverage
 sentences in `docs/release-and-install.md:317` are plan 114's to update, not
 this plan's.
@@ -304,7 +304,7 @@ this plan's.
   not a size heuristic.
 - `scripts/*.test.mjs glob` — rejected as the measurement set: the glob is 81
   files against the suite's 41 and includes files the default suite never runs
-  (`scripts/phase23-security.test.mjs`, the retired freeze gates).
+  (`scripts/security-build-coverage-integrity.test.mjs`, the retired freeze gates).
 - `trust npm's docs` — rejected: the workspace stage's serialization is decided
   by the lock probe and the Bun parallel-executor measurement, not by npm
   documentation.
@@ -321,9 +321,9 @@ Both trim rows from §7 landed. The gate split removed the 33.4 s critical-path
 file; the workspace stage now runs one `npm` process per package through the
 runner's bounded pool (`scripts/run-all-tests.mjs`), and every package `test`
 script takes the shared reader mode of `scripts/with-build-lock.mjs`
-(`--shared`). The original `scripts/phase54-legacy-registry.test.mjs` is
+(`--shared`). The original `scripts/legacy-registry.test.mjs` is
 removed; its six scenario tests live in three files that share
-`scripts/fixtures/phase54-legacy-registry-fixture.mjs`, all three listed in
+`scripts/fixtures/legacy-registry-fixture.mjs`, all three listed in
 `GATE_FILES` (partition assertions in `scripts/run-all-tests.test.mjs`).
 
 ### 11.1 Full suite, before and after, twice
@@ -390,7 +390,7 @@ serializes anything (§11.3), and the stage still takes ~17 s rather than the
 `node_modules/.prism-build.lock.readers/<pid>` before checking the lockfile, and
 an exclusive acquirer drains that directory after taking the lockfile. All 11
 workspace `test` scripts pass `--shared`; `tsc`/build scripts keep the
-exclusive default. `scripts/phase23-build-race.test.mjs` proves, with two
+exclusive default. `scripts/build-race.test.mjs` proves, with two
 concurrent children and observed start/end ordering:
 
 - two shared readers overlap (`A 1260 ms` and `B 1258 ms` windows intersect) —
@@ -587,12 +587,12 @@ old stage shape on this tree (run directly, no seam); "after" is `npm run test:c
 | first core `bun test --coverage` (runner) | 35.0 s | 34.7 / 34.9 s (captured, then reused) |
 | `coverage-summary.mjs` core row | second 35 s spawn | read from the capture (0 s) |
 | `coverage-summary.mjs` workspace rows (11) | ~31 s | ~31 s (unchanged) |
-| `phase23-coverage` + `phase23-skip-manifest` | ~66 s incl. the fail-closed rerun | ~66 s (unchanged) |
+| `coverage-artifact` + `release-skip-manifest` | ~66 s incl. the fail-closed rerun | ~66 s (unchanged) |
 | **full `npm run test:coverage`** | **169.7 / 170.2 / 175.8 s** (§7.2) · **171.8 s** (this tree, old shape) | **136.8 / 137.1 s** |
 
 Recovered: 171.8 − 137.1 = **34.7 s** on this tree, against the 35.9–37.0 s the plan projected for
 the second core run. Stage shape after the task: the core suite is measured twice per stage — once by
-the runner (reused by the summary) and once by the `phase23-coverage` fail-closed rerun, which must
+the runner (reused by the summary) and once by the `coverage-artifact` fail-closed rerun, which must
 measure for itself because it exercises a sabotaged thresholds file — and the workspace rows twice
 (the summary, then the rerun).
 
@@ -622,14 +622,14 @@ change what is parsed.
 node scripts/with-build-lock.mjs bun test --coverage --timeout=0 dist/__tests__/*.test.js \
   > node_modules/.prism-core-coverage.out 2>&1; core_exit=$?; cat node_modules/.prism-core-coverage.out; \
   PRISM_COVERAGE_CORE_OUTPUT=node_modules/.prism-core-coverage.out PRISM_COVERAGE_CORE_EXIT=$core_exit \
-  node scripts/with-build-lock.mjs node scripts/coverage-summary.mjs && node --test scripts/phase23-coverage.test.mjs \
-  && node --test scripts/phase23-skip-manifest.test.mjs; stage_exit=$?; rm -f node_modules/.prism-core-coverage.out; exit $stage_exit
+  node scripts/with-build-lock.mjs node scripts/coverage-summary.mjs && node --test scripts/coverage-artifact.test.mjs \
+  && node --test scripts/release-skip-manifest.test.mjs; stage_exit=$?; rm -f node_modules/.prism-core-coverage.out; exit $stage_exit
 ```
 
 `coverage-summary.mjs` trusts the pair only when both vars are set, the exit code is exactly `0`, and
 the capture exists; it unlinks the capture as it reads it (consume-once), so nothing can reuse a
 previous stage's numbers. Four consequences are asserted, not assumed
-(`scripts/phase23-coverage.test.mjs`, a fake `bun` on `PATH` that logs every spawn and fails):
+(`scripts/coverage-artifact.test.mjs`, a fake `bun` on `PATH` that logs every spawn and fails):
 
 - **one measurement** — with the seam set, `bun` is spawned exactly `workspaceNames.length` times and
   the core row is the captured `99.50 / 99.60` (a fake bun would have destroyed a real core spawn);
@@ -727,7 +727,7 @@ busier (plan 115's third verification run at load 2.1 measured 70.855 s).
 **No stage or test file joined the suite.** `STAGES` is the same seven stages in the same order with the
 same runners that `docs/testing.md`'s table documents (names verified row-by-row against `STAGES`,
 including the 11-leaf `npm run test --workspace <dir> --if-present` workspace stage at pool width 2 and
-the split `phase54-legacy-registry-{dry-run,apply,fail-closed}` gate files), and
+the split `legacy-registry-{dry-run,apply,fail-closed}` gate files), and
 `scripts/run-all-tests.test.mjs`'s partition, pool-bound, and failure-propagation assertions pass 14/14.
 
 Standalone gate stage for the task's method (43 `GATE_FILES`, one run, rc 0, 271 tests = 269 pass /
@@ -736,12 +736,12 @@ critical path:
 
 | gate file | tests | ms |
 | --- | ---: | ---: |
-| `phase54-legacy-registry-apply.test.mjs` | 2 | 18634 |
-| `phase54-legacy-registry-fail-closed.test.mjs` | 1 | 18468 |
-| `phase23-quality-gates.test.mjs` | 5 | 16809 |
+| `legacy-registry-apply.test.mjs` | 2 | 18634 |
+| `legacy-registry-fail-closed.test.mjs` | 1 | 18468 |
+| `quality-gates.test.mjs` | 5 | 16809 |
 | `sweep-unused.test.mjs` | 3 | 14975 |
 | `packaging-current.test.mjs` | 40 | 12058 |
-| `phase54-legacy-registry-dry-run.test.mjs` | 3 | 10720 |
+| `legacy-registry-dry-run.test.mjs` | 3 | 10720 |
 
 43-file sum 112.5 s over Node's default worker pool → 20.2 s wall, so the stage is still bounded by its
 longest single file (18.6 s) and §11.1's three-way split still does the work it was measured for. No new
@@ -792,7 +792,7 @@ documents (four negative-assertion files plus the three retired baselines):
 
 ```text
 $ grep -rn -- '--experimental-test-coverage' scripts/ | sed 's/:.*//' | sort | uniq -c
-      5 scripts/phase23-coverage.test.mjs
+      5 scripts/coverage-artifact.test.mjs
       4 scripts/tooling-gate.test.mjs
       1 scripts/run-all-tests.test.mjs
       1 scripts/plan-review-gate.test.mjs
@@ -804,7 +804,7 @@ $ grep -rn -- '--experimental-test-coverage' scripts/ | sed 's/:.*//' | sort | u
 Seven entries, no eighth; the three `phase1{3,4,5}-baseline.json` files stay covered by the scan's
 `-baseline.json` exclusion (the sibling `freeze` filter is inert today: no `*freeze*` entry in
 `scripts/` carries the flag). The scan test itself passes,
-`node --test --test-name-pattern='retired Node coverage instrument' scripts/phase23-coverage.test.mjs`
+`node --test --test-name-pattern='retired Node coverage instrument' scripts/coverage-artifact.test.mjs`
 = 1/1 (the suite is 14/14), and one read pass over the 190 `.mjs`/`.js`/`.json` entries costs 3.2 ms.
 
 ### 16.1 What the four allowlisted files' 11 lines actually are
@@ -818,11 +818,11 @@ rule Task 5 would install:
 | `tooling-gate.test.mjs:104` | rule regex | `const NODE_ONLY = /--test\b\|--test-isolation\|--experimental-test-coverage/;` |
 | `tooling-gate.test.mjs:130` | fixture body | `` `spawnSync(process.execPath, ["--experimental-test-coverage", …]);`, `` |
 | `tooling-gate.test.mjs:156` | assertion needle | `assert.ok(!scripts["test:coverage"].includes(…)` |
-| `phase23-coverage.test.mjs:81` | assertion needle | `assert.ok(!source.includes(…))` |
-| `phase23-coverage.test.mjs:112` | assertion needle | `!JSON.stringify(pkg.scripts).includes(…)` |
-| `phase23-coverage.test.mjs:113` | assertion message | `"no default script may keep --experimental-test-coverage"` |
-| `phase23-coverage.test.mjs:237` | assertion needle | the scan's own `.filter(… .includes(‑‑experimental-test-coverage))` |
-| `phase23-coverage.test.mjs:240` | assertion needle | `assert.ok(!race.includes(…))` |
+| `coverage-artifact.test.mjs:81` | assertion needle | `assert.ok(!source.includes(…))` |
+| `coverage-artifact.test.mjs:112` | assertion needle | `!JSON.stringify(pkg.scripts).includes(…)` |
+| `coverage-artifact.test.mjs:113` | assertion message | `"no default script may keep --experimental-test-coverage"` |
+| `coverage-artifact.test.mjs:237` | assertion needle | the scan's own `.filter(… .includes(‑‑experimental-test-coverage))` |
+| `coverage-artifact.test.mjs:240` | assertion needle | `assert.ok(!race.includes(…))` |
 | `run-all-tests.test.mjs:153` | assertion needle | `assert.ok(!JSON.stringify(bunArgs).includes(…))` |
 | `plan-review-gate.test.mjs:446` | token-list string | a `--experimental-test-coverage` entry in plan 113's registered keyword list |
 
@@ -838,7 +838,7 @@ list about as long as the four-name list it would replace, which is exactly why 
 fifth *legitimate* file rather than a rewrite on principle. At 4 files the filename set stays the
 simpler correct form.
 
-**Verdict: recorded no-op.** No edit to `scripts/phase23-coverage.test.mjs`; the `NEGATIVE_ASSERTIONS`
+**Verdict: recorded no-op.** No edit to `scripts/coverage-artifact.test.mjs`; the `NEGATIVE_ASSERTIONS`
 set, the `-baseline.json`/`freeze` exclusions, and the build-race assertions stay. **Trigger
 (unchanged):** a fifth `scripts/` file legitimately carrying the flag, or the allowlist needing a second
 extension — then replace the filename set with an occurrence-shape rule that allows the four shapes
@@ -900,7 +900,7 @@ two-consecutive-run drift the trigger defines; the pin keeps 2.26 s of margin ev
 **No stage or test file joined the suite.** `STAGES` is the same seven stages in the same order with
 the same runners that `docs/testing.md`'s table documents (names verified row-by-row, including the
 11-leaf `npm run test --workspace <dir> --if-present` workspace stage at pool width 2 and the split
-`phase54-legacy-registry-{dry-run,apply,fail-closed}` gate files), and `GATE_FILES` is still the same
+`legacy-registry-{dry-run,apply,fail-closed}` gate files), and `GATE_FILES` is still the same
 43 entries. `scripts/run-all-tests.test.mjs`'s partition, pool-bound, and failure-propagation
 assertions pass 14/14.
 
@@ -910,12 +910,12 @@ critical path:
 
 | gate file | tests | time |
 | --- | ---: | ---: |
-| `phase54-legacy-registry-apply.test.mjs` | 2 | 19.460 s |
-| `phase54-legacy-registry-fail-closed.test.mjs` | 1 | 19.321 s |
-| `phase23-quality-gates.test.mjs` | 5 | 17.417 s |
+| `legacy-registry-apply.test.mjs` | 2 | 19.460 s |
+| `legacy-registry-fail-closed.test.mjs` | 1 | 19.321 s |
+| `quality-gates.test.mjs` | 5 | 17.417 s |
 | `sweep-unused.test.mjs` | 3 | 15.650 s |
 | `packaging-current.test.mjs` | 40 | 11.975 s |
-| `phase54-legacy-registry-dry-run.test.mjs` | 3 | 10.681 s |
+| `legacy-registry-dry-run.test.mjs` | 3 | 10.681 s |
 
 43-file sum 115.480 s over Node's default worker pool → 21.0 s wall, so the stage is still bounded by
 its longest single file (19.5 s) and §11.1's three-way split still does the work it was measured for.
@@ -971,14 +971,14 @@ extension (a fifth name or another exclusion pattern). Neither fired on this tre
 $ grep -rn -- '--experimental-test-coverage' scripts/ | wc -l
 14                                              # 7 files: 4 negative-assertion + 3 retired baselines
 $ grep -rn -- '--experimental-test-coverage' scripts/ | sed -E 's#(scripts/[^:]+):([0-9]+):.*#\1:\2#'
-counts per file: phase23-coverage.test.mjs 5, tooling-gate.test.mjs 4,
+counts per file: coverage-artifact.test.mjs 5, tooling-gate.test.mjs 4,
                  run-all-tests.test.mjs 1, plan-review-gate.test.mjs 1,
                  phase13-baseline.json 1, phase14-baseline.json 1, phase15-baseline.json 1
 ```
 
 Exactly the census plan 117 §16 recorded: the four `NEGATIVE_ASSERTIONS` names (5/4/1/1 lines) plus the
 three retired `phase1{3,4,5}-baseline.json` files the scan exempts by name. The 11 in-file lines are
-shape-identical to §16.1's per-line table (same line numbers, none moved): `phase23-coverage.test.mjs`
+shape-identical to §16.1's per-line table (same line numbers, none moved): `coverage-artifact.test.mjs`
 81/112/237/240 assertion needles and 113 an assertion message; `tooling-gate.test.mjs` 99 a comment,
 104 a rule regex, 130 a fixture body, 156 an assertion needle; `run-all-tests.test.mjs` 153 a needle;
 `plan-review-gate.test.mjs` 446 a token-list string. No line is a spawn argument list. The scan itself
@@ -999,11 +999,11 @@ prose about instrumentation behavior, and widening it to `src/`/`packages/` sour
 gitignore-aware second exclusion the current scan does not need.
 
 **Scan green and cheap.** `node --test --test-name-pattern='retired Node coverage instrument'
-scripts/phase23-coverage.test.mjs` → 1/1 (281 ms, filtered); the scan's read pass over the candidates
+scripts/coverage-artifact.test.mjs` → 1/1 (281 ms, filtered); the scan's read pass over the candidates
 (`scripts/` holds 198 dir entries, of which 138 pass the extension/baseline/freeze filters) costs
 7.8 ms on this host — still one pass, no per-line regex over the repo.
 
-**Verdict: recorded no-op.** No edit to `scripts/phase23-coverage.test.mjs`; the `NEGATIVE_ASSERTIONS`
+**Verdict: recorded no-op.** No edit to `scripts/coverage-artifact.test.mjs`; the `NEGATIVE_ASSERTIONS`
 set, the `-baseline.json`/`freeze` exclusions, and the build-race assertions stay. The shape rule's
 carve-out list (needle, fixture body, comment, regex/list string) is still about as long as the
 four-name list it would replace, so it continues to wait for the fifth legitimate file.

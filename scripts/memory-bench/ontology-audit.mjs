@@ -12,7 +12,8 @@
  * hold claim and note text and are never published.
  */
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { calibrateJudge, cohensKappa, createJudgePanel } from "@arnilo/prism-hosts/evals";
@@ -119,6 +120,57 @@ export async function loadClaimBundles(dir) {
   }
   if (!bundles.length) throw new Error("MemoryBenchAudit: no claim bundles found");
   return bundles;
+}
+
+/**
+ * Plan 222 Task 6 (H5): collect scored question IDs from run reports for an arm so O3 and evidenceReach strictly
+ * exclude stale or aborted bundles left in a claims directory.
+ */
+export function scoredQuestionIdsFromReports(reports, { arm } = {}) {
+  const ids = new Set();
+  for (const report of reports ?? []) {
+    if (!report || !Array.isArray(report.results)) continue;
+    if (arm !== undefined) {
+      const reportArm = report.ontology?.arm ?? (!report.ontology ? "ltm" : undefined);
+      if (reportArm !== arm) continue;
+    }
+    for (const row of report.results) {
+      if (typeof row?.id === "string" && (typeof row.correct === "boolean" || row.correct === 0 || row.correct === 1)) {
+        ids.add(row.id);
+      }
+    }
+  }
+  return ids;
+}
+
+/** Read run report files (or directories of `run-*.json` reports) and return the scored question IDs for `arm`. */
+export async function loadScoredQuestionIds(paths, { arm } = {}) {
+  const reports = [];
+  for (const entry of paths) {
+    if (!existsSync(entry)) throw new Error(`MemoryBenchAudit: --questions-from path does not exist: ${entry}`);
+    const info = await stat(entry);
+    if (info.isDirectory()) {
+      for (const name of (await readdir(entry)).filter((file) => file.startsWith("run-") && file.endsWith(".json")).sort()) {
+        reports.push(JSON.parse(await readFile(join(entry, name), "utf8")));
+      }
+    } else {
+      reports.push(JSON.parse(await readFile(entry, "utf8")));
+    }
+  }
+  return scoredQuestionIdsFromReports(reports, { arm });
+}
+
+/** Keep only bundles matching `allowedIds` (by `history` or `questions[].id`), trimming any unmatched questions. */
+export function filterBundlesByQuestionIds(bundles, allowedIds) {
+  const allowed = allowedIds instanceof Set ? allowedIds : new Set(allowedIds ?? []);
+  const out = [];
+  for (const bundle of bundles) {
+    const questions = Array.isArray(bundle.questions) ? bundle.questions.filter((q) => allowed.has(q.id)) : undefined;
+    const matchHistory = allowed.has(bundle.history);
+    if (!matchHistory && !questions?.length) continue;
+    out.push(questions ? { ...bundle, questions } : bundle);
+  }
+  return out;
 }
 
 /** Model-written, cited claims only; a human claim is the person's, not the curator's. */
@@ -229,12 +281,15 @@ export function createClaimJudge({ id, model, generate, reverse = false, neededL
  */
 export function judgeFailureCode(error) {
   const message = String(error?.message ?? "");
+  const detail = `${message}\n${String(error?.cause?.message ?? "")}`;
   if (message.includes("invalid claim-support verdict JSON")) return "verdict_json";
   if (message.includes("invalid claim-support label")) return "verdict_label";
   if (message.includes("invalid needed-note list")) return "verdict_needed";
   const code = /^MemoryBenchJudgeError:([a-z_]+)$/.exec(message)?.[1];
+  if (code && code !== "failed") return code;
+  if (/ZeroScoreRateLimited|rate[-_ ]?limit|too many requests|\b429\b/i.test(detail)) return "rate_limit";
   if (code) return code;
-  if (/TokenCeiling/.test(message)) return "token_ceiling";
+  if (/TokenCeiling/.test(detail)) return "token_ceiling";
   return error?.name === "AbortError" || error?.name === "TimeoutError" ? "timeout" : "error";
 }
 
@@ -439,14 +494,19 @@ export async function runAudit({
   seed = "prism-208-claim-audit",
   humanLabels,
   humanIds,
+  allowedQuestionIds,
   concurrency = 4,
   signal,
 }) {
   verifyThreeTierCriteria();
   if (!Number.isSafeInteger(sample) || sample < 1 || sample > MAX_CLAIMS_PER_GROUP)
     throw new Error(`MemoryBenchArguments: --sample must be 1 to ${MAX_CLAIMS_PER_GROUP}`);
-  const scoped = bundles.filter((bundle) => bundle.arm === arm);
+  let scoped = bundles.filter((bundle) => bundle.arm === arm);
   if (!scoped.length) throw new Error(`MemoryBenchAudit: no bundles for arm ${arm}`);
+  if (allowedQuestionIds !== undefined) {
+    scoped = filterBundlesByQuestionIds(scoped, allowedQuestionIds);
+    if (!scoped.length) throw new Error(`MemoryBenchAudit: no claim bundles for arm ${arm} match the scored question ids`);
+  }
   const { claims, human, uncited } = flattenClaims(scoped);
   const forcedIds = new Set(humanIds ?? humanLabels?.map((label) => label.id) ?? []);
   const neededLog = new Map();
@@ -748,7 +808,7 @@ export async function openClaimJudges({
     inputTokens: calls * 8_000,
     outputTokens: calls * 3 * CLAIM_JUDGE_MAX_TOKENS,
     wallMs: 14_400_000,
-    retries429: 4,
+    retries429: 6,
     ...limitsOverride,
   };
   const session = await openDiagnostic({ root, refs: panel.refs, limits, freeOnly, quota, beforeAttempt });
@@ -817,6 +877,9 @@ if (import.meta.main) {
         "evasive-residual": { type: "boolean" },
         // Plan 222 Task 2 round 3: draw the human set with the negative-enriched design (`ENRICHED_DRAW`).
         enriched: { type: "boolean" },
+        // Plan 222 Task 6 (H5): restrict O3/evidenceReach bundles to scored question IDs from run reports or `--rerun`.
+        "questions-from": { type: "string" },
+        rerun: { type: "boolean" },
       },
       strict: true,
     });
@@ -825,7 +888,25 @@ if (import.meta.main) {
     let judges;
     let close;
     let usage;
+    let allowedQuestionIds;
     const arm = values["evasive-residual"] ? EVASIVE_RESIDUAL_ARM : (values.arm ?? "conversational+O");
+    const rerunDefaults = values.rerun
+      ? await (async () => {
+          const screen = await import("./ontology-screen.mjs");
+          const phase = screen.screen222Phase(true);
+          return {
+            claimsDir: join(phase.claimsDir, arm),
+            questionsFrom: phase.evidence,
+            gate: screen.SCREEN222_GATE,
+            judges: screen.SCREEN222_JUDGES.join(","),
+            output: `${phase.evidence}/claim-audit.json`,
+          };
+        })()
+      : null;
+    const questionsFrom = values["questions-from"] ?? rerunDefaults?.questionsFrom;
+    const gatePath = values.gate ?? rerunDefaults?.gate;
+    const judgeRefs = values.judges ?? rerunDefaults?.judges;
+    const outputPath = values.output ?? rerunDefaults?.output;
     if (values["evasive-residual"]) {
       bundles = [await evasiveResidualBundle()];
       if (values.offline) judges = scriptedJudges();
@@ -833,8 +914,15 @@ if (import.meta.main) {
       bundles = offlineFixture();
       judges = scriptedJudges();
     } else {
-      if (!values.campaign) throw new Error("MemoryBenchArguments: --campaign or --offline is required");
-      bundles = await loadClaimBundles(join(values.campaign, "ontology-claims", arm));
+      const claimsPath = values.campaign ? join(values.campaign, "ontology-claims", arm) : rerunDefaults?.claimsDir;
+      if (!claimsPath) throw new Error("MemoryBenchArguments: --campaign, --rerun or --offline is required");
+      bundles = await loadClaimBundles(claimsPath);
+    }
+    if (questionsFrom) {
+      allowedQuestionIds = await loadScoredQuestionIds(questionsFrom.split(",").filter(Boolean), { arm });
+      if (!allowedQuestionIds.size) throw new Error(`MemoryBenchAudit: no scored question ids found in ${questionsFrom} for arm ${arm}`);
+      bundles = filterBundlesByQuestionIds(bundles, allowedQuestionIds);
+      if (!bundles.length) throw new Error(`MemoryBenchAudit: no claim bundles match scored question ids from ${questionsFrom}`);
     }
     let labelsSha256;
     let humanLabels;
@@ -886,19 +974,19 @@ if (import.meta.main) {
     }
     if (!judges) {
       const calls = bundles.length * Math.min(sample, MAX_CLAIMS_PER_GROUP) * 3;
-      ({ judges, close, usage } = await liveJudges({ refs: values.judges, bundles, calls, gate: values.gate }));
+      ({ judges, close, usage } = await liveJudges({ refs: judgeRefs, bundles, calls, gate: gatePath }));
     }
     try {
       if (values["evasive-residual"]) {
         const residual = await judgeEvasiveResidual({ bundle: bundles[0], judges, usage: () => usage?.() });
         const text = `${JSON.stringify(residual, null, 2)}\n`;
-        if (values.output) {
-          await mkdir(dirname(values.output), { recursive: true });
-          await writeFile(values.output, text, { mode: 0o600 });
+        if (outputPath) {
+          await mkdir(dirname(outputPath), { recursive: true });
+          await writeFile(outputPath, text, { mode: 0o600 });
         }
         console.log(`evasive residual: ${JSON.stringify(residual.lure.labels)} judgeCalls=${residual.judgeCalls}`);
       } else {
-        const report = await runAudit({ bundles, arm, judges, sample, seed: values.seed, humanLabels });
+        const report = await runAudit({ bundles, arm, judges, sample, seed: values.seed, humanLabels, allowedQuestionIds });
         if (labelsSha256) report.labelsSha256 = labelsSha256;
         if (values["calibration-output"]) {
           const record = calibrationRecord({ report, labelsSha256, usage: usage?.() });
@@ -907,9 +995,9 @@ if (import.meta.main) {
           await writeFile(values["calibration-output"], `${JSON.stringify(record, null, 2)}\n`);
         }
         const text = `${JSON.stringify(report, null, 2)}\n`;
-        if (values.output) {
-          await mkdir(dirname(values.output), { recursive: true });
-          await writeFile(values.output, text, { mode: 0o600 });
+        if (outputPath) {
+          await mkdir(dirname(outputPath), { recursive: true });
+          await writeFile(outputPath, text, { mode: 0o600 });
         }
         for (const [group, summary] of Object.entries(report.groups))
           console.log(

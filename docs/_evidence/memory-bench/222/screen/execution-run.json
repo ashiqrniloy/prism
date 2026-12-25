@@ -1,0 +1,82 @@
+{
+  "kind": "222-k1-development-run",
+  "plan": 222,
+  "task": 3,
+  "gate": "K-1",
+  "partition": "dev",
+  "note": "Combined reading of the owned K-1 run reports. The 12-job manifest ran in two owned campaigns: the first wrote the memoryagentbench-cr and work-outcome reports (and the short locomo prefix attempt), the locomo worker re-read the five locomo arms on the same four-question balanced prefix. The per-arm reports are authoritative; no text.",
+  "results": [
+    {
+      "report": "run-222-k1-222-screen.concept-pointer-loo.locomo.json",
+      "status": "partial",
+      "questions": 4,
+      "arm": "concept-pointer-loo"
+    },
+    {
+      "report": "run-222-k1-222-screen.concept-pointer-loo.memoryagentbench-cr.json",
+      "status": "completed",
+      "questions": 20,
+      "arm": "concept-pointer-loo"
+    },
+    {
+      "report": "run-222-k1-222-screen.ltm+wiki.locomo.json",
+      "status": "partial",
+      "questions": 4,
+      "arm": "ltm+wiki"
+    },
+    {
+      "report": "run-222-k1-222-screen.ltm+wiki.memoryagentbench-cr.json",
+      "status": "completed",
+      "questions": 20,
+      "arm": "ltm+wiki"
+    },
+    {
+      "report": "run-222-k1-222-screen.ltm.locomo.json",
+      "status": "partial",
+      "questions": 4,
+      "arm": null
+    },
+    {
+      "report": "run-222-k1-222-screen.ltm.memoryagentbench-cr.json",
+      "status": "completed",
+      "questions": 20,
+      "arm": null
+    },
+    {
+      "report": "run-222-k1-222-screen.trigger-accumulation-loo.locomo.json",
+      "status": "partial",
+      "questions": 4,
+      "arm": "trigger-accumulation-loo"
+    },
+    {
+      "report": "run-222-k1-222-screen.trigger-accumulation-loo.memoryagentbench-cr.json",
+      "status": "completed",
+      "questions": 20,
+      "arm": "trigger-accumulation-loo"
+    },
+    {
+      "report": "run-222-k1-222-screen.trigger-co-read-loo.locomo.json",
+      "status": "partial",
+      "questions": 4,
+      "arm": "trigger-co-read-loo"
+    },
+    {
+      "report": "run-222-k1-222-screen.trigger-co-read-loo.memoryagentbench-cr.json",
+      "status": "completed",
+      "questions": 20,
+      "arm": "trigger-co-read-loo"
+    },
+    {
+      "report": "run-222-k1-222-screen.work.P+W+O.json",
+      "status": "completed",
+      "questions": null,
+      "arm": "222-screen.work.P+W+O"
+    },
+    {
+      "report": "run-222-k1-222-screen.work.P+W.json",
+      "status": "completed",
+      "questions": null,
+      "arm": "222-screen.work.P+W"
+    }
+  ]
+}

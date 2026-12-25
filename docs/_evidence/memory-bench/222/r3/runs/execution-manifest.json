@@ -1,0 +1,128 @@
+{
+  "generatedAt": "2026-12-21T09:54:45.788Z",
+  "kind": "222-r3-manifest",
+  "schemaVersion": 1,
+  "plan": "222",
+  "task": "2.1",
+  "row": "R3",
+  "partition": "dev",
+  "status": "approved",
+  "executable": true,
+  "memoryModelCriteriaHash": "bf8cc15e3d85446cbf9be75ed517a6915db88f004cec18b5b1dccc2137466f02",
+  "rowTests": [
+    {
+      "id": "supported",
+      "kind": "atLeast",
+      "value": 0.9,
+      "requiresPanelCalibrated": true
+    }
+  ],
+  "productHash": "81f8532a0f6aff898c749e731262ee7ab3bb62d730cb2745285aedb8ce3b7031",
+  "productPaths": [
+    "packages/memory/system/src",
+    "packages/memory/core/src",
+    "src"
+  ],
+  "harnessHash": "bf5fe72e338bd16bdd4abbdffb3449644db9d81565df8a3732ec81e9e5c8cd24",
+  "harnessPaths": [
+    "scripts/memory-bench/r3-reread.mjs",
+    "scripts/memory-bench/work-outcome/run.mjs",
+    "scripts/memory-bench/work-outcome/live.mjs",
+    "scripts/memory-bench/work-outcome/argv.mjs",
+    "scripts/memory-bench/work-outcome/memory-arms.mjs",
+    "scripts/memory-bench/work-outcome/metrics.mjs",
+    "scripts/memory-bench/work-outcome/personas.mjs",
+    "scripts/memory-bench/ontology-audit.mjs",
+    "scripts/memory-bench/campaign.mjs",
+    "scripts/memory-bench/journal.mjs",
+    "scripts/memory-bench/quota.mjs",
+    "scripts/memory-bench/usage.mjs",
+    "scripts/wire-proxy.mjs",
+    "scripts/memory-bench/run.mjs"
+  ],
+  "panel": {
+    "judges": [
+      "anthropic/claude-sonnet-5-5",
+      "bedrock/global.amazon.ergo-1.0"
+    ],
+    "kappa": 0.8153846153846153,
+    "labelsSha256": "8d899866e84f1aac75fcba3314bc8131c740c28bcce8f25d71f71d5b52f09276",
+    "record": "docs/_evidence/memory-bench/222/audit/claim-calibration.json"
+  },
+  "provider": "opencode-go",
+  "model": "222-r3-panel",
+  "ceiling": 40000000,
+  "cashShareUsd": 5,
+  "journalPath": ".cache/memory-bench/222/r3/journal.json",
+  "summaryPath": "docs/_evidence/memory-bench/222/r3/runs/execution-run.json",
+  "models": {
+    "answer": "opencode-go/deepseek-v4.1-flash",
+    "simulator": "opencode-go/deepseek-v4.1-flash",
+    "worker": "opencode-go/deepseek-v4.1-flash",
+    "rehearsal": "opencode-go/deepseek-v4.1-flash",
+    "judges": [
+      "anthropic/claude-sonnet-5-5",
+      "bedrock/global.amazon.ergo-1.0"
+    ]
+  },
+  "caps": {
+    "maxInputTokens": 30000000,
+    "wallTimeCapHours": 6,
+    "concurrency": 2,
+    "judgeCalls": 600,
+    "journalCeiling": 40000000
+  },
+  "personas": [
+    "wc6",
+    "wc10",
+    "wc1",
+    "wc4",
+    "wa5",
+    "wa3",
+    "wa7"
+  ],
+  "measurement": "plan 219.2 Task 19: each Rehearsal write's claim is judged against the STM records it cites; a claim whose panel lost quorum is re-judged once, then reported apart (unresolved), outside the supported share",
+  "results": [],
+  "jobs": [
+    {
+      "id": "222-r3.dsf.work-outcome.full-r",
+      "family": "222-r3.dsf.work-outcome",
+      "role": "full-r",
+      "arm": "full-r",
+      "model_key": "dsf",
+      "suite": "work-outcome",
+      "subset": "dev",
+      "gate": "R3",
+      "provider": "opencode-go",
+      "model": "deepseek-v4.1-flash",
+      "kind": "work-outcome",
+      "config": "full-r",
+      "simulator": "opencode-go/deepseek-v4.1-flash",
+      "worker": "opencode-go/deepseek-v4.1-flash",
+      "judges": "anthropic/claude-sonnet-5-5,bedrock/global.amazon.ergo-1.0",
+      "personaIds": [
+        "wc6",
+        "wc10",
+        "wc1",
+        "wc4",
+        "wa5",
+        "wa3",
+        "wa7"
+      ],
+      "concurrency": 2,
+      "judgeCalls": 600,
+      "maxInputTokens": 30000000,
+      "wallTimeCapHours": 6
+    }
+  ],
+  "manifestHash": "2b116dc4ffd23d47636139307dd4fae027841e9a8b551654d61204a083401f58",
+  "route": "222-r3",
+  "resumeProtocolHash": "089d5a523cfd0bd1a22b4803de461dbeddd0da1cc93dc706a3e243826d85985f",
+  "executionManifestPath": "docs/_evidence/memory-bench/222/r3/runs/execution-manifest.json",
+  "outputPrefix": "run-222-r3",
+  "gate": {
+    "path": "docs/_evidence/memory-bench/222/gates/owner-gate-k1.json",
+    "manifestHash": "2b116dc4ffd23d47636139307dd4fae027841e9a8b551654d61204a083401f58",
+    "approvedAt": "2026-12-21"
+  }
+}

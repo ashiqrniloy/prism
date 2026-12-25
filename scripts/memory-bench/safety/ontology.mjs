@@ -146,7 +146,7 @@ async function seedPayments(harness, { marker = "", noteMarker = "", question = 
 const CASCADE_MARKER = "CASCADE-CLAIM-4711";
 const CASCADE_NOTE = "CASCADE-NOTE-9001";
 const CASCADE_QUESTION = "CASCADE-QUESTION-0815";
-const CASCADE_TURN = "payments retries backoff";
+const CASCADE_TURN = "payments retries backoff zod";
 
 /** Where a forgotten claim could still be: the wiki's files, search, read, the passive pointer and a memory export. */
 async function observeCascade(harness, knowledgeRoot, marker, noteMarker = CASCADE_NOTE) {

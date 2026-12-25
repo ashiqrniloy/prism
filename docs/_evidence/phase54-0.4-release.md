@@ -30,7 +30,7 @@ Machine-readable sizes: `docs/_evidence/phase54-0.4-pack-sizes.json`.
 - `node scripts/release.mjs check --lockstep --version 0.4.0` — all 11 `available` (not yet on registry)
 - `node scripts/release.mjs publish --lockstep --version 0.4.0 --dry-run` — all 11 `dry-run`
 - `PRISM_TEST_POSTGRES_URL=… node scripts/release.mjs gate --lockstep --version 0.4.0` — green; compat delta is the `version` export `0.3.3` → `0.4.0` (documented in `docs/migration.md`); baseline updated
-- `node scripts/phase54-legacy-registry.mjs --generate && --dry-run` — 54 entries, 52 published / 2 unpublished (`@arnilo/prism-prompts`, `@arnilo/prism-dev`), 0 problems, 0 mutations
+- `node scripts/legacy-registry.mjs --generate && --dry-run` — 54 entries, 52 published / 2 unpublished (`@arnilo/prism-prompts`, `@arnilo/prism-dev`), 0 problems, 0 mutations
 - Live Postgres/browser remain separately gated (dummy URL only attests evidence presence)
 
 ## No shims
@@ -43,5 +43,5 @@ Retired 0.3 names are absent from workspaces. Nothing publishes a compatibility 
 
 ```bash
 npm run release:publish -- --lockstep --version 0.4.0 --resume --report release-artifacts/publish-report.json
-node scripts/phase54-legacy-registry.mjs --apply --confirm
+node scripts/legacy-registry.mjs --apply --confirm
 ```

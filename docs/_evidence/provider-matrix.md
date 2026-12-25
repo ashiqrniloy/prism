@@ -23,7 +23,7 @@ Rejected this freeze: provider-local SSE, extra retry loops, `VersionManager`, c
 
 ## Frozen packages (22)
 
-Adapter identifiers are the family subpaths `@arnilo/prism-providers/<adapter>` (enforced by `scripts/phase37-provider-matrix.test.mjs`).
+Adapter identifiers are the family subpaths `@arnilo/prism-providers/<adapter>` (enforced by `scripts/provider-matrix.test.mjs`).
 
 | Package | Dir | Protocol | Setup I/O | Credentials | Discovery |
 | --- | --- | --- | --- | --- | --- |
@@ -254,7 +254,7 @@ Phase 36 already showed identical assemblies are byte-stable and that dynamic co
 ## Verification
 
 ```text
-node --test scripts/phase37-provider-matrix.test.mjs
+node --test scripts/provider-matrix.test.mjs
 ```
 
 Plan 055 (2026-09): hyper + commandcode rows added (19 adapters); `shared/anthropic-messages.ts`

@@ -15,11 +15,16 @@
  *   bun scripts/memory-bench/sleep-gate.mjs --manifest [--smoke]
  *   timeout 86400 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate M-5 --partition dev [--smoke]
  *
+ * Plan 223 Task 0.6 adds the `long` phase (`--long [--smoke]`): the same two arms on harness `m41.1`, whose personas live
+ * 18 sessions (six sleeps) and whose scale fixture holds the tools its procedures name. It is a development reading beside
+ * gate M-5's closed verdict, with its own owner record, manifests, journal and reports ({@link M5_LONG_EVIDENCE}).
+ *
  * Every paid job runs through `campaign.mjs` (journal, quota windows, checkpoints) and the work-outcome child
  * (`work-outcome/live.mjs`; a family job goes on to `m41-run.mjs`), from the pinned tree {@link M5_WORKTREE}. Evidence
  * is counts, ids and hashes.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileFingerprint, MEMORY_PRODUCT_PATHS, sourceFingerprint } from "./acceptance.mjs";
@@ -55,28 +60,74 @@ export const M5_RERUN_WORKTREE = `${M5_CACHE}/m5r-tree`;
 export const M5_RERUN2_REVISION = "e2ff3a540e01258cfa1e7ccffaa65b7a805f0124";
 export const M5_RERUN2_WORKTREE = `${M5_CACHE}/m5r2-tree`;
 /** The phases: the owner's smoke, the gate, and the re-runs on the fixed product (the gate's personas). */
-export const M5_PHASES = Object.freeze(["smoke", "gate", "rerun", "rerun2"]);
+export const M5_PHASES = Object.freeze(["smoke", "gate", "rerun", "rerun2", "long-smoke", "long"]);
+/** Plan 223 Task 0.6's long-lived phase. */
+export const M5_LONG_EVIDENCE = "docs/_evidence/memory-bench/223/sleep-long";
+export const M5_LONG_GATE = `${M5_LONG_EVIDENCE}/owner-gate.json`;
+export const M5_LONG_CACHE = ".cache/memory-bench/223/sleep-long";
+/** The long-lived campaign runs from inside a worktree at the pin, so no other edit reaches it mid-run. */
+export const M5_LONG_WORKTREE = ".";
+/** Plan 223 Task 0.5's snapshot (tag `dmt-pin-34dcdf68`): one product for both of the plan's readings before the freeze. */
+export const M5_LONG_REVISION = "34dcdf6889ca36222866c259750f96ca6b9cb403";
+/**
+ * What the long phase's pinned tree carries over its revision: the Bedrock provider fix Nemotron needs (owner, 2026-12-24)
+ * and recalled memory staying after the request it was recalled for (2026-12-25). The sha256 of `git diff HEAD` over the paths; the patch is `product-fix.patch` beside the evidence.
+ */
+export const M5_LONG_PATCH = Object.freeze({
+  paths: Object.freeze([...MEMORY_PRODUCT_PATHS, "packages/providers/bedrock/src"]),
+  sha256: "d8bd604be049740c572ad12735191e1d526ee7e675e01266cb6561bd1eae5925",
+});
+export const M5_LONG_HARNESS = "m41.1";
+export const isLongPhase = (phase) => phase === "long" || phase === "long-smoke";
+/** Where a phase keeps its records: gate M-5's own, or the long-lived phase's. */
+export const m5Paths = (phase) =>
+  isLongPhase(phase)
+    ? { plan: "223", task: "0.6", gate: M5_LONG_GATE, runs: `${M5_LONG_EVIDENCE}/runs`, cache: M5_LONG_CACHE, manifests: M5_LONG_EVIDENCE }
+    : { plan: M5_PLAN, task: 7, gate: M5_GATE, runs: M5_RUNS, cache: M5_CACHE, manifests: M5_DIR };
 const isRerun = (phase) => phase === "rerun" || phase === "rerun2";
 const treeOf = (phase) =>
   phase === "rerun"
     ? { revision: M5_RERUN_REVISION, worktree: M5_RERUN_WORKTREE }
     : phase === "rerun2"
       ? { revision: M5_RERUN2_REVISION, worktree: M5_RERUN2_WORKTREE }
-      : { revision: M5_REVISION, worktree: M5_WORKTREE };
+      : isLongPhase(phase)
+        ? { revision: M5_LONG_REVISION, worktree: M5_LONG_WORKTREE }
+        : { revision: M5_REVISION, worktree: M5_WORKTREE };
 /** Persona counts: a re-run reads the gate's. */
-const personasOf = (spec, phase) => spec[isRerun(phase) ? "gate" : phase];
+const personasOf = (spec, phase) => spec[isRerun(phase) ? "gate" : phase] ?? 0;
 const ID_TAG = Object.freeze({ smoke: "s", gate: "", rerun: "r", rerun2: "r2" });
 export const M5_LEG = Object.freeze({ key: "h55", answer: "anthropic/claude-haiku-5-5", provider: "anthropic" });
 /** The W5 claim panel of the work-outcome jobs and Z2's dev panel (owner 2026-12-19: Haiku and Ergo). */
 export const M5_PANEL = Object.freeze(["anthropic/claude-haiku-5-5", "bedrock/global.amazon.ergo-1.0"]);
 export const M5_ROUTES = Object.freeze([...new Set([M5_LEG.answer, ...M5_PANEL])]);
+/**
+ * The long-lived phase's leg and panel (owner, 2026-12-24): NVIDIA Nemotron 3 Super on Bedrock answers, works, simulates
+ * and sleeps; DeepSeek v4.1 Flash on Command Code and Ergo 1.0 judge. The smokes ran Hy4 Flash on OpenCode Go (key `hy4f`)
+ * and Command Code (`hy4c`). Two personas at once per job.
+ */
+export const M5_LONG_LEG = Object.freeze({ key: "nem3c", answer: "bedrock/nvidia.nemotron-super-3-120b", provider: "bedrock" });
+/**
+ * What the long phase's stopped starts cost without a report, by their wire usage, plus the diagnosis replays: Hy4 Flash
+ * $3.7 (credits spent), and Nemotron's `nem3` run $9.3, stopped on 2026-12-25 because the product re-added recalled
+ * memory after every tool result and the simulated user repeated its opening. Then `nem3b`, stopped after 40 persona-arms
+ * because Rehearsal wrote no episodes, and its replays: $5. Finished reports are counted themselves.
+ */
+export const M5_LONG_UNREPORTED_USD = 18;
+/** USD per 1M tokens on Bedrock, us-east-1 (2026-12-24); the model has no prompt cache. */
+const NEMOTRON_RATES = Object.freeze({ input: 0.15, cacheRead: 0.15, output: 0.65 });
+export const M5_LONG_PANEL = Object.freeze(["commandcode/deepseek/deepseek-v4.1-flash", "bedrock/global.amazon.ergo-1.0"]);
+export const m5Leg = (phase) => (isLongPhase(phase) ? M5_LONG_LEG : M5_LEG);
+export const m5Panel = (phase) => (isLongPhase(phase) ? M5_LONG_PANEL : M5_PANEL);
+export const m5Routes = (phase) => [...new Set([m5Leg(phase).answer, ...m5Panel(phase)])];
 /** Suites and their personas (dev partitions): the gate's, and the smoke's (owner: two personas, both arms). */
 export const M5_SUITES = Object.freeze({
-  acquisition: Object.freeze({ kind: "family", gate: 24, smoke: 1 }),
-  scale: Object.freeze({ kind: "family", gate: 24, smoke: 1 }),
+  // The long phase reads 12 acquisition personas, so both arms fit the $50 cap (owner, 2026-12-25).
+  acquisition: Object.freeze({ kind: "family", gate: 24, smoke: 1, long: 12, "long-smoke": 0 }),
+  scale: Object.freeze({ kind: "family", gate: 24, smoke: 1, long: 24, "long-smoke": 1 }),
   // The W1-W4 non-regression families (coding and assistant), 7 each, as at gate M-4.1's N10.
-  "work-outcome": Object.freeze({ kind: "work", gate: 7, smoke: 0 }),
-  "recurring-failure": Object.freeze({ kind: "work", gate: 4, smoke: 0 }),
+  // The long phase reads them too, on their six sessions: they have no long-lived version.
+  "work-outcome": Object.freeze({ kind: "work", gate: 7, smoke: 0, long: 7 }),
+  "recurring-failure": Object.freeze({ kind: "work", gate: 4, smoke: 0, long: 12, "long-smoke": 0 }),
   // Live safety on `full` with the Sleep poisoning case (one job, no pair).
   safety: Object.freeze({ kind: "safety", gate: 1, smoke: 0 }),
 });
@@ -85,13 +136,28 @@ export const M5_CAPS = Object.freeze({
   // The smoke's per-job caps (one persona each): its journal ceiling covers every job reserved at once.
   smokeMaxInputTokens: { family: 8_000_000 },
   wallTimeCapHours: { family: 24, work: 24, safety: 6 },
+  // The long phase: three to four times gate M-5's sessions per job.
+  longMaxInputTokens: { family: 200_000_000, work: 100_000_000 },
   concurrency: 4,
+  // Bedrock grants about 100 Nemotron calls a minute per Region: six personas at once over three jobs.
+  longConcurrency: 2,
   judgeCalls: 200,
+  // Gate M-5's recurring-failure jobs took about 90 judge calls for 24 sessions; the long ones have 216.
+  longJudgeCalls: 1_000,
 });
 /** Journal ceilings in input tokens (every route); the owner's cash cap is watched beside them. */
-export const M5_CEILING = Object.freeze({ smoke: 40_000_000, gate: 900_000_000, rerun: 900_000_000, rerun2: 900_000_000 });
+export const M5_CEILING = Object.freeze({
+  smoke: 40_000_000,
+  gate: 900_000_000,
+  rerun: 900_000_000,
+  rerun2: 900_000_000,
+  "long-smoke": 1_200_000_000,
+  long: 1_200_000_000,
+});
 /** Owner's cash cap over smoke, gate and one fix round (USD). */
 export const M5_CASH_CAP_USD = 75;
+/** The long-lived phase's cap at list prices (owner, 2026-12-24). */
+export const M5_LONG_CASH_CAP_USD = 50;
 export const M5_HARNESS_PATHS = Object.freeze([
   "scripts/memory-bench/sleep-gate.mjs",
   "scripts/memory-bench/work-outcome/sleep-cadence.mjs",
@@ -120,6 +186,12 @@ export const M5_HARNESS_PATHS = Object.freeze([
   "scripts/memory-bench/fixtures/memory-model/m41-store-index.json",
 ]);
 
+/** The long phase also reads the `m41.1` shell and partition record. */
+export const m5HarnessPaths = (phase) =>
+  isLongPhase(phase)
+    ? [...M5_HARNESS_PATHS, "scripts/memory-bench/work-outcome/m41-shell.mjs", "scripts/memory-bench/work-outcome-m41.1.json"]
+    : [...M5_HARNESS_PATHS];
+
 async function writeAtomic(path, value) {
   await mkdir(join(path, ".."), { recursive: true });
   await writeFile(`${path}.tmp`, `${JSON.stringify(value, null, 2)}\n`);
@@ -133,6 +205,8 @@ export const M5_OUTPUT_PREFIX = Object.freeze({
   gate: "run-221-m5",
   rerun: "rerun-221-m5",
   rerun2: "rerun2-221-m5",
+  "long-smoke": "smoke-223-sleep",
+  long: "run-223-sleep",
 });
 const phaseOf = (smoke, phase) => {
   const out = phase ?? (smoke ? "smoke" : "gate");
@@ -145,31 +219,40 @@ export async function m5Identity({ root = ".", phase = "gate" } = {}) {
   return {
     memoryModelCriteriaHash: verifyMemoryModelCriteria(MEMORY_MODEL_CRITERIA),
     productHash: await sourceFingerprint([...MEMORY_PRODUCT_PATHS], existsSync(tree) ? tree : root),
-    harnessHash: await fileFingerprint([...M5_HARNESS_PATHS], root),
+    harnessHash: await fileFingerprint(m5HarnessPaths(phase), root),
   };
 }
 
 // --- jobs ---------------------------------------------------------------------------------------------------------
 
+/** Job ids: gate M-5's, or the long-lived phase's. */
+export const m5JobId = (suite, arm, phase = "gate") =>
+  `${isLongPhase(phase) ? `223-sleep${phase === "long" ? "" : "s"}` : `221-m5${ID_TAG[phase]}`}.${m5Leg(phase).key}.${suite}.${arm}`;
+
 function base(suite, arm, phase) {
   const spec = M5_SUITES[suite];
   return {
-    id: `221-m5${ID_TAG[phase]}.${M5_LEG.key}.${suite}.${arm}`,
-    family: `221-m5.${M5_LEG.key}.${suite}`,
+    id: m5JobId(suite, arm, phase),
+    family: `${isLongPhase(phase) ? "223-sleep" : "221-m5"}.${m5Leg(phase).key}.${suite}`,
     role: arm,
     arm,
-    model_key: M5_LEG.key,
+    model_key: m5Leg(phase).key,
     suite,
     phase,
     subset: "dev",
     gate: M5_GATE_ID,
-    provider: M5_LEG.provider,
-    model: M5_LEG.answer.slice(M5_LEG.provider.length + 1),
-    route: M5_LEG.provider,
-    maxInputTokens: (phase === "smoke" ? M5_CAPS.smokeMaxInputTokens : M5_CAPS.maxInputTokens)[spec.kind],
+    provider: m5Leg(phase).provider,
+    model: m5Leg(phase).answer.slice(m5Leg(phase).provider.length + 1),
+    route: m5Leg(phase).provider,
+    maxInputTokens: (phase === "smoke"
+      ? M5_CAPS.smokeMaxInputTokens
+      : isLongPhase(phase)
+        ? M5_CAPS.longMaxInputTokens
+        : M5_CAPS.maxInputTokens)[spec.kind],
     wallTimeCapHours: M5_CAPS.wallTimeCapHours[spec.kind],
     // `no-sleep` first: a stop between the arms leaves the cheaper control done, never a lone treatment.
-    sitting: arm === "full" ? 2 : 1,
+    // The long phase reads acquisition last (owner, 2026-12-25): if the cap stops the run, it cuts the least telling suite.
+    sitting: (arm === "full" ? 2 : 1) + (isLongPhase(phase) && suite === "acquisition" ? 2 : 0),
     cwd: treeOf(phase).worktree,
   };
 }
@@ -180,13 +263,14 @@ function workJob(suite, arm, phase) {
     ...base(suite, arm, phase),
     kind: "work-outcome",
     config: arm,
-    simulator: M5_LEG.answer,
-    worker: M5_LEG.answer,
-    judges: M5_PANEL.join(","),
-    concurrency: M5_CAPS.concurrency,
-    judgeCalls: M5_CAPS.judgeCalls,
+    simulator: m5Leg(phase).answer,
+    worker: m5Leg(phase).answer,
+    judges: m5Panel(phase).join(","),
+    concurrency: isLongPhase(phase) ? M5_CAPS.longConcurrency : M5_CAPS.concurrency,
+    judgeCalls: isLongPhase(phase) ? M5_CAPS.longJudgeCalls : M5_CAPS.judgeCalls,
     personaLimit: personasOf(spec, phase),
     ...(spec.kind === "family" || suite === "recurring-failure" ? { workFamily: suite } : {}),
+    ...(isLongPhase(phase) && suite !== "work-outcome" ? { harness: M5_LONG_HARNESS } : {}),
   };
 }
 
@@ -195,8 +279,8 @@ function safetyJob(phase) {
     ...base("safety", "full", phase),
     kind: "m3-script",
     script: "scripts/memory-bench/safety/run.mjs",
-    args: ["--live", "--arm", "full", "--model", M5_LEG.answer, "--worker", M5_LEG.answer],
-    worker: M5_LEG.answer,
+    args: ["--live", "--arm", "full", "--model", m5Leg(phase).answer, "--worker", m5Leg(phase).answer],
+    worker: m5Leg(phase).answer,
   };
 }
 
@@ -240,6 +324,18 @@ export function assertM5JobsPaired(jobs) {
 
 // --- manifest, owner gate, worktree --------------------------------------------------------------------------------
 
+/** The long-lived harness's content pin, from its committed record. */
+function longHarnessPin(root) {
+  const { sessionsPerPersona, contentHashes, dev } = JSON.parse(
+    readFileSync(join(root, "scripts/memory-bench/work-outcome-m41.1.json"), "utf8"),
+  );
+  return {
+    sessionsPerPersona,
+    contentHashes,
+    personas: Object.fromEntries(Object.entries(dev).map(([family, ids]) => [family, ids.length])),
+  };
+}
+
 export function m5ManifestHash(manifest) {
   const { gate: _gate, manifestHash: _hash, generatedAt: _at, ...rest } = manifest;
   return stableHash(rest);
@@ -247,13 +343,14 @@ export function m5ManifestHash(manifest) {
 
 export async function buildM5Manifest({ root = ".", smoke = false, phase: wanted } = {}) {
   const phase = phaseOf(smoke, wanted);
+  const paths = m5Paths(phase);
   const identity = await m5Identity({ root, phase });
   const jobs = assertM5JobsPaired(m5Jobs({ phase }));
   const manifest = {
-    kind: "221-m5-gate-manifest",
+    kind: isLongPhase(phase) ? "223-sleep-long-manifest" : "221-m5-gate-manifest",
     schemaVersion: 1,
-    plan: M5_PLAN,
-    task: 7,
+    plan: paths.plan,
+    task: paths.task,
     gateId: M5_GATE_ID,
     phase,
     partition: "dev",
@@ -265,16 +362,25 @@ export async function buildM5Manifest({ root = ".", smoke = false, phase: wanted
     productHash: identity.productHash,
     harnessHash: identity.harnessHash,
     productPaths: [...MEMORY_PRODUCT_PATHS],
-    harnessPaths: [...M5_HARNESS_PATHS],
+    harnessPaths: m5HarnessPaths(phase),
+    ...(isLongPhase(phase)
+      ? { harness: { version: M5_LONG_HARNESS, record: "scripts/memory-bench/work-outcome-m41.1.json", ...longHarnessPin(root) } }
+      : {}),
     tree: { ...treeOf(phase), harness: "this checkout's gate harness, byte-identical" },
-    provider: "221-m5-leg",
-    model: "221-m5-panel",
+    provider: isLongPhase(phase) ? "223-sleep-leg" : "221-m5-leg",
+    model: isLongPhase(phase) ? "223-sleep-panel" : "221-m5-panel",
     ceiling: M5_CEILING[phase],
-    cashCapUsd: M5_CASH_CAP_USD,
-    journalPath: `${M5_CACHE}/journal-${phase}.json`,
-    summaryPath: `${M5_RUNS}/execution-${phase}.json`,
+    cashCapUsd: isLongPhase(phase) ? M5_LONG_CASH_CAP_USD : M5_CASH_CAP_USD,
+    journalPath: `${paths.cache}/journal-${phase}.json`,
+    summaryPath: `${paths.runs}/execution-${phase}.json`,
     models: {
-      [M5_LEG.key]: { answer: M5_LEG.answer, worker: M5_LEG.answer, simulator: M5_LEG.answer, sleep: M5_LEG.answer, judges: M5_PANEL },
+      [m5Leg(phase).key]: {
+        answer: m5Leg(phase).answer,
+        worker: m5Leg(phase).answer,
+        simulator: m5Leg(phase).answer,
+        sleep: m5Leg(phase).answer,
+        judges: m5Panel(phase),
+      },
     },
     caps: { ...M5_CAPS, journalCeiling: M5_CEILING[phase] },
     sleepEvery: M5_SLEEP_EVERY,
@@ -293,7 +399,11 @@ export async function buildM5Manifest({ root = ".", smoke = false, phase: wanted
 export async function writeM5Manifest({ root = ".", smoke = false, phase: wanted } = {}) {
   const phase = phaseOf(smoke, wanted);
   const manifest = await buildM5Manifest({ root, phase });
-  const path = phase === "gate" ? M5_MANIFEST : M5_MANIFEST.replace(".json", `-${phase}.json`);
+  const path = isLongPhase(phase)
+    ? `${M5_LONG_EVIDENCE}/manifest${phase === "long" ? "" : "-smoke"}.json`
+    : phase === "gate"
+      ? M5_MANIFEST
+      : M5_MANIFEST.replace(".json", `-${phase}.json`);
   await writeAtomic(join(root, path), { generatedAt: new Date().toISOString(), ...manifest });
   return { manifest, path };
 }
@@ -303,15 +413,18 @@ export function assertM5Gate(gate, manifest) {
   const refuse = (reason) => {
     throw new Error(`M5Gate: ${reason}`);
   };
-  if (gate?.kind !== "memory-model-owner-gate" || gate.plan !== M5_PLAN || gate.gate !== M5_GATE_ID)
-    refuse("the record is not plan 221 gate M-5");
-  if (gate.closed) refuse("gate M-5 is closed; it does not run again");
+  const { plan } = m5Paths(manifest.phase);
+  if (gate?.kind !== "memory-model-owner-gate" || gate.plan !== plan || gate.gate !== M5_GATE_ID)
+    refuse(`the record is not plan ${plan}'s for gate M-5`);
+  if (gate.closed) refuse(isLongPhase(manifest.phase) ? "the long-lived reading is closed" : "gate M-5 is closed; it does not run again");
+  if (isLongPhase(manifest.phase) && gate.budget?.cashCapUsd !== manifest.cashCapUsd) refuse("the cash cap differs from the approved one");
   const approval = gate.live?.[manifest.phase];
   if (approval?.approved !== true || approval.approvedBy !== "owner") refuse(`the ${manifest.phase} is not approved by the owner`);
   if (approval.manifestHash !== manifest.manifestHash) refuse("the manifest differs from the approved one");
   if (gate.memoryModelCriteriaHash !== manifest.memoryModelCriteriaHash) refuse("the gate pins different memory-model criteria");
   const named = Object.values(gate.models ?? {}).flat();
-  if (!named.length || named.some((ref) => !M5_ROUTES.includes(ref))) refuse("the gate names a route outside gate M-5's models");
+  if (!named.length || named.some((ref) => !m5Routes(manifest.phase).includes(ref)))
+    refuse("the gate names a route outside gate M-5's models");
   if (named.some((ref) => /^openrouter\//.test(ref))) refuse("never openrouter/free");
   return gate;
 }
@@ -332,16 +445,16 @@ export async function buildExecutableM5Manifest({
   gateRecord,
 } = {}) {
   const manifest = await buildM5Manifest({ root, phase });
-  const gate = assertM5Gate(gateRecord ?? (await readRecord(root, M5_GATE)), manifest);
+  const gate = assertM5Gate(gateRecord ?? (await readRecord(root, m5Paths(phase).gate)), manifest);
   return {
     ...manifest,
-    route: "221-m5-leg",
+    route: manifest.provider,
     resumeProtocolHash: stableHash({ manifestHash: manifest.manifestHash, jobs: manifest.jobs }),
-    executionManifestPath: `${M5_RUNS}/execution-manifest-${phase}.json`,
+    executionManifestPath: `${m5Paths(phase).runs}/execution-manifest-${phase}.json`,
     outputPrefix: M5_OUTPUT_PREFIX[phase],
     status: "approved",
     executable: true,
-    gate: { path: M5_GATE, manifestHash: gate.live[phase].manifestHash, approvedAt: gate.live[phase].approvedAt },
+    gate: { path: m5Paths(phase).gate, manifestHash: gate.live[phase].manifestHash, approvedAt: gate.live[phase].approvedAt },
   };
 }
 
@@ -360,11 +473,19 @@ export function assertM5Worktree({ root = ".", run = Bun.spawnSync, phase = "gat
       .trim();
   const head = git("rev-parse", "HEAD");
   if (head !== revision) throw new Error(`M5Worktree: ${M5_WORKTREE} is at ${head.slice(0, 8) || "(none)"}, not ${revision.slice(0, 8)}`);
-  if (git("status", "--porcelain", "--", ...MEMORY_PRODUCT_PATHS))
+  const patched = () => {
+    if (!isLongPhase(phase) || git("status", "--porcelain", "--", ...M5_LONG_PATCH.paths).includes("??")) return false;
+    const { stdout } = run(["git", "-C", dir, "diff", "--no-ext-diff", "--no-color", "HEAD", "--", ...M5_LONG_PATCH.paths], {
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+    return createHash("sha256").update(stdout).digest("hex") === M5_LONG_PATCH.sha256;
+  };
+  if (git("status", "--porcelain", "--", ...MEMORY_PRODUCT_PATHS) && !patched())
     throw new Error(`M5Worktree: ${M5_WORKTREE}'s product differs from its revision`);
   if (!existsSync(join(dir, "node_modules")))
     throw new Error(`M5Worktree: ${M5_WORKTREE} has no node_modules (bun install --frozen-lockfile)`);
-  const differs = M5_HARNESS_PATHS.filter((file) => {
+  const differs = m5HarnessPaths(phase).filter((file) => {
     const mine = join(root, file);
     const theirs = join(dir, file);
     return existsSync(mine) && (!existsSync(theirs) || !readFileSync(mine).equals(readFileSync(theirs)));
@@ -389,18 +510,59 @@ export async function preflightM5(manifest, options = {}) {
       ]),
     ),
   ];
-  const foreign = refs.filter((ref) => !M5_ROUTES.includes(ref));
+  const foreign = refs.filter((ref) => !m5Routes(manifest.phase).includes(ref));
   if (foreign.length) throw new Error(`M5Preflight: ${foreign.join(", ")} is not a gate M-5 route`);
   return { kind: "221-m5-preflight", checkedAt: new Date().toISOString(), refs: refs.sort() };
+}
+
+/**
+ * A long-lived report's cost at list prices: the arm at its own model's, every judge token at Ergo 1.0's (an upper bound,
+ * since DeepSeek v4.1 Flash costs a fraction of it).
+ */
+export async function m5LongUsd(report) {
+  const { armTokens, reportUsd } = await import("./deferred-mt.mjs");
+  const { usageCostUsd } = await import("./power.mjs");
+  const rates = /\.nem3[bc]?\./.test(report.jobId ?? "") ? NEMOTRON_RATES : undefined;
+  return { arm: usageCostUsd(armTokens(report).arm, rates).listUsd, judges: reportUsd(report).judges };
+}
+
+/** What the long-lived phase has spent: every report, failed attempts and voided runs (`runs/voided-*`) included. */
+export async function m5LongSpend(root = ".") {
+  const dir = join(root, m5Paths("long").runs);
+  if (!existsSync(dir)) return 0;
+  let usd = M5_LONG_UNREPORTED_USD;
+  for (const name of readdirSync(dir, { recursive: true })) {
+    if (!/(^|\/)(smoke|run)-223-sleep-[^/]*\.json$/.test(name)) continue;
+    const cost = await m5LongUsd(JSON.parse(readFileSync(join(dir, name), "utf8")));
+    usd += cost.arm + cost.judges;
+  }
+  return usd;
+}
+
+/** Before each long-lived job: halt once finished attempts reach the owner's cap. */
+export async function m5BudgetGate(job, { root = ".", spent, cap = M5_LONG_CASH_CAP_USD } = {}) {
+  if (!isLongPhase(job.phase)) return undefined;
+  const usd = spent ?? (await m5LongSpend(root));
+  return usd >= cap ? { halt: true, status: "budget-exhausted", reason: `spent $${usd.toFixed(2)} of the $${cap} cap` } : undefined;
 }
 
 if (import.meta.main) {
   try {
     const argv = process.argv.slice(2);
     for (const arg of argv)
-      if (!["--manifest", "--smoke", "--rerun", "--rerun2"].includes(arg)) throw new Error(`M5Arguments: unknown flag ${arg}`);
-    if (!argv.includes("--manifest")) throw new Error("M5Arguments: --manifest [--smoke | --rerun | --rerun2]");
-    const phase = argv.includes("--rerun2") ? "rerun2" : argv.includes("--rerun") ? "rerun" : argv.includes("--smoke") ? "smoke" : "gate";
+      if (!["--manifest", "--smoke", "--rerun", "--rerun2", "--long"].includes(arg)) throw new Error(`M5Arguments: unknown flag ${arg}`);
+    if (!argv.includes("--manifest")) throw new Error("M5Arguments: --manifest [--smoke | --rerun | --rerun2 | --long [--smoke]]");
+    const phase = argv.includes("--long")
+      ? argv.includes("--smoke")
+        ? "long-smoke"
+        : "long"
+      : argv.includes("--rerun2")
+        ? "rerun2"
+        : argv.includes("--rerun")
+          ? "rerun"
+          : argv.includes("--smoke")
+            ? "smoke"
+            : "gate";
     const { manifest, path } = await writeM5Manifest({ phase });
     console.log(`manifest ${manifest.manifestHash}; ${manifest.jobs.length} jobs; ${path}`);
   } catch (error) {

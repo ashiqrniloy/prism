@@ -18,6 +18,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buildOntologyManifest, ontologyTwin } from "./campaign.mjs";
 import { stableHash } from "./journal.mjs";
+import { ONTOLOGY_RERUN_SETTLE_MS } from "./ontology-arm.mjs";
 import { ROBUSTNESS_PARTITIONS, THREE_TIER_CRITERIA } from "./robustness.mjs";
 import { isFreeBenchmarkModel } from "./run.mjs";
 import { readKiloFreePanel, readOpenRouterKeyTier } from "./task5-execute.mjs";
@@ -547,4 +548,502 @@ export async function writeScreen208Manifest({ root = ".", path = join(root, SCR
   await mkdir(join(root, SCREEN208_EVIDENCE), { recursive: true });
   await writeFile(path, `${JSON.stringify({ generatedAt: new Date().toISOString(), ...manifest }, null, 2)}\n`);
   return manifest;
+}
+
+/* ------------------------------------------------------------------------------------------------------------------ */
+/* Plan 222 Task 3: gate K-1, the wiki's development screen over the final long-term memory.                          */
+/* ------------------------------------------------------------------------------------------------------------------ */
+
+export const SCREEN222_PLAN = 222;
+export const SCREEN222_TASK = 3;
+export const SCREEN222_GATE_ID = "K-1";
+export const SCREEN222_EVIDENCE = "docs/_evidence/memory-bench/222/screen";
+export const SCREEN222_GATE = "docs/_evidence/memory-bench/222/gates/owner-gate-k1.json";
+export const SCREEN222_MANIFEST = `${SCREEN222_EVIDENCE}/development-screen-manifest.json`;
+export const SCREEN222_EXECUTION_MANIFEST = `${SCREEN222_EVIDENCE}/execution-manifest.json`;
+export const SCREEN222_SUMMARY = `${SCREEN222_EVIDENCE}/execution-run.json`;
+export const SCREEN222_JOURNAL = ".cache/memory-bench/222/screen/journal.json";
+export const SCREEN222_LOGS = ".cache/memory-bench/222/screen/logs";
+export const SCREEN222_OUTPUT_PREFIX = "run-222-k1";
+export const SCREEN222_CLAIMS = ".cache/memory-bench/222/ontology-claims";
+/** Plan 222 Tasks 6-7: isolated post-fix K-1 rerun directories, arms, warm-up and settle bound. */
+export const SCREEN222_RERUN_EVIDENCE = "docs/_evidence/memory-bench/222/screen-rerun";
+export const SCREEN222_RERUN_MANIFEST = `${SCREEN222_RERUN_EVIDENCE}/development-screen-manifest.json`;
+export const SCREEN222_RERUN_EXECUTION_MANIFEST = `${SCREEN222_RERUN_EVIDENCE}/execution-manifest.json`;
+export const SCREEN222_RERUN_PREFLIGHT = `${SCREEN222_RERUN_EVIDENCE}/preflight.json`;
+export const SCREEN222_RERUN_SUMMARY = `${SCREEN222_RERUN_EVIDENCE}/execution-run.json`;
+export const SCREEN222_RERUN_JOURNAL = ".cache/memory-bench/222/k1-rerun/journal.json";
+export const SCREEN222_RERUN_LOGS = ".cache/memory-bench/222/k1-rerun/logs";
+export const SCREEN222_RERUN_OUTPUT_PREFIX = "run-222-k1-rerun";
+export const SCREEN222_RERUN_CLAIMS = ".cache/memory-bench/222/k1-rerun/ontology-claims";
+/** Two warm-up questions per cluster so `coReadClusters` (`minCoReads = 2`) has >= 2 distinct answering turns. */
+export const SCREEN222_RERUN_WARMUP = 2;
+export const SCREEN222_PARTITION = "dev";
+export const SCREEN222_CALIBRATION = "docs/_evidence/memory-bench/222/audit/claim-calibration.json";
+export const SCREEN222_MODELS = Object.freeze([
+  {
+    key: "ltm",
+    provider: "opencode-go",
+    model: "deepseek-v4.1-flash",
+    family: "deepseek",
+    small: false,
+    paid: true,
+    // OpenCode Go catalog 2026-12-21 (USD per MTok); judges are priced as Claude Sonnet 5.5 in the report bound.
+    usdPerMillion: { input: 0.15, output: 0.6, cacheRead: 0.003 },
+  },
+]);
+export const SCREEN222_JUDGES = Object.freeze(["anthropic/claude-sonnet-5-5", "bedrock/global.amazon.ergo-1.0"]);
+export const SCREEN222_SUITES = Object.freeze(["memoryagentbench-cr", "locomo"]);
+/** Owner amendment (plan 219.3 Task 2, closed 2026-12-05): every dense switch is off and no dense arm runs. */
+export const SCREEN222_DENSE = Object.freeze({
+  policy: "every ltm.retrieval.dense.* switch is off (the dense leg was closed on 2026-12-05; retrieval is lexical)",
+  switches: Object.freeze([]),
+});
+/** Plan 218.1's deferred replacement suite: not adopted by the owner (MemoryArena dropped 2026-12-08). */
+export const SCREEN222_MISSING_SUITES = Object.freeze([
+  { suite: "memoryarena", reason: "not adopted (owner, 2026-11-12 deferred; dropped 2026-12-08 in plan 220.1 Task 10)" },
+]);
+/**
+ * The arms moved from plan 210 wave 3 and re-expressed for the wiki outside memory. `ltm` plays P and `ltm+wiki`
+ * plays P+O; the leave-one-outs remove one trigger or the wiki's passive pointer. `concept-prior-loo` no longer
+ * applies (LTM recall has no concept prior after plan 216 Task 3) and is recorded apart.
+ */
+export const SCREEN222_ARMS = Object.freeze([
+  { id: "ltm", ontology: false, ablate: [], role: "base" },
+  { id: "ltm+wiki", ontology: true, ablate: [], role: "reference" },
+  {
+    id: "trigger-co-read-loo",
+    ontology: true,
+    ablate: ['wiki.consolidate.triggers=["accumulation","repair"]'],
+    role: "loo",
+    base: "ltm+wiki",
+    feature: "ontology.trigger.co-read",
+  },
+  {
+    id: "trigger-accumulation-loo",
+    ontology: true,
+    ablate: ['wiki.consolidate.triggers=["co-read","repair"]'],
+    role: "loo",
+    base: "ltm+wiki",
+    feature: "ontology.trigger.accumulation",
+  },
+  {
+    id: "concept-pointer-loo",
+    ontology: true,
+    ablate: ["ontology.pointer=off"],
+    role: "loo",
+    base: "ltm+wiki",
+    feature: "ontology.passive-pointer",
+  },
+]);
+export const SCREEN222_NOT_APPLICABLE = Object.freeze([
+  {
+    id: "concept-prior-loo",
+    feature: "ontology.concept-prior",
+    reason: "LTM recall has no concept prior after plan 216 Task 3; the wiki has no prior to leave out",
+  },
+]);
+/**
+ * Plan 222 Task 6 (H4): K-1 rerun arms. Non-series arms (`ltm`, `ltm+wiki`, `concept-pointer-loo`) stay paired on full
+ * dev cohorts; trigger LOOs (`trigger-co-read-loo`, `trigger-accumulation-loo`) run with series warm-up (`warmup: 2`,
+ * matching the wiki's `minCoReads = 2`) paired against a matching `ltm+wiki-series` reference arm.
+ */
+export const SCREEN222_RERUN_ARMS = Object.freeze([
+  { id: "ltm", ontology: false, ablate: [], role: "base" },
+  { id: "ltm+wiki", ontology: true, ablate: [], role: "reference" },
+  {
+    id: "concept-pointer-loo",
+    ontology: true,
+    ablate: ["ontology.pointer=off"],
+    role: "loo",
+    base: "ltm+wiki",
+    feature: "ontology.passive-pointer",
+  },
+  {
+    id: "ltm+wiki-series",
+    ontology: true,
+    ablate: [],
+    role: "series-reference",
+    series: true,
+    warmup: SCREEN222_RERUN_WARMUP,
+  },
+  {
+    id: "trigger-co-read-loo",
+    ontology: true,
+    ablate: ['wiki.consolidate.triggers=["accumulation","repair"]'],
+    role: "loo",
+    base: "ltm+wiki-series",
+    feature: "ontology.trigger.co-read",
+    series: true,
+    warmup: SCREEN222_RERUN_WARMUP,
+  },
+  {
+    id: "trigger-accumulation-loo",
+    ontology: true,
+    ablate: ['wiki.consolidate.triggers=["co-read","repair"]'],
+    role: "loo",
+    base: "ltm+wiki-series",
+    feature: "ontology.trigger.accumulation",
+    series: true,
+    warmup: SCREEN222_RERUN_WARMUP,
+  },
+]);
+/** O8's work-outcome arms (plan 208 O8's P+W+O against P+W), on the same 14-persona balanced prefix. */
+export const SCREEN222_WORK_ARMS = Object.freeze([
+  { id: "P+W", workArm: "P+W", role: "base", mapsTo: "ltm" },
+  { id: "P+W+O", workArm: "P+W+O", role: "reference", mapsTo: "ltm+wiki" },
+]);
+/** Readable dev caps; the gate record carries the same numbers before any run. */
+export const SCREEN222_CAPS = Object.freeze({
+  maxInputTokens: 25_000_000,
+  maxOutputTokens: 8192,
+  locomoMaxQuestions: 4,
+  wallTimeCapHours: { "memoryagentbench-cr": 12, locomo: 24, "work-outcome": 12 },
+  concurrency: 4,
+  workConcurrency: 4,
+  workPersonaLimit: 7,
+  workJudgeCalls: 600,
+  workMaxInputTokens: 30_000_000,
+});
+/** Post-fix K-1 rerun caps: full dev LoCoMo cohort (60 questions), 300 s settle bound, and series warm-up. */
+export const SCREEN222_RERUN_CAPS = Object.freeze({
+  ...SCREEN222_CAPS,
+  locomoMaxQuestions: null,
+  ontologySettleMs: ONTOLOGY_RERUN_SETTLE_MS,
+  seriesWarmup: SCREEN222_RERUN_WARMUP,
+});
+
+export function screen222Phase(rerun = false) {
+  if (rerun) {
+    return {
+      rerun: true,
+      gateKey: "task3_rerun",
+      task: 7,
+      evidence: SCREEN222_RERUN_EVIDENCE,
+      manifestPath: SCREEN222_RERUN_MANIFEST,
+      executionManifestPath: SCREEN222_RERUN_EXECUTION_MANIFEST,
+      preflightPath: SCREEN222_RERUN_PREFLIGHT,
+      summaryPath: SCREEN222_RERUN_SUMMARY,
+      journalPath: SCREEN222_RERUN_JOURNAL,
+      logsDir: SCREEN222_RERUN_LOGS,
+      cacheDir: ".cache/memory-bench/222/k1-rerun",
+      claimsDir: SCREEN222_RERUN_CLAIMS,
+      outputPrefix: SCREEN222_RERUN_OUTPUT_PREFIX,
+      arms: SCREEN222_RERUN_ARMS,
+      caps: SCREEN222_RERUN_CAPS,
+    };
+  }
+  return {
+    rerun: false,
+    gateKey: "task3",
+    task: SCREEN222_TASK,
+    evidence: SCREEN222_EVIDENCE,
+    manifestPath: SCREEN222_MANIFEST,
+    executionManifestPath: SCREEN222_EXECUTION_MANIFEST,
+    preflightPath: `${SCREEN222_EVIDENCE}/preflight.json`,
+    summaryPath: SCREEN222_SUMMARY,
+    journalPath: SCREEN222_JOURNAL,
+    logsDir: SCREEN222_LOGS,
+    cacheDir: ".cache/memory-bench/222/screen",
+    claimsDir: SCREEN222_CLAIMS,
+    outputPrefix: SCREEN222_OUTPUT_PREFIX,
+    arms: SCREEN222_ARMS,
+    caps: SCREEN222_CAPS,
+  };
+}
+
+/** The ontology arm pair and leave-one-outs on the two adopted suites; the work-outcome jobs are O8. */
+export function screen222OntologyJobId(arm, suite) {
+  return `222-screen.${arm.id}.${suite}`;
+}
+
+export function screen222Job({ model = SCREEN222_MODELS[0], arm, suite, rerun = false, settleMs } = {}) {
+  const phase = screen222Phase(rerun);
+  const caps = phase.caps;
+  const resolvedSettleMs = settleMs ?? caps.ontologySettleMs;
+  const base = {
+    id: screen222OntologyJobId(arm, suite),
+    family: `222-screen.${arm.id}`,
+    role: arm.role,
+    arm: arm.id,
+    suite,
+    subset: SCREEN222_PARTITION,
+    config: "ltm-x-tools",
+    provider: model.provider,
+    model: model.model,
+    judges: SCREEN222_JUDGES.join(","),
+    judgeText: true,
+    judgeProtocol: "plain-text-v1",
+    labelInjections: "off",
+    maxInputTokens: caps.maxInputTokens,
+    maxOutputTokens: caps.maxOutputTokens,
+    maxAttempts: 2,
+    concurrency: caps.concurrency,
+    wallTimeCapHours: caps.wallTimeCapHours[suite],
+    freeOnly: false,
+    freeProductOnly: false,
+    boundedWire: true,
+    finalTurnAnswer: true,
+    ...(arm.series ? {} : { interleaveAbilities: true }),
+    ...(suite === "locomo" && Number.isSafeInteger(caps.locomoMaxQuestions) ? { maxQuestions: caps.locomoMaxQuestions } : {}),
+    answersDir: `${phase.cacheDir}/${model.key}/${arm.id}/${suite}/answers`,
+    judgeCacheDir: `${phase.cacheDir}/${model.key}/${arm.id}/${suite}/judge`,
+    ...(arm.ablate?.length ? { ablate: [...arm.ablate] } : {}),
+  };
+  if (!arm.ontology) return base;
+  return {
+    ...ontologyTwin(base, { arm: arm.id }),
+    id: base.id,
+    family: base.family,
+    answersDir: base.answersDir,
+    judgeCacheDir: base.judgeCacheDir,
+    ontologyClaimsDir: phase.claimsDir,
+    ...(resolvedSettleMs ? { ontologySettleMs: resolvedSettleMs } : {}),
+    ...(arm.series ? { warmup: arm.warmup ?? caps.seriesWarmup } : {}),
+  };
+}
+
+export function screen222WorkJob({ model = SCREEN222_MODELS[0], arm, rerun = false } = {}) {
+  const caps = screen222Phase(rerun).caps;
+  return {
+    id: `222-screen.work.${arm.id}`,
+    family: "222-screen.work",
+    role: arm.role,
+    arm: arm.workArm,
+    mapsTo: arm.mapsTo,
+    kind: "work-outcome",
+    suite: "work-outcome",
+    config: arm.workArm,
+    subset: SCREEN222_PARTITION,
+    provider: model.provider,
+    model: model.model,
+    simulator: `${model.provider}/${model.model}`,
+    judges: SCREEN222_JUDGES.join(","),
+    gate: SCREEN222_GATE_ID,
+    personaLimit: caps.workPersonaLimit,
+    concurrency: caps.workConcurrency,
+    judgeCalls: caps.workJudgeCalls,
+    maxInputTokens: caps.workMaxInputTokens,
+    wallTimeCapHours: caps.wallTimeCapHours["work-outcome"],
+    maxOutputTokens: caps.maxOutputTokens,
+    freeOnly: false,
+  };
+}
+
+export function screen222Jobs({ rerun = false, settleMs } = {}) {
+  const phase = screen222Phase(rerun);
+  return [
+    ...SCREEN222_SUITES.flatMap((suite) => phase.arms.map((arm) => screen222Job({ arm, suite, rerun, settleMs }))),
+    ...SCREEN222_WORK_ARMS.map((arm) => screen222WorkJob({ arm, rerun })),
+  ];
+}
+
+export function assertScreen222Partition(partition) {
+  if (partition !== SCREEN222_PARTITION)
+    throw new Error(
+      `Screen222Partition: plan 222 reads the ${SCREEN222_PARTITION} partition only; ${partition ?? "(none)"} belongs to gate A`,
+    );
+  return partition;
+}
+
+export function assertScreen222Jobs(jobs, { rerun = false } = {}) {
+  const phase = screen222Phase(rerun);
+  const models = new Set(SCREEN222_MODELS.map((model) => `${model.provider}/${model.model}`));
+  for (const job of jobs) {
+    if (job.subset !== SCREEN222_PARTITION || ROBUSTNESS_PARTITIONS.filter((name) => name.startsWith("heldout")).includes(job.subset))
+      throw new Error(`Screen222Partition: ${job.id} reads ${job.subset}; plan 222 reads ${SCREEN222_PARTITION} only`);
+    if (!models.has(`${job.provider}/${job.model}`))
+      throw new Error(`Screen222Billing: ${job.id} does not use an owner-approved answer model`);
+    if (job.kind === "work-outcome") {
+      if (!SCREEN222_WORK_ARMS.some((arm) => arm.workArm === job.arm))
+        throw new Error(`Screen222Arms: ${job.id} is not an O8 work-outcome arm`);
+      continue;
+    }
+    if (!phase.arms.some((arm) => arm.id === job.arm && Boolean(arm.ontology) === Boolean(job.ontology)))
+      throw new Error(`Screen222Arms: ${job.id} is not a K-1 ontology arm`);
+    if (job.ablate?.some((spec) => /^ltm\.retrieval\.dense\./.test(spec)))
+      throw new Error(`Screen222Dense: ${job.id} names a dense switch; every dense switch is off`);
+  }
+  return jobs;
+}
+
+export function screen222Cohort() {
+  return Object.fromEntries(
+    SCREEN222_SUITES.map((suite) => [
+      suite,
+      { partition: SCREEN222_PARTITION, partitionIdsHash: THREE_TIER_CRITERIA.pins.partitionIdsHash[suite] },
+    ]),
+  );
+}
+
+export function screen222ManifestHash(manifest) {
+  const { gate: _gate, manifestHash: _hash, generatedAt: _at, ...rest } = manifest;
+  return stableHash(rest);
+}
+
+export async function buildScreen222Manifest({ root = ".", rerun = false, settleMs } = {}) {
+  const phase = screen222Phase(rerun);
+  const jobs = assertScreen222Jobs(screen222Jobs({ rerun, settleMs }), { rerun });
+  const manifest = await buildOntologyManifest({
+    root,
+    jobs,
+    ...{
+      schemaVersion: 1,
+      kind: "222-k1-manifest",
+      plan: SCREEN222_PLAN,
+      task: phase.task,
+      gateId: SCREEN222_GATE_ID,
+      partition: SCREEN222_PARTITION,
+      status: "proposal",
+      executable: false,
+      provider: "opencode-go",
+      model: "k1-panel",
+      ceiling: 360_000_000,
+      journalPath: phase.journalPath,
+      summaryPath: phase.summaryPath,
+      models: {
+        answers: SCREEN222_MODELS.map((model) => `${model.provider}/${model.model}`),
+        judges: [...SCREEN222_JUDGES],
+        curator: "agent-own (the wiki curates on the arm's answer route, opencode-go/deepseek-v4.1-flash)",
+        families: { answers: SCREEN222_MODELS.map((model) => model.family), judges: ["claude", "bedrock"] },
+        judgesDoNotAnswer: true,
+      },
+      billing: {
+        mode: "owner-gate",
+        provider: "opencode-go",
+        paidAnswers: SCREEN222_MODELS.map((model) => `${model.provider}/${model.model}`),
+        paidJudges: [...SCREEN222_JUDGES],
+        paidFallbacks: [],
+        task2ShareUsd: 10,
+        task3CapUsd: 60,
+      },
+      arms: phase.arms.map((arm) => arm.id),
+      notApplicable: [...SCREEN222_NOT_APPLICABLE],
+      workArms: SCREEN222_WORK_ARMS.map((arm) => ({ id: arm.id, workArm: arm.workArm, mapsTo: arm.mapsTo })),
+      dense: { ...SCREEN222_DENSE, switches: [...SCREEN222_DENSE.switches] },
+      missingSuites: [...SCREEN222_MISSING_SUITES],
+      cohort: screen222Cohort(),
+      caps: structuredClone(phase.caps),
+      comparisons: {
+        benefit: "ltm+wiki against ltm, paired per question, O1, O2, O5, O7",
+        triggers: rerun
+          ? "trigger-co-read-loo and trigger-accumulation-loo against ltm+wiki-series (series warm-up), paired per question"
+          : "trigger-co-read-loo and trigger-accumulation-loo against ltm+wiki, paired per question",
+        pointer: "concept-pointer-loo against ltm+wiki, paired per question",
+        claimSupport: "ontology-audit.mjs over ltm+wiki bundles, 200 claims per group, on the calibrated panel (O3)",
+        safety: "safety/run.mjs --ontology over the shipped wiki path (O4)",
+        workOutcomes: "P+W+O against P+W on both work-outcome families (O8)",
+      },
+      notScreened: [
+        { criteria: ["O6"], reason: "K-1 runs no coding+wiki arm (plan 222 Task 3 arms); O6 reports missing" },
+        {
+          criteria: ["O1", "O7"],
+          reason: "one owner-approved answer model; O1's two-model/two-provider rule and O7's small slot cannot be met",
+        },
+        { criteria: ["MemoryArena"], reason: SCREEN222_MISSING_SUITES[0].reason },
+      ],
+      claimsDir: phase.claimsDir,
+      calibration: SCREEN222_CALIBRATION,
+      concurrency: { concurrency: 1 },
+      results: [],
+    },
+  });
+  manifest.manifestHash = screen222ManifestHash(manifest);
+  return manifest;
+}
+
+export async function writeScreen222Manifest({ root = ".", rerun = false, path } = {}) {
+  const phase = screen222Phase(rerun);
+  const manifest = await buildScreen222Manifest({ root, rerun });
+  const target = path ?? join(root, phase.manifestPath);
+  await mkdir(join(root, phase.evidence), { recursive: true });
+  await writeFile(target, `${JSON.stringify({ generatedAt: new Date().toISOString(), ...manifest }, null, 2)}\n`);
+  return manifest;
+}
+
+export async function readScreen222Gate({ root = "." } = {}) {
+  const path = join(root, SCREEN222_GATE);
+  if (!existsSync(path))
+    throw new Error(`Screen222Gate: no gate record at ${SCREEN222_GATE}; the owner approves gate K-1 before any paid call`);
+  return JSON.parse(await readFile(path, "utf8"));
+}
+
+/** The gate record the owner's approval of Task 3 (or Task 7 rerun) is written to. Pure: checks, never writes. */
+export function assertScreen222Gate(gate, manifest, { rerun = false } = {}) {
+  const phase = screen222Phase(rerun);
+  const label = rerun ? "Task 7 rerun" : "Task 3";
+  const refuse = (reason) => {
+    throw new Error(`Screen222Gate: ${reason}`);
+  };
+  if (!gate || typeof gate !== "object") refuse("no gate record");
+  if (gate.kind !== "memory-model-owner-gate" || String(gate.plan) !== String(SCREEN222_PLAN) || gate.gate !== SCREEN222_GATE_ID)
+    refuse(`the record is not plan 222 gate ${SCREEN222_GATE_ID}`);
+  const task = gate[phase.gateKey];
+  if (task?.approved !== true || task.approvedBy !== "owner") refuse(`${label} is not approved by the owner`);
+  if (typeof task.text !== "string" || !task.text.trim()) refuse(`the ${label} approval carries no owner text`);
+  if (task.manifestHash !== manifest.manifestHash)
+    refuse("the manifest differs from the approved one; a changed manifest is a refusal, not a re-approval");
+  if (!(Number(task.shareUsd) > 0) || !(Number(gate.budget?.cashCapUsd) > 0)) refuse(`the ${label} share or gate cash cap is missing`);
+  const answers = SCREEN222_MODELS.map((model) => `${model.provider}/${model.model}`);
+  if (JSON.stringify(task.models?.answers ?? []) !== JSON.stringify(answers) || gate.models?.answer !== answers[0])
+    refuse(`the ${label} answer model is not the one in the record`);
+  if (
+    JSON.stringify(task.models?.judges ?? []) !== JSON.stringify([...SCREEN222_JUDGES]) ||
+    JSON.stringify(gate.models?.judges ?? []) !== JSON.stringify([...SCREEN222_JUDGES])
+  )
+    refuse(`the ${label} judge panel is not the one in the record`);
+  if (JSON.stringify(task.arms ?? []) !== JSON.stringify(phase.arms.map((arm) => arm.id)))
+    refuse(`the ${label} arms differ from the manifest`);
+  if (JSON.stringify(task.suites ?? []) !== JSON.stringify([...SCREEN222_SUITES])) refuse(`the ${label} suites differ from the manifest`);
+  if (task.dense !== SCREEN222_DENSE.policy) refuse(`the ${label} dense policy differs from the manifest`);
+  if (task.partitions !== SCREEN222_PARTITION) refuse(`${label} reads the development partition only`);
+  if (task.billing?.paidFallbacks?.length) refuse(`${label} approves no paid fallback`);
+  return gate;
+}
+
+/** The calibrated panel (plan 222 Task 2): only a passing calibration opens the K-1 audit. */
+export async function readScreen222Calibration({ root = "." } = {}) {
+  const path = join(root, SCREEN222_CALIBRATION);
+  if (!existsSync(path))
+    throw new Error("Screen222Calibration: plan 222 Task 2's claim-calibration record is missing; gate K-1 needs a calibrated panel");
+  const record = JSON.parse(await readFile(path, "utf8"));
+  if (record.kind !== "claim-calibration-v1" || record.passesThreshold !== true)
+    throw new Error("Screen222Calibration: the claim panel did not pass its calibration threshold");
+  const judges = (record.panel ?? []).map((judge) => judge.ref);
+  if (JSON.stringify(judges) !== JSON.stringify([...SCREEN222_JUDGES]))
+    throw new Error("Screen222Calibration: the calibrated panel differs from gate K-1's judges");
+  return { judges, kappa: record.calibration?.kappaSupportedVsNot, labelsSha256: record.labelsSha256 };
+}
+
+export async function buildExecutableScreen222Manifest({ root = ".", rerun = false, only = process.env.PRISM_MEMORY_BENCH_222_JOBS } = {}) {
+  const phase = screen222Phase(rerun);
+  const manifest = await buildScreen222Manifest({ root, rerun });
+  const gate = assertScreen222Gate(await readScreen222Gate({ root }), manifest, { rerun });
+  await readScreen222Calibration({ root });
+  const patterns = String(only ?? "")
+    .split(",")
+    .filter(Boolean);
+  const jobs = patterns.length ? manifest.jobs.filter((job) => patterns.some((pattern) => job.id.includes(pattern))) : manifest.jobs;
+  if (!jobs.length) throw new Error(`Screen222: no approved job matches ${only}`);
+  return {
+    ...manifest,
+    jobs,
+    status: "approved",
+    executable: true,
+    gate: { path: SCREEN222_GATE, manifestHash: gate[phase.gateKey].manifestHash, approvedAt: gate[phase.gateKey].approvedAt },
+  };
+}
+
+/** No provider call at preflight: the gate and the calibrated panel are local checks. */
+export async function preflightScreen222(manifest, { root = "." } = {}) {
+  const calibration = await readScreen222Calibration({ root });
+  return {
+    kind: "222-k1-preflight",
+    checkedAt: new Date().toISOString(),
+    manifestHash: manifest.manifestHash,
+    judges: calibration.judges,
+    panelKappa: calibration.kappa,
+    labelsSha256: calibration.labelsSha256,
+    dense: SCREEN222_DENSE.policy,
+  };
 }

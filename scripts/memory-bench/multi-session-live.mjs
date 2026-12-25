@@ -715,6 +715,28 @@ export function verifiedByKind(notes, sessions) {
   return byKind;
 }
 
+/**
+ * Plan 223 Task 0.5: the use-verified share of Rehearsal's semantic notes by kind and delivery channel. `probation` holds
+ * a note a later session was shown by the probation block, `recalled` one it was shown only by recall, and `undelivered`
+ * one no later session was shown; a note counts once.
+ */
+export function verifiedByChannel(notes, sessions) {
+  const out = {};
+  for (const note of notes) {
+    if (note.generatedBy !== "rehearsal" || note.kind === "episode") continue;
+    const later = sessions.filter((session) => session.id !== note.session);
+    const channel = later.some((session) => session.blocks?.["fabric-probation"]?.has(note.id))
+      ? "probation"
+      : later.some((session) => session.shown?.has(note.id))
+        ? "recalled"
+        : "undelivered";
+    const row = ((out[note.kind ?? "unknown"] ??= {})[channel] ??= { writes: 0, verified: 0 });
+    row.writes += 1;
+    if (note.status === "verified") row.verified += 1;
+  }
+  return out;
+}
+
 /** A seed's counts. Text is read here (to match fixture beats) and never returned. */
 export function seedMetrics(seedFixture, run) {
   const rehearsal = run.notes.filter((note) => note.generatedBy === "rehearsal");
@@ -804,6 +826,7 @@ export function seedMetrics(seedFixture, run) {
     writesByKind,
     statusByKind,
     verifiedByKind: verifiedByKind(run.notes, run.sessions),
+    verifiedByChannel: verifiedByChannel(run.notes, run.sessions),
     notesByKind,
     reportedWrites,
     semanticWrites: semantic.length,
@@ -929,6 +952,12 @@ export function summarize(seeds, usage) {
     row.share = ratio(row.verified, row.writes);
     row.exposedShare = row.exposed ? ratio(row.exposedVerified, row.exposed) : null;
   }
+  const byKindChannel = {};
+  for (const seed of seeds)
+    for (const [kind, channels] of Object.entries(seed.verifiedByChannel ?? {}))
+      for (const [channel, counts] of Object.entries(channels)) addInto(((byKindChannel[kind] ??= {})[channel] ??= {}), counts);
+  for (const channels of Object.values(byKindChannel))
+    for (const row of Object.values(channels)) row.share = ratio(row.verified, row.writes);
   const notesByKind = {};
   for (const seed of seeds)
     for (const [kind, counts] of Object.entries(seed.notesByKind ?? {})) addInto((notesByKind[kind] ??= {}), counts);
@@ -954,6 +983,7 @@ export function summarize(seeds, usage) {
     verifiedShare: ratio(verified, semanticWrites),
     verifiedShareAll: ratio(verified, writes),
     verifiedByKind: byKind,
+    verifiedByChannel: byKindChannel,
     notesByKind,
     candidates: sum(seeds.map((seed) => seed.candidates)),
     byChannel,

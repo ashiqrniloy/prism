@@ -29,7 +29,7 @@ Every publishable manifest (root + 11 workspaces) replaced `"engines": { "node":
 | `packages/web-tools` | `{ "node": ">=22" }` | `{ "bun": ">=1.4.2" }` |
 
 `packageManager: "bun@1.4.2"` (plan 113) already pins the contributor side, so the declared floor and
-the pinned manager agree at 1.4.2. `scripts/phase12-freeze-manifest.json` — the 0.1.x support-matrix
+the pinned manager agree at 1.4.2. `scripts/capacity-manifest.json` — the 0.1.x support-matrix
 era record — is deliberately **not** edited; its `support.node.enginesRange: ">=22"` now describes
 the era, and `scripts/phase12-freeze.test.mjs` asserts the record keeps that value *and* that the
 live manifests carry the Bun contract instead.
@@ -110,7 +110,7 @@ Gate reconciliation (era record untouched, checks moved):
 | `scripts/workflow-liveness.test.mjs` | only `release.yml` may set up Node, exactly the 22/24 legs; the two smoke steps are the only `node` executions | no workflow may set up Node; no workflow step executes `node` |
 | `src/__tests__/docs.test.ts` | compat job named from the live manifest floor; `setup-node` SHA pin; smoke-script pins; compat job in the `needs:` string | no Node setup/version in the workflow; five-job `needs:` string; the era floor now read from the freeze manifest for the page's era wording |
 | `src/__tests__/supply-chain-security.test.ts` | `needs:` regex built from the live manifest floor | literal five-job `needs:` regex |
-| `scripts/phase24-truth.test.mjs` | workspace `engines.node` lockstep | `engines.bun` lockstep **and** no `engines.node` anywhere |
+| `scripts/package-truth.test.mjs` | workspace `engines.node` lockstep | `engines.bun` lockstep **and** no `engines.node` anywhere |
 | `scripts/packaging-current.test.mjs` | — | new: every publishable manifest declares `engines.bun >=1.4.2` and no `engines.node` (Task 1 test case) |
 
 `docs/release-and-install.md` gets the minimal honest pass here (the runtime matrix gains a Bun row and
@@ -126,13 +126,13 @@ marks the Node row retired in 0.12.0; the release-workflow/CI paragraphs drop th
 | build | `bun run build` | EXIT 0 |
 | root suite | `bun test --parallel=4 --timeout=0 dist/__tests__/*.test.js` | EXIT 0 — 2121 tests, 167 files, 1 skip, 0 fail (48 s) |
 | gate suite | `bun test --parallel=4 --timeout=0 <45 GATE_FILES>` | 289 tests, 2 skip, 4 fail — all pre-existing in-flight rows (biome diagnostics in `packages/prism-core/src/runtime/workflows/**`, phase54 map ×2 export drift, compat baseline stale) |
-| task-owned gates | `phase12-freeze` 11/0 · `phase24-truth` + `workflow-liveness` + `packaging-current` 73/0 · `docs` + `supply-chain-security` + `release` dist 273/1 (the phase54 row) | no new failures |
-| manifest-truth gates | `version-literal-gate`, `truth-current`, `tooling-gate`, `import-hygiene`, `plan-review-gate`, `phase23-skip-manifest`, `phase15/20-freeze`, `phase38-codeql`, `phase27-release` | no new failures (phase27-release ×3 and phase20 ×2 are the pre-existing tree rows) |
+| task-owned gates | `phase12-freeze` 11/0 · `package-truth` + `workflow-liveness` + `packaging-current` 73/0 · `docs` + `supply-chain-security` + `release` dist 273/1 (the phase54 row) | no new failures |
+| manifest-truth gates | `version-literal-gate`, `truth-current`, `tooling-gate`, `import-hygiene`, `plan-review-gate`, `release-skip-manifest`, `phase15/20-freeze`, `phase38-codeql`, `phase27-release` | no new failures (phase27-release ×3 and phase20 ×2 are the pre-existing tree rows) |
 
 ### 1.5 Security
 
 `engines` is advisory install metadata: no credential path, trust boundary, gate threshold, or
-published export changed. The era support record (`scripts/phase12-freeze-manifest.json`) is
+published export changed. The era support record (`scripts/capacity-manifest.json`) is
 unmodified — the flip is expressed by asserting the record *and* the live contract, never by
 rewriting history. The retired Node legs were the only CI steps that executed `node` outside the
 release-host registry toolchain, and removing them removes an unsupported-runtime path rather than
@@ -152,7 +152,7 @@ Host: bun 1.4.2, node v26.10.0, npm 12, 16 CPUs (load ~2). Tarballs always come 
 | `src/__tests__/host-composition-compat.test.ts` | family tarballs installed by npm, contract run through `process.execPath` | installed by Bun, contract + Task 5/7 fixtures run with `bun` **by name** (never `process.execPath`); pinned-old-family leg installs on Bun too, env gates and skip-on-unavailable unchanged |
 | `src/__tests__/install-smoke.test.ts` | 12 tarballs + `@ai-sdk/provider` installed by npm | same install on Bun (its peer-window `ERESOLVE` sibling test stays npm on purpose — it asserts npm's resolver policy, not our runtime) |
 | `scripts/post-publish-smoke.mjs` | registry/local specs installed by npm | `bun install … --prefer-offline` |
-| `scripts/phase26-coding-journey.test.mjs` | `npm install --no-save playwright-core@1.63.0` (live leg) | `bun add --no-save playwright-core@1.63.0` (probed: consumer manifest untouched) |
+| `scripts/coding-journey.test.mjs` | `npm install --no-save playwright-core@1.63.0` (live leg) | `bun add --no-save playwright-core@1.63.0` (probed: consumer manifest untouched) |
 | `docs/testing.md` | replay comment "installed with `npm --offline`" | `bun install --offline`, plus the cold-cache sentence |
 
 No npm *install* remains in a consumer leg. The remaining `npm` in tests is `npm pack`/`npm ls`
@@ -256,7 +256,7 @@ still pass — the pack list tests were untouched).
 | 5 × template `README.md.tmpl` + 2 optional example headers | `npm install` / `npm test` / `npm start` / `npm run dev` | `bun install` / `bun test` / `bun run start` / `bun run dev` (provider README: `bun add <pkg> @arnilo/prism`) |
 | 9 provider/work live-suite headers + `drawio-live`, observational-memory hint | `// \`npm test\` and CI release verification never set these…` | `// \`bun run test\` …` (the stale `-w @arnilo/prism-compaction-observational-memory` hint became a real path) |
 | `examples/README.md`, `examples/cyclic-reflection.ts`, `examples/obscura.ts` | `npm test` / `npm install @arnilo/prism` / `npm install @arnilo/prism-web-tools` | `bun run test` / `bun add …` |
-| 12 chain-prose comments/labels (`run-all-tests.mjs` summary label, `with-build-lock.mjs`, `truth-current`, `phase23-build-race`, `phase24-truth`, `phase25-bounded-accumulation`, `phase26-coding-journey`, `phase27-release`, `budget-gate`, `usage-calibration-live`, `phase23-quality-gates`, `live-matrix.json` notes, `docs.test.ts` messages) | "npm test chain" wording | "bun run test" wording |
+| 12 chain-prose comments/labels (`run-all-tests.mjs` summary label, `with-build-lock.mjs`, `truth-current`, `build-race`, `package-truth`, `bounded-accumulation`, `coding-journey`, `phase27-release`, `budget-gate`, `usage-calibration-live`, `quality-gates`, `live-matrix.json` notes, `docs.test.ts` messages) | "npm test chain" wording | "bun run test" wording |
 
 The scaffold's `pack-tarball` step stays `npm pack --dry-run` in the provider template: `npm pack`
 is the release-host registry toolchain (plan 125 Task 5), not a contributor command.
@@ -309,7 +309,7 @@ Sweep: `rg -n "npm (install|test|start)\b" src packages examples scripts docs te
 | --- | --- | --- |
 | Frozen era evidence (`scripts/phase*-baseline.json`, `phase*-freeze-manifest.json`, retired `phase*-freeze.test.mjs`, `CHANGELOG.md`, `docs/_evidence/**`, `docs/history/**`) | 74 / 285 | **Excluded by the plan** — immutable release evidence; editing it would rewrite recorded history |
 | Docs pages + package READMEs (consumer install instructions, e.g. `docs/core.md`, `docs/cli-rpc.md`, `packages/prism-core/README.md`) | 41 / 86 | **Attributed to the docs pass** (plan 125 Task 4 owns the contract pages; the rest are the same sweep — further action below) |
-| Pinned surface label `core npm test` (`release-skip-manifest.mjs` + `phase23-skip-manifest.test.mjs`) | 2 / 6 | **Attributed** — the label is asserted by `phase23-skip-manifest.test.mjs:116/:178`; renaming it is a separate evidence-format change, not a scaffold hint |
+| Pinned surface label `core npm test` (`release-skip-manifest.mjs` + `release-skip-manifest.test.mjs`) | 2 / 6 | **Attributed** — the label is asserted by `release-skip-manifest.test.mjs:116/:178`; renaming it is a separate evidence-format change, not a scaffold hint |
 | The new gate's own fixtures (`tooling-gate.test.mjs`) | 1 / 3 | **Attributed** — planted strings that must fail the scan |
 | Parser/negative-assertion prose (`workflow-liveness.test.mjs`'s "`npm test` alias", `docs.test.ts`'s `npm install` (bare prism) negative scan and the `run: npm test` workflow guard) | 2 / 3 | **Attributed** — the parsers deliberately accept the npm form; the assertions are negatives |
 | Fixture DATA, not instructions (coding-compaction demo prompt, memory compaction prompt fixtures, guardrail-pack shell-command fixtures) | 4 / 9 | **Attributed** — `npm test` is arbitrary payload content (a guarded command, a chat message), not a command a user is told to run |
@@ -377,7 +377,7 @@ op plan 125 Task 5 sanctions.
 | `CHANGELOG.md` | — | `### Removed` bullet under `[Unreleased]`: manifests declare `engines.bun`, `engines.node` gone, both measured Node CI legs retired, install pages moved to `bun add`, advisory-engines probe, plan-126 compensating control, release-host npm exception |
 | `docs/migration.md` | two 0.5/0.6-era lines stated the Node floor as current | both marked "(retired in 0.12.0)" with the `engines.bun` successor |
 | `docs/history/README.md` | — | lists the new archive page |
-| `scripts/package-truth.mjs` | usage comment + emitted block header said `node scripts/package-truth.mjs` | `bun scripts/package-truth.mjs`; the four generated doc blocks and `docs/_evidence/phase54-package-map.md` regenerated with the same generator |
+| `scripts/package-truth.mjs` | usage comment + emitted block header said `node scripts/package-truth.mjs` | `bun scripts/package-truth.mjs`; the four generated doc blocks and `docs/_evidence/package-map.md` regenerated with the same generator |
 | `src/__tests__/docs.test.ts` | `releaseDoc()` union = release-and-install + release-handoffs; canonical token `node scripts/package-truth.mjs` | union extended to `retire-node-runtime.md` (presence-only, the documented escape hatch for a live→archive split); canonical token flipped; **new test** `live pages carry one Bun install voice and no current Node support claim` |
 
 ### 4.2 Verification (2026-09-25)
@@ -385,7 +385,7 @@ op plan 125 Task 5 sanctions.
 | Check | Result |
 | --- | --- |
 | `bun test --timeout=0 src/__tests__/docs.test.ts` (source, no build needed) | **157 pass / 0 fail**, including the new live-page test |
-| affected gate batch (`live-doc-check`, `phase12-freeze`, `truth-current`, `version-literal-gate`, `workflow-liveness`, `phase23-skip-manifest`, `import-hygiene`, `tooling-gate`, `run-all-tests`, `plan-review-gate`) | **86 pass / 0 fail** |
+| affected gate batch (`live-doc-check`, `phase12-freeze`, `truth-current`, `version-literal-gate`, `workflow-liveness`, `release-skip-manifest`, `import-hygiene`, `tooling-gate`, `run-all-tests`, `plan-review-gate`) | **86 pass / 0 fail** |
 | one-grep Bun-only check of `docs/testing.md` + `README.md` (plan 124 Task 6 surfaces) | clean — no `npm install`/`npm test`/`npm run`/`node --test`/`node scripts/` stage runner |
 | live-page install census (`npm (install|i) @arnilo/prism`) | **0** across `README.md`, every non-archived `docs/**/*.md`, and every `packages/*/README.md` (asserted by the new test, which also requires ≥50 `bun add` lines so the surface cannot go empty) |
 | peer matrix ↔ manifests | `live-doc-check` passes with the `bun add` install column |
@@ -427,7 +427,7 @@ So the registry *interface* stays npm's on the release host, and every other npm
 | scripts | `packaging-current.test.mjs` ×3 (`:45`, `:205`, `:211`) | pack |
 | scripts | `office-golden-packed.test.mjs`, `fixtures/packed-consumer.mjs`, `budget-gates.mjs`, `release-gates.mjs`, `post-publish-smoke.mjs` | pack |
 | scripts | `release.mjs` (`spawnSync("npm", publishArgs(...))`) | publish |
-| scripts | `phase54-legacy-registry.mjs` (the plan 054 legacy retirement path) | view, dist-tag, deprecate |
+| scripts | `legacy-registry.mjs` (the plan 054 legacy retirement path) | view, dist-tag, deprecate |
 | workflows | `release.yml` (publish job + security job) | pack ×2, sbom ×2 |
 | workflows | `security.yml` | pack ×2, sbom |
 
@@ -458,9 +458,9 @@ within 30 lines of each npm command). The supply-chain surface is asserted uncha
 (`bun run sdk:ready`, `run bun run build first`), `release-gate.test.mjs` (the compat-baseline
 message + comment), `coverage-summary.mjs` ×3, `branch-coverage-audit.mjs`, `require-nats-url.mjs`,
 `check-client-neutrality.mjs`, `drill-migration-rollback.mjs`, `release-skip-manifest.mjs` ×4,
-`phase23-coverage.test.mjs`, `phase24-truth.test.mjs` ×3, `phase27-release.test.mjs`,
-`phase12-restart-recovery.test.mjs`, `phase23-security.test.mjs` ×2, `truth-current.test.mjs` ×3,
-`phase54-package-map.test.mjs`, `live-doc-check.test.mjs` ×2, `live-matrix.mjs` (the default
+`coverage-artifact.test.mjs`, `package-truth.test.mjs` ×3, `phase27-release.test.mjs`,
+`phase12-restart-recovery.test.mjs`, `security-build-coverage-integrity.test.mjs` ×2, `truth-current.test.mjs` ×3,
+`package-map.test.mjs`, `live-doc-check.test.mjs` ×2, `live-matrix.mjs` (the default
 `build: "bun run build"` option). The pinned skip-manifest surface NAME `core npm test` is the one
 non-registry npm string left in `scripts/` (`release-skip-manifest.mjs`), named as a gate exception.
 
@@ -486,11 +486,11 @@ only ever see files that already had npm spawns. The scan is hoisted now, and bo
 | Check | Result |
 | --- | --- |
 | `bun test --timeout=0 scripts/tooling-gate.test.mjs` | **9 pass / 0 fail** (8 pre-existing + the new gate) |
-| affected batch (`release-gate`, `phase23-skip-manifest`, `workflow-liveness`, `phase12-freeze`, `truth-current`, `phase24-truth`, `phase54-package-map`, `live-doc-check`, `phase27-release`, `supply-chain-security`) | **91 pass / 3 fail** — the three pre-existing phase27-release Plan-027 closeout rows |
+| affected batch (`release-gate`, `release-skip-manifest`, `workflow-liveness`, `phase12-freeze`, `truth-current`, `package-truth`, `package-map`, `live-doc-check`, `phase27-release`, `supply-chain-security`) | **91 pass / 3 fail** — the three pre-existing phase27-release Plan-027 closeout rows |
 | `bun scripts/live-matrix.mjs --check` | 4/56 active suites runnable with the current env, 1 planned (unchanged) |
 | `bun scripts/post-publish-smoke.mjs --local` | PASS (local tarballs) |
 | `bun run lint` (biome) | clean |
-| `scripts/phase23-coverage.test.mjs` | 13 pass / 1 fail — pre-existing stale generated artifact: `scripts/coverage-summary.json` (untracked) still records `core.pass=false` from a run whose only failure was the plans-index docs test that plan 124 Task 4 fixed. Regenerate with `bun run coverage:summary` once the build lock frees. |
+| `scripts/coverage-artifact.test.mjs` | 13 pass / 1 fail — pre-existing stale generated artifact: `scripts/coverage-summary.json` (untracked) still records `core.pass=false` from a run whose only failure was the plans-index docs test that plan 124 Task 4 fixed. Regenerate with `bun run coverage:summary` once the build lock frees. |
 
 ### 5.7 Security
 

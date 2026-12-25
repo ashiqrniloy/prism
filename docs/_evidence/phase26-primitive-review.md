@@ -1,6 +1,6 @@
 # Phase 26 (0.2.6) Primitive Review — Fully Featured Coding-Agent Readiness
 
-Captured 2026-08-15 at the 0.2.5 release state (HEAD `496d021`, tag `v0.2.5`), before any 0.2.6 source edit. Scope gate for `plans/026-Release-0-2-6-Fully-Featured-Coding-Agent-Readiness.md`; machine-checked by `scripts/phase26-freeze.test.mjs` against `scripts/phase26-freeze-manifest.json` and `scripts/phase26-baseline.json`. Rule: every 0.2.6 capability must reuse an existing primitive before a new seam is approved; every new seam must have a concrete consumer in this milestone; everything optional stays off by default and fails closed when absent.
+Captured 2026-08-15 at the 0.2.5 release state (HEAD `496d021`, tag `v0.2.5`), before any 0.2.6 source edit. Scope gate for `plans/026-Release-0-2-6-Fully-Featured-Coding-Agent-Readiness.md`; machine-checked by `scripts/phase26-freeze.test.mjs` against `scripts/phase26-freeze-manifest.json` and `scripts/protected-legs-baseline.json`. Rule: every 0.2.6 capability must reuse an existing primitive before a new seam is approved; every new seam must have a concrete consumer in this milestone; everything optional stays off by default and fails closed when absent.
 
 ## 1. Primitive Inventory
 
@@ -62,7 +62,7 @@ Captured 2026-08-15 at the 0.2.5 release state (HEAD `496d021`, tag `v0.2.5`), b
 
 - `@arnilo/prism-browser`: `createBrowserTools`/`createBrowserManager` — one non-persistent BrowserContext per run, `browser_close` closes only the run-owned context (never the host Browser), networkPolicy default `requireContainedProxy` with containedProxyAttestation, uploads/downloads quarantined with approval-gated release, host-supplied Playwright Browser.
 - `@arnilo/prism-coding-security`: explicit `SandboxCapabilities` (workspaceCoherent/filesystemIsolated/networkIsolated/processIsolated/privilegeIsolated/egressRestricted, omission-false), disposable Docker/OCI sandbox reference, `createNativeSandbox` (fresh netns per command, ulimit caps), `DisposableSandbox.startProcess`/`SandboxProcessHandle`, allow-list egress with pinned-DNS proxy.
-- Packed journey today (scripts/e2e-coding-journey.test.mjs + fixtures/e2e-coding-journey.mjs): packs 7 packages into a fresh consumer; covers ACP init/session new/load/resume, four-outcome approval, git-aware list/search, glob, read-before-write write, delete, move, sandboxed process session, forge handoff with idempotent PR create. Ceiling: phase12-freeze-manifest `capacity.e2eJourneyFixtureMsCeiling`.
+- Packed journey today (scripts/e2e-coding-journey.test.mjs + fixtures/e2e-coding-journey.mjs): packs 7 packages into a fresh consumer; covers ACP init/session new/load/resume, four-outcome approval, git-aware list/search, glob, read-before-write write, delete, move, sandboxed process session, forge handoff with idempotent PR create. Ceiling: capacity-manifest `capacity.e2eJourneyFixtureMsCeiling`.
 - Release evidence (scripts/release-skip-manifest.mjs → scripts/release-evidence.json): every surface pass/skip/blocked/protected with reason + required env; 33 protected/live skips named; missing required evidence → blocked → release fails closed. Protected live canaries (provider/MCP/A2A/Brave) in live-canaries.yml; sandbox-browser.yml gates Docker/Playwright evidence.
 - Gap: a protected real coding journey (Docker + browser + provider + forge + Postgres + PTY) covering edit, shell, approval, restart, recovery, review, cancellation, with idempotent cleanup and blocked-not-green accounting.
 
@@ -156,7 +156,7 @@ Rejected approaches (with reason):
 
 - 50 packages; no new runtime dependency/subpath; additive-only compat (expected deltas: version literal 0.2.5 → 0.2.6 + additive exports; `removedOrChanged: 0`; no `--allow-break` without an amended, migration-backed decision).
 - New docs pages: `docs/indexed-code-search.md`, `docs/coding-workspaces.md`, `docs/coding-review-and-diagnostics.md`; updates to process-sessions/coding-agent-tools/language-intelligence/work-artifacts-and-review/forge-integration/coding-security/browser-automation/acp/migration/release-and-install/index; each new public API gets a docs/index entry.
-- Exit gate: full default + protected suites (Postgres conformance, PTY protected leg, indexed benchmark, demanded forge leg, real journey, live canaries), pack determinism, compat review, package truth, sdk:ready, audit/secret scan; `scripts/phase26-baseline.json.exitGate` green with `blocked: false`; signed `v0.2.6` + npm OIDC operator handoff.
+- Exit gate: full default + protected suites (Postgres conformance, PTY protected leg, indexed benchmark, demanded forge leg, real journey, live canaries), pack determinism, compat review, package truth, sdk:ready, audit/secret scan; `scripts/protected-legs-baseline.json.exitGate` green with `blocked: false`; signed `v0.2.6` + npm OIDC operator handoff.
 
 ## 4. Threat Model (T1–T8)
 
@@ -211,13 +211,13 @@ Protected surfaces (required, absent → blocked):
 
 | threat | primary tests |
 |--------|---------------|
-| T1 | `packages/coding-agent/src/__tests__/process-pty.test.ts` (fake backend conformance/adversarial), `scripts/phase26-pty-protected.test.mjs` (real adapter) |
-| T2 | `packages/coding-agent/src/__tests__/indexed-search.test.ts`, `scripts/phase26-index-benchmark.test.mjs` |
-| T3 | `packages/coding-agent/src/__tests__/workspace-lifecycle.test.ts`, `scripts/phase26-recovery-conformance.test.mjs` (Postgres multi-process) |
+| T1 | `packages/coding-agent/src/__tests__/process-pty.test.ts` (fake backend conformance/adversarial), `scripts/pty-protected.test.mjs` (real adapter) |
+| T2 | `packages/coding-agent/src/__tests__/indexed-search.test.ts`, `scripts/index-benchmark.test.mjs` |
+| T3 | `packages/coding-agent/src/__tests__/workspace-lifecycle.test.ts`, `scripts/process-recovery-conformance.test.mjs` (Postgres multi-process) |
 | T4 | deferral gate in `scripts/phase26-freeze.test.mjs`; if demanded, `packages/coding-agent/src/forge/{gitlab,bitbucket}.test.ts` + protected provider leg |
-| T5 | `packages/coding-agent/src/process/__tests__/process-recovery.test.ts`, `packages/ag-ui/src/acp/__tests__/acp-recovery.test.ts`, `scripts/phase26-recovery-conformance.test.mjs` |
+| T5 | `packages/coding-agent/src/process/__tests__/process-recovery.test.ts`, `packages/ag-ui/src/acp/__tests__/acp-recovery.test.ts`, `scripts/process-recovery-conformance.test.mjs` |
 | T6 | `packages/coding-agent/src/__tests__/review.test.ts`, `packages/coding-agent/src/__tests__/language-diagnostics.test.ts` |
-| T7 | `scripts/phase26-coding-journey.test.mjs` (happy path, required-env matrix, restart/replica, cancellation, leak scan, cleanup failure) |
+| T7 | `scripts/coding-journey.test.mjs` (happy path, required-env matrix, restart/replica, cancellation, leak scan, cleanup failure) |
 | T8 | `scripts/phase26-freeze.test.mjs`, `scripts/budget-gate.test.mjs`, `scripts/release-skip-manifest.mjs` accounting |
 
 ## 7. Decisions Ratified

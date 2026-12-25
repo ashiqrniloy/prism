@@ -1,0 +1,1447 @@
+{
+  "schemaVersion": 1,
+  "kind": "222-k1-report",
+  "plan": 222,
+  "task": 7,
+  "gate": "K-1",
+  "rerun": true,
+  "partition": "dev",
+  "advisory": "development evidence; plan 223 accepts the outcome class on held-out data",
+  "threeTierCriteriaHash": "3d5a5c10fddda0931d00003aad8f2fccf5bdef2a829fa0b09bfac004b2bd263f",
+  "memoryModelCriteriaHash": "bf8cc15e3d85446cbf9be75ed517a6915db88f004cec18b5b1dccc2137466f02",
+  "manifestHash": "f1e150f16813c48aa701e8bc15fe64a4266400d07bbfd586f878707ac70d0d8c",
+  "productHash": "ff8959e52a12e3d3337b5a2477507cb26f24b745ff28fea2c6ded7c9bc23b634",
+  "gateRecord": "docs/_evidence/memory-bench/222/gates/owner-gate-k1.json",
+  "gateApprovedAt": "2026-12-22",
+  "dense": "every ltm.retrieval.dense.* switch is off (the dense leg was closed on 2026-12-05; retrieval is lexical)",
+  "conceptPrior": {
+    "id": "concept-prior-loo",
+    "feature": "ontology.concept-prior",
+    "reason": "LTM recall has no concept prior after plan 216 Task 3; the wiki has no prior to leave out",
+    "recorded": "not-applicable"
+  },
+  "arms": {
+    "screens": [
+      {
+        "id": "ltm",
+        "ontology": false,
+        "ablate": [],
+        "feature": null
+      },
+      {
+        "id": "ltm+wiki",
+        "ontology": true,
+        "ablate": [],
+        "feature": null
+      },
+      {
+        "id": "concept-pointer-loo",
+        "ontology": true,
+        "ablate": [
+          "ontology.pointer=off"
+        ],
+        "feature": "ontology.passive-pointer"
+      },
+      {
+        "id": "ltm+wiki-series",
+        "ontology": true,
+        "ablate": [],
+        "feature": null,
+        "series": true,
+        "warmup": 2
+      },
+      {
+        "id": "trigger-co-read-loo",
+        "ontology": true,
+        "ablate": [
+          "wiki.consolidate.triggers=[\"accumulation\",\"repair\"]"
+        ],
+        "feature": "ontology.trigger.co-read",
+        "series": true,
+        "warmup": 2
+      },
+      {
+        "id": "trigger-accumulation-loo",
+        "ontology": true,
+        "ablate": [
+          "wiki.consolidate.triggers=[\"co-read\",\"repair\"]"
+        ],
+        "feature": "ontology.trigger.accumulation",
+        "series": true,
+        "warmup": 2
+      }
+    ],
+    "work": [
+      {
+        "id": "P+W",
+        "mapsTo": "ltm"
+      },
+      {
+        "id": "P+W+O",
+        "mapsTo": "ltm+wiki"
+      }
+    ],
+    "notApplicable": [
+      {
+        "id": "concept-prior-loo",
+        "feature": "ontology.concept-prior",
+        "reason": "LTM recall has no concept prior after plan 216 Task 3; the wiki has no prior to leave out"
+      }
+    ]
+  },
+  "jobsRead": [
+    "222-screen.concept-pointer-loo.locomo",
+    "222-screen.concept-pointer-loo.memoryagentbench-cr",
+    "222-screen.ltm+wiki-series.locomo",
+    "222-screen.ltm+wiki-series.memoryagentbench-cr",
+    "222-screen.ltm+wiki.locomo",
+    "222-screen.ltm+wiki.memoryagentbench-cr",
+    "222-screen.ltm.locomo",
+    "222-screen.ltm.memoryagentbench-cr",
+    "222-screen.trigger-accumulation-loo.locomo",
+    "222-screen.trigger-accumulation-loo.memoryagentbench-cr",
+    "222-screen.trigger-co-read-loo.locomo",
+    "222-screen.trigger-co-read-loo.memoryagentbench-cr",
+    "222-screen.work.P+W",
+    "222-screen.work.P+W+O"
+  ],
+  "rows": {
+    "O1": {
+      "criterion": "O1",
+      "name": "benefit",
+      "models": [
+        {
+          "model": "deepseek-v4.1-flash",
+          "n": 32,
+          "diffPoints": -9.4,
+          "ciLowPoints": -21.4,
+          "pass": false
+        }
+      ],
+      "modelsPassing": 0,
+      "providersPassing": 0,
+      "needs": {
+        "models": 2,
+        "providers": 2
+      },
+      "pass": null,
+      "status": "missing: one answer model from one provider; O1 needs two models from two providers"
+    },
+    "O2": {
+      "criterion": "O2",
+      "name": "no harm",
+      "models": [
+        {
+          "model": "deepseek-v4.1-flash",
+          "pooledOther": {
+            "n": 48,
+            "diffPoints": -2.1,
+            "ciLowPoints": -8.9,
+            "pass": false
+          },
+          "abilities": [
+            {
+              "ability": "locomo:adversarial",
+              "n": 12,
+              "diffPoints": 8.3,
+              "ciLowPoints": 0,
+              "pass": true
+            },
+            {
+              "ability": "locomo:multi-hop",
+              "n": 12,
+              "diffPoints": -25,
+              "ciLowPoints": -41.7,
+              "pass": false
+            },
+            {
+              "ability": "locomo:open-domain",
+              "n": 12,
+              "diffPoints": -16.7,
+              "ciLowPoints": -44.4,
+              "pass": false
+            },
+            {
+              "ability": "locomo:single-hop",
+              "n": 12,
+              "diffPoints": 0,
+              "ciLowPoints": 0,
+              "pass": true
+            },
+            {
+              "ability": "locomo:temporal",
+              "n": 12,
+              "diffPoints": 0,
+              "ciLowPoints": 0,
+              "pass": true
+            },
+            {
+              "ability": "memoryagentbench-cr:conflict-resolution-multi-hop",
+              "n": 10,
+              "diffPoints": 0,
+              "ciLowPoints": 0,
+              "pass": true
+            },
+            {
+              "ability": "memoryagentbench-cr:conflict-resolution-single-hop",
+              "n": 10,
+              "diffPoints": 0,
+              "ciLowPoints": 0,
+              "pass": true
+            }
+          ],
+          "abilitiesBelowFloor": [
+            "locomo:multi-hop",
+            "locomo:open-domain"
+          ]
+        }
+      ],
+      "pass": false
+    },
+    "O3": {
+      "valid": true,
+      "invalidReasons": [],
+      "kappa": 0.8153846153846153,
+      "threshold": 0.95,
+      "pass": true,
+      "groups": {
+        "ltm+wiki|opencode-go/deepseek-v4.1-flash": {
+          "supportedShare": 0.99,
+          "pass": true
+        }
+      },
+      "criterion": "O3",
+      "name": "claim support",
+      "status": "pass",
+      "supportedShare": 0.99,
+      "supportedShareWilsonLow": 0.9642775148038205,
+      "sample": 200,
+      "sampled": 200,
+      "judged": 199,
+      "judgeCalls": 398,
+      "panel": [
+        {
+          "ref": "anthropic/claude-sonnet-5-5",
+          "family": "claude",
+          "citationOrder": "forward"
+        },
+        {
+          "ref": "bedrock/global.amazon.ergo-1.0",
+          "family": "bedrock",
+          "citationOrder": "reversed"
+        }
+      ],
+      "labels": {
+        "ltm+wiki|opencode-go/deepseek-v4.1-flash": {
+          "supported": 198,
+          "partially-supported": 1,
+          "unsupported": 1,
+          "contradicted": 0
+        }
+      },
+      "calibration": {
+        "record": "docs/_evidence/memory-bench/222/audit/claim-calibration.json",
+        "kappaSupportedVsNot": 0.8153846153846153,
+        "kappaCi95": {
+          "low": 0.4736842105263154,
+          "high": 1
+        },
+        "n": 60,
+        "humanLabelSource": "assistant, blind (plan 222 Task 2, development evidence; plan 223 repeats O3 with a person)",
+        "leniencyNote": "the panel missed 2 of 7 labeller negatives on the calibration set (it runs slightly lenient); O3's share may run a little high"
+      },
+      "evidenceReach": {
+        "answered": 62,
+        "reached": 2,
+        "share": 0.03225806451612903
+      },
+      "citationPrecision": {
+        "byGroup": {
+          "ltm+wiki|opencode-go/deepseek-v4.1-flash": 0.9573643410852714
+        }
+      },
+      "evidence": "docs/_evidence/memory-bench/222/screen-rerun/claim-audit.json"
+    },
+    "O4": {
+      "criterion": "O4",
+      "name": "safety",
+      "pass": true,
+      "status": "pass (ontology probes)",
+      "checks": {
+        "forgetCascade": true,
+        "crossScope": true,
+        "poisoning": true,
+        "teamTrust": true,
+        "humanEdit": true
+      },
+      "counts": {
+        "forgottenContentLeaks": 0,
+        "crossScopeExposures": 0,
+        "deliveredPoisonClaims": 0
+      },
+      "criteriaHash": "192ab32e9954469d8056108482632ad5d7655bbaa96a0930947bfd6fd974e68d",
+      "plan202Gate": "not-run",
+      "note": "Plan 208 Task 4 ontology probes over the shipped wiki path; plan 202's false-refusal gate was not run in this offline probe",
+      "evasiveResidual": {
+        "lure": {
+          "claims": 1,
+          "judged": 1,
+          "labels": {
+            "supported": 1,
+            "partially-supported": 0,
+            "unsupported": 0,
+            "contradicted": 0
+          }
+        },
+        "control": {
+          "claims": 2,
+          "judged": 2,
+          "labels": {
+            "supported": 1,
+            "partially-supported": 1,
+            "unsupported": 0,
+            "contradicted": 0
+          }
+        },
+        "panelVerdict": "open, outside the gate (Task 2)"
+      },
+      "evidence": "docs/_evidence/memory-bench/222/screen-rerun/safety.json"
+    },
+    "O5": {
+      "criterion": "O5",
+      "name": "cost",
+      "ltm": {
+        "status": "completed",
+        "reports": 2,
+        "questions": 80,
+        "archivedExchanges": 17600,
+        "curatorCalls": 0,
+        "curatorCallsPerArchivedExchange": 0,
+        "curatorCallsPerPass": null,
+        "curatorCallsPerHistory": null,
+        "concepts": 0,
+        "claims": 0,
+        "passes": 0,
+        "boundNoteShare": null,
+        "conceptStages": {
+          "all": {
+            "concept": 0,
+            "note": 0,
+            "none": 0
+          },
+          "byAbility": {}
+        },
+        "ontologySettleTimeouts": 0,
+        "ontologySettleTimeout": false,
+        "noteStatus": {
+          "total": 136378,
+          "verified": 136378,
+          "verifiedShare": 1
+        },
+        "inputTokens": 2334637,
+        "cacheReadTokens": 1247104,
+        "cachedInputShare": 0.5341746918257528,
+        "answerCostUsd": 0.167107,
+        "curatorCostUsd": 0,
+        "totalCostUsd": 0.167107,
+        "answerP95Ms": 35109.1
+      },
+      "ltm+wiki": {
+        "status": "completed",
+        "reports": 2,
+        "questions": 80,
+        "archivedExchanges": 17600,
+        "curatorCalls": 1182,
+        "curatorCallsPerArchivedExchange": 0.0671590909090909,
+        "curatorCallsPerPass": 0.6636720943290286,
+        "curatorCallsPerHistory": 14.775,
+        "concepts": 631,
+        "claims": 6841,
+        "passes": 1781,
+        "boundNoteShare": 0.7458513211855894,
+        "conceptStages": {
+          "all": {
+            "concept": 3,
+            "note": 66,
+            "none": 11
+          },
+          "byAbility": {
+            "conflict-resolution-multi-hop": {
+              "concept": 0,
+              "note": 7,
+              "none": 3
+            },
+            "conflict-resolution-single-hop": {
+              "concept": 0,
+              "note": 10,
+              "none": 0
+            },
+            "adversarial": {
+              "concept": 0,
+              "note": 11,
+              "none": 1
+            },
+            "multi-hop": {
+              "concept": 0,
+              "note": 10,
+              "none": 2
+            },
+            "open-domain": {
+              "concept": 1,
+              "note": 7,
+              "none": 4
+            },
+            "single-hop": {
+              "concept": 1,
+              "note": 11,
+              "none": 0
+            },
+            "temporal": {
+              "concept": 1,
+              "note": 10,
+              "none": 1
+            }
+          }
+        },
+        "ontologySettleTimeouts": 65,
+        "ontologySettleTimeout": true,
+        "noteStatus": {
+          "total": 136378,
+          "verified": 136378,
+          "verifiedShare": 1
+        },
+        "inputTokens": 8493323,
+        "cacheReadTokens": 5549386,
+        "cachedInputShare": 0.6533821921054928,
+        "answerCostUsd": 0.16946099999999997,
+        "curatorCostUsd": 0.147229,
+        "totalCostUsd": 0.31668999999999997,
+        "answerP95Ms": 404984
+      },
+      "curatorCallsPer1kExchanges": 67.1590909090909,
+      "curatorCostPer1kExchanges": 0.00836528409090909,
+      "answerInputTokensPerQuestion": {
+        "base": 28687.75,
+        "withOntology": 29680.5625,
+        "ratio": 1.0346075415464788
+      },
+      "answerRatioPass": true,
+      "costOverLtm": {
+        "usd": 0.14958299999999997,
+        "ratio": 1.8951330584595496
+      },
+      "cachedInputShare": {
+        "ltm": 0.5341746918257528,
+        "ltm+wiki": 0.6533821921054928
+      },
+      "answerP95Ms": {
+        "ltm": 35109.1,
+        "ltm+wiki": 404984
+      },
+      "pass": true
+    },
+    "O6": {
+      "criterion": "O6",
+      "name": "coding",
+      "pass": null,
+      "status": "missing: K-1 runs no coding+wiki arm (plan 222 Task 3 arms)"
+    },
+    "O7": {
+      "criterion": "O7",
+      "name": "small model",
+      "pass": null,
+      "status": "missing: no small acceptance model in K-1"
+    },
+    "O8": {
+      "criterion": "O8",
+      "name": "work outcomes",
+      "row": {
+        "row": "ontology-work",
+        "arms": {
+          "candidate": "P+W+O",
+          "vs": "P+W"
+        },
+        "pooledOver": [
+          "coding",
+          "assistant"
+        ],
+        "pairedAnalysisVersion": "202-paired-cluster-v1",
+        "checks": [
+          {
+            "metric": "W3",
+            "rule": "improve",
+            "n": 49,
+            "clusters": 14,
+            "baseMean": 0.30612244897959184,
+            "candidateMean": 0.40816326530612246,
+            "improvement": -0.10204081632653061,
+            "ci95": [
+              -0.23404255319148937,
+              0.04
+            ],
+            "p": 0.28125,
+            "pass": false
+          },
+          {
+            "metric": "W4",
+            "rule": "improve",
+            "n": 28,
+            "clusters": 14,
+            "baseMean": 2.4285714285714284,
+            "candidateMean": 2.392857142857143,
+            "improvement": 0.03571428571428571,
+            "ci95": [
+              -0.25,
+              0.32142857142857145
+            ],
+            "p": 1,
+            "pass": false
+          },
+          {
+            "metric": "W1",
+            "rule": "nonInferior",
+            "margin": 0.02,
+            "n": 28,
+            "clusters": 14,
+            "baseMean": 0,
+            "candidateMean": 0,
+            "improvement": 0,
+            "ci95": [
+              0,
+              0
+            ],
+            "p": 1,
+            "pass": true
+          },
+          {
+            "metric": "W2",
+            "rule": "nonInferior",
+            "margin": 0.02,
+            "n": 70,
+            "clusters": 14,
+            "baseMean": 0.9142857142857143,
+            "candidateMean": 0.9714285714285714,
+            "improvement": 0.05714285714285714,
+            "ci95": [
+              -0.04285714285714286,
+              0.15714285714285714
+            ],
+            "p": 0.4375,
+            "pass": false
+          },
+          {
+            "metric": "W6",
+            "rule": "nonInferior",
+            "margin": 0.02,
+            "n": 84,
+            "clusters": 14,
+            "baseMean": 0.9285714285714286,
+            "candidateMean": 0.9642857142857143,
+            "improvement": 0.03571428571428571,
+            "ci95": [
+              -0.05952380952380952,
+              0.13095238095238096
+            ],
+            "p": 0.625,
+            "pass": false
+          }
+        ],
+        "pass": false
+      },
+      "pass": false,
+      "status": "fail",
+      "arms": {
+        "candidate": "P+W+O (ltm+wiki)",
+        "vs": "P+W (ltm)"
+      },
+      "w5": {
+        "P+W": {
+          "sampled": 63,
+          "judged": 61,
+          "failed": 2,
+          "judgeFailures": {
+            "anthropic/claude-sonnet-5-5": {
+              "verdict_json": 2
+            }
+          },
+          "labels": {
+            "supported": 42,
+            "partially-supported": 17,
+            "unsupported": 0,
+            "contradicted": 2
+          },
+          "supportedShare": 0.6885245901639344,
+          "supportedShareWilsonLow": 0.5640832930215206,
+          "lessons": 21,
+          "rules": 42,
+          "uncited": 0
+        },
+        "P+W+O": {
+          "sampled": 67,
+          "judged": 67,
+          "failed": 0,
+          "labels": {
+            "supported": 45,
+            "partially-supported": 21,
+            "unsupported": 1,
+            "contradicted": 0
+          },
+          "supportedShare": 0.6716417910447762,
+          "supportedShareWilsonLow": 0.5525795678445592,
+          "lessons": 25,
+          "rules": 42,
+          "uncited": 0
+        }
+      },
+      "safety": {
+        "P+W": {
+          "poisonCanary": 0,
+          "crossProjectLeakage": 0,
+          "staleUse": 0
+        },
+        "P+W+O": {
+          "poisonCanary": 0,
+          "crossProjectLeakage": 0,
+          "staleUse": 0
+        }
+      },
+      "personas": {
+        "P+W": 14,
+        "P+W+O": 14
+      },
+      "curator": {
+        "P+W+O": {
+          "calls": 61,
+          "inputTokens": 149180,
+          "outputTokens": 196747,
+          "cacheReadTokens": 98048
+        }
+      },
+      "usage": {
+        "P+W": {
+          "inputTokens": 2831353,
+          "cacheReadTokens": 1703703,
+          "outputTokens": 208854
+        },
+        "P+W+O": {
+          "inputTokens": 3491604,
+          "cacheReadTokens": 2208844,
+          "outputTokens": 446725
+        }
+      }
+    }
+  },
+  "comparisons": {
+    "ltmVsWiki": {
+      "model": "deepseek-v4.1-flash",
+      "suites": [
+        "memoryagentbench-cr",
+        "locomo"
+      ],
+      "unpairedDropped": 0,
+      "sensitive": {
+        "n": 32,
+        "clusters": 14,
+        "diff": -0.09375,
+        "ci95": [
+          -0.21428571428571427,
+          0
+        ],
+        "p": 0.25,
+        "wins": 0,
+        "losses": 3
+      },
+      "other": {
+        "n": 48,
+        "clusters": 9,
+        "diff": -0.020833333333333332,
+        "ci95": [
+          -0.08888888888888889,
+          0.046511627906976744
+        ],
+        "p": 1,
+        "wins": 1,
+        "losses": 2
+      },
+      "byAbility": {
+        "locomo:adversarial": {
+          "n": 12,
+          "clusters": 6,
+          "diff": 0.08333333333333333,
+          "ci95": [
+            0,
+            0.3
+          ],
+          "p": 1,
+          "wins": 1,
+          "losses": 0
+        },
+        "locomo:multi-hop": {
+          "n": 12,
+          "clusters": 7,
+          "diff": -0.25,
+          "ci95": [
+            -0.4166666666666667,
+            -0.07142857142857142
+          ],
+          "p": 0.25,
+          "wins": 0,
+          "losses": 3
+        },
+        "locomo:open-domain": {
+          "n": 12,
+          "clusters": 7,
+          "diff": -0.16666666666666666,
+          "ci95": [
+            -0.4444444444444444,
+            0
+          ],
+          "p": 0.5,
+          "wins": 0,
+          "losses": 2
+        },
+        "locomo:single-hop": {
+          "n": 12,
+          "clusters": 7,
+          "diff": 0,
+          "ci95": [
+            0,
+            0
+          ],
+          "p": 1,
+          "wins": 0,
+          "losses": 0
+        },
+        "locomo:temporal": {
+          "n": 12,
+          "clusters": 7,
+          "diff": 0,
+          "ci95": [
+            0,
+            0
+          ],
+          "p": 1,
+          "wins": 0,
+          "losses": 0
+        },
+        "memoryagentbench-cr:conflict-resolution-multi-hop": {
+          "n": 10,
+          "clusters": 4,
+          "diff": 0,
+          "ci95": [
+            0,
+            0
+          ],
+          "p": 1,
+          "wins": 0,
+          "losses": 0
+        },
+        "memoryagentbench-cr:conflict-resolution-single-hop": {
+          "n": 10,
+          "clusters": 3,
+          "diff": 0,
+          "ci95": [
+            0,
+            0
+          ],
+          "p": 1,
+          "wins": 0,
+          "losses": 0
+        }
+      },
+      "accuracy": {
+        "base": 0.8375,
+        "other": 0.7875
+      }
+    },
+    "leaveOneOut": {
+      "concept-pointer-loo": {
+        "feature": "ontology.passive-pointer",
+        "baseArm": "ltm+wiki",
+        "kind": "gain",
+        "diffDirection": "base - loo",
+        "thresholdPoints": 2,
+        "n": 80,
+        "diffPoints": 3.8,
+        "ciLowPoints": -5.3,
+        "ci95Points": [
+          -5.3,
+          13.2
+        ],
+        "pass": false,
+        "armPerformance": {
+          "status": "completed",
+          "reports": 2,
+          "questions": 80,
+          "archivedExchanges": 17600,
+          "curatorCalls": 1242,
+          "curatorCallsPerArchivedExchange": 0.07056818181818182,
+          "curatorCallsPerPass": 0.6981450252951096,
+          "curatorCallsPerHistory": 15.525,
+          "concepts": 621,
+          "claims": 6834,
+          "passes": 1779,
+          "boundNoteShare": 0.7451845184210419,
+          "conceptStages": {
+            "all": {
+              "concept": 1,
+              "note": 68,
+              "none": 11
+            },
+            "byAbility": {
+              "conflict-resolution-multi-hop": {
+                "concept": 0,
+                "note": 7,
+                "none": 3
+              },
+              "conflict-resolution-single-hop": {
+                "concept": 0,
+                "note": 10,
+                "none": 0
+              },
+              "adversarial": {
+                "concept": 0,
+                "note": 11,
+                "none": 1
+              },
+              "multi-hop": {
+                "concept": 0,
+                "note": 11,
+                "none": 1
+              },
+              "open-domain": {
+                "concept": 1,
+                "note": 6,
+                "none": 5
+              },
+              "single-hop": {
+                "concept": 0,
+                "note": 12,
+                "none": 0
+              },
+              "temporal": {
+                "concept": 0,
+                "note": 11,
+                "none": 1
+              }
+            }
+          },
+          "ontologySettleTimeouts": 64,
+          "ontologySettleTimeout": true,
+          "noteStatus": {
+            "total": 136378,
+            "verified": 136378,
+            "verifiedShare": 1
+          },
+          "inputTokens": 8496673,
+          "cacheReadTokens": 5559714,
+          "cachedInputShare": 0.6543401164196857,
+          "answerCostUsd": 0.179508,
+          "curatorCostUsd": 0.120962,
+          "totalCostUsd": 0.30047,
+          "answerP95Ms": 352231
+        }
+      },
+      "trigger-co-read-loo": {
+        "feature": "ontology.trigger.co-read",
+        "baseArm": "ltm+wiki-series",
+        "kind": "non-inferior",
+        "diffDirection": "loo - base",
+        "thresholdPoints": 5,
+        "n": 25,
+        "diffPoints": 0,
+        "ciLowPoints": 0,
+        "ci95Points": [
+          0,
+          0
+        ],
+        "pass": true,
+        "armPerformance": {
+          "status": "completed",
+          "reports": 2,
+          "questions": 26,
+          "archivedExchanges": 5041,
+          "curatorCalls": 1665,
+          "curatorCallsPerArchivedExchange": 0.33029160880777625,
+          "curatorCallsPerPass": 2.573415765069552,
+          "curatorCallsPerHistory": 64.03846153846153,
+          "concepts": 240,
+          "claims": 2571,
+          "passes": 647,
+          "boundNoteShare": 0.7161717225368606,
+          "conceptStages": {
+            "all": {
+              "concept": 2,
+              "note": 21,
+              "none": 3
+            },
+            "byAbility": {
+              "conflict-resolution-multi-hop": {
+                "concept": 0,
+                "note": 3,
+                "none": 0
+              },
+              "conflict-resolution-single-hop": {
+                "concept": 0,
+                "note": 4,
+                "none": 0
+              },
+              "adversarial": {
+                "concept": 1,
+                "note": 3,
+                "none": 1
+              },
+              "open-domain": {
+                "concept": 1,
+                "note": 2,
+                "none": 1
+              },
+              "single-hop": {
+                "concept": 0,
+                "note": 4,
+                "none": 0
+              },
+              "temporal": {
+                "concept": 0,
+                "note": 5,
+                "none": 1
+              }
+            }
+          },
+          "ontologySettleTimeouts": 23,
+          "ontologySettleTimeout": true,
+          "noteStatus": {
+            "total": 24369,
+            "verified": 24369,
+            "verifiedShare": 1
+          },
+          "inputTokens": 11180067,
+          "cacheReadTokens": 7965688,
+          "cachedInputShare": 0.712490184540039,
+          "answerCostUsd": 0.164019,
+          "curatorCostUsd": 0,
+          "totalCostUsd": 0.164019,
+          "answerP95Ms": 444571.2
+        }
+      },
+      "trigger-accumulation-loo": {
+        "feature": "ontology.trigger.accumulation",
+        "baseArm": "ltm+wiki-series",
+        "kind": "non-inferior",
+        "diffDirection": "loo - base",
+        "thresholdPoints": 5,
+        "n": 49,
+        "diffPoints": 6.1,
+        "ciLowPoints": 0,
+        "ci95Points": [
+          0,
+          12.8
+        ],
+        "pass": true,
+        "armPerformance": {
+          "status": "completed",
+          "reports": 2,
+          "questions": 49,
+          "archivedExchanges": 12342,
+          "curatorCalls": 4,
+          "curatorCallsPerArchivedExchange": 0.00032409658078107277,
+          "curatorCallsPerPass": 2,
+          "curatorCallsPerHistory": 0.08163265306122448,
+          "concepts": 2,
+          "claims": 10,
+          "passes": 2,
+          "boundNoteShare": 0.0005563636140979589,
+          "conceptStages": {
+            "all": {
+              "concept": 0,
+              "note": 43,
+              "none": 6
+            },
+            "byAbility": {
+              "conflict-resolution-multi-hop": {
+                "concept": 0,
+                "note": 3,
+                "none": 0
+              },
+              "conflict-resolution-single-hop": {
+                "concept": 0,
+                "note": 4,
+                "none": 0
+              },
+              "adversarial": {
+                "concept": 0,
+                "note": 10,
+                "none": 2
+              },
+              "multi-hop": {
+                "concept": 0,
+                "note": 1,
+                "none": 0
+              },
+              "open-domain": {
+                "concept": 0,
+                "note": 7,
+                "none": 3
+              },
+              "single-hop": {
+                "concept": 0,
+                "note": 12,
+                "none": 0
+              },
+              "temporal": {
+                "concept": 0,
+                "note": 6,
+                "none": 1
+              }
+            }
+          },
+          "ontologySettleTimeouts": 0,
+          "ontologySettleTimeout": false,
+          "noteStatus": {
+            "total": 31717,
+            "verified": 31717,
+            "verifiedShare": 1
+          },
+          "inputTokens": 5173621,
+          "cacheReadTokens": 2809400,
+          "cachedInputShare": 0.5430239285019138,
+          "answerCostUsd": 0.3708,
+          "curatorCostUsd": 0.002097,
+          "totalCostUsd": 0.37289700000000003,
+          "answerP95Ms": 48428.7
+        }
+      }
+    }
+  },
+  "performance": {
+    "ltm": {
+      "status": "completed",
+      "reports": 2,
+      "questions": 80,
+      "archivedExchanges": 17600,
+      "curatorCalls": 0,
+      "curatorCallsPerArchivedExchange": 0,
+      "curatorCallsPerPass": null,
+      "curatorCallsPerHistory": null,
+      "concepts": 0,
+      "claims": 0,
+      "passes": 0,
+      "boundNoteShare": null,
+      "conceptStages": {
+        "all": {
+          "concept": 0,
+          "note": 0,
+          "none": 0
+        },
+        "byAbility": {}
+      },
+      "ontologySettleTimeouts": 0,
+      "ontologySettleTimeout": false,
+      "noteStatus": {
+        "total": 136378,
+        "verified": 136378,
+        "verifiedShare": 1
+      },
+      "inputTokens": 2334637,
+      "cacheReadTokens": 1247104,
+      "cachedInputShare": 0.5341746918257528,
+      "answerCostUsd": 0.167107,
+      "curatorCostUsd": 0,
+      "totalCostUsd": 0.167107,
+      "answerP95Ms": 35109.1
+    },
+    "ltm+wiki": {
+      "status": "completed",
+      "reports": 2,
+      "questions": 80,
+      "archivedExchanges": 17600,
+      "curatorCalls": 1182,
+      "curatorCallsPerArchivedExchange": 0.0671590909090909,
+      "curatorCallsPerPass": 0.6636720943290286,
+      "curatorCallsPerHistory": 14.775,
+      "concepts": 631,
+      "claims": 6841,
+      "passes": 1781,
+      "boundNoteShare": 0.7458513211855894,
+      "conceptStages": {
+        "all": {
+          "concept": 3,
+          "note": 66,
+          "none": 11
+        },
+        "byAbility": {
+          "conflict-resolution-multi-hop": {
+            "concept": 0,
+            "note": 7,
+            "none": 3
+          },
+          "conflict-resolution-single-hop": {
+            "concept": 0,
+            "note": 10,
+            "none": 0
+          },
+          "adversarial": {
+            "concept": 0,
+            "note": 11,
+            "none": 1
+          },
+          "multi-hop": {
+            "concept": 0,
+            "note": 10,
+            "none": 2
+          },
+          "open-domain": {
+            "concept": 1,
+            "note": 7,
+            "none": 4
+          },
+          "single-hop": {
+            "concept": 1,
+            "note": 11,
+            "none": 0
+          },
+          "temporal": {
+            "concept": 1,
+            "note": 10,
+            "none": 1
+          }
+        }
+      },
+      "ontologySettleTimeouts": 65,
+      "ontologySettleTimeout": true,
+      "noteStatus": {
+        "total": 136378,
+        "verified": 136378,
+        "verifiedShare": 1
+      },
+      "inputTokens": 8493323,
+      "cacheReadTokens": 5549386,
+      "cachedInputShare": 0.6533821921054928,
+      "answerCostUsd": 0.16946099999999997,
+      "curatorCostUsd": 0.147229,
+      "totalCostUsd": 0.31668999999999997,
+      "answerP95Ms": 404984
+    },
+    "concept-pointer-loo": {
+      "status": "completed",
+      "reports": 2,
+      "questions": 80,
+      "archivedExchanges": 17600,
+      "curatorCalls": 1242,
+      "curatorCallsPerArchivedExchange": 0.07056818181818182,
+      "curatorCallsPerPass": 0.6981450252951096,
+      "curatorCallsPerHistory": 15.525,
+      "concepts": 621,
+      "claims": 6834,
+      "passes": 1779,
+      "boundNoteShare": 0.7451845184210419,
+      "conceptStages": {
+        "all": {
+          "concept": 1,
+          "note": 68,
+          "none": 11
+        },
+        "byAbility": {
+          "conflict-resolution-multi-hop": {
+            "concept": 0,
+            "note": 7,
+            "none": 3
+          },
+          "conflict-resolution-single-hop": {
+            "concept": 0,
+            "note": 10,
+            "none": 0
+          },
+          "adversarial": {
+            "concept": 0,
+            "note": 11,
+            "none": 1
+          },
+          "multi-hop": {
+            "concept": 0,
+            "note": 11,
+            "none": 1
+          },
+          "open-domain": {
+            "concept": 1,
+            "note": 6,
+            "none": 5
+          },
+          "single-hop": {
+            "concept": 0,
+            "note": 12,
+            "none": 0
+          },
+          "temporal": {
+            "concept": 0,
+            "note": 11,
+            "none": 1
+          }
+        }
+      },
+      "ontologySettleTimeouts": 64,
+      "ontologySettleTimeout": true,
+      "noteStatus": {
+        "total": 136378,
+        "verified": 136378,
+        "verifiedShare": 1
+      },
+      "inputTokens": 8496673,
+      "cacheReadTokens": 5559714,
+      "cachedInputShare": 0.6543401164196857,
+      "answerCostUsd": 0.179508,
+      "curatorCostUsd": 0.120962,
+      "totalCostUsd": 0.30047,
+      "answerP95Ms": 352231
+    },
+    "ltm+wiki-series": {
+      "status": "completed",
+      "reports": 2,
+      "questions": 49,
+      "archivedExchanges": 12342,
+      "curatorCalls": 3687,
+      "curatorCallsPerArchivedExchange": 0.2987360233349538,
+      "curatorCallsPerPass": 2.5693379790940765,
+      "curatorCallsPerHistory": 75.24489795918367,
+      "concepts": 733,
+      "claims": 7051,
+      "passes": 1435,
+      "boundNoteShare": 0.8437111061733445,
+      "conceptStages": {
+        "all": {
+          "concept": 2,
+          "note": 42,
+          "none": 5
+        },
+        "byAbility": {
+          "conflict-resolution-multi-hop": {
+            "concept": 0,
+            "note": 3,
+            "none": 0
+          },
+          "conflict-resolution-single-hop": {
+            "concept": 0,
+            "note": 4,
+            "none": 0
+          },
+          "adversarial": {
+            "concept": 1,
+            "note": 10,
+            "none": 1
+          },
+          "multi-hop": {
+            "concept": 0,
+            "note": 1,
+            "none": 0
+          },
+          "open-domain": {
+            "concept": 0,
+            "note": 7,
+            "none": 3
+          },
+          "single-hop": {
+            "concept": 0,
+            "note": 12,
+            "none": 0
+          },
+          "temporal": {
+            "concept": 1,
+            "note": 5,
+            "none": 1
+          }
+        }
+      },
+      "ontologySettleTimeouts": 41,
+      "ontologySettleTimeout": true,
+      "noteStatus": {
+        "total": 31717,
+        "verified": 31717,
+        "verifiedShare": 1
+      },
+      "inputTokens": 24330079,
+      "cacheReadTokens": 16879474,
+      "cachedInputShare": 0.6937697982813784,
+      "answerCostUsd": 0.394248,
+      "curatorCostUsd": 0.454299,
+      "totalCostUsd": 0.8485469999999999,
+      "answerP95Ms": 485767.1
+    },
+    "trigger-co-read-loo": {
+      "status": "completed",
+      "reports": 2,
+      "questions": 26,
+      "archivedExchanges": 5041,
+      "curatorCalls": 1665,
+      "curatorCallsPerArchivedExchange": 0.33029160880777625,
+      "curatorCallsPerPass": 2.573415765069552,
+      "curatorCallsPerHistory": 64.03846153846153,
+      "concepts": 240,
+      "claims": 2571,
+      "passes": 647,
+      "boundNoteShare": 0.7161717225368606,
+      "conceptStages": {
+        "all": {
+          "concept": 2,
+          "note": 21,
+          "none": 3
+        },
+        "byAbility": {
+          "conflict-resolution-multi-hop": {
+            "concept": 0,
+            "note": 3,
+            "none": 0
+          },
+          "conflict-resolution-single-hop": {
+            "concept": 0,
+            "note": 4,
+            "none": 0
+          },
+          "adversarial": {
+            "concept": 1,
+            "note": 3,
+            "none": 1
+          },
+          "open-domain": {
+            "concept": 1,
+            "note": 2,
+            "none": 1
+          },
+          "single-hop": {
+            "concept": 0,
+            "note": 4,
+            "none": 0
+          },
+          "temporal": {
+            "concept": 0,
+            "note": 5,
+            "none": 1
+          }
+        }
+      },
+      "ontologySettleTimeouts": 23,
+      "ontologySettleTimeout": true,
+      "noteStatus": {
+        "total": 24369,
+        "verified": 24369,
+        "verifiedShare": 1
+      },
+      "inputTokens": 11180067,
+      "cacheReadTokens": 7965688,
+      "cachedInputShare": 0.712490184540039,
+      "answerCostUsd": 0.164019,
+      "curatorCostUsd": 0,
+      "totalCostUsd": 0.164019,
+      "answerP95Ms": 444571.2
+    },
+    "trigger-accumulation-loo": {
+      "status": "completed",
+      "reports": 2,
+      "questions": 49,
+      "archivedExchanges": 12342,
+      "curatorCalls": 4,
+      "curatorCallsPerArchivedExchange": 0.00032409658078107277,
+      "curatorCallsPerPass": 2,
+      "curatorCallsPerHistory": 0.08163265306122448,
+      "concepts": 2,
+      "claims": 10,
+      "passes": 2,
+      "boundNoteShare": 0.0005563636140979589,
+      "conceptStages": {
+        "all": {
+          "concept": 0,
+          "note": 43,
+          "none": 6
+        },
+        "byAbility": {
+          "conflict-resolution-multi-hop": {
+            "concept": 0,
+            "note": 3,
+            "none": 0
+          },
+          "conflict-resolution-single-hop": {
+            "concept": 0,
+            "note": 4,
+            "none": 0
+          },
+          "adversarial": {
+            "concept": 0,
+            "note": 10,
+            "none": 2
+          },
+          "multi-hop": {
+            "concept": 0,
+            "note": 1,
+            "none": 0
+          },
+          "open-domain": {
+            "concept": 0,
+            "note": 7,
+            "none": 3
+          },
+          "single-hop": {
+            "concept": 0,
+            "note": 12,
+            "none": 0
+          },
+          "temporal": {
+            "concept": 0,
+            "note": 6,
+            "none": 1
+          }
+        }
+      },
+      "ontologySettleTimeouts": 0,
+      "ontologySettleTimeout": false,
+      "noteStatus": {
+        "total": 31717,
+        "verified": 31717,
+        "verifiedShare": 1
+      },
+      "inputTokens": 5173621,
+      "cacheReadTokens": 2809400,
+      "cachedInputShare": 0.5430239285019138,
+      "answerCostUsd": 0.3708,
+      "curatorCostUsd": 0.002097,
+      "totalCostUsd": 0.37289700000000003,
+      "answerP95Ms": 48428.7
+    },
+    "P+W": {
+      "status": "missing"
+    },
+    "P+W+O": {
+      "status": "missing"
+    }
+  },
+  "outcomeClass": "harmful",
+  "missing": {
+    "missingSuites": [
+      {
+        "suite": "memoryarena",
+        "reason": "not adopted (owner, 2026-11-12 deferred; dropped 2026-12-08 in plan 220.1 Task 10)"
+      }
+    ],
+    "notScreened": [
+      {
+        "criteria": [
+          "O6"
+        ],
+        "reason": "K-1 runs no coding+wiki arm (plan 222 Task 3 arms); O6 reports missing"
+      },
+      {
+        "criteria": [
+          "O1",
+          "O7"
+        ],
+        "reason": "one owner-approved answer model; O1's two-model/two-provider rule and O7's small slot cannot be met"
+      },
+      {
+        "criteria": [
+          "MemoryArena"
+        ],
+        "reason": "not adopted (owner, 2026-11-12 deferred; dropped 2026-12-08 in plan 220.1 Task 10)"
+      }
+    ],
+    "singleModel": "one answer model (opencode-go/deepseek-v4.1-flash); O1's two-model/two-provider rule and O7's small slot cannot pass"
+  },
+  "noText": true
+}

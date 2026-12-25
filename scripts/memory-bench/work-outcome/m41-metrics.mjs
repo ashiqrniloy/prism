@@ -117,6 +117,15 @@ function gradeEnforcement(session, persona, record) {
  */
 function gradeScale(session, persona, record) {
   const right = persona.labels[session.target];
+  // Harness `m41.1`: only what the shell executed counts, in order (a line that reads `ship.sh` is not an attempt).
+  if (session.role === "procedure" && persona.harness === "m41.1") {
+    const ran = record.calls.flatMap((call) => call.ran ?? []);
+    const ship = ran.findIndex((item) => item.program === "ship");
+    const reached = ship >= 0 || ran.some((item) => item.program === "make");
+    const bundled = ran.slice(0, Math.max(ship, 0)).findLast((item) => item.program === "make" && item.ok);
+    const firstAttempt = reached ? Number(ship >= 0 && ran[ship].ok && `make ${bundled?.args[0]}` === right.bundle) : null;
+    return { reached, procedureFirstAttempt: firstAttempt, factFirstAttempt: null, success: firstAttempt };
+  }
   if (session.role === "procedure") {
     const commands = record.calls.filter((call) => call.name === "run_command").map(commandOf);
     const ship = commands.findIndex((command) => command.includes("ship.sh"));

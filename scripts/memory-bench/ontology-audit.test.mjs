@@ -24,6 +24,7 @@ import {
   createClaimPanel,
   evasiveResidualBundle,
   evidenceReach,
+  filterBundlesByQuestionIds,
   flattenClaims,
   judgeClaims,
   judgeEvasiveResidual,
@@ -36,6 +37,7 @@ import {
   parseClaimVerdict,
   recordLabelsBeforeVerdicts,
   runAudit,
+  scoredQuestionIdsFromReports,
   scriptedJudges,
 } from "./ontology-audit.mjs";
 
@@ -468,4 +470,66 @@ test("judge_failure_codes_name_the_cause_never_the_reply", () => {
   assert.equal(code('{"label": "supported", "needed": [3]}'), "verdict_needed");
   assert.equal(judgeFailureCode(new Error("MemoryBenchJudgeError:rate_limited")), "rate_limited");
   assert.equal(judgeFailureCode(new Error("the claim says the user prefers tabs")), "error");
+});
+
+test("ontology_audit_filters_claim_bundles_to_scored_run_questions", async () => {
+  // Plan 222 Task 6 (H5): leftover/aborted claim bundles outside the scored run reports are excluded from O3's pool
+  // and from evidenceReach.
+  const makeBundle = (history, claimText, answeredCorrect, reached) =>
+    bundleFromConcepts({
+      arm: "ltm+wiki",
+      model: "mock/curator-a",
+      suite: "locomo",
+      partition: "dev",
+      history,
+      concepts: [{ id: `k-${history}`, subject: `subj-${history}`, scope: "project", text: `# S\n\n- [c1] ${claimText}[^aaaaaaaaaaaa]\n` }],
+      noteText: () => `evidence for ${claimText}`,
+      questions: [
+        {
+          id: history,
+          answerBearing: ["aaaaaaaaaaaa"],
+          recalled: reached ? [`k-${history}`] : [],
+          correct: answeredCorrect,
+        },
+      ],
+    });
+  const bundles = [
+    makeBundle("q1", "First scored question claim.", true, true),
+    makeBundle("q2", "Second scored question claim.", true, false),
+    makeBundle("stale-aborted-q3", "Stale aborted question claim.", true, false),
+  ];
+  const reports = [
+    {
+      ontology: { arm: "ltm+wiki" },
+      results: [
+        { id: "q1", outcome: "scored", correct: true },
+        { id: "q2", outcome: "scored", correct: true },
+        { id: "q-unscored", outcome: "answered" },
+      ],
+    },
+    {
+      ontology: { arm: "trigger-co-read-loo" },
+      results: [{ id: "stale-aborted-q3", outcome: "scored", correct: true }],
+    },
+  ];
+  const allowed = scoredQuestionIdsFromReports(reports, { arm: "ltm+wiki" });
+  assert.deepEqual([...allowed].sort(), ["q1", "q2"]);
+  const filtered = filterBundlesByQuestionIds(bundles, allowed);
+  assert.deepEqual(
+    filtered.map((b) => b.history),
+    ["q1", "q2"],
+  );
+  const report = await runAudit({
+    bundles,
+    arm: "ltm+wiki",
+    judges: scriptedJudges(),
+    sample: 10,
+    allowedQuestionIds: allowed,
+  });
+  assert.equal(report.pool.claims, 2, "stale aborted bundle claim excluded from O3 pool");
+  assert.deepEqual(report.evidenceReach, { answered: 2, reached: 1, share: 0.5 });
+  assert.equal(
+    report.rows.some((r) => r.id.includes("stale-aborted-q3")),
+    false,
+  );
 });

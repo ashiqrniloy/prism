@@ -7,13 +7,13 @@
   "identity": {
     "memoryModelCriteriaHash": "bf8cc15e3d85446cbf9be75ed517a6915db88f004cec18b5b1dccc2137466f02",
     "productHash": "b6499b54abe2a5ff7f42f869417e1b85167c297f9c8695bdc7f23ad7604a13a6",
-    "harnessHash": "65c80011d2052ab46cc06a41353da833fdd76ad06c6701b4e1d06f7e0017488a",
+    "harnessHash": "b7b3d338481ca95cedc89b90895eb951eadf029d78a3d90308bf5f404a749fe6",
     "partitionHash": "4de51695cc82cd57589f1d8bb132ab7053b145c543a85954845fd3bd0e2f5fd3",
     "storeIndexHash": "96a0630189ccc466d9cf99a2a778c9abab2d833d1961afb27a879248e94e7e64"
   },
   "partition": "dev",
   "personas": 192,
-  "wallMs": 30814,
+  "wallMs": 157336,
   "result": {
     "checks": {
       "enforcement/+triggers/verified-trigger": {
@@ -84,5 +84,5 @@
     "pass": true
   },
   "pass": true,
-  "checkedAt": "2026-12-21T12:00:00.517Z"
+  "checkedAt": "2026-12-24T07:47:54.567Z"
 }

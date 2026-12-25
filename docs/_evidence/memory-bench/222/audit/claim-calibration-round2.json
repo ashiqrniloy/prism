@@ -1,0 +1,57 @@
+{
+  "kind": "claim-calibration-v1",
+  "plan": 222,
+  "arm": "ltm+wiki",
+  "criteriaHash": "3d5a5c10fddda0931d00003aad8f2fccf5bdef2a829fa0b09bfac004b2bd263f",
+  "templateVersion": "753582201fe872beb38f31985876d965d442e8e776322bffaf95958cec27efc5",
+  "labelsSha256": "8fcc217c134dd1beeeab78997468576690592fffe0514a17e868dffc160d4b3c",
+  "panel": [
+    {
+      "ref": "anthropic/claude-sonnet-5-5",
+      "family": "claude",
+      "citationOrder": "forward"
+    },
+    {
+      "ref": "bedrock/global.amazon.ergo-1.0",
+      "family": "bedrock",
+      "citationOrder": "reversed"
+    }
+  ],
+  "judgeCalls": 120,
+  "calibration": {
+    "n": 60,
+    "labelled": 60,
+    "unmatched": 0,
+    "kappaSupportedVsNot": 0.6511627906976745,
+    "kappaCi95": {
+      "low": 0,
+      "high": 1
+    },
+    "kappaFourLabel": 0.6511627906976745,
+    "krippendorffAlpha": 0.6520467836257311,
+    "confusion": {
+      "labels": [
+        0,
+        1
+      ],
+      "counts": [
+        [
+          2,
+          0
+        ],
+        [
+          2,
+          56
+        ]
+      ]
+    }
+  },
+  "threshold": 0.8,
+  "passesThreshold": false,
+  "usage": {
+    "inputTokens": 1052565,
+    "outputTokens": 17581,
+    "wireAttempts": 122,
+    "usageComplete": false
+  }
+}

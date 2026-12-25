@@ -16,7 +16,7 @@ import { CLAIM_JUDGE_INPUT_BOUND, openClaimJudges } from "../ontology-audit.mjs"
 import { QUOTA_EXIT_CODE, QUOTA_FAILURE, QuotaExhausted } from "../quota.mjs";
 import { liveProviders, loadEnv, refOf } from "../run.mjs";
 import { missingUsageCount } from "../usage.mjs";
-import { M41_FAMILIES, M41_RUN_LIMITS } from "./m41-families.mjs";
+import { M41_FAMILIES, M41_HARNESSES, M41_RUN_LIMITS, readM411Partitions } from "./m41-families.mjs";
 import { M41_ENFORCEMENT_GRADER } from "./m41-metrics.mjs";
 import { M5_SLEEP_EVERY } from "./memory-arms.mjs";
 import { workOutcomeManifestPin } from "./metrics.mjs";
@@ -26,10 +26,17 @@ import { assertScreen209Partition, SCREEN209_CHECKPOINTS, SCREEN209_WIRE } from 
 /**
  * Gate M-3's output reserve on every route (answer, STM and Rehearsal workers, simulator): hy4-flash-free at thinking
  * low spends 4,096 tokens on reasoning before a tool call (the gate M-3 smoke: Rehearsal capped with no write); plan
- * 218.5 settled on 16,384 for this model.
+ * 218.5 settled on 16,384 for this model. Nemotron on Bedrock takes 4,096: AWS reserves the whole output limit against the
+ * per-minute quota at the start of a call, and its answers stay under 2,900 (plan 223 Task 0.6).
  */
-export const workOutcomeOutputTokens = ({ gate }) =>
-  gate === "M-3" || gate === "R3" || gate === "M-4" || gate === "M-4.1" || gate === "M-5" ? 16_384 : 4096;
+export const workOutcomeOutputTokens = ({ gate, model }) =>
+  /nemotron/.test(model ?? "")
+    ? 4096
+    : gate === "M-3" || gate === "M-T.D" || gate === "R3" || gate === "M-4" || gate === "M-4.1" || gate === "M-5"
+      ? 16_384
+      : gate === "K-1"
+        ? 8192
+        : 4096;
 /**
  * The persona families a live job may name: gate M-4's recurring-failure family (plan 220 Task 8), and gate M-4.1's four
  * (plan 220.1 Task 8), which only a `--gate M-4.1` job runs (`m41-run.mjs`).
@@ -59,10 +66,18 @@ export function workOutcomeProtocol(options, productHash) {
     ...(options.gate === "M-4" || options.gate === "M-4.1" || options.gate === "M-5" ? { anyWrongAction: true } : {}),
     // Plan 222 Task 2.1: the R3 re-read pins its gate and its named personas; every earlier protocol is unchanged.
     ...(options.gate === "R3" ? { gate: options.gate, personaIds: options.personaIds ?? null } : {}),
+    // Plan 223 Task 0.5: gate M-T's deferred jobs pin their gate and persona cap.
+    ...(options.gate === "M-T.D" ? { gate: options.gate, personaLimit: options.personaLimit ?? null } : {}),
+    // Plan 222 Task 3: gate K-1 work-outcome jobs pin the gate and their persona cap.
+    ...(options.gate === "K-1"
+      ? { gate: options.gate, personaLimit: options.personaLimit ?? null, personaIds: options.personaIds ?? null }
+      : {}),
     // Plan 221 Task 7: a gate M-5 job pins the gate, its personas count, the per-run ceilings and the sleep cadence.
     ...(options.gate === "M-5"
       ? { gate: options.gate, personaLimit: options.personaLimit ?? null, runLimits: M41_RUN_LIMITS, sleepEvery: M5_SLEEP_EVERY }
       : {}),
+    // Plan 223 Task 0.6: a long-lived job pins its harness version and that harness's content.
+    ...(options.harness ? { harness: options.harness, contentHashes: readM411Partitions().contentHashes } : {}),
     // A gate M-4.1 family job also pins its personas count and the gate (its metric version is in the product of the run).
     // Its per-run ceilings too (Task 12, maxTurns 16 → 64): a persona run under the old cap never resumes.
     ...(options.gate === "M-4.1" ? { gate: options.gate, personaLimit: options.personaLimit ?? null, runLimits: M41_RUN_LIMITS } : {}),
@@ -98,6 +113,7 @@ export function parseLiveArgs(argv) {
     else if (arg === "--rehearsal-model") options.rehearsalModel = next();
     else if (arg === "--gate") options.gate = next();
     else if (arg === "--family") options.family = next();
+    else if (arg === "--harness") options.harness = next();
     // The campaign passes its previous attempt's report; this job resumes from its persona checkpoints instead.
     else if (arg === "--resume") next();
     else throw new Error(`MemoryBenchArguments: unknown flag ${arg}`);
@@ -109,6 +125,8 @@ export function parseLiveArgs(argv) {
   assertScreen209Partition(options.partition);
   if (options.family !== undefined && !LIVE_WORK_FAMILIES.includes(options.family))
     throw new Error(`MemoryBenchArguments: unknown work-outcome family ${options.family}`);
+  if (options.harness !== undefined && (options.gate !== "M-5" || !M41_HARNESSES.includes(options.harness) || !options.family))
+    throw new Error("MemoryBenchArguments: --harness names a persona harness of a --gate M-5 family job");
   if (M41_FAMILIES.includes(options.family) && options.gate !== "M-4.1" && options.gate !== "M-5")
     throw new Error(`MemoryBenchArguments: the ${options.family} family belongs to --gate M-4.1 or --gate M-5`);
   return options;
@@ -132,7 +150,11 @@ async function usageRows(proxies) {
   return rows;
 }
 
-/** Persona-arm checkpoints, keyed by the protocol (criteria pin, model, simulator, arm): a changed protocol never resumes. */
+/**
+ * Persona-arm checkpoints, keyed by the protocol (criteria pin, model, simulator, arm): a changed protocol never resumes.
+ * `carry` (`{ job, model }`, the owner's word only) also reads the finished persona-arms of an earlier job on another
+ * model, and marks each with the model that ran it.
+ */
 export function personaCheckpoint({ job, protocol, root = SCREEN209_CHECKPOINTS }) {
   const dir = join(root, job.replace(/[^\w.+-]/g, "_"), protocol.slice(0, 16));
   const path = (key) => join(dir, `${stableHash(key).slice(0, 24)}.json`);
@@ -142,9 +164,9 @@ export function personaCheckpoint({ job, protocol, root = SCREEN209_CHECKPOINTS 
       try {
         return JSON.parse(await readFile(path(key), "utf8"));
       } catch (error) {
-        if (error.code === "ENOENT") return undefined;
-        throw error;
+        if (error.code !== "ENOENT") throw error;
       }
+      return undefined;
     },
     async save(key, value) {
       await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -152,6 +174,15 @@ export function personaCheckpoint({ job, protocol, root = SCREEN209_CHECKPOINTS 
     },
   };
 }
+
+/**
+ * Nemotron simulates the user with thinking on: without it, it repeated the session's opening on 14 of 16 replayed turns
+ * where Ergo 1.0, DeepSeek v4.1 Flash and Nemotron thinking all ended the session (plan 223 Task 0.6).
+ */
+export const simulatorModel = (model) =>
+  /nemotron/.test(model?.model ?? "")
+    ? { ...model, compat: { ...model.compat, thinkingFamily: "openai_reasoning", reasoning_effort: "high" } }
+    : model;
 
 export async function runLiveJob(options) {
   const reserved = await requireAttemptReservation({
@@ -193,27 +224,34 @@ export async function runLiveJob(options) {
   };
   const m3 = options.gate === "M-3";
   const r3 = options.gate === "R3";
+  const k1 = options.gate === "K-1";
+  const dmt = options.gate === "M-T.D";
   const productHash = await memoryProductHash();
   const protocol = workOutcomeProtocol(options, productHash);
   const quota = {};
   const base = {
     productHash,
     protocol,
-    kind: r3
-      ? "222-r3-job"
-      : isM5Job(options)
-        ? "221-m5-job"
-        : isM41Job(options)
-          ? "220.1-m41-job"
-          : m3
-            ? "219-work-outcome-job"
-            : "209-work-outcome-job",
-    plan: r3 ? "222" : isM5Job(options) ? "221" : isM41Job(options) ? "220.1" : m3 ? 219 : 209,
-    task: r3 ? "2.1" : isM5Job(options) ? 7 : isM41Job(options) ? 8 : m3 ? 7 : 6,
+    kind:
+      r3 || k1
+        ? "222-k1-job"
+        : isM5Job(options)
+          ? "221-m5-job"
+          : isM41Job(options)
+            ? "220.1-m41-job"
+            : dmt
+              ? "223-deferred-mt-job"
+              : m3
+                ? "219-work-outcome-job"
+                : "209-work-outcome-job",
+    plan:
+      r3 || k1 ? "222" : options.harness ? "223" : isM5Job(options) ? "221" : isM41Job(options) ? "220.1" : dmt ? "223" : m3 ? 219 : 209,
+    task: r3 ? "2.1" : k1 ? 3 : options.harness ? "0.6" : isM5Job(options) ? 7 : isM41Job(options) ? 8 : dmt ? "0.5" : m3 ? 7 : 6,
     jobId: options.job,
     attemptId: reserved.attempt.attemptId,
     arm: options.arm,
     ...(options.family ? { family: options.family } : {}),
+    ...(options.harness ? { harness: options.harness } : {}),
     models: {
       answer: options.model,
       simulator: options.simulator,
@@ -256,7 +294,9 @@ export async function runLiveJob(options) {
         beforeAttempt: account,
         // The wrapper books each attempt's whole context window (plan 221 Task 7 follow-up: under the 8K-per-call default
         // Claude Haiku 5.5 judged no W5 claim at gates M-4.1 and M-5). The journal reservation still bounds spend.
-        limits: { inputTokens: options.judgeCalls * 3 * CLAIM_JUDGE_INPUT_BOUND },
+        // Raise wallMs to 12 hours so long multi-persona runs (e.g. 40-persona R3 rerun) do not trip the 4h default before judging.
+        // Raise retries429 to 6 for transient rate-limit bursts in W5/R3 (plan 222 Task 6, H5).
+        limits: { inputTokens: options.judgeCalls * 3 * CLAIM_JUDGE_INPUT_BOUND, wallMs: 43_200_000, retries429: 6 },
       });
     const workers = options.worker
       ? { workers: { worker: options.worker, rehearsal: options.rehearsalModel, workerSpec: answer.models.get(options.worker) } }
@@ -270,8 +310,9 @@ export async function runLiveJob(options) {
           providers: answer.providers,
           model: answer.models.get(options.model),
           simulatorProviders: simulator.providers,
-          simulatorModel: simulator.models.get(options.simulator),
+          simulatorModel: simulatorModel(simulator.models.get(options.simulator)),
           concurrency: options.concurrency,
+          ...(options.harness ? { harness: options.harness } : {}),
           ...(options.personaLimit ? { personaLimit: options.personaLimit } : {}),
           checkpoint: personaCheckpoint({ job: options.job, protocol }),
           shouldStop: () => quota.hit === true,
@@ -287,11 +328,12 @@ export async function runLiveJob(options) {
           providers: answer.providers,
           model: answer.models.get(options.model),
           simulatorProviders: simulator.providers,
-          simulatorModel: simulator.models.get(options.simulator),
+          simulatorModel: simulatorModel(simulator.models.get(options.simulator)),
           judges: panel.judges,
           concurrency: options.concurrency,
           ...(options.personaLimit ? { personaLimit: options.personaLimit } : {}),
           ...(options.personaIds ? { onlyPersonas: options.personaIds } : {}),
+          ...(options.harness ? { harness: options.harness } : {}),
           checkpoint: personaCheckpoint({ job: options.job, protocol }),
           shouldStop: () => quota.hit === true,
           ...(options.fabricOverlay ? { fabricOverlay: options.fabricOverlay } : {}),

@@ -21,7 +21,7 @@
 | Full offline `npm test` (no gates set) | **1579 tests / 1579 pass / 0 fail** (network-free) |
 | `tsc --noEmit` (tsconfig.packages) | clean |
 | biome check | clean |
-| `scripts/package-truth.mjs` + phase24-truth | 12/12; canonical doc counts match generated artifact (11 manifests / 10 workspaces / 19 provider adapters / 3 family / 7 capability) |
+| `scripts/package-truth.mjs` + package-truth | 12/12; canonical doc counts match generated artifact (11 manifests / 10 workspaces / 19 provider adapters / 3 family / 7 capability) |
 | Provider family subpath exports | exactly the 19 adapters, no root barrel (packaging gate) |
 | Fresh offline tarball install smoke | passes; family tarball `arnilo-prism-providers-0.4.1.tgz` |
 | Doc link integrity (`phase15-freeze`) | 21/21 |

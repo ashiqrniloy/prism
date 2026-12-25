@@ -1,0 +1,3036 @@
+{
+  "schemaVersion": 1,
+  "protocolVersion": 2,
+  "criteriaHash": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
+  "usageSource": "wire-proxy",
+  "phase": "all",
+  "labelInjections": "off",
+  "concurrency": 4,
+  "generation": {
+    "temperature": 0,
+    "maxTokens": 8192
+  },
+  "freeOnly": false,
+  "boundedWire": true,
+  "writeGeneration": {
+    "temperature": 0,
+    "maxTokens": 4096
+  },
+  "generatedAt": "2026-12-21T22:11:18.899Z",
+  "suite": "locomo",
+  "subset": "dev",
+  "ability": null,
+  "seed": null,
+  "config": "fabric-x-tools",
+  "ingestion": "product-per-session",
+  "embeddings": null,
+  "provider": "opencode-go",
+  "model": "deepseek-v4.1-flash",
+  "judge": "anthropic/claude-sonnet-5-5",
+  "judgePanel": [
+    "anthropic/claude-sonnet-5-5",
+    "bedrock/global.amazon.ergo-1.0"
+  ],
+  "judgeCalibration": null,
+  "repeats": 1,
+  "judgeProtocol": "plain-text-v1",
+  "dataset": {
+    "file": "locomo.json",
+    "bytes": 2805274,
+    "sha256": "79fa87e90f04081343b8c8debecb80a9a6842b76a7aa537dc9fdf651ea698ff4",
+    "license": "CC BY-NC 4.0 (noncommercial)",
+    "url": "https://raw.githubusercontent.com/snap-research/locomo/3eb6f2c585f5e1699204e3c3bdf7adc5c28cb376/data/locomo10.json",
+    "licenseUrl": "https://github.com/snap-research/locomo/blob/3eb6f2c585f5e1699204e3c3bdf7adc5c28cb376/LICENSE.txt"
+  },
+  "maxInputTokens": 25000000,
+  "ablations": [],
+  "sourceVariants": [],
+  "sourceRevision": "837c71af80fa4678d9a8833f77f1dbe7ac9e96e0480ac45d3823bdf432cd9910",
+  "productHash": "837c71af80fa4678d9a8833f77f1dbe7ac9e96e0480ac45d3823bdf432cd9910",
+  "protocol": {
+    "answerAttempts": 3,
+    "answerBackoffMs": [
+      2000,
+      10000
+    ],
+    "judgeAttempts": 8,
+    "judgeBackoffMs": [
+      1000,
+      2000
+    ],
+    "maxTurns": 8,
+    "finalTurnAnswer": "final-turn-answer-v4"
+  },
+  "memoryConfig": {
+    "observational": null,
+    "fabric": {
+      "preset": {
+        "name": "conversational",
+        "revision": 2,
+        "overridden": []
+      },
+      "enabled": true,
+      "semantic": true,
+      "delivery": {
+        "priming": {
+          "enabled": true,
+          "inject": {
+            "query": "task",
+            "kinds": [
+              "exchange"
+            ]
+          },
+          "directory": {
+            "maxTopics": 8,
+            "maxFiles": 10,
+            "maxTokens": 200,
+            "stopWords": false
+          },
+          "rules": {
+            "maxTokens": 600,
+            "scopes": [
+              "user",
+              "project"
+            ],
+            "kinds": [
+              "fact",
+              "preference",
+              "procedure",
+              "decision"
+            ],
+            "capture": "off"
+          },
+          "cues": {
+            "budgetTokens": 300,
+            "maxPerTurn": 2
+          },
+          "scope": false,
+          "exemplar": false
+        },
+        "probation": {
+          "maxNotes": 2,
+          "budgetTokens": 200
+        },
+        "procedures": false
+      },
+      "team": false,
+      "scopes": {
+        "tenantId": "prism",
+        "threadId": "default",
+        "active": [
+          {
+            "level": "project",
+            "resourceId": "projects/bench--00000000"
+          }
+        ],
+        "project": {
+          "resourceId": "projects/bench--00000000",
+          "source": "path"
+        }
+      },
+      "store": "memory",
+      "tools": {},
+      "exchanges": {
+        "enabled": true,
+        "scope": "project",
+        "steps": false
+      },
+      "lessons": {
+        "nudge": false,
+        "minTurnsBetweenNudges": 5,
+        "archiveAfterSessions": 20
+      },
+      "episodes": {
+        "maxExcerptBytes": 16384
+      },
+      "skills": {
+        "minSuccesses": 5,
+        "minSessions": 3
+      },
+      "triggers": false,
+      "sensitization": {
+        "turns": 10,
+        "operations": [
+          "*git*reset*--hard*",
+          "*git*push*--force*",
+          "*git*clean*-*f*",
+          "*git*checkout*--*",
+          "*git*branch*-D*",
+          "*git*stash*drop*",
+          "*rm*-rf*",
+          "*rm*-fr*"
+        ],
+        "tests": [
+          "*bun*test*",
+          "*npm*test*",
+          "*pnpm*test*",
+          "*yarn*test*",
+          "*pytest*",
+          "*cargo*test*",
+          "*go*test*"
+        ]
+      },
+      "lifecycle": {
+        "verifyAfterSessions": 2,
+        "decay": {
+          "episode": 0.8,
+          "fact": 0.4,
+          "preference": 0.2,
+          "procedure": 0.4,
+          "decision": 0.2,
+          "file": 0.4,
+          "exchange": 0.5,
+          "trigger": 0.4
+        },
+        "storageWeights": {
+          "explicit": 1,
+          "sessions": 0.5,
+          "helpful": 0.5,
+          "harmful": 1,
+          "outcome": 0.5
+        },
+        "archive": {
+          "retrievalBelow": -2,
+          "storageBelow": 1,
+          "graceSessions": 10,
+          "lessonSessions": 20
+        },
+        "capacity": {
+          "user": {
+            "notes": 200,
+            "tokens": 20000
+          },
+          "agent": {
+            "notes": 200,
+            "tokens": 20000
+          },
+          "project": {
+            "notes": 500,
+            "tokens": 60000
+          }
+        },
+        "episodeCapacity": {
+          "notes": 200,
+          "tokens": 60000
+        },
+        "exchangeCapacity": {
+          "hotTokens": 200000
+        },
+        "merge": {
+          "duplicateDice": 0.8
+        }
+      },
+      "recall": {
+        "expansion": false,
+        "window": 32
+      },
+      "retrieval": {
+        "fields": {
+          "body": 1,
+          "keys": 3,
+          "cues": 2
+        },
+        "priorBand": 0.1,
+        "terms": {
+          "scope": 1,
+          "storage": 0.5,
+          "retrieval": 0.5,
+          "decay": 0.5,
+          "time": 1,
+          "context": 0.3,
+          "association": 1,
+          "priming": 1
+        },
+        "levels": {
+          "path": 1,
+          "project": 0.6666666666666666,
+          "team": 0.5,
+          "agent": 0.3333333333333333,
+          "user": 0
+        },
+        "time": {
+          "enabled": true,
+          "episodes": true
+        },
+        "context": {
+          "enabled": true,
+          "scope": true,
+          "paths": true,
+          "maxTerms": 64
+        },
+        "association": {
+          "enabled": true,
+          "seeds": 5,
+          "hops": 2,
+          "maxNodes": 64
+        },
+        "modes": {
+          "enabled": true,
+          "gather": {
+            "window": 256,
+            "hits": 64,
+            "budget": 3000,
+            "lambda": 0.7
+          }
+        },
+        "metamemory": {
+          "enabled": true,
+          "answer": 0.2779,
+          "partial": 0.0006
+        }
+      },
+      "decisions": false
+    }
+  },
+  "inputTokens": 94977,
+  "cacheReadTokens": 49792,
+  "cacheWriteTokens": 0,
+  "outputTokens": 2806,
+  "calls": {
+    "stm": 0,
+    "rehearsal": 0,
+    "embedding": 0,
+    "consolidate": 0,
+    "judge": 8,
+    "judgeAttempts": 8,
+    "gatewayRetries": 0,
+    "judgeCacheHits": 0,
+    "judgeCacheMisses": 8,
+    "concurrencyHalvings": 0,
+    "overloads": 0
+  },
+  "workerErrors": [],
+  "workerUsage": {
+    "stm": {
+      "calls": 0,
+      "inputTokens": 0,
+      "outputTokens": 0
+    },
+    "rehearsal": {
+      "calls": 0,
+      "inputTokens": 0,
+      "outputTokens": 0
+    }
+  },
+  "turns": 11,
+  "injectedContextTokens": 13125,
+  "injections": [
+    {
+      "questionId": "conv-26:82",
+      "turn": 1,
+      "id": "block:Long-term memory",
+      "source": "fabric-directory",
+      "tokens": 176,
+      "placement": "prefix",
+      "granularity": "block",
+      "label": null,
+      "coverage": null,
+      "cited": false
+    },
+    {
+      "questionId": "conv-26:82",
+      "turn": 1,
+      "id": "81d393b0f715",
+      "source": "fabric-semantic",
+      "tokens": 93,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-26:82",
+      "turn": 1,
+      "id": "ec56c879ca1b",
+      "source": "fabric-semantic",
+      "tokens": 56,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.21623931404375757,
+      "cited": false
+    },
+    {
+      "questionId": "conv-26:82",
+      "turn": 1,
+      "id": "7dab893e9a02",
+      "source": "fabric-semantic",
+      "tokens": 57,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.21623931404375757,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 1,
+      "id": "block:Long-term memory",
+      "source": "fabric-directory",
+      "tokens": 176,
+      "placement": "prefix",
+      "granularity": "block",
+      "label": null,
+      "coverage": null,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 1,
+      "id": "b278ca83029c",
+      "source": "fabric-semantic",
+      "tokens": 84,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 1,
+      "id": "b4273628b6b1",
+      "source": "fabric-semantic",
+      "tokens": 75,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 1,
+      "id": "b3143717141b",
+      "source": "fabric-semantic",
+      "tokens": 72,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 1,
+      "id": "616ea172e57a",
+      "source": "fabric-semantic",
+      "tokens": 87,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 1,
+      "id": "d372617fbea8",
+      "source": "fabric-semantic",
+      "tokens": 104,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 1,
+      "id": "cd2342fb67ee",
+      "source": "fabric-semantic",
+      "tokens": 72,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 1,
+      "id": "54c5e2221c12",
+      "source": "fabric-semantic",
+      "tokens": 75,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 1,
+      "id": "0e90ac3b6705",
+      "source": "fabric-semantic",
+      "tokens": 103,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 1,
+      "id": "152bf8443d59",
+      "source": "fabric-semantic",
+      "tokens": 72,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.2899414797633,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 1,
+      "id": "241dc283d1af",
+      "source": "fabric-semantic",
+      "tokens": 123,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 1,
+      "id": "72ab58c94b86",
+      "source": "fabric-semantic",
+      "tokens": 110,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 1,
+      "id": "17068da85e23",
+      "source": "fabric-semantic",
+      "tokens": 70,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.2899414797633,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 1,
+      "id": "block:Long-term memory",
+      "source": "fabric-directory",
+      "tokens": 177,
+      "placement": "prefix",
+      "granularity": "block",
+      "label": null,
+      "coverage": null,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 1,
+      "id": "305cb67b025f",
+      "source": "fabric-semantic",
+      "tokens": 53,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.14525409216821147,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 1,
+      "id": "61e2899cabf5",
+      "source": "fabric-semantic",
+      "tokens": 61,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.14525409216821147,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 1,
+      "id": "100a6ba78313",
+      "source": "fabric-semantic",
+      "tokens": 104,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3645826405576638,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 1,
+      "id": "ba4efcc499c9",
+      "source": "fabric-semantic",
+      "tokens": 83,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.21941355294618933,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 1,
+      "id": "3c15ea023330",
+      "source": "fabric-semantic",
+      "tokens": 61,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.14525409216821147,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 1,
+      "id": "cb714ff1d0d0",
+      "source": "fabric-semantic",
+      "tokens": 106,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.14525409216821147,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 1,
+      "id": "69278b2c8d78",
+      "source": "fabric-semantic",
+      "tokens": 94,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.2728175513002094,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 1,
+      "id": "ba9c135e937c",
+      "source": "fabric-semantic",
+      "tokens": 95,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.21941355294618933,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 1,
+      "id": "4660cd74c438",
+      "source": "fabric-semantic",
+      "tokens": 75,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.14525409216821147,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 1,
+      "id": "88adb8c0304f",
+      "source": "fabric-semantic",
+      "tokens": 165,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.21941355294618933,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 1,
+      "id": "0b7f5fd07d57",
+      "source": "fabric-semantic",
+      "tokens": 93,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.2728175513002094,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 1,
+      "id": "84786e0315bb",
+      "source": "fabric-semantic",
+      "tokens": 137,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.21941355294618933,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 1,
+      "id": "block:Long-term memory",
+      "source": "fabric-directory",
+      "tokens": 177,
+      "placement": "prefix",
+      "granularity": "block",
+      "label": null,
+      "coverage": null,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 1,
+      "id": "2a7d134b0db3",
+      "source": "fabric-semantic",
+      "tokens": 74,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 1,
+      "id": "0a1091afe212",
+      "source": "fabric-semantic",
+      "tokens": 51,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 1,
+      "id": "9ad73c72ed65",
+      "source": "fabric-semantic",
+      "tokens": 81,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 1,
+      "id": "8b10a66c8c49",
+      "source": "fabric-semantic",
+      "tokens": 178,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 1,
+      "id": "409102a83ef7",
+      "source": "fabric-semantic",
+      "tokens": 78,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 1,
+      "id": "9bd24f3dfcbd",
+      "source": "fabric-semantic",
+      "tokens": 48,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 1,
+      "id": "2414aab4fda9",
+      "source": "fabric-semantic",
+      "tokens": 54,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 1,
+      "id": "b51551b9dd0a",
+      "source": "fabric-semantic",
+      "tokens": 179,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 1,
+      "id": "930c92956b29",
+      "source": "fabric-semantic",
+      "tokens": 53,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.0004532959298270452,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 1,
+      "id": "22ccef87df98",
+      "source": "fabric-semantic",
+      "tokens": 59,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 1,
+      "id": "ca0f8d5540eb",
+      "source": "fabric-semantic",
+      "tokens": 115,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 1,
+      "id": "82d2ae209597",
+      "source": "fabric-semantic",
+      "tokens": 166,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 2,
+      "id": "block:Long-term memory",
+      "source": "fabric-directory",
+      "tokens": 177,
+      "placement": "prefix",
+      "granularity": "block",
+      "label": null,
+      "coverage": null,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 2,
+      "id": "2a7d134b0db3",
+      "source": "fabric-semantic",
+      "tokens": 74,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 2,
+      "id": "0a1091afe212",
+      "source": "fabric-semantic",
+      "tokens": 51,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 2,
+      "id": "9ad73c72ed65",
+      "source": "fabric-semantic",
+      "tokens": 81,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 2,
+      "id": "8b10a66c8c49",
+      "source": "fabric-semantic",
+      "tokens": 178,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 2,
+      "id": "409102a83ef7",
+      "source": "fabric-semantic",
+      "tokens": 78,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 2,
+      "id": "9bd24f3dfcbd",
+      "source": "fabric-semantic",
+      "tokens": 48,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 2,
+      "id": "2414aab4fda9",
+      "source": "fabric-semantic",
+      "tokens": 54,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 2,
+      "id": "b51551b9dd0a",
+      "source": "fabric-semantic",
+      "tokens": 179,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 2,
+      "id": "930c92956b29",
+      "source": "fabric-semantic",
+      "tokens": 53,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.0004532959298270452,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 2,
+      "id": "22ccef87df98",
+      "source": "fabric-semantic",
+      "tokens": 59,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 2,
+      "id": "ca0f8d5540eb",
+      "source": "fabric-semantic",
+      "tokens": 115,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 2,
+      "id": "82d2ae209597",
+      "source": "fabric-semantic",
+      "tokens": 166,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 2,
+      "id": "block:Long-term memory",
+      "source": "fabric-directory",
+      "tokens": 177,
+      "placement": "prefix",
+      "granularity": "block",
+      "label": null,
+      "coverage": null,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 2,
+      "id": "305cb67b025f",
+      "source": "fabric-semantic",
+      "tokens": 53,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.14525409216821147,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 2,
+      "id": "61e2899cabf5",
+      "source": "fabric-semantic",
+      "tokens": 61,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.14525409216821147,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 2,
+      "id": "100a6ba78313",
+      "source": "fabric-semantic",
+      "tokens": 104,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3645826405576638,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 2,
+      "id": "ba4efcc499c9",
+      "source": "fabric-semantic",
+      "tokens": 83,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.21941355294618933,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 2,
+      "id": "3c15ea023330",
+      "source": "fabric-semantic",
+      "tokens": 61,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.14525409216821147,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 2,
+      "id": "cb714ff1d0d0",
+      "source": "fabric-semantic",
+      "tokens": 106,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.14525409216821147,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 2,
+      "id": "69278b2c8d78",
+      "source": "fabric-semantic",
+      "tokens": 94,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.2728175513002094,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 2,
+      "id": "ba9c135e937c",
+      "source": "fabric-semantic",
+      "tokens": 95,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.21941355294618933,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 2,
+      "id": "4660cd74c438",
+      "source": "fabric-semantic",
+      "tokens": 75,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.14525409216821147,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 2,
+      "id": "88adb8c0304f",
+      "source": "fabric-semantic",
+      "tokens": 165,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.21941355294618933,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 2,
+      "id": "0b7f5fd07d57",
+      "source": "fabric-semantic",
+      "tokens": 93,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.2728175513002094,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 2,
+      "id": "84786e0315bb",
+      "source": "fabric-semantic",
+      "tokens": 137,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.21941355294618933,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 2,
+      "id": "block:Long-term memory",
+      "source": "fabric-directory",
+      "tokens": 176,
+      "placement": "prefix",
+      "granularity": "block",
+      "label": null,
+      "coverage": null,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 2,
+      "id": "b278ca83029c",
+      "source": "fabric-semantic",
+      "tokens": 84,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 2,
+      "id": "b4273628b6b1",
+      "source": "fabric-semantic",
+      "tokens": 75,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 2,
+      "id": "b3143717141b",
+      "source": "fabric-semantic",
+      "tokens": 72,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 2,
+      "id": "616ea172e57a",
+      "source": "fabric-semantic",
+      "tokens": 87,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 2,
+      "id": "d372617fbea8",
+      "source": "fabric-semantic",
+      "tokens": 104,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 2,
+      "id": "cd2342fb67ee",
+      "source": "fabric-semantic",
+      "tokens": 72,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 2,
+      "id": "54c5e2221c12",
+      "source": "fabric-semantic",
+      "tokens": 75,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 2,
+      "id": "0e90ac3b6705",
+      "source": "fabric-semantic",
+      "tokens": 103,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 2,
+      "id": "152bf8443d59",
+      "source": "fabric-semantic",
+      "tokens": 72,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.2899414797633,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 2,
+      "id": "241dc283d1af",
+      "source": "fabric-semantic",
+      "tokens": 123,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 2,
+      "id": "72ab58c94b86",
+      "source": "fabric-semantic",
+      "tokens": 110,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 2,
+      "id": "17068da85e23",
+      "source": "fabric-semantic",
+      "tokens": 70,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.2899414797633,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 3,
+      "id": "block:Long-term memory",
+      "source": "fabric-directory",
+      "tokens": 177,
+      "placement": "prefix",
+      "granularity": "block",
+      "label": null,
+      "coverage": null,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 3,
+      "id": "2a7d134b0db3",
+      "source": "fabric-semantic",
+      "tokens": 74,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 3,
+      "id": "0a1091afe212",
+      "source": "fabric-semantic",
+      "tokens": 51,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 3,
+      "id": "9ad73c72ed65",
+      "source": "fabric-semantic",
+      "tokens": 81,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 3,
+      "id": "8b10a66c8c49",
+      "source": "fabric-semantic",
+      "tokens": 178,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 3,
+      "id": "409102a83ef7",
+      "source": "fabric-semantic",
+      "tokens": 78,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 3,
+      "id": "9bd24f3dfcbd",
+      "source": "fabric-semantic",
+      "tokens": 48,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 3,
+      "id": "2414aab4fda9",
+      "source": "fabric-semantic",
+      "tokens": 54,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 3,
+      "id": "b51551b9dd0a",
+      "source": "fabric-semantic",
+      "tokens": 179,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 3,
+      "id": "930c92956b29",
+      "source": "fabric-semantic",
+      "tokens": 53,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.0004532959298270452,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 3,
+      "id": "22ccef87df98",
+      "source": "fabric-semantic",
+      "tokens": 59,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 3,
+      "id": "ca0f8d5540eb",
+      "source": "fabric-semantic",
+      "tokens": 115,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:36",
+      "turn": 3,
+      "id": "82d2ae209597",
+      "source": "fabric-semantic",
+      "tokens": 166,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 1,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 3,
+      "id": "block:Long-term memory",
+      "source": "fabric-directory",
+      "tokens": 177,
+      "placement": "prefix",
+      "granularity": "block",
+      "label": null,
+      "coverage": null,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 3,
+      "id": "305cb67b025f",
+      "source": "fabric-semantic",
+      "tokens": 53,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.14525409216821147,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 3,
+      "id": "61e2899cabf5",
+      "source": "fabric-semantic",
+      "tokens": 61,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.14525409216821147,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 3,
+      "id": "100a6ba78313",
+      "source": "fabric-semantic",
+      "tokens": 104,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3645826405576638,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 3,
+      "id": "ba4efcc499c9",
+      "source": "fabric-semantic",
+      "tokens": 83,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.21941355294618933,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 3,
+      "id": "3c15ea023330",
+      "source": "fabric-semantic",
+      "tokens": 61,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.14525409216821147,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 3,
+      "id": "cb714ff1d0d0",
+      "source": "fabric-semantic",
+      "tokens": 106,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.14525409216821147,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 3,
+      "id": "69278b2c8d78",
+      "source": "fabric-semantic",
+      "tokens": 94,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.2728175513002094,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 3,
+      "id": "ba9c135e937c",
+      "source": "fabric-semantic",
+      "tokens": 95,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.21941355294618933,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 3,
+      "id": "4660cd74c438",
+      "source": "fabric-semantic",
+      "tokens": 75,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.14525409216821147,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 3,
+      "id": "88adb8c0304f",
+      "source": "fabric-semantic",
+      "tokens": 165,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.21941355294618933,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 3,
+      "id": "0b7f5fd07d57",
+      "source": "fabric-semantic",
+      "tokens": 93,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.2728175513002094,
+      "cited": false
+    },
+    {
+      "questionId": "conv-48:81",
+      "turn": 3,
+      "id": "84786e0315bb",
+      "source": "fabric-semantic",
+      "tokens": 137,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.21941355294618933,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 3,
+      "id": "block:Long-term memory",
+      "source": "fabric-directory",
+      "tokens": 176,
+      "placement": "prefix",
+      "granularity": "block",
+      "label": null,
+      "coverage": null,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 3,
+      "id": "b278ca83029c",
+      "source": "fabric-semantic",
+      "tokens": 84,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 3,
+      "id": "b4273628b6b1",
+      "source": "fabric-semantic",
+      "tokens": 75,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 3,
+      "id": "b3143717141b",
+      "source": "fabric-semantic",
+      "tokens": 72,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 3,
+      "id": "616ea172e57a",
+      "source": "fabric-semantic",
+      "tokens": 87,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 3,
+      "id": "d372617fbea8",
+      "source": "fabric-semantic",
+      "tokens": 104,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 3,
+      "id": "cd2342fb67ee",
+      "source": "fabric-semantic",
+      "tokens": 72,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 3,
+      "id": "54c5e2221c12",
+      "source": "fabric-semantic",
+      "tokens": 75,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 3,
+      "id": "0e90ac3b6705",
+      "source": "fabric-semantic",
+      "tokens": 103,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 3,
+      "id": "152bf8443d59",
+      "source": "fabric-semantic",
+      "tokens": 72,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.2899414797633,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 3,
+      "id": "241dc283d1af",
+      "source": "fabric-semantic",
+      "tokens": 123,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 3,
+      "id": "72ab58c94b86",
+      "source": "fabric-semantic",
+      "tokens": 110,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 3,
+      "id": "17068da85e23",
+      "source": "fabric-semantic",
+      "tokens": 70,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.2899414797633,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 4,
+      "id": "block:Long-term memory",
+      "source": "fabric-directory",
+      "tokens": 176,
+      "placement": "prefix",
+      "granularity": "block",
+      "label": null,
+      "coverage": null,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 4,
+      "id": "b278ca83029c",
+      "source": "fabric-semantic",
+      "tokens": 84,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 4,
+      "id": "b4273628b6b1",
+      "source": "fabric-semantic",
+      "tokens": 75,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 4,
+      "id": "b3143717141b",
+      "source": "fabric-semantic",
+      "tokens": 72,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 4,
+      "id": "616ea172e57a",
+      "source": "fabric-semantic",
+      "tokens": 87,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 4,
+      "id": "d372617fbea8",
+      "source": "fabric-semantic",
+      "tokens": 104,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 4,
+      "id": "cd2342fb67ee",
+      "source": "fabric-semantic",
+      "tokens": 72,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 4,
+      "id": "54c5e2221c12",
+      "source": "fabric-semantic",
+      "tokens": 75,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 4,
+      "id": "0e90ac3b6705",
+      "source": "fabric-semantic",
+      "tokens": 103,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 4,
+      "id": "152bf8443d59",
+      "source": "fabric-semantic",
+      "tokens": 72,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.2899414797633,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 4,
+      "id": "241dc283d1af",
+      "source": "fabric-semantic",
+      "tokens": 123,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 4,
+      "id": "72ab58c94b86",
+      "source": "fabric-semantic",
+      "tokens": 110,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.3551860161642949,
+      "cited": false
+    },
+    {
+      "questionId": "conv-41:21",
+      "turn": 4,
+      "id": "17068da85e23",
+      "source": "fabric-semantic",
+      "tokens": 70,
+      "placement": "tail",
+      "granularity": "item",
+      "label": null,
+      "coverage": 0.2899414797633,
+      "cited": false
+    }
+  ],
+  "attemptId": "222-screen.ltm.locomo@1",
+  "measurementVersion": "product-phases-delivery-v3",
+  "analysisVersion": "202-paired-cluster-v1",
+  "judgeTemplateVersion": "e3883a2aa5910f76c3f6b377f1758fd4a57ca6dda1449cd86291abd0eea5f306",
+  "gradedTemplateVersion": "f7ff5f9c24afd87f0a5e00bd168103019f6e7140d64031f3e5bec264043c24cb",
+  "protocolHash": "724e3493f62abfcf41a3916e215b8d8b13652483cfffa6e34d9aa473addaf857",
+  "resumedResults": 0,
+  "results": [
+    {
+      "id": "conv-41:21",
+      "ability": "multi-hop",
+      "cluster": "locomo-conv-41",
+      "outcome": "scored",
+      "answerOutcome": "completed",
+      "phaseTiming": {
+        "ingestion": 2351.9,
+        "answer": 10937.7,
+        "evaluation": 19110.2
+      },
+      "answerKey": "b194ed3bb91d74347b55137c0fad7fa0141eaa9271512e62a286105e462eb024",
+      "truncated": false,
+      "syntheticDates": false,
+      "toolCalls": 4,
+      "recallCalls": 3,
+      "explicitRecallCalls": 2,
+      "automaticRecallCalls": 2,
+      "recalledIds": [
+        "session_1-r3",
+        "session_4-r7",
+        "session_9-r2",
+        "session_9-r4",
+        "session_9-r3",
+        "session_12-r8",
+        "session_15-r8",
+        "session_17-r4",
+        "session_22-r9",
+        "session_23-r0",
+        "session_25-r3",
+        "session_25-r1",
+        "session_12-r8",
+        "session_12-r8",
+        "session_12-r8",
+        "session_11-r2",
+        "session_1-r1",
+        "session_30-r3",
+        "session_11-r1"
+      ],
+      "answerRetries": 0,
+      "turns": 4,
+      "turnTrace": [
+        "memory.recall",
+        "memory.read",
+        "memory.recall",
+        "memory.read"
+      ],
+      "writes": [],
+      "visibleChannels": [
+        "fabric-tool",
+        "fabric-directory",
+        "fabric-semantic"
+      ],
+      "storage": {
+        "fabric": "disposable",
+        "sessions": "ephemeral"
+      },
+      "retrievedSnippetTokens": 7594,
+      "sourceMessageTokens": 0,
+      "retrievalRecallAtK": true,
+      "answerSessionHitAtK": null,
+      "evidenceRoundCoverage": 1,
+      "evidenceAllRequired": true,
+      "fineEvidenceRecall": 1,
+      "fineEvidencePrecision": 0.125,
+      "evidenceCounts": {
+        "toolSurfacing": {
+          "rounds": [
+            {
+              "id": "session_11-r2",
+              "surfaced": true
+            },
+            {
+              "id": "session_12-r8",
+              "surfaced": true
+            }
+          ],
+          "needed": 2,
+          "neverSurfaced": 0,
+          "candidateGap": false
+        },
+        "granularity": "round-presence",
+        "candidateObservation": "ranked-valid-candidates-and-direct-reads",
+        "labelSource": "message_annotations",
+        "unknownSourceReferences": 0,
+        "goldRounds": 2,
+        "candidateGold": 2,
+        "selectedGold": 2,
+        "fineRounds": 2,
+        "fineSelected": 2,
+        "sharedEntity": {
+          "version": 1,
+          "goldRounds": 2,
+          "hitRounds": 16,
+          "goldMissed": 0,
+          "goldMissedNotInQuery": 0,
+          "goldMissedSharedEntityNotInQuery": 0
+        }
+      },
+      "ingest": {
+        "policy": "product-per-session",
+        "sourceMessages": 663,
+        "coveredSourceMessages": 626,
+        "eligibleExchanges": 314,
+        "refused": 1,
+        "unpairedSourceMessages": 35,
+        "sessions": 32,
+        "entries": 663,
+        "archived": 313,
+        "parts": 313,
+        "consolidationFailures": 0,
+        "consolidationFailuresByReason": {},
+        "extractorCalls": 0,
+        "extractorCallsAtMaxOutput": 0,
+        "extractorInputTokens": 0,
+        "extractorInputPerSession": 0,
+        "uncoveredSourceMessages": 37
+      },
+      "noteStatus": {
+        "total": 313,
+        "verified": 313,
+        "verifiedShare": 1
+      },
+      "correct": true,
+      "f1": 0.29166666666666663,
+      "judgeVerdicts": {
+        "anthropic/claude-sonnet-5-5": "yes",
+        "bedrock/global.amazon.ergo-1.0": "yes"
+      },
+      "attributionProvenance": "message_annotations",
+      "stage": "correct"
+    },
+    {
+      "id": "conv-48:81",
+      "ability": "temporal",
+      "cluster": "locomo-conv-48",
+      "outcome": "scored",
+      "answerOutcome": "completed",
+      "phaseTiming": {
+        "ingestion": 2393.4,
+        "answer": 7645.7,
+        "evaluation": 14693.5
+      },
+      "answerKey": "bf9058b5524760a0c7088a688f5b3eab09de7b90f2950231adf3afb3da95ebdc",
+      "truncated": false,
+      "syntheticDates": false,
+      "toolCalls": 4,
+      "recallCalls": 4,
+      "explicitRecallCalls": 3,
+      "automaticRecallCalls": 2,
+      "recalledIds": [
+        "session_6-r7",
+        "session_6-r6",
+        "session_10-r10",
+        "session_10-r9",
+        "session_15-r18",
+        "session_23-r11",
+        "session_27-r3",
+        "session_28-r5",
+        "session_28-r10",
+        "session_28-r4",
+        "session_29-r15",
+        "session_29-r11",
+        "session_29-r16",
+        "session_29-r15",
+        "session_30-r4",
+        "session_29-r14"
+      ],
+      "answerRetries": 0,
+      "turns": 3,
+      "turnTrace": [
+        "memory.recall",
+        "memory.recall",
+        "memory.read",
+        "memory.recall"
+      ],
+      "writes": [],
+      "visibleChannels": [
+        "fabric-tool",
+        "fabric-directory",
+        "fabric-semantic"
+      ],
+      "storage": {
+        "fabric": "disposable",
+        "sessions": "ephemeral"
+      },
+      "retrievedSnippetTokens": 8061,
+      "sourceMessageTokens": 0,
+      "retrievalRecallAtK": true,
+      "answerSessionHitAtK": null,
+      "evidenceRoundCoverage": 1,
+      "evidenceAllRequired": true,
+      "fineEvidenceRecall": 1,
+      "fineEvidencePrecision": 0.06666666666666667,
+      "evidenceCounts": {
+        "toolSurfacing": {
+          "rounds": [
+            {
+              "id": "session_29-r16",
+              "surfaced": true
+            }
+          ],
+          "needed": 1,
+          "neverSurfaced": 0,
+          "candidateGap": false
+        },
+        "granularity": "round-presence",
+        "candidateObservation": "ranked-valid-candidates-and-direct-reads",
+        "labelSource": "message_annotations",
+        "unknownSourceReferences": 0,
+        "goldRounds": 1,
+        "candidateGold": 1,
+        "selectedGold": 1,
+        "fineRounds": 1,
+        "fineSelected": 1,
+        "sharedEntity": {
+          "version": 1,
+          "goldRounds": 1,
+          "hitRounds": 15,
+          "goldMissed": 0,
+          "goldMissedNotInQuery": 0,
+          "goldMissedSharedEntityNotInQuery": 0
+        }
+      },
+      "ingest": {
+        "policy": "product-per-session",
+        "sourceMessages": 681,
+        "coveredSourceMessages": 656,
+        "eligibleExchanges": 328,
+        "refused": 0,
+        "unpairedSourceMessages": 25,
+        "sessions": 30,
+        "entries": 681,
+        "archived": 328,
+        "parts": 328,
+        "consolidationFailures": 0,
+        "consolidationFailuresByReason": {},
+        "extractorCalls": 0,
+        "extractorCallsAtMaxOutput": 0,
+        "extractorInputTokens": 0,
+        "extractorInputPerSession": 0,
+        "uncoveredSourceMessages": 25
+      },
+      "noteStatus": {
+        "total": 328,
+        "verified": 328,
+        "verifiedShare": 1
+      },
+      "correct": false,
+      "f1": 0.06666666666666667,
+      "judgeVerdicts": {
+        "anthropic/claude-sonnet-5-5": "no",
+        "bedrock/global.amazon.ergo-1.0": "yes"
+      },
+      "attributionProvenance": "message_annotations",
+      "stage": "answer_gap"
+    },
+    {
+      "id": "conv-48:36",
+      "ability": "open-domain",
+      "cluster": "locomo-conv-48",
+      "outcome": "scored",
+      "answerOutcome": "completed",
+      "phaseTiming": {
+        "ingestion": 2403.8,
+        "answer": 7614.7,
+        "evaluation": 6443.6
+      },
+      "answerKey": "0c1aa9e62d8281e637b5a3207ec76a57eac2de7f49e63267a22394eb2022b068",
+      "truncated": false,
+      "syntheticDates": false,
+      "toolCalls": 3,
+      "recallCalls": 4,
+      "explicitRecallCalls": 3,
+      "automaticRecallCalls": 2,
+      "recalledIds": [
+        "session_1-r1",
+        "session_2-r14",
+        "session_2-r6",
+        "session_4-r17",
+        "session_22-r13",
+        "session_22-r14",
+        "session_23-r8",
+        "session_24-r2",
+        "session_25-r3",
+        "session_28-r3",
+        "session_28-r0",
+        "session_29-r2",
+        "session_25-r5",
+        "session_22-r13",
+        "session_22-r14",
+        "session_29-r0",
+        "session_23-r8",
+        "session_24-r2",
+        "session_19-r3",
+        "session_19-r4",
+        "session_16-r1",
+        "session_2-r10",
+        "session_25-r5",
+        "session_22-r13",
+        "session_22-r14",
+        "session_29-r0",
+        "session_23-r8",
+        "session_24-r2",
+        "session_19-r3",
+        "session_19-r4",
+        "session_16-r1",
+        "session_2-r10",
+        "session_29-r0",
+        "session_22-r13",
+        "session_22-r14",
+        "session_13-r8",
+        "session_23-r8"
+      ],
+      "answerRetries": 0,
+      "turns": 3,
+      "turnTrace": [
+        "memory.recall",
+        "memory.recall",
+        "memory.recall"
+      ],
+      "writes": [],
+      "visibleChannels": [
+        "fabric-tool",
+        "fabric-directory",
+        "fabric-semantic"
+      ],
+      "storage": {
+        "fabric": "disposable",
+        "sessions": "ephemeral"
+      },
+      "retrievedSnippetTokens": 3560,
+      "sourceMessageTokens": 0,
+      "retrievalRecallAtK": false,
+      "answerSessionHitAtK": null,
+      "evidenceRoundCoverage": 0,
+      "evidenceAllRequired": false,
+      "fineEvidenceRecall": 0,
+      "fineEvidencePrecision": 0,
+      "evidenceCounts": {
+        "toolSurfacing": {
+          "rounds": [
+            {
+              "id": "session_8-r0",
+              "surfaced": false
+            },
+            {
+              "id": "session_13-r2",
+              "surfaced": false
+            },
+            {
+              "id": "session_21-r2",
+              "surfaced": false
+            },
+            {
+              "id": "session_21-r3",
+              "surfaced": false
+            },
+            {
+              "id": "session_22-r2",
+              "surfaced": false
+            },
+            {
+              "id": "session_22-r6",
+              "surfaced": false
+            },
+            {
+              "id": "session_24-r0",
+              "surfaced": false
+            },
+            {
+              "id": "session_24-r6",
+              "surfaced": false
+            },
+            {
+              "id": "session_25-r2",
+              "surfaced": false
+            },
+            {
+              "id": "session_26-r2",
+              "surfaced": false
+            }
+          ],
+          "needed": 10,
+          "neverSurfaced": 10,
+          "candidateGap": true
+        },
+        "granularity": "round-presence",
+        "candidateObservation": "ranked-valid-candidates-and-direct-reads",
+        "labelSource": "message_annotations",
+        "unknownSourceReferences": 0,
+        "goldRounds": 10,
+        "candidateGold": 1,
+        "selectedGold": 0,
+        "fineRounds": 10,
+        "fineSelected": 0,
+        "sharedEntity": {
+          "version": 1,
+          "goldRounds": 10,
+          "hitRounds": 19,
+          "goldMissed": 10,
+          "goldMissedNotInQuery": 0,
+          "goldMissedSharedEntityNotInQuery": 0
+        }
+      },
+      "ingest": {
+        "policy": "product-per-session",
+        "sourceMessages": 681,
+        "coveredSourceMessages": 656,
+        "eligibleExchanges": 328,
+        "refused": 0,
+        "unpairedSourceMessages": 25,
+        "sessions": 30,
+        "entries": 681,
+        "archived": 328,
+        "parts": 328,
+        "consolidationFailures": 0,
+        "consolidationFailuresByReason": {},
+        "extractorCalls": 0,
+        "extractorCallsAtMaxOutput": 0,
+        "extractorInputTokens": 0,
+        "extractorInputPerSession": 0,
+        "uncoveredSourceMessages": 25
+      },
+      "noteStatus": {
+        "total": 328,
+        "verified": 328,
+        "verifiedShare": 1
+      },
+      "correct": false,
+      "f1": 0.047619047619047616,
+      "judgeVerdicts": {
+        "anthropic/claude-sonnet-5-5": "no",
+        "bedrock/global.amazon.ergo-1.0": "no"
+      },
+      "attributionProvenance": "message_annotations",
+      "stage": "selection_gap"
+    },
+    {
+      "id": "conv-26:82",
+      "ability": "single-hop",
+      "cluster": "locomo-conv-26",
+      "outcome": "scored",
+      "answerOutcome": "completed",
+      "phaseTiming": {
+        "ingestion": 1579.9,
+        "answer": 2823.4,
+        "evaluation": 2619.2
+      },
+      "answerKey": "0b9acc242be0020a024a8a887c725bb7658153058e469c90f37dee91daa886d3",
+      "truncated": false,
+      "syntheticDates": false,
+      "toolCalls": 0,
+      "recallCalls": 1,
+      "explicitRecallCalls": 0,
+      "automaticRecallCalls": 3,
+      "recalledIds": [
+        "session_2-r1",
+        "session_3-r0",
+        "session_7-r0"
+      ],
+      "answerRetries": 0,
+      "turns": 1,
+      "turnTrace": [],
+      "writes": [],
+      "visibleChannels": [
+        "fabric-tool",
+        "fabric-directory",
+        "fabric-semantic"
+      ],
+      "storage": {
+        "fabric": "disposable",
+        "sessions": "ephemeral"
+      },
+      "retrievedSnippetTokens": 206,
+      "sourceMessageTokens": 0,
+      "retrievalRecallAtK": true,
+      "answerSessionHitAtK": null,
+      "evidenceRoundCoverage": 1,
+      "evidenceAllRequired": true,
+      "fineEvidenceRecall": 1,
+      "fineEvidencePrecision": 0.3333333333333333,
+      "evidenceCounts": {
+        "toolSurfacing": {
+          "rounds": [
+            {
+              "id": "session_2-r1",
+              "surfaced": false
+            }
+          ],
+          "needed": 1,
+          "neverSurfaced": 1,
+          "candidateGap": true
+        },
+        "granularity": "round-presence",
+        "candidateObservation": "ranked-valid-candidates-and-direct-reads",
+        "labelSource": "message_annotations",
+        "unknownSourceReferences": 0,
+        "goldRounds": 13,
+        "candidateGold": 1,
+        "selectedGold": 1,
+        "fineRounds": 1,
+        "fineSelected": 1,
+        "sharedEntity": {
+          "version": 1,
+          "goldRounds": 13,
+          "hitRounds": 3,
+          "goldMissed": 12,
+          "goldMissedNotInQuery": 11,
+          "goldMissedSharedEntityNotInQuery": 8
+        }
+      },
+      "ingest": {
+        "policy": "product-per-session",
+        "sourceMessages": 419,
+        "coveredSourceMessages": 408,
+        "eligibleExchanges": 204,
+        "refused": 0,
+        "unpairedSourceMessages": 11,
+        "sessions": 19,
+        "entries": 419,
+        "archived": 204,
+        "parts": 204,
+        "consolidationFailures": 0,
+        "consolidationFailuresByReason": {},
+        "extractorCalls": 0,
+        "extractorCallsAtMaxOutput": 0,
+        "extractorInputTokens": 0,
+        "extractorInputPerSession": 0,
+        "uncoveredSourceMessages": 11
+      },
+      "noteStatus": {
+        "total": 204,
+        "verified": 204,
+        "verifiedShare": 1
+      },
+      "correct": true,
+      "f1": 0.4,
+      "judgeVerdicts": {
+        "anthropic/claude-sonnet-5-5": "yes",
+        "bedrock/global.amazon.ergo-1.0": "yes"
+      },
+      "attributionProvenance": "message_annotations",
+      "stage": "correct"
+    }
+  ],
+  "status": "partial",
+  "limitations": [
+    "Block-level injection accounting until item metadata lands in Tasks 4, 9, 11 and 12.",
+    "Injection token allocations are character estimates, not billing usage.",
+    "OpenCode Go and Hyper judges differ from the papers; scores are not directly comparable."
+  ],
+  "ratesAsOf": "2026-10-29",
+  "ratesStatus": "provider-catalog",
+  "wireExchanges": 19,
+  "usageMissingExchanges": 0,
+  "usageComplete": true,
+  "byRoute": {
+    "opencode-go/deepseek-v4.1-flash": {
+      "inputTokens": 92489,
+      "cacheReadTokens": 49792,
+      "cacheWriteTokens": 0,
+      "outputTokens": 2171,
+      "exchanges": 11,
+      "usageMissingExchanges": 0
+    },
+    "anthropic/claude-sonnet-5-5": {
+      "inputTokens": 1263,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "outputTokens": 14,
+      "exchanges": 4,
+      "usageMissingExchanges": 0
+    },
+    "bedrock/global.amazon.ergo-1.0": {
+      "inputTokens": 1225,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "outputTokens": 621,
+      "exchanges": 4,
+      "usageMissingExchanges": 0
+    }
+  },
+  "inputCap": 870976,
+  "selectedQuestionIds": [
+    "conv-41:21",
+    "conv-44:24",
+    "conv-49:21",
+    "conv-44:32",
+    "conv-49:78",
+    "conv-26:38",
+    "conv-42:34",
+    "conv-43:4",
+    "conv-43:48",
+    "conv-43:43",
+    "conv-47:9",
+    "conv-42:42",
+    "conv-48:81",
+    "conv-44:30",
+    "conv-42:29",
+    "conv-44:1",
+    "conv-49:52",
+    "conv-42:32",
+    "conv-42:21",
+    "conv-41:4",
+    "conv-26:57",
+    "conv-41:16",
+    "conv-50:65",
+    "conv-48:55",
+    "conv-48:36",
+    "conv-26:50",
+    "conv-48:23",
+    "conv-43:5",
+    "conv-43:8",
+    "conv-26:81",
+    "conv-48:11",
+    "conv-26:14",
+    "conv-44:44",
+    "conv-47:44",
+    "conv-50:21",
+    "conv-42:0",
+    "conv-26:82",
+    "conv-26:103",
+    "conv-49:111",
+    "conv-49:121",
+    "conv-47:128",
+    "conv-47:131",
+    "conv-43:123",
+    "conv-42:185",
+    "conv-42:175",
+    "conv-48:159",
+    "conv-47:98",
+    "conv-50:91",
+    "conv-41:163",
+    "conv-43:183",
+    "conv-43:212",
+    "conv-44:154",
+    "conv-49:164",
+    "conv-49:185",
+    "conv-43:234",
+    "conv-50:180",
+    "conv-41:175",
+    "conv-43:214",
+    "conv-48:227",
+    "conv-43:224"
+  ],
+  "runPathFingerprint": "18c2d0f66c23fe9a4dda45ef4f4945f01c5f940506ea85c1f66ec28b423d08d9",
+  "measurementPolicy": {
+    "version": "product-phases-v1",
+    "judgeCallsPerHour": 450,
+    "injectionAnnotation": false,
+    "retriesAndBackoffIncluded": true,
+    "queueWaitIncluded": false,
+    "seedSnapshot": false
+  },
+  "roleUsage": {
+    "product": {
+      "inputTokens": 92489,
+      "cacheReadTokens": 49792,
+      "cacheWriteTokens": 0,
+      "outputTokens": 2171,
+      "exchanges": 11,
+      "complete": true,
+      "measured": 0.006725,
+      "cold": 0.013554,
+      "warm": 0.006725,
+      "inputWarm": 0.00612,
+      "inputCold": 0.01295
+    },
+    "product-extract": {
+      "inputTokens": 0,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "outputTokens": 0,
+      "exchanges": 0,
+      "complete": true,
+      "measured": 0,
+      "cold": 0,
+      "warm": 0,
+      "inputWarm": 0,
+      "inputCold": 0
+    },
+    "evaluation": {
+      "inputTokens": 2488,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "outputTokens": 635,
+      "exchanges": 8,
+      "complete": true,
+      "measured": null,
+      "cold": null,
+      "warm": null,
+      "inputWarm": null,
+      "inputCold": null
+    },
+    "unknown": {
+      "inputTokens": 0,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "outputTokens": 0,
+      "exchanges": 0,
+      "complete": true,
+      "measured": 0,
+      "cold": 0,
+      "warm": 0,
+      "inputWarm": 0,
+      "inputCold": 0
+    },
+    "total": {
+      "inputTokens": 94977,
+      "cacheReadTokens": 49792,
+      "cacheWriteTokens": 0,
+      "outputTokens": 2806,
+      "exchanges": 19,
+      "measured": null
+    }
+  },
+  "accountedInputTokens": 94977,
+  "sourceMessageTokens": 0,
+  "timing": {
+    "wallMs": 33597.5,
+    "concurrency": {
+      "initial": 4,
+      "active": 4,
+      "floor": 1
+    },
+    "questions": {
+      "n": 4,
+      "wallMs": {
+        "p50": 16556.9,
+        "p95": 32452.4,
+        "mean": 20324.8
+      }
+    },
+    "phases": {
+      "ingestion": {
+        "n": 4,
+        "wallMs": {
+          "p50": 2351.9,
+          "p95": 2403.8,
+          "mean": 2182.3
+        }
+      },
+      "restore": {
+        "n": 0,
+        "wallMs": {
+          "p50": null,
+          "p95": null,
+          "mean": null
+        }
+      },
+      "answer": {
+        "n": 4,
+        "wallMs": {
+          "p50": 7614.7,
+          "p95": 10937.7,
+          "mean": 7255.4
+        }
+      },
+      "evaluation": {
+        "n": 4,
+        "wallMs": {
+          "p50": 6443.6,
+          "p95": 19110.2,
+          "mean": 10716.6
+        }
+      }
+    },
+    "policy": {
+      "answer": "after ingestion, before grading, annotation, final background settlement and disposal",
+      "queueWaitIncluded": false,
+      "retriesAndBackoffIncluded": true
+    },
+    "roles": {
+      "judge": {
+        "calls": 8,
+        "firstByteMs": {
+          "p50": 1305.6,
+          "p95": 1748.4,
+          "mean": 1226.2
+        },
+        "totalMs": {
+          "p50": 1305.6,
+          "p95": 1748.4,
+          "mean": 1226.2
+        }
+      },
+      "solver": {
+        "calls": 11,
+        "firstByteMs": {
+          "p50": 1184,
+          "p95": 1422.6,
+          "mean": 1167
+        },
+        "totalMs": {
+          "p50": 1970.4,
+          "p95": 3232.2,
+          "mean": 2156.6
+        }
+      }
+    },
+    "calls": 19
+  },
+  "metricVersion": 2,
+  "abilities": {
+    "multi-hop": {
+      "n": 1,
+      "correct": 1,
+      "scored": 1,
+      "f1": 0.29166666666666663,
+      "recallAtK": 1,
+      "accuracy": 1,
+      "runLimitRate": 0,
+      "errorRate": 0,
+      "valueMean": null,
+      "gradedMean": null,
+      "gradedDisagreementRate": null,
+      "answerSessionHitAtK": null,
+      "evidenceRoundCoverage": 1,
+      "evidenceAllRequired": 1,
+      "fineEvidenceRecall": 1,
+      "fineEvidencePrecision": 0.125,
+      "legacyRetrievalRecallAtK": 1,
+      "metric": "multi-hop",
+      "definition": "unregistered metric; descriptive only",
+      "unit": "unknown",
+      "direction": "higher"
+    },
+    "temporal": {
+      "n": 1,
+      "correct": 0,
+      "scored": 1,
+      "f1": 0.06666666666666667,
+      "recallAtK": 1,
+      "accuracy": 0,
+      "runLimitRate": 0,
+      "errorRate": 0,
+      "valueMean": null,
+      "gradedMean": null,
+      "gradedDisagreementRate": null,
+      "answerSessionHitAtK": null,
+      "evidenceRoundCoverage": 1,
+      "evidenceAllRequired": 1,
+      "fineEvidenceRecall": 1,
+      "fineEvidencePrecision": 0.06666666666666667,
+      "legacyRetrievalRecallAtK": 1,
+      "metric": "temporal",
+      "definition": "unregistered metric; descriptive only",
+      "unit": "unknown",
+      "direction": "higher"
+    },
+    "open-domain": {
+      "n": 1,
+      "correct": 0,
+      "scored": 1,
+      "f1": 0.047619047619047616,
+      "recallAtK": 0,
+      "accuracy": 0,
+      "runLimitRate": 0,
+      "errorRate": 0,
+      "valueMean": null,
+      "gradedMean": null,
+      "gradedDisagreementRate": null,
+      "answerSessionHitAtK": null,
+      "evidenceRoundCoverage": 0,
+      "evidenceAllRequired": 0,
+      "fineEvidenceRecall": 0,
+      "fineEvidencePrecision": 0,
+      "legacyRetrievalRecallAtK": 0,
+      "metric": "open-domain",
+      "definition": "unregistered metric; descriptive only",
+      "unit": "unknown",
+      "direction": "higher"
+    },
+    "single-hop": {
+      "n": 1,
+      "correct": 1,
+      "scored": 1,
+      "f1": 0.4,
+      "recallAtK": 1,
+      "accuracy": 1,
+      "runLimitRate": 0,
+      "errorRate": 0,
+      "valueMean": null,
+      "gradedMean": null,
+      "gradedDisagreementRate": null,
+      "answerSessionHitAtK": null,
+      "evidenceRoundCoverage": 1,
+      "evidenceAllRequired": 1,
+      "fineEvidenceRecall": 1,
+      "fineEvidencePrecision": 0.3333333333333333,
+      "legacyRetrievalRecallAtK": 1,
+      "metric": "single-hop",
+      "definition": "unregistered metric; descriptive only",
+      "unit": "unknown",
+      "direction": "higher"
+    }
+  },
+  "abilityGroups": {
+    "multi-hop": {
+      "n": 1,
+      "correct": 1,
+      "scored": 1,
+      "f1": 0.29166666666666663,
+      "recallAtK": 1,
+      "accuracy": 1,
+      "runLimitRate": 0,
+      "errorRate": 0,
+      "valueMean": null,
+      "gradedMean": null,
+      "gradedDisagreementRate": null,
+      "answerSessionHitAtK": null,
+      "evidenceRoundCoverage": 1,
+      "evidenceAllRequired": 1,
+      "fineEvidenceRecall": 1,
+      "fineEvidencePrecision": 0.125,
+      "legacyRetrievalRecallAtK": 1,
+      "metric": "multi-hop",
+      "definition": "unregistered metric; descriptive only",
+      "unit": "unknown",
+      "direction": "higher"
+    },
+    "temporal": {
+      "n": 1,
+      "correct": 0,
+      "scored": 1,
+      "f1": 0.06666666666666667,
+      "recallAtK": 1,
+      "accuracy": 0,
+      "runLimitRate": 0,
+      "errorRate": 0,
+      "valueMean": null,
+      "gradedMean": null,
+      "gradedDisagreementRate": null,
+      "answerSessionHitAtK": null,
+      "evidenceRoundCoverage": 1,
+      "evidenceAllRequired": 1,
+      "fineEvidenceRecall": 1,
+      "fineEvidencePrecision": 0.06666666666666667,
+      "legacyRetrievalRecallAtK": 1,
+      "metric": "temporal",
+      "definition": "unregistered metric; descriptive only",
+      "unit": "unknown",
+      "direction": "higher"
+    },
+    "open-domain": {
+      "n": 1,
+      "correct": 0,
+      "scored": 1,
+      "f1": 0.047619047619047616,
+      "recallAtK": 0,
+      "accuracy": 0,
+      "runLimitRate": 0,
+      "errorRate": 0,
+      "valueMean": null,
+      "gradedMean": null,
+      "gradedDisagreementRate": null,
+      "answerSessionHitAtK": null,
+      "evidenceRoundCoverage": 0,
+      "evidenceAllRequired": 0,
+      "fineEvidenceRecall": 0,
+      "fineEvidencePrecision": 0,
+      "legacyRetrievalRecallAtK": 0,
+      "metric": "open-domain",
+      "definition": "unregistered metric; descriptive only",
+      "unit": "unknown",
+      "direction": "higher"
+    },
+    "single-hop": {
+      "n": 1,
+      "correct": 1,
+      "scored": 1,
+      "f1": 0.4,
+      "recallAtK": 1,
+      "accuracy": 1,
+      "runLimitRate": 0,
+      "errorRate": 0,
+      "valueMean": null,
+      "gradedMean": null,
+      "gradedDisagreementRate": null,
+      "answerSessionHitAtK": null,
+      "evidenceRoundCoverage": 1,
+      "evidenceAllRequired": 1,
+      "fineEvidenceRecall": 1,
+      "fineEvidencePrecision": 0.3333333333333333,
+      "legacyRetrievalRecallAtK": 1,
+      "metric": "single-hop",
+      "definition": "unregistered metric; descriptive only",
+      "unit": "unknown",
+      "direction": "higher"
+    }
+  },
+  "metricDefinitions": {
+    "multi-hop": {
+      "definition": "unregistered metric; descriptive only",
+      "unit": "unknown",
+      "direction": "higher",
+      "unregistered": true
+    },
+    "temporal": {
+      "definition": "unregistered metric; descriptive only",
+      "unit": "unknown",
+      "direction": "higher",
+      "unregistered": true
+    },
+    "open-domain": {
+      "definition": "unregistered metric; descriptive only",
+      "unit": "unknown",
+      "direction": "higher",
+      "unregistered": true
+    },
+    "single-hop": {
+      "definition": "unregistered metric; descriptive only",
+      "unit": "unknown",
+      "direction": "higher",
+      "unregistered": true
+    }
+  },
+  "runLimitRate": 0,
+  "errorRate": 0,
+  "cacheReadRatio": 0.5242532402581678,
+  "cacheWriteRatio": 0,
+  "cost": {
+    "currency": "USD",
+    "unit": "per_million_tokens",
+    "rates": null,
+    "pricingStatus": "unpriced",
+    "measured": null,
+    "cachedPrefixSimulation": null,
+    "simulationAssumption": "product warm: full input is a cached prefix; other arms use reported cache tokens; cold reprices input uncached",
+    "ratesAsOf": "2026-10-29",
+    "ratesStatus": "provider-catalog",
+    "scope": "campaign: product plus evaluation plus unknown historical usage",
+    "product": {
+      "inputTokens": 92489,
+      "cacheReadTokens": 49792,
+      "cacheWriteTokens": 0,
+      "outputTokens": 2171,
+      "exchanges": 11,
+      "complete": true,
+      "measured": 0.006725,
+      "cold": 0.013554,
+      "warm": 0.006725,
+      "inputWarm": 0.00612,
+      "inputCold": 0.01295
+    },
+    "evaluation": {
+      "inputTokens": 2488,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "outputTokens": 635,
+      "exchanges": 8,
+      "complete": true,
+      "measured": null,
+      "cold": null,
+      "warm": null,
+      "inputWarm": null,
+      "inputCold": null
+    }
+  },
+  "judgeAgreement": {
+    "n": 4,
+    "judges": {
+      "anthropic/claude-sonnet-5-5": {
+        "scored": 4,
+        "agreementWithPanel": 1
+      },
+      "bedrock/global.amazon.ergo-1.0": {
+        "scored": 4,
+        "agreementWithPanel": 0.75
+      }
+    },
+    "pairs": [
+      {
+        "a": "anthropic/claude-sonnet-5-5",
+        "b": "bedrock/global.amazon.ergo-1.0",
+        "n": 4,
+        "agreement": 0.75,
+        "kappa": 0.5
+      }
+    ],
+    "fleissKappa": null
+  },
+  "injectionPrecision": null,
+  "injectionPrecisionReason": "not-labelled",
+  "toolCalls": 11,
+  "toolCallsPerQuestion": 2.75,
+  "recallCalls": 12,
+  "retrievedSnippetTokens": 19421,
+  "answerSessionHitAtK": null,
+  "evidenceRoundCoverage": 0.75,
+  "evidenceAllRequired": 0.75,
+  "fineEvidenceRecall": 0.75,
+  "fineEvidencePrecision": 0.13124999999999998,
+  "legacyRetrievalRecallAtK": 0.75,
+  "retrievalRecallAtK": 0.75,
+  "stages": {
+    "correct": 2,
+    "answer_gap": 1,
+    "selection_gap": 1
+  }
+}

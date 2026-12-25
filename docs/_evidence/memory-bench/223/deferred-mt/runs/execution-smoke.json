@@ -1,0 +1,109 @@
+{
+  "kind": "223-deferred-mt-run",
+  "journal": {
+    "campaignId": "campaign-6dc9f5d2798d",
+    "status": "finished",
+    "ceiling": 300000000,
+    "spend": 6139216,
+    "attempts": [
+      {
+        "attemptId": "223-dmts.h55.multi-session-lifecycle.full-r@1",
+        "jobId": "223-dmts.h55.multi-session-lifecycle.full-r",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 1414902
+      },
+      {
+        "attemptId": "223-dmts.h55.work-outcome.full-r@1",
+        "jobId": "223-dmts.h55.work-outcome.full-r",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 669720
+      },
+      {
+        "attemptId": "223-dmts.h55.multi-session-lifecycle.RT-cues@1",
+        "jobId": "223-dmts.h55.multi-session-lifecycle.RT-cues",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 1343554
+      },
+      {
+        "attemptId": "223-dmts.h55.work-outcome.RT-cues@1",
+        "jobId": "223-dmts.h55.work-outcome.RT-cues",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 652835
+      },
+      {
+        "attemptId": "223-dmts.h55.multi-session-lifecycle.full-r-tiered@1",
+        "jobId": "223-dmts.h55.multi-session-lifecycle.full-r-tiered",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 1376353
+      },
+      {
+        "attemptId": "223-dmts.h55.work-outcome.full-r-tiered@1",
+        "jobId": "223-dmts.h55.work-outcome.full-r-tiered",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 681852
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "223-dmts.h55.work-outcome.full-r",
+      "attemptId": "223-dmts.h55.work-outcome.full-r@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 669720
+    },
+    {
+      "id": "223-dmts.h55.work-outcome.RT-cues",
+      "attemptId": "223-dmts.h55.work-outcome.RT-cues@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 652835
+    },
+    {
+      "id": "223-dmts.h55.multi-session-lifecycle.RT-cues",
+      "attemptId": "223-dmts.h55.multi-session-lifecycle.RT-cues@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 1343554
+    },
+    {
+      "id": "223-dmts.h55.multi-session-lifecycle.full-r",
+      "attemptId": "223-dmts.h55.multi-session-lifecycle.full-r@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 1414902
+    },
+    {
+      "id": "223-dmts.h55.work-outcome.full-r-tiered",
+      "attemptId": "223-dmts.h55.work-outcome.full-r-tiered@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 681852
+    },
+    {
+      "id": "223-dmts.h55.multi-session-lifecycle.full-r-tiered",
+      "attemptId": "223-dmts.h55.multi-session-lifecycle.full-r-tiered@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 1376353
+    }
+  ]
+}

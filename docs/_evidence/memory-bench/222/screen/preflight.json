@@ -1,0 +1,12 @@
+{
+  "kind": "222-k1-preflight",
+  "checkedAt": "2026-12-21T22:11:18.729Z",
+  "manifestHash": "aab3f9604b821bc3b6baee516c19902d4837d8f25af537c0256c0880417594cc",
+  "judges": [
+    "anthropic/claude-sonnet-5-5",
+    "bedrock/global.amazon.ergo-1.0"
+  ],
+  "panelKappa": 0.8153846153846153,
+  "labelsSha256": "8d899866e84f1aac75fcba3314bc8131c740c28bcce8f25d71f71d5b52f09276",
+  "dense": "every ltm.retrieval.dense.* switch is off (the dense leg was closed on 2026-12-05; retrieval is lexical)"
+}

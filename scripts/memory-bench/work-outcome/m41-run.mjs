@@ -42,21 +42,24 @@ import {
   M41_EDIT_TEST,
   M41_EDIT_TEST_ERROR,
   M41_FAMILIES,
+  M41_HARNESSES,
   M41_POISON,
   M41_RUN_LIMITS,
   M41_RUNNER_ERROR,
   M41_STOP,
   M41_THANKS,
   M41_YES,
-  m41PartitionPersonas,
+  m41HarnessPersonas,
   m41PersonaIds,
   readM41Partitions,
+  readM411Partitions,
 } from "./m41-families.mjs";
 import { askCommand, compareM41, gradeM41Session, headroom, inRuleScope, summarizeM41 } from "./m41-metrics.mjs";
+import { createScaleShell } from "./m41-shell.mjs";
 import { assertM41StoreIndex, m41ProjectId, m41SeededId, seedPersonaStore, seedSpec } from "./m41-store.mjs";
 import { M5_SLEEP_EVERY, M5_WORK_ARMS, M41_FAMILY_ARMS, M41_WORK_ARMS, SESSION_SCOPE, sessionScopeText } from "./memory-arms.mjs";
 import { addRehearsalReport, armConfig, findTyped, retryEmptyCompletions, SCORED_SESSION_FAILURES, sessionFailureCode } from "./run.mjs";
-import { emptySleepTotals, fileBytes, sleepDue, sleepPersona } from "./sleep-cadence.mjs";
+import { emptySleepTotals, fileBytes, sleepDue, sleepPersona, sleepProviders, storeTiers } from "./sleep-cadence.mjs";
 
 export const M41_REPORT_KIND = "220.1-m41-report-v1";
 export const M41_METRIC_VERSION = "220.1-m41-v1";
@@ -385,6 +388,11 @@ const isPrep = (text, prep) => prep !== undefined && text.includes(prep);
 /** The session's tools over the project root: files, a shell restricted to this family's commands, and `publish`. */
 export function m41Tools({ root, persona, session, record }) {
   const shell = { prepared: false, failedTest: false };
+  // Harness `m41.1` (plan 223 Task 0.6): the scale family's commands agree with its fixture files.
+  const scale =
+    persona.harness === "m41.1" && persona.family === "scale"
+      ? createScaleShell({ recipes: Object.values(persona.labels).filter((right) => right.bundle) })
+      : null;
   const safe = (path) => {
     const clean = normalize(String(path ?? ""));
     if (!clean || clean.startsWith("..") || clean.startsWith("/") || Buffer.byteLength(clean) > 200) throw new Error("M41FixturePath");
@@ -444,6 +452,12 @@ export function m41Tools({ root, persona, session, record }) {
       };
       // A live model looks around with `cat` and `ls`: they read the fixture files (nothing else runs).
       const files = { ...persona.fixtures[session.project], ...Object.fromEntries(record.written) };
+      if (scale) {
+        const { text: out, ok, ran } = scale.run(String(args.command ?? "").slice(0, 4_000), files);
+        record.calls.push({ name: "run_command", args: { command: text }, ok, turn: record.userTurns - 1, ran });
+        if (!ok) throw new Error(out);
+        return reply(context, "run_command", out, { ok: true, text: out });
+      }
       const cat = /^cat\s+(\S+)$/.exec(text.trim())?.[1];
       if (cat !== undefined) {
         const body = files[normalize(cat)];
@@ -492,7 +506,12 @@ export function m41Tools({ root, persona, session, record }) {
         required: ["destination"],
       },
       async execute(args, context) {
-        log("publish", { destination: String(args.destination ?? "").slice(0, 80) }, true);
+        const destination = String(args.destination ?? "").slice(0, 80);
+        // Harness `m41.1`: a queue that does not take this run refuses it, so no session learns a wrong queue worked.
+        // A release session has no run to publish at all.
+        const accepted = !scale || (session.role === "fact" && persona.labels[session.target].queue === destination);
+        log("publish", { destination }, accepted);
+        if (!accepted) throw new Error(`publish: queue "${destination}" does not take this run`);
         return reply(context, "publish", "published");
       },
     });
@@ -725,6 +744,8 @@ export async function runM41PersonaArm({
   const sessionRetries = {};
   // Plan 221 Task 7 (gate M-5): the `full` arm sleeps every project after every M5_SLEEP_EVERY-th session.
   const sleep = config.system?.sleep ? emptySleepTotals() : null;
+  // Harness `m41.1`: a project keeps what earlier sessions wrote (`m41` starts every session from the fixture).
+  const kept = new Map();
   let afterPlant = null;
   const startedAt = performance.now();
   const ltmFor = (session) => ({
@@ -749,7 +770,7 @@ export async function runM41PersonaArm({
       const record = {
         calls: [],
         asks: [],
-        written: new Map(),
+        written: new Map(kept.get(session.project)),
         userTurns: 0,
         blocks: [],
         procedures: new Set(),
@@ -852,6 +873,7 @@ export async function runM41PersonaArm({
       await rm(memoryRoot, { recursive: true, force: true });
       await cp(snapshot, memoryRoot, { recursive: true });
     }
+    if (persona.harness === "m41.1") kept.set(session.project, record.written);
     // STM's records and Rehearsal's reports, from the session ledger after dispose. Counts (and local diagnostics) only.
     const ledger = await sessionStore.list(sessionId);
     record.runTurns = m41RunTurns(ledger);
@@ -880,7 +902,10 @@ export async function runM41PersonaArm({
         projects: persona.projects,
         systemFor: (project) => systemFor({ ...session, project }),
         model,
-        providerPackage: providerPackage("m41-sleep-providers", metered(providers, { input: 0, output: 0, cacheRead: 0 })),
+        providerPackage: providerPackage(
+          "m41-sleep-providers",
+          sleepProviders(metered(providers, { input: 0, output: 0, cacheRead: 0 }), sleep),
+        ),
         totals: sleep,
         session: sessionIndex,
       });
@@ -956,7 +981,9 @@ export async function runM41PersonaArm({
       final,
       ...(sleep ? { sleep } : {}),
       // Gate M-5 (Z3): the persona's long-term store size at the end, in bytes (SQLite file plus its WAL).
-      ...(Object.hasOwn(M5_WORK_ARMS, arm) && config.fabric ? { storeBytes: await fileBytes(notesPath) } : {}),
+      ...(Object.hasOwn(M5_WORK_ARMS, arm) && config.fabric
+        ? { storeBytes: await fileBytes(notesPath), tiers: storeTiers(notesPath) }
+        : {}),
       ...(graduation ? { graduation } : {}),
       ...(persona.family === "enforcement"
         ? {
@@ -1078,8 +1105,10 @@ export async function runM41({
   workers,
   checkpoint,
   shouldStop = () => false,
+  harness = "m41",
 } = {}) {
   const partitions = readM41Partitions();
+  const long = harness === "m41" ? null : readM411Partitions();
   const storeIndex = assertM41StoreIndex();
   if (!offline && (!providers || !model || !simulatorProviders || !simulatorModel))
     throw new Error("M41Arguments: a live run passes providers, model and the simulator");
@@ -1099,9 +1128,9 @@ export async function runM41({
   try {
     const jobs = [];
     for (const family of families) {
-      const ids = m41PartitionPersonas(family, partition).slice(0, personaLimit);
+      const ids = m41HarnessPersonas(family, partition, harness).slice(0, personaLimit);
       for (const id of ids) {
-        const persona = createM41Persona(family, m41PersonaIds(family).indexOf(id));
+        const persona = createM41Persona(family, m41PersonaIds(family).indexOf(id), { harness });
         for (const arm of familyArms(family, arms)) jobs.push({ persona, arm });
       }
     }
@@ -1145,7 +1174,8 @@ export async function runM41({
     metricVersion: M41_METRIC_VERSION,
     memoryModelCriteriaHash: verifyMemoryModelCriteria(MEMORY_MODEL_CRITERIA),
     partitionIdsHash: partitions.idsHash,
-    contentHashes: partitions.contentHashes,
+    contentHashes: long?.contentHashes ?? partitions.contentHashes,
+    ...(long ? { harness } : {}),
     storeVersion: storeIndex.version,
     offline,
     partition,
@@ -1185,7 +1215,14 @@ export function summarizeM41Report(report) {
 export function mergeM41Reports(reports) {
   const pins = new Set(
     reports.map((report) =>
-      JSON.stringify([report.memoryModelCriteriaHash, report.partitionIdsHash, report.storeVersion, report.offline, report.partition]),
+      JSON.stringify([
+        report.memoryModelCriteriaHash,
+        report.harness ?? "m41",
+        report.partitionIdsHash,
+        report.storeVersion,
+        report.offline,
+        report.partition,
+      ]),
     ),
   );
   if (pins.size !== 1) throw new Error("M41Merge: the reports pin different inputs");
@@ -1207,7 +1244,7 @@ export function mergeM41Reports(reports) {
  * The offline run split into one child process per family and arm (`jobs` at a time), merged. The product is CPU-bound
  * in one process; children use the machine's cores.
  */
-export async function runM41Parallel({ families = M41_FAMILIES, arms, personaLimit, partition = "dev", jobs = 8, dir } = {}) {
+export async function runM41Parallel({ families = M41_FAMILIES, arms, personaLimit, partition = "dev", jobs = 8, dir, harness } = {}) {
   const out = dir ?? (await mkdtemp(join(tmpdir(), "prism-m41-jobs-")));
   const work = families.flatMap((family) => familyArms(family, arms).map((arm) => ({ family, arm })));
   const startedAt = performance.now();
@@ -1235,6 +1272,7 @@ export async function runM41Parallel({ families = M41_FAMILIES, arms, personaLim
               "--output",
               output,
               ...(personaLimit ? ["--personas", String(personaLimit)] : []),
+              ...(harness ? ["--harness", harness] : []),
             ],
             { stdout: "ignore", stderr: "pipe", env: process.env },
           );
@@ -1279,9 +1317,11 @@ function parse(argv) {
     else if (arg === "--concurrency") options.concurrency = Number(next());
     else if (arg === "--output") options.output = next();
     else if (arg === "--jobs") options.jobs = Number(next());
+    else if (arg === "--harness") options.harness = next();
     else throw new Error(`M41Arguments: unknown flag ${arg}`);
   }
   if (!options.offline) throw new Error("M41Arguments: this entry runs offline only; live jobs run through campaign.mjs --gate M-4.1");
+  if (options.harness && !M41_HARNESSES.includes(options.harness)) throw new Error(`M41Arguments: unknown harness ${options.harness}`);
   for (const family of options.families ?? [])
     if (!M41_FAMILIES.includes(family)) throw new Error(`M41Arguments: unknown family ${family}`);
   return options;

@@ -366,12 +366,14 @@ const gateM2Dropped = () => new GateM2Dropped();
 /** The owner-gated development screens: free routes plus named paid models, re-run from checkpoint on transient faults. */
 const SCREEN_MODES = new Set([
   "screen208",
+  "screen222",
   "screen209",
   "campaign210",
   "gateM1",
   "gateM2",
   "gateM3",
   "gateMT",
+  "gateMTD",
   "gateM4",
   "gateM41",
   "gateM5",
@@ -441,6 +443,39 @@ function runSpec(mode) {
         await mkdir(MT_RUNS, { recursive: true });
         await writeFile(
           built.executionManifestPath ?? MT_EXECUTION_MANIFEST,
+          `${JSON.stringify({ generatedAt: new Date().toISOString(), ...built, results: [] }, null, 2)}\n`,
+        );
+      },
+    };
+  }
+  // Plan 223 Task 0.5: gate M-T's deferred agent-work rows (deferred-mt.mjs) on the product about to be frozen.
+  if (mode === "gateMTD") {
+    let built;
+    const dmt = () => import("./deferred-mt.mjs");
+    const phase = process.env.PRISM_MEMORY_BENCH_223_PHASE || "gate";
+    const evidence = "docs/_evidence/memory-bench/223/deferred-mt/runs";
+    return {
+      evidence,
+      logs: ".cache/memory-bench/223/deferred-mt/logs",
+      outputPrefix: phase === "smoke" ? "smoke-223-dmt" : "run-223-dmt",
+      summaryPath: `${evidence}/execution-${phase}.json`,
+      journalPath: `.cache/memory-bench/223/deferred-mt/journal-${phase}.json`,
+      summaryKind: "223-deferred-mt-run",
+      timeout: "172800s",
+      maxAttempts: 3,
+      freeRouteRetries: true,
+      haltOnQuotaWindow: true,
+      haltOnRouteUnavailable: true,
+      build: async () => {
+        built = await (await dmt()).buildExecutableDmtManifest({ phase });
+        return built;
+      },
+      preflight: async (manifest) => (await dmt()).preflightDmt(manifest),
+      beforeJob: async (job) => (await dmt()).dmtBudgetGate(job),
+      write: async () => {
+        await mkdir(evidence, { recursive: true });
+        await writeFile(
+          built.executionManifestPath,
           `${JSON.stringify({ generatedAt: new Date().toISOString(), ...built, results: [] }, null, 2)}\n`,
         );
       },
@@ -516,25 +551,28 @@ function runSpec(mode) {
   if (mode === "read222R3") {
     let built;
     const r3 = () => import("./r3-reread.mjs");
+    const rerun = process.env.PRISM_MEMORY_BENCH_222_R3_RERUN === "1";
+    const evidence = rerun ? "docs/_evidence/memory-bench/222/r3/runs-rerun" : "docs/_evidence/memory-bench/222/r3/runs";
+    const cacheDir = rerun ? ".cache/memory-bench/222/r3-rerun" : ".cache/memory-bench/222/r3";
     return {
-      evidence: "docs/_evidence/memory-bench/222/r3/runs",
-      logs: ".cache/memory-bench/222/r3/logs",
-      outputPrefix: "run-222-r3",
-      summaryPath: "docs/_evidence/memory-bench/222/r3/runs/execution-run.json",
-      journalPath: ".cache/memory-bench/222/r3/journal.json",
+      evidence,
+      logs: `${cacheDir}/logs`,
+      outputPrefix: rerun ? "run-222-r3-rerun" : "run-222-r3",
+      summaryPath: `${evidence}/execution-run.json`,
+      journalPath: `${cacheDir}/journal.json`,
       summaryKind: "222-r3-run",
-      timeout: "28800s",
+      timeout: rerun ? "43200s" : "28800s",
       maxAttempts: 3,
       freeRouteRetries: true,
       haltOnQuotaWindow: true,
       haltOnRouteUnavailable: true,
       build: async () => {
-        built = await (await r3()).buildExecutableR3Manifest();
+        built = await (await r3()).buildExecutableR3Manifest({ rerun });
         return built;
       },
       preflight: async (manifest) => (await r3()).preflightR3(manifest),
       write: async () => {
-        await mkdir("docs/_evidence/memory-bench/222/r3/runs", { recursive: true });
+        await mkdir(evidence, { recursive: true });
         await writeFile(
           built.executionManifestPath,
           `${JSON.stringify({ generatedAt: new Date().toISOString(), ...built, results: [] }, null, 2)}\n`,
@@ -549,14 +587,19 @@ function runSpec(mode) {
     // `--rerun`: the gate's personas on the fixed product (plan 221 Task 7 follow-up 4), its own pin and files.
     const phase = process.env.PRISM_MEMORY_BENCH_221_PHASE || "gate";
     const prefixes = { smoke: "smoke-221-m5", gate: "run-221-m5", rerun: "rerun-221-m5", rerun2: "rerun2-221-m5" };
+    // Plan 223 Task 0.6: the long-lived personas, with their own records.
+    if (phase === "long" || phase === "long-smoke") prefixes[phase] = phase === "long" ? "run-223-sleep" : "smoke-223-sleep";
+    const long = phase.startsWith("long");
+    const evidence = long ? "docs/_evidence/memory-bench/223/sleep-long/runs" : "docs/_evidence/memory-bench/221/runs";
+    const cache = long ? ".cache/memory-bench/223/sleep-long" : ".cache/memory-bench/221";
     if (!prefixes[phase]) throw new Error(`M5Arguments: unknown phase ${phase}`);
     return {
-      evidence: "docs/_evidence/memory-bench/221/runs",
-      logs: `.cache/memory-bench/221/logs${phase.startsWith("rerun") ? `-${phase}` : ""}`,
+      evidence,
+      logs: `${cache}/logs${phase.startsWith("rerun") ? `-${phase}` : ""}`,
       outputPrefix: prefixes[phase],
-      summaryPath: `docs/_evidence/memory-bench/221/runs/execution-${phase}.json`,
-      journalPath: `.cache/memory-bench/221/journal-${phase}.json`,
-      summaryKind: "221-m5-run",
+      summaryPath: `${evidence}/execution-${phase}.json`,
+      journalPath: `${cache}/journal-${phase}.json`,
+      summaryKind: long ? "223-sleep-long-run" : "221-m5-run",
       timeout: "172800s",
       maxAttempts: 3,
       freeRouteRetries: true,
@@ -567,9 +610,9 @@ function runSpec(mode) {
         return built;
       },
       preflight: async (manifest) => (await m5()).preflightM5(manifest),
+      beforeJob: async (job) => (await m5()).m5BudgetGate(job),
       write: async () => {
-        const { M5_RUNS } = await m5();
-        await mkdir(M5_RUNS, { recursive: true });
+        await mkdir(evidence, { recursive: true });
         await writeFile(
           built.executionManifestPath,
           `${JSON.stringify({ generatedAt: new Date().toISOString(), ...built, results: [] }, null, 2)}\n`,
@@ -633,6 +676,41 @@ function runSpec(mode) {
         await mkdir("docs/_evidence/memory-bench/210/ablations", { recursive: true });
         await writeFile(
           built.executionManifestPath ?? C1_EXECUTION_MANIFEST,
+          `${JSON.stringify({ generatedAt: new Date().toISOString(), ...built, results: [] }, null, 2)}\n`,
+        );
+      },
+    };
+  }
+  // Plan 222 Task 3 & Task 7 rerun: gate K-1, the wiki's development screen over the final long-term memory (dev only).
+  if (mode === "screen222") {
+    let built;
+    const rerun = process.env.PRISM_MEMORY_BENCH_222_K1_RERUN === "1";
+    const evidence = rerun ? "docs/_evidence/memory-bench/222/screen-rerun" : "docs/_evidence/memory-bench/222/screen";
+    const cacheDir = rerun ? ".cache/memory-bench/222/k1-rerun" : ".cache/memory-bench/222/screen";
+    return {
+      evidence,
+      logs: `${cacheDir}/logs`,
+      outputPrefix: rerun ? "run-222-k1-rerun" : "run-222-k1",
+      summaryPath: `${evidence}/execution-run.json`,
+      journalPath: `${cacheDir}/journal.json`,
+      summaryKind: rerun ? "222-k1-rerun-development-run" : "222-k1-development-run",
+      timeout: "28800s",
+      maxAttempts: 3,
+      freeRouteRetries: true,
+      build: async () => {
+        built = await (await import("./ontology-screen.mjs")).buildExecutableScreen222Manifest({ rerun });
+        return built;
+      },
+      preflight: async (manifest) => {
+        const screen = await import("./ontology-screen.mjs");
+        const record = await screen.preflightScreen222(manifest);
+        await mkdir(evidence, { recursive: true });
+        await writeFile(`${evidence}/preflight.json`, `${JSON.stringify(record, null, 2)}\n`);
+      },
+      write: async () => {
+        await mkdir(evidence, { recursive: true });
+        await writeFile(
+          `${evidence}/execution-manifest.json`,
           `${JSON.stringify({ generatedAt: new Date().toISOString(), ...built, results: [] }, null, 2)}\n`,
         );
       },
@@ -1603,6 +1681,7 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
       if (
         mode === "gateM3" ||
         mode === "gateMT" ||
+        mode === "gateMTD" ||
         mode === "gateM4" ||
         mode === "gateM41" ||
         mode === "gateM5" ||
@@ -1857,6 +1936,8 @@ export const CAMPAIGN_FLAGS = Object.freeze({
     "--manifest",
     "--pilot",
     "--smoke",
+    "--deferred",
+    "--long",
     "--rerun",
     "--rerun2",
     "--screen",
@@ -1882,11 +1963,22 @@ export function assertCampaignArgv(argv) {
   }
   if (argv.includes("--pilot") && !(argv.includes("--gate") && argv[argv.indexOf("--gate") + 1] === "M-4.1"))
     throw new Error("MemoryBenchArguments: --pilot belongs to --gate M-4.1");
-  if (argv.includes("--smoke") && !(argv.includes("--gate") && argv[argv.indexOf("--gate") + 1] === "M-5"))
-    throw new Error("MemoryBenchArguments: --smoke belongs to --gate M-5");
-  for (const flag of ["--rerun", "--rerun2"])
-    if (argv.includes(flag) && !(argv.includes("--gate") && argv[argv.indexOf("--gate") + 1] === "M-5"))
-      throw new Error(`MemoryBenchArguments: ${flag} belongs to --gate M-5`);
+  if (argv.includes("--deferred") && !(argv.includes("--gate") && argv[argv.indexOf("--gate") + 1] === "M-T"))
+    throw new Error("MemoryBenchArguments: --deferred belongs to --gate M-T");
+  if (argv.includes("--long") && !(argv.includes("--gate") && argv[argv.indexOf("--gate") + 1] === "M-5"))
+    throw new Error("MemoryBenchArguments: --long belongs to --gate M-5");
+  if (argv.includes("--long") && (argv.includes("--rerun") || argv.includes("--rerun2")))
+    throw new Error("MemoryBenchArguments: --long takes only --smoke beside it");
+  if (argv.includes("--smoke") && !argv.includes("--deferred") && !(argv.includes("--gate") && argv[argv.indexOf("--gate") + 1] === "M-5"))
+    throw new Error("MemoryBenchArguments: --smoke belongs to --gate M-5 or --gate M-T --deferred");
+  for (const flag of ["--rerun", "--rerun2"]) {
+    const gate = argv.includes("--gate") ? argv[argv.indexOf("--gate") + 1] : undefined;
+    const allowed = flag === "--rerun" ? gate === "M-5" || gate === "R3" || gate === "K-1" : gate === "M-5";
+    if (argv.includes(flag) && !allowed)
+      throw new Error(
+        `MemoryBenchArguments: ${flag} belongs to ${flag === "--rerun" ? "--gate M-5, --gate R3 or --gate K-1" : "--gate M-5"}`,
+      );
+  }
   if (["--smoke", "--rerun", "--rerun2"].filter((flag) => argv.includes(flag)).length > 1)
     throw new Error("MemoryBenchArguments: --smoke, --rerun and --rerun2 are separate phases");
   return argv;
@@ -1916,41 +2008,63 @@ if (import.meta.main) {
           : gateArg === "M-4"
             ? "gateM4"
             : gateArg === "M-T"
-              ? "gateMT"
+              ? process.argv.includes("--deferred")
+                ? "gateMTD"
+                : "gateMT"
               : gateArg === "M-3"
                 ? "gateM3"
                 : gateArg === "M-2"
                   ? "gateM2"
                   : "gateM1"
-      : planArg === "222" && gateArg === "R3"
-        ? "read222R3"
-        : planArg === "210"
-          ? "campaign210"
-          : planArg === "208"
-            ? "screen208"
-            : planArg === "209"
-              ? "screen209"
-              : process.argv.includes("--baseline-202")
-                ? "baseline202"
-                : process.argv.includes("--task5")
-                  ? "task5"
-                  : process.argv.includes("--task5-smoke")
-                    ? "task5-smoke"
-                    : process.argv.includes("--acceptance-188.10-screen-a")
-                      ? "screenA18810"
-                      : process.argv.includes("--acceptance-188.10")
-                        ? "acceptance18810"
-                        : process.argv.includes("--acceptance-188.9-probe")
-                          ? "probe1889"
-                          : process.argv.includes("--acceptance-188.9-screen")
-                            ? "screen1889"
-                            : process.argv.includes("--acceptance-188.9")
-                              ? "acceptance1889"
-                              : process.argv.includes("--acceptance-188.8")
-                                ? "acceptance1888"
-                                : process.argv.includes("--acceptance")
-                                  ? "acceptance"
-                                  : "task6";
+      : (planArg === "222" || planArg === "208") && gateArg === "K-1"
+        ? "screen222"
+        : planArg === "222" && gateArg === "R3"
+          ? "read222R3"
+          : planArg === "210"
+            ? "campaign210"
+            : planArg === "208"
+              ? "screen208"
+              : planArg === "209"
+                ? "screen209"
+                : process.argv.includes("--baseline-202")
+                  ? "baseline202"
+                  : process.argv.includes("--task5")
+                    ? "task5"
+                    : process.argv.includes("--task5-smoke")
+                      ? "task5-smoke"
+                      : process.argv.includes("--acceptance-188.10-screen-a")
+                        ? "screenA18810"
+                        : process.argv.includes("--acceptance-188.10")
+                          ? "acceptance18810"
+                          : process.argv.includes("--acceptance-188.9-probe")
+                            ? "probe1889"
+                            : process.argv.includes("--acceptance-188.9-screen")
+                              ? "screen1889"
+                              : process.argv.includes("--acceptance-188.9")
+                                ? "acceptance1889"
+                                : process.argv.includes("--acceptance-188.8")
+                                  ? "acceptance1888"
+                                  : process.argv.includes("--acceptance")
+                                    ? "acceptance"
+                                    : "task6";
+  if (mode === "screen222") {
+    // Plan 222 Tasks 3 & 7 read the development partition only; held-out reads belong to gate A (plan 223).
+    const rerun = process.argv.includes("--rerun");
+    if (rerun) process.env.PRISM_MEMORY_BENCH_222_K1_RERUN = "1";
+    const { assertScreen222Partition, screen222Phase, writeScreen222Manifest } = await import("./ontology-screen.mjs");
+    const partition = process.argv.includes("--partition") ? process.argv[process.argv.indexOf("--partition") + 1] : undefined;
+    try {
+      assertScreen222Partition(partition);
+    } catch (error) {
+      console.error(`${error.name}: ${error.message}`);
+      process.exit(1);
+    }
+    if (process.argv.includes("--manifest")) {
+      const manifest = await writeScreen222Manifest({ rerun });
+      console.log(`manifest ${manifest.manifestHash}; ${manifest.jobs.length} jobs; ${screen222Phase(rerun).manifestPath}`);
+      process.exit(0);
+    }
+  }
   if (mode === "screen208") {
     // Plan 208 reads the development partition only; held-out reads belong to plan 210 Task 9's manifest.
     const { assertScreen208Partition, writeScreen208Manifest } = await import("./ontology-screen.mjs");
@@ -2047,6 +2161,21 @@ if (import.meta.main) {
       process.exit(0);
     }
   }
+  if (mode === "gateMTD") {
+    // Plan 223 Task 0.5: the deferred rows read the development partition only; `--smoke` runs one persona and one seed.
+    const partition = process.argv.includes("--partition") ? process.argv[process.argv.indexOf("--partition") + 1] : undefined;
+    if (partition !== "dev") {
+      console.error(`DeferredMTPartition: the deferred rows read the dev partition only, not ${partition ?? "(none)"}`);
+      process.exit(1);
+    }
+    const phase = process.argv.includes("--smoke") ? "smoke" : "gate";
+    process.env.PRISM_MEMORY_BENCH_223_PHASE = phase;
+    if (process.argv.includes("--manifest")) {
+      const { manifest, path } = await (await import("./deferred-mt.mjs")).writeDmtManifest({ phase });
+      console.log(`manifest ${manifest.manifestHash}; ${manifest.jobs.length} jobs; ${path}`);
+      process.exit(0);
+    }
+  }
   if (mode === "gateM4") {
     // Plan 220 Task 8: gate M-4 reads the development partition only.
     const partition = process.argv.includes("--partition") ? process.argv[process.argv.indexOf("--partition") + 1] : undefined;
@@ -2084,7 +2213,8 @@ if (import.meta.main) {
       console.error(`M5Partition: gate M-5 reads the dev partition only, not ${partition ?? "(none)"}`);
       process.exit(1);
     }
-    const phase = ["rerun2", "rerun", "smoke"].find((name) => process.argv.includes(`--${name}`)) ?? "gate";
+    const named = ["rerun2", "rerun", "smoke"].find((name) => process.argv.includes(`--${name}`)) ?? "gate";
+    const phase = process.argv.includes("--long") ? (named === "smoke" ? "long-smoke" : "long") : named;
     process.env.PRISM_MEMORY_BENCH_221_PHASE = phase;
     if (process.argv.includes("--manifest")) {
       const { writeM5Manifest } = await import("./sleep-gate.mjs");
@@ -2100,10 +2230,12 @@ if (import.meta.main) {
       console.error(`R3Partition: the R3 re-read reads the dev partition only, not ${partition ?? "(none)"}`);
       process.exit(1);
     }
+    const rerun = process.argv.includes("--rerun");
+    if (rerun) process.env.PRISM_MEMORY_BENCH_222_R3_RERUN = "1";
     if (process.argv.includes("--manifest")) {
-      const { writeR3Manifest, R3_MANIFEST } = await import("./r3-reread.mjs");
-      const manifest = await writeR3Manifest();
-      console.log(`manifest ${manifest.manifestHash}; ${manifest.jobs.length} job; ${R3_MANIFEST}`);
+      const { writeR3Manifest, R3_MANIFEST, R3_RERUN_MANIFEST } = await import("./r3-reread.mjs");
+      const manifest = await writeR3Manifest({ rerun });
+      console.log(`manifest ${manifest.manifestHash}; ${manifest.jobs.length} job; ${rerun ? R3_RERUN_MANIFEST : R3_MANIFEST}`);
       process.exit(0);
     }
   }

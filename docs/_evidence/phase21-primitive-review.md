@@ -406,7 +406,7 @@ their own boundary until 0.2.1 is restored. No data migration rollback is needed
 
 | # | Threat | Mitigating task | Named tests |
 | --- | --- | --- | --- |
-| T1 | Truncated OpenAI-compatible stream succeeds as `providerDone` (azure/bedrock/vertex/openrouter/zai/neuralwatt) | Task 2 + Task 7 | `openai-compatible.test.ts` truncated-stream default-rejection; per-adapter conformance; `phase21-security.test.mjs` built public; packed plain-JS consumer |
+| T1 | Truncated OpenAI-compatible stream succeeds as `providerDone` (azure/bedrock/vertex/openrouter/zai/neuralwatt) | Task 2 + Task 7 | `openai-compatible.test.ts` truncated-stream default-rejection; per-adapter conformance; `security-transport-trust.test.mjs` built public; packed plain-JS consumer |
 | T2 | Valid terminal variants (`mapUsage`/`doneUsage`/`onComment`) break under strict default | Task 2 | existing valid-completion/usage/mapUsage cases stay green; terminal-variant case |
 | T3 | Abort mid-stream misreported as truncation | Task 2 | abort case unchanged (abort error, not `incomplete_delta`) |
 | T4 | Oversized chunked discovery/quota/embeddings/uploads body fully buffers | Task 3 + Task 7 | `provider-transport.test.ts` bounded-JSON conformance across all 13 shapes; near-cap chunked fixtures; built/packed oversized-body assertion |

@@ -7,6 +7,7 @@
  * Reports carry counts only: per pass the scopes slept, per job read/written/rejected/calls, total calls, usage,
  * millis and any stop. No note text.
  */
+import { Database } from "bun:sqlite";
 import { stat } from "node:fs/promises";
 import { createAgent, createMemorySessionStore } from "@arnilo/prism";
 import memorySystem from "@arnilo/prism-memory-system";
@@ -17,8 +18,79 @@ export async function fileBytes(path) {
   return (await size(path)) + (await size(`${path}-wal`));
 }
 
+/**
+ * What a store holds by lifecycle tier (plan 223 Task 0.6): records and text bytes, active against archived or retired.
+ * Sleep archives and never deletes, so file bytes cannot show what `forget` took out of recall. Counts only.
+ */
+export function storeTiers(path) {
+  const out = {
+    active: { notes: 0, textBytes: 0 },
+    archived: { notes: 0, textBytes: 0 },
+    retired: { notes: 0, textBytes: 0 },
+    archivedByKind: {},
+  };
+  const db = new Database(path, { readonly: true });
+  try {
+    for (const { text, record } of db.query("select text, record from semantic_memory").iterate()) {
+      const metadata = JSON.parse(record).metadata ?? {};
+      const tier = metadata.status === "archived" || metadata.status === "retired" ? metadata.status : "active";
+      out[tier].notes += 1;
+      out[tier].textBytes += Buffer.byteLength(text ?? "");
+      const kind = metadata.fabric?.kind ?? "unknown";
+      if (tier === "archived") out.archivedByKind[kind] = (out.archivedByKind[kind] ?? 0) + 1;
+    }
+  } finally {
+    db.close();
+  }
+  return out;
+}
+
+/**
+ * Sleep's output bound. At the runs' 16,384 Hy4 Flash spent it all on reasoning in 2 of 3 consolidation calls and
+ * answered nothing, which Sleep reads as "nothing to learn"; at 60,000 the same calls answered in about 19,000.
+ */
+export const SLEEP_MAX_OUTPUT_TOKENS = 60_000;
+const sleepModel = (model) => ({
+  ...model,
+  parameters: {
+    ...model.parameters,
+    maxTokens: Math.min(SLEEP_MAX_OUTPUT_TOKENS, model.limits?.maxOutputTokens ?? SLEEP_MAX_OUTPUT_TOKENS),
+  },
+});
+
 /** True when the session at `index` (0-based) closes a sleep cycle of `every` sessions. */
 export const sleepDue = (index, every) => every > 0 && (index + 1) % every === 0;
+
+/**
+ * The job's providers for Sleep's calls. The pinned product sends no session id with them, and OpenCode Go refuses such
+ * a call, so Sleep did nothing there without a word (plan 223 Task 0.6's smoke; fixed in the product after the pin).
+ * An id is added only when the call has none, and every failed call is counted, so a silent Sleep shows in the report.
+ */
+export function sleepProviders(providers, totals) {
+  const sessionId = `memory.sleep:${crypto.randomUUID()}`;
+  return providers.map((provider) =>
+    Object.create(provider, {
+      generate: {
+        value: async function* (request) {
+          let failed = true;
+          try {
+            for await (const event of provider.generate(
+              request.options?.sessionId ? request : { ...request, options: { ...request.options, sessionId } },
+            )) {
+              if (event.type === "done") {
+                failed = false;
+                if (event.stopReason === "max_output_tokens") totals.truncated += 1;
+              }
+              yield event;
+            }
+          } finally {
+            if (failed) totals.modelFailures += 1;
+          }
+        },
+      },
+    }),
+  );
+}
 
 /** One sleep pass's report as counts (the command's JSON, minus its text line). */
 export function sleepPassCounts(out) {
@@ -53,7 +125,20 @@ export function sleepPassCounts(out) {
 
 /** An empty running total over a persona's sleeps (Z4 reads it per pass and per job). */
 export function emptySleepTotals() {
-  return { sleeps: 0, passes: 0, failed: 0, calls: 0, inputTokens: 0, outputTokens: 0, millis: 0, stopped: {}, jobs: {}, perPass: [] };
+  return {
+    sleeps: 0,
+    passes: 0,
+    failed: 0,
+    modelFailures: 0,
+    truncated: 0,
+    calls: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    millis: 0,
+    stopped: {},
+    jobs: {},
+    perPass: [],
+  };
 }
 
 export function addSleepPass(totals, counts, { session }) {
@@ -92,7 +177,7 @@ export async function sleepPersona({ projects, systemFor, model, providerPackage
   totals.sleeps += 1;
   for (const project of projects) {
     const agent = await createAgent({
-      model,
+      model: sleepModel(model),
       compaction: false,
       packages: [providerPackage, memorySystem(systemFor(project))],
       slots: { store: createMemorySessionStore() },

@@ -282,17 +282,17 @@ docs/workflows.md:117:`createWorkflowCoordinator({ coordinatorId, workflows, che
 docs/workflows.md:119:`defineSaga({ id, revision, steps })` validates a bounded linear definition. Each step supplies `run`, `compensate`, and `reconcile`; handlers receive a stable tenant-scoped `operationId`, redacted bounded input/output, prior outputs, and an abort signal. `runSaga(definition, { checkpoints, leases, ownerId, tenantId, runId?, input?, maxAttempts?, leaseTtlMs?, redactor?, onEvent? })` stores a surrogate workflow checkpoint through `WorkflowCheckpointAdapter`, acquires a fenced `LeaseStore` lease, and advances one cursor at a time. `resumeSaga` takes over an expired run; it never replays durably succeeded steps. Forward or compensation handlers mark ambiguous failures with `unknown: true` (or `ERR_PRISM_SAGA_UNKNOWN`), and `reconcile` must return `succeeded`, `failed`, or `unknown` before retry.
 examples/workflow-distributed-coordinator.ts:43:      leaseTtlMs: 1_000,
 examples/workflow-distributed-coordinator.ts:51:      leaseTtlMs: 1_000,
-scripts/fixtures/phase26-coding-journey.mjs:525:    const limits = { leaseTtlMs: 3_000 };
+scripts/fixtures/coding-journey.mjs:525:    const limits = { leaseTtlMs: 3_000 };
 scripts/phase26-freeze-manifest.json:682:      "leaseTtlMs": "30000 / 300000",
 scripts/phase26-freeze-manifest.json:686:      "leaseTtlMs": "30000 / 300000",
-scripts/phase26-recovery-conformance.test.mjs:142:          recoveryLimits: { leaseTtlMs: 200, attachTimeoutMs: 5000 },
-scripts/phase26-recovery-conformance.test.mjs:156:          recoveryLimits: { leaseTtlMs: 200, attachTimeoutMs: 5000 },
-scripts/phase26-recovery-conformance.test.mjs:179:          recoveryLimits: { leaseTtlMs: 200, attachTimeoutMs: 5000 },
-scripts/phase26-recovery-conformance.test.mjs:206:          recoveryLimits: { leaseTtlMs: 200, attachTimeoutMs: 5000 },
-scripts/phase26-recovery-conformance.test.mjs:234:          recoveryLimits: { leaseTtlMs: 200, attachTimeoutMs: 5000 },
-scripts/phase26-recovery-conformance.test.mjs:246:          recoveryLimits: { leaseTtlMs: 200, attachTimeoutMs: 5000 },
-scripts/phase26-recovery-conformance.test.mjs:266:          recoveryLimits: { leaseTtlMs: 200, attachTimeoutMs: 5000 },
-scripts/phase26-recovery-conformance.test.mjs:279:          recoveryLimits: { leaseTtlMs: 200, attachTimeoutMs: 5000 },
+scripts/process-recovery-conformance.test.mjs:142:          recoveryLimits: { leaseTtlMs: 200, attachTimeoutMs: 5000 },
+scripts/process-recovery-conformance.test.mjs:156:          recoveryLimits: { leaseTtlMs: 200, attachTimeoutMs: 5000 },
+scripts/process-recovery-conformance.test.mjs:179:          recoveryLimits: { leaseTtlMs: 200, attachTimeoutMs: 5000 },
+scripts/process-recovery-conformance.test.mjs:206:          recoveryLimits: { leaseTtlMs: 200, attachTimeoutMs: 5000 },
+scripts/process-recovery-conformance.test.mjs:234:          recoveryLimits: { leaseTtlMs: 200, attachTimeoutMs: 5000 },
+scripts/process-recovery-conformance.test.mjs:246:          recoveryLimits: { leaseTtlMs: 200, attachTimeoutMs: 5000 },
+scripts/process-recovery-conformance.test.mjs:266:          recoveryLimits: { leaseTtlMs: 200, attachTimeoutMs: 5000 },
+scripts/process-recovery-conformance.test.mjs:279:          recoveryLimits: { leaseTtlMs: 200, attachTimeoutMs: 5000 },
 scripts/phase27-erp-journey.test.mjs:457:      leaseTtlMs: LEASE_TTL_MS,
 scripts/phase27-erp-journey.test.mjs:474:      leaseTtlMs: LEASE_TTL_MS,
 scripts/phase27-erp-journey.test.mjs:485:      leaseTtlMs: LEASE_TTL_MS,
@@ -318,7 +318,7 @@ whose markdown link is escaped (`\]\(`) so this evidence file does not itself tr
 Both in-repo host constructions omit the option:
 
 - `examples/acp-coding-host.ts:29` — `createPrismAcpAgent` with no `recovery` block.
-- `scripts/fixtures/phase26-coding-journey.mjs:340,636` — `recovery: { checkpoints, leases, ownerId: "replica-a" }`, no `leaseTtlMs`.
+- `scripts/fixtures/coding-journey.mjs:340,636` — `recovery: { checkpoints, leases, ownerId: "replica-a" }`, no `leaseTtlMs`.
 
 Every other `leaseTtlMs` in the transcript belongs to a different seam (`prism-channels`
 signal/telegram/limits, `prism-coding-tools` process/workspace recovery, `prism-core`

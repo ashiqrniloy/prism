@@ -74,8 +74,8 @@ bun test --timeout=0 \
 ### 1. `bun run test:postgres` (57 pass, 0 fail)
 - `@arnilo/prism-store-postgres`: 50 pass (session store conformance, migrations v1–v8, atomic leases, branch queries, version CAS).
 - `@arnilo/prism-channels`: 2 pass (durable journal conformance against PostgreSQL).
-- `phase7-conformance.test.mjs`: 2 pass (16-process protected producer timeline, LISTEN reconnection).
-- `phase22-conformance.test.mjs`: 3 pass (state concurrency conformance against PostgreSQL).
+- `postgres-process-conformance.test.mjs`: 2 pass (16-process protected producer timeline, LISTEN reconnection).
+- `state-concurrency-conformance.test.mjs`: 3 pass (state concurrency conformance against PostgreSQL).
 - Output recorded in `scripts/postgres-evidence.json` (`gitHead: e227450322518338025467d20b376a8432912b50`, 57 pass / 0 fail).
 
 ### 2. `bun run release:evidence`

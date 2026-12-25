@@ -240,7 +240,7 @@ Project-local references:
 - `docs/policy-and-audit.md`, `docs/credentials-and-redaction.md`, `docs/credential-storage.md`, `docs/host-security.md`.
 - `docs/agent-identity.md`, `docs/supervisors.md`, `docs/evaluations.md`, `docs/release-and-install.md`.
 - `docs/_evidence/phase22-primitive-review.md` and `docs/_evidence/phase26-primitive-review.md` for CAS/lease/registry/freeze precedents.
-- `scripts/package-truth.mjs`, `scripts/package-truth.json`, `scripts/budgets.json`, `scripts/phase26-baseline.json`, `scripts/phase26-freeze-manifest.json`, `scripts/release-skip-manifest.mjs`.
+- `scripts/package-truth.mjs`, `scripts/package-truth.json`, `scripts/budgets.json`, `scripts/protected-legs-baseline.json`, `scripts/phase26-freeze-manifest.json`, `scripts/release-skip-manifest.mjs`.
 
 External references pinned for implementation tasks:
 

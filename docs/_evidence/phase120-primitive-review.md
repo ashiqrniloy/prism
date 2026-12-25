@@ -172,7 +172,7 @@ Live `hasCodingTools ?` sites (grep):
 - `scripts/phase13-freeze.test.mjs:L147` through `scripts/phase21-freeze.test.mjs` (phase13–21, nine files). Predicate: `workspaceShape().names.includes("prism-coding-tools")` (see `scripts/phase13-freeze.test.mjs:L145`).
 - `scripts/phase27-release.test.mjs:L78` (`hasWork ? -45 : hasCodingTools ? -42 : hasCore ? -14 : 0`).
 - `scripts/benchmark-multi-agent.test.mjs:L67` (`hasWorkFamily ? 12 : … : hasCodingTools ? 34`).
-- `scripts/phase24-truth.test.mjs:L27` uses `hasCodingToolsPackage` via `existsSync`, not the same ternary.
+- `scripts/package-truth.test.mjs:L27` uses `hasCodingToolsPackage` via `existsSync`, not the same ternary.
 
 Not in this pattern (plan list was wrong): `src/__tests__/docs.test.ts` and `src/__tests__/release.test.ts` use live `truth.counts` or frozen historical strings. `scripts/phase29-freeze.test.mjs`, `scripts/phase30-release.test.mjs`, `scripts/phase34-freeze.test.mjs` assert frozen baseline numbers. Plan 057 retired those phase files from the default suite (`docs/release-and-install.md:317`).
 

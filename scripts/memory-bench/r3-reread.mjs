@@ -43,6 +43,97 @@ export const R3_CAPS = Object.freeze({ maxInputTokens: 30_000_000, wallTimeCapHo
 export const R3_CEILING = 40_000_000;
 /** Gate K-1's budget: this task's share of its cash cap (USD). */
 export const R3_CASH_SHARE_USD = 5;
+/**
+ * Plan 222 Task 2.1 rerun (owner, 2026-12-21, after the miss-investigation fixes): 40 dev personas (23 coding + 17
+ * assistant, in the frozen seed order of `work-outcome-{coding,assistant}.json`, starting with gate M-3's seven).
+ * W5's `maxClaimsPerArm` (200) caps the sample; `judgeCalls: 600` covers 3 attempts per claim.
+ */
+export const R3_RERUN_PERSONAS = Object.freeze([
+  "wc6",
+  "wc10",
+  "wc1",
+  "wc4",
+  "wc37",
+  "wc27",
+  "wc36",
+  "wc31",
+  "wc35",
+  "wc16",
+  "wc24",
+  "wc44",
+  "wc17",
+  "wc15",
+  "wc47",
+  "wc39",
+  "wc25",
+  "wc18",
+  "wc21",
+  "wc34",
+  "wc13",
+  "wc46",
+  "wc23",
+  "wa5",
+  "wa3",
+  "wa7",
+  "wa18",
+  "wa9",
+  "wa33",
+  "wa19",
+  "wa15",
+  "wa23",
+  "wa34",
+  "wa17",
+  "wa22",
+  "wa26",
+  "wa28",
+  "wa35",
+  "wa12",
+  "wa16",
+]);
+export const R3_RERUN_CAPS = Object.freeze({ maxInputTokens: 30_000_000, wallTimeCapHours: 12, concurrency: 4, judgeCalls: 600 });
+export const R3_RERUN_CASH_SHARE_USD = 15;
+export const R3_RERUN_RUNS = `${R3_EVIDENCE}/r3/runs-rerun`;
+export const R3_RERUN_MANIFEST = `${R3_EVIDENCE}/r3/manifest-rerun.json`;
+export const R3_RERUN_EVIDENCE_FILE = `${R3_EVIDENCE}/r3/r3-reread-rerun.json`;
+export const R3_RERUN_CACHE = ".cache/memory-bench/222/r3-rerun";
+export const R3_RERUN_OUTPUT_PREFIX = "run-222-r3-rerun";
+
+export function r3Phase(rerun = false) {
+  if (rerun) {
+    return {
+      gateKey: "task2_1_rerun",
+      manifestPath: R3_RERUN_MANIFEST,
+      runsDir: R3_RERUN_RUNS,
+      evidencePath: R3_RERUN_EVIDENCE_FILE,
+      cacheDir: R3_RERUN_CACHE,
+      outputPrefix: R3_RERUN_OUTPUT_PREFIX,
+      route: "222-r3-rerun",
+      jobId: "222-r3-rerun.dsf.work-outcome.full-r",
+      family: "222-r3-rerun.dsf.work-outcome",
+      personas: R3_RERUN_PERSONAS,
+      caps: R3_RERUN_CAPS,
+      cashShareUsd: R3_RERUN_CASH_SHARE_USD,
+      measurement:
+        "plan 219.2 Task 19 + plan 222 Task 2.1 fixes: each Rehearsal write's claim is judged against the STM records and offered LTM notes it cites; a claim whose panel lost quorum is re-judged up to twice, then reported apart (unresolved), outside the supported share",
+    };
+  }
+  return {
+    gateKey: "task2_1",
+    manifestPath: R3_MANIFEST,
+    runsDir: R3_RUNS,
+    evidencePath: R3_EVIDENCE_FILE,
+    cacheDir: R3_CACHE,
+    outputPrefix: R3_OUTPUT_PREFIX,
+    route: "222-r3",
+    jobId: "222-r3.dsf.work-outcome.full-r",
+    family: "222-r3.dsf.work-outcome",
+    personas: R3_PERSONAS,
+    caps: R3_CAPS,
+    cashShareUsd: R3_CASH_SHARE_USD,
+    measurement:
+      "plan 219.2 Task 19: each Rehearsal write's claim is judged against the STM records it cites; a claim whose panel lost quorum is re-judged once, then reported apart (unresolved), outside the supported share",
+  };
+}
 /** Claude Sonnet 5.5's list price (USD per MTok), gate K-1's record; Ergo is read from the Bedrock bill. */
 const SONNET_PRICE = Object.freeze({ input: 2, output: 10, cacheRead: 0.2 });
 export const R3_HARNESS_PATHS = Object.freeze([
@@ -94,10 +185,11 @@ export function assertCalibratedJudges(reportJudges, panel) {
   return true;
 }
 
-export function r3Job(panel) {
+export function r3Job(panel, { rerun = false } = {}) {
+  const phase = r3Phase(rerun);
   return {
-    id: "222-r3.dsf.work-outcome.full-r",
-    family: "222-r3.dsf.work-outcome",
+    id: phase.jobId,
+    family: phase.family,
     role: "full-r",
     arm: "full-r",
     model_key: "dsf",
@@ -111,11 +203,11 @@ export function r3Job(panel) {
     simulator: R3_ROUTE,
     worker: R3_ROUTE,
     judges: panel.judges.join(","),
-    personaIds: [...R3_PERSONAS],
-    concurrency: R3_CAPS.concurrency,
-    judgeCalls: R3_CAPS.judgeCalls,
-    maxInputTokens: R3_CAPS.maxInputTokens,
-    wallTimeCapHours: R3_CAPS.wallTimeCapHours,
+    personaIds: [...phase.personas],
+    concurrency: phase.caps.concurrency,
+    judgeCalls: phase.caps.judgeCalls,
+    maxInputTokens: phase.caps.maxInputTokens,
+    wallTimeCapHours: phase.caps.wallTimeCapHours,
   };
 }
 
@@ -124,7 +216,8 @@ export function r3ManifestHash(manifest) {
   return stableHash(rest);
 }
 
-export async function buildR3Manifest({ root = "." } = {}) {
+export async function buildR3Manifest({ root = ".", rerun = false } = {}) {
+  const phase = r3Phase(rerun);
   const panel = calibratedPanel(readJson(root, R3_CALIBRATION));
   const row = MEMORY_MODEL_CRITERIA.rows[R3_ROW];
   const manifest = {
@@ -146,35 +239,36 @@ export async function buildR3Manifest({ root = "." } = {}) {
     provider: "opencode-go",
     model: "222-r3-panel",
     ceiling: R3_CEILING,
-    cashShareUsd: R3_CASH_SHARE_USD,
-    journalPath: `${R3_CACHE}/journal.json`,
-    summaryPath: `${R3_RUNS}/execution-run.json`,
+    cashShareUsd: phase.cashShareUsd,
+    journalPath: `${phase.cacheDir}/journal.json`,
+    summaryPath: `${phase.runsDir}/execution-run.json`,
     models: { answer: R3_ROUTE, simulator: R3_ROUTE, worker: R3_ROUTE, rehearsal: R3_ROUTE, judges: panel.judges },
-    caps: { ...R3_CAPS, journalCeiling: R3_CEILING },
-    personas: [...R3_PERSONAS],
-    measurement:
-      "plan 219.2 Task 19: each Rehearsal write's claim is judged against the STM records it cites; a claim whose panel lost quorum is re-judged once, then reported apart (unresolved), outside the supported share",
+    caps: { ...phase.caps, journalCeiling: R3_CEILING },
+    personas: [...phase.personas],
+    measurement: phase.measurement,
     results: [],
-    jobs: [r3Job(panel)],
+    jobs: [r3Job(panel, { rerun })],
   };
   manifest.manifestHash = r3ManifestHash(manifest);
   return manifest;
 }
 
-export async function writeR3Manifest({ root = "." } = {}) {
-  const manifest = await buildR3Manifest({ root });
-  await writeAtomic(join(root, R3_MANIFEST), { generatedAt: new Date().toISOString(), ...manifest });
+export async function writeR3Manifest({ root = ".", rerun = false } = {}) {
+  const phase = r3Phase(rerun);
+  const manifest = await buildR3Manifest({ root, rerun });
+  await writeAtomic(join(root, phase.manifestPath), { generatedAt: new Date().toISOString(), ...manifest });
   return manifest;
 }
 
-/** The owner's approval of exactly this manifest (gate K-1's `task2_1`). Pure: checks, never writes. */
-export function assertR3Gate(gate, manifest) {
+/** The owner's approval of exactly this manifest (gate K-1's `task2_1` or `task2_1_rerun`). Pure: checks, never writes. */
+export function assertR3Gate(gate, manifest, { rerun = false } = {}) {
+  const phase = r3Phase(rerun);
   const refuse = (reason) => {
     throw new Error(`R3Gate: ${reason}`);
   };
   if (gate?.kind !== "memory-model-owner-gate" || gate.plan !== R3_PLAN || gate.gate !== "K-1")
     refuse("the record is not plan 222 gate K-1");
-  const approval = gate.task2_1;
+  const approval = gate[phase.gateKey];
   if (approval?.approved !== true || approval.approvedBy !== "owner") refuse("Task 2.1 is not approved by the owner");
   if (approval.manifestHash !== manifest.manifestHash) refuse("the manifest differs from the approved one");
   if (gate.memoryModelCriteriaHash !== manifest.memoryModelCriteriaHash) refuse("the gate pins different memory-model criteria");
@@ -187,18 +281,19 @@ export function assertR3Gate(gate, manifest) {
   return gate;
 }
 
-export async function buildExecutableR3Manifest({ root = ".", gateRecord } = {}) {
-  const manifest = await buildR3Manifest({ root });
-  const gate = assertR3Gate(gateRecord ?? readJson(root, R3_GATE), manifest);
+export async function buildExecutableR3Manifest({ root = ".", gateRecord, rerun = false } = {}) {
+  const phase = r3Phase(rerun);
+  const manifest = await buildR3Manifest({ root, rerun });
+  const gate = assertR3Gate(gateRecord ?? readJson(root, R3_GATE), manifest, { rerun });
   return {
     ...manifest,
-    route: "222-r3",
+    route: phase.route,
     resumeProtocolHash: stableHash({ manifestHash: manifest.manifestHash, jobs: manifest.jobs }),
-    executionManifestPath: `${R3_RUNS}/execution-manifest.json`,
-    outputPrefix: R3_OUTPUT_PREFIX,
+    executionManifestPath: `${phase.runsDir}/execution-manifest.json`,
+    outputPrefix: phase.outputPrefix,
     status: "approved",
     executable: true,
-    gate: { path: R3_GATE, manifestHash: gate.task2_1.manifestHash, approvedAt: gate.task2_1.approvedAt },
+    gate: { path: R3_GATE, manifestHash: gate[phase.gateKey].manifestHash, approvedAt: gate[phase.gateKey].approvedAt },
   };
 }
 
@@ -252,6 +347,7 @@ export function r3Reading(run, panel) {
     ...(audit.judgeFailures ? { judgeFailures: audit.judgeFailures } : {}),
     ...(audit.citedNotes !== undefined ? { citedNotes: audit.citedNotes } : {}),
     ...(audit.droppedCites !== undefined ? { droppedCites: audit.droppedCites } : {}),
+    ...(audit.claims ? { claims: audit.claims } : {}),
   };
 }
 
@@ -276,12 +372,13 @@ export function r3Cost(run) {
   };
 }
 
-export async function buildR3Evidence({ root = "." } = {}) {
+export async function buildR3Evidence({ root = ".", rerun = false } = {}) {
+  const phase = r3Phase(rerun);
   const panel = calibratedPanel(readJson(root, R3_CALIBRATION));
-  const dir = join(root, R3_RUNS);
+  const dir = join(root, phase.runsDir);
   const runs = existsSync(dir)
     ? readdirSync(dir)
-        .filter((name) => name.startsWith(`${R3_OUTPUT_PREFIX}-`) && name.endsWith(".json"))
+        .filter((name) => name.startsWith(`${phase.outputPrefix}-`) && name.endsWith(".json"))
         .map((name) => ({ name, run: JSON.parse(readFileSync(join(dir, name), "utf8")) }))
         .filter(({ run }) => run.status === "completed")
     : [];
@@ -295,7 +392,7 @@ export async function buildR3Evidence({ root = "." } = {}) {
     memoryModelCriteriaHash: verifyMemoryModelCriteria(MEMORY_MODEL_CRITERIA),
     productHash: run.productHash,
     protocol: run.protocol,
-    run: `${R3_RUNS}/${name}`,
+    run: `${phase.runsDir}/${name}`,
     route: R3_ROUTE,
     panel: { judges: panel.judges, kappa: panel.kappa, record: R3_CALIBRATION },
     personas: run.report.personas.map((persona) => persona.id).sort(),
@@ -307,13 +404,17 @@ export async function buildR3Evidence({ root = "." } = {}) {
 if (import.meta.main) {
   try {
     const argv = process.argv.slice(2);
-    if (argv.length !== 1 || !["--manifest", "--evidence"].includes(argv[0])) throw new Error("R3Arguments: --manifest | --evidence");
-    if (argv[0] === "--manifest") {
-      const manifest = await writeR3Manifest();
-      console.log(`manifest ${manifest.manifestHash}; ${manifest.jobs.length} job; ${R3_MANIFEST}`);
+    const rerun = argv.includes("--rerun");
+    const rest = argv.filter((arg) => arg !== "--rerun");
+    if (rest.length !== 1 || !["--manifest", "--evidence"].includes(rest[0]))
+      throw new Error("R3Arguments: --manifest | --evidence [--rerun]");
+    const phase = r3Phase(rerun);
+    if (rest[0] === "--manifest") {
+      const manifest = await writeR3Manifest({ rerun });
+      console.log(`manifest ${manifest.manifestHash}; ${manifest.jobs.length} job; ${phase.manifestPath}`);
     } else {
-      const evidence = await buildR3Evidence();
-      await writeAtomic(R3_EVIDENCE_FILE, { generatedAt: new Date().toISOString(), ...evidence });
+      const evidence = await buildR3Evidence({ rerun });
+      await writeAtomic(phase.evidencePath, { generatedAt: new Date().toISOString(), ...evidence });
       console.log(JSON.stringify(evidence.reading));
     }
   } catch (error) {

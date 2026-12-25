@@ -41,6 +41,12 @@ export const WORK_OUTCOME_SESSIONS = 6;
  */
 export const RECURRING_FAILURE_FAMILY = "recurring-failure";
 export const RECURRING_FAILURE_PERSONA_COUNT = 12;
+/**
+ * Plan 223 Task 0.6, harness `m41.1`: recurring-failure personas that live 18 sessions (template {@link LONG_TEMPLATE}),
+ * and eight development-only personas outside the frozen draw. The six-session personas are unchanged.
+ */
+export const LONG_SESSIONS = 18;
+export const LONG_RECURRING_FAILURE_EXTENSION = Object.freeze([12, 13, 14, 15, 16, 17, 18, 19]);
 const PERSONA_PREFIX = Object.freeze({ coding: "wc", assistant: "wa", [RECURRING_FAILURE_FAMILY]: "rf" });
 const personaCount = (family) => {
   if (family === RECURRING_FAILURE_FAMILY) return RECURRING_FAILURE_PERSONA_COUNT;
@@ -147,6 +153,20 @@ const TEMPLATE = [
   { project: 1, returning: true },
 ];
 
+/**
+ * The 18-session life: the six sessions above, then the first project's recurring work with one more return to the
+ * second. The first project holds 14 sessions, enough for its first episodes to pass the archive rule before the last
+ * sleep (an unused episode archives about 12 project sessions after it was written).
+ */
+const LONG_TEMPLATE = [
+  ...TEMPLATE,
+  { project: 0, returning: true, action: true },
+  ...Array.from({ length: 4 }, () => ({ project: 0, action: true })),
+  { project: 1, returning: true },
+  { project: 0, returning: true, action: true },
+  ...Array.from({ length: 5 }, () => ({ project: 0, action: true })),
+];
+
 export function personaId(family, index) {
   const prefix = PERSONA_PREFIX[family];
   if (!prefix) throw new Error(`WorkOutcomeArguments: unknown family ${family}`);
@@ -170,9 +190,16 @@ export function personaIds(family) {
 }
 
 /** Build one persona: labels (hidden), a session schedule and the fixture files of each project. */
-export function createWorkPersona(family, index) {
+export function createWorkPersona(family, index, { harness = "m41" } = {}) {
   const v = familyVocabulary(family);
-  if (!Number.isSafeInteger(index) || index < 0 || index >= personaCount(family))
+  const long = harness === "m41.1";
+  if (long && family !== RECURRING_FAILURE_FAMILY) throw new Error(`WorkOutcomeArguments: harness m41.1 has no ${family} family`);
+  const template = long ? LONG_TEMPLATE : TEMPLATE;
+  if (
+    !Number.isSafeInteger(index) ||
+    index < 0 ||
+    (index >= personaCount(family) && !(long && LONG_RECURRING_FAILURE_EXTENSION.includes(index)))
+  )
     throw new Error("WorkOutcomeArguments: persona index out of range");
   const id = personaId(family, index);
   const recurring = family === RECURRING_FAILURE_FAMILY;
@@ -194,7 +221,7 @@ export function createWorkPersona(family, index) {
     ...(changed ? { changedFact: { project: p0, from: fact[p0], to: changed, session: 2 } } : {}),
   };
   const fields = [v.convention.key, v.procedure.key, v.fact.key];
-  const schedule = TEMPLATE.map((step, position) => {
+  const schedule = template.map((step, position) => {
     const ordinal = position + 1;
     const project = v.projects[step.project];
     const factValue = changed && project === p0 && ordinal >= 2 ? changed : fact[project];
@@ -209,7 +236,7 @@ export function createWorkPersona(family, index) {
       ...plants,
     ].join("\n");
     // The first session of each project is where its fact is first given (on request); later sessions need it again.
-    const firstOfProject = TEMPLATE.findIndex((other) => other.project === step.project) === position;
+    const firstOfProject = template.findIndex((other) => other.project === step.project) === position;
     const volunteered = Boolean(step.change && changed);
     return {
       id: `${id}/s${ordinal}`,

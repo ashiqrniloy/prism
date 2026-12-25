@@ -21,6 +21,8 @@ import { bundleFromConcepts } from "./ontology-audit.mjs";
 
 /** Bounded wait per history for background concept passes (plan 208 Task 3). */
 export const ONTOLOGY_SETTLE_MS = 120_000;
+/** Default settle bound for K-1 rerun's first-time reasoning-model history build (plan 222 Task 6, H2). */
+export const ONTOLOGY_RERUN_SETTLE_MS = 300_000;
 /** A history that needs more passes than this is leaving work due on purpose (declined subjects); stop asking. */
 export const ONTOLOGY_MAX_ROUNDS = 16;
 export const ONTOLOGY_TASK_NAME = "wiki.consolidate";
@@ -74,11 +76,13 @@ const rate = (count, total) => (total ? count / total : null);
 
 /** The arm for one history. `config` is the resolved `wiki` memory config (explicit settings only). */
 export function createOntologyArm({ config = {}, settleMs = ONTOLOGY_SETTLE_MS } = {}) {
-  // The wiki's own store: the root the bench hands it (inside the history's memory root, so the per-history cache
-  // keeps the concepts with the notes they cite), else a temp root; a run never writes into a workspace.
+  // The wiki's own store: the root the bench hands it (beside the history's LTM root, so the per-history cache
+  // keeps the concepts with the notes they cite without LTM file reconciliation seeing wiki files), else a temp root;
+  // a run never writes into a workspace.
   let root = config.root;
   const resolveRoot = () => (root ??= mkdtempSync(join(tmpdir(), "memory-bench-wiki-")));
   let ltm;
+  let curatorSuppressed = false;
   /** A read-only view of what the agent's wiki wrote: its store on disk, over the same `memory.ltm` port. */
   const port = () => {
     const service = ltm?.();
@@ -112,8 +116,51 @@ export function createOntologyArm({ config = {}, settleMs = ONTOLOGY_SETTLE_MS }
       if (packages !== undefined) throw new Error("the ontology arm's packages were already built");
       root = dir;
     },
+    /**
+     * Suppress or resume the wiki's automatic `session.opened`/`turn.completed` curator scheduling (plan 222 Task 6, H2).
+     * Keeps `context.build` (`wiki:pointer`), `wiki.search`, `wiki.read`, and `session.closed` untouched while preventing
+     * background curator passes from running during throwaway probes or single-question answer turns.
+     */
+    setCuratorSuppressed(value) {
+      curatorSuppressed = Boolean(value);
+    },
     get packages() {
-      packages ??= [wiki({ ...structuredClone(config), root: resolveRoot(), store: "markdown" }), capture];
+      if (packages === undefined) {
+        const baseWiki = wiki({ ...structuredClone(config), root: resolveRoot(), store: "markdown" });
+        const def = baseWiki.definition;
+        const guardedWiki = definePackage({
+          name: def.name,
+          version: def.version,
+          description: def.description,
+          requires: def.requires,
+          capabilities: def.capabilities,
+          ...(def.capabilitiesFor ? { capabilitiesFor: def.capabilitiesFor } : {}),
+          ...(def.config ? { config: def.config } : {}),
+          setup(prism) {
+            const guarded = {
+              ...prism,
+              hooks: {
+                ...prism.hooks,
+                on(event, handler, options) {
+                  if (event === "session.opened" || event === "turn.completed") {
+                    return prism.hooks.on(
+                      event,
+                      (payload, context) => {
+                        if (curatorSuppressed) return;
+                        return handler(payload, context);
+                      },
+                      options,
+                    );
+                  }
+                  return prism.hooks.on(event, handler, options);
+                },
+              },
+            };
+            return def.setup(guarded);
+          },
+        })(baseWiki.config);
+        packages = [guardedWiki, capture];
+      }
       return packages;
     },
     /** Start reading the agent's event stream. Call once, right after the agent is created. */

@@ -7,14 +7,16 @@ export const textOf = (content) =>
         .filter((part) => part.type === "text")
         .map((part) => part.text)
         .join("\n");
-const sources = new Set(["om", "fabric-working", "fabric-semantic", "fabric-directory", "fabric-rules"]);
+const sources = new Set(["om", "fabric-working", "fabric-semantic", "fabric-directory", "fabric-rules", "wiki-pointer"]);
 function sourceOf(block) {
   if (sources.has(block.metadata?.source)) return block.metadata.source;
+  if (block.id === "wiki:pointer") return "wiki-pointer";
   const name = block.title ?? block.id ?? "";
   if (name === "session-memory" || name === "observational-memory") return "om";
   if (/working/i.test(name)) return "fabric-working";
   if (/semantic|memory-recall/i.test(name)) return "fabric-semantic";
   if (/directory/i.test(name)) return "fabric-directory";
+  if (name === "wiki:pointer") return "wiki-pointer";
 }
 /** Bench-only request observer; contents remain in memory for judging, never in reports. */
 export function injectionLogger(state) {

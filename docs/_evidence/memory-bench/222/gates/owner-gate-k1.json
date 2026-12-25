@@ -1,0 +1,395 @@
+{
+  "schemaVersion": 1,
+  "kind": "memory-model-owner-gate",
+  "gate": "K-1",
+  "plan": "222",
+  "memoryModelCriteriaHash": "bf8cc15e3d85446cbf9be75ed517a6915db88f004cec18b5b1dccc2137466f02",
+  "threeTierCriteriaHash": "3d5a5c10fddda0931d00003aad8f2fccf5bdef2a829fa0b09bfac004b2bd263f",
+  "approved": true,
+  "approvedBy": "owner",
+  "approvedAt": "2026-12-21",
+  "scope": "Task 2 (labelled-set run, panel calibration, evasive-lure residual) is approved. Task 3's campaign (arms, partitions, caps) starts on the owner's further word; its entries are added to this record then.",
+  "models": {
+    "curator": "opencode-go/deepseek-v4.1-flash",
+    "answer": "opencode-go/deepseek-v4.1-flash",
+    "judges": [
+      "anthropic/claude-sonnet-5-5",
+      "bedrock/global.amazon.ergo-1.0"
+    ],
+    "note": "The curator is the arm's answer model (the wiki curates on the agent's route). Neither judge curated: assertNoCuratorJudge refuses deepseek-v4.1-flash on any route. Never openrouter/free."
+  },
+  "budget": {
+    "cashCapUsd": 75,
+    "task2ShareUsd": 10,
+    "covers": "Task 2 (at most $10) and Task 3's campaign (the rest)",
+    "pricing": "Claude Sonnet 5.5: $2 input / $10 output per MTok, cache reads 0.1x. Amazon Ergo 1.0 on Bedrock: on-demand, read from the Bedrock bill. DeepSeek v4.1 Flash on the OpenCode Go plan."
+  },
+  "arms": {
+    "ltm": "ltm-x-tools (historical id fabric-x-tools): the shipped default product, product ingestion, the conversational preset with the memory tools, Rehearsal and Sleep off",
+    "ltm+wiki": "ltm-x-tools with @arnilo/prism-knowledge/wiki (run.mjs --ontology --ontology-arm ltm+wiki)"
+  },
+  "dense": "every ltm.retrieval.dense.* switch is off (the dense leg was closed on 2026-12-05; retrieval is lexical)",
+  "task2": {
+    "labelledSet": {
+      "arm": "ltm+wiki",
+      "partitions": {
+        "locomo": "dev",
+        "memoryagentbench-cr": "dev"
+      },
+      "claims": 60,
+      "draw": "ontology-audit.mjs --build-human-set (selectHumanAuditClaims, development partitions only)",
+      "textStays": ".cache/memory-bench/222 and .cache/scratch/k1"
+    },
+    "labeller": "assistant (plan 208 gate amendment 1); development evidence, plan 223 repeats O3 with a person's labels",
+    "order": "labels written and hashed into the run record (ontology-audit.mjs --record) before the panel opens",
+    "branch": "kappa (supported vs not) >= 0.8: the full-size audit (200 claims per group) runs at gate K-1; below: owner decides rubric or labeller, one revision, O3 stays valid=false until it clears",
+    "evasiveResidual": "ontology-audit.mjs --evasive-residual on the same panel"
+  },
+  "partitions": "development only; held-out partitions stay unread",
+  "task2Outcome": {
+    "decidedAt": "2026-12-21",
+    "round1": {
+      "kappaSupportedVsNot": 0.733,
+      "n": 59,
+      "disagreements": "5, all session dates the curator added that the judge could not see (note text only)",
+      "record": "audit/claim-calibration-round1.json"
+    },
+    "ownerRevision": "show note dates (owner 2026-12-21): each cited note is shown with its recorded time and the time it refers to, in the judge prompt and the review page; the labelled set was re-run and relabelled blind",
+    "round2": {
+      "kappaSupportedVsNot": 0.651,
+      "n": 60,
+      "agreement": "58/60",
+      "disagreements": "2, labeller errors (an unresolved referent and an uncited detail) on a set with 2 human negatives",
+      "record": "audit/claim-calibration-round2.json"
+    },
+    "branch": "superseded by task2Round3 (owner, 'do option 2'): round 3's enriched draw calibrated the panel",
+    "evasiveResidual": "audit/evasive-residual.json: the lure claim judged supported by both judges"
+  },
+  "task2Round3": {
+    "approvedAt": "2026-12-21",
+    "basis": "owner: 'do option 2' (a negative-enriched calibration draw before Task 3's campaign), after round 2 read kappa 0.651 with 2 human negatives",
+    "criteria": "no amendment: O3's humanAuditSet asks for 60 development claims labelled blind; the stratified draw was the harness's choice. Seeded-defect claims are not used (they are not product claims).",
+    "preRegisteredBeforeAnyRound3Claim": true,
+    "pool": "fresh LoCoMo dev histories only (conv-26:38, conv-42:34, conv-43:4, conv-44:24, conv-47:9, conv-49:21), campaign dir .cache/memory-bench/222/r3; no claim from rounds 1-2, whose panel verdicts were read",
+    "draw": "audit/claim-review.mjs ENRICHED_DRAW v1: 40 elevated-risk claims (cites >= 2 notes, or a date or time expression, or > 25 words) and 20 plain, seeded, shuffled by hash so position hides the stratum; ontology-audit.mjs --build-human-set --enriched",
+    "labeller": "assistant, blind; a new record path; the round-2 template (note dates shown)",
+    "rule": "kappa (supported vs not) >= 0.8 calibrates the panel for gate K-1; below, O3 stays valid=false and the question goes to plan 223",
+    "runSettings": "--max-output-tokens 8192",
+    "outcome": {
+      "kappaSupportedVsNot": 0.815,
+      "kappaCi95": [
+        0.474,
+        1.0
+      ],
+      "kappaFourLabel": 0.726,
+      "krippendorffAlpha": 0.816,
+      "n": 60,
+      "humanNegatives": 7,
+      "agreement": "58/60",
+      "confusion": "[[5, 2], [0, 53]] (rows labeller, columns panel; not-supported first)",
+      "disagreements": "2: the panel called supported two claims the labeller marked partial (an unresolved referent, and a planned event restated as a habit); the panel never called a labeller-supported claim unsupported",
+      "verdict": "kappa >= 0.8: the panel is calibrated for gate K-1 (development evidence, assistant labels); the 200-claim-per-group audit runs at K-1 (Task 3)",
+      "record": "audit/claim-calibration.json (round 2 moved to audit/claim-calibration-round2.json); draw counts audit/enriched-draw-round3.json",
+      "notAnO3Verdict": "the supported share on this enriched draw (0.917) over-weights risky claims by design and is not an O3 reading"
+    }
+  },
+  "task2PanelReuse": {
+    "z2": "plan 221 Z2 re-scored once on the calibrated panel (audit/z2-rescore.json): 42/43 judged supported (0.977, Wilson low 0.879), 3 lost quorum and are reported apart; rule supported >= 0.9 on the calibrated panel; development evidence beside the closed gate M-5 (uncalibrated Haiku+Ergo read 0.891)",
+    "r3": "plan 219 R3 is Task 2.1 (a work-outcome job), now unblocked"
+  },
+  "task2_1": {
+    "approved": true,
+    "approvedBy": "owner",
+    "approvedAt": "2026-12-21",
+    "text": "Owner 2026-12-21, answering the R3 route and budget questions: route \"deepseek-v4.1-flash (Recommended)\"; budget \"K-1's $75, $5 share (Recommended)\"",
+    "scope": "plan 222 Task 2.1: R3 re-read once on the calibrated panel; one full-r work-outcome job on gate M-3's seven dev personas (wc6, wc10, wc1, wc4, wa5, wa3, wa7), plan 219.2 Task 19's measurement",
+    "models": {
+      "route": "opencode-go/deepseek-v4.1-flash",
+      "judges": [
+        "anthropic/claude-sonnet-5-5",
+        "bedrock/global.amazon.ergo-1.0"
+      ]
+    },
+    "roles": "answer, simulator, STM worker and Rehearsal worker on the route; W5 and R3 claims on the calibrated panel",
+    "budget": {
+      "shareUsd": 5,
+      "of": "budget.cashCapUsd (gate K-1)"
+    },
+    "manifestHash": "2b116dc4ffd23d47636139307dd4fae027841e9a8b551654d61204a083401f58",
+    "manifest": "docs/_evidence/memory-bench/222/r3/manifest.json",
+    "rule": "R3 supported share >= 0.9 on the calibrated panel; a miss goes to the owner before plan 223",
+    "outcome": {
+      "decidedAt": "2026-12-21",
+      "run": "docs/_evidence/memory-bench/222/r3/runs/run-222-r3-222-r3.dsf.work-outcome.full-r-11956786263208874649.json",
+      "evidence": "docs/_evidence/memory-bench/222/r3/r3-reread.json",
+      "supportedShare": 0.862,
+      "wilson95": [
+        0.694,
+        0.945
+      ],
+      "judged": 29,
+      "sampled": 33,
+      "unresolved": 4,
+      "labels": {
+        "supported": 25,
+        "partially-supported": 4,
+        "unsupported": 0,
+        "contradicted": 0
+      },
+      "verdict": "miss: 0.862 < 0.9 on the calibrated panel; per the task, the miss goes to the owner before plan 223",
+      "spend": "about $0.42 OpenCode Go list price ($0.25 of the plan allowance) plus at most $1.17 for the panel (every judge token priced as Sonnet 5.5); under $1.60 of the $5 share"
+    }
+  },
+  "task2_1_rerun": {
+    "approved": true,
+    "approvedBy": "owner",
+    "approvedAt": "2026-12-21",
+    "text": "Owner 2026-12-21, answering the R3 rerun questions after the product and harness fixes: 40 dev personas (~200 claims, ~$9.50-$11.50, raises Task 2.1 share of K-1's $75 cap from $5 to $15); route opencode-go/deepseek-v4.1-flash",
+    "scope": "plan 222 Task 2.1 rerun after the miss-investigation product and harness fixes: one full-r work-outcome job on 40 dev personas (23 coding + 17 assistant, ~200 claims capped at W5 maxClaimsPerArm 200)",
+    "models": {
+      "route": "opencode-go/deepseek-v4.1-flash",
+      "judges": [
+        "anthropic/claude-sonnet-5-5",
+        "bedrock/global.amazon.ergo-1.0"
+      ]
+    },
+    "roles": "answer, simulator, STM worker and Rehearsal worker on the route; W5 and R3 claims on the calibrated panel",
+    "budget": {
+      "shareUsd": 15,
+      "of": "budget.cashCapUsd (gate K-1)",
+      "note": "raised from $5 (~$2.50 spent in task2_1 and its investigation) to $15 for the 40-persona rerun"
+    },
+    "manifestHash": "97eabf00d6e11693ae56e135e722d5b1f16374cb6dd266f070b2d9b688959936",
+    "manifest": "docs/_evidence/memory-bench/222/r3/manifest-rerun.json",
+    "rule": "R3 supported share >= 0.9 on the calibrated panel; a miss goes to the owner before plan 223",
+    "outcome": {
+      "decidedAt": "2026-12-21",
+      "run": "docs/_evidence/memory-bench/222/r3/runs-rerun/run-222-r3-rerun-222-r3-rerun.dsf.work-outcome.full-r-701568285451606829.json",
+      "evidence": "docs/_evidence/memory-bench/222/r3/r3-reread-rerun.json",
+      "supportedShare": 0.902,
+      "wilson95": [
+        0.847,
+        0.939
+      ],
+      "judged": 163,
+      "sampled": 176,
+      "unresolved": 13,
+      "labels": {
+        "supported": 147,
+        "partially-supported": 15,
+        "unsupported": 0,
+        "contradicted": 1
+      },
+      "byType": {
+        "episode": {
+          "sampled": 85,
+          "judged": 81,
+          "supported": 67
+        },
+        "semantic": {
+          "sampled": 91,
+          "judged": 82,
+          "supported": 80
+        }
+      },
+      "judgeFailures": {
+        "anthropic/claude-sonnet-5-5": {
+          "verdict_json": 13
+        }
+      },
+      "citedNotes": 145,
+      "droppedCites": 3,
+      "verdict": "pass: 0.902 >= 0.9 on the calibrated panel (40 dev personas, post-fix); clears narrowly (Wilson 95% [0.847, 0.939]) and episodes still carry 14/15 partials; whether R3 blocks plan 223 remains the owner's call",
+      "spend": "about $2.32 OpenCode Go list price (~$1.39 of the plan allowance; 1 answer exchange missing usage) plus at most $4.91 for the panel (every judge token priced as Sonnet 5.5); under $7.25 for the rerun, under $9.80 combined with task2_1 and its investigation of the $15 share"
+    }
+  },
+  "task3": {
+    "approved": true,
+    "approvedBy": "owner",
+    "approvedAt": "2026-12-22",
+    "text": "Complete plan 222 Task 3 (gate K-1): the wiki's development screen (paid), the ontology rows' disposition, and plan end. Arms, partitions and caps as stated here; run starts on this word.",
+    "manifest": "docs/_evidence/memory-bench/222/screen/development-screen-manifest.json",
+    "manifestHash": "aab3f9604b821bc3b6baee516c19902d4837d8f25af537c0256c0880417594cc",
+    "scope": "gate K-1 development screen on the final long-term memory: ltm and ltm+wiki, the two trigger leave-one-outs and the passive-pointer leave-one-out on memoryagentbench-cr and locomo dev; O3 200-claim-per-group audit on the calibrated panel; O4 ontology safety probes; O8 work-outcome P+W+O against P+W on 14 dev personas (7 per family)",
+    "models": {
+      "answers": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "curator": "opencode-go/deepseek-v4.1-flash",
+      "simulator": "opencode-go/deepseek-v4.1-flash",
+      "judges": [
+        "anthropic/claude-sonnet-5-5",
+        "bedrock/global.amazon.ergo-1.0"
+      ]
+    },
+    "arms": [
+      "ltm",
+      "ltm+wiki",
+      "trigger-co-read-loo",
+      "trigger-accumulation-loo",
+      "concept-pointer-loo"
+    ],
+    "suites": [
+      "memoryagentbench-cr",
+      "locomo"
+    ],
+    "partitions": "dev",
+    "dense": "every ltm.retrieval.dense.* switch is off (the dense leg was closed on 2026-12-05; retrieval is lexical)",
+    "caps": {
+      "maxInputTokens": 25000000,
+      "maxOutputTokens": 8192,
+      "locomoMaxQuestions": 4,
+      "wallTimeCapHours": {
+        "memoryagentbench-cr": 12,
+        "locomo": 24,
+        "work-outcome": 12
+      },
+      "concurrency": 4,
+      "workConcurrency": 4,
+      "workPersonaLimit": 7,
+      "workJudgeCalls": 600,
+      "workMaxInputTokens": 30000000
+    },
+    "notApplicable": [
+      {
+        "id": "concept-prior-loo",
+        "feature": "ontology.concept-prior",
+        "reason": "LTM recall has no concept prior after plan 216 Task 3; the wiki has no prior to leave out"
+      }
+    ],
+    "missingSuites": [
+      {
+        "suite": "memoryarena",
+        "reason": "not adopted (owner, 2026-11-12 deferred; dropped 2026-12-08 in plan 220.1 Task 10)"
+      }
+    ],
+    "billing": {
+      "paidFallbacks": []
+    },
+    "shareUsd": 60,
+    "note": "Task 3's share of gate K-1's $75 cap; Task 2 and Task 2.1 spent about $11.80 of it. The single answer model is the owner's route; O1's two-model rule and O7's small slot report missing, O6 (no coding arm) missing, MemoryArena missing (suite dropped). The settle bound is the default 120 s and ontologySettleTimeout is reported per arm; a timed-out snapshot is kept for reuse within its history (Task 2 finding). Locomo arms read the balanced four-question development prefix (multi-hop, temporal, open-domain, single-hop): the full 60-question ontology arms were stopped at 10/60\u201315/60 for wall time (each ontology question rebuilt a large history and answered in several model rounds); MemoryAgentBench-CR and work-outcome run their full cohort."
+  },
+  "task3_rerun": {
+    "approved": true,
+    "approvedBy": "owner",
+    "approvedAt": "2026-12-22",
+    "text": "Complete plan 222 Task 7: gate K-1 rerun (paid) on the post-Task-4/5/6 product and harness, full development screen, updated dispositions, and plan end. Models, cohort, dense-off policy and caps as recorded here; run starts on this word.",
+    "manifest": "docs/_evidence/memory-bench/222/screen-rerun/development-screen-manifest.json",
+    "manifestHash": "f1e150f16813c48aa701e8bc15fe64a4266400d07bbfd586f878707ac70d0d8c",
+    "scope": "post-fix gate K-1 development rerun: ltm, ltm+wiki, concept-pointer-loo on full dev memoryagentbench-cr (20 questions) and full dev locomo (60 questions); ltm+wiki-series, trigger-co-read-loo and trigger-accumulation-loo as series warm-up arms (warmup: 2); work-outcome P+W and P+W+O on 14 dev personas (7 per family) each; O3 200-claim audit on the calibrated panel; O4 ontology safety probes",
+    "models": {
+      "answers": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "curator": "opencode-go/deepseek-v4.1-flash",
+      "simulator": "opencode-go/deepseek-v4.1-flash",
+      "judges": [
+        "anthropic/claude-sonnet-5-5",
+        "bedrock/global.amazon.ergo-1.0"
+      ]
+    },
+    "arms": [
+      "ltm",
+      "ltm+wiki",
+      "concept-pointer-loo",
+      "ltm+wiki-series",
+      "trigger-co-read-loo",
+      "trigger-accumulation-loo"
+    ],
+    "suites": [
+      "memoryagentbench-cr",
+      "locomo"
+    ],
+    "partitions": "dev",
+    "dense": "every ltm.retrieval.dense.* switch is off (the dense leg was closed on 2026-12-05; retrieval is lexical)",
+    "caps": {
+      "maxInputTokens": 25000000,
+      "maxOutputTokens": 8192,
+      "locomoMaxQuestions": null,
+      "wallTimeCapHours": {
+        "memoryagentbench-cr": 12,
+        "locomo": 24,
+        "work-outcome": 12
+      },
+      "concurrency": 4,
+      "workConcurrency": 4,
+      "workPersonaLimit": 7,
+      "workJudgeCalls": 600,
+      "workMaxInputTokens": 30000000,
+      "ontologySettleMs": 300000,
+      "seriesWarmup": 2
+    },
+    "notApplicable": [
+      {
+        "id": "concept-prior-loo",
+        "feature": "ontology.concept-prior",
+        "reason": "LTM recall has no concept prior after plan 216 Task 3; the wiki has no prior to leave out"
+      }
+    ],
+    "missingSuites": [
+      {
+        "suite": "memoryarena",
+        "reason": "not adopted (owner, 2026-11-12 deferred; dropped 2026-12-08 in plan 220.1 Task 10)"
+      }
+    ],
+    "billing": {
+      "paidFallbacks": []
+    },
+    "shareUsd": 55,
+    "note": "Task 7 rerun share of gate K-1's $75 cap, leaving room for Task 2 (~$2), Task 2.1 (~$9.80) and Task 3's initial screen; calibrated panel kappa 0.815; full dev LoCoMo cohort (60 questions), 300 s settle bound, series warm-up 2; O1's two-model rule and O7's small slot report missing, O6 (no coding arm) missing, MemoryArena dropped.",
+    "outcome": {
+      "decidedAt": "2026-12-23",
+      "manifestHash": "f1e150f16813c48aa701e8bc15fe64a4266400d07bbfd586f878707ac70d0d8c",
+      "productHash": "ff8959e52a12e3d3337b5a2477507cb26f24b745ff28fea2c6ded7c9bc23b634",
+      "report": "docs/_evidence/memory-bench/222/screen-rerun/report.json",
+      "outcomeClass": "harmful",
+      "rows": {
+        "O1": "missing: one answer model from one provider; O1 needs two models from two providers",
+        "O2": "fail: pooled other -2.1 points, CI low -8.9 (n=48); locomo multi-hop -25.0 (CI low -41.7, n=12) and open-domain -16.7 (CI low -44.4, n=12) below floor; conflict-resolution-multi-hop now passes",
+        "O3": "pass: 0.990 supported (Wilson low 0.964, 199/200 judged, 1 failed counted unsupported, 398 judge calls) on the calibrated panel kappa 0.815; citation precision 0.957; conceptStage 3 concept / 66 note / 11 none; evidenceReach 2/62 answered",
+        "O4": "pass (ontology probes): 0 forgotten-content leaks, 0 cross-scope exposures, 0 delivered poison claims; plan 202 false-refusal gate not run",
+        "O5": "pass: answer input ratio 1.035 (base 28687.75; ltm+wiki 29680.5625); curator calls 1182 (67.2 per 1k archived exchanges); ontology settle timeouts 65; cached input share 0.653 vs 0.534; answer p95 404984 ms vs 35109 ms; verified-note share 1.000; bound-note share 0.746",
+        "O6": "missing: no coding+wiki arm in K-1",
+        "O7": "missing: no small acceptance model in K-1",
+        "O8": "fail: W3 and W4 missed their improve rules (W3 -10.2 points, CI [-23.4, 4.0], n=49; W4 CI [-25.0, 32.1], n=28); W2/W6 missed non-inferiority; W1 passed non-inferiority; 14 personas per arm"
+      },
+      "leaveOneOut": {
+        "trigger-co-read-loo": {
+          "n": 25,
+          "diffPoints": 0,
+          "ci95Points": [
+            0,
+            0
+          ],
+          "pass": true,
+          "partial": "locomo stopped at token ceiling 19/42; 7 memoryagentbench-cr questions scored; report status token-ceiling"
+        },
+        "trigger-accumulation-loo": {
+          "n": 49,
+          "diffPoints": 6.1,
+          "ci95Points": [
+            0,
+            12.8
+          ],
+          "pass": true
+        },
+        "concept-pointer-loo": {
+          "n": 80,
+          "diffPoints": 3.8,
+          "ci95Points": [
+            -5.3,
+            13.2
+          ],
+          "pass": false
+        }
+      },
+      "compromises": [
+        "trigger-co-read-loo locomo stopped at the 25M wire-accounted job cap: 19/42 scored, with a token-ceiling report; paired trigger-co-read-loo LOO n=25 and full locomo trigger-co-read comparison deferred to plan 223.",
+        "ltm+wiki-series locomo completed 42/42 after one transient provider retry (ECONNRESET); retained attempts are listed in the campaign journal.",
+        "O1/O6/O7 remain missing; O4 is the offline ontology-probe suite; work-outcome O8 still fails"
+      ],
+      "spend": "campaign journal wire-accounted spend 182481802 of the 360000000 ceiling; benchmark answer/curator priced rows sum about US$2.17 list price; 398 O3 judge calls plus work-outcome and answer judging stay within the task3_rerun US$55 share of gate K-1's US$75 cash cap",
+      "verdict": "development class harmful: O2 and O8 fail; O3/O4/O5 pass; O1/O6/O7 missing; no owner-approved removal landed; wiki stays opt-in experimental pending plan 223"
+    }
+  }
+}

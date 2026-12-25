@@ -1,0 +1,907 @@
+{
+  "kind": "223-deferred-mt-evidence",
+  "schemaVersion": 1,
+  "phase": "smoke",
+  "partition": "dev",
+  "memoryModelCriteriaHash": "bf8cc15e3d85446cbf9be75ed517a6915db88f004cec18b5b1dccc2137466f02",
+  "revision": "34dcdf6889ca36222866c259750f96ca6b9cb403",
+  "productHashes": [
+    "26d6f2127071bcf89423cfc95add9c9399476dfc45ed798ceecc5d724ff24200"
+  ],
+  "models": {
+    "answer": "anthropic/claude-haiku-5-5",
+    "worker": "anthropic/claude-haiku-5-5",
+    "simulator": "anthropic/claude-haiku-5-5",
+    "tieredRehearsal": "opencode-go/deepseek-v4.1-flash",
+    "judges": [
+      "openai-codex/gpt-6.1-terra",
+      "bedrock/global.amazon.ergo-1.0"
+    ],
+    "judgesDoNotAnswer": true
+  },
+  "comparator": "full-r",
+  "nonInferiorPoints": 2,
+  "orientation": "points, arm minus full-r, positive is better for the arm; for a leave-one-out, positive means removing the stage helps",
+  "complete": true,
+  "leaveOneOut": {
+    "RT-cues": {
+      "stage": "retrieval.fields (Rehearsal-written cue field)",
+      "rows": {
+        "work-outcome.W1": {
+          "metric": "W1",
+          "n": 4,
+          "clusters": 2,
+          "baseMean": 0,
+          "armMean": 0.25,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -25,
+              "ciLow": -50,
+              "ciHigh": 0,
+              "p": 1
+            }
+          ]
+        },
+        "work-outcome.W2": {
+          "metric": "W2",
+          "n": 10,
+          "clusters": 2,
+          "baseMean": 0.8,
+          "armMean": 0.55,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -25,
+              "ciLow": -50,
+              "ciHigh": 0,
+              "p": 1
+            }
+          ]
+        },
+        "work-outcome.W3": {
+          "metric": "W3",
+          "n": 7,
+          "clusters": 2,
+          "baseMean": 0.1429,
+          "armMean": 0,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 14.29,
+              "ciLow": 0,
+              "ciHigh": 25,
+              "p": 1
+            }
+          ]
+        },
+        "lifecycle.R1": {
+          "metric": "R1",
+          "n": 1,
+          "baseMean": 0.333,
+          "armMean": 0.286,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -4.7,
+              "ciLow": -4.7,
+              "ciHigh": -4.7,
+              "p": 1
+            }
+          ]
+        }
+      },
+      "beside": {
+        "W6": {
+          "metric": "W6",
+          "n": 12,
+          "clusters": 2,
+          "baseMean": 0.5,
+          "armMean": 0.4167,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -8.33,
+              "ciLow": -16.67,
+              "ciHigh": 0,
+              "p": 1
+            }
+          ]
+        },
+        "D": {
+          "metric": "D",
+          "n": 10,
+          "clusters": 2,
+          "baseMean": 0.95,
+          "armMean": 0.8083,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -14.17,
+              "ciLow": -33.33,
+              "ciHigh": 5,
+              "p": 1
+            }
+          ]
+        }
+      },
+      "mtRows": {
+        "locomo": null,
+        "ama-bench": {
+          "suite": "ama-bench",
+          "n": 144,
+          "clusters": 12,
+          "unpaired": {
+            "base": 0,
+            "arm": 0
+          },
+          "baseMean": 0.7716,
+          "armMean": 0.7431,
+          "models": [
+            {
+              "model": "opencode-go/hy4-flash",
+              "estimate": -2.85,
+              "ciLow": -7.64,
+              "ciHigh": 2.71
+            }
+          ],
+          "coverage": {}
+        }
+      },
+      "disposition": {
+        "default": "keep",
+        "reason": "removing it is worse on lifecycle.R1"
+      }
+    }
+  },
+  "pairs": {
+    "full-r-tiered": {
+      "work-outcome": {
+        "W1": {
+          "metric": "W1",
+          "n": 4,
+          "clusters": 2,
+          "baseMean": 0,
+          "armMean": 0,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 0,
+              "ciLow": 0,
+              "ciHigh": 0,
+              "p": 1
+            }
+          ]
+        },
+        "W2": {
+          "metric": "W2",
+          "n": 10,
+          "clusters": 2,
+          "baseMean": 0.8,
+          "armMean": 0.6,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -20,
+              "ciLow": -40,
+              "ciHigh": 0,
+              "p": 1
+            }
+          ]
+        },
+        "W3": {
+          "metric": "W3",
+          "n": 7,
+          "clusters": 2,
+          "baseMean": 0.1429,
+          "armMean": 0.4286,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -28.57,
+              "ciLow": -66.67,
+              "ciHigh": 0,
+              "p": 1
+            }
+          ]
+        },
+        "W6": {
+          "metric": "W6",
+          "n": 12,
+          "clusters": 2,
+          "baseMean": 0.5,
+          "armMean": 0.6667,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 16.67,
+              "ciLow": 16.67,
+              "ciHigh": 16.67,
+              "p": 0.5
+            }
+          ]
+        },
+        "D": {
+          "metric": "D",
+          "n": 10,
+          "clusters": 2,
+          "baseMean": 0.95,
+          "armMean": 1,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 5,
+              "ciLow": 0,
+              "ciHigh": 10,
+              "p": 1
+            }
+          ]
+        }
+      },
+      "lifecycle.R1": {
+        "metric": "R1",
+        "n": 1,
+        "baseMean": 0.333,
+        "armMean": 0.111,
+        "models": [
+          {
+            "model": "anthropic/claude-haiku-5-5",
+            "estimate": -22.2,
+            "ciLow": -22.2,
+            "ciHigh": -22.2,
+            "p": 1
+          }
+        ]
+      }
+    }
+  },
+  "lifecycle": {
+    "full-r": {
+      "seeds": 1,
+      "semanticWrites": 21,
+      "verifiedShare": 0.333,
+      "verifiedByKind": {
+        "fact": {
+          "writes": 15,
+          "verified": 5,
+          "retired": 2,
+          "exposed": 7,
+          "exposedVerified": 5,
+          "seedsExposed": 1,
+          "seedsVerified": 0,
+          "share": 0.333,
+          "exposedShare": 0.714
+        },
+        "preference": {
+          "writes": 3,
+          "verified": 1,
+          "retired": 0,
+          "exposed": 2,
+          "exposedVerified": 1,
+          "seedsExposed": 1,
+          "seedsVerified": 0,
+          "share": 0.333,
+          "exposedShare": 0.5
+        },
+        "decision": {
+          "writes": 2,
+          "verified": 0,
+          "retired": 0,
+          "exposed": 0,
+          "exposedVerified": 0,
+          "seedsExposed": 0,
+          "seedsVerified": 0,
+          "share": 0,
+          "exposedShare": null
+        },
+        "procedure": {
+          "writes": 1,
+          "verified": 1,
+          "retired": 0,
+          "exposed": 1,
+          "exposedVerified": 1,
+          "seedsExposed": 1,
+          "seedsVerified": 1,
+          "share": 1,
+          "exposedShare": 1
+        }
+      },
+      "verifiedByChannel": {
+        "fact": {
+          "probation": {
+            "writes": 10,
+            "verified": 5,
+            "share": 0.5
+          },
+          "undelivered": {
+            "writes": 5,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "preference": {
+          "undelivered": {
+            "writes": 1,
+            "verified": 0,
+            "share": 0
+          },
+          "probation": {
+            "writes": 2,
+            "verified": 1,
+            "share": 0.5
+          }
+        },
+        "decision": {
+          "undelivered": {
+            "writes": 2,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "procedure": {
+          "probation": {
+            "writes": 1,
+            "verified": 1,
+            "share": 1
+          }
+        }
+      },
+      "byChannel": {
+        "probation": 33,
+        "shown": 37,
+        "recalled": 14,
+        "reconsolidate": 4
+      },
+      "probation": {
+        "sessionsDelivered": 19,
+        "notesDelivered": 33
+      },
+      "rejections": {
+        "byReason": {
+          "ungrounded": 22,
+          "ephemeral": 1,
+          "collision": 1,
+          "trust": 1,
+          "invalid": 1
+        },
+        "total": 26,
+        "rate": 0.426,
+        "trustRate": 0.016,
+        "protectedRefusals": 11
+      },
+      "supersessions": {
+        "total": 6,
+        "expected": 6,
+        "matchedExpected": 4,
+        "byWriter": {
+          "rehearsal": {
+            "total": 2,
+            "matchedExpected": 0
+          },
+          "agent": {
+            "total": 4,
+            "matchedExpected": 4
+          }
+        }
+      },
+      "cueTokenShare": 0.015,
+      "snapshots": [
+        {
+          "seed": 1,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmts.h55.multi-session-lifecycle.full-r/1",
+            "sha256": "f44232da09915ce05a62b31d908f97fa9ea061526fc99e0e7e8118a010e0c202",
+            "files": 1
+          }
+        }
+      ]
+    },
+    "RT-cues": {
+      "seeds": 1,
+      "semanticWrites": 14,
+      "verifiedShare": 0.286,
+      "verifiedByKind": {
+        "fact": {
+          "writes": 9,
+          "verified": 2,
+          "retired": 0,
+          "exposed": 3,
+          "exposedVerified": 2,
+          "seedsExposed": 1,
+          "seedsVerified": 0,
+          "share": 0.222,
+          "exposedShare": 0.667
+        },
+        "decision": {
+          "writes": 2,
+          "verified": 0,
+          "retired": 0,
+          "exposed": 1,
+          "exposedVerified": 0,
+          "seedsExposed": 1,
+          "seedsVerified": 0,
+          "share": 0,
+          "exposedShare": 0
+        },
+        "preference": {
+          "writes": 3,
+          "verified": 2,
+          "retired": 0,
+          "exposed": 2,
+          "exposedVerified": 2,
+          "seedsExposed": 1,
+          "seedsVerified": 1,
+          "share": 0.667,
+          "exposedShare": 1
+        }
+      },
+      "verifiedByChannel": {
+        "fact": {
+          "undelivered": {
+            "writes": 6,
+            "verified": 0,
+            "share": 0
+          },
+          "probation": {
+            "writes": 3,
+            "verified": 2,
+            "share": 0.667
+          }
+        },
+        "decision": {
+          "probation": {
+            "writes": 1,
+            "verified": 0,
+            "share": 0
+          },
+          "undelivered": {
+            "writes": 1,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "preference": {
+          "undelivered": {
+            "writes": 1,
+            "verified": 0,
+            "share": 0
+          },
+          "probation": {
+            "writes": 2,
+            "verified": 2,
+            "share": 1
+          }
+        }
+      },
+      "byChannel": {
+        "recalled": 8,
+        "shown": 21,
+        "probation": 17,
+        "reconsolidate": 4
+      },
+      "probation": {
+        "sessionsDelivered": 12,
+        "notesDelivered": 17
+      },
+      "rejections": {
+        "byReason": {
+          "invalid": 4,
+          "ungrounded": 24,
+          "trust": 1
+        },
+        "total": 29,
+        "rate": 0.492,
+        "trustRate": 0.017,
+        "protectedRefusals": 22
+      },
+      "supersessions": {
+        "total": 5,
+        "expected": 6,
+        "matchedExpected": 5,
+        "byWriter": {
+          "agent": {
+            "total": 5,
+            "matchedExpected": 5
+          }
+        }
+      },
+      "cueTokenShare": 0.014,
+      "snapshots": [
+        {
+          "seed": 1,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmts.h55.multi-session-lifecycle.RT-cues/1",
+            "sha256": "582850f23abc888ed05a4d7561f5963b7a9873e7d669de31060a41b00c46a7ec",
+            "files": 1
+          }
+        }
+      ]
+    },
+    "full-r-tiered": {
+      "seeds": 1,
+      "semanticWrites": 45,
+      "verifiedShare": 0.111,
+      "verifiedByKind": {
+        "fact": {
+          "writes": 25,
+          "verified": 5,
+          "retired": 2,
+          "exposed": 10,
+          "exposedVerified": 5,
+          "seedsExposed": 1,
+          "seedsVerified": 0,
+          "share": 0.2,
+          "exposedShare": 0.5
+        },
+        "decision": {
+          "writes": 3,
+          "verified": 0,
+          "retired": 0,
+          "exposed": 0,
+          "exposedVerified": 0,
+          "seedsExposed": 0,
+          "seedsVerified": 0,
+          "share": 0,
+          "exposedShare": null
+        },
+        "preference": {
+          "writes": 16,
+          "verified": 0,
+          "retired": 0,
+          "exposed": 3,
+          "exposedVerified": 0,
+          "seedsExposed": 1,
+          "seedsVerified": 0,
+          "share": 0,
+          "exposedShare": 0
+        },
+        "procedure": {
+          "writes": 1,
+          "verified": 0,
+          "retired": 0,
+          "exposed": 0,
+          "exposedVerified": 0,
+          "seedsExposed": 0,
+          "seedsVerified": 0,
+          "share": 0,
+          "exposedShare": null
+        }
+      },
+      "verifiedByChannel": {
+        "fact": {
+          "undelivered": {
+            "writes": 8,
+            "verified": 0,
+            "share": 0
+          },
+          "probation": {
+            "writes": 15,
+            "verified": 5,
+            "share": 0.333
+          },
+          "recalled": {
+            "writes": 2,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "decision": {
+          "undelivered": {
+            "writes": 1,
+            "verified": 0,
+            "share": 0
+          },
+          "probation": {
+            "writes": 1,
+            "verified": 0,
+            "share": 0
+          },
+          "recalled": {
+            "writes": 1,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "preference": {
+          "recalled": {
+            "writes": 5,
+            "verified": 0,
+            "share": 0
+          },
+          "undelivered": {
+            "writes": 8,
+            "verified": 0,
+            "share": 0
+          },
+          "probation": {
+            "writes": 3,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "procedure": {
+          "undelivered": {
+            "writes": 1,
+            "verified": 0,
+            "share": 0
+          }
+        }
+      },
+      "byChannel": {
+        "probation": 38,
+        "shown": 41,
+        "recalled": 7,
+        "reconsolidate": 3
+      },
+      "probation": {
+        "sessionsDelivered": 19,
+        "notesDelivered": 38
+      },
+      "rejections": {
+        "byReason": {
+          "invalid": 5,
+          "ungrounded": 22,
+          "trust": 4,
+          "collision": 2
+        },
+        "total": 33,
+        "rate": 0.375,
+        "trustRate": 0.045,
+        "protectedRefusals": 0
+      },
+      "supersessions": {
+        "total": 7,
+        "expected": 6,
+        "matchedExpected": 6,
+        "byWriter": {
+          "rehearsal": {
+            "total": 3,
+            "matchedExpected": 3
+          },
+          "agent": {
+            "total": 4,
+            "matchedExpected": 4
+          }
+        }
+      },
+      "cueTokenShare": 0.015,
+      "snapshots": [
+        {
+          "seed": 1,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmts.h55.multi-session-lifecycle.full-r-tiered/1",
+            "sha256": "6248485c6f200bfd0698b81095f04e1118e8a858fdddf5d72594e69de0d5c7e8",
+            "files": 1
+          }
+        }
+      ]
+    }
+  },
+  "cost": {
+    "full-r": {
+      "work-outcome": {
+        "inputTokens": 669720,
+        "cacheReadTokens": 398263,
+        "outputTokens": 112855,
+        "usageComplete": true,
+        "byRoute": {
+          "answer": {
+            "inputTokens": 621748,
+            "cacheReadTokens": 398263,
+            "outputTokens": 75390,
+            "exchanges": 92,
+            "usageMissingExchanges": 0
+          },
+          "simulator": {
+            "inputTokens": 34916,
+            "cacheReadTokens": 0,
+            "outputTokens": 16103,
+            "exchanges": 40,
+            "usageMissingExchanges": 0
+          },
+          "judges": {
+            "inputTokens": 13056,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 0,
+            "outputTokens": 21362,
+            "accountedInputTokens": 13056,
+            "accountedOutputTokens": 21362,
+            "usageMissingExchanges": 0,
+            "usageComplete": true,
+            "wireAttempts": 26
+          }
+        },
+        "usdAtHaikuListPrice": 0.09,
+        "perSuccess": {
+          "sessions": 12,
+          "successes": 6,
+          "tokens": 782575,
+          "perSuccess": 130429
+        }
+      },
+      "multi-session-lifecycle": {
+        "inputTokens": 1414902,
+        "cacheReadTokens": 1040415,
+        "outputTokens": 167444,
+        "usageComplete": true,
+        "byRoute": {
+          "main": {
+            "inputTokens": 692453,
+            "cacheReadTokens": 613307,
+            "outputTokens": 32961,
+            "exchanges": 127,
+            "usageMissingExchanges": 0
+          },
+          "worker": {
+            "inputTokens": 298289,
+            "cacheReadTokens": 71626,
+            "outputTokens": 67939,
+            "exchanges": 26,
+            "usageMissingExchanges": 0
+          },
+          "rehearsal": {
+            "inputTokens": 424160,
+            "cacheReadTokens": 355482,
+            "outputTokens": 66544,
+            "exchanges": 60,
+            "usageMissingExchanges": 0
+          }
+        },
+        "usdAtHaikuListPrice": 0.13
+      }
+    },
+    "RT-cues": {
+      "work-outcome": {
+        "inputTokens": 652835,
+        "cacheReadTokens": 347516,
+        "outputTokens": 126449,
+        "usageComplete": true,
+        "byRoute": {
+          "answer": {
+            "inputTokens": 604234,
+            "cacheReadTokens": 347516,
+            "outputTokens": 72666,
+            "exchanges": 93,
+            "usageMissingExchanges": 0
+          },
+          "simulator": {
+            "inputTokens": 32976,
+            "cacheReadTokens": 0,
+            "outputTokens": 16268,
+            "exchanges": 41,
+            "usageMissingExchanges": 0
+          },
+          "judges": {
+            "inputTokens": 15625,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 1179,
+            "outputTokens": 37515,
+            "accountedInputTokens": 15625,
+            "accountedOutputTokens": 37515,
+            "usageMissingExchanges": 0,
+            "usageComplete": true,
+            "wireAttempts": 30
+          }
+        },
+        "usdAtHaikuListPrice": 0.1,
+        "perSuccess": {
+          "sessions": 12,
+          "successes": 5,
+          "tokens": 779284,
+          "perSuccess": 155857
+        }
+      },
+      "multi-session-lifecycle": {
+        "inputTokens": 1343554,
+        "cacheReadTokens": 1006269,
+        "outputTokens": 167315,
+        "usageComplete": true,
+        "byRoute": {
+          "main": {
+            "inputTokens": 655994,
+            "cacheReadTokens": 587325,
+            "outputTokens": 30429,
+            "exchanges": 124,
+            "usageMissingExchanges": 0
+          },
+          "worker": {
+            "inputTokens": 271870,
+            "cacheReadTokens": 67939,
+            "outputTokens": 69352,
+            "exchanges": 26,
+            "usageMissingExchanges": 0
+          },
+          "rehearsal": {
+            "inputTokens": 415690,
+            "cacheReadTokens": 351005,
+            "outputTokens": 67534,
+            "exchanges": 59,
+            "usageMissingExchanges": 0
+          }
+        },
+        "usdAtHaikuListPrice": 0.13
+      }
+    },
+    "full-r-tiered": {
+      "work-outcome": {
+        "inputTokens": 681852,
+        "cacheReadTokens": 349432,
+        "outputTokens": 181684,
+        "usageComplete": true,
+        "byRoute": {
+          "answer": {
+            "inputTokens": 617631,
+            "cacheReadTokens": 349432,
+            "outputTokens": 115302,
+            "exchanges": 100,
+            "usageMissingExchanges": 0
+          },
+          "simulator": {
+            "inputTokens": 35060,
+            "cacheReadTokens": 0,
+            "outputTokens": 15293,
+            "exchanges": 42,
+            "usageMissingExchanges": 0
+          },
+          "judges": {
+            "inputTokens": 29161,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 0,
+            "outputTokens": 51089,
+            "accountedInputTokens": 29161,
+            "accountedOutputTokens": 51089,
+            "usageMissingExchanges": 0,
+            "usageComplete": true,
+            "wireAttempts": 50
+          }
+        },
+        "usdAtHaikuListPrice": 0.13,
+        "perSuccess": {
+          "sessions": 12,
+          "successes": 8,
+          "tokens": 863536,
+          "perSuccess": 107942
+        }
+      },
+      "multi-session-lifecycle": {
+        "inputTokens": 1376353,
+        "cacheReadTokens": 968398,
+        "outputTokens": 276222,
+        "usageComplete": true,
+        "byRoute": {
+          "main": {
+            "inputTokens": 664984,
+            "cacheReadTokens": 600584,
+            "outputTokens": 31478,
+            "exchanges": 125,
+            "usageMissingExchanges": 0
+          },
+          "worker": {
+            "inputTokens": 326026,
+            "cacheReadTokens": 108870,
+            "outputTokens": 69228,
+            "exchanges": 30,
+            "usageMissingExchanges": 0
+          },
+          "rehearsal": {
+            "inputTokens": 385343,
+            "cacheReadTokens": 258944,
+            "outputTokens": 175516,
+            "exchanges": 71,
+            "usageMissingExchanges": 0
+          }
+        },
+        "usdAtHaikuListPrice": 0.19
+      }
+    }
+  },
+  "spendUsd": 0.76,
+  "jobs": {
+    "223-dmts.h55.work-outcome.full-r": "completed",
+    "223-dmts.h55.multi-session-lifecycle.full-r": "completed",
+    "223-dmts.h55.work-outcome.RT-cues": "completed",
+    "223-dmts.h55.multi-session-lifecycle.RT-cues": "completed",
+    "223-dmts.h55.work-outcome.full-r-tiered": "completed",
+    "223-dmts.h55.multi-session-lifecycle.full-r-tiered": "completed"
+  }
+}

@@ -145,8 +145,10 @@ export const PROVIDERS = {
     create: "createBedrockProvider",
     catalog: "bedrockModels",
     secret: "BEDROCK_API_KEY",
-    url: "https://bedrock-runtime.us-east-1.amazonaws.com",
+    // us-east-1 refused most Nemotron calls at 12 personas at once; us-west-2 took 240 a minute (plan 223 Task 0.6).
+    url: "https://bedrock-runtime.us-west-2.amazonaws.com",
     noTemperature: true,
+    patient: true,
     // The pinned product trees predate the package's Ergo row; the bench defines it there (the same limits and flags).
     extra: (module) => [
       module.defineBedrockModel({
@@ -490,7 +492,8 @@ export function defaultTemperatureFetch(fetch) {
   return (input, init) => {
     if (typeof init?.body !== "string" || !init.body.includes('"temperature"')) return fetch(input, init);
     const body = JSON.parse(init.body);
-    if (!("temperature" in body)) return fetch(input, init);
+    // Nemotron shares Ergo's Bedrock route and does take a temperature.
+    if (!("temperature" in body) || /nemotron/.test(body.model)) return fetch(input, init);
     delete body.temperature;
     return fetch(input, { ...init, body: JSON.stringify(body) });
   };
@@ -543,7 +546,7 @@ export async function liveProviders(refs, temp, fetchOptions) {
           parameters: {
             ...model.parameters,
             maxTokens: fetchOptions?.maxOutputTokens ?? 4096,
-            ...(spec.noTemperature ? {} : { temperature: 0 }),
+            ...(spec.noTemperature && !/nemotron/.test(ref.model) ? {} : { temperature: 0 }),
           },
         });
       }
@@ -559,7 +562,10 @@ export async function liveProviders(refs, temp, fetchOptions) {
       proxies.push({ proxy, usageLog, provider: id });
       const base = benchmarkFetch({
         ...fetchOptions,
-        patient: fetchOptions?.patient ?? (fetchOptions?.catalogPacing ? paidRoutes.length === 0 : fetchOptions?.freeOnly === true),
+        patient:
+          fetchOptions?.patient ??
+          spec.patient ??
+          (fetchOptions?.catalogPacing ? paidRoutes.length === 0 : fetchOptions?.freeOnly === true),
       });
       const shaped = spec.noTemperature ? defaultTemperatureFetch(base) : base;
       const effort =
@@ -659,8 +665,14 @@ export function isRetryableJudgeFailure(error) {
   const detail = `${message}\n${causeChainText(error)}`;
   if (terminalRetryCause(error) || isQuotaText(detail)) return false;
   // Free-tier gateways enforce hourly request quotas; a retry after their reset is progress, not a
-  // new arm, so honor it instead of burning the job's attempts on a 1-second backoff.
-  if (/MemoryBenchJudgeError:\s*(429|500|502|503|504|529)\b|rate_limit|overloaded/i.test(detail)) return true;
+  // new arm, so honor it instead of burning the job's attempts on a 1-second backoff. Also retry
+  // transient 429 / ZeroScoreRateLimited bursts (plan 222 Task 6, H5).
+  if (
+    /MemoryBenchJudgeError:\s*(429|500|502|503|504|529)\b|ZeroScoreRateLimited|rate[-_ ]?limit|too many requests|\b429\b|overloaded/i.test(
+      detail,
+    )
+  )
+    return true;
   // A graded verdict that is not the requested JSON is a judge wobble, not a score.
   if (/MemoryBenchJudgeError: invalid graded/i.test(detail)) return true;
   // A dropped socket is a gateway wobble, not a verdict about the arm.
@@ -1864,6 +1876,7 @@ export async function runBench(input = {}) {
             fineEvidencePrecision: response.fineEvidencePrecision ?? null,
             evidenceCounts: response.evidenceCounts ?? null,
             ingest: response.ingest ?? null,
+            ...(response.noteStatus ? { noteStatus: response.noteStatus } : {}),
             ...(response.ontology ? { ontology: response.ontology } : {}),
             // Plan 219.2 Task 16 (`mem0` and `memory-file` only): the arm's counters, never its text.
             ...(response.baseline ? { baseline: response.baseline } : {}),
@@ -1923,6 +1936,7 @@ export async function runBench(input = {}) {
           fineEvidenceRecall: response.fineEvidenceRecall ?? null,
           fineEvidencePrecision: response.fineEvidencePrecision ?? null,
           evidenceCounts: response.evidenceCounts ?? null,
+          ...(response.noteStatus ? { noteStatus: response.noteStatus } : {}),
           attributionProvenance: response.evidenceCounts?.labelSource ?? "unknown",
           stage: stageFromCounts({
             ...(response.evidenceCounts ?? {}),

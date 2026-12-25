@@ -13,7 +13,7 @@ row marked **probe pending** until an operator-gated credentialed run fills it.
 | Core suite | `node --test dist/__tests__/*.test.js` | 1623 tests, 0 failures | includes contract tests for all six modality contracts |
 | Providers suite | `npm run test --workspace @arnilo/prism-providers` | 573 tests, 0 failures (511 pass + 62 skipped protected classes) | adapter tests for embeddings, speech, transcription, images, video, moderation, batch |
 | Budgets | `node --test scripts/budget-gate.test.mjs` | 13 tests, 0 failures | export-count baselines rebaselined per task with reason strings |
-| Coverage | `npm run test:coverage` | suite green (1621/1621); coverage-summary + phase23-coverage gates green | see §4 for the one pre-existing failure in the skip-manifest leg |
+| Coverage | `npm run test:coverage` | suite green (1621/1621); coverage-summary + coverage-artifact gates green | see §4 for the one pre-existing failure in the skip-manifest leg |
 | Docs | docs structure tests (in core suite) | green | exactly one navigation link per page in `docs/index.md` |
 
 No secrets in tests: every adapter suite uses fake transports and fake keys; each
@@ -60,7 +60,7 @@ packed/unpacked/file counts after the video modality additions.
 
 ## 4. Pre-existing issues surfaced (not plan 061)
 
-- `scripts/phase23-skip-manifest.test.mjs` ("protected-named" test) fails
+- `scripts/release-skip-manifest.test.mjs` ("protected-named" test) fails
   identically at clean HEAD `8c292b05` (verified in a throwaway worktree): the
   stale `coverage-thresholds.json` entries for the pre-consolidation
   `prism-session-store-postgres`/`prism-enterprise-postgres` packages no longer

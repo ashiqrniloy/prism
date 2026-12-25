@@ -915,9 +915,28 @@ async function main18810() {
 
 /* Plan 208 Task 5: the ontology development report, O1-O7 on the development partition only. */
 async function main208() {
-  const { writeOntologyDevReport } = await import("./ontology-report.mjs");
+  const gate = process.argv.includes("--gate") ? process.argv[process.argv.indexOf("--gate") + 1] : undefined;
   const partition = process.argv.includes("--partition") ? process.argv[process.argv.indexOf("--partition") + 1] : undefined;
   try {
+    if (gate === "K-1") {
+      // Plan 222 Tasks 3 & 7: gate K-1 reads the wiki development screen against three-tier-criteria.json.
+      const { writeK1Report } = await import("./k1-report.mjs");
+      const report = await writeK1Report({ partition, rerun: process.argv.includes("--rerun") });
+      console.log(
+        JSON.stringify(
+          {
+            jobsRead: report.jobsRead.length,
+            outcomeClass: report.outcomeClass,
+            rows: Object.fromEntries(Object.entries(report.rows).map(([k, v]) => [k, v.pass ?? v.status ?? null])),
+          },
+          null,
+          2,
+        ),
+      );
+      return;
+    }
+    if (gate !== undefined) throw new Error(`MemoryBenchArguments: plan 208's gate is O-1 or K-1 (got ${gate})`);
+    const { writeOntologyDevReport } = await import("./ontology-report.mjs");
     const report = await writeOntologyDevReport({ partition });
     console.log(
       JSON.stringify(

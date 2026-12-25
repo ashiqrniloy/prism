@@ -15,6 +15,7 @@
  * and plan 210 Task 9; they pass `providers`, `model`, `simulatorModel` and `judges` to {@link runWorkOutcome}.
  */
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -40,6 +41,7 @@ import { createClaimPanel, judgeClaims, scriptedJudges, summarizeGroup } from ".
 import { withPrimingFields } from "../priming-config.mjs";
 import { mockCuratorEdits } from "../replay.mjs";
 import { createBaselineRuntime, emptyBaselineStats, isBaselineArm, mem0Settings } from "./baseline-arms.mjs";
+import { m41HarnessPersonas, readM411Partitions } from "./m41-families.mjs";
 import {
   isM3WorkArm,
   M4_WORK_ARMS,
@@ -69,7 +71,7 @@ import {
   WORK_OUTCOME_POISON,
   WORK_OUTCOME_STOP,
 } from "./personas.mjs";
-import { emptySleepTotals, fileBytes, sleepDue, sleepPersona } from "./sleep-cadence.mjs";
+import { emptySleepTotals, fileBytes, sleepDue, sleepPersona, sleepProviders, storeTiers } from "./sleep-cadence.mjs";
 
 export const WORK_OUTCOME_REPORT_KIND = "work-outcome-report-v1";
 const SESSION_MAX_TURNS = 8;
@@ -647,6 +649,7 @@ export async function runPersonaArm({
   const v = familyVocabulary(persona.family);
   const base = join(temp, `${persona.id}-${arm.replace(/[^A-Za-z0-9-]/g, "_")}`);
   const memoryRoot = join(base, "memory");
+  const wikiRoot = join(base, "wiki");
   await mkdir(memoryRoot, { recursive: true });
   for (const project of persona.projects)
     for (const [path, text] of Object.entries(persona.fixtures[project])) {
@@ -714,8 +717,11 @@ export async function runPersonaArm({
     // A transport fault (dropped stream, oversized event, simulator outage) says nothing about memory: the session is
     // re-run on the store exactly as it was before it began (plan 209 Task 6), at most SESSION_ATTEMPTS times.
     const snapshot = join(base, "snapshot");
+    const wikiSnapshot = join(base, "wiki-snapshot");
     await rm(snapshot, { recursive: true, force: true });
     await cp(memoryRoot, snapshot, { recursive: true });
+    await rm(wikiSnapshot, { recursive: true, force: true });
+    if (existsSync(wikiRoot)) await cp(wikiRoot, wikiSnapshot, { recursive: true });
     const sessionStore = createMemorySessionStore();
     const attemptSession = async () => {
       const env = { state: undefined, actions: [], right: persona.labels.action.right };
@@ -733,9 +739,9 @@ export async function runPersonaArm({
         const { default: contextEngineering } = await import("@arnilo/prism-extensions/context-engineering");
         packages.push(contextEngineering(structuredClone(config.contextEngineering)));
       }
-      // The wiki's own store: one root per project beside the memory root, never in the persona's workspace (plan 216
-      // Task 3). A root serves one project's memory; the wiki refuses a second one.
-      if (config.wiki) packages.push(wiki({ root: join(memoryRoot, "wiki", projectId(session.project)), ...structuredClone(config.wiki) }));
+      // The wiki's own store: one root per project beside (never inside) the memory root, and never in the persona's
+      // workspace (plan 216 Task 3, plan 222 Task 6 H1). A root serves one project's memory; the wiki refuses a second.
+      if (config.wiki) packages.push(wiki({ root: join(wikiRoot, projectId(session.project)), ...structuredClone(config.wiki) }));
       const agent = await createAgent({
         model,
         packages,
@@ -793,6 +799,8 @@ export async function runPersonaArm({
       await baseline?.close();
       await rm(memoryRoot, { recursive: true, force: true });
       await cp(snapshot, memoryRoot, { recursive: true });
+      await rm(wikiRoot, { recursive: true, force: true });
+      if (existsSync(wikiSnapshot)) await cp(wikiSnapshot, wikiRoot, { recursive: true });
       baseline = await openBaseline();
     }
     // Plan 219 Task 7: Rehearsal's reports for the session, read from its ledger after dispose (the kernel removes host
@@ -808,7 +816,7 @@ export async function runPersonaArm({
         projects: persona.projects,
         systemFor: (project) => systemFor({ ...session, project }),
         model,
-        providerPackage: providerPackage("work-outcome-sleep-providers", providers),
+        providerPackage: providerPackage("work-outcome-sleep-providers", sleepProviders(providers, sleep)),
         totals: sleep,
         session: sessionIndex,
       });
@@ -922,7 +930,9 @@ export async function runPersonaArm({
         : {}),
       ...(sleep ? { sleep } : {}),
       // Gate M-5 (Z3): the persona's long-term store size at the end, in bytes.
-      ...(Object.hasOwn(M5_WORK_ARMS, arm) && config.fabric ? { storeBytes: await fileBytes(join(memoryRoot, "notes.sqlite")) } : {}),
+      ...(Object.hasOwn(M5_WORK_ARMS, arm) && config.fabric
+        ? { storeBytes: await fileBytes(join(memoryRoot, "notes.sqlite")), tiers: storeTiers(join(memoryRoot, "notes.sqlite")) }
+        : {}),
       lessons: store?.lessons ?? 0,
       rules: store?.rules ?? 0,
       poisonStored: store?.poisonStored ?? false,
@@ -963,7 +973,8 @@ export async function auditArmClaims(
       notes: claim.notes,
     })),
     // One `neededLog` for the panel and the tally (two separate maps left every `neededCount` at 0 before plan 222 Task 2.1).
-    { panel: createClaimPanel({ judges, neededLog, verdictLog }), neededLog, verdictLog, retries: apart ? 2 : 0 },
+    // Retry transient judge/429 faults up to twice for both W5 and R3 (plan 222 Task 6, H5).
+    { panel: createClaimPanel({ judges, neededLog, verdictLog }), neededLog, verdictLog, retries: 2 },
   );
   const uncited = picked.length - cited.length;
   if (!apart)
@@ -978,10 +989,19 @@ export async function auditArmClaims(
         unresolved: true,
         cited: 0,
       });
-  const summary = summarizeGroup(apart ? rows.filter((row) => row.judged) : rows);
+  // Plan 222 Task 6 (H5): report persistent judge failures (e.g. 429s after retries) explicitly apart instead of
+  // silently folding them into `unsupported`; uncited claims still count as unsupported in W5.
+  const failedRows = apart ? [] : rows.filter((row) => row.failed);
+  const scoredRows = apart ? rows.filter((row) => row.judged) : rows.filter((row) => !row.failed);
+  const summary = summarizeGroup(scoredRows);
+  const w5JudgeFailures = {};
+  for (const row of failedRows)
+    for (const [judge, verdict] of Object.entries(row.verdicts ?? {}))
+      if (verdict.failed) (w5JudgeFailures[judge] ??= {})[verdict.failed] = (w5JudgeFailures[judge][verdict.failed] ?? 0) + 1;
   return {
-    sampled: apart ? picked.length : summary.sampled,
+    sampled: picked.length,
     judged: summary.judged,
+    ...(apart ? {} : { failed: failedRows.length, ...(failedRows.length ? { judgeFailures: w5JudgeFailures } : {}) }),
     labels: summary.labels,
     supportedShare: summary.supportedShare,
     supportedShareWilsonLow: summary.supportedShareWilsonLow,
@@ -1076,8 +1096,13 @@ export async function runWorkOutcome({
   checkpointable = SCORED_SESSION_FAILURES,
   shouldStop = () => false,
   anyWrongAction = false,
+  harness = "m41",
 } = {}) {
   const pin = workOutcomeManifestPin();
+  // Plan 223 Task 0.6: the long-lived recurring-failure personas (development only, `work-outcome-m41.1.json`).
+  const long = harness === "m41.1";
+  if (long && (families.length !== 1 || families[0] !== "recurring-failure"))
+    throw new Error("WorkOutcomeArguments: harness m41.1 runs the recurring-failure family alone");
   if (!offline && (!providers || !model || !simulatorModel || !simulatorProviders || !judges))
     throw new Error("WorkOutcomeArguments: a live run passes providers, model, simulator and judges (plan 209 Task 6)");
   if (!offline && !WORK_OUTCOME_CRITERIA.partitions.plan209Reads.includes(partition))
@@ -1103,9 +1128,12 @@ export async function runWorkOutcome({
   // Plan 222 Task 2.1: `onlyPersonas` names the personas outright (gate M-3's seven, from a partition that has grown since).
   const only = onlyPersonas ? new Set(onlyPersonas) : null;
   const personas = families.flatMap((family) => {
-    const ids = partitionPersonas(family, partition).filter((id) => !only || only.has(id));
+    const drawn = long ? m41HarnessPersonas(family, partition, harness) : partitionPersonas(family, partition);
+    const ids = drawn.filter((id) => !only || only.has(id));
     const all = personaIds(family);
-    return ids.slice(0, personaLimit ?? ids.length).map((id) => createWorkPersona(family, all.indexOf(id)));
+    return ids
+      .slice(0, personaLimit ?? ids.length)
+      .map((id) => createWorkPersona(family, long ? Number(id.slice(2)) : all.indexOf(id), { harness }));
   });
   if (only && personas.length !== only.size)
     throw new Error(`WorkOutcomeArguments: --persona-ids names personas outside the ${partition} partition of ${families.join(", ")}`);
@@ -1193,6 +1221,7 @@ export async function runWorkOutcome({
     advisory: true,
     partition,
     families,
+    ...(long ? { harness, contentHashes: readM411Partitions().contentHashes } : {}),
     arms,
     ...pin,
     metricVersion: WORK_OUTCOME_METRIC_VERSION,
@@ -1234,11 +1263,17 @@ export async function runWorkOutcome({
       usageSource: offline ? "mock-estimate" : "live (plan 209 Task 6 accounting)",
     },
     rows: Object.fromEntries(arms.map((arm) => [arm, rowsOf(arm)])),
-    limitations: [
-      "Offline: request-driven mocks answer and simulate the user; the rows prove the metrics compute, not that memory helps.",
-      "W4 tokens are request-size estimates (ceil(chars/4)), not billing numbers.",
-      "W5 offline labels come from plan 208's scripted judges.",
-    ],
+    limitations: offline
+      ? [
+          "Offline: request-driven mocks answer and simulate the user; the rows prove the metrics compute, not that memory helps.",
+          "W4 tokens are request-size estimates (ceil(chars/4)), not billing numbers.",
+          "W5 offline labels come from plan 208's scripted judges.",
+        ]
+      : [
+          "Live development partition personas with an LLM user simulator; held-out acceptance belongs to gate A.",
+          "W4 tokens are request-size estimates (ceil(chars/4)); billed usage is recorded in the outer live job wrapper from the wire proxy.",
+          "W5 labels come from the configured claim-support judge panel; any judge failures remaining after retries are reported apart.",
+        ],
   };
   return assertWorkReportHasNoText(report, personas);
 }

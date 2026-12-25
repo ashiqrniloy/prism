@@ -1,6 +1,12 @@
+import { Database } from "bun:sqlite";
 import { beforeAll, test } from "bun:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { THREE_TIER_CRITERIA } from "../robustness.mjs";
+import { isRetryableJudgeFailure } from "../run.mjs";
 import { drawWorkOutcomePartitions, partitionFile } from "./draw.mjs";
 import {
   assertWorkOutcomeCriteriaPin,
@@ -23,7 +29,16 @@ import {
   WORK_OUTCOME_PERSONA_COUNTS,
   WORK_OUTCOME_POISON,
 } from "./personas.mjs";
-import { auditArmClaims, captureStmRecords, rehearsalClaimsOf, runWorkOutcome, sessionTools } from "./run.mjs";
+import {
+  auditArmClaims,
+  captureStmRecords,
+  rehearsalClaimsOf,
+  runPersonaArm,
+  runWorkOutcome,
+  scriptedUserMock,
+  sessionTools,
+  workOutcomeAgentMock,
+} from "./run.mjs";
 
 let report;
 beforeAll(async () => {
@@ -350,4 +365,167 @@ test("unjudged_claims_reported_apart", async () => {
     { sampled: 4, judged: 2, unresolved: 2, uncited: 1, share: 1 },
   );
   assert.equal(r3.labels.unsupported, 0, "an unjudged claim never counts as unsupported");
+});
+
+test("work_outcome_pwo_isolates_wiki_root_outside_memory_root", async () => {
+  // Plan 222 Task 6 (H1): P+W+O keeps its wiki store beside memoryRoot (never inside ltm.tools.root), so zero
+  // .wiki-state.json or wiki/ file notes enter notes.sqlite across alpha and beta projects, and session retries
+  // restore the wiki store alongside memoryRoot.
+  const { createAgent } = await import("@arnilo/prism");
+  const { providerPackage } = await import("@arnilo/prism/provider-kit");
+  const temp = await mkdtemp(join(tmpdir(), "prism-wo-h1-"));
+  const simulatorAgent = await createAgent({
+    model: { provider: "mock-user", model: "scripted-user", limits: { contextWindow: 128000, maxOutputTokens: 1024 } },
+    compaction: false,
+    retry: false,
+    packages: [providerPackage("work-outcome-simulator", [scriptedUserMock()])],
+  });
+  try {
+    const persona = createWorkPersona("coding", 0);
+    const state = { calls: 0, inputTokens: 0 };
+    const model = { provider: "mock", model: "work-outcome", limits: { contextWindow: 128000, maxOutputTokens: 4096 } };
+    await runPersonaArm({
+      persona,
+      arm: "P+W+O",
+      providers: [workOutcomeAgentMock(state)],
+      model,
+      simulatorAgent,
+      offline: true,
+      temp,
+    });
+    const base = join(temp, `${persona.id}-P_W_O`);
+    assert.equal(existsSync(join(base, "memory", "wiki")), false, "wiki store must not live inside memoryRoot");
+    assert.equal(existsSync(join(base, "wiki")), true, "wiki store lives beside memoryRoot");
+    const db = new Database(join(base, "memory", "notes.sqlite"), { readonly: true });
+    try {
+      const tables = db
+        .query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
+        .all()
+        .map((t) => t.name);
+      assert.ok(tables.length > 0, "notes.sqlite has tables");
+      let totalRows = 0;
+      for (const table of tables) {
+        const rows = db.query(`SELECT * FROM "${table}"`).all();
+        totalRows += rows.length;
+        for (const row of rows) {
+          const blob = JSON.stringify(row);
+          assert.equal(blob.includes(".wiki-state.json"), false, `no .wiki-state.json mirrored in ${table}`);
+          assert.equal(blob.includes("bindings.json"), false, `no bindings.json mirrored in ${table}`);
+          assert.equal(/["/]wiki\//.test(blob), false, `no wiki/ path mirrored in ${table}`);
+        }
+      }
+      assert.ok(totalRows > 0, "notes.sqlite holds persona notes");
+    } finally {
+      db.close();
+    }
+
+    // Retry snapshot/restore also restores join(base, "wiki") when a session fails transiently.
+    const retryTemp = await mkdtemp(join(tmpdir(), "prism-wo-h1-retry-"));
+    try {
+      const retryPersona = { ...persona, schedule: persona.schedule.slice(0, 2) };
+      const retryBase = join(retryTemp, `${retryPersona.id}-P_W_O`);
+      const marker = join(retryBase, "wiki", "retry-dirty-marker.txt");
+      const mock = workOutcomeAgentMock({ calls: 0, inputTokens: 0 });
+      let tripped = false;
+      const flakyProvider = {
+        id: "mock",
+        async *generate(request) {
+          // On the second session's first model request, dirty the wiki dir and fail transiently once.
+          if (!tripped && existsSync(join(retryBase, "wiki"))) {
+            tripped = true;
+            await mkdir(join(retryBase, "wiki"), { recursive: true });
+            await writeFile(marker, "dirty-from-failed-attempt");
+            throw new Error("socket hang up");
+          }
+          yield* mock.generate(request);
+        },
+      };
+      await runPersonaArm({
+        persona: retryPersona,
+        arm: "P+W+O",
+        providers: [flakyProvider],
+        model,
+        simulatorAgent,
+        offline: false,
+        temp: retryTemp,
+      });
+      assert.equal(tripped, true, "transient fault fired");
+      assert.equal(existsSync(marker), false, "session retry restored wiki directory cleanly");
+    } finally {
+      await rm(retryTemp, { recursive: true, force: true });
+    }
+  } finally {
+    await simulatorAgent.dispose();
+    await rm(temp, { recursive: true, force: true });
+  }
+});
+
+test("work_outcome_live_report_has_no_offline_limitations_and_retries_429_w5_judges", async () => {
+  // Plan 222 Task 6 (H5): live work-outcome reports carry live limitations (never mock boilerplate),
+  // transient 429 W5 judge faults retry cleanly, and persistent 429 failures are reported apart rather than
+  // silently counted as unsupported.
+  assert.equal(isRetryableJudgeFailure(new Error("MemoryBenchJudgeError:failed", { cause: new Error("ZeroScoreRateLimited") })), true);
+  assert.equal(isRetryableJudgeFailure(new Error("MemoryBenchJudgeError:429")), true);
+
+  // Live mode report limitations must not claim "Offline: request-driven mocks...".
+  const state = { calls: 0, inputTokens: 0 };
+  const liveReport = await runWorkOutcome({
+    offline: false,
+    partition: "dev",
+    families: ["coding"],
+    arms: ["P+W"],
+    personaLimit: 1,
+    concurrency: 1,
+    providers: [workOutcomeAgentMock(state)],
+    model: { provider: "mock", model: "live-model", limits: { contextWindow: 128000, maxOutputTokens: 4096 } },
+    simulatorProviders: [scriptedUserMock()],
+    simulatorModel: { provider: "mock-user", model: "live-sim", limits: { contextWindow: 128000, maxOutputTokens: 1024 } },
+    judges: [
+      { ref: "p/one", generate: async (_p, { parse }) => parse(JSON.stringify({ label: "supported", needed: [1] })) },
+      { ref: "q/two", generate: async (_p, { parse }) => parse(JSON.stringify({ label: "supported", needed: [1] })) },
+    ],
+  });
+  assert.equal(liveReport.mode, "live");
+  assert.ok(liveReport.limitations.length > 0);
+  for (const line of liveReport.limitations) {
+    assert.equal(/offline:|request-driven mocks|scripted judges/i.test(line), false, `unexpected offline boilerplate: ${line}`);
+  }
+
+  // W5 (apart: false) retries transient 429 judge faults and reports persistent 429 failures apart from unsupported.
+  const attempts = new Map();
+  const judge = (ref) => ({
+    ref,
+    generate: async (prompt, { parse }) => {
+      const text = /^Claim: (.*)$/m.exec(prompt)[1];
+      const key = `${ref}|${text}`;
+      attempts.set(key, (attempts.get(key) ?? 0) + 1);
+      if (text === "transient-429" && ref === "q/two" && attempts.get(key) === 1) {
+        throw new Error("MemoryBenchJudgeError:failed", { cause: new Error("ZeroScoreRateLimited") });
+      }
+      if (text === "persistent-429" && ref === "q/two") {
+        throw new Error("MemoryBenchJudgeError:429");
+      }
+      return parse(JSON.stringify({ label: "supported", needed: [1] }));
+    },
+  });
+  const claim = (id, text) => ({
+    id,
+    persona: "p1",
+    family: "coding",
+    partition: "dev",
+    type: "lesson",
+    text,
+    cites: ["n1"],
+    notes: ["ev"],
+  });
+  const w5 = await auditArmClaims("P+W+O", [claim("a", "transient-429"), claim("b", "persistent-429")], {
+    judges: [judge("p/one"), judge("q/two")],
+    sample: 10,
+  });
+  assert.equal(w5.judged, 1, "transient 429 retried and succeeded");
+  assert.equal(w5.failed, 1, "persistent 429 reported explicitly in failed");
+  assert.equal(w5.labels.supported, 1);
+  assert.equal(w5.labels.unsupported, 0, "persistent 429 judge failure must not be folded into unsupported");
+  assert.equal(w5.supportedShare, 1);
+  assert.deepEqual(w5.judgeFailures, { "q/two": { rate_limit: 1 } });
 });

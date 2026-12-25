@@ -1,0 +1,2877 @@
+{
+  "kind": "ontology-claim-support-v1",
+  "plan": 208,
+  "arm": "ltm+wiki",
+  "criteriaHash": "3d5a5c10fddda0931d00003aad8f2fccf5bdef2a829fa0b09bfac004b2bd263f",
+  "templateVersion": "753582201fe872beb38f31985876d965d442e8e776322bffaf95958cec27efc5",
+  "seed": "prism-208-claim-audit",
+  "sample": 200,
+  "panel": [
+    {
+      "ref": "anthropic/claude-sonnet-5-5",
+      "family": "claude",
+      "citationOrder": "forward"
+    },
+    {
+      "ref": "bedrock/global.amazon.ergo-1.0",
+      "family": "bedrock",
+      "citationOrder": "reversed"
+    }
+  ],
+  "pool": {
+    "claims": 890,
+    "humanClaimsExcluded": 0,
+    "uncitedExcluded": 0
+  },
+  "judgeCalls": 398,
+  "groups": {
+    "ltm+wiki|opencode-go/deepseek-v4.1-flash": {
+      "sampled": 200,
+      "judged": 199,
+      "failed": 1,
+      "unresolved": 0,
+      "labels": {
+        "supported": 190,
+        "partially-supported": 9,
+        "unsupported": 1,
+        "contradicted": 0
+      },
+      "supportedShare": 0.95,
+      "supportedShareWilsonLow": 0.9104209437021562,
+      "citationPrecision": 0.9813953488372092,
+      "byStratum": {
+        "locomo:large": {
+          "sampled": 54,
+          "supported": 52
+        },
+        "locomo:medium": {
+          "sampled": 53,
+          "supported": 46
+        },
+        "locomo:small": {
+          "sampled": 6,
+          "supported": 5
+        },
+        "memoryagentbench-cr:large": {
+          "sampled": 53,
+          "supported": 53
+        },
+        "memoryagentbench-cr:medium": {
+          "sampled": 34,
+          "supported": 34
+        }
+      }
+    }
+  },
+  "evidenceReach": {
+    "answered": 26,
+    "reached": 0,
+    "share": 0
+  },
+  "calibration": null,
+  "o3": {
+    "valid": false,
+    "invalidReasons": [
+      "no human labels"
+    ],
+    "pass": null
+  },
+  "rows": [
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:81|51e33954fa31|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:81|d6e7930492e7|c2",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-43:212|4e2cf175a1d3|c1",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "small",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|2:86|99dcc4a26d86|c5",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|5:67|dfcc5dd9fb42|c6",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-43:212|755029158943|c1",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 2,
+      "neededCount": 2,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:23|d6e7930492e7|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:50|2a0debc47480|c3",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "small",
+      "label": "supported",
+      "judged": true,
+      "cited": 2,
+      "neededCount": 2,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|0:30|df8ea74cb56d|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:47|8af3ecc26a66|c3",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:23|b763da942393|c9",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:81|5294bc6c565b|c8",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:50|2a0debc47480|c1",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "small",
+      "label": "supported",
+      "judged": true,
+      "cited": 2,
+      "neededCount": 2,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|1:42|d6a66e85e74f|c28",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|5:25|852f781b013b|c6",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:23|ffbeab64be84|c3",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:50|d7c68a7c446f|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-43:212|4e2cf175a1d3|c2",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "small",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:47|fc851a44bf67|c24",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:47|8af3ecc26a66|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:81|51e33954fa31|c5",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:50|f133d61634cd|c2",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-43:212|4e2cf175a1d3|c3",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "small",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:97|82a89ad93a88|c16",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:47|8af3ecc26a66|c5",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-43:212|755029158943|c11",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:23|5294bc6c565b|c7",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:50|2a0debc47480|c2",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "small",
+      "label": "partially-supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "partially-supported",
+        "partially-supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:47|fc851a44bf67|c16",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|1:42|4f47783e897c|c5",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-44:30|a7ca763504a3|c12",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:81|5294bc6c565b|c7",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|0:99|df8ea74cb56d|c10",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|5:72|61f32cd42d81|c3",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:82|abdfe3a88c5c|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:103|f133d61634cd|c6",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:47|fc851a44bf67|c28",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:97|5b7a28773a6a|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:50|abdfe3a88c5c|c11",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:82|0d179401f38c|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|6:84|c78983f1a2fe|c9",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|1:42|4f47783e897c|c3",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:36|d6e7930492e7|c21",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:23|d34fefacd029|c3",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|2:66|ccb2e2d8b680|c11",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|5:67|dfcc5dd9fb42|c5",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:36|d6e7930492e7|c5",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:103|d7c68a7c446f|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:97|88d82cea6a0f|c24",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:97|5b7a28773a6a|c2",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-43:212|755029158943|c14",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:36|5294bc6c565b|c5",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|0:24|df8ea74cb56d|c7",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|5:72|61f32cd42d81|c5",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-43:183|e8288d15d2bb|c13",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:36|c713e986a60b|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|0:90|df8ea74cb56d|c2",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|1:42|4f47783e897c|c6",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-43:183|e8288d15d2bb|c9",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:23|5294bc6c565b|c9",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "partially-supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "partially-supported",
+        "partially-supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|1:42|325f7cb57eda|c14",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|5:67|dfcc5dd9fb42|c1",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:82|abdfe3a88c5c|c1",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:36|d34fefacd029|c7",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:47|fc851a44bf67|c10",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|5:25|852f781b013b|c5",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:50|abdfe3a88c5c|c8",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:81|5294bc6c565b|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|0:99|6c789a1f3df4|c2",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|5:72|61f32cd42d81|c2",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:81|51e33954fa31|c7",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:36|5294bc6c565b|c6",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|0:24|df8ea74cb56d|c21",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|5:25|852f781b013b|c3",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-43:183|e8288d15d2bb|c3",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-43:183|6b8e79c38a98|c5",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|0:90|df8ea74cb56d|c23",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|5:67|dfcc5dd9fb42|c2",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-44:24|ee1fc1b3d93b|c35",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:82|0d179401f38c|c3",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|2:66|371abc9ba28f|c7",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:97|5b7a28773a6a|c3",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:23|51e33954fa31|c5",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-43:212|d68b2ff101cd|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "partially-supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "partially-supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|6:84|c78983f1a2fe|c10",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|5:25|852f781b013b|c2",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:36|ffbeab64be84|c6",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 3,
+      "neededCount": 3,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-41:163|57c357260612|c2",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|0:90|df8ea74cb56d|c17",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|5:72|61f32cd42d81|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-44:24|ee1fc1b3d93b|c56",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 3,
+      "neededCount": 2,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:50|f133d61634cd|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|0:90|df8ea74cb56d|c7",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|5:67|dfcc5dd9fb42|c3",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:50|abdfe3a88c5c|c3",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-44:30|a8d5e336f7c7|c1",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 3,
+      "neededCount": 2,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|0:99|df8ea74cb56d|c24",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:97|5b7a28773a6a|c5",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-43:212|755029158943|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:36|c713e986a60b|c3",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|1:42|d6a66e85e74f|c25",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|5:72|61f32cd42d81|c1",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:23|51e33954fa31|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-41:163|a8b7205e2154|c2",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:47|b4242012f54f|c32",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|1:42|4f47783e897c|c2",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:36|d6e7930492e7|c2",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:50|0d179401f38c|c3",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:97|82a89ad93a88|c10",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|1:42|4f47783e897c|c1",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-44:24|ee1fc1b3d93b|c49",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 2,
+      "neededCount": 2,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:82|f133d61634cd|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|0:24|6c789a1f3df4|c6",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:97|5b7a28773a6a|c1",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-43:183|e8288d15d2bb|c12",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:36|d34fefacd029|c1",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:97|82a89ad93a88|c6",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:47|8af3ecc26a66|c1",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:36|d6e7930492e7|c20",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:23|5294bc6c565b|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|6:68|cd6c8842854c|c11",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|1:42|4f47783e897c|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:36|d6e7930492e7|c14",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:81|c713e986a60b|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:47|b4242012f54f|c7",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|5:72|61f32cd42d81|c6",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:36|d6e7930492e7|c6",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-41:163|a8b7205e2154|c6",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "partially-supported",
+      "judged": true,
+      "cited": 2,
+      "neededCount": 2,
+      "labels": [
+        "partially-supported",
+        "partially-supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:97|88d82cea6a0f|c5",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|5:25|852f781b013b|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:23|b763da942393|c1",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-44:30|f48409352f32|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|0:99|6c789a1f3df4|c8",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:47|8af3ecc26a66|c2",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:81|ffbeab64be84|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-41:21|a8b7205e2154|c8",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "partially-supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "partially-supported",
+        "partially-supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:97|82a89ad93a88|c18",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|5:67|dfcc5dd9fb42|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:36|d6e7930492e7|c10",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-41:21|57c357260612|c2",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:47|b4242012f54f|c1",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|5:25|852f781b013b|c1",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:36|d6e7930492e7|c7",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "partially-supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "partially-supported",
+        "partially-supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:36|d34fefacd029|c6",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:47|fc851a44bf67|c19",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-44:24|ee1fc1b3d93b|c50",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 3,
+      "neededCount": 3,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:23|d34fefacd029|c6",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "partially-supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "partially-supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|0:30|6c789a1f3df4|c2",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:82|abdfe3a88c5c|c5",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 3,
+      "neededCount": 3,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:81|d6e7930492e7|c5",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:97|88d82cea6a0f|c2",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:23|51e33954fa31|c10",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:103|0d179401f38c|c1",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|2:66|ccb2e2d8b680|c8",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:81|51e33954fa31|c8",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:82|d7c68a7c446f|c3",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|0:24|df8ea74cb56d|c14",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:103|abdfe3a88c5c|c3",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:81|5294bc6c565b|c9",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "partially-supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "partially-supported",
+        "partially-supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|1:42|d6a66e85e74f|c26",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-44:24|ee1fc1b3d93b|c38",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-43:212|f2947e5575a1|c2",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "partially-supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "partially-supported",
+        "partially-supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|0:30|df8ea74cb56d|c15",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:36|d6e7930492e7|c19",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-43:212|d68b2ff101cd|c6",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|1:42|d6a66e85e74f|c23",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-44:24|ee1fc1b3d93b|c70",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "unsupported",
+      "judged": false,
+      "failed": true,
+      "cited": 4
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:50|0d179401f38c|c5",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|0:99|df8ea74cb56d|c8",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:81|ffbeab64be84|c5",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:103|f133d61634cd|c1",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|1:42|325f7cb57eda|c12",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-43:183|e8288d15d2bb|c16",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:103|0d179401f38c|c5",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:47|fc851a44bf67|c5",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:23|51e33954fa31|c8",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:81|d34fefacd029|c8",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|2:66|371abc9ba28f|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:23|ffbeab64be84|c7",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-44:30|f48409352f32|c3",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|0:30|df8ea74cb56d|c10",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:82|abdfe3a88c5c|c12",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-41:163|a8b7205e2154|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 3,
+      "neededCount": 3,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|2:66|371abc9ba28f|c14",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-44:24|ee1fc1b3d93b|c14",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:82|0d179401f38c|c2",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|7:47|b4242012f54f|c31",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-44:24|ee1fc1b3d93b|c75",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 7,
+      "neededCount": 6,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-43:212|d68b2ff101cd|c3",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|0:24|df8ea74cb56d|c22",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:36|d6e7930492e7|c4",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:36|5294bc6c565b|c3",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|0:99|df8ea74cb56d|c25",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-43:183|e8288d15d2bb|c1",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 2,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:50|f133d61634cd|c3",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|2:66|371abc9ba28f|c13",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-44:24|ee1fc1b3d93b|c33",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 3,
+      "neededCount": 3,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-26:82|d7c68a7c446f|c2",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "medium",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|0:90|df8ea74cb56d|c6",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "memoryagentbench-cr",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    },
+    {
+      "id": "ltm+wiki|opencode-go/deepseek-v4.1-flash|conv-48:36|ffbeab64be84|c10",
+      "group": "ltm+wiki|opencode-go/deepseek-v4.1-flash",
+      "suite": "locomo",
+      "size": "large",
+      "label": "supported",
+      "judged": true,
+      "cited": 1,
+      "neededCount": 1,
+      "labels": [
+        "supported",
+        "supported"
+      ]
+    }
+  ]
+}

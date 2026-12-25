@@ -104,9 +104,9 @@ benchmarks dominate the script stage and are unchanged).
 
 Release/security gates confirmed still enforced in the final composition
 (and asserted by `truth-current.test.mjs` gate-integrity tests): `release-gate`,
-`tooling-gate`, `budget-gate`, `phase23-quality-gates` (lint SARIF zero-diagnostics,
+`tooling-gate`, `budget-gate`, `quality-gates` (lint SARIF zero-diagnostics,
 biome config, biome-ignore justification audit, coverage reproduction),
-`phase8–11` conformance, `phase54-package-map` + `phase54-legacy-registry`,
+`phase8–11` conformance, `package-map` + `legacy-registry`,
 `scan-secrets` workflow presence assertion, obscura host conformance. No gate
 was dropped by the retirement; the retired files were freeze/evidence suites,
 not enforcement gates.

@@ -662,7 +662,7 @@ evidence that detection itself now works for the `Uint8Array` shape — with the
 returned `null` instead of a page count.
 
 Suites: `prism-work` 255 pass / 2 skip / 0 fail (257 tests, 38 files); plan-review-gate + tooling-gate +
-budget-gate + dead-export-verify + phase54-package-map + docs 211 pass / 0 fail; packed-consumer
+budget-gate + dead-export-verify + package-map + docs 211 pass / 0 fail; packed-consumer
 install-smoke + packaging 88 pass / 0 fail (19.3 s) with the widened public signature.
 
 ## 14. Further action #3 — re-check Bun branch coverage (re-checked 2026-09-26, exception stays)

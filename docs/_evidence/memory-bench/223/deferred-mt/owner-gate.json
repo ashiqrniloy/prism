@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "kind": "memory-model-owner-gate",
+  "gate": "M-T (deferred rows)",
+  "plan": "223",
+  "task": "0.5",
+  "memoryModelCriteriaHash": "bf8cc15e3d85446cbf9be75ed517a6915db88f004cec18b5b1dccc2137466f02",
+  "models": {
+    "answer": "anthropic/claude-haiku-5-5",
+    "worker": "anthropic/claude-haiku-5-5",
+    "simulator": "anthropic/claude-haiku-5-5",
+    "tieredRehearsal": "opencode-go/deepseek-v4.1-flash",
+    "judges": [
+      "openai-codex/gpt-6.1-terra",
+      "bedrock/global.amazon.ergo-1.0"
+    ]
+  },
+  "budget": {
+    "cashCapUsd": 75,
+    "estimateUsd": "about 38, plus the tiered arm's Rehearsal on the OpenCode Go subscription",
+    "covers": "smoke, the 20 jobs and their retries"
+  },
+  "ownerDecisions": {
+    "2026-12-23": [
+      "Route and budget: \"Haiku 5.5, $75 cap (Recommended)\" (all 20 jobs; terra and Ergo 1.0 judge)",
+      "Tiered Rehearsal model: \"DeepSeek v4.1 Flash\"",
+      "Product pin: \"Yes, snapshot the tree (Recommended)\" (a local, tagged commit; never pushed)"
+    ]
+  },
+  "pin": {
+    "revision": "34dcdf6889ca36222866c259750f96ca6b9cb403",
+    "tag": "dmt-pin-34dcdf68",
+    "of": "wip/0.17.0 working tree on 97d5d3e1"
+  },
+  "assistantChoices": [
+    "The manifest hashes were bound by the assistant after the owner's answers; the owner approved models, scope, cap and pin, not the hashes",
+    "A six-job smoke (one persona, one seed) runs first, inside the same cap",
+    "full-r is the comparator of every pair: RT and full-r are one configuration on this product",
+    "Set before the run: a stage is worse or better on a row when the interval excludes 0; the lifecycle row is R1's use-verified share, paired by seed; a row that was never read cannot switch a stage off"
+  ],
+  "live": {
+    "smoke": {
+      "approved": true,
+      "approvedBy": "owner",
+      "approvedAt": "2026-12-23",
+      "basis": "the owner's answers of 2026-12-23 (ownerDecisions)",
+      "manifestHash": "582bb75d79b340db5a1b73480a76fec08ba7edbcd82b9b7265e33c908c8869e1",
+      "jobs": 6
+    },
+    "gate": {
+      "approved": true,
+      "approvedBy": "owner",
+      "approvedAt": "2026-12-23",
+      "basis": "the owner's answers of 2026-12-23 (ownerDecisions)",
+      "manifestHash": "2f2ef652886733bd6b67c2eaf641fb27f3eb6c1b41d385f79ec26e6cf9d720b5",
+      "jobs": 20
+    }
+  }
+}

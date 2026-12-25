@@ -197,6 +197,7 @@ export const M41_CEILING = Object.freeze({ pilot: 400_000_000, gate: 1_200_000_0
 export const M41_HARNESS_PATHS = Object.freeze([
   "scripts/memory-bench/nondeclarative-gate-41.mjs",
   "scripts/memory-bench/work-outcome/m41-families.mjs",
+  "scripts/memory-bench/work-outcome/m41-shell.mjs",
   "scripts/memory-bench/work-outcome/m41-store.mjs",
   "scripts/memory-bench/work-outcome/m41-run.mjs",
   "scripts/memory-bench/work-outcome/m41-metrics.mjs",

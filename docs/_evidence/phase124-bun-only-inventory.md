@@ -72,7 +72,7 @@ $ find . -path ./node_modules -prune -o -name '*.test.mjs' -print | sort -u | wc
 The 1227 break down as: 166 `dist/__tests__/*.test.js` (root), 166
 `src/__tests__/*.test.ts` (root, the source twin of the root dist set), 404 workspace
 `packages/*/dist/**/*.test.js`, 404 workspace `packages/*/src/**/*.test.ts` twins, and
-87 `scripts/*.test.mjs` gates. `scripts/fixtures/phase23-public-entry.test.mjs` is inside
+87 `scripts/*.test.mjs` gates. `scripts/fixtures/public-entry.test.mjs` is inside
 the 87; it is not in `GATE_FILES` and is discovered only by no-args runs.
 
 ### 1.2 No-path-argument discovery
@@ -87,7 +87,7 @@ $ bun test --test-name-pattern='zzzznomatch'        # name filter: loads every f
 Ran 2 tests across 1227 files. [4.53s]
 ```
 
-The two residual "failures" are module-scope gate exits (`scripts/phase26-coding-journey.test.mjs:83`
+The two residual "failures" are module-scope gate exits (`scripts/coding-journey.test.mjs:83`
 and `scripts/phase27-dr.test.mjs:846` call `process.exit(1)`/throw at import when their env
 is absent); with the env scrubbed the run is `0 pass / 11813 filtered out` and exits 0.
 The discovered set extracted from the reporter equals the `find` union exactly:
@@ -522,7 +522,7 @@ the rows below separate a flip defect from a Task 4 item.
 | root suites | `node --test --test-concurrency=4 dist/__tests__/*.test.js` | `bun test --parallel=4 --timeout=0 --path-ignore-patterns=packages/** dist/__tests__/*.test.js` |
 | sqlite suites | `with-build-lock bun test --timeout=0 <glob>` (only Bun stage) | unchanged command; now one of nine Bun stages |
 | gate suites | `node --test --test-concurrency=4 <GATE_FILES>` | `bun test --parallel=4 --timeout=0 <GATE_FILES>` |
-| build race | `node --test scripts/phase23-build-race.test.mjs` | `bun test --timeout=0 scripts/phase23-build-race.test.mjs` (unwrapped: its children take the real lock) |
+| build race | `node --test scripts/build-race.test.mjs` | `bun test --timeout=0 scripts/build-race.test.mjs` (unwrapped: its children take the real lock) |
 | workspace suites | pool of `npm run test --workspace <dir> --if-present`, bound 2 | pool of `bun run --cwd <dir> test`, bound 2 |
 | examples execution | `with-build-lock node --test scripts/examples-execution.test.mjs` | `with-build-lock bun test --timeout=0 scripts/examples-execution.test.mjs` |
 | branch coverage | `with-build-lock node scripts/branch-coverage-audit.mjs` | `with-build-lock bun scripts/branch-coverage-audit.mjs` (the audit keeps its internal Node branch instrument) |
@@ -659,8 +659,8 @@ now reports zero offenders outside two documented exceptions:
 Fixed by the flip: `src/__tests__/install-smoke.test.ts` (10 consumer-fixture spawns),
 `src/__tests__/cli-provider-add.test.ts` (the scaffolded fixture suite now runs `bun test` and
 asserts Bun's pass count), `scripts/e2e-cli-live.test.mjs`,
-`scripts/phase23-build-race.test.mjs` (3 importer leaves + `bun -e` lock holders),
-`scripts/phase23-security.test.mjs` (2), `scripts/post-publish-smoke.mjs`,
+`scripts/build-race.test.mjs` (3 importer leaves + `bun -e` lock holders),
+`scripts/security-build-coverage-integrity.test.mjs` (2), `scripts/post-publish-smoke.mjs`,
 `scripts/wiki-scratch-isolation.test.mjs`, and `scripts/blocked-gate.test.mjs`'s `runGate`
 (`bun test <file>` for style-`test` rows — `bun --test` cannot run them, §6.9).
 
@@ -800,7 +800,7 @@ measurements: bun 1.4.2, node v26.10.0, 16 CPUs, 61 GB RAM, load/cpu noted per r
 | run-bundle 100-tool snapshot | `src/__tests__/run-bundle.test.ts:181` | 5ms budget | 0.56-0.70ms median (5 runs; same-session Node 0.93-1.26ms) | kept at 5 (7× headroom) |
 | field-policy overhead | `src/__tests__/field-policy.test.ts:384` | 110% cap | 85-92% of the redactor walk (3 runs; same-session Node 65-75%) | kept at 110% (faster than the walk it is measured against) |
 | multi-agent fan-out | `scripts/benchmark-multi-agent.test.mjs:142` | 1.4× floor | 1.871-1.890× (5 runs; same-session Node 1.869-1.898×) | kept at 1.4 (timer-bound, identical on both runtimes) |
-| e2e journey ceilings | `scripts/phase12-freeze-manifest.json` (120s) → `scripts/e2e-{coding,enterprise}-journey.test.mjs`; `scripts/e2e-full-surface.test.mjs:17` (180s) | 120s / 180s hang bounds | whole file including pack + install + journey: 26.6-29.2s, 6.2-6.7s, 15.2-15.3s (2 runs each) | kept (≥4× headroom) |
+| e2e journey ceilings | `scripts/capacity-manifest.json` (120s) → `scripts/e2e-{coding,enterprise}-journey.test.mjs`; `scripts/e2e-full-surface.test.mjs:17` (180s) | 120s / 180s hang bounds | whole file including pack + install + journey: 26.6-29.2s, 6.2-6.7s, 15.2-15.3s (2 runs each) | kept (≥4× headroom) |
 
 ### 11.3 The startup gate: why the ratio, not just the number, moved
 
@@ -893,7 +893,7 @@ in `release.yml`, both measured rather than declared:
 | `node22-compat` (`node-version: "22"`) | 117 | the same smoke on Node 22 |
 
 **Why these two survive** (the plan's Compromises entry records it): the eleven manifests still
-declare `engines.node >=22`, and `scripts/phase12-freeze-manifest.json` — the live support-matrix
+declare `engines.node >=22`, and `scripts/capacity-manifest.json` — the live support-matrix
 source of truth for the 0.1.x line, consumed by later freeze manifests and the e2e journey gates —
 records `support.node.supported`/`measuredInCi` = `["22","24"]` and its `$comment` names exactly
 "release.yml legs: verify on Node 24, node22-compat build/import smoke on Node 22".
@@ -913,7 +913,7 @@ The smoke body moved out of the old inline `node --input-type=module` heredoc in
 | workflow | before | after |
 | :--- | :--- | :--- |
 | canary-providers | `npm run build:core && npm run build -w @arnilo/prism-providers`; `node scripts/with-build-lock.mjs node --test …/live.test.js` | `bun run build:core && bun run --filter @arnilo/prism-providers build`; `bun scripts/with-build-lock.mjs bun test --timeout=0 …/live.test.js` |
-| coding-journey | `npm run build`; `npx --no-install playwright-core install chromium`; `node --test scripts/phase26-coding-journey.test.mjs` | `bun run build`; `bunx --no-install playwright-core install chromium`; `bun test --timeout=0 scripts/phase26-coding-journey.test.mjs` |
+| coding-journey | `npm run build`; `npx --no-install playwright-core install chromium`; `node --test scripts/coding-journey.test.mjs` | `bun run build`; `bunx --no-install playwright-core install chromium`; `bun test --timeout=0 scripts/coding-journey.test.mjs` |
 | integration-nats | `npm run build:core && npm run build -w @arnilo/prism-core`; `npm run test:nats --workspace @arnilo/prism-core` | `bun run build:core && bun run --filter @arnilo/prism-core build`; `bun run --filter @arnilo/prism-core test:nats` |
 | integration-office | build pair; `node --test scripts/office-golden-packed.test.mjs` | bun pair; `bun test --timeout=0 scripts/office-golden-packed.test.mjs` |
 | integration-postgres | build pair; `npm run test:postgres --workspace …`; `node --test scripts/phase27-ha.test.mjs`; two `node scripts/drill-migration-rollback.mjs` | bun pair; `bun run --filter @arnilo/prism-core test:postgres`; `bun test --timeout=0 …`; two `bun scripts/drill-migration-rollback.mjs` |
@@ -969,7 +969,7 @@ plus its invocation), `scripts/phase15-freeze.test.mjs:311` (`bun run sweep:unus
 | check | result |
 | :--- | :--- |
 | `scripts/workflow-liveness.test.mjs` | 9 pass / 0 fail |
-| gate files touching workflows/docs (`tooling-gate`, `import-hygiene`, `truth-current`, `version-literal-gate`, `phase38-codeql`, `phase23-quality-gates`, `phase24-truth`, `phase27-release`, `phase12-freeze`, `supply-chain-security`, `release`, `docs`) | 247 pass / 3 fail — all three are pre-existing `phase27-release` 0.2.7 rows (publishable count 12 vs 10, `docs/index.md` duplicate link, roadmap blocker) |
+| gate files touching workflows/docs (`tooling-gate`, `import-hygiene`, `truth-current`, `version-literal-gate`, `phase38-codeql`, `quality-gates`, `package-truth`, `phase27-release`, `phase12-freeze`, `supply-chain-security`, `release`, `docs`) | 247 pass / 3 fail — all three are pre-existing `phase27-release` 0.2.7 rows (publishable count 12 vs 10, `docs/index.md` duplicate link, roadmap blocker) |
 | root suites (`bun test --parallel=4 --timeout=0 --path-ignore-patterns=packages/**`, 166 files) | 2119 pass / 1 skip / 0 fail in 100.08s at load/cpu 1.15 |
 | gate stage (45 `GATE_FILES`) at load/cpu ~1.8 | 281 pass / 2 skip / 5 fail — one real-time flake (multi-agent `>=1.4x` fan-out speedup under 4 QEMU VMs + 16-CPU parallel stages) and four pre-existing in-flight rows: `compat baseline stale` (`@arnilo/prism-core` workflow exports), the phase54 package-map pair (live export counts moving under the same work) and the `biome lint` zero-diagnostics row (`packages/prism-core/src/runtime/workflows/{route-node.test.ts,run/superstep.ts}`) |
 | `bun run format:check` | clean over 1801 files |

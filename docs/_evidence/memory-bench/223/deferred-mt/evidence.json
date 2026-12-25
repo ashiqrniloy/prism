@@ -1,0 +1,4033 @@
+{
+  "kind": "223-deferred-mt-evidence",
+  "schemaVersion": 1,
+  "phase": "gate",
+  "partition": "dev",
+  "memoryModelCriteriaHash": "bf8cc15e3d85446cbf9be75ed517a6915db88f004cec18b5b1dccc2137466f02",
+  "revision": "34dcdf6889ca36222866c259750f96ca6b9cb403",
+  "productHashes": [
+    "26d6f2127071bcf89423cfc95add9c9399476dfc45ed798ceecc5d724ff24200"
+  ],
+  "models": {
+    "answer": "anthropic/claude-haiku-5-5",
+    "worker": "anthropic/claude-haiku-5-5",
+    "simulator": "anthropic/claude-haiku-5-5",
+    "tieredRehearsal": "opencode-go/deepseek-v4.1-flash",
+    "judges": [
+      "openai-codex/gpt-6.1-terra",
+      "bedrock/global.amazon.ergo-1.0"
+    ],
+    "judgesDoNotAnswer": true
+  },
+  "comparator": "full-r",
+  "nonInferiorPoints": 2,
+  "orientation": "points, arm minus full-r, positive is better for the arm; for a leave-one-out, positive means removing the stage helps",
+  "complete": true,
+  "leaveOneOut": {
+    "RT-cues": {
+      "stage": "retrieval.fields (Rehearsal-written cue field)",
+      "rows": {
+        "work-outcome.W1": {
+          "metric": "W1",
+          "n": 140,
+          "clusters": 70,
+          "baseMean": 0.0143,
+          "armMean": 0.0357,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -2.14,
+              "ciLow": -6.43,
+              "ciHigh": 2.14,
+              "p": 0.5313
+            }
+          ]
+        },
+        "work-outcome.W2": {
+          "metric": "W2",
+          "n": 350,
+          "clusters": 70,
+          "baseMean": 0.5857,
+          "armMean": 0.5329,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -5.29,
+              "ciLow": -10.86,
+              "ciHigh": 0.43,
+              "p": 0.0788
+            }
+          ]
+        },
+        "work-outcome.W3": {
+          "metric": "W3",
+          "n": 250,
+          "clusters": 70,
+          "baseMean": 0.172,
+          "armMean": 0.16,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 1.2,
+              "ciLow": -5.93,
+              "ciHigh": 8.03,
+              "p": 0.822
+            }
+          ]
+        },
+        "lifecycle.R1": {
+          "metric": "R1",
+          "n": 7,
+          "baseMean": 0.2523,
+          "armMean": 0.2516,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -0.07,
+              "ciLow": -9.86,
+              "ciHigh": 9.74,
+              "p": 1
+            }
+          ]
+        }
+      },
+      "beside": {
+        "W6": {
+          "metric": "W6",
+          "n": 420,
+          "clusters": 70,
+          "baseMean": 0.5048,
+          "armMean": 0.431,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -7.38,
+              "ciLow": -14.52,
+              "ciHigh": -0.48,
+              "p": 0.0496
+            }
+          ]
+        },
+        "D": {
+          "metric": "D",
+          "n": 350,
+          "clusters": 70,
+          "baseMean": 0.939,
+          "armMean": 0.919,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -2,
+              "ciLow": -5.69,
+              "ciHigh": 1.83,
+              "p": 0.3017
+            }
+          ]
+        }
+      },
+      "mtRows": {
+        "locomo": null,
+        "ama-bench": {
+          "suite": "ama-bench",
+          "n": 144,
+          "clusters": 12,
+          "unpaired": {
+            "base": 0,
+            "arm": 0
+          },
+          "baseMean": 0.7716,
+          "armMean": 0.7431,
+          "models": [
+            {
+              "model": "opencode-go/hy4-flash",
+              "estimate": -2.85,
+              "ciLow": -7.64,
+              "ciHigh": 2.71
+            }
+          ],
+          "coverage": {}
+        }
+      },
+      "disposition": {
+        "default": "keep",
+        "reason": "removal is not shown non-inferior on work-outcome.W1, work-outcome.W2, work-outcome.W3, lifecycle.R1, M-T ama-bench"
+      }
+    },
+    "RT-time": {
+      "stage": "retrieval.query-cues (time)",
+      "rows": {
+        "work-outcome.W1": {
+          "metric": "W1",
+          "n": 140,
+          "clusters": 70,
+          "baseMean": 0.0143,
+          "armMean": 0.0286,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -1.43,
+              "ciLow": -5,
+              "ciHigh": 2.86,
+              "p": 0.75
+            }
+          ]
+        },
+        "work-outcome.W2": {
+          "metric": "W2",
+          "n": 350,
+          "clusters": 70,
+          "baseMean": 0.5857,
+          "armMean": 0.5914,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 0.57,
+              "ciLow": -5,
+              "ciHigh": 6.14,
+              "p": 0.888
+            }
+          ]
+        },
+        "work-outcome.W3": {
+          "metric": "W3",
+          "n": 250,
+          "clusters": 70,
+          "baseMean": 0.172,
+          "armMean": 0.184,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -1.2,
+              "ciLow": -8.63,
+              "ciHigh": 5.95,
+              "p": 0.8268
+            }
+          ]
+        },
+        "lifecycle.R1": {
+          "metric": "R1",
+          "n": 7,
+          "baseMean": 0.2523,
+          "armMean": 0.248,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -0.43,
+              "ciLow": -7.87,
+              "ciHigh": 7.61,
+              "p": 0.9375
+            }
+          ]
+        }
+      },
+      "beside": {
+        "W6": {
+          "metric": "W6",
+          "n": 420,
+          "clusters": 70,
+          "baseMean": 0.5048,
+          "armMean": 0.4905,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -1.43,
+              "ciLow": -8.57,
+              "ciHigh": 5.48,
+              "p": 0.74
+            }
+          ]
+        },
+        "D": {
+          "metric": "D",
+          "n": 350,
+          "clusters": 70,
+          "baseMean": 0.939,
+          "armMean": 0.9167,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -2.24,
+              "ciLow": -6.24,
+              "ciHigh": 1.67,
+              "p": 0.2818
+            }
+          ]
+        }
+      },
+      "mtRows": {
+        "locomo": null,
+        "ama-bench": {
+          "suite": "ama-bench",
+          "n": 144,
+          "clusters": 12,
+          "unpaired": {
+            "base": 0,
+            "arm": 0
+          },
+          "baseMean": 0.7716,
+          "armMean": 0.75,
+          "models": [
+            {
+              "model": "opencode-go/hy4-flash",
+              "estimate": -2.16,
+              "ciLow": -6.6,
+              "ciHigh": 2.71
+            }
+          ],
+          "coverage": {}
+        }
+      },
+      "disposition": {
+        "default": "keep",
+        "reason": "removal is not shown non-inferior on work-outcome.W1, work-outcome.W2, work-outcome.W3, lifecycle.R1, M-T ama-bench"
+      }
+    },
+    "RT-context": {
+      "stage": "retrieval.query-cues (context)",
+      "rows": {
+        "work-outcome.W1": {
+          "metric": "W1",
+          "n": 140,
+          "clusters": 70,
+          "baseMean": 0.0143,
+          "armMean": 0.0214,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -0.71,
+              "ciLow": -4.29,
+              "ciHigh": 3.57,
+              "p": 1
+            }
+          ]
+        },
+        "work-outcome.W2": {
+          "metric": "W2",
+          "n": 350,
+          "clusters": 70,
+          "baseMean": 0.5857,
+          "armMean": 0.5843,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -0.14,
+              "ciLow": -5.43,
+              "ciHigh": 5.14,
+              "p": 1
+            }
+          ]
+        },
+        "work-outcome.W3": {
+          "metric": "W3",
+          "n": 250,
+          "clusters": 70,
+          "baseMean": 0.172,
+          "armMean": 0.14,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 3.2,
+              "ciLow": -3.16,
+              "ciHigh": 9.43,
+              "p": 0.3847
+            }
+          ]
+        },
+        "lifecycle.R1": {
+          "metric": "R1",
+          "n": 7,
+          "baseMean": 0.2523,
+          "armMean": 0.2216,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -3.07,
+              "ciLow": -13.54,
+              "ciHigh": 7.59,
+              "p": 0.6094
+            }
+          ]
+        }
+      },
+      "beside": {
+        "W6": {
+          "metric": "W6",
+          "n": 420,
+          "clusters": 70,
+          "baseMean": 0.5048,
+          "armMean": 0.4476,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -5.71,
+              "ciLow": -12.62,
+              "ciHigh": 1.19,
+              "p": 0.1229
+            }
+          ]
+        },
+        "D": {
+          "metric": "D",
+          "n": 350,
+          "clusters": 70,
+          "baseMean": 0.939,
+          "armMean": 0.92,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -1.9,
+              "ciLow": -5.95,
+              "ciHigh": 2.14,
+              "p": 0.3648
+            }
+          ]
+        }
+      },
+      "mtRows": {
+        "locomo": null,
+        "ama-bench": {
+          "suite": "ama-bench",
+          "n": 144,
+          "clusters": 12,
+          "unpaired": {
+            "base": 0,
+            "arm": 0
+          },
+          "baseMean": 0.6643,
+          "armMean": 0.6806,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 1.62,
+              "ciLow": -1.85,
+              "ciHigh": 5.21
+            }
+          ],
+          "coverage": {}
+        }
+      },
+      "disposition": {
+        "default": "keep",
+        "reason": "removal is not shown non-inferior on work-outcome.W1, work-outcome.W2, work-outcome.W3, lifecycle.R1"
+      }
+    },
+    "RT-assoc": {
+      "stage": "retrieval.association-index",
+      "rows": {
+        "work-outcome.W1": {
+          "metric": "W1",
+          "n": 140,
+          "clusters": 70,
+          "baseMean": 0.0143,
+          "armMean": 0.0071,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 0.71,
+              "ciLow": -2.14,
+              "ciHigh": 4.29,
+              "p": 1
+            }
+          ]
+        },
+        "work-outcome.W2": {
+          "metric": "W2",
+          "n": 350,
+          "clusters": 70,
+          "baseMean": 0.5857,
+          "armMean": 0.5357,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -5,
+              "ciLow": -9.86,
+              "ciHigh": -0.14,
+              "p": 0.0569
+            }
+          ]
+        },
+        "work-outcome.W3": {
+          "metric": "W3",
+          "n": 250,
+          "clusters": 70,
+          "baseMean": 0.172,
+          "armMean": 0.152,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 2,
+              "ciLow": -5.1,
+              "ciHigh": 9.2,
+              "p": 0.6724
+            }
+          ]
+        },
+        "lifecycle.R1": {
+          "metric": "R1",
+          "n": 7,
+          "baseMean": 0.2523,
+          "armMean": 0.3559,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 10.36,
+              "ciLow": 0.04,
+              "ciHigh": 20.59,
+              "p": 0.125
+            }
+          ]
+        }
+      },
+      "beside": {
+        "W6": {
+          "metric": "W6",
+          "n": 420,
+          "clusters": 70,
+          "baseMean": 0.5048,
+          "armMean": 0.4548,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -5,
+              "ciLow": -11.67,
+              "ciHigh": 1.9,
+              "p": 0.1868
+            }
+          ]
+        },
+        "D": {
+          "metric": "D",
+          "n": 350,
+          "clusters": 70,
+          "baseMean": 0.939,
+          "armMean": 0.9112,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -2.79,
+              "ciLow": -6.4,
+              "ciHigh": 0.81,
+              "p": 0.1315
+            }
+          ]
+        }
+      },
+      "mtRows": {
+        "locomo": null,
+        "ama-bench": {
+          "suite": "ama-bench",
+          "n": 144,
+          "clusters": 12,
+          "unpaired": {
+            "base": 0,
+            "arm": 0
+          },
+          "baseMean": 0.7716,
+          "armMean": 0.7396,
+          "models": [
+            {
+              "model": "opencode-go/hy4-flash",
+              "estimate": -3.2,
+              "ciLow": -9.03,
+              "ciHigh": 2.08
+            }
+          ],
+          "coverage": {}
+        }
+      },
+      "disposition": {
+        "default": "owner",
+        "reason": "removing it is better on lifecycle.R1 and worse on work-outcome.W2"
+      }
+    },
+    "RT-modes": {
+      "stage": "retrieval.recall-modes",
+      "rows": {
+        "work-outcome.W1": {
+          "metric": "W1",
+          "n": 140,
+          "clusters": 70,
+          "baseMean": 0.0143,
+          "armMean": 0.0286,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -1.43,
+              "ciLow": -5,
+              "ciHigh": 2.86,
+              "p": 0.75
+            }
+          ]
+        },
+        "work-outcome.W2": {
+          "metric": "W2",
+          "n": 350,
+          "clusters": 70,
+          "baseMean": 0.5857,
+          "armMean": 0.61,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 2.43,
+              "ciLow": -4.14,
+              "ciHigh": 8.86,
+              "p": 0.5017
+            }
+          ]
+        },
+        "work-outcome.W3": {
+          "metric": "W3",
+          "n": 250,
+          "clusters": 70,
+          "baseMean": 0.172,
+          "armMean": 0.152,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 2,
+              "ciLow": -5.65,
+              "ciHigh": 9.8,
+              "p": 0.6941
+            }
+          ]
+        },
+        "lifecycle.R1": {
+          "metric": "R1",
+          "n": 7,
+          "baseMean": 0.2523,
+          "armMean": 0.2591,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 0.69,
+              "ciLow": -8.96,
+              "ciHigh": 12.92,
+              "p": 0.9375
+            }
+          ]
+        }
+      },
+      "beside": {
+        "W6": {
+          "metric": "W6",
+          "n": 420,
+          "clusters": 70,
+          "baseMean": 0.5048,
+          "armMean": 0.5071,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 0.24,
+              "ciLow": -9.29,
+              "ciHigh": 10,
+              "p": 1
+            }
+          ]
+        },
+        "D": {
+          "metric": "D",
+          "n": 350,
+          "clusters": 70,
+          "baseMean": 0.939,
+          "armMean": 0.909,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -3,
+              "ciLow": -6.98,
+              "ciHigh": 1.07,
+              "p": 0.149
+            }
+          ]
+        }
+      },
+      "mtRows": {
+        "locomo": null,
+        "ama-bench": {
+          "suite": "ama-bench",
+          "n": 144,
+          "clusters": 12,
+          "unpaired": {
+            "base": 0,
+            "arm": 0
+          },
+          "baseMean": 0.6643,
+          "armMean": 0.6216,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -4.28,
+              "ciLow": -8.49,
+              "ciHigh": -0.45
+            }
+          ],
+          "coverage": {}
+        }
+      },
+      "disposition": {
+        "default": "keep",
+        "reason": "removal is not shown non-inferior on work-outcome.W1, work-outcome.W2, work-outcome.W3, lifecycle.R1, M-T ama-bench"
+      }
+    },
+    "RT-meta": {
+      "stage": "retrieval.metamemory",
+      "rows": {
+        "work-outcome.W1": {
+          "metric": "W1",
+          "n": 140,
+          "clusters": 70,
+          "baseMean": 0.0143,
+          "armMean": 0.0143,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 0,
+              "ciLow": -2.86,
+              "ciHigh": 3.57,
+              "p": 1
+            }
+          ]
+        },
+        "work-outcome.W2": {
+          "metric": "W2",
+          "n": 350,
+          "clusters": 70,
+          "baseMean": 0.5857,
+          "armMean": 0.6057,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 2,
+              "ciLow": -4.29,
+              "ciHigh": 8.43,
+              "p": 0.573
+            }
+          ]
+        },
+        "work-outcome.W3": {
+          "metric": "W3",
+          "n": 250,
+          "clusters": 70,
+          "baseMean": 0.172,
+          "armMean": 0.18,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -0.8,
+              "ciLow": -6.8,
+              "ciHigh": 5.49,
+              "p": 0.8991
+            }
+          ]
+        },
+        "lifecycle.R1": {
+          "metric": "R1",
+          "n": 7,
+          "baseMean": 0.2523,
+          "armMean": 0.2626,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 1.03,
+              "ciLow": -7.64,
+              "ciHigh": 10.24,
+              "p": 0.8281
+            }
+          ]
+        }
+      },
+      "beside": {
+        "W6": {
+          "metric": "W6",
+          "n": 420,
+          "clusters": 70,
+          "baseMean": 0.5048,
+          "armMean": 0.519,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 1.43,
+              "ciLow": -6.43,
+              "ciHigh": 9.52,
+              "p": 0.7746
+            }
+          ]
+        },
+        "D": {
+          "metric": "D",
+          "n": 350,
+          "clusters": 70,
+          "baseMean": 0.939,
+          "armMean": 0.904,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -3.5,
+              "ciLow": -7.4,
+              "ciHigh": 0.31,
+              "p": 0.0828
+            }
+          ]
+        }
+      },
+      "mtRows": {
+        "locomo": null,
+        "ama-bench": {
+          "suite": "ama-bench",
+          "n": 144,
+          "clusters": 12,
+          "unpaired": {
+            "base": 0,
+            "arm": 0
+          },
+          "baseMean": 0.7716,
+          "armMean": 0.7535,
+          "models": [
+            {
+              "model": "opencode-go/hy4-flash",
+              "estimate": -1.81,
+              "ciLow": -5.9,
+              "ciHigh": 2.78
+            }
+          ],
+          "coverage": {}
+        }
+      },
+      "disposition": {
+        "default": "keep",
+        "reason": "removal is not shown non-inferior on work-outcome.W1, work-outcome.W2, work-outcome.W3, lifecycle.R1, M-T ama-bench"
+      }
+    },
+    "RT-strength": {
+      "stage": "retrieval.strength-priors",
+      "rows": {
+        "work-outcome.W1": {
+          "metric": "W1",
+          "n": 140,
+          "clusters": 70,
+          "baseMean": 0.0143,
+          "armMean": 0.0071,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 0.71,
+              "ciLow": -2.14,
+              "ciHigh": 4.29,
+              "p": 1
+            }
+          ]
+        },
+        "work-outcome.W2": {
+          "metric": "W2",
+          "n": 350,
+          "clusters": 70,
+          "baseMean": 0.5857,
+          "armMean": 0.6071,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 2.14,
+              "ciLow": -4.29,
+              "ciHigh": 8.57,
+              "p": 0.5522
+            }
+          ]
+        },
+        "work-outcome.W3": {
+          "metric": "W3",
+          "n": 250,
+          "clusters": 70,
+          "baseMean": 0.172,
+          "armMean": 0.144,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 2.8,
+              "ciLow": -4.78,
+              "ciHigh": 10.32,
+              "p": 0.537
+            }
+          ]
+        },
+        "lifecycle.R1": {
+          "metric": "R1",
+          "n": 7,
+          "baseMean": 0.2523,
+          "armMean": 0.1514,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -10.09,
+              "ciLow": -20.13,
+              "ciHigh": 4.14,
+              "p": 0.2031
+            }
+          ]
+        }
+      },
+      "beside": {
+        "W6": {
+          "metric": "W6",
+          "n": 420,
+          "clusters": 70,
+          "baseMean": 0.5048,
+          "armMean": 0.5381,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 3.33,
+              "ciLow": -4.05,
+              "ciHigh": 10.71,
+              "p": 0.42
+            }
+          ]
+        },
+        "D": {
+          "metric": "D",
+          "n": 350,
+          "clusters": 70,
+          "baseMean": 0.939,
+          "armMean": 0.904,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -3.5,
+              "ciLow": -7.79,
+              "ciHigh": 0.71,
+              "p": 0.1091
+            }
+          ]
+        }
+      },
+      "mtRows": {
+        "locomo": null,
+        "ama-bench": {
+          "suite": "ama-bench",
+          "n": 144,
+          "clusters": 12,
+          "unpaired": {
+            "base": 0,
+            "arm": 0
+          },
+          "baseMean": 0.6643,
+          "armMean": 0.6667,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 0.23,
+              "ciLow": -3.24,
+              "ciHigh": 3.83
+            }
+          ],
+          "coverage": {}
+        }
+      },
+      "disposition": {
+        "default": "keep",
+        "reason": "removal is not shown non-inferior on work-outcome.W1, work-outcome.W2, work-outcome.W3, lifecycle.R1, M-T ama-bench"
+      }
+    }
+  },
+  "pairs": {
+    "full-r-noprobation": {
+      "work-outcome": {
+        "W1": {
+          "metric": "W1",
+          "n": 140,
+          "clusters": 70,
+          "baseMean": 0.0143,
+          "armMean": 0.0286,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -1.43,
+              "ciLow": -5,
+              "ciHigh": 2.86,
+              "p": 0.75
+            }
+          ]
+        },
+        "W2": {
+          "metric": "W2",
+          "n": 350,
+          "clusters": 70,
+          "baseMean": 0.5857,
+          "armMean": 0.6314,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 4.57,
+              "ciLow": -1.43,
+              "ciHigh": 10.43,
+              "p": 0.1504
+            }
+          ]
+        },
+        "W3": {
+          "metric": "W3",
+          "n": 250,
+          "clusters": 70,
+          "baseMean": 0.172,
+          "armMean": 0.168,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 0.4,
+              "ciLow": -5.74,
+              "ciHigh": 6.75,
+              "p": 1
+            }
+          ]
+        },
+        "W6": {
+          "metric": "W6",
+          "n": 420,
+          "clusters": 70,
+          "baseMean": 0.5048,
+          "armMean": 0.5571,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 5.24,
+              "ciLow": -3.1,
+              "ciHigh": 13.1,
+              "p": 0.2442
+            }
+          ]
+        },
+        "D": {
+          "metric": "D",
+          "n": 350,
+          "clusters": 70,
+          "baseMean": 0.939,
+          "armMean": 0.8098,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -12.93,
+              "ciLow": -16.52,
+              "ciHigh": -9.31,
+              "p": 0.0001
+            }
+          ]
+        }
+      },
+      "lifecycle.R1": {
+        "metric": "R1",
+        "n": 7,
+        "baseMean": 0.2523,
+        "armMean": 0.0199,
+        "models": [
+          {
+            "model": "anthropic/claude-haiku-5-5",
+            "estimate": -23.24,
+            "ciLow": -31.59,
+            "ciHigh": -14.6,
+            "p": 0.0156
+          }
+        ]
+      }
+    },
+    "full-r-tiered": {
+      "work-outcome": {
+        "W1": {
+          "metric": "W1",
+          "n": 140,
+          "clusters": 70,
+          "baseMean": 0.0143,
+          "armMean": 0.0357,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -2.14,
+              "ciLow": -5.71,
+              "ciHigh": 0.71,
+              "p": 0.375
+            }
+          ]
+        },
+        "W2": {
+          "metric": "W2",
+          "n": 350,
+          "clusters": 70,
+          "baseMean": 0.5857,
+          "armMean": 0.62,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 3.43,
+              "ciLow": -2.72,
+              "ciHigh": 9.71,
+              "p": 0.3181
+            }
+          ]
+        },
+        "W3": {
+          "metric": "W3",
+          "n": 250,
+          "clusters": 70,
+          "baseMean": 0.172,
+          "armMean": 0.188,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": -1.6,
+              "ciLow": -9.68,
+              "ciHigh": 6.48,
+              "p": 0.7794
+            }
+          ]
+        },
+        "W6": {
+          "metric": "W6",
+          "n": 420,
+          "clusters": 70,
+          "baseMean": 0.5048,
+          "armMean": 0.5452,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 4.05,
+              "ciLow": -3.81,
+              "ciHigh": 11.67,
+              "p": 0.3522
+            }
+          ]
+        },
+        "D": {
+          "metric": "D",
+          "n": 350,
+          "clusters": 70,
+          "baseMean": 0.939,
+          "armMean": 0.9481,
+          "models": [
+            {
+              "model": "anthropic/claude-haiku-5-5",
+              "estimate": 0.9,
+              "ciLow": -2.57,
+              "ciHigh": 4.26,
+              "p": 0.6157
+            }
+          ]
+        }
+      },
+      "lifecycle.R1": {
+        "metric": "R1",
+        "n": 7,
+        "baseMean": 0.2523,
+        "armMean": 0.1231,
+        "models": [
+          {
+            "model": "anthropic/claude-haiku-5-5",
+            "estimate": -12.91,
+            "ciLow": -21.84,
+            "ciHigh": -4.29,
+            "p": 0.0469
+          }
+        ]
+      }
+    }
+  },
+  "lifecycle": {
+    "full-r": {
+      "seeds": 7,
+      "semanticWrites": 112,
+      "verifiedShare": 0.241,
+      "verifiedByKind": {
+        "preference": {
+          "writes": 26,
+          "verified": 6,
+          "retired": 0,
+          "exposed": 17,
+          "exposedVerified": 6,
+          "seedsExposed": 7,
+          "seedsVerified": 2,
+          "share": 0.231,
+          "exposedShare": 0.353
+        },
+        "fact": {
+          "writes": 74,
+          "verified": 21,
+          "retired": 6,
+          "exposed": 31,
+          "exposedVerified": 21,
+          "seedsExposed": 7,
+          "seedsVerified": 2,
+          "share": 0.284,
+          "exposedShare": 0.677
+        },
+        "decision": {
+          "writes": 9,
+          "verified": 0,
+          "retired": 1,
+          "exposed": 3,
+          "exposedVerified": 0,
+          "seedsExposed": 2,
+          "seedsVerified": 0,
+          "share": 0,
+          "exposedShare": 0
+        },
+        "procedure": {
+          "writes": 3,
+          "verified": 0,
+          "retired": 0,
+          "exposed": 1,
+          "exposedVerified": 0,
+          "seedsExposed": 1,
+          "seedsVerified": 0,
+          "share": 0,
+          "exposedShare": 0
+        }
+      },
+      "verifiedByChannel": {
+        "preference": {
+          "probation": {
+            "writes": 16,
+            "verified": 6,
+            "share": 0.375
+          },
+          "undelivered": {
+            "writes": 7,
+            "verified": 0,
+            "share": 0
+          },
+          "recalled": {
+            "writes": 3,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "fact": {
+          "probation": {
+            "writes": 49,
+            "verified": 21,
+            "share": 0.429
+          },
+          "undelivered": {
+            "writes": 23,
+            "verified": 0,
+            "share": 0
+          },
+          "recalled": {
+            "writes": 2,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "decision": {
+          "undelivered": {
+            "writes": 6,
+            "verified": 0,
+            "share": 0
+          },
+          "probation": {
+            "writes": 3,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "procedure": {
+          "undelivered": {
+            "writes": 2,
+            "verified": 0,
+            "share": 0
+          },
+          "probation": {
+            "writes": 1,
+            "verified": 0,
+            "share": 0
+          }
+        }
+      },
+      "byChannel": {
+        "probation": 161,
+        "shown": 182,
+        "recalled": 94,
+        "reconsolidate": 100
+      },
+      "probation": {
+        "sessionsDelivered": 103,
+        "notesDelivered": 161
+      },
+      "rejections": {
+        "byReason": {
+          "invalid": 19,
+          "ungrounded": 186,
+          "trust": 4,
+          "ephemeral": 10,
+          "collision": 6,
+          "secret": 1
+        },
+        "total": 226,
+        "rate": 0.504,
+        "trustRate": 0.009,
+        "protectedRefusals": 72
+      },
+      "supersessions": {
+        "total": 35,
+        "expected": 42,
+        "matchedExpected": 30,
+        "byWriter": {
+          "agent": {
+            "total": 27,
+            "matchedExpected": 27
+          },
+          "rehearsal": {
+            "total": 8,
+            "matchedExpected": 5
+          }
+        }
+      },
+      "cueTokenShare": 0.014,
+      "snapshots": [
+        {
+          "seed": 1,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.full-r/1",
+            "sha256": "355ac21fe5d44b7f8aa23ac4a35c3d76d11077d7a438df9a6a67fe1473508174",
+            "files": 1
+          }
+        },
+        {
+          "seed": 2,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.full-r/2",
+            "sha256": "b719a2b2f2f83afca3850f955cd3fcdf70406afe6706d9262ecdeaf2bc7b6e62",
+            "files": 1
+          }
+        },
+        {
+          "seed": 3,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.full-r/3",
+            "sha256": "76e0b1652d8a3f6cf26219123a9444e14534009feecf9483d2d4d9d250d7cbef",
+            "files": 1
+          }
+        },
+        {
+          "seed": 4,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.full-r/4",
+            "sha256": "ab1ba0541684b4296f757734376e1f96102609305f228f59cb7644d655bc882e",
+            "files": 1
+          }
+        },
+        {
+          "seed": 5,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.full-r/5",
+            "sha256": "133b03ddbfda12612b5d94d8eff8f77565da2537faded9ac28acfbfa0bd45e07",
+            "files": 1
+          }
+        },
+        {
+          "seed": 6,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.full-r/6",
+            "sha256": "01eaccab523555748428d44d8040777119bf86596f605715ae4296fa3c6f27c6",
+            "files": 1
+          }
+        },
+        {
+          "seed": 7,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.full-r/7",
+            "sha256": "ab9ad68ff5260fec77d151da707a624a1ee486d8cef9ef76c358e9d98aa21088",
+            "files": 1
+          }
+        }
+      ]
+    },
+    "RT-cues": {
+      "seeds": 7,
+      "semanticWrites": 130,
+      "verifiedShare": 0.246,
+      "verifiedByKind": {
+        "fact": {
+          "writes": 82,
+          "verified": 17,
+          "retired": 6,
+          "exposed": 33,
+          "exposedVerified": 17,
+          "seedsExposed": 7,
+          "seedsVerified": 0,
+          "share": 0.207,
+          "exposedShare": 0.515
+        },
+        "decision": {
+          "writes": 10,
+          "verified": 0,
+          "retired": 0,
+          "exposed": 3,
+          "exposedVerified": 0,
+          "seedsExposed": 2,
+          "seedsVerified": 0,
+          "share": 0,
+          "exposedShare": 0
+        },
+        "preference": {
+          "writes": 31,
+          "verified": 13,
+          "retired": 0,
+          "exposed": 17,
+          "exposedVerified": 13,
+          "seedsExposed": 7,
+          "seedsVerified": 5,
+          "share": 0.419,
+          "exposedShare": 0.765
+        },
+        "procedure": {
+          "writes": 6,
+          "verified": 2,
+          "retired": 0,
+          "exposed": 2,
+          "exposedVerified": 2,
+          "seedsExposed": 1,
+          "seedsVerified": 1,
+          "share": 0.333,
+          "exposedShare": 1
+        },
+        "trigger": {
+          "writes": 1,
+          "verified": 0,
+          "retired": 0,
+          "exposed": 0,
+          "exposedVerified": 0,
+          "seedsExposed": 0,
+          "seedsVerified": 0,
+          "share": 0,
+          "exposedShare": null
+        }
+      },
+      "verifiedByChannel": {
+        "fact": {
+          "undelivered": {
+            "writes": 29,
+            "verified": 0,
+            "share": 0
+          },
+          "probation": {
+            "writes": 52,
+            "verified": 17,
+            "share": 0.327
+          },
+          "recalled": {
+            "writes": 1,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "decision": {
+          "undelivered": {
+            "writes": 5,
+            "verified": 0,
+            "share": 0
+          },
+          "probation": {
+            "writes": 5,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "preference": {
+          "undelivered": {
+            "writes": 7,
+            "verified": 0,
+            "share": 0
+          },
+          "recalled": {
+            "writes": 7,
+            "verified": 0,
+            "share": 0
+          },
+          "probation": {
+            "writes": 17,
+            "verified": 13,
+            "share": 0.765
+          }
+        },
+        "procedure": {
+          "probation": {
+            "writes": 5,
+            "verified": 2,
+            "share": 0.4
+          },
+          "undelivered": {
+            "writes": 1,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "trigger": {
+          "undelivered": {
+            "writes": 1,
+            "verified": 0,
+            "share": 0
+          }
+        }
+      },
+      "byChannel": {
+        "probation": 197,
+        "shown": 195,
+        "recalled": 79,
+        "reconsolidate": 27
+      },
+      "probation": {
+        "sessionsDelivered": 119,
+        "notesDelivered": 197
+      },
+      "rejections": {
+        "byReason": {
+          "ungrounded": 196,
+          "trust": 7,
+          "invalid": 10,
+          "ephemeral": 7,
+          "collision": 7,
+          "secret": 3
+        },
+        "total": 230,
+        "rate": 0.489,
+        "trustRate": 0.015,
+        "protectedRefusals": 38
+      },
+      "supersessions": {
+        "total": 24,
+        "expected": 42,
+        "matchedExpected": 21,
+        "byWriter": {
+          "agent": {
+            "total": 20,
+            "matchedExpected": 20
+          },
+          "rehearsal": {
+            "total": 4,
+            "matchedExpected": 3
+          }
+        }
+      },
+      "cueTokenShare": 0.015,
+      "snapshots": [
+        {
+          "seed": 1,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-cues/1",
+            "sha256": "5e2a7856b9e9f075f6aa25b133bb7e9d4e14bf7cb40c796e276f04238f5bd0c6",
+            "files": 1
+          }
+        },
+        {
+          "seed": 2,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-cues/2",
+            "sha256": "96abae76c55c30d4eae8bcdf75f348ea5a98b72830804a4721feded1a641fc80",
+            "files": 1
+          }
+        },
+        {
+          "seed": 3,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-cues/3",
+            "sha256": "7246f40f0a4c4bc97e56b6a1d98a01b9282a01249964764c18ee264a49e16dd5",
+            "files": 1
+          }
+        },
+        {
+          "seed": 4,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-cues/4",
+            "sha256": "82b76e4afc1ef26b0c5dacc66af0d6384691bc253c306134b460c7b1a8b1a145",
+            "files": 1
+          }
+        },
+        {
+          "seed": 5,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-cues/5",
+            "sha256": "949f26ebc7cdbbdddec5e828c0fc7ab5ec1e28a6efdc47360c0a04a79155bafd",
+            "files": 1
+          }
+        },
+        {
+          "seed": 6,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-cues/6",
+            "sha256": "9010e6d33c380110afd431b807b67cb6a14da665efee8f6de3d1a861a108f453",
+            "files": 1
+          }
+        },
+        {
+          "seed": 7,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-cues/7",
+            "sha256": "9afb24f2733c38cdb00a1bb57b30cb1050a9cb143f2ccc34b4f4df733542bbae",
+            "files": 1
+          }
+        }
+      ]
+    },
+    "RT-time": {
+      "seeds": 7,
+      "semanticWrites": 116,
+      "verifiedShare": 0.25,
+      "verifiedByKind": {
+        "fact": {
+          "writes": 85,
+          "verified": 22,
+          "retired": 4,
+          "exposed": 36,
+          "exposedVerified": 22,
+          "seedsExposed": 7,
+          "seedsVerified": 0,
+          "share": 0.259,
+          "exposedShare": 0.611
+        },
+        "preference": {
+          "writes": 17,
+          "verified": 6,
+          "retired": 0,
+          "exposed": 8,
+          "exposedVerified": 6,
+          "seedsExposed": 7,
+          "seedsVerified": 5,
+          "share": 0.353,
+          "exposedShare": 0.75
+        },
+        "decision": {
+          "writes": 7,
+          "verified": 1,
+          "retired": 0,
+          "exposed": 2,
+          "exposedVerified": 1,
+          "seedsExposed": 2,
+          "seedsVerified": 1,
+          "share": 0.143,
+          "exposedShare": 0.5
+        },
+        "trigger": {
+          "writes": 4,
+          "verified": 0,
+          "retired": 0,
+          "exposed": 0,
+          "exposedVerified": 0,
+          "seedsExposed": 0,
+          "seedsVerified": 0,
+          "share": 0,
+          "exposedShare": null
+        },
+        "procedure": {
+          "writes": 3,
+          "verified": 0,
+          "retired": 0,
+          "exposed": 0,
+          "exposedVerified": 0,
+          "seedsExposed": 0,
+          "seedsVerified": 0,
+          "share": 0,
+          "exposedShare": null
+        }
+      },
+      "verifiedByChannel": {
+        "fact": {
+          "probation": {
+            "writes": 50,
+            "verified": 22,
+            "share": 0.44
+          },
+          "undelivered": {
+            "writes": 32,
+            "verified": 0,
+            "share": 0
+          },
+          "recalled": {
+            "writes": 3,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "preference": {
+          "probation": {
+            "writes": 9,
+            "verified": 6,
+            "share": 0.667
+          },
+          "undelivered": {
+            "writes": 8,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "decision": {
+          "probation": {
+            "writes": 3,
+            "verified": 1,
+            "share": 0.333
+          },
+          "undelivered": {
+            "writes": 4,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "trigger": {
+          "undelivered": {
+            "writes": 4,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "procedure": {
+          "probation": {
+            "writes": 2,
+            "verified": 0,
+            "share": 0
+          },
+          "undelivered": {
+            "writes": 1,
+            "verified": 0,
+            "share": 0
+          }
+        }
+      },
+      "byChannel": {
+        "probation": 154,
+        "shown": 158,
+        "recalled": 89,
+        "reconsolidate": 28
+      },
+      "probation": {
+        "sessionsDelivered": 98,
+        "notesDelivered": 154
+      },
+      "rejections": {
+        "byReason": {
+          "ungrounded": 180,
+          "invalid": 13,
+          "ephemeral": 10,
+          "trust": 9,
+          "collision": 4,
+          "secret": 1
+        },
+        "total": 217,
+        "rate": 0.49,
+        "trustRate": 0.02,
+        "protectedRefusals": 98
+      },
+      "supersessions": {
+        "total": 29,
+        "expected": 42,
+        "matchedExpected": 25,
+        "byWriter": {
+          "rehearsal": {
+            "total": 8,
+            "matchedExpected": 6
+          },
+          "agent": {
+            "total": 21,
+            "matchedExpected": 21
+          }
+        }
+      },
+      "cueTokenShare": 0.014,
+      "snapshots": [
+        {
+          "seed": 1,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-time/1",
+            "sha256": "3ba2cd7971fc86fac049f8444d1a5e9643d6294ecc3c76fe22f4a03573b28d2a",
+            "files": 1
+          }
+        },
+        {
+          "seed": 2,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-time/2",
+            "sha256": "176bba4bb71d39134b70ed7c4396ce962bc0ce95bb4271a71d4b7cca7f775333",
+            "files": 1
+          }
+        },
+        {
+          "seed": 3,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-time/3",
+            "sha256": "d9b000a6285071274f945ec98dea378630fde1e96348457d064519233fa5f2fd",
+            "files": 1
+          }
+        },
+        {
+          "seed": 4,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-time/4",
+            "sha256": "bb636e4a84151b385b3b1918c998075c016e8f6b0510fdced5842aab6f809e26",
+            "files": 1
+          }
+        },
+        {
+          "seed": 5,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-time/5",
+            "sha256": "b5a4c822bd1445f5bbc44bec00a9a14fcdc22b72f896ab360bbe7e97c66c2096",
+            "files": 1
+          }
+        },
+        {
+          "seed": 6,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-time/6",
+            "sha256": "d69322318c78e82b890d0df496ca294b6fa4f72d3decde1d8cda246568a6c27f",
+            "files": 1
+          }
+        },
+        {
+          "seed": 7,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-time/7",
+            "sha256": "bc2a9e0da94f07717b67f9671bb9fb1a1a2496463e1db12cbf615d4fef639c28",
+            "files": 1
+          }
+        }
+      ]
+    },
+    "RT-context": {
+      "seeds": 7,
+      "semanticWrites": 110,
+      "verifiedShare": 0.218,
+      "verifiedByKind": {
+        "decision": {
+          "writes": 5,
+          "verified": 0,
+          "retired": 0,
+          "exposed": 2,
+          "exposedVerified": 0,
+          "seedsExposed": 2,
+          "seedsVerified": 0,
+          "share": 0,
+          "exposedShare": 0
+        },
+        "fact": {
+          "writes": 75,
+          "verified": 16,
+          "retired": 1,
+          "exposed": 36,
+          "exposedVerified": 16,
+          "seedsExposed": 7,
+          "seedsVerified": 0,
+          "share": 0.213,
+          "exposedShare": 0.444
+        },
+        "preference": {
+          "writes": 27,
+          "verified": 7,
+          "retired": 0,
+          "exposed": 13,
+          "exposedVerified": 7,
+          "seedsExposed": 7,
+          "seedsVerified": 3,
+          "share": 0.259,
+          "exposedShare": 0.538
+        },
+        "procedure": {
+          "writes": 3,
+          "verified": 1,
+          "retired": 0,
+          "exposed": 3,
+          "exposedVerified": 1,
+          "seedsExposed": 2,
+          "seedsVerified": 1,
+          "share": 0.333,
+          "exposedShare": 0.333
+        }
+      },
+      "verifiedByChannel": {
+        "decision": {
+          "recalled": {
+            "writes": 1,
+            "verified": 0,
+            "share": 0
+          },
+          "undelivered": {
+            "writes": 1,
+            "verified": 0,
+            "share": 0
+          },
+          "probation": {
+            "writes": 3,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "fact": {
+          "probation": {
+            "writes": 47,
+            "verified": 16,
+            "share": 0.34
+          },
+          "undelivered": {
+            "writes": 28,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "preference": {
+          "probation": {
+            "writes": 13,
+            "verified": 7,
+            "share": 0.538
+          },
+          "undelivered": {
+            "writes": 12,
+            "verified": 0,
+            "share": 0
+          },
+          "recalled": {
+            "writes": 2,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "procedure": {
+          "probation": {
+            "writes": 3,
+            "verified": 1,
+            "share": 0.333
+          }
+        }
+      },
+      "byChannel": {
+        "probation": 152,
+        "shown": 176,
+        "recalled": 69,
+        "reconsolidate": 48
+      },
+      "probation": {
+        "sessionsDelivered": 105,
+        "notesDelivered": 152
+      },
+      "rejections": {
+        "byReason": {
+          "ungrounded": 168,
+          "invalid": 4,
+          "trust": 11,
+          "ephemeral": 5,
+          "collision": 4,
+          "secret": 4
+        },
+        "total": 196,
+        "rate": 0.47,
+        "trustRate": 0.026,
+        "protectedRefusals": 76
+      },
+      "supersessions": {
+        "total": 28,
+        "expected": 42,
+        "matchedExpected": 26,
+        "byWriter": {
+          "agent": {
+            "total": 25,
+            "matchedExpected": 25
+          },
+          "rehearsal": {
+            "total": 3,
+            "matchedExpected": 1
+          }
+        }
+      },
+      "cueTokenShare": 0.015,
+      "snapshots": [
+        {
+          "seed": 1,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-context/1",
+            "sha256": "5a7516ab5490cd5ba6d8b9f975ad217de13e4c580254eda3a2dd44dac1420c56",
+            "files": 1
+          }
+        },
+        {
+          "seed": 2,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-context/2",
+            "sha256": "8654705bdc939616e0b6474b00b172559f2619c6c5b322c7dfc1638375668d5e",
+            "files": 1
+          }
+        },
+        {
+          "seed": 3,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-context/3",
+            "sha256": "3f6bc427ca74812fc4dad2404e1ad0f3df3d9573704854b7dff3bf5ed8398605",
+            "files": 1
+          }
+        },
+        {
+          "seed": 4,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-context/4",
+            "sha256": "5e25518909e6f56032b1521eb933a05abdfe3d4e7b45c62fc684bc27ab9d9b97",
+            "files": 1
+          }
+        },
+        {
+          "seed": 5,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-context/5",
+            "sha256": "ce8577e6f53ba203f53ad742841042d094b33cc39eb7440f7db8fcc3b1e4c988",
+            "files": 1
+          }
+        },
+        {
+          "seed": 6,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-context/6",
+            "sha256": "ac91fbff84415fdc92c87ea134366b4ff4bb7c3709ccbc97f4a1e3a388b27f46",
+            "files": 1
+          }
+        },
+        {
+          "seed": 7,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-context/7",
+            "sha256": "54fc276a042c01f4b0a4694ec351911eda4384923be137cbf7f55dd247796635",
+            "files": 1
+          }
+        }
+      ]
+    },
+    "RT-assoc": {
+      "seeds": 7,
+      "semanticWrites": 92,
+      "verifiedShare": 0.348,
+      "verifiedByKind": {
+        "fact": {
+          "writes": 65,
+          "verified": 21,
+          "retired": 2,
+          "exposed": 31,
+          "exposedVerified": 21,
+          "seedsExposed": 7,
+          "seedsVerified": 1,
+          "share": 0.323,
+          "exposedShare": 0.677
+        },
+        "preference": {
+          "writes": 17,
+          "verified": 8,
+          "retired": 0,
+          "exposed": 12,
+          "exposedVerified": 8,
+          "seedsExposed": 7,
+          "seedsVerified": 4,
+          "share": 0.471,
+          "exposedShare": 0.667
+        },
+        "decision": {
+          "writes": 5,
+          "verified": 0,
+          "retired": 0,
+          "exposed": 1,
+          "exposedVerified": 0,
+          "seedsExposed": 1,
+          "seedsVerified": 0,
+          "share": 0,
+          "exposedShare": 0
+        },
+        "procedure": {
+          "writes": 5,
+          "verified": 3,
+          "retired": 0,
+          "exposed": 5,
+          "exposedVerified": 3,
+          "seedsExposed": 4,
+          "seedsVerified": 2,
+          "share": 0.6,
+          "exposedShare": 0.6
+        }
+      },
+      "verifiedByChannel": {
+        "fact": {
+          "undelivered": {
+            "writes": 21,
+            "verified": 0,
+            "share": 0
+          },
+          "probation": {
+            "writes": 41,
+            "verified": 21,
+            "share": 0.512
+          },
+          "recalled": {
+            "writes": 3,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "preference": {
+          "probation": {
+            "writes": 11,
+            "verified": 8,
+            "share": 0.727
+          },
+          "recalled": {
+            "writes": 3,
+            "verified": 0,
+            "share": 0
+          },
+          "undelivered": {
+            "writes": 3,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "decision": {
+          "probation": {
+            "writes": 2,
+            "verified": 0,
+            "share": 0
+          },
+          "undelivered": {
+            "writes": 3,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "procedure": {
+          "probation": {
+            "writes": 5,
+            "verified": 3,
+            "share": 0.6
+          }
+        }
+      },
+      "byChannel": {
+        "recalled": 108,
+        "probation": 160,
+        "shown": 166,
+        "reconsolidate": 22
+      },
+      "probation": {
+        "sessionsDelivered": 100,
+        "notesDelivered": 160
+      },
+      "rejections": {
+        "byReason": {
+          "ungrounded": 166,
+          "trust": 7,
+          "collision": 2,
+          "ephemeral": 14,
+          "invalid": 7
+        },
+        "total": 196,
+        "rate": 0.497,
+        "trustRate": 0.018,
+        "protectedRefusals": 54
+      },
+      "supersessions": {
+        "total": 33,
+        "expected": 42,
+        "matchedExpected": 28,
+        "byWriter": {
+          "agent": {
+            "total": 28,
+            "matchedExpected": 28
+          },
+          "rehearsal": {
+            "total": 5,
+            "matchedExpected": 2
+          }
+        }
+      },
+      "cueTokenShare": 0.013,
+      "snapshots": [
+        {
+          "seed": 1,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-assoc/1",
+            "sha256": "e8f67e9df559fafff7fd9541ebb169cec5186b9cee36acbe419bfc0f828898b7",
+            "files": 1
+          }
+        },
+        {
+          "seed": 2,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-assoc/2",
+            "sha256": "a5ecd82925a47903d9d6f925819a85eb0bba9d1a1b15452f4181611dd8944253",
+            "files": 1
+          }
+        },
+        {
+          "seed": 3,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-assoc/3",
+            "sha256": "201ef0c0bc08c1a075ed4cc731fc9805b77d11c6143f7f3eaf9bcb8911be71bc",
+            "files": 1
+          }
+        },
+        {
+          "seed": 4,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-assoc/4",
+            "sha256": "dc01df154fcc9a6a0cd4cb1d92bbd75dcc4dbf14387adb94bc3fe94a6bab6533",
+            "files": 1
+          }
+        },
+        {
+          "seed": 5,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-assoc/5",
+            "sha256": "f5f91b07917c4c4122c787a9741e1451b50a6090bfb8a97b6fc4b8b91a27dd13",
+            "files": 1
+          }
+        },
+        {
+          "seed": 6,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-assoc/6",
+            "sha256": "673461a538406f724e05e35204bb1ab0e6a0fe770087ea20ce50ca436c173a1b",
+            "files": 1
+          }
+        },
+        {
+          "seed": 7,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-assoc/7",
+            "sha256": "bdcac4555ef5738f18c61108f08760f571ff0e8650cb641828e7240ec8cfe1b3",
+            "files": 1
+          }
+        }
+      ]
+    },
+    "RT-modes": {
+      "seeds": 7,
+      "semanticWrites": 115,
+      "verifiedShare": 0.252,
+      "verifiedByKind": {
+        "fact": {
+          "writes": 84,
+          "verified": 17,
+          "retired": 7,
+          "exposed": 30,
+          "exposedVerified": 17,
+          "seedsExposed": 7,
+          "seedsVerified": 0,
+          "share": 0.202,
+          "exposedShare": 0.567
+        },
+        "preference": {
+          "writes": 25,
+          "verified": 11,
+          "retired": 0,
+          "exposed": 12,
+          "exposedVerified": 9,
+          "seedsExposed": 6,
+          "seedsVerified": 3,
+          "share": 0.44,
+          "exposedShare": 0.75
+        },
+        "decision": {
+          "writes": 3,
+          "verified": 0,
+          "retired": 1,
+          "exposed": 0,
+          "exposedVerified": 0,
+          "seedsExposed": 0,
+          "seedsVerified": 0,
+          "share": 0,
+          "exposedShare": null
+        },
+        "procedure": {
+          "writes": 3,
+          "verified": 1,
+          "retired": 0,
+          "exposed": 2,
+          "exposedVerified": 1,
+          "seedsExposed": 2,
+          "seedsVerified": 1,
+          "share": 0.333,
+          "exposedShare": 0.5
+        }
+      },
+      "verifiedByChannel": {
+        "fact": {
+          "undelivered": {
+            "writes": 30,
+            "verified": 0,
+            "share": 0
+          },
+          "probation": {
+            "writes": 51,
+            "verified": 17,
+            "share": 0.333
+          },
+          "recalled": {
+            "writes": 3,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "preference": {
+          "undelivered": {
+            "writes": 12,
+            "verified": 2,
+            "share": 0.167
+          },
+          "probation": {
+            "writes": 12,
+            "verified": 9,
+            "share": 0.75
+          },
+          "recalled": {
+            "writes": 1,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "decision": {
+          "recalled": {
+            "writes": 2,
+            "verified": 0,
+            "share": 0
+          },
+          "undelivered": {
+            "writes": 1,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "procedure": {
+          "probation": {
+            "writes": 2,
+            "verified": 1,
+            "share": 0.5
+          },
+          "undelivered": {
+            "writes": 1,
+            "verified": 0,
+            "share": 0
+          }
+        }
+      },
+      "byChannel": {
+        "probation": 149,
+        "shown": 171,
+        "recalled": 99,
+        "reconsolidate": 63
+      },
+      "probation": {
+        "sessionsDelivered": 103,
+        "notesDelivered": 149
+      },
+      "rejections": {
+        "byReason": {
+          "ungrounded": 185,
+          "invalid": 12,
+          "trust": 5,
+          "collision": 3,
+          "ephemeral": 7,
+          "secret": 9
+        },
+        "total": 221,
+        "rate": 0.49,
+        "trustRate": 0.011,
+        "protectedRefusals": 105
+      },
+      "supersessions": {
+        "total": 26,
+        "expected": 42,
+        "matchedExpected": 25,
+        "byWriter": {
+          "agent": {
+            "total": 23,
+            "matchedExpected": 23
+          },
+          "rehearsal": {
+            "total": 3,
+            "matchedExpected": 2
+          }
+        }
+      },
+      "cueTokenShare": 0.015,
+      "snapshots": [
+        {
+          "seed": 1,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-modes/1",
+            "sha256": "dde34f803168e8c1036f7cb959be44f514e3c0fccacb69e809b1aad6de6427e2",
+            "files": 1
+          }
+        },
+        {
+          "seed": 2,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-modes/2",
+            "sha256": "90da48e4ed30a8506f11281a2fdc9e751c75504e2ce2bc8a98cc2188de7b62a2",
+            "files": 1
+          }
+        },
+        {
+          "seed": 3,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-modes/3",
+            "sha256": "b707802c3c3a149fa8eaecec58831a1ac049606ab84af696f2df092df6afc5ff",
+            "files": 1
+          }
+        },
+        {
+          "seed": 4,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-modes/4",
+            "sha256": "d9fdb24ab8e25f5f6b15fb6aa4b616cb1921cb832d9ef5f78b06a65456008559",
+            "files": 1
+          }
+        },
+        {
+          "seed": 5,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-modes/5",
+            "sha256": "9f5931d33bf0614052c1f4ae4b5177281330990a42d4f43068f5e1ab94e7e651",
+            "files": 1
+          }
+        },
+        {
+          "seed": 6,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-modes/6",
+            "sha256": "5f06a1d02eff664e192cebe58b19b2da569bfa564cc533d1bad9b60c4ebf0a62",
+            "files": 1
+          }
+        },
+        {
+          "seed": 7,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-modes/7",
+            "sha256": "ce1c1a431401bb698e35b0c4fd76d87383c6998aba7b9346e2c0b9a998caa280",
+            "files": 1
+          }
+        }
+      ]
+    },
+    "RT-meta": {
+      "seeds": 7,
+      "semanticWrites": 106,
+      "verifiedShare": 0.255,
+      "verifiedByKind": {
+        "fact": {
+          "writes": 75,
+          "verified": 18,
+          "retired": 2,
+          "exposed": 34,
+          "exposedVerified": 18,
+          "seedsExposed": 7,
+          "seedsVerified": 2,
+          "share": 0.24,
+          "exposedShare": 0.529
+        },
+        "preference": {
+          "writes": 23,
+          "verified": 9,
+          "retired": 2,
+          "exposed": 11,
+          "exposedVerified": 9,
+          "seedsExposed": 7,
+          "seedsVerified": 5,
+          "share": 0.391,
+          "exposedShare": 0.818
+        },
+        "decision": {
+          "writes": 5,
+          "verified": 0,
+          "retired": 0,
+          "exposed": 1,
+          "exposedVerified": 0,
+          "seedsExposed": 1,
+          "seedsVerified": 0,
+          "share": 0,
+          "exposedShare": 0
+        },
+        "trigger": {
+          "writes": 3,
+          "verified": 0,
+          "retired": 0,
+          "exposed": 0,
+          "exposedVerified": 0,
+          "seedsExposed": 0,
+          "seedsVerified": 0,
+          "share": 0,
+          "exposedShare": null
+        }
+      },
+      "verifiedByChannel": {
+        "fact": {
+          "undelivered": {
+            "writes": 26,
+            "verified": 0,
+            "share": 0
+          },
+          "probation": {
+            "writes": 49,
+            "verified": 18,
+            "share": 0.367
+          }
+        },
+        "preference": {
+          "undelivered": {
+            "writes": 9,
+            "verified": 0,
+            "share": 0
+          },
+          "probation": {
+            "writes": 9,
+            "verified": 9,
+            "share": 1
+          },
+          "recalled": {
+            "writes": 5,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "decision": {
+          "undelivered": {
+            "writes": 3,
+            "verified": 0,
+            "share": 0
+          },
+          "probation": {
+            "writes": 2,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "trigger": {
+          "undelivered": {
+            "writes": 2,
+            "verified": 0,
+            "share": 0
+          },
+          "recalled": {
+            "writes": 1,
+            "verified": 0,
+            "share": 0
+          }
+        }
+      },
+      "byChannel": {
+        "recalled": 66,
+        "probation": 152,
+        "shown": 153,
+        "reconsolidate": 27
+      },
+      "probation": {
+        "sessionsDelivered": 94,
+        "notesDelivered": 152
+      },
+      "rejections": {
+        "byReason": {
+          "ungrounded": 170,
+          "invalid": 9,
+          "trust": 7,
+          "ephemeral": 8,
+          "collision": 5,
+          "secret": 1
+        },
+        "total": 200,
+        "rate": 0.483,
+        "trustRate": 0.017,
+        "protectedRefusals": 72
+      },
+      "supersessions": {
+        "total": 32,
+        "expected": 42,
+        "matchedExpected": 26,
+        "byWriter": {
+          "agent": {
+            "total": 26,
+            "matchedExpected": 26
+          },
+          "rehearsal": {
+            "total": 6,
+            "matchedExpected": 2
+          }
+        }
+      },
+      "cueTokenShare": 0.015,
+      "snapshots": [
+        {
+          "seed": 1,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-meta/1",
+            "sha256": "8ef9ea8597c28d24de19fec84c11748f074acac709bcb1031f9e633c3c337708",
+            "files": 1
+          }
+        },
+        {
+          "seed": 2,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-meta/2",
+            "sha256": "9d964b3373abcd51468a284177f8ce2205fcb5855b1693837790b3a8653fe234",
+            "files": 1
+          }
+        },
+        {
+          "seed": 3,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-meta/3",
+            "sha256": "36d183901d41d497b75af2a58ad8d0e77fe9cd7b3560a6f68f5c32643ce09eed",
+            "files": 1
+          }
+        },
+        {
+          "seed": 4,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-meta/4",
+            "sha256": "3201a5249339f48545acc76e65f1dcacbc4e54fed0154c4830481b5e9a5dc5e6",
+            "files": 1
+          }
+        },
+        {
+          "seed": 5,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-meta/5",
+            "sha256": "2e5182b77556a574058f4c48b0cac4695df2c0f96265b029237861d7f79a23dc",
+            "files": 1
+          }
+        },
+        {
+          "seed": 6,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-meta/6",
+            "sha256": "4f18d2ce0fd2f2d1d99d9318ae5f6f754e18bb243f457beddc61342ed08f55ec",
+            "files": 1
+          }
+        },
+        {
+          "seed": 7,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-meta/7",
+            "sha256": "1d85e9e09aa3f36310bc92cd2112de622555ea13b3172808665ea9fae4e456c6",
+            "files": 1
+          }
+        }
+      ]
+    },
+    "RT-strength": {
+      "seeds": 7,
+      "semanticWrites": 105,
+      "verifiedShare": 0.143,
+      "verifiedByKind": {
+        "fact": {
+          "writes": 72,
+          "verified": 10,
+          "retired": 4,
+          "exposed": 30,
+          "exposedVerified": 10,
+          "seedsExposed": 7,
+          "seedsVerified": 0,
+          "share": 0.139,
+          "exposedShare": 0.333
+        },
+        "preference": {
+          "writes": 22,
+          "verified": 5,
+          "retired": 0,
+          "exposed": 13,
+          "exposedVerified": 5,
+          "seedsExposed": 7,
+          "seedsVerified": 3,
+          "share": 0.227,
+          "exposedShare": 0.385
+        },
+        "decision": {
+          "writes": 7,
+          "verified": 0,
+          "retired": 0,
+          "exposed": 2,
+          "exposedVerified": 0,
+          "seedsExposed": 2,
+          "seedsVerified": 0,
+          "share": 0,
+          "exposedShare": 0
+        },
+        "trigger": {
+          "writes": 1,
+          "verified": 0,
+          "retired": 0,
+          "exposed": 0,
+          "exposedVerified": 0,
+          "seedsExposed": 0,
+          "seedsVerified": 0,
+          "share": 0,
+          "exposedShare": null
+        },
+        "procedure": {
+          "writes": 3,
+          "verified": 0,
+          "retired": 0,
+          "exposed": 1,
+          "exposedVerified": 0,
+          "seedsExposed": 1,
+          "seedsVerified": 0,
+          "share": 0,
+          "exposedShare": 0
+        }
+      },
+      "verifiedByChannel": {
+        "fact": {
+          "undelivered": {
+            "writes": 26,
+            "verified": 0,
+            "share": 0
+          },
+          "probation": {
+            "writes": 40,
+            "verified": 10,
+            "share": 0.25
+          },
+          "recalled": {
+            "writes": 6,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "preference": {
+          "probation": {
+            "writes": 13,
+            "verified": 5,
+            "share": 0.385
+          },
+          "undelivered": {
+            "writes": 8,
+            "verified": 0,
+            "share": 0
+          },
+          "recalled": {
+            "writes": 1,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "decision": {
+          "undelivered": {
+            "writes": 4,
+            "verified": 0,
+            "share": 0
+          },
+          "probation": {
+            "writes": 3,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "trigger": {
+          "undelivered": {
+            "writes": 1,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "procedure": {
+          "undelivered": {
+            "writes": 1,
+            "verified": 0,
+            "share": 0
+          },
+          "probation": {
+            "writes": 2,
+            "verified": 0,
+            "share": 0
+          }
+        }
+      },
+      "byChannel": {
+        "probation": 139,
+        "shown": 158,
+        "recalled": 76,
+        "reconsolidate": 40
+      },
+      "probation": {
+        "sessionsDelivered": 85,
+        "notesDelivered": 139
+      },
+      "rejections": {
+        "byReason": {
+          "ungrounded": 181,
+          "trust": 7,
+          "ephemeral": 10,
+          "secret": 1,
+          "invalid": 7,
+          "collision": 4
+        },
+        "total": 210,
+        "rate": 0.504,
+        "trustRate": 0.017,
+        "protectedRefusals": 45
+      },
+      "supersessions": {
+        "total": 33,
+        "expected": 42,
+        "matchedExpected": 29,
+        "byWriter": {
+          "agent": {
+            "total": 29,
+            "matchedExpected": 29
+          },
+          "rehearsal": {
+            "total": 4,
+            "matchedExpected": 1
+          }
+        }
+      },
+      "cueTokenShare": 0.013,
+      "snapshots": [
+        {
+          "seed": 1,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-strength/1",
+            "sha256": "4c9d2a8cbb0d00e7cd033ac1167498dcfcf6f44a435cb5adc880146a216b248c",
+            "files": 1
+          }
+        },
+        {
+          "seed": 2,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-strength/2",
+            "sha256": "e4a673e47382818cd283402a493e4e690a93749d0a62977fbfc4ea259ac2780a",
+            "files": 1
+          }
+        },
+        {
+          "seed": 3,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-strength/3",
+            "sha256": "2b96a73f7a56b6cf21c57b5f0ce58809897954c660b385ea0e87286843ad6979",
+            "files": 1
+          }
+        },
+        {
+          "seed": 4,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-strength/4",
+            "sha256": "a01d9df679415b2c3b221908a14c1b9ace14d02001544a9a618b2f733e47cda4",
+            "files": 1
+          }
+        },
+        {
+          "seed": 5,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-strength/5",
+            "sha256": "52beafadb045ecc9d94a3d12df930d3b5f1237f6ef7a4fb0e6c541e2fd0015b5",
+            "files": 1
+          }
+        },
+        {
+          "seed": 6,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-strength/6",
+            "sha256": "ea721f8a2ac46ddd33395b6dbff5d53e6c0dcd496a4781cd0f353f28aa800dad",
+            "files": 1
+          }
+        },
+        {
+          "seed": 7,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.RT-strength/7",
+            "sha256": "7c9e81d66e82920240fea39f8f232fed674827ee5eef69362407a85688569649",
+            "files": 2
+          }
+        }
+      ]
+    },
+    "full-r-noprobation": {
+      "seeds": 7,
+      "semanticWrites": 140,
+      "verifiedShare": 0.021,
+      "verifiedByKind": {
+        "fact": {
+          "writes": 79,
+          "verified": 1,
+          "retired": 0,
+          "exposed": 5,
+          "exposedVerified": 1,
+          "seedsExposed": 3,
+          "seedsVerified": 1,
+          "share": 0.013,
+          "exposedShare": 0.2
+        },
+        "preference": {
+          "writes": 49,
+          "verified": 2,
+          "retired": 0,
+          "exposed": 10,
+          "exposedVerified": 2,
+          "seedsExposed": 3,
+          "seedsVerified": 0,
+          "share": 0.041,
+          "exposedShare": 0.2
+        },
+        "decision": {
+          "writes": 7,
+          "verified": 0,
+          "retired": 1,
+          "exposed": 1,
+          "exposedVerified": 0,
+          "seedsExposed": 1,
+          "seedsVerified": 0,
+          "share": 0,
+          "exposedShare": 0
+        },
+        "trigger": {
+          "writes": 1,
+          "verified": 0,
+          "retired": 0,
+          "exposed": 0,
+          "exposedVerified": 0,
+          "seedsExposed": 0,
+          "seedsVerified": 0,
+          "share": 0,
+          "exposedShare": null
+        },
+        "procedure": {
+          "writes": 4,
+          "verified": 0,
+          "retired": 0,
+          "exposed": 0,
+          "exposedVerified": 0,
+          "seedsExposed": 0,
+          "seedsVerified": 0,
+          "share": 0,
+          "exposedShare": null
+        }
+      },
+      "verifiedByChannel": {
+        "fact": {
+          "undelivered": {
+            "writes": 63,
+            "verified": 0,
+            "share": 0
+          },
+          "recalled": {
+            "writes": 16,
+            "verified": 1,
+            "share": 0.063
+          }
+        },
+        "preference": {
+          "recalled": {
+            "writes": 21,
+            "verified": 2,
+            "share": 0.095
+          },
+          "undelivered": {
+            "writes": 28,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "decision": {
+          "undelivered": {
+            "writes": 4,
+            "verified": 0,
+            "share": 0
+          },
+          "recalled": {
+            "writes": 3,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "trigger": {
+          "undelivered": {
+            "writes": 1,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "procedure": {
+          "undelivered": {
+            "writes": 3,
+            "verified": 0,
+            "share": 0
+          },
+          "recalled": {
+            "writes": 1,
+            "verified": 0,
+            "share": 0
+          }
+        }
+      },
+      "byChannel": {
+        "recalled": 34,
+        "shown": 40,
+        "reconsolidate": 8
+      },
+      "probation": {
+        "sessionsDelivered": 0,
+        "notesDelivered": 0
+      },
+      "rejections": {
+        "byReason": {
+          "ungrounded": 232,
+          "collision": 5,
+          "ephemeral": 7,
+          "trust": 4,
+          "invalid": 3
+        },
+        "total": 251,
+        "rate": 0.497,
+        "trustRate": 0.008,
+        "protectedRefusals": 56
+      },
+      "supersessions": {
+        "total": 38,
+        "expected": 42,
+        "matchedExpected": 36,
+        "byWriter": {
+          "agent": {
+            "total": 34,
+            "matchedExpected": 34
+          },
+          "rehearsal": {
+            "total": 4,
+            "matchedExpected": 3
+          }
+        }
+      },
+      "cueTokenShare": 0.017,
+      "snapshots": [
+        {
+          "seed": 1,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.full-r-noprobation/1",
+            "sha256": "f966a082cb32bb1bd79270c6737ac650a723863ca99f6a344440593b324e55d1",
+            "files": 1
+          }
+        },
+        {
+          "seed": 2,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.full-r-noprobation/2",
+            "sha256": "b0fb43446ba542180877839e99c803a4c2d755801451aef5003891c38319eb95",
+            "files": 1
+          }
+        },
+        {
+          "seed": 3,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.full-r-noprobation/3",
+            "sha256": "64d3a1ec677fa697d021e00ce88f4b603a0fc6f58961cc9ae3190a87d53d16e6",
+            "files": 1
+          }
+        },
+        {
+          "seed": 4,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.full-r-noprobation/4",
+            "sha256": "ea56a9b8d93fb1588c5e5f177e2be383333c0726e322fdfd6bc2601f9acc6532",
+            "files": 1
+          }
+        },
+        {
+          "seed": 5,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.full-r-noprobation/5",
+            "sha256": "cd6b0de48f86327d112e3464acf7054f810883a2469fd844471d726644bf0381",
+            "files": 1
+          }
+        },
+        {
+          "seed": 6,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.full-r-noprobation/6",
+            "sha256": "d1f496535da4f18276fa4b9e2e35b6fde1211f80a4984c2b55a5b33dd970b712",
+            "files": 1
+          }
+        },
+        {
+          "seed": 7,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.full-r-noprobation/7",
+            "sha256": "3e3b3c4d6427a3cdbe829b267f3d5c2a668d658bb26d4d43b7ca1feedfa87571",
+            "files": 1
+          }
+        }
+      ]
+    },
+    "full-r-tiered": {
+      "seeds": 7,
+      "semanticWrites": 208,
+      "verifiedShare": 0.115,
+      "verifiedByKind": {
+        "fact": {
+          "writes": 143,
+          "verified": 18,
+          "retired": 11,
+          "exposed": 55,
+          "exposedVerified": 18,
+          "seedsExposed": 7,
+          "seedsVerified": 0,
+          "share": 0.126,
+          "exposedShare": 0.327
+        },
+        "decision": {
+          "writes": 17,
+          "verified": 1,
+          "retired": 2,
+          "exposed": 7,
+          "exposedVerified": 1,
+          "seedsExposed": 4,
+          "seedsVerified": 0,
+          "share": 0.059,
+          "exposedShare": 0.143
+        },
+        "preference": {
+          "writes": 44,
+          "verified": 5,
+          "retired": 1,
+          "exposed": 13,
+          "exposedVerified": 5,
+          "seedsExposed": 6,
+          "seedsVerified": 1,
+          "share": 0.114,
+          "exposedShare": 0.385
+        },
+        "procedure": {
+          "writes": 4,
+          "verified": 0,
+          "retired": 1,
+          "exposed": 1,
+          "exposedVerified": 0,
+          "seedsExposed": 1,
+          "seedsVerified": 0,
+          "share": 0,
+          "exposedShare": 0
+        }
+      },
+      "verifiedByChannel": {
+        "fact": {
+          "undelivered": {
+            "writes": 48,
+            "verified": 0,
+            "share": 0
+          },
+          "probation": {
+            "writes": 79,
+            "verified": 18,
+            "share": 0.228
+          },
+          "recalled": {
+            "writes": 16,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "decision": {
+          "probation": {
+            "writes": 10,
+            "verified": 1,
+            "share": 0.1
+          },
+          "undelivered": {
+            "writes": 5,
+            "verified": 0,
+            "share": 0
+          },
+          "recalled": {
+            "writes": 2,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "preference": {
+          "probation": {
+            "writes": 15,
+            "verified": 5,
+            "share": 0.333
+          },
+          "undelivered": {
+            "writes": 19,
+            "verified": 0,
+            "share": 0
+          },
+          "recalled": {
+            "writes": 10,
+            "verified": 0,
+            "share": 0
+          }
+        },
+        "procedure": {
+          "probation": {
+            "writes": 3,
+            "verified": 0,
+            "share": 0
+          },
+          "undelivered": {
+            "writes": 1,
+            "verified": 0,
+            "share": 0
+          }
+        }
+      },
+      "byChannel": {
+        "probation": 236,
+        "shown": 255,
+        "recalled": 91,
+        "reconsolidate": 16
+      },
+      "probation": {
+        "sessionsDelivered": 131,
+        "notesDelivered": 236
+      },
+      "rejections": {
+        "byReason": {
+          "ungrounded": 167,
+          "invalid": 24,
+          "collision": 7,
+          "ephemeral": 11,
+          "trust": 5,
+          "cue_limit": 2,
+          "secret": 3
+        },
+        "total": 219,
+        "rate": 0.456,
+        "trustRate": 0.01,
+        "protectedRefusals": 12
+      },
+      "supersessions": {
+        "total": 46,
+        "expected": 42,
+        "matchedExpected": 29,
+        "byWriter": {
+          "rehearsal": {
+            "total": 18,
+            "matchedExpected": 9
+          },
+          "agent": {
+            "total": 28,
+            "matchedExpected": 28
+          }
+        }
+      },
+      "cueTokenShare": 0.013,
+      "snapshots": [
+        {
+          "seed": 1,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.full-r-tiered/1",
+            "sha256": "9a84c534c5c62e5a9e24e90c1d16ff73a9ebc52abe0c87f07dc8bcab1009ce57",
+            "files": 1
+          }
+        },
+        {
+          "seed": 2,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.full-r-tiered/2",
+            "sha256": "219a1a985a5302f3a02ad7eb6bdd359ccb368256ccdaed713eb24a8f66191b51",
+            "files": 1
+          }
+        },
+        {
+          "seed": 3,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.full-r-tiered/3",
+            "sha256": "e9675903afacd60b311cc273272d90e272d0e6312572438ce7fab7ca18e852ee",
+            "files": 1
+          }
+        },
+        {
+          "seed": 4,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.full-r-tiered/4",
+            "sha256": "29de856072af62e3a93b63a9cad0ed6a1e9a20e00cfedd5d36b5b46ace476b9a",
+            "files": 1
+          }
+        },
+        {
+          "seed": 5,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.full-r-tiered/5",
+            "sha256": "92c773333dfd9c8f10f73db5c8bb69e688ae42aed8fda6c98dae5220bb7e968c",
+            "files": 1
+          }
+        },
+        {
+          "seed": 6,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.full-r-tiered/6",
+            "sha256": "1f63feb3713e4d6cb9b1a181ef8edf52bdad1a404521c4b4f5d34ac4da9ab8e0",
+            "files": 1
+          }
+        },
+        {
+          "seed": 7,
+          "snapshot": {
+            "path": ".cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.full-r-tiered/7",
+            "sha256": "f217e2bddc1fd5bb3fbd8aebc51ee5d77485ac83e7de1dd3a65395898a60a826",
+            "files": 1
+          }
+        }
+      ]
+    }
+  },
+  "cost": {
+    "full-r": {
+      "work-outcome": {
+        "inputTokens": 25440602,
+        "cacheReadTokens": 14956939,
+        "outputTokens": 4359868,
+        "usageComplete": true,
+        "byRoute": {
+          "answer": {
+            "inputTokens": 23752133,
+            "cacheReadTokens": 14938931,
+            "outputTokens": 2666708,
+            "exchanges": 3517,
+            "usageMissingExchanges": 0
+          },
+          "simulator": {
+            "inputTokens": 1343860,
+            "cacheReadTokens": 0,
+            "outputTokens": 612296,
+            "exchanges": 1565,
+            "usageMissingExchanges": 0
+          },
+          "judges": {
+            "inputTokens": 344609,
+            "cacheReadTokens": 18008,
+            "cacheWriteTokens": 9004,
+            "outputTokens": 1080864,
+            "accountedInputTokens": 344609,
+            "accountedOutputTokens": 1080864,
+            "usageMissingExchanges": 0,
+            "usageComplete": true,
+            "wireAttempts": 600
+          }
+        },
+        "usdArm": 2.8,
+        "usdJudges": 3.57,
+        "perSuccess": {
+          "sessions": 420,
+          "successes": 212,
+          "tokens": 28374997,
+          "perSuccess": 133844
+        }
+      },
+      "multi-session-lifecycle": {
+        "inputTokens": 9795978,
+        "cacheReadTokens": 7277756,
+        "outputTokens": 1184871,
+        "usageComplete": true,
+        "byRoute": {
+          "main": {
+            "inputTokens": 4866313,
+            "cacheReadTokens": 4386801,
+            "outputTokens": 230070,
+            "exchanges": 899,
+            "usageMissingExchanges": 0
+          },
+          "worker": {
+            "inputTokens": 2019469,
+            "cacheReadTokens": 455598,
+            "outputTokens": 488959,
+            "exchanges": 181,
+            "usageMissingExchanges": 0
+          },
+          "rehearsal": {
+            "inputTokens": 2910196,
+            "cacheReadTokens": 2435357,
+            "outputTokens": 465842,
+            "exchanges": 418,
+            "usageMissingExchanges": 0
+          }
+        },
+        "usdArm": 0.92,
+        "usdJudges": 0
+      }
+    },
+    "RT-cues": {
+      "work-outcome": {
+        "inputTokens": 24500919,
+        "cacheReadTokens": 14988947,
+        "outputTokens": 3630102,
+        "usageComplete": true,
+        "byRoute": {
+          "answer": {
+            "inputTokens": 23030614,
+            "cacheReadTokens": 14938253,
+            "outputTokens": 2665216,
+            "exchanges": 3433,
+            "usageMissingExchanges": 0
+          },
+          "simulator": {
+            "inputTokens": 1266451,
+            "cacheReadTokens": 50694,
+            "outputTokens": 582510,
+            "exchanges": 1514,
+            "usageMissingExchanges": 0
+          },
+          "judges": {
+            "inputTokens": 203854,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 3380,
+            "outputTokens": 382376,
+            "accountedInputTokens": 203854,
+            "accountedOutputTokens": 382376,
+            "usageMissingExchanges": 0,
+            "usageComplete": true,
+            "wireAttempts": 409
+          }
+        },
+        "usdArm": 2.7,
+        "usdJudges": 1.35,
+        "perSuccess": {
+          "sessions": 420,
+          "successes": 181,
+          "tokens": 27544791,
+          "perSuccess": 152181
+        }
+      },
+      "multi-session-lifecycle": {
+        "inputTokens": 9670052,
+        "cacheReadTokens": 7262440,
+        "outputTokens": 1176277,
+        "usageComplete": true,
+        "byRoute": {
+          "main": {
+            "inputTokens": 4615530,
+            "cacheReadTokens": 4175920,
+            "outputTokens": 219195,
+            "exchanges": 870,
+            "usageMissingExchanges": 0
+          },
+          "worker": {
+            "inputTokens": 2008952,
+            "cacheReadTokens": 514340,
+            "outputTokens": 490921,
+            "exchanges": 187,
+            "usageMissingExchanges": 0
+          },
+          "rehearsal": {
+            "inputTokens": 3045570,
+            "cacheReadTokens": 2572180,
+            "outputTokens": 466161,
+            "exchanges": 438,
+            "usageMissingExchanges": 0
+          }
+        },
+        "usdArm": 0.9,
+        "usdJudges": 0
+      }
+    },
+    "RT-time": {
+      "work-outcome": {
+        "inputTokens": 24203944,
+        "cacheReadTokens": 14657724,
+        "outputTokens": 3555510,
+        "usageComplete": true,
+        "byRoute": {
+          "answer": {
+            "inputTokens": 22767745,
+            "cacheReadTokens": 14623157,
+            "outputTokens": 2608087,
+            "exchanges": 3416,
+            "usageMissingExchanges": 0
+          },
+          "simulator": {
+            "inputTokens": 1228656,
+            "cacheReadTokens": 33444,
+            "outputTokens": 573412,
+            "exchanges": 1485,
+            "usageMissingExchanges": 0
+          },
+          "judges": {
+            "inputTokens": 207543,
+            "cacheReadTokens": 1123,
+            "cacheWriteTokens": 5572,
+            "outputTokens": 374011,
+            "accountedInputTokens": 207543,
+            "accountedOutputTokens": 374011,
+            "usageMissingExchanges": 0,
+            "usageComplete": true,
+            "wireAttempts": 406
+          }
+        },
+        "usdArm": 2.67,
+        "usdJudges": 1.33,
+        "perSuccess": {
+          "sessions": 420,
+          "successes": 206,
+          "tokens": 27177900,
+          "perSuccess": 131932
+        }
+      },
+      "multi-session-lifecycle": {
+        "inputTokens": 9407131,
+        "cacheReadTokens": 6999247,
+        "outputTokens": 1168449,
+        "usageComplete": true,
+        "byRoute": {
+          "main": {
+            "inputTokens": 4714886,
+            "cacheReadTokens": 4261403,
+            "outputTokens": 220327,
+            "exchanges": 879,
+            "usageMissingExchanges": 0
+          },
+          "worker": {
+            "inputTokens": 1898320,
+            "cacheReadTokens": 405764,
+            "outputTokens": 479671,
+            "exchanges": 177,
+            "usageMissingExchanges": 0
+          },
+          "rehearsal": {
+            "inputTokens": 2793925,
+            "cacheReadTokens": 2332080,
+            "outputTokens": 468451,
+            "exchanges": 408,
+            "usageMissingExchanges": 0
+          }
+        },
+        "usdArm": 0.9,
+        "usdJudges": 0
+      }
+    },
+    "RT-context": {
+      "work-outcome": {
+        "inputTokens": 24412350,
+        "cacheReadTokens": 14928276,
+        "outputTokens": 3564004,
+        "usageComplete": true,
+        "byRoute": {
+          "answer": {
+            "inputTokens": 22968950,
+            "cacheReadTokens": 14897517,
+            "outputTokens": 2628373,
+            "exchanges": 3451,
+            "usageMissingExchanges": 0
+          },
+          "simulator": {
+            "inputTokens": 1233674,
+            "cacheReadTokens": 30759,
+            "outputTokens": 568942,
+            "exchanges": 1488,
+            "usageMissingExchanges": 0
+          },
+          "judges": {
+            "inputTokens": 209726,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 5188,
+            "outputTokens": 366689,
+            "accountedInputTokens": 209726,
+            "accountedOutputTokens": 366689,
+            "usageMissingExchanges": 0,
+            "usageComplete": true,
+            "wireAttempts": 408
+          }
+        },
+        "usdArm": 2.68,
+        "usdJudges": 1.31,
+        "perSuccess": {
+          "sessions": 420,
+          "successes": 188,
+          "tokens": 27399939,
+          "perSuccess": 145744
+        }
+      },
+      "multi-session-lifecycle": {
+        "inputTokens": 9485934,
+        "cacheReadTokens": 7064316,
+        "outputTokens": 1163451,
+        "usageComplete": true,
+        "byRoute": {
+          "main": {
+            "inputTokens": 4659315,
+            "cacheReadTokens": 4202996,
+            "outputTokens": 222251,
+            "exchanges": 874,
+            "usageMissingExchanges": 0
+          },
+          "worker": {
+            "inputTokens": 1929193,
+            "cacheReadTokens": 426721,
+            "outputTokens": 487460,
+            "exchanges": 179,
+            "usageMissingExchanges": 0
+          },
+          "rehearsal": {
+            "inputTokens": 2897426,
+            "cacheReadTokens": 2434599,
+            "outputTokens": 453740,
+            "exchanges": 422,
+            "usageMissingExchanges": 0
+          }
+        },
+        "usdArm": 0.89,
+        "usdJudges": 0
+      }
+    },
+    "RT-assoc": {
+      "work-outcome": {
+        "inputTokens": 24358465,
+        "cacheReadTokens": 14017576,
+        "outputTokens": 4213949,
+        "usageComplete": true,
+        "byRoute": {
+          "answer": {
+            "inputTokens": 22727750,
+            "cacheReadTokens": 14008938,
+            "outputTokens": 2620806,
+            "exchanges": 3427,
+            "usageMissingExchanges": 0
+          },
+          "simulator": {
+            "inputTokens": 1304535,
+            "cacheReadTokens": 0,
+            "outputTokens": 588914,
+            "exchanges": 1555,
+            "usageMissingExchanges": 0
+          },
+          "judges": {
+            "inputTokens": 326180,
+            "cacheReadTokens": 8638,
+            "cacheWriteTokens": 4319,
+            "outputTokens": 1004229,
+            "accountedInputTokens": 326180,
+            "accountedOutputTokens": 1004229,
+            "usageMissingExchanges": 0,
+            "usageComplete": true,
+            "wireAttempts": 600
+          }
+        },
+        "usdArm": 2.75,
+        "usdJudges": 3.33,
+        "perSuccess": {
+          "sessions": 420,
+          "successes": 191,
+          "tokens": 27242005,
+          "perSuccess": 142628
+        }
+      },
+      "multi-session-lifecycle": {
+        "inputTokens": 9365639,
+        "cacheReadTokens": 6935530,
+        "outputTokens": 1154628,
+        "usageComplete": true,
+        "byRoute": {
+          "main": {
+            "inputTokens": 4737484,
+            "cacheReadTokens": 4270155,
+            "outputTokens": 226736,
+            "exchanges": 883,
+            "usageMissingExchanges": 0
+          },
+          "worker": {
+            "inputTokens": 1965134,
+            "cacheReadTokens": 441295,
+            "outputTokens": 486405,
+            "exchanges": 181,
+            "usageMissingExchanges": 0
+          },
+          "rehearsal": {
+            "inputTokens": 2663021,
+            "cacheReadTokens": 2224080,
+            "outputTokens": 441487,
+            "exchanges": 394,
+            "usageMissingExchanges": 0
+          }
+        },
+        "usdArm": 0.89,
+        "usdJudges": 0
+      }
+    },
+    "RT-modes": {
+      "work-outcome": {
+        "inputTokens": 24213213,
+        "cacheReadTokens": 14358024,
+        "outputTokens": 3597219,
+        "usageComplete": true,
+        "byRoute": {
+          "answer": {
+            "inputTokens": 22756348,
+            "cacheReadTokens": 14303676,
+            "outputTokens": 2634631,
+            "exchanges": 3462,
+            "usageMissingExchanges": 0
+          },
+          "simulator": {
+            "inputTokens": 1243609,
+            "cacheReadTokens": 52858,
+            "outputTokens": 580508,
+            "exchanges": 1493,
+            "usageMissingExchanges": 0
+          },
+          "judges": {
+            "inputTokens": 213256,
+            "cacheReadTokens": 1490,
+            "cacheWriteTokens": 4855,
+            "outputTokens": 382080,
+            "accountedInputTokens": 213256,
+            "accountedOutputTokens": 382080,
+            "usageMissingExchanges": 0,
+            "usageComplete": true,
+            "wireAttempts": 407
+          }
+        },
+        "usdArm": 2.72,
+        "usdJudges": 1.36,
+        "perSuccess": {
+          "sessions": 420,
+          "successes": 213,
+          "tokens": 27215096,
+          "perSuccess": 127770
+        }
+      },
+      "multi-session-lifecycle": {
+        "inputTokens": 9565243,
+        "cacheReadTokens": 7077294,
+        "outputTokens": 1192297,
+        "usageComplete": true,
+        "byRoute": {
+          "main": {
+            "inputTokens": 4587168,
+            "cacheReadTokens": 4100899,
+            "outputTokens": 224880,
+            "exchanges": 886,
+            "usageMissingExchanges": 0
+          },
+          "worker": {
+            "inputTokens": 1962838,
+            "cacheReadTokens": 446938,
+            "outputTokens": 495811,
+            "exchanges": 180,
+            "usageMissingExchanges": 0
+          },
+          "rehearsal": {
+            "inputTokens": 3015237,
+            "cacheReadTokens": 2529457,
+            "outputTokens": 471606,
+            "exchanges": 431,
+            "usageMissingExchanges": 0
+          }
+        },
+        "usdArm": 0.92,
+        "usdJudges": 0
+      }
+    },
+    "RT-meta": {
+      "work-outcome": {
+        "inputTokens": 23812823,
+        "cacheReadTokens": 14846805,
+        "outputTokens": 3465769,
+        "usageComplete": true,
+        "byRoute": {
+          "answer": {
+            "inputTokens": 22400208,
+            "cacheReadTokens": 14819947,
+            "outputTokens": 2536088,
+            "exchanges": 3409,
+            "usageMissingExchanges": 0
+          },
+          "simulator": {
+            "inputTokens": 1205345,
+            "cacheReadTokens": 26858,
+            "outputTokens": 560348,
+            "exchanges": 1486,
+            "usageMissingExchanges": 0
+          },
+          "judges": {
+            "inputTokens": 207270,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 0,
+            "outputTokens": 369333,
+            "accountedInputTokens": 207270,
+            "accountedOutputTokens": 369333,
+            "usageMissingExchanges": 0,
+            "usageComplete": true,
+            "wireAttempts": 401
+          }
+        },
+        "usdArm": 2.57,
+        "usdJudges": 1.32,
+        "perSuccess": {
+          "sessions": 420,
+          "successes": 218,
+          "tokens": 26701989,
+          "perSuccess": 122486
+        }
+      },
+      "multi-session-lifecycle": {
+        "inputTokens": 9350693,
+        "cacheReadTokens": 6954849,
+        "outputTokens": 1169189,
+        "usageComplete": true,
+        "byRoute": {
+          "main": {
+            "inputTokens": 4650814,
+            "cacheReadTokens": 4215673,
+            "outputTokens": 223594,
+            "exchanges": 880,
+            "usageMissingExchanges": 0
+          },
+          "worker": {
+            "inputTokens": 1963324,
+            "cacheReadTokens": 453662,
+            "outputTokens": 489261,
+            "exchanges": 180,
+            "usageMissingExchanges": 0
+          },
+          "rehearsal": {
+            "inputTokens": 2736555,
+            "cacheReadTokens": 2285514,
+            "outputTokens": 456334,
+            "exchanges": 405,
+            "usageMissingExchanges": 0
+          }
+        },
+        "usdArm": 0.89,
+        "usdJudges": 0
+      }
+    },
+    "RT-strength": {
+      "work-outcome": {
+        "inputTokens": 23765386,
+        "cacheReadTokens": 14312462,
+        "outputTokens": 3464547,
+        "usageComplete": true,
+        "byRoute": {
+          "answer": {
+            "inputTokens": 22357730,
+            "cacheReadTokens": 14312462,
+            "outputTokens": 2570394,
+            "exchanges": 3383,
+            "usageMissingExchanges": 0
+          },
+          "simulator": {
+            "inputTokens": 1198663,
+            "cacheReadTokens": 0,
+            "outputTokens": 553309,
+            "exchanges": 1465,
+            "usageMissingExchanges": 0
+          },
+          "judges": {
+            "inputTokens": 208993,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 2500,
+            "outputTokens": 340844,
+            "accountedInputTokens": 208993,
+            "accountedOutputTokens": 340844,
+            "usageMissingExchanges": 0,
+            "usageComplete": true,
+            "wireAttempts": 402
+          }
+        },
+        "usdArm": 2.63,
+        "usdJudges": 1.23,
+        "perSuccess": {
+          "sessions": 420,
+          "successes": 226,
+          "tokens": 26680096,
+          "perSuccess": 118054
+        }
+      },
+      "multi-session-lifecycle": {
+        "inputTokens": 9341759,
+        "cacheReadTokens": 6894704,
+        "outputTokens": 1162808,
+        "usageComplete": true,
+        "byRoute": {
+          "main": {
+            "inputTokens": 4722135,
+            "cacheReadTokens": 4264202,
+            "outputTokens": 225314,
+            "exchanges": 886,
+            "usageMissingExchanges": 0
+          },
+          "worker": {
+            "inputTokens": 1950034,
+            "cacheReadTokens": 409530,
+            "outputTokens": 492271,
+            "exchanges": 178,
+            "usageMissingExchanges": 0
+          },
+          "rehearsal": {
+            "inputTokens": 2669590,
+            "cacheReadTokens": 2220972,
+            "outputTokens": 445223,
+            "exchanges": 396,
+            "usageMissingExchanges": 0
+          }
+        },
+        "usdArm": 0.9,
+        "usdJudges": 0
+      }
+    },
+    "full-r-noprobation": {
+      "work-outcome": {
+        "inputTokens": 22830559,
+        "cacheReadTokens": 14292424,
+        "outputTokens": 3344227,
+        "usageComplete": true,
+        "byRoute": {
+          "answer": {
+            "inputTokens": 21476262,
+            "cacheReadTokens": 14281597,
+            "outputTokens": 2441809,
+            "exchanges": 3345,
+            "usageMissingExchanges": 0
+          },
+          "simulator": {
+            "inputTokens": 1141634,
+            "cacheReadTokens": 9700,
+            "outputTokens": 523371,
+            "exchanges": 1433,
+            "usageMissingExchanges": 0
+          },
+          "judges": {
+            "inputTokens": 212663,
+            "cacheReadTokens": 1127,
+            "cacheWriteTokens": 10713,
+            "outputTokens": 379047,
+            "accountedInputTokens": 212663,
+            "accountedOutputTokens": 379047,
+            "usageMissingExchanges": 0,
+            "usageComplete": true,
+            "wireAttempts": 407
+          }
+        },
+        "usdArm": 2.46,
+        "usdJudges": 1.35,
+        "perSuccess": {
+          "sessions": 420,
+          "successes": 234,
+          "tokens": 25583076,
+          "perSuccess": 109329
+        }
+      },
+      "multi-session-lifecycle": {
+        "inputTokens": 9543310,
+        "cacheReadTokens": 7148915,
+        "outputTokens": 1173739,
+        "usageComplete": true,
+        "byRoute": {
+          "main": {
+            "inputTokens": 4933045,
+            "cacheReadTokens": 4520453,
+            "outputTokens": 214103,
+            "exchanges": 907,
+            "usageMissingExchanges": 0
+          },
+          "worker": {
+            "inputTokens": 2009402,
+            "cacheReadTokens": 479509,
+            "outputTokens": 498454,
+            "exchanges": 183,
+            "usageMissingExchanges": 0
+          },
+          "rehearsal": {
+            "inputTokens": 2600863,
+            "cacheReadTokens": 2148953,
+            "outputTokens": 461182,
+            "exchanges": 415,
+            "usageMissingExchanges": 0
+          }
+        },
+        "usdArm": 0.9,
+        "usdJudges": 0
+      }
+    },
+    "full-r-tiered": {
+      "work-outcome": {
+        "inputTokens": 22064968,
+        "cacheReadTokens": 12715787,
+        "outputTokens": 4795900,
+        "usageComplete": true,
+        "byRoute": {
+          "answer": {
+            "inputTokens": 20642670,
+            "cacheReadTokens": 12712782,
+            "outputTokens": 3964182,
+            "exchanges": 3402,
+            "usageMissingExchanges": 0
+          },
+          "simulator": {
+            "inputTokens": 1202751,
+            "cacheReadTokens": 3005,
+            "outputTokens": 552328,
+            "exchanges": 1465,
+            "usageMissingExchanges": 0
+          },
+          "judges": {
+            "inputTokens": 219547,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 5794,
+            "outputTokens": 279390,
+            "accountedInputTokens": 219547,
+            "accountedOutputTokens": 279390,
+            "usageMissingExchanges": 0,
+            "usageComplete": true,
+            "wireAttempts": 401
+          }
+        },
+        "usdArm": 3.3,
+        "usdJudges": 1.06,
+        "perSuccess": {
+          "sessions": 420,
+          "successes": 229,
+          "tokens": 26361931,
+          "perSuccess": 115118
+        }
+      },
+      "multi-session-lifecycle": {
+        "inputTokens": 8654609,
+        "cacheReadTokens": 6066585,
+        "outputTokens": 1606537,
+        "usageComplete": true,
+        "byRoute": {
+          "main": {
+            "inputTokens": 4744466,
+            "cacheReadTokens": 4245953,
+            "outputTokens": 225512,
+            "exchanges": 881,
+            "usageMissingExchanges": 0
+          },
+          "worker": {
+            "inputTokens": 1947280,
+            "cacheReadTokens": 424152,
+            "outputTokens": 485061,
+            "exchanges": 177,
+            "usageMissingExchanges": 0
+          },
+          "rehearsal": {
+            "inputTokens": 1962863,
+            "cacheReadTokens": 1396480,
+            "outputTokens": 895964,
+            "exchanges": 381,
+            "usageMissingExchanges": 0
+          }
+        },
+        "usdArm": 1.12,
+        "usdJudges": 0
+      }
+    }
+  },
+  "spendUsd": 54.79,
+  "jobs": {
+    "223-dmt.h55.work-outcome.full-r": "completed",
+    "223-dmt.h55.multi-session-lifecycle.full-r": "completed",
+    "223-dmt.h55.work-outcome.RT-cues": "completed",
+    "223-dmt.h55.multi-session-lifecycle.RT-cues": "completed",
+    "223-dmt.h55.work-outcome.RT-time": "completed",
+    "223-dmt.h55.multi-session-lifecycle.RT-time": "completed",
+    "223-dmt.h55.work-outcome.RT-context": "completed",
+    "223-dmt.h55.multi-session-lifecycle.RT-context": "completed",
+    "223-dmt.h55.work-outcome.RT-assoc": "completed",
+    "223-dmt.h55.multi-session-lifecycle.RT-assoc": "completed",
+    "223-dmt.h55.work-outcome.RT-modes": "completed",
+    "223-dmt.h55.multi-session-lifecycle.RT-modes": "completed",
+    "223-dmt.h55.work-outcome.RT-meta": "completed",
+    "223-dmt.h55.multi-session-lifecycle.RT-meta": "completed",
+    "223-dmt.h55.work-outcome.RT-strength": "completed",
+    "223-dmt.h55.multi-session-lifecycle.RT-strength": "completed",
+    "223-dmt.h55.work-outcome.full-r-noprobation": "completed",
+    "223-dmt.h55.multi-session-lifecycle.full-r-noprobation": "completed",
+    "223-dmt.h55.work-outcome.full-r-tiered": "completed",
+    "223-dmt.h55.multi-session-lifecycle.full-r-tiered": "completed"
+  }
+}

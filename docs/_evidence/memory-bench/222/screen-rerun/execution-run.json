@@ -1,0 +1,283 @@
+{
+  "kind": "222-k1-rerun-development-run",
+  "journal": {
+    "campaignId": "campaign-31d363cec70a",
+    "status": "finished",
+    "ceiling": 360000000,
+    "spend": 182481802,
+    "attempts": [
+      {
+        "attemptId": "222-screen.ltm.memoryagentbench-cr@1",
+        "jobId": "222-screen.ltm.memoryagentbench-cr",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 25500000,
+        "confirmedInputTokens": 586525
+      },
+      {
+        "attemptId": "222-screen.ltm+wiki.memoryagentbench-cr@1",
+        "jobId": "222-screen.ltm+wiki.memoryagentbench-cr",
+        "status": "completed",
+        "usageComplete": false,
+        "reservedInputTokens": 25500000,
+        "confirmedInputTokens": 819183
+      },
+      {
+        "attemptId": "222-screen.concept-pointer-loo.memoryagentbench-cr@1",
+        "jobId": "222-screen.concept-pointer-loo.memoryagentbench-cr",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 25500000,
+        "confirmedInputTokens": 854964
+      },
+      {
+        "attemptId": "222-screen.ltm+wiki-series.memoryagentbench-cr@1",
+        "jobId": "222-screen.ltm+wiki-series.memoryagentbench-cr",
+        "status": "completed",
+        "usageComplete": false,
+        "reservedInputTokens": 25500000,
+        "confirmedInputTokens": 1863760
+      },
+      {
+        "attemptId": "222-screen.trigger-co-read-loo.memoryagentbench-cr@1",
+        "jobId": "222-screen.trigger-co-read-loo.memoryagentbench-cr",
+        "status": "completed",
+        "usageComplete": false,
+        "reservedInputTokens": 25500000,
+        "confirmedInputTokens": 1559800
+      },
+      {
+        "attemptId": "222-screen.trigger-accumulation-loo.memoryagentbench-cr@1",
+        "jobId": "222-screen.trigger-accumulation-loo.memoryagentbench-cr",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 25500000,
+        "confirmedInputTokens": 628061
+      },
+      {
+        "attemptId": "222-screen.ltm.locomo@1",
+        "jobId": "222-screen.ltm.locomo",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 25500000,
+        "confirmedInputTokens": 1748112
+      },
+      {
+        "attemptId": "222-screen.ltm+wiki.locomo@1",
+        "jobId": "222-screen.ltm+wiki.locomo",
+        "status": "abandoned",
+        "usageComplete": false,
+        "reservedInputTokens": 25500000,
+        "confirmedInputTokens": 25500000
+      },
+      {
+        "attemptId": "222-screen.concept-pointer-loo.locomo@1",
+        "jobId": "222-screen.concept-pointer-loo.locomo",
+        "status": "abandoned",
+        "usageComplete": false,
+        "reservedInputTokens": 25500000,
+        "confirmedInputTokens": 25500000
+      },
+      {
+        "attemptId": "222-screen.ltm+wiki-series.locomo@1",
+        "jobId": "222-screen.ltm+wiki-series.locomo",
+        "status": "abandoned",
+        "usageComplete": false,
+        "reservedInputTokens": 25500000,
+        "confirmedInputTokens": 25500000
+      },
+      {
+        "attemptId": "222-screen.work.P+W@1",
+        "jobId": "222-screen.work.P+W",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 2831353
+      },
+      {
+        "attemptId": "222-screen.work.P+W+O@1",
+        "jobId": "222-screen.work.P+W+O",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 3491604
+      },
+      {
+        "attemptId": "222-screen.trigger-co-read-loo.locomo@1",
+        "jobId": "222-screen.trigger-co-read-loo.locomo",
+        "status": "token-ceiling",
+        "usageComplete": false,
+        "reservedInputTokens": 25500000,
+        "confirmedInputTokens": 9620267
+      },
+      {
+        "attemptId": "222-screen.trigger-accumulation-loo.locomo@1",
+        "jobId": "222-screen.trigger-accumulation-loo.locomo",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 25500000,
+        "confirmedInputTokens": 4545560
+      },
+      {
+        "attemptId": "222-screen.ltm+wiki-series.locomo@2",
+        "jobId": "222-screen.ltm+wiki-series.locomo",
+        "status": "abandoned",
+        "usageComplete": false,
+        "reservedInputTokens": 25500000,
+        "confirmedInputTokens": 12559596
+      },
+      {
+        "attemptId": "222-screen.ltm+wiki.locomo@2",
+        "jobId": "222-screen.ltm+wiki.locomo",
+        "status": "completed",
+        "usageComplete": false,
+        "reservedInputTokens": 25500000,
+        "confirmedInputTokens": 7674140
+      },
+      {
+        "attemptId": "222-screen.concept-pointer-loo.locomo@2",
+        "jobId": "222-screen.concept-pointer-loo.locomo",
+        "status": "completed",
+        "usageComplete": false,
+        "reservedInputTokens": 25500000,
+        "confirmedInputTokens": 7641709
+      },
+      {
+        "attemptId": "222-screen.ltm+wiki-series.locomo@3",
+        "jobId": "222-screen.ltm+wiki-series.locomo",
+        "status": "completed",
+        "usageComplete": false,
+        "reservedInputTokens": 25500000,
+        "confirmedInputTokens": 22466319
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "222-screen.ltm.locomo",
+      "attemptId": "222-screen.ltm.locomo@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 1748112
+    },
+    {
+      "id": "222-screen.concept-pointer-loo.memoryagentbench-cr",
+      "attemptId": "222-screen.concept-pointer-loo.memoryagentbench-cr@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 854964
+    },
+    {
+      "id": "222-screen.ltm+wiki-series.memoryagentbench-cr",
+      "attemptId": "222-screen.ltm+wiki-series.memoryagentbench-cr@1",
+      "status": "completed",
+      "usageComplete": false,
+      "reused": true,
+      "charged": 3863760
+    },
+    {
+      "id": "222-screen.trigger-co-read-loo.memoryagentbench-cr",
+      "attemptId": "222-screen.trigger-co-read-loo.memoryagentbench-cr@1",
+      "status": "completed",
+      "usageComplete": false,
+      "reused": true,
+      "charged": 5559800
+    },
+    {
+      "id": "222-screen.ltm+wiki.memoryagentbench-cr",
+      "attemptId": "222-screen.ltm+wiki.memoryagentbench-cr@1",
+      "status": "completed",
+      "usageComplete": false,
+      "reused": true,
+      "charged": 1819183
+    },
+    {
+      "id": "222-screen.trigger-accumulation-loo.memoryagentbench-cr",
+      "attemptId": "222-screen.trigger-accumulation-loo.memoryagentbench-cr@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 628061
+    },
+    {
+      "id": "222-screen.ltm.memoryagentbench-cr",
+      "attemptId": "222-screen.ltm.memoryagentbench-cr@1",
+      "status": "completed",
+      "usageComplete": true,
+      "reused": true,
+      "charged": 586525
+    },
+    {
+      "id": "222-screen.trigger-accumulation-loo.locomo",
+      "attemptId": "222-screen.trigger-accumulation-loo.locomo@1",
+      "answersDir": ".cache/memory-bench/222/k1-rerun/ltm/trigger-accumulation-loo/locomo/answers",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 4545560
+    },
+    {
+      "id": "222-screen.work.P+W",
+      "attemptId": "222-screen.work.P+W@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 2831353
+    },
+    {
+      "id": "222-screen.work.P+W+O",
+      "attemptId": "222-screen.work.P+W+O@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 3491604
+    },
+    {
+      "id": "222-screen.ltm+wiki.locomo",
+      "attemptId": "222-screen.ltm+wiki.locomo@2",
+      "answersDir": ".cache/memory-bench/222/k1-rerun/ltm/ltm+wiki/locomo/answers",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": false,
+      "charged": 9694584
+    },
+    {
+      "id": "222-screen.concept-pointer-loo.locomo",
+      "attemptId": "222-screen.concept-pointer-loo.locomo@2",
+      "answersDir": ".cache/memory-bench/222/k1-rerun/ltm/concept-pointer-loo/locomo/answers",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": false,
+      "charged": 11543879
+    },
+    {
+      "id": "222-screen.trigger-co-read-loo.locomo",
+      "attemptId": "222-screen.trigger-co-read-loo.locomo@1",
+      "answersDir": ".cache/memory-bench/222/k1-rerun/ltm/trigger-co-read-loo/locomo/answers",
+      "status": "token-ceiling",
+      "cause": "MemoryBenchTokenCeiling",
+      "usageComplete": false,
+      "charged": 22620267
+    },
+    {
+      "id": "222-screen.ltm+wiki-series.locomo",
+      "attemptId": "222-screen.ltm+wiki-series.locomo@2",
+      "answersDir": ".cache/memory-bench/222/k1-rerun/ltm/ltm+wiki-series/locomo/answers",
+      "status": "transient-retry",
+      "cause": "transient",
+      "usageComplete": false,
+      "charged": 21287427
+    },
+    {
+      "id": "222-screen.ltm+wiki-series.locomo",
+      "attemptId": "222-screen.ltm+wiki-series.locomo@3",
+      "answersDir": ".cache/memory-bench/222/k1-rerun/ltm/ltm+wiki-series/locomo/answers",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": false,
+      "charged": 14906723
+    }
+  ]
+}

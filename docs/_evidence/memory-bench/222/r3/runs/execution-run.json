@@ -1,0 +1,29 @@
+{
+  "kind": "222-r3-run",
+  "journal": {
+    "campaignId": "campaign-bfc179a5e563",
+    "status": "finished",
+    "ceiling": 40000000,
+    "spend": 2206124,
+    "attempts": [
+      {
+        "attemptId": "222-r3.dsf.work-outcome.full-r@1",
+        "jobId": "222-r3.dsf.work-outcome.full-r",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 2206124
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "222-r3.dsf.work-outcome.full-r",
+      "attemptId": "222-r3.dsf.work-outcome.full-r@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 2206124
+    }
+  ]
+}

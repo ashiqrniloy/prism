@@ -142,3 +142,20 @@ test("a later gate's disposition renders with its arm, verdict and date, and nam
     }),
   ).toThrow(/lacks date/);
 });
+
+test("k1_rerun_evidence_passes_no_text_and_decision_record_checks", () => {
+  const { value, record } = build();
+  assertDecisionRecord(record, value);
+  const report = JSON.parse(
+    readFileSync(new URL("../../docs/_evidence/memory-bench/222/screen-rerun/report.json", import.meta.url), "utf8"),
+  );
+  expect(report.plan).toBe(222);
+  expect(report.task).toBe(7);
+  expect(report.noText).toBe(true);
+  expect(report.jobsRead).toHaveLength(14);
+  expect(report.performance["ltm+wiki"].boundNoteShare).toBeGreaterThan(0);
+  expect(report.performance["ltm+wiki"].conceptStages.all.concept).toBeGreaterThan(0);
+  const body = JSON.stringify(report);
+  for (const key of ['"questionText"', '"claimText"', '"noteText"', '"answerText"', '"goldText"']) expect(body).not.toContain(key);
+  expect(read("decisions.md")).toContain("K-1 rerun development evidence (2026-12-23");
+});

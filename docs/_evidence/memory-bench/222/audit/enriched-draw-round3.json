@@ -1,0 +1,16 @@
+{
+  "design": {
+    "version": 1,
+    "elevated": "cites two or more notes, or carries a date or time expression, or runs over 25 words",
+    "elevatedClaims": 40,
+    "plainClaims": 20,
+    "order": "shuffled by a seeded hash of the claim id, so position does not reveal the stratum"
+  },
+  "counts": {
+    "pool": 225,
+    "poolElevated": 176,
+    "drawnElevated": 40,
+    "drawnPlain": 20,
+    "design": 1
+  }
+}

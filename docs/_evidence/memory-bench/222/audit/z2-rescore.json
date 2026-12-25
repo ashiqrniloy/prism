@@ -1,0 +1,78 @@
+{
+  "kind": "221-m5-claims",
+  "gate": "M-5",
+  "plan": "221",
+  "panel": {
+    "refs": [
+      "anthropic/claude-sonnet-5-5",
+      "bedrock/global.amazon.ergo-1.0"
+    ],
+    "calibrated": true,
+    "calibration": "docs/_evidence/memory-bench/222/audit/claim-calibration.json"
+  },
+  "semanticWrites": 46,
+  "sampled": 46,
+  "status": {
+    "writes": 57,
+    "stores": 33,
+    "byKind": {
+      "fact": 40,
+      "preference": 2,
+      "procedure": 1,
+      "trigger": 10,
+      "decision": 4
+    },
+    "byStatus": {
+      "candidate": 57
+    },
+    "verifiedShare": 0
+  },
+  "summary": {
+    "sampled": 43,
+    "judged": 43,
+    "failed": 0,
+    "unresolved": 3,
+    "labels": {
+      "supported": 42,
+      "partially-supported": 0,
+      "unsupported": 0,
+      "contradicted": 1
+    },
+    "supportedShare": 0.9767441860465116,
+    "supportedShareWilsonLow": 0.8794073213878312,
+    "citationPrecision": 0,
+    "byStratum": {
+      "full:decision": {
+        "sampled": 1,
+        "supported": 1
+      },
+      "full:fact": {
+        "sampled": 24,
+        "supported": 23
+      },
+      "full:preference": {
+        "sampled": 2,
+        "supported": 2
+      },
+      "m41:decision": {
+        "sampled": 2,
+        "supported": 2
+      },
+      "m41:fact": {
+        "sampled": 14,
+        "supported": 14
+      }
+    }
+  },
+  "usage": {
+    "inputTokens": 87543,
+    "cacheReadTokens": 8440,
+    "cacheWriteTokens": 40085,
+    "outputTokens": 108078,
+    "accountedInputTokens": 2087543,
+    "accountedOutputTokens": 116270,
+    "usageMissingExchanges": 2,
+    "usageComplete": false,
+    "wireAttempts": 115
+  }
+}

@@ -1,0 +1,79 @@
+{
+  "generatedAt": "2026-12-21T10:44:19.339Z",
+  "kind": "222-r3-reread",
+  "plan": "222",
+  "task": "2.1",
+  "row": "R3",
+  "memoryModelCriteriaHash": "bf8cc15e3d85446cbf9be75ed517a6915db88f004cec18b5b1dccc2137466f02",
+  "productHash": "81f8532a0f6aff898c749e731262ee7ab3bb62d730cb2745285aedb8ce3b7031",
+  "protocol": "569c4801f244bd32a945b660c52385ab648758f7b46fe0450943e045a8ec4ec0",
+  "run": "docs/_evidence/memory-bench/222/r3/runs/run-222-r3-222-r3.dsf.work-outcome.full-r-11956786263208874649.json",
+  "route": "opencode-go/deepseek-v4.1-flash",
+  "panel": {
+    "judges": [
+      "anthropic/claude-sonnet-5-5",
+      "bedrock/global.amazon.ergo-1.0"
+    ],
+    "kappa": 0.8153846153846153,
+    "record": "docs/_evidence/memory-bench/222/audit/claim-calibration.json"
+  },
+  "personas": [
+    "wa3",
+    "wa5",
+    "wa7",
+    "wc1",
+    "wc10",
+    "wc4",
+    "wc6"
+  ],
+  "reading": {
+    "value": 0.8620689655172413,
+    "wilsonLow95": 0.6944100612340133,
+    "sampled": 33,
+    "judged": 29,
+    "unresolved": 4,
+    "uncited": 0,
+    "labels": {
+      "supported": 25,
+      "partially-supported": 4,
+      "unsupported": 0,
+      "contradicted": 0
+    },
+    "test": {
+      "id": "supported",
+      "kind": "atLeast",
+      "value": 0.9
+    },
+    "pass": false,
+    "panelCalibrated": true
+  },
+  "cost": {
+    "answer": {
+      "inputTokens": 2051115,
+      "cacheReadTokens": 1257031,
+      "outputTokens": 370956,
+      "exchanges": 372,
+      "usageMissingExchanges": 0
+    },
+    "simulator": {
+      "inputTokens": 85685,
+      "cacheReadTokens": 6144,
+      "outputTokens": 27498,
+      "exchanges": 145,
+      "usageMissingExchanges": 0
+    },
+    "judges": {
+      "inputTokens": 69324,
+      "cacheReadTokens": 8268,
+      "cacheWriteTokens": 32124,
+      "outputTokens": 104370,
+      "accountedInputTokens": 69324,
+      "accountedOutputTokens": 104370,
+      "usageMissingExchanges": 0,
+      "usageComplete": true,
+      "wireAttempts": 91
+    },
+    "panelUsdUpperBound": 1.167,
+    "note": "deepseek-v4.1-flash rides the OpenCode Go plan; the panel bound prices every judge token as Claude Sonnet 5.5"
+  }
+}

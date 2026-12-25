@@ -3,13 +3,22 @@
  */
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { ontologyJobArgs } from "./campaign.mjs";
+import { readFileSync } from "node:fs";
+import { providerDone, providerTextDelta, providerToolCall, toolCallContent } from "@arnilo/prism/testing";
+import { assertCampaignArgv, ontologyJobArgs } from "./campaign.mjs";
+import { judgeFamily, resolveJudgePanel } from "./judge.mjs";
+import { isCuratorRequest } from "./ontology-arm.mjs";
 import {
   assertScreen208Gate,
   assertScreen208Jobs,
   assertScreen208Partition,
+  assertScreen222Gate,
+  assertScreen222Jobs,
+  assertScreen222Partition,
   buildScreen208Manifest,
+  buildScreen222Manifest,
   preflightScreen208,
+  readScreen222Calibration,
   SCREEN208_JUDGES,
   SCREEN208_MODELS,
   SCREEN208_PAIRED_MODELS,
@@ -17,6 +26,15 @@ import {
   SCREEN208_SERIES_MODEL,
   SCREEN208_SMOKE_MAX_QUESTIONS,
   SCREEN208_SUITES,
+  SCREEN222_ARMS,
+  SCREEN222_DENSE,
+  SCREEN222_JUDGES,
+  SCREEN222_MODELS,
+  SCREEN222_NOT_APPLICABLE,
+  SCREEN222_RERUN_ARMS,
+  SCREEN222_RERUN_CLAIMS,
+  SCREEN222_SUITES,
+  SCREEN222_WORK_ARMS,
   screen208Job,
   screen208Jobs,
   screen208QuickJobs,
@@ -24,8 +42,10 @@ import {
   screen208SmokeJobs,
   screen208WorkerJobs,
   screen208WorkerPaths,
+  screen222Jobs,
 } from "./ontology-screen.mjs";
-import { judgeFamily, resolveJudgePanel } from "./judge.mjs";
+import { mockCuratorEdits, replay } from "./replay.mjs";
+import { threeTierCriteriaHash, verifyThreeTierCriteria } from "./robustness.mjs";
 import { parseArgs } from "./run.mjs";
 
 test("plan_208_profile_refuses_heldout_partitions", () => {
@@ -351,4 +371,282 @@ test("a_slot_can_run_one_suite_on_another_model_without_changing_its_ids_or_pair
   assert.ok(jobs.every((job) => job.model === "meta/muse-spark-1.2-contributor" && job.provider === "commandcode" && !job.freeOnly));
   assert.equal(jobs[0].answersDir.includes("/small/"), true, "caches stay the slot's");
   assert.equal(new Set(jobs.map((job) => `${job.provider}/${job.model}`)).size, 1, "both arms of the pair share the model");
+});
+
+test("gate_k1_arms_paired_on_identical_items", async () => {
+  assert.equal(assertScreen222Partition("dev"), "dev");
+  assert.throws(() => assertScreen222Partition("heldout-a"), /dev partition only/);
+  const jobs = assertScreen222Jobs(screen222Jobs());
+  // One answer model from one provider on the two adopted suites; five arms per suite, two work-outcome arms.
+  assert.equal(jobs.filter((job) => job.kind !== "work-outcome").length, SCREEN222_ARMS.length * SCREEN222_SUITES.length);
+  assert.equal(jobs.filter((job) => job.kind === "work-outcome").length, SCREEN222_WORK_ARMS.length);
+  for (const suite of SCREEN222_SUITES) {
+    const base = jobs.find((job) => job.id === `222-screen.ltm.${suite}`);
+    const twin = jobs.find((job) => job.id === `222-screen.ltm+wiki.${suite}`);
+    assert.ok(base && twin, `${suite} has ltm and ltm+wiki`);
+    for (const field of ["suite", "subset", "config", "provider", "model", "judges", "maxOutputTokens"])
+      assert.equal(twin[field], base[field], field);
+    assert.equal(base.ontology, undefined);
+    assert.equal(twin.ontology, true);
+    assert.notEqual(twin.answersDir, base.answersDir);
+    assert.notEqual(twin.judgeCacheDir, base.judgeCacheDir);
+    for (const arm of SCREEN222_ARMS.filter((item) => item.role === "loo")) {
+      const loo = jobs.find((job) => job.id === `222-screen.${arm.id}.${suite}`);
+      assert.ok(loo, `${suite} has ${arm.id}`);
+      assert.equal(loo.subset, base.subset);
+      assert.equal(loo.config, base.config);
+      assert.equal(loo.judges, base.judges);
+      assert.deepEqual(loo.ablate, arm.ablate);
+    }
+  }
+  assert.deepEqual(jobs.find((job) => job.id === "222-screen.trigger-co-read-loo.locomo").ablate, [
+    'wiki.consolidate.triggers=["accumulation","repair"]',
+  ]);
+  assert.deepEqual(jobs.find((job) => job.id === "222-screen.trigger-accumulation-loo.locomo").ablate, [
+    'wiki.consolidate.triggers=["co-read","repair"]',
+  ]);
+  assert.deepEqual(jobs.find((job) => job.id === "222-screen.concept-pointer-loo.locomo").ablate, ["ontology.pointer=off"]);
+  // The work-outcome pair shares its 14-persona cap and O8 arms (P+W+O against P+W).
+  const work = jobs.filter((job) => job.kind === "work-outcome");
+  assert.deepEqual(work.map((job) => job.arm).sort(), ["P+W", "P+W+O"]);
+  for (const job of work) {
+    assert.equal(job.personaLimit, 7);
+    assert.equal(job.concurrency, 4);
+    assert.equal(job.gate, "K-1");
+    assert.equal(job.provider, SCREEN222_MODELS[0].provider);
+    assert.equal(job.judges, SCREEN222_JUDGES.join(","));
+  }
+  // Dense switches are off; no arm names one.
+  assert.deepEqual(SCREEN222_DENSE.switches, []);
+  assert.ok(!jobs.some((job) => (job.ablate ?? []).some((spec) => /dense/.test(spec))));
+  assert.throws(() => assertScreen222Jobs([{ ...jobs[0], subset: "heldout-a" }]), /reads dev only/);
+  const wiki = jobs.find((job) => job.id === "222-screen.ltm+wiki.locomo");
+  assert.throws(() => assertScreen222Jobs([{ ...wiki, ablate: ["ltm.retrieval.dense.enabled=on"] }]), /names a dense switch/);
+});
+
+test("screen222_gate_is_bound_to_the_manifest_hash_and_owner_approval", async () => {
+  const manifest = await buildScreen222Manifest();
+  assert.equal(manifest.kind, "222-k1-manifest");
+  assert.equal(manifest.plan, 222);
+  assert.equal(manifest.gateId, "K-1");
+  assert.equal(manifest.dense.policy, SCREEN222_DENSE.policy);
+  const gate = {
+    kind: "memory-model-owner-gate",
+    plan: "222",
+    gate: "K-1",
+    approved: true,
+    approvedBy: "owner",
+    budget: { cashCapUsd: 75 },
+    models: { answer: `${SCREEN222_MODELS[0].provider}/${SCREEN222_MODELS[0].model}`, judges: [...SCREEN222_JUDGES] },
+    task3: {
+      approved: true,
+      approvedBy: "owner",
+      approvedAt: "2026-12-22",
+      text: "Complete plan 222 Task 3",
+      manifestHash: manifest.manifestHash,
+      shareUsd: 60,
+      models: {
+        answers: SCREEN222_MODELS.map((model) => `${model.provider}/${model.model}`),
+        judges: [...SCREEN222_JUDGES],
+      },
+      arms: SCREEN222_ARMS.map((arm) => arm.id),
+      suites: [...SCREEN222_SUITES],
+      dense: SCREEN222_DENSE.policy,
+      partitions: "dev",
+      billing: { paidFallbacks: [] },
+    },
+  };
+  assert.equal(assertScreen222Gate(gate, manifest), gate);
+  assert.throws(() => assertScreen222Gate({ ...gate, task3: undefined }, manifest), /not approved by the owner/);
+  assert.throws(
+    () => assertScreen222Gate({ ...gate, task3: { ...gate.task3, manifestHash: "0".repeat(64) } }, manifest),
+    /changed manifest/,
+  );
+  assert.throws(() => assertScreen222Gate({ ...gate, task3: { ...gate.task3, arms: ["ltm"] } }, manifest), /arms differ/);
+  assert.throws(() => assertScreen222Gate({ ...gate, task3: { ...gate.task3, dense: "off" } }, manifest), /dense policy/);
+  assert.throws(
+    () => assertScreen222Gate({ ...gate, task3: { ...gate.task3, approvedBy: "assistant" } }, manifest),
+    /not approved by the owner/,
+  );
+});
+
+test("three_tier_criteria_hash_pinned_and_repointing_recorded", async () => {
+  const manifest = await buildScreen222Manifest();
+  assert.equal(verifyThreeTierCriteria(), threeTierCriteriaHash());
+  assert.equal(manifest.threeTierCriteriaHash, threeTierCriteriaHash());
+  assert.equal(manifest.threeTierCriteriaHash, "3d5a5c10fddda0931d00003aad8f2fccf5bdef2a829fa0b09bfac004b2bd263f");
+  // The re-pointing is recorded by reference in memory-model-criteria.json, never copied into it.
+  const fs = await import("node:fs/promises");
+  const criteria = JSON.parse(await fs.readFile("scripts/memory-bench/memory-model-criteria.json", "utf8"));
+  assert.equal(criteria.wiki.criteriaHash, manifest.threeTierCriteriaHash);
+  assert.equal(criteria.wiki.armMapping["P+O"], "ltm+wiki");
+  assert.equal(criteria.gates["K-1"].report, "acceptance-report.mjs --plan 208 --gate K-1");
+  assert.ok(!Object.keys(criteria.rows ?? {}).some((id) => id.startsWith("O")), "the wiki rows are referenced, not copied");
+});
+
+test("concept_prior_row_recorded_not_applicable", async () => {
+  const manifest = await buildScreen222Manifest();
+  assert.deepEqual(
+    manifest.notApplicable.map(({ id, feature }) => ({ id, feature })),
+    SCREEN222_NOT_APPLICABLE.map(({ id, feature }) => ({ id, feature })),
+  );
+  const row = manifest.notApplicable.find((item) => item.feature === "ontology.concept-prior");
+  assert.equal(row.id, "concept-prior-loo");
+  assert.match(row.reason, /no concept prior after plan 216 Task 3/);
+  assert.ok(!manifest.jobs.some((job) => job.id.includes("concept-prior-loo")));
+  assert.deepEqual(manifest.workArms, [
+    { id: "P+W", workArm: "P+W", mapsTo: "ltm" },
+    { id: "P+W+O", workArm: "P+W+O", mapsTo: "ltm+wiki" },
+  ]);
+  assert.ok(manifest.missingSuites.some((item) => item.suite === "memoryarena"));
+});
+
+test("k1_rerun_manifest_runs_series_warmup_for_trigger_loos_and_full_dev_locomo", async () => {
+  // Plan 222 Task 6 (H2, H4, H5): K-1 rerun runs full dev LoCoMo, 300 s settle bound, isolated rerun claims dir,
+  // series warm-up trigger LOOs paired against ltm+wiki-series, and binds gate approval to task3_rerun.
+  assert.deepEqual(assertCampaignArgv(["--plan", "222", "--gate", "K-1", "--rerun", "--manifest", "--partition", "dev"]), [
+    "--plan",
+    "222",
+    "--gate",
+    "K-1",
+    "--rerun",
+    "--manifest",
+    "--partition",
+    "dev",
+  ]);
+  const manifest = await buildScreen222Manifest({ rerun: true });
+  assert.equal(manifest.task, 7);
+  assert.equal(manifest.claimsDir, SCREEN222_RERUN_CLAIMS);
+  assert.equal(manifest.claimsDir, ".cache/memory-bench/222/k1-rerun/ontology-claims");
+  assert.deepEqual(
+    manifest.arms,
+    SCREEN222_RERUN_ARMS.map((arm) => arm.id),
+  );
+  assert.ok(manifest.arms.includes("ltm+wiki-series"));
+  for (const suite of SCREEN222_SUITES) {
+    const ltm = manifest.jobs.find((job) => job.id === `222-screen.ltm.${suite}`);
+    const wiki = manifest.jobs.find((job) => job.id === `222-screen.ltm+wiki.${suite}`);
+    const pointer = manifest.jobs.find((job) => job.id === `222-screen.concept-pointer-loo.${suite}`);
+    const seriesRef = manifest.jobs.find((job) => job.id === `222-screen.ltm+wiki-series.${suite}`);
+    const coReadLoo = manifest.jobs.find((job) => job.id === `222-screen.trigger-co-read-loo.${suite}`);
+    const accLoo = manifest.jobs.find((job) => job.id === `222-screen.trigger-accumulation-loo.${suite}`);
+    assert.ok(ltm && wiki && pointer && seriesRef && coReadLoo && accLoo, `${suite} has all 6 rerun arms`);
+    // Full dev LoCoMo (no 4-question prefix cap).
+    assert.equal(ltm.maxQuestions, undefined, `${suite} ltm runs full dev cohort`);
+    assert.equal(wiki.maxQuestions, undefined, `${suite} ltm+wiki runs full dev cohort`);
+    // Non-series arms stay non-series; series trigger LOOs pair against ltm+wiki-series with warmup >= 2 (matching minCoReads = 2).
+    assert.equal(wiki.warmup, undefined);
+    assert.equal(pointer.warmup, undefined);
+    assert.ok(seriesRef.warmup >= 2 && coReadLoo.warmup === seriesRef.warmup && accLoo.warmup === seriesRef.warmup);
+    assert.equal(seriesRef.interleaveAbilities, undefined);
+    assert.equal(coReadLoo.interleaveAbilities, undefined);
+    assert.equal(accLoo.interleaveAbilities, undefined);
+    // 300 s settle bound and isolated rerun claims dir on every ontology job.
+    for (const job of [wiki, pointer, seriesRef, coReadLoo, accLoo]) {
+      assert.equal(job.ontologySettleMs, 300_000);
+      assert.equal(job.ontologyClaimsDir, SCREEN222_RERUN_CLAIMS);
+    }
+  }
+  // Old Task 3 approval cannot authorize a post-fix rerun; task3_rerun is required.
+  const oldGate = {
+    kind: "memory-model-owner-gate",
+    plan: "222",
+    gate: "K-1",
+    approved: true,
+    approvedBy: "owner",
+    budget: { cashCapUsd: 75 },
+    models: { answer: `${SCREEN222_MODELS[0].provider}/${SCREEN222_MODELS[0].model}`, judges: [...SCREEN222_JUDGES] },
+    task3: {
+      approved: true,
+      approvedBy: "owner",
+      approvedAt: "2026-12-22",
+      text: "old approval",
+      manifestHash: manifest.manifestHash,
+      shareUsd: 60,
+      models: {
+        answers: SCREEN222_MODELS.map((model) => `${model.provider}/${model.model}`),
+        judges: [...SCREEN222_JUDGES],
+      },
+      arms: manifest.arms,
+      suites: [...SCREEN222_SUITES],
+      dense: SCREEN222_DENSE.policy,
+      partitions: "dev",
+      billing: { paidFallbacks: [] },
+    },
+  };
+  assert.throws(() => assertScreen222Gate(oldGate, manifest, { rerun: true }), /not approved by the owner/);
+  const rerunGate = { ...oldGate, task3_rerun: { ...oldGate.task3, text: "rerun approved" } };
+  assert.equal(assertScreen222Gate(rerunGate, manifest, { rerun: true }), rerunGate);
+
+  // Offline proof: trigger-accumulation-loo (["co-read","repair"]) with series warm-up (warmup: 2) executes non-zero
+  // co-read consolidation on warm-up clusters when answering turns cite shown notes.
+  const fixture = JSON.parse(await Bun.file(new URL("./fixtures/synthetic.json", import.meta.url)).text());
+  const baseDate = fixture.sessions.at(-1).date;
+  const question = {
+    ...fixture.questions[2],
+    sessions: fixture.sessions,
+    date: baseDate,
+    warmup: fixture.questions.slice(0, 2).map((q) => ({ id: q.id, question: q.question, date: baseDate })),
+  };
+  const citingProvider = {
+    id: "mock",
+    async *generate(request) {
+      const hasTool = request.messages.some((m) => m.role === "tool");
+      if (isCuratorRequest(request)) {
+        if (!hasTool) yield providerToolCall(toolCallContent("cur-ser", "edit_concept", { edits: mockCuratorEdits(request) }));
+        yield providerDone({ inputTokens: 10, outputTokens: 2, totalTokens: 12, cacheReadTokens: 0 });
+        return;
+      }
+      const text = JSON.stringify({ context: request.context ?? [], messages: request.messages });
+      const ids = [...new Set([...text.matchAll(/\[([a-f0-9]{12})\]/g)].map((m) => m[1]))].slice(0, 3);
+      yield providerTextDelta(`cobalt ${ids.map((id) => `[${id}]`).join(" ")}`.trim());
+      yield providerDone({ inputTokens: 10, outputTokens: 2, totalTokens: 12, cacheReadTokens: 0 });
+    },
+  };
+  const state = {
+    phase: "ingest",
+    calls: { product: 0, consolidate: 0, ontology: 0 },
+    ceilingReached: () => false,
+    injections: [],
+    injectionText: new Map(),
+    turns: 0,
+    injectedContextTokens: 0,
+    phaseTiming: {},
+    mockInputTokens: 0,
+  };
+  const res = await replay(
+    question,
+    {
+      offline: true,
+      config: "fabric-x-tools",
+      suite: "locomo",
+      ontology: true,
+      ablate: ['wiki.consolidate.triggers=["co-read","repair"]'],
+      ontologySettleMs: 5_000,
+      inputCap: 32_000,
+      modelConfig: { provider: "mock", model: "test", limits: { contextWindow: 128_000, maxOutputTokens: 4096 } },
+    },
+    [citingProvider],
+    state,
+  );
+  assert.equal(res.ontology.ontologyWarmupAsked, 2);
+  assert.ok(res.ontology.ontologyPassesInWarmup > 0, "co-read consolidation ran during warm-up");
+  assert.ok(res.ontology.concepts > 0, "co-read consolidation created concepts without accumulation trigger");
+});
+
+test("k1_rerun_gate_binds_post_fix_manifest_and_calibrated_panel", async () => {
+  const manifest = await buildScreen222Manifest({ rerun: true });
+  const gate = JSON.parse(readFileSync(new URL("../../docs/_evidence/memory-bench/222/gates/owner-gate-k1.json", import.meta.url), "utf8"));
+  assert.equal(assertScreen222Gate(gate, manifest, { rerun: true }), gate);
+  assert.equal(gate.task3_rerun.manifestHash, manifest.manifestHash);
+  const withoutRerun = structuredClone(gate);
+  delete withoutRerun.task3_rerun;
+  assert.throws(() => assertScreen222Gate(withoutRerun, manifest, { rerun: true }), /not approved by the owner/);
+  assert.throws(
+    () => assertScreen222Gate({ ...gate, task3_rerun: { ...gate.task3_rerun, manifestHash: "0".repeat(64) } }, manifest, { rerun: true }),
+    /changed manifest/,
+  );
+  const calibration = await readScreen222Calibration();
+  assert.deepEqual(calibration.judges, [...SCREEN222_JUDGES]);
+  assert.ok(calibration.kappa >= 0.8, "the flagged panel passed calibration (Task 2 round 3)");
 });

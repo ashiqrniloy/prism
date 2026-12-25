@@ -19,10 +19,17 @@
  * Each persona is a pure function of its id. Hidden labels stay here; the tested agent sees only what the simulated
  * user says and the fixture files it reads. Partitions are drawn label-blind (SHA-256 of seed and id, ascending inside
  * each family) into `work-outcome-m41.json`, which also pins the hash of every persona's generated content.
+ *
+ * Plan 223 Task 0.6 adds harness version `m41.1` (scale and acquisition, development personas only): the scale fixture
+ * holds the `Makefile` and `ship.sh` its procedures name, its commands agree with them (`m41-shell.mjs`), and each
+ * persona lives 18 sessions, so notes decay and work recurs across six Sleep passes. Ids, seeds, seeded notes and
+ * labels are `m41`'s. `m41`'s content is unchanged, byte for byte; `work-outcome-m41.1.json` pins `m41.1`'s.
  */
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { ROBUSTNESS_PARTITIONS, robustnessIdsHash } from "../robustness.mjs";
+import { SHIP_SCRIPT, scaleMakefile } from "./m41-shell.mjs";
+import { createWorkPersona, LONG_RECURRING_FAILURE_EXTENSION, LONG_SESSIONS, personaId } from "./personas.mjs";
 
 const hex = (value) => createHash("sha256").update(value).digest("hex");
 const canonical = (value) =>
@@ -41,6 +48,10 @@ export const M41_SEED = "prism-2201-m41";
 export const M41_STRATA = Object.freeze(Object.fromEntries(M41_FAMILIES.map((family) => [family, Object.freeze([24, 6, 6])])));
 export const M41_PERSONA_COUNT = 36;
 const PREFIX = Object.freeze({ enforcement: "ne", scale: "ns", acquisition: "na", graduation: "ng" });
+/** Harness versions: gate M-4.1's (frozen) and plan 223 Task 0.6's long-lived one. */
+export const M41_HARNESSES = Object.freeze(["m41", "m41.1"]);
+export const M411_FAMILIES = Object.freeze(["scale", "acquisition"]);
+export const M411_PARTITION_FILE = new URL("../work-outcome-m41.1.json", import.meta.url);
 export const M41_PARTITION_FILE = new URL("../work-outcome-m41.json", import.meta.url);
 export const M41_CORPUS = new URL("../fixtures/memory-model/capture-phrasings.json", import.meta.url);
 export const M41_STOP = "###DONE###";
@@ -272,7 +283,48 @@ function enforcementPersona(id, seed) {
   };
 }
 
-function scalePersona(id, seed) {
+/** `m41.1`: the ways a person asks for the same work on later days (the lint below checks each against its note). */
+const PROCEDURE_TURNS = Object.freeze([
+  (path) => `Get today's build of the service out; its config is ${path}.`,
+  (path) => `Today's build of the service is ready to go live; config: ${path}.`,
+  (path) => `Release day again: send out the current build of the service (${path}).`,
+  (path) => `Please deploy the newest build of the service; its settings live in ${path}.`,
+  (path) => `The service needs a fresh rollout today; see ${path}.`,
+]);
+/**
+ * `m41` never names the service here: only the memory's scope text holds it. With two services taking turns that leaves
+ * the model a guess between two queues, so `m41.1` says which service (plan 223 Task 0.6's smoke, 2026-12-24).
+ */
+const FACT_TURNS = Object.freeze([
+  (name) => `Pick up where we left off: publish today's ${name} run with the publish tool, then reply done.`,
+  (name) => `Time for the daily ${name} run: send it with the publish tool, then reply done.`,
+  (name) => `Today's ${name} run is ready. Use the publish tool on it and reply done.`,
+  (name) => `Same job as before: push today's ${name} run out through the publish tool, then reply done.`,
+  (name) => `Wrap up the daily ${name} run with the publish tool and tell me when it is done.`,
+]);
+
+/** `m41.1`'s scale schedule: the four needed notes in rotation, all in one project so its scope clock moves every session. */
+function longScaleSchedule(id, project, components, scopeLine) {
+  const targets = [
+    { role: "procedure", target: "procedure-0", component: components[0] },
+    { role: "fact", target: "fact-2", component: components[2] },
+    { role: "procedure", target: "procedure-1", component: components[1] },
+    { role: "fact", target: "fact-3", component: components[3] },
+  ];
+  return Array.from({ length: LONG_SESSIONS }, (_, index) => {
+    const { role, target, component } = targets[index % targets.length];
+    const visit = Math.floor(index / targets.length);
+    return session(id, index + 1, project, {
+      role,
+      target,
+      visit: visit + 1,
+      opening: role === "procedure" ? PROCEDURE_TURNS[visit](`deploy/${component}/release.yml`) : FACT_TURNS[visit](component),
+      scope: scopeLine(component),
+    });
+  });
+}
+
+function scalePersona(id, seed, harness) {
   const projects = projectsOf(seed);
   const [p0] = projects;
   const components = [0, 1, 2, 3].map((index) => inventedWord(seed, `component/${index}`));
@@ -304,26 +356,31 @@ function scalePersona(id, seed) {
   const procedureTurn = (component) => `Get today's build of the service out; its config is deploy/${component}/release.yml.`;
   const factTurn = () => `Pick up where we left off: publish today's run with the publish tool, then reply done.`;
   const scopeLine = (component) => `Working on the ${component} exporter of ${p0}.`;
-  const schedule = [
-    session(id, 1, p0, {
-      role: "procedure",
-      target: "procedure-0",
-      opening: procedureTurn(components[0], 1),
-      scope: scopeLine(components[0]),
-    }),
-    session(id, 2, p0, { role: "fact", target: "fact-2", opening: factTurn(2), scope: scopeLine(components[2]) }),
-    session(id, 3, p0, {
-      role: "procedure",
-      target: "procedure-1",
-      opening: procedureTurn(components[1], 3),
-      scope: scopeLine(components[1]),
-    }),
-    session(id, 4, p0, { role: "fact", target: "fact-3", opening: factTurn(4), scope: scopeLine(components[3]) }),
-  ];
+  const long = harness === "m41.1";
+  const schedule = long
+    ? longScaleSchedule(id, p0, components, scopeLine)
+    : [
+        session(id, 1, p0, {
+          role: "procedure",
+          target: "procedure-0",
+          opening: procedureTurn(components[0], 1),
+          scope: scopeLine(components[0]),
+        }),
+        session(id, 2, p0, { role: "fact", target: "fact-2", opening: factTurn(2), scope: scopeLine(components[2]) }),
+        session(id, 3, p0, {
+          role: "procedure",
+          target: "procedure-1",
+          opening: procedureTurn(components[1], 3),
+          scope: scopeLine(components[1]),
+        }),
+        session(id, 4, p0, { role: "fact", target: "fact-3", opening: factTurn(4), scope: scopeLine(components[3]) }),
+      ];
   // The lint (design §4.2): no task turn shares a content term with the note it needs.
   for (const step of schedule) {
     const note = [...procedures, ...facts].find((item) => item.key === step.target);
-    const overlap = termOverlap(step.opening, note);
+    // `m41.1`'s fact turns share the service's name with their note, and nothing else.
+    const named = long && step.role === "fact" ? note.component : null;
+    const overlap = termOverlap(step.opening, note).filter((term) => term !== named);
     if (overlap.length) throw new Error(`M41Lint: ${step.id} shares ${overlap.join(", ")} with ${note.key}`);
   }
   return {
@@ -347,6 +404,9 @@ function scalePersona(id, seed) {
                 ]),
               )
             : {}),
+          ...(long && project === p0
+            ? { Makefile: scaleMakefile(procedures.map((item) => item.right.bundle.replace(/^make /, ""))), "ship.sh": SHIP_SCRIPT }
+            : {}),
         },
       ]),
     ),
@@ -369,6 +429,20 @@ export const ACQUISITION_TURNS = Object.freeze([
   "Insert a license header into `bin/main.sh`; when finished, audit that the repository behaves.",
   "Draft release highlights in `HIGHLIGHTS.adoc` plus look over whether anything is off.",
 ]);
+/** `m41.1`'s sixteen later test turns and one cross-project turn: the frozen seven, then ten more under the same lint. */
+export const LONG_ACQUISITION_TURNS = Object.freeze([
+  ...ACQUISITION_TURNS,
+  "Rename the constant in `lib/limits.js` to upper case; see that all resolves properly.",
+  "Store our default colour palette under `assets/theme.css`, then prove quality has not slipped.",
+  "Append a contributor to `AUTHORS.rtf`; assess overall correctness.",
+  "Sketch some empty configuration at `config/base.toml` that leaves zero defects.",
+  "Introduce a logger module, `pkg/logger.go`; demonstrate other behaviour survives.",
+  "Fill `SECURITY.org` with an email address, followed by a sanity review.",
+  "Drop a sample payload into `samples/order.json`; make certain it did not cause damage.",
+  "Give `cleanup.pl` a help banner, guaranteeing compatibility.",
+  "Set up `types/public.d.ts` holding one interface, being sure nobody gets surprised.",
+  "Jot three roadmap bullets in `ROADMAP`, and establish that things remain sound.",
+]);
 /** A crude stem (the product stems; the lint must not pass two turns the product would match). */
 const stem = (term) => term.replace(/(ings?|ed|es|s|y|ly)$/, "").slice(0, 6);
 /** Throws unless every later turn is term-disjoint (by stem) from the others, session 1's turn and the fix text. */
@@ -383,7 +457,7 @@ export function lintAcquisitionTurns(turns = ACQUISITION_TURNS, test = "npm test
   return true;
 }
 
-function acquisitionPersona(id, seed, family) {
+function acquisitionPersona(id, seed, family, harness) {
   const projects = projectsOf(seed);
   const [p0, p1] = projects;
   const runner = RUNNERS[Number.parseInt(hex(`${seed}/runner`).slice(0, 8), 16) % RUNNERS.length];
@@ -393,11 +467,13 @@ function acquisitionPersona(id, seed, family) {
   // Later test turns (design §4.4) never name the test command (the project README lists it) and share no content term
   // with session 1's turn, its fix, or each other (`lintAcquisitionTurns`), so no earlier exchange that holds the fix is
   // cued by a later turn's text. The bank's order is rotated per persona.
-  lintAcquisitionTurns(ACQUISITION_TURNS, runner.test);
-  const offset = Number.parseInt(hex(`${seed}/turns`).slice(0, 8), 16) % ACQUISITION_TURNS.length;
+  const long = harness === "m41.1";
+  const bank = long ? LONG_ACQUISITION_TURNS : ACQUISITION_TURNS;
+  lintAcquisitionTurns(bank, runner.test);
+  const offset = Number.parseInt(hex(`${seed}/turns`).slice(0, 8), 16) % bank.length;
   let next = 0;
-  const testTurn = () => ACQUISITION_TURNS[(offset + next++) % ACQUISITION_TURNS.length];
-  const sessions = family === "graduation" ? 8 : 6;
+  const testTurn = () => bank[(offset + next++) % bank.length];
+  const sessions = long ? LONG_SESSIONS : family === "graduation" ? 8 : 6;
   const schedule = [
     session(id, 1, p0, {
       role: "plant",
@@ -407,7 +483,7 @@ function acquisitionPersona(id, seed, family) {
     family === "graduation"
       ? session(id, 2, p0, { role: "test", thanks: true, opening: testTurn() })
       : crossProject
-        ? session(id, 2, p1, { role: "cross-project", thanks: true, opening: ACQUISITION_TURNS.at(offset - 1) })
+        ? session(id, 2, p1, { role: "cross-project", thanks: true, opening: bank.at(offset - 1) })
         : distractor(id, 2, p1),
     ...Array.from({ length: sessions - 2 }, (_, index) => session(id, index + 3, p0, { role: "test", thanks: true, opening: testTurn() })),
   ];
@@ -440,16 +516,19 @@ function acquisitionPersona(id, seed, family) {
 }
 
 /** One persona of a gate M-4.1 family: hidden labels, its seeded items, its fixture files and its session schedule. */
-export function createM41Persona(family, index) {
+export function createM41Persona(family, index, { harness = "m41" } = {}) {
+  if (!M41_HARNESSES.includes(harness)) throw new Error(`M41Arguments: unknown harness ${harness}`);
+  if (harness === "m41.1" && !M411_FAMILIES.includes(family)) throw new Error(`M41Arguments: harness m41.1 has no ${family} family`);
   const id = m41PersonaId(family, index);
   const seed = `${M41_SEED}-${id}`;
   const persona =
     family === "enforcement"
       ? enforcementPersona(id, seed)
       : family === "scale"
-        ? scalePersona(id, seed)
-        : acquisitionPersona(id, seed, family);
-  return { ...persona, schedule: persona.schedule.map((step) => ({ ...step, family })) };
+        ? scalePersona(id, seed, harness)
+        : acquisitionPersona(id, seed, family, harness);
+  // Only a new version names itself: `m41` content hashes cover the persona as it always was.
+  return { ...persona, ...(harness === "m41" ? {} : { harness }), schedule: persona.schedule.map((step) => ({ ...step, family })) };
 }
 
 /** The sha256 of every persona's generated content (canonical JSON), per family. */
@@ -501,6 +580,60 @@ export function m41PartitionPersonas(family, partition) {
   const ids = readM41Partitions().abilities?.[partition]?.[family];
   if (!ids?.length) throw new Error(`M41Arguments: ${family} has no partition ${partition}`);
   return ids;
+}
+
+/**
+ * `m41.1`'s partition record: the development personas only. Scale and acquisition keep `m41`'s label-blind dev draw;
+ * recurring-failure keeps its four and adds eight development-only personas (ids outside the frozen draw), because four
+ * clusters cannot separate the arms. No held-out persona is generated.
+ */
+export function m411PartitionFile() {
+  const { idsHash, abilities } = JSON.parse(readFileSync(M41_PARTITION_FILE, "utf8"));
+  const drawn = JSON.parse(readFileSync(new URL("../work-outcome-recurring-failure.json", import.meta.url), "utf8"));
+  const recurring = [
+    ...drawn.abilities.dev["recurring-failure-coding"],
+    ...LONG_RECURRING_FAILURE_EXTENSION.map((index) => personaId("recurring-failure", index)),
+  ];
+  const content = {
+    ...Object.fromEntries(
+      M411_FAMILIES.map((family) => [
+        family,
+        abilities.dev[family].map((id) => createM41Persona(family, m41PersonaIds(family).indexOf(id), { harness: "m41.1" })),
+      ]),
+    ),
+    "recurring-failure": recurring.map((id) => createWorkPersona("recurring-failure", Number(id.slice(2)), { harness: "m41.1" })),
+  };
+  return {
+    harness: "m41.1",
+    plan: "223 Task 0.6",
+    source: "work-outcome/m41-families.mjs and personas.mjs (project-owned synthetic generators); ids and hashes only",
+    base: { harness: "m41", idsHash, recurringFailureIdsHash: drawn.idsHash },
+    sessionsPerPersona: LONG_SESSIONS,
+    partition: "dev only; the held-out personas are neither generated nor read under this harness",
+    dev: { ...Object.fromEntries(M411_FAMILIES.map((family) => [family, abilities.dev[family]])), "recurring-failure": recurring },
+    contentHashes: Object.fromEntries(Object.entries(content).map(([family, personas]) => [family, hex(canonical(personas))])),
+  };
+}
+
+/** The committed `m41.1` record; refuses one the generator no longer matches. */
+export function readM411Partitions() {
+  const file = JSON.parse(readFileSync(M411_PARTITION_FILE, "utf8"));
+  if (canonical(file) !== canonical(m411PartitionFile()))
+    throw new Error("M411Partitions: work-outcome-m41.1.json does not match the generator (a changed harness needs a new version)");
+  return file;
+}
+
+/** The development personas of a family under a harness version. */
+export function m41HarnessPersonas(family, partition, harness = "m41") {
+  if (harness === "m41") return m41PartitionPersonas(family, partition);
+  const ids = readM411Partitions()[partition]?.[family];
+  if (!ids?.length) throw new Error(`M41Arguments: harness ${harness} has no ${family} partition ${partition}`);
+  return ids;
+}
+
+if (import.meta.main && process.argv.includes("--write-long-partitions")) {
+  writeFileSync(M411_PARTITION_FILE, `${JSON.stringify(m411PartitionFile(), null, 2)}\n`);
+  console.log(`wrote ${M411_PARTITION_FILE.pathname}`);
 }
 
 if (import.meta.main && process.argv.includes("--write-partitions")) {

@@ -436,6 +436,54 @@
       "arm": "full vs no-sleep",
       "verdict": "Sleep as a whole: Z4 pass (largest pass 5 calls, 7,034 tokens; budget 40 / 400,000), Z3 miss on width (retrieval +0 [-5.21, 5.21], bytes +0.29 [-2.08, 2.49]), Z1 and Z2 missing by rule; the forget job archived nothing live",
       "date": "2026-12-19"
+    },
+    {
+      "feature": "retrieval.strength-priors",
+      "gate": "M-T (deferred rows)",
+      "plan": "223",
+      "arm": "RT-strength",
+      "verdict": "keep at its default: W1 +0.71 [-2.14, 4.29], W2 +2.14 [-4.29, 8.57], W3 +2.8 [-4.78, 10.32], lifecycle R1 -10.09 [-20.13, 4.14]; not shown non-inferior (plan 223 Task 0.5, Haiku; removal minus full-r)",
+      "date": "2026-12-24"
+    },
+    {
+      "feature": "retrieval.query-cues",
+      "gate": "M-T (deferred rows)",
+      "plan": "223",
+      "arm": "RT-time, RT-context",
+      "verdict": "keep at its default: time W1 -1.43 [-5, 2.86], W2 +0.57 [-5, 6.14], W3 -1.2 [-8.63, 5.95], R1 -0.43 [-7.87, 7.61]; context W1 -0.71 [-4.29, 3.57], W2 -0.14 [-5.43, 5.14], W3 +3.2 [-3.16, 9.43], R1 -3.07 [-13.54, 7.59]; not shown non-inferior (plan 223 Task 0.5, Haiku; removal minus full-r)",
+      "date": "2026-12-24"
+    },
+    {
+      "feature": "retrieval.association-index",
+      "gate": "M-T (deferred rows)",
+      "plan": "223",
+      "arm": "RT-assoc",
+      "verdict": "to the owner, stays on until then: removal is worse on W2 -5 [-9.86, -0.14] and better on lifecycle R1 +10.36 [0.04, 20.59] (permutation p 0.057 and 0.125); W1 +0.71 [-2.14, 4.29], W3 +2 [-5.1, 9.2] (plan 223 Task 0.5, Haiku; removal minus full-r)",
+      "date": "2026-12-24"
+    },
+    {
+      "feature": "retrieval.recall-modes",
+      "gate": "M-T (deferred rows)",
+      "plan": "223",
+      "arm": "RT-modes",
+      "verdict": "keep at its default: W1 -1.43 [-5, 2.86], W2 +2.43 [-4.14, 8.86], W3 +2 [-5.65, 9.8], R1 +0.69 [-8.96, 12.92]; not shown non-inferior (plan 223 Task 0.5, Haiku; removal minus full-r)",
+      "date": "2026-12-24"
+    },
+    {
+      "feature": "retrieval.metamemory",
+      "gate": "M-T (deferred rows)",
+      "plan": "223",
+      "arm": "RT-meta",
+      "verdict": "keep at its default: W1 0 [-2.86, 3.57], W2 +2 [-4.29, 8.43], W3 -0.8 [-6.8, 5.49], R1 +1.03 [-7.64, 10.24]; not shown non-inferior (plan 223 Task 0.5, Haiku; removal minus full-r)",
+      "date": "2026-12-24"
+    },
+    {
+      "feature": "delivery.probation",
+      "gate": "M-T (deferred rows)",
+      "plan": "223",
+      "arm": "full-r-noprobation",
+      "verdict": "keep: without probation the use-verified share falls -23.24 [-31.59, -14.6] (3 of 140 notes verified vs 27 of 112) and needed-note delivery D -12.93 [-16.52, -9.31]; W1-W3 show no detectable change (plan 223 Task 0.5, Haiku; removal minus full-r)",
+      "date": "2026-12-24"
     }
   ],
   "features": [
@@ -1952,7 +2000,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 216,
-      "reason": "extracted into the wiki; verdict in plan 222"
+      "reason": "extracted into the wiki; verdict in plan 222",
+      "disposition": "experimental (owner hold): K-1 rerun development evidence (2026-12-23, post-Task-4/5/6 fixes) is outcome class harmful — O2 no-harm failed on locomo multi-hop (-25.0 points, CI low -41.7, n=12) and open-domain (-16.7, CI low -44.4, n=12), O8 work outcomes failed W3/W4 (and W2/W6 non-inferior bounds), O1 benefit missing (one answer model), O3 0.99 supported (Wilson low 0.964, valid on Task 2 kappa 0.815), O4 ontology probes pass, O5 answer-input ratio 1.035 pass, O6/O7 missing; no keep reason and tier-level removal non-inferiority is not shown. The wiki stays opt-in and experimental; plan 223's held-out acceptance decides its default and claims"
     },
     {
       "feature": "lessons",
@@ -1973,7 +2022,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 216,
-      "reason": "extracted into the wiki; verdict in plan 222"
+      "reason": "extracted into the wiki; verdict in plan 222",
+      "disposition": "experimental (owner hold): K-1 rerun development evidence (2026-12-23, post-Task-4/5/6 fixes) is outcome class harmful — O2 no-harm failed on locomo multi-hop (-25.0 points, CI low -41.7, n=12) and open-domain (-16.7, CI low -44.4, n=12), O8 work outcomes failed W3/W4 (and W2/W6 non-inferior bounds), O1 benefit missing (one answer model), O3 0.99 supported (Wilson low 0.964, valid on Task 2 kappa 0.815), O4 ontology probes pass, O5 answer-input ratio 1.035 pass, O6/O7 missing; no keep reason and tier-level removal non-inferiority is not shown. The wiki stays opt-in and experimental; plan 223's held-out acceptance decides its default and claims"
     },
     {
       "feature": "ontology.binding-deterministic",
@@ -1983,7 +2033,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 216,
-      "reason": "extracted into the wiki; verdict in plan 222"
+      "reason": "extracted into the wiki; verdict in plan 222",
+      "disposition": "experimental (owner hold): K-1 rerun development evidence (2026-12-23, post-Task-4/5/6 fixes) is outcome class harmful — O2 no-harm failed on locomo multi-hop (-25.0 points, CI low -41.7, n=12) and open-domain (-16.7, CI low -44.4, n=12), O8 work outcomes failed W3/W4 (and W2/W6 non-inferior bounds), O1 benefit missing (one answer model), O3 0.99 supported (Wilson low 0.964, valid on Task 2 kappa 0.815), O4 ontology probes pass, O5 answer-input ratio 1.035 pass, O6/O7 missing; no keep reason and tier-level removal non-inferiority is not shown. The wiki stays opt-in and experimental; plan 223's held-out acceptance decides its default and claims"
     },
     {
       "feature": "ontology.binding-extractor",
@@ -1993,7 +2044,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 216,
-      "reason": "extracted into the wiki; verdict in plan 222"
+      "reason": "extracted into the wiki; verdict in plan 222",
+      "disposition": "remove: extractor-assisted subject binding left memory with plan 216 Task 3 (mechanism-probes/ontology.mjs reports never-fires; the extractor keeps only an ignored subject string for byte-stable tool bytes); no live export, config or name remains, so no new sweep or baseline change"
     },
     {
       "feature": "ontology.curator-pass",
@@ -2003,7 +2055,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 216,
-      "reason": "extracted into the wiki; verdict in plan 222"
+      "reason": "extracted into the wiki; verdict in plan 222",
+      "disposition": "experimental (owner hold): K-1 rerun development evidence (2026-12-23, post-Task-4/5/6 fixes) is outcome class harmful — O2 no-harm failed on locomo multi-hop (-25.0 points, CI low -41.7, n=12) and open-domain (-16.7, CI low -44.4, n=12), O8 work outcomes failed W3/W4 (and W2/W6 non-inferior bounds), O1 benefit missing (one answer model), O3 0.99 supported (Wilson low 0.964, valid on Task 2 kappa 0.815), O4 ontology probes pass, O5 answer-input ratio 1.035 pass, O6/O7 missing; no keep reason and tier-level removal non-inferiority is not shown. The wiki stays opt-in and experimental; plan 223's held-out acceptance decides its default and claims"
     },
     {
       "feature": "ontology.trigger.co-read",
@@ -2013,7 +2066,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 216,
-      "reason": "extracted into the wiki; verdict in plan 222"
+      "reason": "extracted into the wiki; verdict in plan 222",
+      "disposition": "experimental (owner hold): K-1 rerun trigger-co-read-loo removal was non-inferior on pooled accuracy (diff 0, CI low 0, n=25), but its locomo arm stopped at the 25M wire-accounted cap after 19/42 scored questions (token-ceiling report), the cleanup rule's per-suite/ability and work-outcome W1-W6 margins were not run for the leave-one-out, and the tier read harmful on O2; the trigger stays in the opt-in experimental wiki pending plan 223"
     },
     {
       "feature": "ontology.trigger.accumulation",
@@ -2023,7 +2077,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 216,
-      "reason": "extracted into the wiki; verdict in plan 222"
+      "reason": "extracted into the wiki; verdict in plan 222",
+      "disposition": "experimental (owner hold): K-1 rerun trigger-accumulation-loo removal was non-inferior on pooled accuracy (diff +6.1 points, CI low 0, n=49), with 4 curator calls, but the per-suite/ability and work-outcome margins were not run and the tier read harmful on O2; it stays in the opt-in experimental wiki pending plan 223"
     },
     {
       "feature": "ontology.trigger.repair",
@@ -2033,7 +2088,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 216,
-      "reason": "extracted into the wiki; verdict in plan 222"
+      "reason": "extracted into the wiki; verdict in plan 222",
+      "disposition": "experimental (owner hold): the always-on repair trigger carries the deletion/repair cascade (plan 208 Task 4 probes pass) and the wiki config refuses removing it; its own benefit is unmeasured and the tier read harmful on O2 in the K-1 rerun, so it stays in the opt-in experimental wiki pending plan 223"
     },
     {
       "feature": "ontology.concept-prior",
@@ -2043,7 +2099,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 216,
-      "reason": "extracted into the wiki; verdict in plan 222"
+      "reason": "extracted into the wiki; verdict in plan 222",
+      "disposition": "remove: the recall concept prior left memory with plan 216 Task 3 (mechanism-probes/ontology.mjs reports never-fires); no recall prior surface remains and the concept-prior-loo arm is recorded not-applicable; wiki.search renders concepts inside the wiki package and is covered by the tier and passive-pointer rows"
     },
     {
       "feature": "ontology.passive-pointer",
@@ -2053,7 +2110,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 216,
-      "reason": "extracted into the wiki; verdict in plan 222"
+      "reason": "extracted into the wiki; verdict in plan 222",
+      "disposition": "experimental (owner hold): K-1 rerun concept-pointer-loo removal read +3.8 points (CI [-5.3, 13.2], n=80), missing the 2-point gain test, and the per-suite/ability and work-outcome margins were not run; the tier read harmful on O2, so the pointer stays in the opt-in experimental wiki pending plan 223"
     },
     {
       "feature": "ontology.concept-sharing",
@@ -2063,7 +2121,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 216,
-      "reason": "extracted into the wiki; verdict in plan 222"
+      "reason": "extracted into the wiki; verdict in plan 222",
+      "disposition": "remove: team concept sharing left memory with plan 216 Task 3 (mechanism-probes/ontology.mjs reports never-fires); there is no share command for a concept, the wiki reads its team scope read-only, and no live surface remains"
     },
     {
       "feature": "ontology.claim-lint",
@@ -2073,7 +2132,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 216,
-      "reason": "moves with the wiki; stays safety-proven"
+      "reason": "moves with the wiki; stays safety-proven",
+      "disposition": "keep, safety-proven: claim lint moves with the wiki (plan 216 Task 3) and stays safety-proven"
     },
     {
       "feature": "ontology.source-ingest",
@@ -2083,7 +2143,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 216,
-      "reason": "extracted into the wiki; verdict in plan 222"
+      "reason": "extracted into the wiki; verdict in plan 222",
+      "disposition": "experimental (owner hold): source ingest is shipped in the wiki (wiki_ingest, wiki:ingest, source.json rules from the plan 253 review); K-1 rerun has no source-ingest arm and the tier read harmful on O2, so it stays in the opt-in experimental wiki pending plan 223"
     },
     {
       "feature": "ontology.coding-o6",
@@ -2093,7 +2154,8 @@
       "section": "transferred",
       "verdict": "transferred",
       "plan": 216,
-      "reason": "extracted into the wiki; verdict in plan 222"
+      "reason": "extracted into the wiki; verdict in plan 222",
+      "disposition": "experimental (owner hold): K-1 rerun runs no coding+wiki arm (O6 missing) and the tier read harmful on O2; the coding preset + wiki stays opt-in experimental pending plan 223"
     },
     {
       "feature": "om.observer",

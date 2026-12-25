@@ -364,8 +364,8 @@ Node-only-flag spawns (13 × `--test`, 1 × `--experimental-test-coverage`; none
 | `scripts/run-all-tests.mjs:L102–L115` | `--test` (performance budget, root suites, gate suites, build race) |
 | `scripts/coverage-summary.mjs:L81` | `--test --experimental-test-coverage` |
 | `scripts/wiki-scratch-isolation.test.mjs:L88` | `--test --test-isolation=none` |
-| `scripts/phase23-build-race.test.mjs:L47` | `--test` |
-| `scripts/phase23-security.test.mjs:L64` | `--test` |
+| `scripts/build-race.test.mjs:L47` | `--test` |
+| `scripts/security-build-coverage-integrity.test.mjs:L64` | `--test` |
 | `scripts/e2e-cli-live.test.mjs:L97` | `--test` |
 | `src/__tests__/cli-provider-add.test.ts:L282,L288` | `--test` — the measured Bun-only failure |
 
@@ -467,7 +467,7 @@ comma inside an integrity string survives).
 exported symbols and updated `scripts/budgets.json`, but the generated phase-54 evidence and several
 generated docs blocks were stale, so `scripts/truth-current.test.mjs` failed before Task 2's edits.
 `node scripts/package-truth.mjs --emit-docs` (the repo's prescribed fix) regenerated
-`docs/_evidence/phase54-package-map.md`, `scripts/package-truth.json`, and the stale generated blocks
+`docs/_evidence/package-map.md`, `scripts/package-truth.json`, and the stale generated blocks
 in `README.md`, `docs/index.md`, `docs/release-and-install.md`, `docs/provider-packages.md`, and the
 drifted docs pages. No hand-written prose changed in that regeneration.
 
@@ -560,9 +560,9 @@ below). The remaining sites now spawn the literal `"node"`:
 | Path | Flag | Change |
 | --- | --- | --- |
 | `scripts/wiki-scratch-isolation.test.mjs` | `--test --test-isolation=none` | `spawnSync("node", …)` |
-| `scripts/phase23-build-race.test.mjs` | `--test` (importer leaf), `--experimental-test-coverage` (coverage leaf) | `run("node", …)`; the `-e` snippets and the lock wrapper keep `process.execPath` |
-| `scripts/phase23-security.test.mjs` | `--test` (lock-wrapped importer) | `spawn("node", …)` |
-| `scripts/phase23-security.test.mjs` | coverage-summary script | `spawn("node", …)` |
+| `scripts/build-race.test.mjs` | `--test` (importer leaf), `--experimental-test-coverage` (coverage leaf) | `run("node", …)`; the `-e` snippets and the lock wrapper keep `process.execPath` |
+| `scripts/security-build-coverage-integrity.test.mjs` | `--test` (lock-wrapped importer) | `spawn("node", …)` |
+| `scripts/security-build-coverage-integrity.test.mjs` | coverage-summary script | `spawn("node", …)` |
 | `scripts/e2e-cli-live.test.mjs` | `--test` (generated offline test) | `spawnSync("node", …)`; the CLI invocations at `:80`/`:137` keep `process.execPath` |
 
 **Already true, re-verified (not re-fixed).** `cli-provider-add.test.ts` spawns `"node"` for the `--test`
@@ -593,7 +593,7 @@ caught by review, not by the scan.
 | scaffold under Bun | `bun test --timeout=0 src/__tests__/cli-provider-add.test.ts` | 9 pass / 0 fail |
 | sibling read, dist | `node --test dist/__tests__/run-bundle.test.js` | 4 pass / 0 fail |
 | sibling read, source | `bun test src/__tests__/run-bundle.test.ts` | 4 pass / 0 fail |
-| build race | `node --test scripts/phase23-build-race.test.mjs` | 12 pass / 0 fail |
+| build race | `node --test scripts/build-race.test.mjs` | 12 pass / 0 fail |
 | wiki gate | `node --test scripts/wiki-scratch-isolation.test.mjs` | 4 pass / 0 fail |
 | threat suites | `npm run security:threat-suites` | 83 pass / 0 fail |
 | spawn rule | `node --test scripts/tooling-gate.test.mjs` | 7 pass / 0 fail; a planted `spawnSync(process.execPath, ["--test", …])` file fails it, removing the file passes it again |

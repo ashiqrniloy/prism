@@ -384,7 +384,7 @@ Task 2 must leave the marker comment where the dropped floor would live:
 // Upgrade: parse BRDA/BRF/BRH from lcov.info once Bun emits branch records.
 ```
 
-`scripts/phase23-coverage.test.mjs` must stop asserting finite `branches` for the new
+`scripts/coverage-artifact.test.mjs` must stop asserting finite `branches` for the new
 `scripts/coverage-thresholds.json` shape; the functions field stays recorded and finite.
 
 ### 2.6 Task 7 re-probe — still no branch data, trigger recorded (2026-09-23)
@@ -440,7 +440,7 @@ proposed Phase 2 is exactly "lcov `BRDA`/`BRF`/`BRH`, thresholds". Release-notes
 branch records. Version boundary: the next `packageManager` bump (1.4.2 is `latest` today). Re-run the
 transcript above at that point; plan 115 Task 7 then closes again as a no-op or executes the restore
 (parse + `core.branches`/per-package `branches` calibrated by plan 023's min-of-two-runs − 3pp rule,
-`phase23-coverage` gate, `docs/release-and-install.md` + `docs/testing.md`).
+`coverage-artifact` gate, `docs/release-and-install.md` + `docs/testing.md`).
 
 ### 2.7 Plan 117 Task 1 re-probe — pin unmoved, still no branch data (2026-09-23)
 
@@ -485,7 +485,7 @@ bump. Upstream tracker: [oven-sh/bun#7100](https://github.com/oven-sh/bun/issues
 entry to watch: any `bun test` coverage item in the v1.4.x/v1.5 notes naming branch/statement coverage
 or lcov branch records. At that point plan 117 Task 1 closes again as a no-op, or executes the restore
 (parse + `core.branches`/per-package `branches` by plan 023's min-of-two-runs − 3pp rule, the
-`phase23-coverage` gate, and both doc pages).
+`coverage-artifact` gate, and both doc pages).
 
 ### 2.8 Plan 119 Task 1 re-probe — pin still 1.4.2, still no branch data (2026-09-24)
 
@@ -530,7 +530,7 @@ bump. Upstream tracker: [oven-sh/bun#7100](https://github.com/oven-sh/bun/issues
 entry to watch: any `bun test` coverage item in the v1.4.x/v1.5 notes naming branch/statement coverage
 or lcov branch records. At that point plan 119 Task 1 closes again as a no-op, or executes the restore
 (parse + `core.branches`/per-package `branches` by plan 023's min-of-two-runs − 3pp rule, the
-`phase23-coverage` gate, and both doc pages).
+`coverage-artifact` gate, and both doc pages).
 
 ---
 
@@ -571,7 +571,7 @@ wall clock next to this table; a silent regression is not acceptable.
    "**/scripts/**", "**/examples/**", "../**"]` for the core row; a package-local
    `bunfig.toml` with `["../**"]` in each of the 11 gated workspaces for the workspace rows
    (§1.6 — the only mechanism 1.4.2 honors).
-4. `scripts/phase23-coverage.test.mjs`: assert the per-package `bunfig.toml` pattern and
+4. `scripts/coverage-artifact.test.mjs`: assert the per-package `bunfig.toml` pattern and
    the new `All files` regex shape, replace the Node `--test-coverage-include=dist/**`
    assertion and the core gate 60/70/75 assertion, keep the mcp denominator proof (Bun
    measured 94.32 ≥ 80; Node archived 88.83) and the vacuous-run guard.
@@ -679,10 +679,10 @@ Two back-to-back full stages were identical except memory (94.38 vs 94.39) and w
 
 ### 7.3 Gate files touched
 
-`scripts/phase23-coverage.test.mjs`: Bun table shape, `branches: null`, the per-package
+`scripts/coverage-artifact.test.mjs`: Bun table shape, `branches: null`, the per-package
 bunfig files, the package.json script shape, and the crashed-child fixture (which now kills
 children with a fake `bun` on `PATH` instead of `NODE_OPTIONS=--require`, since Bun ignores
 that preload). `scripts/tooling-gate.test.mjs` asserts the Bun script shape and the core
-floors in the thresholds file. `scripts/phase23-security.test.mjs`'s self-contained fallback
+floors in the thresholds file. `scripts/security-build-coverage-integrity.test.mjs`'s self-contained fallback
 learned the `core` thresholds entry.
 

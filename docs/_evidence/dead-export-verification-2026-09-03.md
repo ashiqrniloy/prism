@@ -225,3 +225,15 @@ above remain dated historical evidence.
 | `triggerMatches` | @arnilo/prism-memory-system | no | no | no | unmeasured | keep | Trigger cue matcher in `system/src/ltm/triggers.ts` (plan 220, verified at gate M-4.1); memory behavior is outside this release task (plan 252 Task 4) |
 | `isScopeSetData` | @arnilo/prism-memory-system | no | no | no | unmeasured | keep | Scope-set record guard in `system/src/session/types.ts` (plan 219); memory behavior is outside this release task (plan 252 Task 4) |
 | `rehearsalNoteChannelValues` | @arnilo/prism-memory-system | no | no | no | unmeasured | keep | Closed Rehearsal note-channel vocabulary in `system/src/session/types.ts` (plan 219); preserve its closed values (plan 252 Task 4) |
+
+## Addendum — 2026-12-21 (plan 267 Task 5)
+
+Plan 267 Task 5 took 90 kernel values off the public entries (owner decision; the list is in
+`docs/migration.md`) and deleted the ones nothing called after that: `loadConfigLayers`,
+`collectMessageContentBlocks`, `providerContinuationRequired`, `denialToErrorInfo`, `isSkillLoadError`, and
+the workflows-internal `isNodeTimeoutError` (no caller; not on the workflows entry). The store packages
+dropped `verifyMigrationIdempotency`. One remaining candidate is kept:
+
+| export | package | repo uses | compat | docs | external | verdict | why |
+|---|---|---|---|---|---|---|---|
+| `ownershipScope` | @arnilo/prism-extensions | no | yes | no | unmeasured | keep | Listed in the `./store-codecs` README's ownership row as the scope normalizer for adapter authors; a public conformance-kit helper, kept like the kernel's conformance helpers in plan 267 Task 1 (c) |

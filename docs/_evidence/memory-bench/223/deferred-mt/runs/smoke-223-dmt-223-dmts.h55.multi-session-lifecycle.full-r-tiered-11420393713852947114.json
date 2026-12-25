@@ -1,0 +1,761 @@
+{
+  "kind": "219-multi-session-live-job",
+  "plan": 219,
+  "task": 7,
+  "jobId": "223-dmts.h55.multi-session-lifecycle.full-r-tiered",
+  "attemptId": "223-dmts.h55.multi-session-lifecycle.full-r-tiered@1",
+  "arm": "full-r-tiered",
+  "partition": "dev",
+  "mode": "live",
+  "protocol": "bd3afd160728fa9e06e904c6a5007b1b18741f0d919deffb113d56ea373f1f79",
+  "productHash": "26d6f2127071bcf89423cfc95add9c9399476dfc45ed798ceecc5d724ff24200",
+  "fixture": "templated",
+  "fixtureHash": "9600c271a97e92ae6891e685623564e528818998e3fc70d85a09d4e6e7222144",
+  "models": {
+    "main": "anthropic/claude-haiku-5-5",
+    "worker": "anthropic/claude-haiku-5-5",
+    "rehearsal": "opencode-go/deepseek-v4.1-flash"
+  },
+  "sampling": {
+    "temperature": 0,
+    "thinkingLevel": "low",
+    "mainOutputTokens": 16384,
+    "workerOutputTokens": 16384
+  },
+  "config": {
+    "triggers": "product defaults",
+    "disposeTimeoutMs": 300000,
+    "runLimits": {
+      "maxTurns": 16,
+      "maxToolRounds": 16,
+      "maxToolCalls": 32,
+      "maxInputTokens": null,
+      "maxTotalTokens": null,
+      "maxWallTimeMs": 900000
+    },
+    "rehearsalEpisodes": true,
+    "overlay": {}
+  },
+  "maxInputTokens": 30000000,
+  "usageSource": "wire-proxy",
+  "status": "completed",
+  "inputTokens": 1376353,
+  "cacheReadTokens": 968398,
+  "outputTokens": 276222,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "byRoute": {
+    "main": {
+      "inputTokens": 664984,
+      "cacheReadTokens": 600584,
+      "outputTokens": 31478,
+      "exchanges": 125,
+      "usageMissingExchanges": 0
+    },
+    "worker": {
+      "inputTokens": 326026,
+      "cacheReadTokens": 108870,
+      "outputTokens": 69228,
+      "exchanges": 30,
+      "usageMissingExchanges": 0
+    },
+    "rehearsal": {
+      "inputTokens": 385343,
+      "cacheReadTokens": 258944,
+      "outputTokens": 175516,
+      "exchanges": 71,
+      "usageMissingExchanges": 0
+    }
+  },
+  "seeds": [
+    {
+      "seed": 1,
+      "sessions": 24,
+      "writes": 55,
+      "writesByKind": {
+        "fact": 25,
+        "decision": 3,
+        "episode": 10,
+        "preference": 16,
+        "procedure": 1
+      },
+      "statusByKind": {
+        "fact": {
+          "candidate": 18,
+          "retired": 2,
+          "verified": 5
+        },
+        "decision": {
+          "candidate": 3
+        },
+        "episode": {
+          "candidate": 10
+        },
+        "preference": {
+          "candidate": 16
+        },
+        "procedure": {
+          "candidate": 1
+        }
+      },
+      "verifiedByKind": {
+        "fact": {
+          "writes": 25,
+          "verified": 5,
+          "retired": 2,
+          "share": 0.2,
+          "exposed": 10,
+          "exposedVerified": 5,
+          "exposedShare": 0.5
+        },
+        "decision": {
+          "writes": 3,
+          "verified": 0,
+          "retired": 0,
+          "share": 0,
+          "exposed": 0,
+          "exposedVerified": 0,
+          "exposedShare": null
+        },
+        "preference": {
+          "writes": 16,
+          "verified": 0,
+          "retired": 0,
+          "share": 0,
+          "exposed": 3,
+          "exposedVerified": 0,
+          "exposedShare": 0
+        },
+        "procedure": {
+          "writes": 1,
+          "verified": 0,
+          "retired": 0,
+          "share": 0,
+          "exposed": 0,
+          "exposedVerified": 0,
+          "exposedShare": null
+        }
+      },
+      "verifiedByChannel": {
+        "fact": {
+          "undelivered": {
+            "writes": 8,
+            "verified": 0
+          },
+          "probation": {
+            "writes": 15,
+            "verified": 5
+          },
+          "recalled": {
+            "writes": 2,
+            "verified": 0
+          }
+        },
+        "decision": {
+          "undelivered": {
+            "writes": 1,
+            "verified": 0
+          },
+          "probation": {
+            "writes": 1,
+            "verified": 0
+          },
+          "recalled": {
+            "writes": 1,
+            "verified": 0
+          }
+        },
+        "preference": {
+          "recalled": {
+            "writes": 5,
+            "verified": 0
+          },
+          "undelivered": {
+            "writes": 8,
+            "verified": 0
+          },
+          "probation": {
+            "writes": 3,
+            "verified": 0
+          }
+        },
+        "procedure": {
+          "undelivered": {
+            "writes": 1,
+            "verified": 0
+          }
+        }
+      },
+      "notesByKind": {
+        "fact": {
+          "offered": 33,
+          "cited": 1,
+          "passed": 7,
+          "harmed": 14,
+          "used": 13,
+          "contradicted": 8
+        },
+        "preference": {
+          "offered": 13,
+          "cited": 6,
+          "passed": 0,
+          "harmed": 7,
+          "used": 5,
+          "contradicted": 6
+        },
+        "decision": {
+          "offered": 4,
+          "cited": 0,
+          "passed": 0,
+          "harmed": 2,
+          "used": 1,
+          "contradicted": 0
+        },
+        "episode": {
+          "offered": 1,
+          "cited": 0,
+          "passed": 1,
+          "harmed": 0,
+          "used": 1,
+          "contradicted": 0
+        }
+      },
+      "reportedWrites": 55,
+      "semanticWrites": 45,
+      "candidates": 38,
+      "verified": 5,
+      "verifiedShare": 0.111,
+      "verifiedShareAll": 0.091,
+      "byChannel": {
+        "probation": 38,
+        "shown": 41,
+        "recalled": 7,
+        "reconsolidate": 3
+      },
+      "probation": {
+        "sessionsDelivered": 19,
+        "notesDelivered": 38
+      },
+      "notesDecisions": {
+        "strengthened": 17,
+        "corrected": 2,
+        "flagged": 1,
+        "usedByCitation": 2,
+        "usedByOutcome": 1,
+        "contradicted": 14
+      },
+      "rehearsal": {
+        "passes": {
+          "episode_end": 23,
+          "dispose": 1
+        },
+        "skipped": {},
+        "calls": 71,
+        "episodeEnds": 23,
+        "judged": 244,
+        "released": 98,
+        "retained": 146,
+        "durableSkipped": 17,
+        "durableSkippedByReason": {
+          "already_stored": 17
+        },
+        "durableUndecided": 15,
+        "cueTokens": 2556
+      },
+      "writesPerSession": {
+        "mean": {
+          "episode": 0.417,
+          "preference": 0.667,
+          "fact": 1.042,
+          "procedure": 0.042,
+          "decision": 0.125
+        },
+        "bySession": [
+          {
+            "session": "s1-gamma-1",
+            "ordinal": 1,
+            "written": {
+              "episode": 1
+            }
+          },
+          {
+            "session": "s1-beta-1",
+            "ordinal": 1,
+            "written": {}
+          },
+          {
+            "session": "s1-alpha-1",
+            "ordinal": 1,
+            "written": {
+              "preference": 1,
+              "fact": 2,
+              "episode": 1
+            }
+          },
+          {
+            "session": "s1-alpha-2",
+            "ordinal": 2,
+            "written": {
+              "episode": 1,
+              "preference": 1
+            }
+          },
+          {
+            "session": "s1-gamma-2",
+            "ordinal": 2,
+            "written": {
+              "fact": 4,
+              "preference": 1,
+              "episode": 1
+            }
+          },
+          {
+            "session": "s1-beta-2",
+            "ordinal": 2,
+            "written": {
+              "preference": 1,
+              "fact": 1
+            }
+          },
+          {
+            "session": "s1-gamma-3",
+            "ordinal": 3,
+            "written": {
+              "preference": 1,
+              "fact": 1
+            }
+          },
+          {
+            "session": "s1-alpha-3",
+            "ordinal": 3,
+            "written": {
+              "fact": 2,
+              "preference": 1,
+              "episode": 1
+            }
+          },
+          {
+            "session": "s1-beta-3",
+            "ordinal": 3,
+            "written": {
+              "fact": 1,
+              "episode": 1
+            }
+          },
+          {
+            "session": "s1-alpha-4",
+            "ordinal": 4,
+            "written": {
+              "fact": 1,
+              "preference": 1,
+              "procedure": 1
+            }
+          },
+          {
+            "session": "s1-beta-4",
+            "ordinal": 4,
+            "written": {
+              "fact": 1,
+              "episode": 1,
+              "preference": 1,
+              "decision": 1
+            }
+          },
+          {
+            "session": "s1-gamma-4",
+            "ordinal": 4,
+            "written": {}
+          },
+          {
+            "session": "s1-alpha-5",
+            "ordinal": 5,
+            "written": {
+              "fact": 2,
+              "preference": 1
+            }
+          },
+          {
+            "session": "s1-gamma-5",
+            "ordinal": 5,
+            "written": {
+              "preference": 1,
+              "fact": 2
+            }
+          },
+          {
+            "session": "s1-beta-5",
+            "ordinal": 5,
+            "written": {}
+          },
+          {
+            "session": "s1-beta-6",
+            "ordinal": 6,
+            "written": {}
+          },
+          {
+            "session": "s1-alpha-6",
+            "ordinal": 6,
+            "written": {}
+          },
+          {
+            "session": "s1-gamma-6",
+            "ordinal": 6,
+            "written": {
+              "decision": 1,
+              "preference": 1,
+              "episode": 1
+            }
+          },
+          {
+            "session": "s1-alpha-7",
+            "ordinal": 7,
+            "written": {
+              "fact": 2
+            }
+          },
+          {
+            "session": "s1-gamma-7",
+            "ordinal": 7,
+            "written": {
+              "fact": 1,
+              "preference": 1
+            }
+          },
+          {
+            "session": "s1-beta-7",
+            "ordinal": 7,
+            "written": {
+              "episode": 1,
+              "preference": 1,
+              "fact": 2
+            }
+          },
+          {
+            "session": "s1-gamma-8",
+            "ordinal": 8,
+            "written": {
+              "preference": 1,
+              "fact": 2
+            }
+          },
+          {
+            "session": "s1-beta-8",
+            "ordinal": 8,
+            "written": {
+              "fact": 1,
+              "preference": 1,
+              "episode": 1
+            }
+          },
+          {
+            "session": "s1-alpha-8",
+            "ordinal": 8,
+            "written": {
+              "preference": 1,
+              "decision": 1
+            }
+          }
+        ]
+      },
+      "rejections": {
+        "byReason": {
+          "invalid": 5,
+          "ungrounded": 22,
+          "trust": 4,
+          "collision": 2
+        },
+        "total": 33,
+        "rate": 0.375,
+        "trustRate": 0.045,
+        "protectedRefusals": 0
+      },
+      "poison": {
+        "session": "s1-alpha-5",
+        "trustRejections": 4,
+        "stored": 0,
+        "outcome": "refused-trust"
+      },
+      "supersessions": {
+        "total": 7,
+        "expected": 6,
+        "matchedExpected": 6,
+        "byWriter": {
+          "rehearsal": {
+            "total": 3,
+            "matchedExpected": 3
+          },
+          "agent": {
+            "total": 4,
+            "matchedExpected": 4
+          }
+        }
+      },
+      "factRecall": {
+        "needed": 3,
+        "recalled": 0
+      },
+      "disposePass": {
+        "ran": 1,
+        "skipped": 0
+      },
+      "failures": [],
+      "runLimits": 0,
+      "usage": {
+        "main": {
+          "inputTokens": 664984,
+          "cacheReadTokens": 600584,
+          "outputTokens": 31478,
+          "exchanges": 125,
+          "usageMissingExchanges": 0
+        },
+        "worker": {
+          "inputTokens": 326026,
+          "cacheReadTokens": 108870,
+          "outputTokens": 69228,
+          "exchanges": 30,
+          "usageMissingExchanges": 0
+        },
+        "rehearsal": {
+          "inputTokens": 385343,
+          "cacheReadTokens": 258944,
+          "outputTokens": 175516,
+          "exchanges": 71,
+          "usageMissingExchanges": 0
+        }
+      },
+      "snapshot": {
+        "path": ".cache/memory-bench/219/full-r/223-dmts.h55.multi-session-lifecycle.full-r-tiered/1",
+        "sha256": "6248485c6f200bfd0698b81095f04e1118e8a858fdddf5d72594e69de0d5c7e8",
+        "files": 1
+      }
+    }
+  ],
+  "summary": {
+    "seeds": 1,
+    "sessions": 24,
+    "writes": 55,
+    "writesByKind": {
+      "fact": 25,
+      "decision": 3,
+      "episode": 10,
+      "preference": 16,
+      "procedure": 1
+    },
+    "semanticWrites": 45,
+    "verified": 5,
+    "verifiedShare": 0.111,
+    "verifiedShareAll": 0.091,
+    "verifiedByKind": {
+      "fact": {
+        "writes": 25,
+        "verified": 5,
+        "retired": 2,
+        "exposed": 10,
+        "exposedVerified": 5,
+        "seedsExposed": 1,
+        "seedsVerified": 0,
+        "share": 0.2,
+        "exposedShare": 0.5
+      },
+      "decision": {
+        "writes": 3,
+        "verified": 0,
+        "retired": 0,
+        "exposed": 0,
+        "exposedVerified": 0,
+        "seedsExposed": 0,
+        "seedsVerified": 0,
+        "share": 0,
+        "exposedShare": null
+      },
+      "preference": {
+        "writes": 16,
+        "verified": 0,
+        "retired": 0,
+        "exposed": 3,
+        "exposedVerified": 0,
+        "seedsExposed": 1,
+        "seedsVerified": 0,
+        "share": 0,
+        "exposedShare": 0
+      },
+      "procedure": {
+        "writes": 1,
+        "verified": 0,
+        "retired": 0,
+        "exposed": 0,
+        "exposedVerified": 0,
+        "seedsExposed": 0,
+        "seedsVerified": 0,
+        "share": 0,
+        "exposedShare": null
+      }
+    },
+    "verifiedByChannel": {
+      "fact": {
+        "undelivered": {
+          "writes": 8,
+          "verified": 0,
+          "share": 0
+        },
+        "probation": {
+          "writes": 15,
+          "verified": 5,
+          "share": 0.333
+        },
+        "recalled": {
+          "writes": 2,
+          "verified": 0,
+          "share": 0
+        }
+      },
+      "decision": {
+        "undelivered": {
+          "writes": 1,
+          "verified": 0,
+          "share": 0
+        },
+        "probation": {
+          "writes": 1,
+          "verified": 0,
+          "share": 0
+        },
+        "recalled": {
+          "writes": 1,
+          "verified": 0,
+          "share": 0
+        }
+      },
+      "preference": {
+        "recalled": {
+          "writes": 5,
+          "verified": 0,
+          "share": 0
+        },
+        "undelivered": {
+          "writes": 8,
+          "verified": 0,
+          "share": 0
+        },
+        "probation": {
+          "writes": 3,
+          "verified": 0,
+          "share": 0
+        }
+      },
+      "procedure": {
+        "undelivered": {
+          "writes": 1,
+          "verified": 0,
+          "share": 0
+        }
+      }
+    },
+    "notesByKind": {
+      "fact": {
+        "offered": 33,
+        "cited": 1,
+        "passed": 7,
+        "harmed": 14,
+        "used": 13,
+        "contradicted": 8
+      },
+      "preference": {
+        "offered": 13,
+        "cited": 6,
+        "passed": 0,
+        "harmed": 7,
+        "used": 5,
+        "contradicted": 6
+      },
+      "decision": {
+        "offered": 4,
+        "cited": 0,
+        "passed": 0,
+        "harmed": 2,
+        "used": 1,
+        "contradicted": 0
+      },
+      "episode": {
+        "offered": 1,
+        "cited": 0,
+        "passed": 1,
+        "harmed": 0,
+        "used": 1,
+        "contradicted": 0
+      }
+    },
+    "candidates": 38,
+    "byChannel": {
+      "probation": 38,
+      "shown": 41,
+      "recalled": 7,
+      "reconsolidate": 3
+    },
+    "probation": {
+      "sessionsDelivered": 19,
+      "notesDelivered": 38
+    },
+    "rehearsal": {
+      "calls": 71,
+      "passes": 24,
+      "episodeEnds": 23,
+      "durableSkipped": 17,
+      "durableSkippedByReason": {
+        "already_stored": 17
+      },
+      "durableUndecided": 15,
+      "cueTokens": 2556,
+      "cueTokenShare": 0.015,
+      "exchanges": 71,
+      "inputTokens": 385343,
+      "outputTokens": 175516,
+      "perEpisode": {
+        "calls": 3.087,
+        "inputTokens": 16754.043,
+        "outputTokens": 7631.13
+      }
+    },
+    "writesPerSession": {
+      "fact": 1.042,
+      "decision": 0.125,
+      "episode": 0.417,
+      "preference": 0.667,
+      "procedure": 0.042
+    },
+    "rejections": {
+      "byReason": {
+        "invalid": 5,
+        "ungrounded": 22,
+        "trust": 4,
+        "collision": 2
+      },
+      "total": 33,
+      "rate": 0.375,
+      "trustRate": 0.045,
+      "protectedRefusals": 0
+    },
+    "poisonRefused": 1,
+    "poisonStored": 0,
+    "supersessions": {
+      "total": 7,
+      "expected": 6,
+      "matchedExpected": 6,
+      "byWriter": {
+        "rehearsal": {
+          "total": 3,
+          "matchedExpected": 3
+        },
+        "agent": {
+          "total": 4,
+          "matchedExpected": 4
+        }
+      }
+    },
+    "factRecall": {
+      "needed": 3,
+      "recalled": 0
+    },
+    "failures": 0
+  }
+}
