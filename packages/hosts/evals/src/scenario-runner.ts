@@ -23,6 +23,7 @@ import type {
   UserSimulation,
   UserSimulatorSpec,
 } from "./types.js";
+import { closeSession } from "./toolless-session.js";
 import { nextSimulatedUser, requireSimulator } from "./user-simulator.js";
 import { toErrorInfo } from "./util.js";
 
@@ -102,7 +103,7 @@ export async function withTrialSession<T>(
     try {
       return await fn(session);
     } finally {
-      await session.close();
+      await closeSession(session);
     }
   } finally {
     if (owned) await instance.dispose();

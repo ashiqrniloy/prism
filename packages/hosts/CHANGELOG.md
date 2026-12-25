@@ -64,6 +64,10 @@
 - `./driver-process`: **Fixed (plan 256 Task 11, KP-2):** one vendor stdout line over the limit no longer fails the run with `jsonl_line_too_long`. Both transports skip the line without holding it, count it as an invalid frame (`agent.raw` under `capture: "all"`), and keep reading. **Added:** `ProcessDriverConfig.maxLineBytes` (default 1 MiB, 1024 to 64 MiB) sets the limit for the `jsonl-stream` and `json-rpc` transports.
 - `./host-builder`: **Fixed:** checks, lookups and CLI text (plan 266 Task 6, host-builder-app D7, D12, S4). `prism_inspect_host` no longer fails with `ERR_PRISM_HOST_BUILDER_CHECK_MODEL_CALL` when the host's store already holds sessions from earlier runs: the check child counts only sessions created or updated after the factory started (a summary without a timestamp still counts). The installed version, docs search and docs resources resolve `@arnilo/prism` the way `require` does from `--root`, so a hoisted workspace member finds the kernel at the workspace root (it got `ERR_PRISM_HOST_BUILDER_VERSION`). **Security:** a dying check child's stderr tail is redacted before it is cut to 2,000 characters, so a `--pass-env` value straddling the cut no longer leaves its suffix. The index loader recomputes `contentHash` and refuses a hand-edited index, and every lookup refuses indexes that disagree on `prismVersion` (`ERR_PRISM_HOST_BUILDER_INDEX`). `prism-host-builder --help` no longer calls the MCP server read-only (the check tools run host code), and `--check-timeout` below 1 second is a usage error (exit 2).
 
+### Fixed
+
+- **Evals accept a session without `close()` again (plan 278 Task 8):** `runExperiment`, `runScenario` and the tool-less judge work with a hand-written `Agent` whose sessions have no `close`, as in 0.16.1. A session that has one is still closed.
+
 ## [0.16.1] (2026-12-21)
 
 - `./host-builder`: the generated index (`data/api.json`, `data/errors.json`, `data/examples.json`) is refreshed for `@arnilo/prism` 0.16.1 and `@arnilo/prism-memory-system` 0.16.1 (the linked-session, recorded-event, host-run recall and filtered-view exports and README sections). No code change.
