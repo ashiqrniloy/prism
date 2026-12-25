@@ -9,10 +9,11 @@ import { assembleProviderInput } from "../../input.js";
 import type { RunTurnOptions } from "../../loop/index.js";
 import { applyRequestTransforms } from "../../loop/request-draft.js";
 import { estimateTextTokens } from "../../models/estimate.js";
+import { errorToErrorInfo } from "../../redaction.js";
 import { ceilingsOf } from "../../run-limits.js";
 import { applyRestoredSkillBodies } from "../../skill-load.js";
 import { clampTurnToolNames } from "../../tools.js";
-import { ContextOverflowError, contextOverflowMessage, ProviderOverflowRecovery } from "../context-overflow.js";
+import { type ContextOverflowCounts, ContextOverflowError, contextOverflowMessage, ProviderOverflowRecovery } from "../context-overflow.js";
 import { throwIfAborted } from "../helpers.js";
 import { ModelError } from "../model-errors.js";
 import { tryAgentRuntime } from "../runtime-registry.js";
@@ -108,7 +109,8 @@ export class TurnRequestBuilder {
   /** The tools this turn advertises; sets `ctx.turnAllow` to the names it may call. */
   private turnTools(turnIndex: number, runOptions: RunTurnOptions | undefined): readonly ToolDefinition[] {
     const { ctx } = this;
-    const { session, tools, runId } = ctx;
+    const { session, runId } = ctx;
+    const tools = ctx.scope.toolsWithoutReader ?? ctx.tools;
     let turnTools = tools;
     // Package tools hidden by their `when` predicate for this session: not advertised and not
     // callable (`dispatchFilter` allows only `turnAllow`), unless `allowHiddenToolCalls` is set.
@@ -139,20 +141,41 @@ export class TurnRequestBuilder {
   }
 }
 
+/** One send of a turn: the assembled, transformed request and the secrets its transforms named. */
+interface TurnSend {
+  readonly request: ProviderRequest;
+  readonly secrets: readonly (string | undefined)[];
+}
+
 /**
  * The provider rejected the request for size before any output. Compact once (the provider already decided;
  * `compaction.when` is not consulted), rebuild from the shrunken branch, and retry the same turn exactly once.
  * No `maxTurns` charge: this is still one turn.
+ *
+ * When the kernel's own token count stopped the send (`overflow.preflight`), nothing was rejected yet, so a turn
+ * that cannot be compacted sends `original` and lets the provider decide.
  */
 export async function retryAfterOverflow<T>(
   ctx: RoundContext,
   builder: TurnRequestBuilder,
   overflow: ProviderOverflowRecovery,
-  send: (request: ProviderRequest, secrets: readonly (string | undefined)[]) => Promise<T>,
+  original: TurnSend,
+  send: (candidate: TurnSend) => Promise<T>,
 ): Promise<T> {
   const { session, runId, options, controller } = ctx;
+  /** The turn's last send: another rejection is terminal, with what recovery had done by then. */
+  const sendLast = async (candidate: TurnSend, done: Pick<ContextOverflowCounts, "afterCompaction" | "compactionFailed">): Promise<T> => {
+    try {
+      return await send(candidate);
+    } catch (retryError) {
+      if (!(retryError instanceof ProviderOverflowRecovery)) throw retryError;
+      const counts = { ...retryError.counts, ...done };
+      throw new ContextOverflowError(contextOverflowMessage(counts), counts, retryError.info);
+    }
+  };
   const last = builder.lastAssembly;
   if (!last) {
+    if (overflow.preflight) return sendLast(original, {});
     const counts = { ...overflow.counts, afterCompaction: true };
     throw new ContextOverflowError(contextOverflowMessage(counts), counts, overflow.info);
   }
@@ -162,19 +185,23 @@ export async function retryAfterOverflow<T>(
     // An abort during recovery propagates (the run appends nothing); only a real compaction
     // failure becomes the terminal overflow error.
     throwIfAborted(controller.signal);
+    if (overflow.preflight) {
+      session.emit({
+        type: "compaction.completed",
+        sessionId: session.id,
+        runId,
+        trigger: "overflow",
+        error: errorToErrorInfo(compactionError),
+      });
+      return sendLast(original, { compactionFailed: true });
+    }
     const counts = { ...overflow.counts, compactionFailed: true };
     throw new ContextOverflowError(contextOverflowMessage(counts), counts, compactionError);
   }
   throwIfAborted(controller.signal);
   const rebuilt = await builder.build(last.nextInput, undefined, last.turn, last.runOptions);
   const retry = await applyRequestTransforms(session.hooks(), { sessionId: session.id, runId }, rebuilt);
-  try {
-    return await send(retry.request, retry.secrets);
-  } catch (retryError) {
-    if (!(retryError instanceof ProviderOverflowRecovery)) throw retryError;
-    const counts = { ...retryError.counts, afterCompaction: true };
-    throw new ContextOverflowError(contextOverflowMessage(counts), counts, retryError.info);
-  }
+  return sendLast({ request: retry.request, secrets: retry.secrets }, { afterCompaction: true });
 }
 
 /**

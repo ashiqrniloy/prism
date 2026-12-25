@@ -13,11 +13,13 @@ import type {
 } from "../../contracts.js";
 import { toRunResultStatus } from "../../contracts.js";
 import { estimateMessageTokens, resolveInputCap } from "../../models/estimate.js";
+import { messageWithoutWire } from "../../provider-kit/server-tools.js";
 import { parseStructuredOutput } from "../../provider-kit/structured-output.js";
 import { resolveBackgroundSettleMs } from "../../run-limits.js";
 import { tryAgentRuntime } from "../create-agent.js";
 import { finalAssistantMessage } from "../transcript.js";
 import type { RuntimeAgentSession } from "../session.js";
+import { ignore } from "../../util/ignore.js";
 
 /**
  * Aborts a live run (code `session_closed`) and waits for it within `limits.backgroundSettleMs`, settles
@@ -36,8 +38,8 @@ export async function closeSession(session: RuntimeAgentSession): Promise<void> 
     await settleWithin(runsSettled, settleMs);
   }
   try {
-    // `session.opened` precedes `session.closed`. A failing store must not keep the session from closing.
-    await session.ready().catch(() => undefined);
+    // `session.opened` precedes `session.closed`.
+    await session.ready().catch(ignore("a failing store must not keep the session from closing"));
     // Background settles before children close, so an async delegation (a child run tracked as session session's
     // background work) keeps its grace.
     await session.background.settle(settleMs);
@@ -92,10 +94,10 @@ export async function* ownedStream(
     if (subscriber.overflowed) {
       // Plan 228 Task 3: an overflow is the consumer falling behind, not stopping. The iterator throws
       // `SubscriberOverflowError` and the run settles on its own (its messages and ledger are stored).
-      void runPromise.catch(() => undefined);
+      void runPromise.catch(ignore("an overflowed run settles on its own; the iterator already threw the overflow"));
     } else if (!settled) {
       session.abort(new Error("stream consumer closed"));
-      await runPromise.catch(() => undefined);
+      await runPromise.catch(ignore("the consumer closed the stream and aborted the run; its failure is expected"));
     }
   }
 }
@@ -104,6 +106,7 @@ export function buildRunResult(
   session: RuntimeAgentSession,
   input: {
     readonly runId: string;
+    readonly traceId: string;
     /** The persisted run status; the result carries the host-facing {@link RunResultStatus}. */
     readonly status: AgentRunStatus;
     readonly usage?: Usage;
@@ -119,21 +122,27 @@ export function buildRunResult(
     readonly structuredOutput?: import("../../contracts.js").StructuredOutputOptions;
   },
 ): RunResult {
-  const final = finalAssistantMessage(session.history);
+  // A refusal without a word leaves no message; the reply before it is not this run's answer.
+  const last = finalAssistantMessage(session.runScope?.refusal === "empty" ? [] : session.history);
+  const message = last.message && messageWithoutWire(last.message);
+  const final = { ...last, message, content: message?.content ?? last.content };
   // `final.text` comes from the stored (redacted) history, so `output` is redacted like `text`.
+  const toolBudgets = session.runScope?.limits.toolBudgetUsage ?? [];
   const structured = input.structuredOutput ? parseStructuredOutput(final.text, input.structuredOutput) : undefined;
   return {
     sessionId: session.id,
     runId: input.runId,
+    traceId: input.traceId,
     status: toRunResultStatus(input.status, input.stopReason),
     leafId: session.currentLeafId,
     text: final.text,
     content: final.content,
     message: final.message,
-    messages: [...(session.runScope?.messages ?? [])],
+    messages: (session.runScope?.messages ?? []).map(messageWithoutWire),
     usage: input.usage,
     limit: input.limit,
     attribution: input.attribution,
+    ...(toolBudgets.length > 0 ? { toolBudgets } : {}),
     error: input.error,
     abortReason: input.abortReason,
     stopReason: input.stopReason,

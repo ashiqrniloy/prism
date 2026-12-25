@@ -3,8 +3,10 @@
  *
  * One resolve per request, bounded to 1..32 addresses, family-verified, and
  * every candidate checked against `assertSsrfAllowedUrl` BEFORE the connect —
- * the connect itself uses a node lookup hook that returns exactly the pinned
- * address, so the socket cannot re-resolve (DNS-rebinding defense). Redirects
+ * the connect itself dials the pinned IP literal, so the socket cannot
+ * re-resolve (DNS-rebinding defense) and the keep-alive pool key contains the
+ * address: a pooled socket is only reused for the same pinned address. SNI, the
+ * certificate check and the Host header keep the original hostname. Redirects
  * are rejected outright (3xx), and the response stream is byte-bounded.
  *
  * Throws `MediaContentError` (`ssrf_denied` for address violations, `redirect`
@@ -17,17 +19,21 @@
  * 070 Task 10 broke the deliberate ESM cycle that used to sit between the two).
  */
 import { lookup as dnsLookup } from "node:dns/promises";
-import { request as httpRequest } from "node:http";
-import { request as httpsRequest } from "node:https";
-import { isIP, type LookupFunction } from "node:net";
+import { request as httpRequest, type IncomingMessage } from "node:http";
+import { request as httpsRequest, type RequestOptions } from "node:https";
+import { isIP } from "node:net";
 import {
   assertSsrfAllowedUrl,
+  hasEmptyLabel,
+  isDeniedByCidr,
   MediaContentError,
   type MediaHostAddress,
   type MediaHostnameResolver,
   normalizeHostname,
   type SsrfPolicy,
 } from "./media-types.js";
+import { openConnectTunnel, type PinnedProxy } from "./net/connect-tunnel.js";
+import { raceAbort as raceAbortSignal } from "./provider-kit/abort-race.js";
 
 export { normalizeHostname };
 
@@ -90,6 +96,7 @@ export async function resolvePinnedAddress(
   hostnameErrorPrefix = "Request",
 ): Promise<MediaHostAddress> {
   signal?.throwIfAborted();
+  if (hasEmptyLabel(url.hostname)) throw new MediaContentError("ssrf_denied", `${hostnameErrorPrefix} hostname has an empty label`);
   const hostname = normalizeHostname(url.hostname);
   const family = isIP(hostname);
   const addresses = family
@@ -102,6 +109,9 @@ export async function resolvePinnedAddress(
     const normalized = normalizeHostname(candidate.address);
     if (isIP(normalized) !== candidate.family)
       throw new MediaContentError("fetch_failed", `${hostnameErrorPrefix} hostname resolver returned an invalid address`);
+    // Before the loopback opt-in and every allow rule: a denied range always wins.
+    if (isDeniedByCidr(normalized, ssrf?.deniedCidrs))
+      throw new MediaContentError("ssrf_denied", `${hostnameErrorPrefix} hostname resolved to a denied range`);
     if (allowLoopback && isLoopbackHostname(hostname)) {
       if (!isLoopbackAddress(normalized))
         throw new MediaContentError("ssrf_denied", `${hostnameErrorPrefix} loopback hostname resolved outside loopback`);
@@ -110,10 +120,8 @@ export async function resolvePinnedAddress(
     const literal = candidate.family === 6 ? `[${normalized}]` : normalized;
     // Fail closed on resolved candidates: an explicit hostname allow-list is honored
     // for the URL itself, but every resolved address is still private-checked. An
-    // allowed CIDR is a range rule, so it does apply to resolved addresses.
-    const candidatePolicy = ssrf?.allowedHostnames?.length
-      ? { denyPrivateHosts: ssrf.denyPrivateHosts, ...(ssrf.allowedCidrs ? { allowedCidrs: ssrf.allowedCidrs } : {}) }
-      : ssrf;
+    // CIDR is a range rule, so both CIDR lists do apply to resolved addresses.
+    const candidatePolicy = ssrf?.allowedHostnames?.length ? { ...ssrf, allowedHostnames: undefined } : ssrf;
     try {
       assertSsrfAllowedUrl(`${url.protocol}//${literal}`, candidatePolicy);
     } catch (error) {
@@ -131,14 +139,45 @@ export async function defaultResolver(hostname: string): Promise<readonly MediaH
   return dnsLookup(hostname, { all: true, verbatim: true }) as Promise<readonly MediaHostAddress[]>;
 }
 
+export interface RequestPinnedOptions {
+  /** Send the request through an HTTP `CONNECT` proxy. Only `https:` targets; the target stays pinned and checked. */
+  readonly proxy?: PinnedProxy;
+}
+
+/**
+ * One request to an address the caller already resolved and checked (`resolvePinnedAddress`). Redirects are
+ * returned as they are, and the body is not bounded. With `options.proxy` the request goes through a `CONNECT`
+ * tunnel on a socket of its own, which is never pooled or shared with another caller.
+ */
 export async function requestPinned(
   url: URL,
   address: MediaHostAddress,
   init: RequestInit | undefined,
   errorPrefix = "Request",
+  options: RequestPinnedOptions = {},
 ): Promise<Response> {
   const body = await requestBody(init?.body, errorPrefix);
-  const headers = new Headers(init?.headers);
+  const headers = Object.fromEntries(new Headers(init?.headers).entries());
+  if (!options.proxy) return sendPinned(url, init, headers, body, errorPrefix, directConnection(url, address));
+  const tunnel = await openConnectTunnel(url, address, options.proxy, init?.signal, errorPrefix);
+  try {
+    // One request per tunnel. The `agent` key must stay absent: `agent: false` makes Node and Bun ignore `createConnection` and dial the
+    // target directly, past the proxy.
+    return await sendPinned(url, init, { ...headers, connection: "close" }, body, errorPrefix, { createConnection: () => tunnel });
+  } catch (error) {
+    tunnel.destroy();
+    throw error;
+  }
+}
+
+function sendPinned(
+  url: URL,
+  init: RequestInit | undefined,
+  headers: Readonly<Record<string, string>>,
+  body: Uint8Array | undefined,
+  errorPrefix: string,
+  connection: RequestOptions,
+): Promise<Response> {
   const method = init?.method ?? "GET";
   const request = url.protocol === "https:" ? httpsRequest : httpRequest;
 
@@ -147,75 +186,104 @@ export async function requestPinned(
       url,
       {
         method,
-        headers: Object.fromEntries(headers.entries()),
+        // The URL's own authority, set last: the connection names an IP, and a caller's Host header must not win.
+        headers: { ...headers, host: url.host },
         // NOTE: the caller signal is NOT passed as the http.request `signal` option:
         // Node's internal abort wiring destroys the (possibly keep-alive, already
         // completed) socket with the abort reason, surfacing it as an unhandled
         // socket 'error' when the response resolved and nothing listens anymore.
         // Abort is handled manually below with a reason-less destroy.
-        lookup: ((_hostname, options, callback) => {
-          if (options.all) callback(null, [{ address: address.address, family: address.family }]);
-          else callback(null, address.address, address.family);
-        }) satisfies LookupFunction,
+        ...connection,
       },
       (incoming) => {
-        const responseHeaders = new Headers();
-        for (const [name, value] of Object.entries(incoming.headers)) {
-          if (Array.isArray(value)) for (const item of value) responseHeaders.append(name, item);
-          else if (value !== undefined) responseHeaders.set(name, value);
+        // An error thrown here would leave the promise pending and crash the process: the server chooses these values.
+        try {
+          resolve(toResponse(incoming, method, errorPrefix));
+        } catch (error) {
+          reject(error);
+          incoming.destroy();
         }
-        const noBody = method === "HEAD" || incoming.statusCode === 204 || incoming.statusCode === 304;
-        const iterator = incoming[Symbol.asyncIterator]();
-        const stream = noBody
-          ? null
-          : new ReadableStream<Uint8Array>({
-              async pull(controller) {
-                try {
-                  const next = await iterator.next();
-                  if (next.done) controller.close();
-                  else controller.enqueue(new Uint8Array(next.value));
-                } catch (error) {
-                  controller.error(error);
-                }
-              },
-              cancel() {
-                // Destroy WITHOUT the abort reason: once the response resolved,
-                // nothing listens on the socket, and propagate-destroy(reason)
-                // surfaces the DOMException as an unhandled socket 'error'
-                // (SDK transports abort their controller on close()). Readers
-                // that still pull observe EOF via the iterator.
-                incoming.destroy();
-              },
-            });
-        resolve(
-          new Response(stream, {
-            status: incoming.statusCode ?? 500,
-            statusText: incoming.statusMessage,
-            headers: responseHeaders,
-          }),
-        );
       },
     );
     nodeRequest.on("error", reject);
+    // An `Upgrade` answer comes here and not to the callback above. With no listener the request may end without a word.
+    nodeRequest.on("upgrade", (incoming, socket) => {
+      reject(invalidStatus(incoming.statusCode ?? 0, errorPrefix));
+      socket.destroy();
+    });
     if (init?.signal) {
       const signal = init.signal;
       if (signal.aborted) {
         reject(abortReason(signal));
         nodeRequest.destroy();
       } else {
-        signal.addEventListener(
-          "abort",
-          () => {
-            nodeRequest.destroy();
-            reject(abortReason(signal));
-          },
-          { once: true },
-        );
+        const onAbort = () => {
+          nodeRequest.destroy();
+          reject(abortReason(signal));
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+        // The request closes after the body has ended or failed, so an abort still stops a slow body. A caller may use one
+        // signal for a whole connection, where a listener left behind would keep every finished request in memory.
+        nodeRequest.once("close", () => signal.removeEventListener("abort", onAbort));
       }
     }
     if (body) nodeRequest.end(body);
     else nodeRequest.end();
   });
+}
+
+/** The answer as a `Response`, its body read on demand. Throws for a status that a `Response` cannot carry. */
+function toResponse(incoming: IncomingMessage, method: string, errorPrefix: string): Response {
+  const status = incoming.statusCode ?? 0;
+  // 1xx too: this transport never asks for a protocol switch, and `Response` accepts 101 in one runtime and not in another.
+  if (status < 200 || status > 599) throw invalidStatus(status, errorPrefix);
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(incoming.headers)) {
+    if (Array.isArray(value)) for (const item of value) headers.append(name, item);
+    else if (value !== undefined) headers.set(name, value);
+  }
+  const noBody = method === "HEAD" || status === 204 || status === 205 || status === 304;
+  const response = new Response(noBody ? null : bodyStream(incoming), { status, statusText: incoming.statusMessage, headers });
+  // Nothing reads this message, and its socket is only released once it has ended. A 205 must not have a body, but the
+  // parser would read one that a server sends, for as long as it sends it.
+  if (status === 205) incoming.destroy();
+  else if (noBody) incoming.resume();
+  return response;
+}
+
+function invalidStatus(status: number, errorPrefix: string): MediaContentError {
+  return new MediaContentError("fetch_failed", `${errorPrefix} answer has an invalid status ${status}`);
+}
+
+function bodyStream(incoming: IncomingMessage): ReadableStream<Uint8Array> {
+  const iterator = incoming[Symbol.asyncIterator]();
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const next = await iterator.next();
+        if (next.done) controller.close();
+        else controller.enqueue(new Uint8Array(next.value));
+      } catch (error) {
+        controller.error(error);
+      }
+    },
+    cancel() {
+      // Destroy WITHOUT the abort reason: once the response resolved, nothing listens on the socket, and
+      // propagate-destroy(reason) surfaces the DOMException as an unhandled socket 'error' (SDK transports abort their
+      // controller on close()). Readers that still pull observe EOF via the iterator.
+      incoming.destroy();
+    },
+  });
+}
+
+/**
+ * Connect to the pinned IP literal, with SNI for the original host. An IP-literal URL has no SNI, and its certificate
+ * is checked against the IP.
+ */
+function directConnection(url: URL, address: MediaHostAddress): RequestOptions {
+  const hostname = normalizeHostname(url.hostname);
+  const servername = url.protocol === "https:" && isIP(hostname) === 0 ? { servername: hostname } : {};
+  return { hostname: address.address, host: address.address, ...servername };
 }
 
 function abortReason(signal: AbortSignal): Error {
@@ -280,14 +348,12 @@ export function boundResponse(response: Response, maxBytes: number, errorPrefix 
   return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
 }
 
-export async function raceAbort<T>(promise: Promise<T>, signal: AbortSignal | null | undefined): Promise<T> {
-  if (!signal) return promise;
-  signal.throwIfAborted();
-  return new Promise<T>((resolve, reject) => {
-    const abort = () => reject(signal.reason);
-    signal.addEventListener("abort", abort, { once: true });
-    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
-  });
+/**
+ * Settles with `promise`, or rejects with the signal's reason as soon as it aborts. The work itself is not cancelled,
+ * and its later rejection is handled here, also when the signal was already aborted.
+ */
+export function raceAbort<T>(promise: Promise<T>, signal: AbortSignal | null | undefined): Promise<T> {
+  return raceAbortSignal(promise, signal ?? undefined);
 }
 
 export function isLoopbackHostname(value: string): boolean {

@@ -9,12 +9,23 @@ import { createGunzip } from "node:zlib";
 import { MODULE_SPECIFIER, splitSpecifier } from "../packages/define.js";
 import { parseRange } from "../packages/semver.js";
 import { redactSecrets } from "../redaction.js";
+import { readBunLock } from "./bun-lock.js";
 import { ManifestError } from "./errors.js";
 import type { ManifestEntry, ManifestRecord, ManifestScope, PrismManifestV1 } from "./format.js";
 import { hashPackageClosure, installedPackageDir } from "./integrity.js";
+import { withScopeLock } from "./lock.js";
+import { assertInstalledPolicy, assertPackagePolicy, type PackagePolicy, parsePackagePolicy } from "./policy.js";
+import {
+  checkProvenance,
+  clearSetAside,
+  type ProvenanceResult,
+  setInstalledAside,
+  type VerifyProvenance,
+  wantsProvenance,
+} from "./provenance.js";
 import { EMPTY_MANIFEST, readManifest, type ScopeDirs, scopeDirs, writeManifest } from "./store.js";
 
-/** Where to install, shared by `install` and `remove`. */
+/** Where to install, shared by `install`, `remove`, `restore`, and `update`. */
 export interface InstallLocation {
   readonly scope: ManifestScope;
   /** Project root. Default: the current directory. */
@@ -25,6 +36,10 @@ export interface InstallLocation {
   readonly bun?: string;
   /** The child's environment. Default: the parent's, because `bun add` needs registry auth. */
   readonly env?: NodeJS.ProcessEnv;
+  /** Maximum milliseconds to wait for the scope lock before failing with `lock_held`. Default 30,000. */
+  readonly lockWaitMs?: number;
+  /** Called when the manifest was written but its change log could not be. */
+  readonly onWarning?: (message: string) => void;
 }
 
 export interface InstallOptions extends InstallLocation {
@@ -37,9 +52,21 @@ export interface InstallOptions extends InstallLocation {
   /**
    * Called with what the package declares, read by importing it in a child `bun` process whose environment
    * holds only `PATH`, `HOME`, `TMPDIR` and `PRISM_HOME`, and before the manifest is written. Throwing (a
-   * declined review) aborts the install and rolls it back. `prism add` asks the person here.
+   * declined review) aborts the install and rolls it back. `prism add` asks the person here. `provenance` is the
+   * verifier's answer, when `policy` asks for one.
    */
-  readonly review?: (entry: ManifestEntry) => void | Promise<void>;
+  readonly review?: (entry: ManifestEntry, context: { readonly provenance?: ProvenanceResult }) => void | Promise<void>;
+  /**
+   * The package policy, usually `await readPackagePolicy()`. The name is checked before Bun runs, the declared
+   * capabilities before `review`; a refusal throws `policy_denied` and records nothing.
+   */
+  readonly policy?: PackagePolicy | undefined;
+  /**
+   * Checks where the package was built. Called after `bun add` and before anything is imported, only when
+   * `policy.provenance` is `"warn"` or `"require"`. With `"require"`, a result that is not verified, a throw, or no
+   * verifier fails as `provenance_unverified` and rolls the install back.
+   */
+  readonly verifyProvenance?: VerifyProvenance;
 }
 
 const MAX_OUTPUT = 64 * 1024;
@@ -48,7 +75,7 @@ const SECRET_ENV = /TOKEN|SECRET|PASSWORD|PASSWD|AUTH|API_?KEY|CREDENTIAL/i;
 const REVIEW_ENV = ["PATH", "HOME", "TMPDIR", "PRISM_HOME"] as const;
 const REVIEW_TIMEOUT_MS = 60_000;
 const REVIEW_CHILD = fileURLToPath(new URL("./review-child.ts", import.meta.url));
-const BUN_FLAGS = ["--ignore-scripts", "--backend=copyfile"] as const; // copy, not hardlink: a managed file must not share its inode with Bun's cache
+export const BUN_FLAGS = ["--ignore-scripts", "--backend=copyfile"] as const; // copy, not hardlink: a managed file must not share its inode with Bun's cache
 /** A tarball's `package.json` larger than this is refused. */
 const MAX_TARBALL_MANIFEST = 1024 * 1024;
 /** How much of a tarball (uncompressed) is scanned for its `package.json` before giving up. */
@@ -94,17 +121,16 @@ function envSecrets(env: NodeJS.ProcessEnv): string[] {
     .map(([, value]) => value as string);
 }
 
-function redactOutput(text: string, location: InstallLocation): string {
+/** Makes a child's output safe to show: printable, bounded, and without the environment's secrets. */
+export function redactOutput(text: string, env: NodeJS.ProcessEnv = process.env): string {
   const cleaned = text
     .replace(/(_authToken\s*=\s*)\S+/gi, "$1[redacted]")
     .replace(/(Bearer\s+)\S+/gi, "$1[redacted]")
     .replace(/[^\n\x20-\x7e]/g, "?");
-  return redactSecrets(cleaned, envSecrets(location.env ?? process.env))
-    .trim()
-    .slice(0, 400);
+  return redactSecrets(cleaned, envSecrets(env)).trim().slice(0, 400);
 }
 
-async function bunStep(
+export async function bunStep(
   location: InstallLocation,
   args: readonly string[],
   cwd: string,
@@ -122,7 +148,7 @@ async function bunStep(
     fail(
       "install_failed",
       scope,
-      `${what} failed (exit ${result.code ?? "signal"})${redactOutput(result.stderr, location) ? `: ${redactOutput(result.stderr, location)}` : ""}.`,
+      `${what} failed (exit ${result.code ?? "signal"})${redactOutput(result.stderr, location.env) ? `: ${redactOutput(result.stderr, location.env)}` : ""}.`,
     );
   }
   return result;
@@ -146,7 +172,7 @@ const REVIEW_CODES = new Set(["not_a_package", "import_failed"]);
  * killed when it exits or times out. The outcome comes back through a result file. Any failure is a
  * `ManifestError` (`not_a_package` or `import_failed`), never a pass.
  */
-async function reviewImport(
+export async function reviewImport(
   location: InstallLocation,
   packagesDir: string,
   entry: { readonly name: string; readonly integrity: string },
@@ -218,7 +244,7 @@ interface ManagedPackageJson {
   [key: string]: unknown;
 }
 
-async function readManaged(dirs: ScopeDirs): Promise<ManagedPackageJson> {
+export async function readManaged(dirs: ScopeDirs): Promise<ManagedPackageJson> {
   try {
     return JSON.parse(await readFile(join(dirs.packagesDir, "package.json"), "utf8")) as ManagedPackageJson;
   } catch {
@@ -226,25 +252,25 @@ async function readManaged(dirs: ScopeDirs): Promise<ManagedPackageJson> {
   }
 }
 
-/** Creates the scope's private Bun project on first use. */
-async function ensureManaged(dirs: ScopeDirs): Promise<void> {
+/** Creates the scope's private Bun project on first use. Returns whether package.json already existed. */
+export async function ensureManaged(dirs: ScopeDirs, dependencies?: Record<string, string>): Promise<boolean> {
   await mkdir(dirs.packagesDir, { recursive: true, mode: 0o700 });
+  await writeFile(join(dirs.packagesDir, ".gitignore"), "node_modules/\n", { flag: "wx" }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "EEXIST") throw error;
+  });
   try {
     await stat(join(dirs.packagesDir, "package.json"));
-  } catch {
-    await writeFile(
-      join(dirs.packagesDir, "package.json"),
-      `${JSON.stringify({ name: "prism-managed-packages", private: true }, null, 2)}\n`,
-      {
-        mode: 0o600,
-        flag: "wx",
-      },
-    );
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
+  const managed = { name: "prism-managed-packages", private: true, ...(dependencies === undefined ? {} : { dependencies }) };
+  await writeFile(join(dirs.packagesDir, "package.json"), `${JSON.stringify(managed, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+  return false;
 }
 
 /** Fails with `install_failed` unless the manifest could store `range` (`parseRange`, the one range grammar). */
-function assertRange(range: string, scope: ManifestScope): void {
+export function assertRange(range: string, scope: ManifestScope): void {
   try {
     parseRange(range);
   } catch {
@@ -276,6 +302,24 @@ function paxPath(body: Buffer): string | undefined {
     offset += length;
   }
   return undefined;
+}
+
+/** The `name` of a parsed `package.json`, when it is a valid npm root. */
+function rootName(parsed: unknown): string | undefined {
+  const { name } = (parsed ?? {}) as { name?: unknown };
+  return typeof name === "string" && MODULE_SPECIFIER.test(name) && splitSpecifier(name).subpath === undefined ? name : undefined;
+}
+
+/** The npm root a `file:` directory names, read before anything runs in it. */
+async function readDirectoryName(dir: string, scope: ManifestScope): Promise<string> {
+  let name: string | undefined;
+  try {
+    const path = join(dir, "package.json");
+    if ((await stat(path)).size <= MAX_TARBALL_MANIFEST) name = rootName(JSON.parse(await readFile(path, "utf8")));
+  } catch {
+    // Reported below: without a name there is nothing to check against policy.
+  }
+  return name ?? fail("install_failed", scope, "The file: directory has no package.json with a valid package name.");
 }
 
 /**
@@ -338,10 +382,7 @@ async function readTarballName(path: string, scope: ManifestScope): Promise<stri
             } catch {
               return refuse("has a package.json that is not JSON");
             }
-            const pkgName = ((parsed ?? {}) as { name?: unknown }).name;
-            if (typeof pkgName !== "string" || !MODULE_SPECIFIER.test(pkgName) || splitSpecifier(pkgName).subpath !== undefined)
-              return refuse("has a package.json without a valid package name");
-            return pkgName;
+            return rootName(parsed) ?? refuse("has a package.json without a valid package name");
           }
           nextPath = type === "x" ? paxPath(body) : tarString(body, 0, body.length);
         } else {
@@ -386,7 +427,12 @@ async function resolveSpec(
     } catch {
       return fail("install_failed", scope, `The file: spec ${spec.slice(0, 120)} does not exist.`);
     }
-    if (!info.isDirectory()) return { add: `file:${target}`, name: await readTarballName(target, scope) };
+    if (!info.isDirectory()) {
+      const name = await readTarballName(target, scope);
+      assertPackagePolicy({ name }, scope, options.policy);
+      return { add: `file:${target}`, name };
+    }
+    if (options.policy) assertPackagePolicy({ name: await readDirectoryName(target, scope) }, scope, options.policy);
     const tarballs = join(dirs.packagesDir, ".tarballs");
     await mkdir(tarballs, { recursive: true, mode: 0o700 });
     const filename = `pack-${randomBytes(6).toString("hex")}.tgz`;
@@ -407,9 +453,11 @@ async function resolveSpec(
     return fail("install_failed", scope, "Only module specifiers and file: paths can be installed (no URLs, git, or aliases).");
   }
   if (range !== undefined) assertRange(range, scope);
+  assertPackagePolicy({ name }, scope, options.policy);
   const { root } = splitSpecifier(name);
   if (options.packFrom !== undefined) {
-    const local = await resolveSpec(`file:${options.packFrom}`, { ...options, packFrom: undefined }, dirs);
+    // No policy: `name` just passed it, and the pack's own name is the bare root, which a subpath rule does not cover.
+    const local = await resolveSpec(`file:${options.packFrom}`, { ...options, packFrom: undefined, policy: undefined }, dirs);
     return { ...local, name };
   }
   return { add: version !== undefined ? `${root}@${version}` : root, name };
@@ -423,77 +471,118 @@ function changedDependency(before: Record<string, string>, after: Record<string,
  * Installs a package into the scope's managed directory and records it. Runs `bun add`, hashes the
  * installed tree, imports the definition once in a child process with a scrubbed environment, calls
  * `review` (this is the user's trust decision, roadmap §1.4), and writes the entry atomically. A default
- * export that is not a package, or a declined review, rolls the install back.
+ * export that is not a package, capabilities over `policy`'s ceiling, or a declined review rolls the install back.
  */
 export async function install(spec: string, options: InstallOptions): Promise<ManifestEntry> {
   const dirs = scopeDirs(options);
   const { scope } = dirs;
-  const manifest = (await readManifest(dirs)) ?? EMPTY_MANIFEST;
-  const resolved = await resolveSpec(spec, options, dirs);
-  await ensureManaged(dirs);
-  const before = { ...(await readManaged(dirs)).dependencies };
-  const snapshots = await Promise.all(
-    ["package.json", "bun.lock", "bun.lockb"].map(async (file) => {
-      const path = join(dirs.packagesDir, file);
+  const policy = parsePackagePolicy(options.policy);
+  return withScopeLock(
+    dirs,
+    async () => {
+      const manifest = (await readManifest(dirs)) ?? EMPTY_MANIFEST;
+      // Checks the name against policy too: a refusal inside the `try` below would run Bun again to roll back.
+      const resolved = await resolveSpec(spec, { ...options, policy }, dirs);
+      await ensureManaged(dirs);
+      await clearSetAside(dirs.packagesDir);
+      const before = { ...(await readManaged(dirs)).dependencies };
+      const snapshots = await Promise.all(
+        ["package.json", "bun.lock", "bun.lockb"].map(async (file) => {
+          const path = join(dirs.packagesDir, file);
+          try {
+            return { path, bytes: await readFile(path) };
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+            return { path, bytes: undefined };
+          }
+        }),
+      );
+      // A `file:` directory has no name yet, and Bun always writes it from the new tarball.
+      const aside =
+        wantsProvenance(policy) && resolved.name !== undefined
+          ? await setInstalledAside(dirs.packagesDir, splitSpecifier(resolved.name).root, scope, options.env)
+          : undefined;
+      const checked: InstallLocation = aside === undefined ? options : { ...options, env: aside.env };
+      const settle = () => bunStep(checked, ["install", ...BUN_FLAGS], dirs.packagesDir, scope, "bun install rollback");
+      const rollback = async (): Promise<void> => {
+        try {
+          const current = (await readManaged(dirs)).dependencies ?? {};
+          const changed = Object.keys(current).filter((name) => current[name] !== before[name]);
+          if (changed.length) await bunStep(checked, ["remove", ...BUN_FLAGS, ...changed], dirs.packagesDir, scope, "bun remove rollback");
+          for (const { path, bytes } of snapshots) {
+            if (bytes === undefined) await rm(path, { force: true });
+            else await writeFile(path, bytes, { mode: 0o600 });
+          }
+        } catch (error) {
+          await aside?.restore();
+          throw error;
+        }
+        await (aside === undefined ? settle() : aside.restore(settle));
+      };
       try {
-        return { path, bytes: await readFile(path) };
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-        return { path, bytes: undefined };
-      }
-    }),
-  );
-  const rollback = async (): Promise<void> => {
-    const current = (await readManaged(dirs)).dependencies ?? {};
-    const changed = Object.keys(current).filter((name) => current[name] !== before[name]);
-    if (changed.length) await bunStep(options, ["remove", ...BUN_FLAGS, ...changed], dirs.packagesDir, scope, "bun remove rollback");
-    for (const { path, bytes } of snapshots) {
-      if (bytes === undefined) await rm(path, { force: true });
-      else await writeFile(path, bytes, { mode: 0o600 });
-    }
-    await bunStep(options, ["install", ...BUN_FLAGS], dirs.packagesDir, scope, "bun install rollback");
-  };
-  try {
-    await bunStep(options, ["add", ...BUN_FLAGS, resolved.add], dirs.packagesDir, scope, "bun add");
-    const after = { ...(await readManaged(dirs)).dependencies };
-    const dependency = changedDependency(before, after) ?? (resolved.name ? splitSpecifier(resolved.name).root : undefined);
-    if (dependency === undefined || !MODULE_SPECIFIER.test(dependency) || splitSpecifier(dependency).subpath !== undefined)
-      return fail("install_failed", scope, "bun add finished but no installed npm root could be identified.");
-    const name = resolved.name ?? dependency;
-    const { root } = splitSpecifier(name);
-    if (dependency !== root) return fail("install_failed", scope, "The installed npm root differs from the requested specifier.", name);
-    const dir = installedPackageDir(dirs.packagesDir, name);
-    const integrity = await hashPackageClosure(dirs.packagesDir, name, scope);
-    const installed = JSON.parse(await readFile(join(dir, "package.json"), "utf8")) as { version?: unknown };
-    if (typeof installed.version !== "string") return fail("install_failed", scope, `Package ${name} has no version.`, name);
-    const definition = await reviewImport(options, dirs.packagesDir, { name, integrity }, scope);
-    const range = options.version ?? (installed.version.includes("-") ? installed.version : `^${installed.version}`);
+        await bunStep(checked, ["add", ...BUN_FLAGS, resolved.add], dirs.packagesDir, scope, "bun add");
+        const after = { ...(await readManaged(dirs)).dependencies };
+        const dependency = changedDependency(before, after) ?? (resolved.name ? splitSpecifier(resolved.name).root : undefined);
+        if (dependency === undefined || !MODULE_SPECIFIER.test(dependency) || splitSpecifier(dependency).subpath !== undefined)
+          return fail("install_failed", scope, "bun add finished but no installed npm root could be identified.");
+        const name = resolved.name ?? dependency;
+        const { root } = splitSpecifier(name);
+        if (dependency !== root) return fail("install_failed", scope, "The installed npm root differs from the requested specifier.", name);
+        // Again, with what Bun installed: a file: source can change after its name was read.
+        assertPackagePolicy({ name }, scope, policy);
+        const dir = installedPackageDir(dirs.packagesDir, name);
+        const integrity = await hashPackageClosure(dirs.packagesDir, name, scope);
+        await assertInstalledPolicy(dirs.packagesDir, name, scope, policy, await readBunLock(dirs.packagesDir));
+        const installed = JSON.parse(await readFile(join(dir, "package.json"), "utf8")) as { version?: unknown };
+        if (typeof installed.version !== "string") return fail("install_failed", scope, `Package ${name} has no version.`, name);
+        const { version } = installed;
+        const provenance = await checkProvenance(
+          { packagesDir: dirs.packagesDir, name: root, version, integrity },
+          scope,
+          policy,
+          options.verifyProvenance,
+          options,
+        );
+        const definition = await reviewImport(options, dirs.packagesDir, { name, integrity }, scope);
+        assertPackagePolicy({ name, capabilities: definition.capabilities }, scope, policy);
+        const range = options.version ?? (version.includes("-") ? version : `^${version}`);
 
-    const entry: ManifestEntry = {
-      ...(manifest.packages.find((record) => record.name === name) ?? {}),
-      name,
-      version: range,
-      integrity,
-      capabilities: [...definition.capabilities] as ManifestEntry["capabilities"],
-    };
-    await options.review?.(entry);
-    const refreshed: ManifestRecord[] = manifest.packages.map((record) => {
-      if (record.name === name) return entry;
-      if (record.version !== undefined && splitSpecifier(record.name).root === root) return { ...record, version: range, integrity };
-      return record;
-    });
-    const packages = manifest.packages.some((record) => record.name === name) ? refreshed : [...refreshed, entry];
-    const next: PrismManifestV1 = { ...manifest, packages };
-    await writeManifest(dirs, next);
-    return entry;
-  } catch (error) {
-    try {
-      await rollback();
-    } catch (rollbackError) {
-      throw withRollbackFailure(error, rollbackError);
-    }
-    throw error;
-  }
+        const entry: ManifestEntry = {
+          ...(manifest.packages.find((record) => record.name === name) ?? {}),
+          name,
+          version: range,
+          integrity,
+          capabilities: [...definition.capabilities] as ManifestEntry["capabilities"],
+        };
+        await options.review?.(entry, provenance !== undefined ? { provenance } : {});
+        const refreshed: ManifestRecord[] = manifest.packages.map((record) => {
+          if (record.name === name) return entry;
+          if (record.version !== undefined && splitSpecifier(record.name).root === root) return { ...record, version: range, integrity };
+          return record;
+        });
+        const packages = manifest.packages.some((record) => record.name === name) ? refreshed : [...refreshed, entry];
+        const next: PrismManifestV1 = { ...manifest, packages };
+        const source = provenance?.verified === true ? provenance.source : undefined;
+        await writeManifest(dirs, next, {
+          change: {
+            op: "add",
+            packages: [{ name, version, capabilities: entry.capabilities, ...(source !== undefined ? { source } : {}) }],
+          },
+          onWarning: options.onWarning,
+        });
+        await aside?.discard();
+        return entry;
+      } catch (error) {
+        try {
+          await rollback();
+        } catch (rollbackError) {
+          throw withRollbackFailure(error, rollbackError);
+        }
+        throw error;
+      }
+    },
+    options.lockWaitMs !== undefined ? { lockWaitMs: options.lockWaitMs } : {},
+  );
 }
 
 /** Keeps the install error primary: the rollback error rides along as `cause` and in the message. */
@@ -514,20 +603,30 @@ export async function remove(name: string, options: InstallLocation): Promise<vo
   const { scope } = dirs;
   if (typeof name !== "string" || !MODULE_SPECIFIER.test(name))
     return fail("install_failed", scope, "The package name is not a valid module specifier.");
-  const manifest = await readManifest(dirs);
-  if (!manifest?.packages.some((record) => record.name === name)) {
-    return fail("package_missing", scope, `Package ${name.slice(0, 64)} is not listed in the ${scope} manifest.`, name);
-  }
-  const { root } = splitSpecifier(name);
-  const siblings = manifest.packages.some((record) => record.name !== name && splitSpecifier(record.name).root === root);
-  if (!siblings && (await readManaged(dirs)).dependencies?.[root] !== undefined) {
-    await bunStep(options, ["remove", ...BUN_FLAGS, root], dirs.packagesDir, scope, "bun remove");
-  }
-  const slots = Object.fromEntries(Object.entries(manifest.slots ?? {}).filter(([, owner]) => owner !== name));
-  const { slots: _drop, ...rest } = manifest;
-  await writeManifest(dirs, {
-    ...rest,
-    packages: manifest.packages.filter((record) => record.name !== name),
-    ...(Object.keys(slots).length > 0 ? { slots } : {}),
-  });
+  await withScopeLock(
+    dirs,
+    async () => {
+      const manifest = await readManifest(dirs);
+      if (!manifest?.packages.some((record) => record.name === name)) {
+        return fail("package_missing", scope, `Package ${name.slice(0, 64)} is not listed in the ${scope} manifest.`, name);
+      }
+      const { root } = splitSpecifier(name);
+      const siblings = manifest.packages.some((record) => record.name !== name && splitSpecifier(record.name).root === root);
+      if (!siblings && (await readManaged(dirs)).dependencies?.[root] !== undefined) {
+        await bunStep(options, ["remove", ...BUN_FLAGS, root], dirs.packagesDir, scope, "bun remove");
+      }
+      const slots = Object.fromEntries(Object.entries(manifest.slots ?? {}).filter(([, owner]) => owner !== name));
+      const { slots: _drop, ...rest } = manifest;
+      await writeManifest(
+        dirs,
+        {
+          ...rest,
+          packages: manifest.packages.filter((record) => record.name !== name),
+          ...(Object.keys(slots).length > 0 ? { slots } : {}),
+        },
+        { change: { op: "remove", packages: [{ name }] }, onWarning: options.onWarning },
+      );
+    },
+    options.lockWaitMs !== undefined ? { lockWaitMs: options.lockWaitMs } : {},
+  );
 }

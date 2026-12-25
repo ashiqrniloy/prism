@@ -1,4 +1,5 @@
 import { ModelError } from "../agent-session/model-errors.js";
+import type { RecordStep } from "../agent-session/session/run-scope.js";
 import type {
   AgentEvent,
   AgentFinishReason,
@@ -10,19 +11,25 @@ import type {
   ProviderRequest,
   ProviderTurnResult,
   Session,
+  TextContent,
   ToolCallContent,
   ToolCapabilityKind,
   ToolResult,
+  ToolResultContent,
   Usage,
 } from "../contracts.js";
 import { packageEventFor } from "../hooks/emit.js";
 import { HOOK_EXECUTE_REWRITE, HookError } from "../hooks/errors.js";
-import type { HookBus, RunEndDecision, ToolCallDecision, TurnBeforeDecision } from "../hooks/index.js";
+import type { HookBus, RunEndDecision, TurnBeforeDecision } from "../hooks/index.js";
 import { frozenCopy, jsonEqual } from "../hooks/json.js";
+import type { CombinedToolCallDecision } from "../hooks/types.js";
 import type { AgentInput } from "../input.js";
 import { toToolResultMessage } from "../input.js";
+import { blockWithoutWire, messageWithoutWire } from "../provider-kit/server-tools.js";
+import { withoutStaleCitations } from "../redaction.js";
 import type { RunLimitTracker } from "../run-limits.js";
 import type { ExternalStateHandle } from "../session/external-state.js";
+import { keepMessageResultRef, keepResultRef } from "../tool-result-cap.js";
 import {
   dispatchableToolCalls,
   dispatchToolCallsInOrder,
@@ -46,6 +53,25 @@ import {
 
 const DEFAULT_CONTROLLER_TOOL_CONCURRENCY = 1;
 
+/**
+ * `next` without the citations a `model.response` handler copied along with a block whose text it changed: their
+ * positions count characters of the old text. They are compared by value, because a handler may return a deep copy.
+ * Citations the handler made itself stay.
+ */
+function citationsOfUnchangedText(sent: Message, next: Message): Message {
+  if (next === sent) return next;
+  const content = next.content.map((block) => {
+    if (block.type !== "text" || !block.citations) return block;
+    const citations = block.citations as unknown as JsonValue;
+    const sources = sent.content.filter(
+      (old): old is TextContent => old.type === "text" && jsonEqual(old.citations as unknown as JsonValue, citations),
+    );
+    if (sources.length === 0 || sources.some((old) => old.text === block.text)) return block;
+    return withoutStaleCitations(undefined, block);
+  });
+  return content.some((block, index) => block !== next.content[index]) ? { ...next, content } : next;
+}
+
 /** How an `ask` decision resolved: execute, refuse, or (no UI) suspend the round. */
 export type AskResolution = { readonly kind: "allow" } | { readonly kind: "deny"; readonly reason: string } | { readonly kind: "suspend" };
 
@@ -63,6 +89,25 @@ export function settleOutstandingToolCalls(controller: RunController): Promise<v
 export interface ExternalCallId {
   readonly id: string;
   readonly providerId?: string;
+}
+
+/** A tool result a vendor reported in a message, bounded like a dispatched one: the cut text becomes its payload. */
+function cappedReport(block: ToolResultContent, cap: (result: ToolResult) => ToolResult): ToolResultContent {
+  const reported: ToolResult = {
+    toolCallId: block.toolCallId,
+    name: block.name,
+    ...(block.result === undefined ? {} : { value: block.result }),
+    ...(block.error === undefined ? {} : { error: block.error }),
+  };
+  const capped = cap(reported);
+  if (capped === reported) return block;
+  const text = capped.content?.find((part) => part.type === "text")?.text;
+  const { result: _result, error: _error, ...kept } = block;
+  return {
+    ...kept,
+    ...(text === undefined && capped.value === undefined ? {} : { result: capped.value ?? text }),
+    ...(capped.error === undefined ? {} : { error: capped.error }),
+  };
 }
 
 const externalInvokers = new WeakMap<RunController, (call: ToolCallContent, origin?: EventOrigin) => Promise<ToolResult | undefined>>();
@@ -83,14 +128,24 @@ export async function invokeExternalTool(
 }
 
 /** A `tool.call` decision that carries replacement arguments. */
-function isRewrite(decision: ToolCallDecision | undefined): decision is { readonly rewrite: JsonObject } {
+function isRewrite(decision: CombinedToolCallDecision | undefined): decision is { readonly rewrite: JsonObject } {
   return typeof decision === "object" && decision !== null && "rewrite" in decision;
 }
 
-/** One call whose `tool.call` decision combined to `{ ask }`. */
+/** One call whose `tool.call` decision combined to `{ ask }` or `{ hold }`. */
 export interface AskRequest {
   readonly call: ToolCallContent;
+  /** The ask reason, or the hold reason when `heldBy` is set. */
   readonly reason: string;
+  /** Owners that hold the call. A held call is staged or denied, never allowed. */
+  readonly heldBy?: readonly string[];
+}
+
+/** The pending request a decision needs, or `undefined`. */
+function pendingRequest(call: ToolCallContent, decision: CombinedToolCallDecision | undefined): AskRequest | undefined {
+  if (typeof decision !== "object") return undefined;
+  if ("hold" in decision) return { call, reason: decision.hold, heldBy: decision.heldBy };
+  return "ask" in decision ? { call, reason: decision.ask } : undefined;
 }
 
 /** Internal seams the kernel assembles a {@link RunController} from. Not public. */
@@ -98,6 +153,8 @@ export interface RunControllerInternals {
   readonly session: Session;
   readonly input: AgentInput;
   readonly signal: AbortSignal;
+  /** Dispatches a hook that records what already happened, with a grace after `signal`. Default: no grace. */
+  readonly record?: RecordStep;
   readonly limits: RunLimitTracker;
   /** The run's model: `RunOptions.model`, else the agent's. Absent on a model-less agent. */
   readonly model?: ModelRef;
@@ -136,6 +193,8 @@ export interface RunControllerInternals {
   onToolRoundComplete?(): Promise<void>;
   dispatchToolCall(call: ToolCallContent, origin?: EventOrigin): Promise<ToolResult>;
   isToolCallExclusive?(call: ToolCallContent): boolean;
+  /** Bounds a result dispatch did not produce as its last step (`limits.maxToolResultBytes`). Default: unchanged. */
+  capToolResult?(result: ToolResult): ToolResult;
   /** Capabilities reported to `tool.call` for a call's tool. */
   effectsFor(call: ToolCallContent): readonly ToolCapabilityKind[];
   /** Whether the call's tool declares `endsRun: true`, so its result may end the run. */
@@ -194,6 +253,8 @@ export function runToolConcurrency(controller: RunController): number {
 }
 
 export function createRunController(internals: RunControllerInternals): RunController {
+  const record: RecordStep = internals.record ?? ((dispatch) => dispatch(internals.signal));
+  const cap = (result: ToolResult): ToolResult => internals.capToolResult?.(result) ?? result;
   let turnCount = internals.startTurn ?? 0;
   let nextInput = internals.input;
   let toolRounds = 0;
@@ -237,10 +298,11 @@ export function createRunController(internals: RunControllerInternals): RunContr
     });
 
   const append = async (message: Message): Promise<Message> => {
-    const transformed = await internals.hooks.transform("message.append", message, {
-      sessionId: internals.sessionId,
-      runId: internals.runId,
-    });
+    const { sessionId, runId } = internals;
+    const transformed = keepMessageResultRef(
+      message,
+      await record((signal) => internals.hooks.transform("message.append", message, { sessionId, runId, signal })),
+    );
     internals.history.push(transformed);
     await internals.appendMessage(transformed);
     return transformed;
@@ -334,12 +396,17 @@ export function createRunController(internals: RunControllerInternals): RunContr
         content: result.content,
         ...(result.metadata ? { metadata: result.metadata } : {}),
       };
-      const transformed = await internals.hooks.transform("model.response", message, {
+      const transformed = citationsOfUnchangedText(
+        message,
+        await internals.hooks.transform("model.response", message, { sessionId: internals.sessionId, runId: internals.runId }),
+      );
+      await append(transformed);
+      internals.emit({
+        type: "message.completed",
         sessionId: internals.sessionId,
         runId: internals.runId,
+        message: messageWithoutWire(transformed),
       });
-      await append(transformed);
-      internals.emit({ type: "message.completed", sessionId: internals.sessionId, runId: internals.runId, message: transformed });
     }
 
     const dispatchable = dispatchableToolCalls(result.calls);
@@ -354,7 +421,8 @@ export function createRunController(internals: RunControllerInternals): RunContr
       const steered = (await internals.applyPendingSteers?.()) ?? false;
       if (steered) return { stopped: false, toolCalls: [], steered: true, ...(result.usage ? { usage: result.usage } : {}) };
     }
-    return { stopped: false, toolCalls: dispatchable, ...(result.usage ? { usage: result.usage } : {}) };
+    const refused = result.metadata?.refusal === true && !result.started;
+    return { stopped: false, toolCalls: dispatchable, ...(refused ? { refused } : {}), ...(result.usage ? { usage: result.usage } : {}) };
   };
 
   /**
@@ -380,22 +448,22 @@ export function createRunController(internals: RunControllerInternals): RunContr
    * Two-round `tool.call` gate (plan 177 Task 2): a rewrite becomes the call's arguments and the gate
    * then runs again on the arguments that will execute. A round-2 rewrite that changes them again is
    * `rewrite_unstable` (fail closed, no third round); a round-2 rewrite equal to its input is dropped
-   * by `combine`, so the round's `ask`/`respond` applies to the rewritten call. A handler may
+   * by `combine`, so the round's `hold`/`ask`/`respond` applies to the rewritten call. A handler may
    * therefore run twice for a rewritten call.
    */
   const gateCall = async (
     call: ToolCallContent,
     effects: readonly ToolCapabilityKind[],
     origin: EventOrigin | undefined,
-  ): Promise<{ readonly decision: ToolCallDecision | undefined; readonly call: ToolCallContent }> => {
+  ): Promise<{ readonly decision: CombinedToolCallDecision | undefined; readonly call: ToolCallContent }> => {
     const first = (await internals.hooks.decide("tool.call", gatePayload(call, call.arguments, effects, origin), {
       signal: internals.signal,
-    })) as ToolCallDecision | undefined;
+    })) as CombinedToolCallDecision | undefined;
     if (!isRewrite(first)) return { decision: first, call };
     const rewritten: ToolCallContent = { ...call, arguments: first.rewrite };
     const second = (await internals.hooks.decide("tool.call", gatePayload(call, rewritten.arguments, effects, origin), {
       signal: internals.signal,
-    })) as ToolCallDecision | undefined;
+    })) as CombinedToolCallDecision | undefined;
     if (isRewrite(second)) return { decision: { deny: "rewrite_unstable" }, call: rewritten };
     return { decision: second, call: rewritten };
   };
@@ -415,6 +483,12 @@ export function createRunController(internals: RunControllerInternals): RunContr
     },
   });
 
+  /** Answers a whole round without running it: none of its calls is outstanding afterwards. */
+  const answerAll = (calls: readonly ToolCallContent[], resultFor: (call: ToolCallContent) => ToolResult) => {
+    for (const call of calls) outstanding.delete(call.id);
+    return settleCalls(calls, resultFor);
+  };
+
   const executeTools = async (
     calls: readonly ToolCallContent[],
     options?: { readonly concurrency?: number; readonly origin?: EventOrigin },
@@ -423,19 +497,17 @@ export function createRunController(internals: RunControllerInternals): RunContr
     // Plan 177 Task 5, plan 255 Task 4: a loop that ignores the signal must not execute tools after `dispose()` or `close()`.
     // The disposed results are written, not only returned, so the branch never keeps the calls unanswered.
     if (terminalAbort()) {
-      for (const call of calls) outstanding.delete(call.id);
-      return settleCalls(calls, terminalAbortResult);
+      return answerAll(calls, terminalAbortResult);
     }
     // A tool already ended this run (a driver's vendor may keep calling): refuse, and record the refusal.
     if (endedByTool !== undefined) {
-      for (const call of calls) outstanding.delete(call.id);
-      return settleCalls(calls, runEndedResult);
+      return answerAll(calls, runEndedResult);
     }
     const origin = options?.origin;
     toolRounds += 1;
     // Evaluate `tool.call` for the whole round before dispatching, so several asks collect into
     // one suspension instead of stopping at the first one.
-    const decisions = new Map<string, ToolCallDecision | undefined>();
+    const decisions = new Map<string, CombinedToolCallDecision | undefined>();
     const gatedCalls = new Map<string, ToolCallContent>();
     let askResolutions: ReadonlyMap<string, AskResolution>;
     try {
@@ -444,10 +516,9 @@ export function createRunController(internals: RunControllerInternals): RunContr
         const gated = await gateCall(call, internals.effectsFor(call), origin);
         decisions.set(call.id, gated.decision);
         gatedCalls.set(call.id, gated.call);
-        // An `ask` carries the call that will execute (the rewritten one), so its pending hash matches.
-        if (gated.decision !== undefined && typeof gated.decision === "object" && "ask" in gated.decision) {
-          asks.push({ call: gated.call, reason: gated.decision.ask });
-        }
+        // An `ask` or `hold` carries the call that will execute (the rewritten one), so its pending hash matches.
+        const request = pendingRequest(gated.call, gated.decision);
+        if (request) asks.push(request);
       }
       askResolutions =
         asks.length > 0 && internals.ask
@@ -457,6 +528,8 @@ export function createRunController(internals: RunControllerInternals): RunContr
       // A throwing gate handler (or ask) ends the round before any call runs: answer every call,
       // unless the error is a suspension, whose machinery owns the calls.
       for (const call of calls) outstanding.delete(call.id);
+      // `dispose()` or `close()` cut the gate: deny each call with its own code, as before the round started.
+      if (terminalAbort()) return settleCalls(calls, terminalAbortResult);
       if (!isRunControlError(error)) await settleCalls(calls, (call) => syntheticFailureResult(call, undefined));
       throw error;
     }
@@ -465,13 +538,14 @@ export function createRunController(internals: RunControllerInternals): RunContr
         signal: internals.signal,
         toolConcurrency: options?.concurrency ?? DEFAULT_CONTROLLER_TOOL_CONCURRENCY,
         ...(internals.chargeToolRound ? { chargeToolRound: internals.chargeToolRound } : {}),
-        dispatchToolCall: (call) => {
+        dispatchToolCall: async (call) => {
           // An unresolved ask is not dispatched: it is staged as a pending decision and the run
           // suspends at the next turn boundary / loop end, after the round's allowed calls run.
           if (askResolutions.get(call.id)?.kind === "suspend") {
-            return Promise.resolve({ toolCallId: call.id, name: call.name, metadata: { approvalPending: true } });
+            return { toolCallId: call.id, name: call.name, metadata: { approvalPending: true } };
           }
-          return dispatchOne(call, gatedCalls.get(call.id) ?? call, decisions.get(call.id), askResolutions, origin);
+          // A `respond` decision never reached dispatch, and `tool.execute` or `tool.result` can enlarge a result.
+          return cap(await dispatchOne(call, gatedCalls.get(call.id) ?? call, decisions.get(call.id), askResolutions, origin));
         },
         ...(internals.isToolCallExclusive ? { isToolCallExclusive: internals.isToolCallExclusive } : {}),
         appendMessage: async (message) => {
@@ -514,7 +588,7 @@ export function createRunController(internals: RunControllerInternals): RunContr
   const dispatchOne = async (
     call: ToolCallContent,
     effective: ToolCallContent,
-    decision: ToolCallDecision | undefined,
+    decision: CombinedToolCallDecision | undefined,
     askResolutions: ReadonlyMap<string, AskResolution>,
     origin: EventOrigin | undefined,
   ): Promise<ToolResult> => {
@@ -522,6 +596,11 @@ export function createRunController(internals: RunControllerInternals): RunContr
     if (terminalAbort()) return terminalAbortResult(call);
     if (decision !== undefined && decision !== "allow") {
       if (typeof decision === "object" && "deny" in decision) return blocked(call, decision.deny);
+      if (typeof decision === "object" && "hold" in decision) {
+        // A hold never falls through to execution, whatever the resolution says (plan 271 Task 6).
+        const resolution = askResolutions.get(call.id);
+        return blocked(call, resolution?.kind === "deny" ? resolution.reason : decision.hold);
+      }
       if (typeof decision === "object" && "ask" in decision) {
         const resolution = askResolutions.get(call.id) ?? { kind: "deny" as const, reason: decision.ask };
         if (resolution.kind === "deny") return blocked(call, resolution.reason);
@@ -529,27 +608,32 @@ export function createRunController(internals: RunControllerInternals): RunContr
       if (typeof decision === "object" && "respond" in decision) return decision.respond;
     }
     let executed: ToolResult;
+    let dispatched: ToolResult | undefined;
     try {
-      executed = await internals.hooks.around(
-        "tool.execute",
-        {
-          name: effective.name,
-          args: frozenCopy(effective.arguments),
-          callId: effective.id,
-          sessionId: internals.sessionId,
-          runId: internals.runId,
-        },
-        async (payload) => {
-          // Wrap-only: a handler may observe or wrap the call, never replace its name or arguments.
-          if (payload.name !== effective.name || !jsonEqual(payload.args, effective.arguments)) {
-            throw new HookError("tool.execute may not replace the call's name or arguments", {
-              owner: internals.loopOwner,
-              hook: "tool.execute",
-              code: HOOK_EXECUTE_REWRITE,
-            });
-          }
-          return internals.dispatchToolCall(effective, origin);
-        },
+      executed = await record((signal) =>
+        internals.hooks.around(
+          "tool.execute",
+          {
+            name: effective.name,
+            args: frozenCopy(effective.arguments),
+            callId: effective.id,
+            sessionId: internals.sessionId,
+            runId: internals.runId,
+          },
+          async (payload) => {
+            // Wrap-only: a handler may observe or wrap the call, never replace its name or arguments.
+            if (payload.name !== effective.name || !jsonEqual(payload.args, effective.arguments)) {
+              throw new HookError("tool.execute may not replace the call's name or arguments", {
+                owner: internals.loopOwner,
+                hook: "tool.execute",
+                code: HOOK_EXECUTE_REWRITE,
+              });
+            }
+            dispatched = await internals.dispatchToolCall(effective, origin);
+            return dispatched;
+          },
+          { signal },
+        ),
       );
     } catch (error) {
       if (error instanceof HookError && error.code === HOOK_EXECUTE_REWRITE) {
@@ -557,14 +641,16 @@ export function createRunController(internals: RunControllerInternals): RunContr
       }
       throw error;
     }
-    const transformed = await internals.hooks.transform(
-      "tool.result",
-      {
-        ...executed,
-        sessionId: internals.sessionId,
-        runId: internals.runId,
-      },
-      { signal: internals.signal },
+    const transformed = await record((signal) =>
+      internals.hooks.transform(
+        "tool.result",
+        {
+          ...executed,
+          sessionId: internals.sessionId,
+          runId: internals.runId,
+        },
+        { signal },
+      ),
     );
     // The stamp is dispatch context only: never leak it into the stored result.
     const {
@@ -575,7 +661,7 @@ export function createRunController(internals: RunControllerInternals): RunContr
       readonly sessionId?: string;
       readonly runId?: string;
     };
-    return result;
+    return keepResultRef(dispatched, result);
   };
 
   const end = async (): Promise<RunEndResult> => {
@@ -663,9 +749,10 @@ export function createRunController(internals: RunControllerInternals): RunContr
       }
       if (block.type === "tool_result") {
         const assigned = liveIds.get(block.toolCallId) ?? settledIds.get(block.toolCallId)?.assigned;
-        if (!assigned || assigned.id === block.toolCallId) return block;
+        const bounded = cappedReport(block, cap);
+        if (bounded === block && (!assigned || assigned.id === block.toolCallId)) return block;
         changed = true;
-        return { ...block, toolCallId: assigned.id };
+        return { ...bounded, toolCallId: assigned?.id ?? block.toolCallId };
       }
       return block;
     });
@@ -683,13 +770,13 @@ export function createRunController(internals: RunControllerInternals): RunContr
     const { sessionId, runId } = internals;
     switch (activity.kind) {
       case "message.delta":
-        internals.emit(stamped({ type: "message.delta", sessionId, runId, content: activity.content }));
+        internals.emit(stamped({ type: "message.delta", sessionId, runId, content: blockWithoutWire(activity.content) }));
         return;
       case "message": {
         const reported = externalMessage(activity.message);
         const message: Message = { ...reported, metadata: { ...reported.metadata, origin: currentOrigin() } };
         const transformed = await append(message);
-        internals.emit(stamped({ type: "message.completed", sessionId, runId, message: transformed }));
+        internals.emit(stamped({ type: "message.completed", sessionId, runId, message: messageWithoutWire(transformed) }));
         return;
       }
       case "tool.started": {
@@ -720,12 +807,12 @@ export function createRunController(internals: RunControllerInternals): RunContr
         startedTools.delete(toolCallId);
         const name = started?.name ?? "";
         const failed = activity.status !== "finished";
-        const result: ToolResult = {
+        const result = cap({
           toolCallId,
           name,
           ...(activity.result !== undefined ? { value: activity.result } : {}),
           ...(failed ? { error: { message: activity.error ?? activity.status } } : {}),
-        };
+        });
         internals.emit(
           stamped({
             type: "tool.completed",
@@ -736,8 +823,8 @@ export function createRunController(internals: RunControllerInternals): RunContr
             result,
             metadata: { durationMs: started ? Date.now() - started.at : 0, status: activity.status },
             status: activity.status,
-            ...(activity.status === "error" ? { error: { message: activity.error ?? "error" } } : {}),
-            ...(activity.status === "blocked" ? { reason: activity.error ?? "blocked" } : {}),
+            ...(activity.status === "error" && result.error ? { error: result.error } : {}),
+            ...(activity.status === "blocked" ? { reason: result.error?.message ?? "blocked" } : {}),
           }),
         );
         return;
@@ -783,34 +870,36 @@ export function createRunController(internals: RunControllerInternals): RunContr
       assignExternal(request.toolCallId),
     );
     // The driver-kit gate shares the two-round rule, so an external loop cannot bypass the fix.
-    let gated: { readonly decision: ToolCallDecision | undefined; readonly call: ToolCallContent };
+    let gated: { readonly decision: CombinedToolCallDecision | undefined; readonly call: ToolCallContent };
     try {
       gated = await gateCall(call, request.effects, currentOrigin());
     } catch {
       return denied("tool_call_gate_failed");
     }
     const decision = gated.decision;
-    if (decision === undefined || decision === "allow") {
-      // A rewrite is already applied: report the effective args so a driver loop that supports rewrite
-      // dispatches what the gate saw.
-      if (jsonEqual(gated.call.arguments, call.arguments)) return { allow: true };
-      return support.rewrite ? { allow: true, args: gated.call.arguments } : denied("rewrite_unsupported");
+    if (decision !== undefined && decision !== "allow") {
+      if ("deny" in decision) return denied(decision.deny);
+      if ("respond" in decision) {
+        if (!support.respond) return denied("respond_unsupported");
+        return { respond: (decision.respond.value ?? null) as JsonValue };
+      }
     }
-    if ("deny" in decision) return denied(decision.deny);
-    if ("respond" in decision) {
-      if (!support.respond) return denied("respond_unsupported");
-      return { respond: (decision.respond.value ?? null) as JsonValue };
-    }
-    const reason = (decision as { readonly ask: string }).ask;
+    // A rewrite is already applied: every allow reports the effective args, so the vendor runs what the gate
+    // (and an approver) saw. A vendor that cannot take them is refused before anybody is asked.
+    const rewritten = !jsonEqual(gated.call.arguments, call.arguments);
+    if (rewritten && !support.rewrite) return denied("rewrite_unsupported");
+    const allowed: ExternalToolDecision = rewritten ? { allow: true, args: gated.call.arguments } : { allow: true };
+    if (decision === undefined || decision === "allow") return allowed;
     const resumable = internals.resumable === true;
     if (!internals.ask) return denied("non_interactive");
     let resolution: AskResolution | undefined;
     try {
-      resolution = (await internals.ask([{ call: gated.call, reason }], { suspend: resumable, consume: true })).get(call.id);
+      resolution = (await internals.ask([pendingRequest(gated.call, decision)!], { suspend: resumable, consume: true })).get(call.id);
     } catch {
       return denied("tool_call_gate_failed");
     }
-    if (resolution?.kind === "allow") return { allow: true };
+    // A held call stays pending on the driver path too: no resolution releases it (plan 271 Task 6).
+    if (resolution?.kind === "allow") return "hold" in decision ? denied(decision.hold) : allowed;
     if (resolution?.kind === "suspend") return denied(resumable ? "approval_pending" : "non_interactive");
     return denied(resolution?.reason ?? "non_interactive");
   };

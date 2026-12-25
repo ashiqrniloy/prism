@@ -36,6 +36,7 @@ import type { AskRequest, AskResolution, LoopStrategy, RunTurnOptions } from "..
 import { createRunController } from "../../loop/index.js";
 import { estimateMessageTokens, estimateRequestExtrasTokens, estimateTextTokens } from "../../models/estimate.js";
 import { packageCallSeamOf } from "../../package-call-seam.js";
+import { raceRunAbort } from "../../provider-kit/abort-race.js";
 import { applyDefaultProviderRequestOptions } from "../../provider-kit/provider-request-policy.js";
 import {
   DEFAULT_STRUCTURED_OUTPUT_REPAIRS,
@@ -45,23 +46,43 @@ import {
   structuredOutputRepairMessage,
 } from "../../provider-kit/structured-output.js";
 import { errorToErrorInfo, redactRunLedgerRecord } from "../../redaction.js";
-import { ceilingsOf, describeBudgetExhaustion, RunLimitError, RunLimitTracker, resolveRunLimits } from "../../run-limits.js";
+import {
+  ceilingsOf,
+  describeBudgetExhaustion,
+  RunLimitError,
+  RunLimitTracker,
+  resolveRunLimits,
+  resolveToolBudgets,
+} from "../../run-limits.js";
 import { createSessionEntry } from "../../session-stores.js";
 import { createLoadSkillTool } from "../../skill-load.js";
 import { createSkillRegistry } from "../../skills.js";
 import { composeSystemPrompt, mergeSystemPromptConfig } from "../../system-prompts.js";
+import { isResultRef } from "../../tool-result-cap.js";
+import { createToolResultOffload } from "../../tool-result-offload.js";
+import { createReadToolResultTool } from "../../tool-result-read.js";
 import { ALL_TOOL_CAPABILITY_KINDS, createToolRegistry, resolveToolConcurrency, resolveToolEffects, selectRunTools } from "../../tools.js";
+import { assertTraceId, createTraceId } from "../../trace-id.js";
 import { ProviderOverflowRecovery } from "../context-overflow.js";
 import { settleContinuationTip } from "../continue.js";
 import { bridgeAbort, createUsageAccumulator, inputToMessages, isDurableLoop, isSteerSoftInterrupt, throwIfAborted } from "../helpers.js";
 import { ModelError } from "../model-errors.js";
-import { finalAssistantMessage } from "../transcript.js";
 import { assignedLoop } from "../runtime-registry.js";
 import { RunToolCallIds } from "../tool-call-ids.js";
+import { finalAssistantMessage } from "../transcript.js";
+import { compactionDisabled } from "./compaction-runner.js";
 import { cleanupRun, persistDurable, persistSucceeded, writeRunCheckpoint } from "./persist.js";
-import { chargeAncestor, generateWithRetry, recordPackageCallUsage, recordProviderUsage } from "./provider-round.js";
-import { createRunScope, liveRun, type RunScope } from "./run-scope.js";
 import {
+  chargeAncestor,
+  generateWithRetry,
+  recordPackageCallUsage,
+  recordProviderUsage,
+  type TurnSendContext,
+  warnUnpriced,
+} from "./provider-round.js";
+import { createRunScope, delayedAbort, liveRun, type RunScope } from "./run-scope.js";
+import {
+  bindCapToolResult,
   bindChargeStallRound,
   bindChargeToolRound,
   bindDispatchToolCall,
@@ -74,6 +95,7 @@ import {
 } from "./tool-round.js";
 import { retryAfterOverflow, TurnRequestBuilder } from "./turn-request.js";
 import type { RoundContext, SessionHost } from "./types.js";
+import { viewSessions } from "./views.js";
 
 /**
  * A request's tokens outside the branch the compaction vote counts: its system-role messages (instructions, rendered
@@ -158,6 +180,8 @@ function resumedAsk(
   if (decision.outcome === "reject_once" || decision.outcome === "reject_for_run") {
     return { resolution: { kind: "deny", reason: decision.reason ?? "Approval rejected" }, key };
   }
+  // An allow on a held call only checked again: an ask of another handler is new to the host and is asked normally.
+  if (entry?.heldBy !== undefined) return undefined;
   const approvedArguments = decision.modifiedArguments ?? approvedCall.arguments;
   return jsonEqual(approvedArguments, call.arguments) ? { resolution: { kind: "allow" }, key } : { stale: true };
 }
@@ -167,6 +191,9 @@ function resumedAsk(
  * `answered: true` executes the call, `answered: false` and `dismissed` refuse it, and an absent,
  * `unavailable`, or non-interactive run suspends it. A loop cannot bypass this: the controller's
  * `tool.call` gate calls here.
+ *
+ * A held request (`heldBy`) is never allowed here: only a run-scoped reject or a resumed reject settles
+ * it, and anything else suspends it again (plan 271 Task 6).
  */
 async function resolveAskDecisions(
   ctx: RoundContext,
@@ -177,11 +204,12 @@ async function resolveAskDecisions(
   // A sticky decision from an earlier approval in this run short-circuits the ask without
   // re-prompting; `tool.call` still fired, so a host gate cannot be bypassed.
   const unresolved: AskRequest[] = [];
-  // A replayed call the resumed decision no longer covers (a rewrite changed the arguments): staged
-  // again, never prompted, because the host answered for the arguments it saw.
-  const staleResumed: AskRequest[] = [];
+  // Staged without a prompt: held calls, and a replayed call the resumed decision no longer covers (a
+  // rewrite changed the arguments), because the host answered for the arguments it saw.
+  const staged: AskRequest[] = [];
   for (const request of requests) {
-    const sticky = matchStickyDecision(ctx.session, request.call, ctx.registry);
+    const held = request.heldBy !== undefined;
+    const sticky = matchStickyDecision(ctx.session, request.call, ctx.registry, held);
     if (sticky?.outcome === "allow_for_run") {
       resolutions.set(request.call.id, { kind: "allow" });
       continue;
@@ -191,6 +219,10 @@ async function resolveAskDecisions(
       continue;
     }
     const prior = resumedAsk(ctx, request.call);
+    if (held && !(prior !== undefined && "resolution" in prior && prior.resolution.kind === "deny")) {
+      staged.push(request);
+      continue;
+    }
     if (prior !== undefined && "resolution" in prior) {
       // The driver path has no kernel dispatch (`beforeExecute`) to spend the entry: its answer spends it.
       if (options.consume && prior.resolution.kind === "allow") ctx.consumedResumed.add(prior.key);
@@ -198,41 +230,44 @@ async function resolveAskDecisions(
       continue;
     }
     if (prior !== undefined) {
-      staleResumed.push(request);
+      staged.push(request);
       continue;
     }
     unresolved.push(request);
   }
-  if (unresolved.length === 0 && staleResumed.length === 0) return resolutions;
+  if (unresolved.length === 0 && staged.length === 0) return resolutions;
   const ui = ctx.session.agent.config.host?.ui;
   const interactive = ctx.options.interactive ?? true;
-  const toSuspend: AskRequest[] = [...staleResumed];
+  const waiting = new Set(staged);
   const inlineResolved: { readonly toolCallId: string; readonly outcome: "allow" | "deny" }[] = [];
   for (const request of unresolved) {
     if (!ui || !interactive) {
-      toSuspend.push(request);
+      waiting.add(request);
       continue;
     }
     const { call, reason } = request;
     const preview = askArgumentPreview(ctx.session, call.arguments);
     if (preview === undefined) {
       // Too long (or unrenderable) to show whole: unanswered, like `unavailable`.
-      toSuspend.push(request);
+      waiting.add(request);
       continue;
     }
     // The hook-supplied `reason` is redacted with the same rule as package prompts (plan 256 Task 5).
     const redactor = ctx.session.runScope?.redactor;
-    const response = await requestHostUi(
-      ui,
-      redactUiText(
-        {
-          kind: "confirm",
-          title: `Approve tool "${call.name}"`,
-          detail: `${reason}\n${preview}`,
-          sessionId: ctx.session.id,
-        },
-        (text) => redactor?.redact(text) ?? text,
+    const response = await raceRunAbort(
+      requestHostUi(
+        ui,
+        redactUiText(
+          {
+            kind: "confirm",
+            title: `Approve tool "${call.name}"`,
+            detail: `${reason}\n${preview}`,
+            sessionId: ctx.session.id,
+          },
+          (text) => redactor?.redact(text) ?? text,
+        ),
       ),
+      ctx.controller.signal,
     );
     if (response.status === "answered") {
       resolutions.set(call.id, response.value ? { kind: "allow" } : { kind: "deny", reason: `Denied by host: ${reason}` });
@@ -241,7 +276,7 @@ async function resolveAskDecisions(
       resolutions.set(call.id, { kind: "deny", reason: `Dismissed by host: ${reason}` });
       inlineResolved.push({ toolCallId: call.id, outcome: "deny" });
     } else {
-      toSuspend.push(request);
+      waiting.add(request);
     }
   }
   if (inlineResolved.length > 0) {
@@ -255,10 +290,13 @@ async function resolveAskDecisions(
       ...(principal !== undefined ? { principal } : {}),
     });
   }
+  // In the round's order, which is also the order a resume replays them in.
+  const toSuspend = requests.filter((request) => waiting.has(request));
   if (toSuspend.length > 0 && ctx.options.approvals === "deny") {
     // The run denies what nobody answered instead of suspending (`RunOptions.approvals`).
-    for (const { call } of toSuspend) {
-      resolutions.set(call.id, { kind: "deny", reason: "non_interactive: no interactive approver; the call was denied" });
+    for (const { call, heldBy, reason } of toSuspend) {
+      const why = heldBy === undefined ? "" : ` (held: ${reason})`;
+      resolutions.set(call.id, { kind: "deny", reason: `non_interactive: no interactive approver; the call was denied${why}` });
     }
   } else if (toSuspend.length > 0 && options.suspend === false) {
     // The loop cannot resume (an external-agent driver without `snapshot`/`restore`): refuse instead of staging.
@@ -322,6 +360,8 @@ type LoopInternals = {
 };
 /** Cap on the host stop detail that reaches the result, ledger, and timeline (plan 084 Task 2). */
 const TURN_STOP_DETAIL_MAX_BYTES = 256;
+/** How long an aborted run waits for the store; under the recording hooks' grace, so they still get the cut result. */
+const PUT_GRACE_MS = 500;
 
 /**
  * Redact and bound a `turn.before` stop reason. A `turn.before` handler returning a stop is a
@@ -361,6 +401,21 @@ function assertPromptVersionRef(ref: PromptVersionRef | undefined): PromptVersio
   return ref;
 }
 
+/** `read_tool_result`, when this run can cut a result or the branch already names a stored one. */
+function readerTool(
+  session: SessionHost,
+  run: RunScope,
+  loop: LoopStrategy,
+  hasTools: boolean,
+): { readonly tool: ToolDefinition; readonly advertised: boolean } | undefined {
+  const offload = run.toolResultOffload;
+  if (!offload || !hasTools || loop.usesModel === false) return undefined;
+  const maxResultBytes = run.limits.limits.maxToolResultBytes;
+  const advertised = session.history.some((message) => message.role === "tool" && isResultRef(message.metadata?.resultRef));
+  if (maxResultBytes === null && !advertised) return undefined;
+  return { tool: createReadToolResultTool({ read: offload.read, maxResultBytes }), advertised };
+}
+
 async function assembleRoundContext(params: {
   session: SessionHost;
   input: AgentInput;
@@ -393,12 +448,14 @@ async function assembleRoundContext(params: {
     type: "run.started",
     sessionId: session.id,
     runId,
+    traceId: run.traceId,
     ...(resumed ? { resumed: true } : {}),
     ...(continued ? { continued: true } : {}),
   });
   const startRecord: RunRecord = {
     id: runId,
     sessionId: session.id,
+    traceId: run.traceId,
     branchId: session.currentLeafId,
     model,
     ...(model ? { provider: model.provider } : {}),
@@ -410,6 +467,17 @@ async function assembleRoundContext(params: {
   };
   await session.runScope?.ledger?.appendRun(redactRunLedgerRecord(startRecord, session.runScope?.redactor));
 
+  run.toolResultOffload = createToolResultOffload({
+    store: session.store,
+    sessionId: session.id,
+    ownership: session.scope,
+    redactor: run.redactor,
+    maxResultBytes: limits.limits.maxToolResultBytes,
+    maxStoredBytes: ceilingsOf(session.agent).storedToolResultBytes,
+    readable: loop.usesModel !== false,
+    signal: delayedAbort(controller.signal, PUT_GRACE_MS),
+    emit: (data) => session.emit(packageEventFor("kernel", session.id, runId, "tool.result_offload_failed", data)),
+  });
   // Plan 243 Task 2: the run's tool-call id set, filled by the history walk below, the messages the run
   // appends, the calls it ingests, and the calls a resumed suspension owns.
   const callIds = new RunToolCallIds();
@@ -441,27 +509,46 @@ async function assembleRoundContext(params: {
           return createLoadSkillTool({ registry: createSkillRegistry(activeSkills, { maxInstructionBytes }), maxInstructionBytes });
         })()
       : undefined;
-  const tools = loadSkill ? [...activeToolList, loadSkill] : activeToolList;
-  // `duplicate: "error"` fails closed when a host tool already owns `load_skill`/`search_tools`.
+  const listedTools = loadSkill ? [...activeToolList, loadSkill] : activeToolList;
+  const reader = readerTool(session, run, loop, listedTools.length > 0);
+  const tools = reader ? [...listedTools, reader.tool] : listedTools;
+  if (reader && !reader.advertised) run.toolsWithoutReader = listedTools;
+  // `duplicate: "error"` fails closed when a host tool already owns `load_skill`/`read_tool_result`.
   const registry = createToolRegistry(tools, { duplicate: "error" });
+  // A budget for a tool this run does not have cannot fail it (a tool source comes and goes), but a typo must show.
+  const unknownBudgets = Object.keys(session.agent.config.tools?.budgets ?? {}).filter(
+    (name) => !registry.get(name) && !listed.some((tool) => tool.name === name),
+  );
+  if (unknownBudgets.length > 0) {
+    session.emit(packageEventFor("kernel", session.id, runId, "tool_budget.unknown", { names: unknownBudgets.slice(0, 8) }));
+  }
   run.skills = activeSkills;
   if (options.model && JSON.stringify(options.model) !== JSON.stringify(session.agent.config.model)) {
-    await session.appendEntry(
-      createSessionEntry({
-        sessionId: session.id,
-        parentId: session.currentLeafId,
-        runId,
-        kind: "model_change",
-        previousModel: session.agent.config.model,
-        model: options.model,
-      }),
-    );
+    try {
+      await session.appendEntry(
+        createSessionEntry({
+          sessionId: session.id,
+          parentId: session.currentLeafId,
+          runId,
+          kind: "model_change",
+          previousModel: session.agent.config.model,
+          model: options.model,
+        }),
+        controller.signal,
+      );
+    } catch (error) {
+      // An abort here skips only the model change: the run still stores its input below, then ends as aborted.
+      if (!controller.signal.aborted || error !== controller.signal.reason) throw error;
+    }
   }
   const inputMessages = [
-    ...(await session.hooks().transform(
-      "run.input",
-      inputToMessages(input).map((message) => session.redact(message)),
-      { sessionId: session.id, runId, signal: controller.signal },
+    // An abort here still stores the input, as at the model change above.
+    ...(await run.record((signal) =>
+      session.hooks().transform(
+        "run.input",
+        inputToMessages(input).map((message) => session.redact(message)),
+        { sessionId: session.id, runId, signal },
+      ),
     )),
   ];
   for (const message of inputMessages) await session.appendMessage(message, runId);
@@ -561,7 +648,11 @@ async function assembleRoundContext(params: {
       // cannot un-redact. A `model.call` handler answers without a provider request by skipping `next`.
       // Fill-if-missing sessionId / cacheKey / cache defaults and the portable thinking intent, then
       // redact: both run after `model.request`, so a transform can neither skip them nor un-redact.
-      const send = (candidate: import("../../contracts.js").ProviderRequest, secrets: readonly (string | undefined)[]) => {
+      const send = (
+        candidate: import("../../contracts.js").ProviderRequest,
+        secrets: readonly (string | undefined)[],
+        sendContext: TurnSendContext = {},
+      ) => {
         // What this turn sends beside the branch (after `context.build` and `model.request`): the compaction vote
         // adds it (`SessionHost.requestOverheadTokens`).
         // Measured only when read (plan 255 Task 11): with compaction off nothing reads it, and the walk is per send.
@@ -581,18 +672,26 @@ async function assembleRoundContext(params: {
           controller.signal,
           [...secrets],
           run.loopTurn,
-          (turnUsage, turn, attempt) => recordProviderUsage(ctx, turnUsage, turn, attempt, redactedRequest),
+          (turnUsage, turn, attempt, call) => recordProviderUsage(ctx, turnUsage, turn, attempt, redactedRequest, call),
           ctx.toolResults,
+          sendContext,
         );
       };
-      try {
-        return await send(request, requestSecrets ?? []);
-      } catch (error) {
-        if (isSteerSoftInterrupt(error)) {
-          return { content: [], calls: [], started: false, usage: undefined };
-        }
+      const secrets = requestSecrets ?? [];
+      const recover = (error: unknown) => {
         if (!(error instanceof ProviderOverflowRecovery)) throw error;
-        return await retryAfterOverflow(ctx, turnRequests, error, send);
+        const resend: TurnSendContext = { charged: error.preflight, ...(error.preflight ? { enforceCap: false } : {}) };
+        return retryAfterOverflow(ctx, turnRequests, error, { request, secrets }, (next) => send(next.request, next.secrets, resend));
+      };
+      try {
+        // A branch that just compacted keeps its fresh summary, as in `resolveAutoCompact`.
+        const compacted = session.lastCompactionId !== undefined && session.lastCompactionId === session.currentLeafId;
+        const first: TurnSendContext = compactionDisabled(session, options) ? {} : { enforceCap: !compacted };
+        return await send(request, secrets, first).catch(recover);
+      } catch (error) {
+        // A soft steer can land on either send; it ends the turn, not the run.
+        if (isSteerSoftInterrupt(error)) return { content: [], calls: [], started: false, usage: undefined };
+        throw error;
       }
     },
     // Serial unless every call's tool is known, declares `effects`, and is not `exclusive`: undeclared
@@ -618,10 +717,13 @@ async function assembleRoundContext(params: {
     drainSteers: () => session.drainSteers(runId, controller.signal),
     onSteer: (listener) => session.onSteer(listener),
     addUsage: async (usage) => {
+      // Never priced: the vendor ran its own model calls, so only a cost it reports is real.
+      const label = model ?? { provider: "external", model: session.agent.id };
       limits.recordUsage(usage);
+      warnUnpriced(ctx, label, usage);
       runUsage.add(usage);
       // Usage a loop reports (a driver's vendor) reaches the `chargeTo` ancestor like a provider turn's does.
-      await chargeAncestor(session, model ?? { provider: "external", model: session.agent.id }, usage);
+      await chargeAncestor(session, label, { usage });
     },
     onTurnStart: (turn) => {
       run.loopTurn = turn;
@@ -640,6 +742,7 @@ async function assembleRoundContext(params: {
     loopOwner: session.slots().ownerOf("loop", session.agent.config.slots?.loop),
     resumable: isDurableLoop(ctx.loop),
     limits,
+    record: run.record,
     hooks: session.hooks(),
     maxContinuations: limits.limits.maxContinuations,
     toolConcurrency,
@@ -650,6 +753,7 @@ async function assembleRoundContext(params: {
       return tool ? resolveToolEffects(tool) : ALL_TOOL_CAPABILITY_KINDS;
     },
     endsRun: (call) => registry.get(call.name)?.endsRun === true,
+    capToolResult: bindCapToolResult(ctx),
     queueContinuation: (continuation) => {
       const messages: Message[] = [{ role: "user", content: [{ type: "text", text: continuation.reason }] }];
       if (continuation.steer !== undefined) {
@@ -669,7 +773,7 @@ async function assembleRoundContext(params: {
     structuredOutputRepair: () => {
       const structured = providerOptions?.structuredOutput;
       // Only a natural end: a stop or limit already decided this run's outcome.
-      if (!structured || ctx.loopFinishReason) return undefined;
+      if (!structured || ctx.loopFinishReason || run.refusal) return undefined;
       if (structuredRepairs >= (structured.repair ?? DEFAULT_STRUCTURED_OUTPUT_REPAIRS)) return undefined;
       const parsed = parseStructuredOutput(finalAssistantMessage(session.history).text, structured);
       if (!("outputError" in parsed)) return undefined;
@@ -712,6 +816,9 @@ export function assertRunCanStart(
   readonly resolvedLimits: ReturnType<typeof resolveRunLimits>;
   readonly sharedStateLoop: LoopStrategy | undefined;
 } {
+  assertTraceId(options.traceId);
+  const storedTraceId = resumed?.state?.traceId;
+  if (storedTraceId !== undefined) assertTraceId(storedTraceId, "AgentRunState.traceId");
   const promptVersion = assertPromptVersionRef(options.promptVersion);
   const requestedLimits = options.limits;
   const ceilings = ceilingsOf(session.agent);
@@ -763,6 +870,15 @@ export function assertRunCanStart(
   return { promptVersion, resolvedLimits, sharedStateLoop };
 }
 
+/** Host-supplied > resumed/continued stored state > active `chargeTo` ancestor > fresh W3C-shaped trace id. */
+function resolveRunTraceId(_session: SessionHost, options: ResolvedRunOptions, resumed: ActiveDurableRun | undefined): string {
+  if (options.traceId !== undefined) return options.traceId;
+  const storedTraceId = resumed?.state?.traceId;
+  if (storedTraceId !== undefined) return storedTraceId;
+  const target = options.chargeTo ? viewSessions.get(options.chargeTo) : undefined;
+  return (target ? liveRun(target)?.traceId : undefined) ?? createTraceId();
+}
+
 export async function executeRun(
   session: SessionHost,
   input: AgentInput,
@@ -779,6 +895,7 @@ export async function executeRun(
   const redactor = session.runRedactor(options.redactor ?? session.agent.config.redactor);
   const model = options.model ?? session.agent.config.model;
   const startedAt = new Date().toISOString();
+  const traceId = resolveRunTraceId(session, options, resumed);
   let runError: ErrorInfo | undefined;
   let runStatus: AgentRunStatus = "succeeded";
   // Set only on the clean-success path; the finish ledger record carries them (plan 084 Task 2).
@@ -800,6 +917,8 @@ export async function executeRun(
     snapshot: resumed?.state?.counters,
     deadlineAt: resumed?.state?.deadlineAt,
     toolRoundDigests: resumed?.state?.toolRoundDigests,
+    toolBudgets: resolveToolBudgets(session.agent.config.tools?.budgets, options.tools?.budgets),
+    toolBudgetUsage: resumed?.state?.toolBudgets,
     sessionDeadlineAt: session.resolvedSessionLimits.deadline ?? undefined,
     session: session.sessionLimitsTracker.runLimitTracker,
   });
@@ -810,6 +929,8 @@ export async function executeRun(
   if (session.runReservation === runId) session.runReservation = undefined;
   const runScope = createRunScope({
     id: runId,
+    traceId,
+    nextEventSeq: (resumed?.state?.lastEventSeq ?? 0) + 1,
     controller,
     redactor,
     ledger: options.runLedger ?? session.agent.config.runLedger,
@@ -831,6 +952,11 @@ export async function executeRun(
   session.sessionLimitsTracker.setRunExceededHandler((breach) => {
     controller.abort(new RunLimitError(breach));
   });
+  const announcement = session.pendingRunAnnouncement;
+  if (announcement?.runId === runId) {
+    session.pendingRunAnnouncement = undefined;
+    session.emit(announcement.event);
+  }
 
   if (sharedStateLoop) strategyStateRuns.set(sharedStateLoop, (strategyStateRuns.get(sharedStateLoop) ?? 0) + 1);
   try {
@@ -879,7 +1005,13 @@ export async function executeRun(
       runStatus = "suspended";
       const version = error.state.version!;
       session.emit({ type: "run.suspended", sessionId: session.id, runId, interruption: error.interruption, version });
-      return session.buildRunResult({ runId, status: "suspended", runState: error.state, interruption: error.interruption });
+      return session.buildRunResult({
+        runId,
+        traceId,
+        status: "suspended",
+        runState: error.state,
+        interruption: error.interruption,
+      });
     }
     session.recordSessionRunCompleted();
     runError = errorToErrorInfo(error);
@@ -932,6 +1064,7 @@ export async function executeRun(
       : undefined;
     const result = session.buildRunResult({
       runId,
+      traceId,
       status: runStatus,
       usage: runUsage.value() ?? usage,
       limit: breach,

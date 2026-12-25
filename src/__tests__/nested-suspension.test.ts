@@ -225,6 +225,18 @@ describe("nested suspension (plan 232 Task 3)", () => {
     await agent.dispose();
   });
 
+  it("sticky_allow_does_not_cover_a_held_nested_call", async () => {
+    // The child's next pending decision has the scope the host allowed for the run, but a package holds it.
+    const held = pendingOf("c-2", { heldBy: ["@acme/quorum"] });
+    const stub = stubDelegate({ script: [{ status: "suspended", pendingDecisions: [held] }] });
+    const { agent, session } = await harness(stub.tool);
+    const first = await session.run("go");
+    const events = await collect(session.resume(decide(first.pending, "allow_for_run")));
+    assert.deepEqual(suspendedPending(events)?.[0]?.heldBy, ["@acme/quorum"]);
+    assert.equal(stub.resumes.length, 1, "the sticky allow did not resume the held child");
+    await agent.dispose();
+  });
+
   it("sticky_resumes_are_bounded", async () => {
     const again = (index: number): NestedRunOutcome => ({ status: "suspended", pendingDecisions: [pendingOf(`c-loop-${index}`)] });
     const stub = stubDelegate({ script: Array.from({ length: MAX_NESTED_STICKY_RESUMES + 2 }, (_, index) => again(index)) });

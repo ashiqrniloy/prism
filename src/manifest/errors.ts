@@ -36,7 +36,18 @@ export type ManifestErrorCode =
   /** The host's `trustProject` callback threw. */
   | "trust_failed"
   /** The command would import project package code and the host did not trust the project (`--trust-project`). */
-  | "trust_required";
+  | "trust_required"
+  /** Another manifest writer holds the scope lock and did not release it within `lockWaitMs`. */
+  | "lock_held"
+  /** The package policy refuses the package; `rule` names which part of it. */
+  | "policy_denied"
+  /** The package policy could not be read or breaks its format. */
+  | "policy_invalid"
+  /** The package policy requires verified provenance (`provenance: "require"`) and the package has none. */
+  | "provenance_unverified";
+
+/** The part of a package policy that refused a package. */
+export type PackagePolicyRule = "allow" | "deny" | "capabilityCeiling" | "provenance";
 
 export interface ManifestErrorOptions {
   readonly scope?: "user" | "project";
@@ -46,6 +57,8 @@ export interface ManifestErrorOptions {
   readonly field?: string;
   readonly package?: string;
   readonly dependency?: string;
+  /** Set on `policy_denied` and `provenance_unverified`. */
+  readonly rule?: PackagePolicyRule;
 }
 
 /**
@@ -59,6 +72,7 @@ export class ManifestError extends Error {
   readonly field?: string;
   readonly package?: string;
   readonly dependency?: string;
+  readonly rule?: PackagePolicyRule;
 
   constructor(code: ManifestErrorCode, message: string, options: ManifestErrorOptions = {}) {
     super(message);
@@ -69,5 +83,6 @@ export class ManifestError extends Error {
     if (options.field !== undefined) this.field = options.field;
     if (options.package !== undefined) this.package = options.package;
     if (options.dependency !== undefined) this.dependency = options.dependency;
+    if (options.rule !== undefined) this.rule = options.rule;
   }
 }

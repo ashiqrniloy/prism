@@ -178,8 +178,9 @@ describe("session.close() ends the live run (plan 255 Task 4)", () => {
       limits: { backgroundSettleMs: 50 },
       packages: [providerPackage("test-provider", [toolEachTurn(1)])],
       tools: { add: [dangerTool(executed, 0)] },
-      // A gate that ignores the run's signal for 2× the bound.
-      hooks: (registrar) => registrar.on("tool.call", () => sleep(100).then(() => undefined)),
+      // A recording hook keeps the run for 2× the bound: it gets a grace after an abort, a gate does not.
+      hooks: (registrar) =>
+        registrar.on("message.append", (message) => (message.role === "assistant" ? sleep(100).then(() => undefined) : undefined)),
     });
     const session = await agent.session();
     const closed: string[] = [];

@@ -160,6 +160,7 @@ before(() => {
     ...packages.filter((p) => !p.isCore && !p.isMeta && !p.isSubpaths).map((p) => p.name),
     "@arnilo/prism-hosts/acp",
     "@arnilo/prism-hosts/ag-ui/renderer",
+    "@arnilo/prism-hosts/ag-ui/widget",
     "@arnilo/prism-knowledge/rag",
     "@arnilo/prism-extensions/compaction",
     "@arnilo/prism-memory-system",
@@ -203,7 +204,10 @@ before(() => {
       "}\n" +
       "const prism = await import('@arnilo/prism');\n" +
       "const compaction = await import('@arnilo/prism-extensions/compaction');\n" +
-      "if (typeof prism.agentFingerprint !== 'function' || typeof compaction.default !== 'function') process.exit(1);\n" +
+      "if (typeof prism.createAgent !== 'function' || typeof compaction.default !== 'function') process.exit(1);\n" +
+      // Plan 267 Task 2 (util_subpath_resolves_from_the_packed_tarball): the util subpath resolves and works.
+      "const util = await import('@arnilo/prism/util');\n" +
+      "if (util.errorMessage(new Error('x')) !== 'x' || util.isRecord([]) || util.clipUtf8('ab\\u{1F600}', 5) !== 'ab') process.exit(1);\n" +
       "console.log('ALL IMPORTS OK');\n",
   );
   const smoke = run("bun", ["smoke.mjs"], consumer);
@@ -666,7 +670,7 @@ for (const spec of specs) {
   const mod = await import(spec);
   if (spec === "@arnilo/prism") {
     assert.equal(mod.version, corePkg.version, "installed core must expose the manifest version");
-    for (const name of ["createAgent", "AgentRunStateError", "agentFingerprint", "createMemorySessionStore"]) {
+    for (const name of ["createAgent", "AgentRunStateError", "runStateBounds", "createMemorySessionStore"]) {
       assert.equal(typeof mod[name], "function", "installed core must export " + name);
     }
   }

@@ -28,6 +28,7 @@ export interface RunLedgerConformanceOptions {
 export type RunLedgerConformanceFactory = () => RunLedgerConformanceFixture | Promise<RunLedgerConformanceFixture>;
 
 const NOW = "2026-01-01T00:00:00.000Z";
+const TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736";
 
 /**
  * Assert that a `RunLedger` implementation satisfies the write contract:
@@ -51,6 +52,7 @@ export async function assertRunLedgerConforms(
   const runStart: RunRecord = {
     id: runId,
     sessionId,
+    traceId: TRACE_ID,
     status: "running",
     startedAt: NOW,
     provider: "mock",
@@ -67,6 +69,7 @@ export async function assertRunLedgerConforms(
     id: "event-a",
     sessionId,
     runId,
+    traceId: TRACE_ID,
     type: "run.started",
     timestamp: NOW,
     event: { type: "run.started", sessionId, runId },
@@ -77,6 +80,7 @@ export async function assertRunLedgerConforms(
     id: "event-b",
     sessionId,
     runId,
+    traceId: TRACE_ID,
     type: "turn.started",
     metadata: { providerId: "mock", model: { provider: "mock", model: "demo" } },
     timestamp: "2026-01-01T00:00:00.500Z",
@@ -94,6 +98,7 @@ export async function assertRunLedgerConforms(
     id: "tool-row-1",
     sessionId,
     runId,
+    traceId: TRACE_ID,
     toolCallId: "call-1",
     name: "echo",
     arguments: { msg: "hi" },
@@ -108,6 +113,7 @@ export async function assertRunLedgerConforms(
     id: "usage-1",
     sessionId,
     runId,
+    traceId: TRACE_ID,
     scope: "provider_turn",
     turn: 1,
     attempt: 2,
@@ -133,6 +139,9 @@ export async function assertRunLedgerConforms(
     if (succeeded.startedAt !== runStart.startedAt) {
       throw new Error("RunLedger must preserve startedAt on the terminal RunRecord");
     }
+    if (succeeded.traceId !== TRACE_ID) {
+      throw new Error("RunLedger must round-trip RunRecord.traceId");
+    }
     if (snapshots.length > 1 && !snapshots.some((row) => row.status === "running")) {
       throw new Error("RunLedger must persist the running RunRecord when multiple snapshots are stored");
     }
@@ -146,12 +155,19 @@ export async function assertRunLedgerConforms(
     const bIndex = ids.indexOf("event-b");
     if (aIndex < 0 || bIndex < 0) throw new Error("RunLedger dropped appended AgentEventRecord rows");
     if (aIndex > bIndex) throw new Error("RunLedger must preserve per-run event append order");
+    if (forRun.some((row) => row.traceId !== TRACE_ID)) {
+      throw new Error("RunLedger must round-trip AgentEventRecord.traceId");
+    }
   }
 
   if (fixture.readToolCalls) {
     const toolCalls = await fixture.readToolCalls();
-    if (!toolCalls.some((row) => row.toolCallId === "call-1")) {
+    const storedTool = toolCalls.find((row) => row.toolCallId === "call-1");
+    if (!storedTool) {
       throw new Error("RunLedger must persist ToolCallRecord rows");
+    }
+    if (storedTool.traceId !== TRACE_ID) {
+      throw new Error("RunLedger must round-trip ToolCallRecord.traceId");
     }
   }
 
@@ -161,6 +177,9 @@ export async function assertRunLedgerConforms(
     if (!storedUsage) throw new Error("RunLedger must persist UsageRecord rows");
     if (storedUsage.scope !== "provider_turn" || storedUsage.turn !== 1 || storedUsage.attempt !== 2) {
       throw new Error("RunLedger must preserve UsageRecord scope, turn, and attempt");
+    }
+    if (storedUsage.traceId !== TRACE_ID) {
+      throw new Error("RunLedger must round-trip UsageRecord.traceId");
     }
   }
 

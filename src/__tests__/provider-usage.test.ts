@@ -1,14 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
-import {
-  anthropicMessagesEvents,
-  cacheHitRate,
-  mapOpenAIChatUsage,
-  mapOpenAIResponsesUsage,
-  mapSystemOneUsage,
-  normalizeUsage,
-} from "../provider-kit/index.js";
 import type { ProviderEvent } from "../contracts.js";
+import { mapOpenAIResponsesUsage } from "../provider-kit/codecs/openai-responses.js";
+import { anthropicMessagesEvents, cacheHitRate, mapOpenAIChatUsage, mapSystemOneUsage, normalizeUsage } from "../provider-kit/index.js";
 
 function sse(events: readonly Record<string, unknown>[]): string {
   return events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");

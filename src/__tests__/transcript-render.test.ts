@@ -6,15 +6,15 @@ import {
   type Message,
   type ModelProvider,
   messageText,
-  providerContentDelta,
   providerDone,
   providerTextDelta,
   providerThinkingDelta,
   renderTranscript,
   type ToolDefinition,
-  toolCallContent,
   type TranscriptSlice,
+  toolCallContent,
 } from "../index.js";
+import { providerContentDelta } from "../models/events.js";
 import { providerPackage } from "../provider-kit/index.js";
 
 const text = (value: string) => ({ type: "text" as const, text: value });

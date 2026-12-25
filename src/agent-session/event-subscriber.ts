@@ -91,7 +91,10 @@ export class EventSubscriber implements AsyncIterable<AgentEvent>, AsyncIterator
       return;
     }
     if (this.closed) return;
-    if (this.overflow === "coalesce" && this.coalesce(event)) return;
+    if (this.overflow === "coalesce") {
+      if (event.type === "message.delta" && this.coalesceDelta(event)) return;
+      if (event.type === "tool.progress") event = this.replaceProgress(event);
+    }
     if (this.size < this.maxQueuedEvents) {
       this.enqueue(event);
       return;
@@ -121,28 +124,29 @@ export class EventSubscriber implements AsyncIterable<AgentEvent>, AsyncIterator
     this.onClose();
   }
 
-  /** Merge `event` into the queue without growing it; true when it was absorbed. */
-  private coalesce(event: AgentEvent): boolean {
-    if (event.type === "message.delta") {
-      if (this.size === 0) return false;
-      const lastIndex = this.slots.length - 1;
-      const last = this.slots[lastIndex];
-      const merged = last && mergeDeltaEvents(last, event);
-      if (!merged) return false;
-      this.slots[lastIndex] = merged;
-      return true;
-    }
-    if (event.type === "tool.progress") {
-      const absolute = this.progressSlots.get(event.toolCallId);
-      if (absolute === undefined) return false;
-      const index = absolute - this.base;
-      // Leave a hole at the old position and append the newer progress, so order across types holds.
-      this.slots[index] = undefined;
-      this.size -= 1;
-      this.progressSlots.delete(event.toolCallId);
-      return false;
-    }
-    return false;
+  /** Merge `event` into the queue's last slot without growing it; true when it was absorbed. */
+  private coalesceDelta(event: Extract<AgentEvent, { type: "message.delta" }>): boolean {
+    if (this.size === 0) return false;
+    const lastIndex = this.slots.length - 1;
+    const last = this.slots[lastIndex];
+    const merged = last && mergeDeltaEvents(last, event);
+    if (!merged) return false;
+    this.slots[lastIndex] = merged;
+    return true;
+  }
+
+  /** Replace an older queued progress for the same call with a hole and carry its absorbed sequence range. */
+  private replaceProgress(event: Extract<AgentEvent, { type: "tool.progress" }>): AgentEvent {
+    const absolute = this.progressSlots.get(event.toolCallId);
+    if (absolute === undefined) return event;
+    const index = absolute - this.base;
+    const previous = this.slots[index];
+    // Leave a hole at the old position and append the newer progress, so order across types holds.
+    this.slots[index] = undefined;
+    this.size -= 1;
+    this.progressSlots.delete(event.toolCallId);
+    const seqFrom = previous?.seqFrom ?? previous?.seq;
+    return seqFrom !== undefined && event.seq !== undefined ? { ...event, seqFrom } : event;
   }
 
   private enqueue(event: AgentEvent): void {

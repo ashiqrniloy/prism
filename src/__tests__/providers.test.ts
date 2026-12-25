@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
-import { createProviderRegistry, createProviderResolver, type ProviderResolver, providerDone } from "../index.js";
+import { createProviderRegistry, type ProviderResolver, providerDone } from "../index.js";
+import { createProviderResolver } from "../models/providers.js";
 import { createMockProvider } from "../testing/index.js";
 
 describe("createProviderResolver", () => {

@@ -1,9 +1,7 @@
 import type { JsonObject } from "../contracts.js";
 
-/** True for a non-null, non-array object. */
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
+/** True for a non-null, non-array object (the `@arnilo/prism/util` function, re-exported). */
+export { isRecord } from "../util/records.js";
 
 /** The value when it is a non-empty string, else `undefined`. */
 export function nonEmptyString(value: unknown): string | undefined {

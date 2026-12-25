@@ -45,6 +45,12 @@ export function canonicalToolEffectJson(value: unknown): string {
   return JSON.stringify(canonical(value));
 }
 
+/**
+ * SHA-256 (bare hex) of a tool call's canonical JSON arguments: the digest on
+ * `PendingDecision.scope.argumentsHash`. An approval that must cover exactly the arguments that run
+ * binds to this value. Redaction changes it: a suspended call whose stored arguments held a redacted
+ * secret has another digest after resume.
+ */
 export function toolEffectArgumentsHash(argumentsValue: JsonObject): string {
   return createHash("sha256").update(canonicalToolEffectJson(argumentsValue)).digest("hex");
 }
@@ -234,9 +240,13 @@ function canonical(value: unknown): unknown {
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (Array.isArray(value)) return value.map(canonical);
   if (value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value).sort()) out[key] = canonical((value as Record<string, unknown>)[key]);
-    return out;
+    // `fromEntries` defines every key as its own property. Assigning `__proto__` would drop it, and two
+    // different calls would then share one digest.
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((key) => [key, canonical((value as Record<string, unknown>)[key])]),
+    );
   }
   throw new ToolEffectError("ERR_PRISM_TOOL_EFFECT_LIMIT", "tool effect values must be JSON");
 }

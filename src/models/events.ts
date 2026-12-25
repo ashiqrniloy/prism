@@ -40,10 +40,6 @@ export function providerToolCallDeltaContent(delta: Omit<ToolCallDeltaContent, "
   return { type: "tool_call_delta", ...delta };
 }
 
-export function providerContinuationRequired(cursor: string, reason?: string): ProviderEvent {
-  return { type: "continuation_required", cursor, reason };
-}
-
 export function reconstructToolCallDeltas(events: readonly ProviderEvent[]): readonly ToolCallContent[] {
   const partials = new Map<number, { id?: string; name?: string; argumentsText: string }>();
   for (const event of events) {
@@ -87,7 +83,7 @@ const PROVIDER_STOP_REASONS: Readonly<Record<string, ProviderStopReason>> = Obje
   pause_turn: "end_turn",
   tool_use: "tool_calls",
   max_tokens: "max_output_tokens",
-  refusal: "content_filter",
+  refusal: "refusal",
   // Google generateContent (`finishReason`).
   safety: "content_filter",
   recitation: "content_filter",
@@ -134,6 +130,7 @@ const CLOSED_STOP_REASONS: ReadonlySet<string> = new Set<ProviderStopReason>([
   "tool_calls",
   "max_output_tokens",
   "content_filter",
+  "refusal",
   "abort",
   "provider_error",
   "unknown",
@@ -145,8 +142,13 @@ export function normalizeStopReason(reason: ProviderStopReason | string | undefi
   return CLOSED_STOP_REASONS.has(reason) ? (reason as ProviderStopReason) : mapProviderStopReason(reason);
 }
 
-export function providerDone(usage?: Usage, stopReason?: ProviderStopReason): ProviderEvent {
-  return { type: "done", usage, ...(stopReason === undefined ? {} : { stopReason }) };
+export function providerDone(usage?: Usage, stopReason?: ProviderStopReason, responseModel?: string): ProviderEvent {
+  return {
+    type: "done",
+    usage,
+    ...(stopReason === undefined ? {} : { stopReason }),
+    ...(responseModel === undefined ? {} : { responseModel }),
+  };
 }
 
 export function providerError(error: unknown, secrets: readonly (string | undefined)[] = []): Extract<ProviderEvent, { type: "error" }> {

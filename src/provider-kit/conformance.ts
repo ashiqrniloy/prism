@@ -2,16 +2,17 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
-  ModelProvider,
   ContentBlock,
   EmbeddingsProvider,
   EmbeddingsResult,
   JsonObject,
   Message,
   ModelConfig,
+  ModelProvider,
   ProviderEvent,
   ProviderRequest,
   ProviderRequestOptions,
+  TextCitation,
   ToolCallContent,
   ToolDefinition,
   Usage,
@@ -21,6 +22,7 @@ import { reconstructToolCallDeltas } from "../models/events.js";
 import { SECRET_REF } from "../packages/schema.js";
 import type { SecretSource } from "./provider-package.js";
 import { canonicalizeJsonSchema } from "./schema.js";
+import { serverToolFromWire } from "./server-tools.js";
 import { type RecordedExchange, recordingHasErrorFrame, replayFetch } from "./wire-replay.js";
 
 export interface ProviderStreamConformanceOptions {
@@ -268,249 +270,255 @@ function findJsonFiles(dir: string): string[] {
   return results.sort();
 }
 
-function requestFromWire(body: unknown, modelsList: readonly ModelConfig[], providerId: string, requestPath?: string): ProviderRequest {
-  const obj = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
-  const modelId = typeof obj.model === "string" ? obj.model : (modelsList[0]?.model ?? "default");
+type WireRoute = "anthropic" | "responses" | "openai";
+
+function wireRoute(requestPath: string | undefined): WireRoute | undefined {
+  if (requestPath?.includes("messages")) return "anthropic";
+  if (requestPath?.includes("responses")) return "responses";
+  if (requestPath?.includes("chat/completions")) return "openai";
+  return undefined;
+}
+
+function wireModelConfig(
+  modelId: string,
+  modelsList: readonly ModelConfig[],
+  providerId: string,
+  route: WireRoute | undefined,
+): ModelConfig {
   const foundModel = modelsList.find((m) => m.model === modelId);
+  if (foundModel) return { ...foundModel, ...(route ? { compat: { ...(foundModel.compat ?? {}), route } } : {}) };
+  return { provider: providerId, model: modelId, ...(route ? { compat: { route } } : {}) };
+}
 
-  const route = requestPath?.includes("messages")
-    ? "anthropic"
-    : requestPath?.includes("responses")
-      ? "responses"
-      : requestPath?.includes("chat/completions")
-        ? "openai"
-        : undefined;
-  const responsesWire = route === "responses";
+function wireRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : undefined;
+}
 
-  const modelConfig: ModelConfig = foundModel
-    ? {
-        ...foundModel,
-        ...(route ? { compat: { ...(foundModel.compat ?? {}), route } } : {}),
-      }
-    : {
-        provider: providerId,
-        model: modelId,
-        ...(route ? { compat: { route } } : {}),
-      };
+function wireString(value: unknown, fallback: string): string {
+  return typeof value === "string" ? value : fallback;
+}
 
+/** Recorded wire JSON (tool arguments, tool output) may be plain text: text that does not parse keeps `fallback`, as the codecs do. */
+function parseWireJson(text: string, fallback: unknown): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return fallback;
+  }
+}
+
+/** A Responses-API input item that is not a message: a function call and its output replay as the tool call and result they are. */
+function responsesItemMessage(item: Record<string, unknown>, providerId: string): Message | undefined {
+  if (item.type === "function_call") {
+    const args = (typeof item.arguments === "string" ? parseWireJson(item.arguments, {}) : {}) as JsonObject;
+    return {
+      role: "assistant",
+      content: [{ type: "tool_call", id: wireString(item.call_id, "call_1"), name: wireString(item.name, "tool"), arguments: args }],
+    };
+  }
+  if (item.type === "function_call_output") {
+    const result = typeof item.output === "string" ? parseWireJson(item.output, item.output) : item.output;
+    return { role: "tool", content: [{ type: "tool_result", name: "tool", toolCallId: wireString(item.call_id, ""), result }] };
+  }
+  if (item.type === "reasoning") {
+    // Replay the recorded reasoning item exactly as the codec would: `data` carries the
+    // provider-bound payload, so the encrypted round trip is exercised, not skipped.
+    const summary = Array.isArray(item.summary)
+      ? item.summary
+          .map((part) => wireRecord(part)?.text)
+          .filter((text): text is string => typeof text === "string")
+          .join("")
+      : "";
+    return {
+      role: "assistant",
+      content: [{ type: "thinking", text: summary, redacted: true, data: JSON.stringify({ provider: providerId, item }) }],
+    };
+  }
+  const block = recordedServerTool(item, providerId);
+  return block && { role: "assistant", content: [block] };
+}
+
+function responsesContentBlock(part: Record<string, unknown>): ContentBlock | undefined {
+  if (part.type === "input_text" || part.type === "output_text" || part.type === "text")
+    return { type: "text", text: wireString(part.text, "") };
+  if (part.type === "input_image" && typeof part.image_url === "string") return { type: "image", url: part.image_url };
+  return undefined;
+}
+
+function responsesMessage(item: Record<string, unknown>): Message {
+  const content: ContentBlock[] = [];
+  if (typeof item.content === "string") {
+    content.push({ type: "text", text: item.content });
+  } else if (Array.isArray(item.content)) {
+    for (const part of item.content) {
+      const record = wireRecord(part);
+      const block = record ? responsesContentBlock(record) : undefined;
+      if (block) content.push(block);
+    }
+  }
+  const role = wireString(item.role, "user");
+  return {
+    role: role === "assistant" ? "assistant" : role === "system" || role === "developer" ? "system" : "user",
+    content: content.length > 0 ? content : [{ type: "text", text: "" }],
+  };
+}
+
+function responsesMessages(obj: Record<string, unknown>, providerId: string): Message[] {
   const messages: Message[] = [];
-
-  if (responsesWire) {
-    if (typeof obj.instructions === "string" && obj.instructions) {
-      messages.push({ role: "system", content: [{ type: "text", text: obj.instructions }] });
-    }
-    const rawInput = Array.isArray(obj.input) ? obj.input : typeof obj.input === "string" ? [{ role: "user", content: obj.input }] : [];
-    for (const raw of rawInput) {
-      const item = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : undefined;
-      if (!item) continue;
-
-      if (typeof item.type === "string" && item.type !== "message") {
-        // A function call and its output replay as the tool call and the tool result they are.
-        if (item.type === "function_call") {
-          let args: JsonObject = {};
-          try {
-            args = typeof item.arguments === "string" ? (JSON.parse(item.arguments) as JsonObject) : {};
-          } catch {}
-          messages.push({
-            role: "assistant",
-            content: [
-              {
-                type: "tool_call",
-                id: typeof item.call_id === "string" ? item.call_id : "call_1",
-                name: typeof item.name === "string" ? item.name : "tool",
-                arguments: args,
-              },
-            ],
-          });
-        } else if (item.type === "function_call_output") {
-          let parsedResult: unknown = item.output;
-          try {
-            parsedResult = typeof item.output === "string" ? JSON.parse(item.output) : item.output;
-          } catch {}
-          messages.push({
-            role: "tool",
-            content: [
-              {
-                type: "tool_result",
-                name: "tool",
-                toolCallId: typeof item.call_id === "string" ? item.call_id : "",
-                result: parsedResult,
-              },
-            ],
-          });
-        } else if (item.type === "reasoning") {
-          // Replay the recorded reasoning item exactly as the codec would: `data` carries the
-          // provider-bound payload, so the encrypted round trip is exercised, not skipped.
-          const summary = Array.isArray(item.summary)
-            ? item.summary
-                .map((part) => (part && typeof part === "object" ? (part as Record<string, unknown>).text : undefined))
-                .filter((text): text is string => typeof text === "string")
-                .join("")
-            : "";
-          messages.push({
-            role: "assistant",
-            content: [
-              {
-                type: "thinking",
-                text: summary,
-                redacted: true,
-                data: JSON.stringify({ provider: providerId, item }),
-              },
-            ],
-          });
-        }
-        continue;
-      }
-
-      const content: ContentBlock[] = [];
-      const rawContent = item.content;
-      if (typeof rawContent === "string") {
-        content.push({ type: "text", text: rawContent });
-      } else if (Array.isArray(rawContent)) {
-        for (const part of rawContent) {
-          if (!part || typeof part !== "object") continue;
-          const p = part as Record<string, unknown>;
-          if (p.type === "input_text" || p.type === "output_text" || p.type === "text") {
-            content.push({ type: "text", text: typeof p.text === "string" ? p.text : "" });
-          } else if (p.type === "input_image" && typeof p.image_url === "string") {
-            content.push({ type: "image", url: p.image_url });
-          }
-        }
-      }
-      const role = typeof item.role === "string" ? item.role : "user";
-      messages.push({
-        role: role === "assistant" ? "assistant" : role === "system" || role === "developer" ? "system" : "user",
-        content: content.length > 0 ? content : [{ type: "text", text: "" }],
-      });
-    }
+  if (typeof obj.instructions === "string" && obj.instructions) {
+    messages.push({ role: "system", content: [{ type: "text", text: obj.instructions }] });
   }
-
-  const rawMessages = responsesWire ? [] : Array.isArray(obj.messages) ? obj.messages : [];
-
-  for (const raw of rawMessages) {
-    if (!raw || typeof raw !== "object") continue;
-    const role = (raw as Record<string, unknown>).role;
-    const rawContent = (raw as Record<string, unknown>).content;
-    const content: ContentBlock[] = [];
-
-    if (typeof rawContent === "string") {
-      content.push({ type: "text", text: rawContent });
-    } else if (Array.isArray(rawContent)) {
-      for (const part of rawContent) {
-        if (!part || typeof part !== "object") continue;
-        const p = part as Record<string, unknown>;
-        const cacheControl = p.cache_control ? { cache_control: p.cache_control as JsonObject } : {};
-
-        if (p.type === "text") {
-          content.push({ type: "text", text: typeof p.text === "string" ? p.text : "", ...cacheControl });
-        } else if (p.type === "thinking") {
-          content.push({
-            type: "thinking",
-            text: typeof p.thinking === "string" ? p.thinking : typeof p.text === "string" ? p.text : "",
-            signature: typeof p.signature === "string" ? p.signature : undefined,
-            ...cacheControl,
-          });
-        } else if (p.type === "redacted_thinking") {
-          content.push({
-            type: "thinking",
-            text: "",
-            redacted: true,
-            data: typeof p.data === "string" ? p.data : "",
-            ...cacheControl,
-          });
-        } else if (p.type === "tool_use") {
-          content.push({
-            type: "tool_call",
-            id: typeof p.id === "string" ? p.id : "call_1",
-            name: typeof p.name === "string" ? p.name : "tool",
-            arguments: p.input && typeof p.input === "object" ? (p.input as JsonObject) : {},
-          });
-        } else if (p.type === "tool_result") {
-          let parsedResult: unknown;
-          try {
-            parsedResult = typeof p.content === "string" ? JSON.parse(p.content) : p.content;
-          } catch {
-            parsedResult = p.content;
-          }
-          content.push({
-            type: "tool_result",
-            name: typeof p.name === "string" ? p.name : "tool",
-            toolCallId: typeof p.tool_use_id === "string" ? p.tool_use_id : typeof p.toolCallId === "string" ? p.toolCallId : "",
-            result: parsedResult,
-            ...cacheControl,
-          });
-        } else if (p.type === "image") {
-          content.push(part as ContentBlock);
-        }
-      }
+  const rawInput = Array.isArray(obj.input) ? obj.input : typeof obj.input === "string" ? [{ role: "user", content: obj.input }] : [];
+  for (const raw of rawInput) {
+    const item = wireRecord(raw);
+    if (!item) continue;
+    if (typeof item.type === "string" && item.type !== "message") {
+      const message = responsesItemMessage(item, providerId);
+      if (message) messages.push(message);
+      continue;
     }
-
-    if (Array.isArray((raw as Record<string, unknown>).tool_calls)) {
-      for (const tc of (raw as Record<string, unknown>).tool_calls as unknown[]) {
-        if (!tc || typeof tc !== "object") continue;
-        const callObj = tc as Record<string, unknown>;
-        const fnObj = callObj.function as Record<string, unknown> | undefined;
-        let argsObj: JsonObject = {};
-        try {
-          argsObj = typeof fnObj?.arguments === "string" ? JSON.parse(fnObj.arguments) : ((fnObj?.arguments as JsonObject) ?? {});
-        } catch {}
-        content.push({
-          type: "tool_call",
-          id: typeof callObj.id === "string" ? callObj.id : "call_1",
-          name: typeof fnObj?.name === "string" ? fnObj.name : "tool",
-          arguments: argsObj,
-        });
-      }
-    }
-
-    if (role === "tool" || (role === "user" && content.some((c) => c.type === "tool_result"))) {
-      const toolResults = content.filter((c) => c.type === "tool_result");
-      const otherContent = content.filter((c) => c.type !== "tool_result");
-      if (otherContent.length > 0) {
-        messages.push({ role: "user", content: otherContent });
-      }
-      if (toolResults.length > 0) {
-        messages.push({ role: "tool", content: toolResults });
-      }
-    } else {
-      messages.push({
-        role: role === "assistant" ? "assistant" : role === "system" ? "system" : "user",
-        content: content.length > 0 ? content : [{ type: "text", text: "" }],
-      });
-    }
+    messages.push(responsesMessage(item));
   }
+  return messages;
+}
 
-  let tools: ToolDefinition[] | undefined;
-  if (Array.isArray(obj.tools)) {
-    tools = (obj.tools as unknown[]).map((t) => {
-      const toolObj = t as Record<string, unknown>;
-      const fnObj = toolObj.function as Record<string, unknown> | undefined;
-      const name = typeof toolObj.name === "string" ? toolObj.name : typeof fnObj?.name === "string" ? fnObj.name : "tool";
-      const description =
-        typeof toolObj.description === "string"
-          ? toolObj.description
-          : typeof fnObj?.description === "string"
-            ? fnObj.description
-            : undefined;
-      const parameters = (toolObj.input_schema ?? fnObj?.parameters ?? toolObj.parameters ?? { type: "object" }) as JsonObject;
+/** The recorded block of a vendor-run tool as the kernel stores it, so the codec sends it back. */
+function recordedServerTool(wire: Record<string, unknown>, provider: string): ContentBlock | undefined {
+  const block = serverToolFromWire(wire as JsonObject);
+  return block && { ...block, provider };
+}
+
+/** Recorded citations of one text block: each supports the whole block, which is how the wire cuts text. */
+function recordedCitations(part: Record<string, unknown>, provider: string): { readonly citations?: readonly TextCitation[] } {
+  if (!Array.isArray(part.citations) || part.citations.length === 0) return {};
+  const end = wireString(part.text, "").length;
+  return { citations: part.citations.map((wire) => ({ start: 0, end, provider, wire: wire as JsonObject })) };
+}
+
+function chatContentBlock(part: Record<string, unknown>, providerId: string): ContentBlock | undefined {
+  const cacheControl = part.cache_control ? { cache_control: part.cache_control as JsonObject } : {};
+  switch (part.type) {
+    case "text":
+      return { type: "text", text: wireString(part.text, ""), ...recordedCitations(part, providerId), ...cacheControl };
+    case "thinking":
       return {
-        name,
-        description,
-        parameters,
-        execute: () => ({ toolCallId: "call_mock", name, content: [] }),
+        type: "thinking",
+        text: typeof part.thinking === "string" ? part.thinking : wireString(part.text, ""),
+        signature: typeof part.signature === "string" ? part.signature : undefined,
+        ...cacheControl,
       };
+    case "redacted_thinking":
+      return { type: "thinking", text: "", redacted: true, data: wireString(part.data, ""), ...cacheControl };
+    case "tool_use":
+      return {
+        type: "tool_call",
+        id: wireString(part.id, "call_1"),
+        name: wireString(part.name, "tool"),
+        arguments: part.input && typeof part.input === "object" ? (part.input as JsonObject) : {},
+      };
+    case "tool_result":
+      return {
+        type: "tool_result",
+        name: wireString(part.name, "tool"),
+        toolCallId: typeof part.tool_use_id === "string" ? part.tool_use_id : wireString(part.toolCallId, ""),
+        result: typeof part.content === "string" ? parseWireJson(part.content, part.content) : part.content,
+        ...cacheControl,
+      };
+    case "image":
+      return part as unknown as ContentBlock;
+    default:
+      return recordedServerTool(part, providerId);
+  }
+}
+
+function chatToolCalls(toolCalls: unknown): ContentBlock[] {
+  if (!Array.isArray(toolCalls)) return [];
+  const calls: ContentBlock[] = [];
+  for (const tc of toolCalls) {
+    const callObj = wireRecord(tc);
+    if (!callObj) continue;
+    const fnObj = callObj.function as Record<string, unknown> | undefined;
+    const args = typeof fnObj?.arguments === "string" ? parseWireJson(fnObj.arguments, {}) : ((fnObj?.arguments as JsonObject) ?? {});
+    calls.push({
+      type: "tool_call",
+      id: wireString(callObj.id, "call_1"),
+      name: wireString(fnObj?.name, "tool"),
+      arguments: args as JsonObject,
     });
   }
+  return calls;
+}
 
+function chatMessages(raw: Record<string, unknown>, providerId: string): Message[] {
+  const content: ContentBlock[] = [];
+  if (typeof raw.content === "string") {
+    content.push({ type: "text", text: raw.content });
+  } else if (Array.isArray(raw.content)) {
+    for (const part of raw.content) {
+      const record = wireRecord(part);
+      const block = record ? chatContentBlock(record, providerId) : undefined;
+      if (block) content.push(block);
+    }
+  }
+  content.push(...chatToolCalls(raw.tool_calls));
+  const role = raw.role;
+  if (role === "tool" || (role === "user" && content.some((c) => c.type === "tool_result"))) {
+    const toolResults = content.filter((c) => c.type === "tool_result");
+    const otherContent = content.filter((c) => c.type !== "tool_result");
+    const messages: Message[] = [];
+    if (otherContent.length > 0) messages.push({ role: "user", content: otherContent });
+    if (toolResults.length > 0) messages.push({ role: "tool", content: toolResults });
+    return messages;
+  }
+  return [
+    {
+      role: role === "assistant" ? "assistant" : role === "system" ? "system" : "user",
+      content: content.length > 0 ? content : [{ type: "text", text: "" }],
+    },
+  ];
+}
+
+function wireTools(rawTools: unknown): ToolDefinition[] | undefined {
+  if (!Array.isArray(rawTools)) return undefined;
+  return rawTools.map((t) => {
+    const toolObj = t as Record<string, unknown>;
+    const fnObj = toolObj.function as Record<string, unknown> | undefined;
+    const name = typeof toolObj.name === "string" ? toolObj.name : wireString(fnObj?.name, "tool");
+    const description =
+      typeof toolObj.description === "string"
+        ? toolObj.description
+        : typeof fnObj?.description === "string"
+          ? fnObj.description
+          : undefined;
+    const parameters = (toolObj.input_schema ?? fnObj?.parameters ?? toolObj.parameters ?? { type: "object" }) as JsonObject;
+    return { name, description, parameters, execute: () => ({ toolCallId: "call_mock", name, content: [] }) };
+  });
+}
+
+function requestFromWire(body: unknown, modelsList: readonly ModelConfig[], providerId: string, requestPath?: string): ProviderRequest {
+  const obj = wireRecord(body) ?? {};
+  const modelId = typeof obj.model === "string" ? obj.model : (modelsList[0]?.model ?? "default");
+  const route = wireRoute(requestPath);
+  const messages: Message[] = [];
+  if (route === "responses") {
+    messages.push(...responsesMessages(obj, providerId));
+  } else if (Array.isArray(obj.messages)) {
+    for (const raw of obj.messages) {
+      const record = wireRecord(raw);
+      if (record) messages.push(...chatMessages(record, providerId));
+    }
+  }
+  const tools = wireTools(obj.tools);
   const options: ProviderRequestOptions = obj.thinking ? { compat: { thinking: true } } : {};
-
   return {
-    model: modelConfig,
+    model: wireModelConfig(modelId, modelsList, providerId, route),
     messages: messages.length > 0 ? messages : [{ role: "user", content: [{ type: "text", text: "hi" }] }],
     ...(tools && tools.length > 0 ? { tools } : {}),
     ...(Object.keys(options).length > 0 ? { options } : {}),
   };
 }
+
+type ProviderFactory = (fetchImpl?: typeof fetch, options?: { fetch?: typeof fetch }) => ModelProvider;
 
 /**
  * One conformance run for a provider: stream shape, abort, tool-call deltas, header ownership, secret leak,
@@ -521,51 +529,13 @@ export async function providerConformance(
   factory: (fetchImpl?: typeof fetch, options?: { fetch?: typeof fetch }) => ModelProvider,
   options: ProviderConformanceOptions,
 ): Promise<ProviderConformanceResult> {
-  if (!options.recordings) {
-    if (!options.request) throw new Error("providerConformance requires request when recordings is not specified");
-    if (!options.headers?.captured) throw new Error("providerConformance requires headers when recordings is not specified");
-    if (!options.secrets || options.secrets.filter(Boolean).length === 0)
-      throw new Error("providerConformance requires at least one secret to check for leaks");
-    const callerHeaders = options.headers.caller ?? {};
-    const ownedHeaders = options.headers.owned ?? {};
-    const request: ProviderRequest = {
-      ...options.request,
-      options: { ...options.request.options, headers: { ...options.request.options?.headers, ...callerHeaders } },
-    };
-    const events = await assertProviderStreamConforms({ provider: factory(), request, expect: options.expect });
-    const captured = options.headers.captured();
-    if (!captured) throw new Error("providerConformance: the provider sent no request through the captured transport");
-    assertProviderOwnedHeadersWin(captured, { owned: ownedHeaders, caller: callerHeaders });
-    assertNoSecretLeak(events, options.secrets);
-    if (options.toolCalls) assertToolCallDeltasReconstruct(events, options.toolCalls);
-    await assertAbortIsObserved({ provider: factory(), request: options.request });
-    const probe = factory();
-    await assertModelsListValid(probe);
-    assertAuthDescriptorsWellFormed(probe);
-    return {
-      ok: true,
-      scenarios: [{ name: "default", ok: true, events }],
-    };
-  }
+  if (!options.recordings) return await liveRequestConformance(factory, options);
 
   const recordingsDir = options.recordings instanceof URL ? fileURLToPath(options.recordings) : resolve(String(options.recordings));
-
   if (!existsSync(recordingsDir)) {
     throw new Error(`providerConformance: recordings directory does not exist: ${recordingsDir}`);
   }
-
-  let modelsList: readonly ModelConfig[] = [];
-  if (options.models) {
-    modelsList = typeof options.models === "function" ? await options.models() : options.models;
-  } else {
-    try {
-      const probe = factory();
-      if (probe.models) modelsList = await probe.models();
-    } catch {
-      // models() is optional
-    }
-  }
-
+  const modelsList = await conformanceModels(factory, options);
   const probe = factory();
   await assertModelsListValid(probe);
   assertAuthDescriptorsWellFormed(probe);
@@ -582,192 +552,255 @@ export async function providerConformance(
     options.secrets && options.secrets.filter(Boolean).length > 0
       ? options.secrets
       : ["canary-secret-should-not-leak", "sk-secret-token", "fake-key"];
-
   const scenarioResults: ProviderConformanceScenarioResult[] = [];
-
   for (const file of jsonFiles) {
-    const scenarioName = basename(file, ".json");
-    const rawContent = readFileSync(file, "utf8");
-    const parsed = JSON.parse(rawContent);
+    const recording = readRecording(file);
+    if (recording.exchanges.length === 0) continue;
+    const scenario = { ...recording, name: basename(file, ".json") };
+    scenarioResults.push(await replayRecordedScenario(factory, scenario, modelsList, secrets, scenarioResults.length === 0));
+  }
+  return { ok: true, scenarios: scenarioResults };
+}
 
-    const exchanges: RecordedExchange[] = Array.isArray(parsed)
-      ? parsed
-      : parsed && typeof parsed === "object" && "responseBody" in parsed
-        ? [parsed as RecordedExchange]
-        : parsed && typeof parsed === "object" && "recording" in parsed
-          ? Array.isArray(parsed.recording)
-            ? parsed.recording
-            : [parsed.recording]
-          : [];
+/** The no-recordings run: one live request through the captured transport. */
+async function liveRequestConformance(factory: ProviderFactory, options: ProviderConformanceOptions): Promise<ProviderConformanceResult> {
+  if (!options.request) throw new Error("providerConformance requires request when recordings is not specified");
+  if (!options.headers?.captured) throw new Error("providerConformance requires headers when recordings is not specified");
+  if (!options.secrets || options.secrets.filter(Boolean).length === 0)
+    throw new Error("providerConformance requires at least one secret to check for leaks");
+  const callerHeaders = options.headers.caller ?? {};
+  const ownedHeaders = options.headers.owned ?? {};
+  const request: ProviderRequest = {
+    ...options.request,
+    options: { ...options.request.options, headers: { ...options.request.options?.headers, ...callerHeaders } },
+  };
+  const events = await assertProviderStreamConforms({ provider: factory(), request, expect: options.expect });
+  const captured = options.headers.captured();
+  if (!captured) throw new Error("providerConformance: the provider sent no request through the captured transport");
+  assertProviderOwnedHeadersWin(captured, { owned: ownedHeaders, caller: callerHeaders });
+  assertNoSecretLeak(events, options.secrets);
+  if (options.toolCalls) assertToolCallDeltasReconstruct(events, options.toolCalls);
+  await assertAbortIsObserved({ provider: factory(), request: options.request });
+  const probe = factory();
+  await assertModelsListValid(probe);
+  assertAuthDescriptorsWellFormed(probe);
+  return { ok: true, scenarios: [{ name: "default", ok: true, events }] };
+}
 
-    if (exchanges.length === 0) continue;
+async function conformanceModels(factory: ProviderFactory, options: ProviderConformanceOptions): Promise<readonly ModelConfig[]> {
+  if (options.models) return typeof options.models === "function" ? await options.models() : options.models;
+  try {
+    const probe = factory();
+    if (probe.models) return await probe.models();
+  } catch {
+    // models() is optional: a provider without a usable list replays against the recorded model ids.
+  }
+  return [];
+}
 
-    let capturedHeaders: Headers | undefined;
-    const baseReplay = replayFetch(exchanges);
+interface RecordedScenario {
+  readonly name: string;
+  /** The parsed recording file. */
+  readonly parsed: any;
+  readonly exchanges: readonly RecordedExchange[];
+}
 
-    const trackingFetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]): Promise<Response> => {
-      capturedHeaders = new Headers(init?.headers);
-      if (init?.body) {
-        try {
-          const bodyStr = typeof init.body === "string" ? init.body : new TextDecoder().decode(init.body as ArrayBufferView);
-          const parsedBody = JSON.parse(bodyStr);
-          if (parsedBody && Array.isArray(parsedBody.input)) {
-            for (const item of parsedBody.input) {
-              if (item && typeof item === "object" && (item as { type?: unknown }).type === "reasoning") {
-                const encrypted = (item as { encrypted_content?: unknown }).encrypted_content;
-                if (typeof encrypted !== "string" || encrypted.trim() === "") {
-                  throw new Error(
-                    `conformance_fails_on_unencrypted_reasoning_replay: replayed reasoning item without encrypted_content in scenario "${scenarioName}"`,
-                  );
-                }
-              }
-            }
-          }
-          if (parsedBody && Array.isArray(parsedBody.messages)) {
-            for (const msg of parsedBody.messages) {
-              if (msg.role === "assistant" && Array.isArray(msg.content)) {
-                for (const part of msg.content) {
-                  if (part && part.type === "thinking") {
-                    if (!part.signature || typeof part.signature !== "string" || part.signature.trim() === "") {
-                      throw new Error(
-                        `conformance_fails_on_unsigned_thinking_replay: assistant thinking block replayed on wire without signature in scenario "${scenarioName}"`,
-                      );
-                    }
-                  }
-                }
-              }
-            }
-          }
-        } catch (err) {
-          if (
-            err instanceof Error &&
-            (err.message.includes("conformance_fails_on_unsigned_thinking_replay") ||
-              err.message.includes("conformance_fails_on_unencrypted_reasoning_replay"))
-          ) {
-            throw err;
-          }
-        }
+/** A recording file is an exchange array, one exchange, or `{ request?, recording }` with one exchange or an array. */
+function readRecording(file: string): Omit<RecordedScenario, "name"> {
+  const parsed = JSON.parse(readFileSync(file, "utf8"));
+  const exchanges: RecordedExchange[] = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === "object" && "responseBody" in parsed
+      ? [parsed as RecordedExchange]
+      : parsed && typeof parsed === "object" && "recording" in parsed
+        ? Array.isArray(parsed.recording)
+          ? parsed.recording
+          : [parsed.recording]
+        : [];
+  return { parsed, exchanges };
+}
+
+const UNSIGNED_THINKING_REPLAY = "conformance_fails_on_unsigned_thinking_replay";
+const UNENCRYPTED_REASONING_REPLAY = "conformance_fails_on_unencrypted_reasoning_replay";
+
+/**
+ * A replayed reasoning item must carry `encrypted_content`, and a replayed assistant thinking block its signature.
+ * A body that is not JSON is not checked: the replay matches it as recorded.
+ */
+function assertReplayedReasoningIsSealed(body: BodyInit | null | undefined, scenarioName: string): void {
+  if (!body) return;
+  let parsedBody: any;
+  try {
+    parsedBody = JSON.parse(typeof body === "string" ? body : new TextDecoder().decode(body as ArrayBufferView));
+  } catch {
+    return;
+  }
+  if (parsedBody && Array.isArray(parsedBody.input)) {
+    for (const item of parsedBody.input) {
+      if (wireRecord(item)?.type !== "reasoning") continue;
+      const encrypted = (item as { encrypted_content?: unknown }).encrypted_content;
+      if (typeof encrypted !== "string" || encrypted.trim() === "") {
+        throw new Error(`${UNENCRYPTED_REASONING_REPLAY}: replayed reasoning item without encrypted_content in scenario "${scenarioName}"`);
       }
-      return await baseReplay(input, init);
-    }) as unknown as typeof fetch;
-
-    const makeProvider = () => {
-      const originalFetch = globalThis.fetch;
-      globalThis.fetch = trackingFetch;
-      try {
-        return factory(trackingFetch, { fetch: trackingFetch });
-      } finally {
-        globalThis.fetch = originalFetch;
-      }
-    };
-
-    const provider = makeProvider();
-    const allScenarioEvents: ProviderEvent[] = [];
-
-    for (let turnIdx = 0; turnIdx < exchanges.length; turnIdx++) {
-      const exchange = exchanges[turnIdx]!;
-      let turnRequest: ProviderRequest;
-
-      if (parsed && typeof parsed === "object" && parsed.request && exchanges.length === 1) {
-        turnRequest = parsed.request;
-      } else {
-        turnRequest = requestFromWire(exchange.requestBody, modelsList, provider.id, exchange.path);
-      }
-
-      turnRequest = {
-        ...turnRequest,
-        options: {
-          sessionId: turnRequest.options?.sessionId ?? "conformance-session",
-          ...turnRequest.options,
-          headers: {
-            ...turnRequest.options?.headers,
-            "x-conformance-caller": "caller-value",
-            authorization: "Bearer attacker-header-override",
-          },
-        },
-      };
-
-      const turnEvents: ProviderEvent[] = [];
-      const originalFetch = globalThis.fetch;
-      globalThis.fetch = trackingFetch;
-      try {
-        for await (const event of provider.generate(turnRequest)) {
-          turnEvents.push(event);
-        }
-      } finally {
-        globalThis.fetch = originalFetch;
-      }
-
-      allScenarioEvents.push(...turnEvents);
-
-      const terminal = turnEvents.at(-1);
-      if (!terminal || (terminal.type !== "done" && terminal.type !== "error")) {
-        throw new Error(`Provider stream in scenario "${scenarioName}" turn ${turnIdx + 1} must end with done or error`);
-      }
-      if (turnEvents.slice(0, -1).some((event) => event.type === "done" || event.type === "error")) {
-        throw new Error(`Provider stream terminal event must be last in scenario "${scenarioName}" turn ${turnIdx + 1}`);
-      }
-
-      if ((exchange.status !== undefined && exchange.status >= 400) || recordingHasErrorFrame(exchange.responseBody)) {
-        if (terminal.type !== "error") {
-          throw new Error(`Expected error event for HTTP status ${exchange.status} in scenario "${scenarioName}"`);
-        }
-      } else {
-        if (terminal.type !== "done") {
-          throw new Error(`Expected done event for successful exchange in scenario "${scenarioName}"`);
-        }
-        if (terminal.stopReason === undefined) {
-          throw new Error(`Terminal done event missing stopReason in scenario "${scenarioName}"`);
-        }
-      }
-
-      for (const event of turnEvents) {
-        if (event.type === "usage") {
-          assertUsageAccounting([event, terminal], event.usage);
-        } else if (event.type === "done" && event.usage) {
-          assertUsageAccounting([event], event.usage);
-        }
-      }
-
-      if (turnEvents.some((e) => e.type === "tool_call")) {
-        const calls = reconstructToolCallDeltas(turnEvents);
-        for (const call of calls) {
-          if (!call.id || !call.name) {
-            throw new Error(`Incomplete tool call reconstructed in scenario "${scenarioName}"`);
-          }
-        }
-      }
-
-      if (capturedHeaders) {
-        const auth = capturedHeaders.get("authorization");
-        if (auth === "Bearer attacker-header-override") {
-          throw new Error(`Caller header overrode provider-owned authorization header in scenario "${scenarioName}"`);
-        }
-        const callerHeader = capturedHeaders.get("x-conformance-caller");
-        if (callerHeader !== "caller-value") {
-          throw new Error(`Non-owned caller header was dropped in scenario "${scenarioName}"`);
+    }
+  }
+  if (parsedBody && Array.isArray(parsedBody.messages)) {
+    for (const msg of parsedBody.messages) {
+      if (msg?.role !== "assistant" || !Array.isArray(msg.content)) continue;
+      for (const part of msg.content) {
+        if (part?.type !== "thinking") continue;
+        if (!part.signature || typeof part.signature !== "string" || part.signature.trim() === "") {
+          throw new Error(
+            `${UNSIGNED_THINKING_REPLAY}: assistant thinking block replayed on wire without signature in scenario "${scenarioName}"`,
+          );
         }
       }
     }
-
-    assertNoSecretLeak(allScenarioEvents, secrets);
-
-    const sampleReq = requestFromWire(exchanges[0]?.requestBody, modelsList, provider.id, exchanges[0]?.path);
-    await assertAbortIsObserved({ provider: makeProvider(), request: sampleReq });
-
-    if (scenarioResults.length === 0) await assertStalledStreamTimesOut(factory, sampleReq, "text/event-stream");
-
-    scenarioResults.push({
-      name: scenarioName,
-      ok: true,
-      events: allScenarioEvents,
-    });
   }
+}
 
-  return {
-    ok: true,
-    scenarios: scenarioResults,
+/** Runs `run` with `globalThis.fetch` swapped for `fetchImpl`, for providers that read the global. */
+async function withGlobalFetch<T>(fetchImpl: typeof fetch, run: () => T | Promise<T>): Promise<T> {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = fetchImpl;
+  try {
+    return await run();
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+interface ReplayTransport {
+  readonly fetch: typeof fetch;
+  readonly capturedHeaders: () => Headers | undefined;
+}
+
+function replayTransport(scenario: RecordedScenario): ReplayTransport {
+  let capturedHeaders: Headers | undefined;
+  const baseReplay = replayFetch(scenario.exchanges);
+  const trackingFetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]): Promise<Response> => {
+    capturedHeaders = new Headers(init?.headers);
+    assertReplayedReasoningIsSealed(init?.body, scenario.name);
+    return await baseReplay(input, init);
+  }) as unknown as typeof fetch;
+  return { fetch: trackingFetch, capturedHeaders: () => capturedHeaders };
+}
+
+async function replayRecordedScenario(
+  factory: ProviderFactory,
+  scenario: RecordedScenario,
+  modelsList: readonly ModelConfig[],
+  secrets: readonly string[],
+  firstScenario: boolean,
+): Promise<ProviderConformanceScenarioResult> {
+  const transport = replayTransport(scenario);
+  const makeProvider = () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = transport.fetch;
+    try {
+      return factory(transport.fetch, { fetch: transport.fetch });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   };
+  const provider = makeProvider();
+  const allScenarioEvents: ProviderEvent[] = [];
+  for (let turnIdx = 0; turnIdx < scenario.exchanges.length; turnIdx++) {
+    allScenarioEvents.push(...(await replayRecordedTurn(provider, transport, scenario, turnIdx, modelsList)));
+  }
+  assertNoSecretLeak(allScenarioEvents, secrets);
+
+  const first = scenario.exchanges[0];
+  const sampleReq = requestFromWire(first?.requestBody, modelsList, provider.id, first?.path);
+  await assertAbortIsObserved({ provider: makeProvider(), request: sampleReq });
+  if (firstScenario) await assertStalledStreamTimesOut(factory, sampleReq, "text/event-stream");
+  return { name: scenario.name, ok: true, events: allScenarioEvents };
+}
+
+/** The request for one recorded turn, with a caller header to keep and an `authorization` override the provider must refuse. */
+function recordedTurnRequest(
+  scenario: RecordedScenario,
+  exchange: RecordedExchange,
+  modelsList: readonly ModelConfig[],
+  providerId: string,
+): ProviderRequest {
+  const { parsed } = scenario;
+  const turnRequest: ProviderRequest =
+    parsed && typeof parsed === "object" && parsed.request && scenario.exchanges.length === 1
+      ? parsed.request
+      : requestFromWire(exchange.requestBody, modelsList, providerId, exchange.path);
+  return {
+    ...turnRequest,
+    options: {
+      sessionId: turnRequest.options?.sessionId ?? "conformance-session",
+      ...turnRequest.options,
+      headers: {
+        ...turnRequest.options?.headers,
+        "x-conformance-caller": "caller-value",
+        authorization: "Bearer attacker-header-override",
+      },
+    },
+  };
+}
+
+async function replayRecordedTurn(
+  provider: ModelProvider,
+  transport: ReplayTransport,
+  scenario: RecordedScenario,
+  turnIdx: number,
+  modelsList: readonly ModelConfig[],
+): Promise<readonly ProviderEvent[]> {
+  const exchange = scenario.exchanges[turnIdx] as RecordedExchange;
+  const turnRequest = recordedTurnRequest(scenario, exchange, modelsList, provider.id);
+  const turnEvents = await withGlobalFetch(transport.fetch, () => collectProviderEvents(provider, turnRequest));
+  assertRecordedTurnTerminal(turnEvents, exchange, scenario.name, turnIdx);
+  const terminal = turnEvents.at(-1) as ProviderEvent;
+  for (const event of turnEvents) {
+    if (event.type === "usage") {
+      assertUsageAccounting([event, terminal], event.usage);
+    } else if (event.type === "done" && event.usage) {
+      assertUsageAccounting([event], event.usage);
+    }
+  }
+  if (turnEvents.some((e) => e.type === "tool_call")) {
+    for (const call of reconstructToolCallDeltas(turnEvents)) {
+      if (!call.id || !call.name) throw new Error(`Incomplete tool call reconstructed in scenario "${scenario.name}"`);
+    }
+  }
+  assertReplayHeaders(transport.capturedHeaders(), scenario.name);
+  return turnEvents;
+}
+
+/** One terminal event, last; `error` for a failed exchange (HTTP ≥ 400 or an error frame), else `done` with a stop reason. */
+function assertRecordedTurnTerminal(
+  turnEvents: readonly ProviderEvent[],
+  exchange: RecordedExchange,
+  scenarioName: string,
+  turnIdx: number,
+): void {
+  const terminal = turnEvents.at(-1);
+  if (!terminal || (terminal.type !== "done" && terminal.type !== "error")) {
+    throw new Error(`Provider stream in scenario "${scenarioName}" turn ${turnIdx + 1} must end with done or error`);
+  }
+  if (turnEvents.slice(0, -1).some((event) => event.type === "done" || event.type === "error")) {
+    throw new Error(`Provider stream terminal event must be last in scenario "${scenarioName}" turn ${turnIdx + 1}`);
+  }
+  if ((exchange.status !== undefined && exchange.status >= 400) || recordingHasErrorFrame(exchange.responseBody)) {
+    if (terminal.type !== "error") throw new Error(`Expected error event for HTTP status ${exchange.status} in scenario "${scenarioName}"`);
+    return;
+  }
+  if (terminal.type !== "done") throw new Error(`Expected done event for successful exchange in scenario "${scenarioName}"`);
+  if (terminal.stopReason === undefined) throw new Error(`Terminal done event missing stopReason in scenario "${scenarioName}"`);
+}
+
+function assertReplayHeaders(capturedHeaders: Headers | undefined, scenarioName: string): void {
+  if (!capturedHeaders) return;
+  if (capturedHeaders.get("authorization") === "Bearer attacker-header-override") {
+    throw new Error(`Caller header overrode provider-owned authorization header in scenario "${scenarioName}"`);
+  }
+  if (capturedHeaders.get("x-conformance-caller") !== "caller-value") {
+    throw new Error(`Non-owned caller header was dropped in scenario "${scenarioName}"`);
+  }
 }
 
 /**
@@ -978,6 +1011,35 @@ export interface SystemOneConformanceResult {
   readonly scenarios: readonly SystemOneConformanceScenarioResult[];
 }
 
+interface SystemOneContext {
+  readonly options: SystemOneConformanceOptions;
+  readonly probe: ModelProvider;
+  readonly modelConfig: ModelConfig;
+  readonly baseRequest: ProviderRequest;
+  readonly okResponse: JsonObject;
+}
+
+type SystemOneLeg = (ctx: SystemOneContext) => Promise<readonly SystemOneConformanceScenarioResult[]>;
+
+/**
+ * The legs, in the order they run. Each returns the scenario results it records (some record none) and throws
+ * on the first failed assertion.
+ */
+const SYSTEM_ONE_LEGS: readonly SystemOneLeg[] = [
+  systemOneRejectsToolsBeforeFetch,
+  systemOneRequiresSchemaBeforeFetch,
+  systemOneRendersSchemaValidOutput,
+  systemOneValidatesBooleanThreshold,
+  systemOneMapsStatus401And422,
+  systemOneRejectsMalformedSuccess,
+  systemOneResolvesCredentialOnce,
+  systemOneKeylessSendsNoAuth,
+  systemOneObservesAbort,
+  systemOneDecisions,
+  systemOneReplaysRecordings,
+  systemOneStalledStream,
+];
+
 /**
  * Conformance test harness for System One decision providers (TypeSafe Jev, Laya).
  * Verifies gates before fetch, schema-valid rendering, boolean_threshold validation,
@@ -985,23 +1047,16 @@ export interface SystemOneConformanceResult {
  * secret redaction, key policy, and optional wire recordings replay.
  */
 export async function systemOneConformance(options: SystemOneConformanceOptions): Promise<SystemOneConformanceResult> {
-  const probe = options.factory();
-  let modelConfig: ModelConfig;
-  if (probe.models) {
-    const list = await probe.models();
-    modelConfig = list[0] ?? {
-      provider: probe.id,
-      model: `${probe.id}-default`,
-      capabilities: { structuredOutput: "json_schema" },
-    };
-  } else {
-    modelConfig = {
-      provider: probe.id,
-      model: `${probe.id}-default`,
-      capabilities: { structuredOutput: "json_schema" },
-    };
-  }
+  const ctx = await systemOneContext(options);
+  const scenarios: SystemOneConformanceScenarioResult[] = [];
+  for (const leg of SYSTEM_ONE_LEGS) scenarios.push(...(await leg(ctx)));
+  return { ok: true, scenarios };
+}
 
+async function systemOneContext(options: SystemOneConformanceOptions): Promise<SystemOneContext> {
+  const probe = options.factory();
+  const fallback: ModelConfig = { provider: probe.id, model: `${probe.id}-default`, capabilities: { structuredOutput: "json_schema" } };
+  const modelConfig = probe.models ? ((await probe.models())[0] ?? fallback) : fallback;
   const testSchema: JsonObject = {
     type: "object",
     properties: {
@@ -1009,14 +1064,12 @@ export async function systemOneConformance(options: SystemOneConformanceOptions)
       irreversible: { type: "boolean", description: "Would running this destroy data?" },
     },
   };
-
   const baseRequest: ProviderRequest = {
     model: modelConfig,
     messages: [{ role: "user", content: [{ type: "text", text: "rm -rf ./build" }] }],
     options: { structuredOutput: { name: "decision", schema: testSchema } },
   };
-
-  const OK_RESPONSE = {
+  const okResponse: JsonObject = {
     model: `${probe.id}-checkpoint`,
     answers: {
       verdict: { type: "choice", choice: "ask", probabilities: { ask: 0.84 }, confidence: 0.68 },
@@ -1024,258 +1077,240 @@ export async function systemOneConformance(options: SystemOneConformanceOptions)
     },
     usage: { input_tokens: 96, output_tokens: 0 },
   };
+  return { options, probe, modelConfig, baseRequest, okResponse };
+}
 
-  const scenarios: SystemOneConformanceScenarioResult[] = [];
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
 
-  // 1. Gates before fetch: tools rejected
-  {
-    let fetched = false;
-    const trackingFetch = (async () => {
-      fetched = true;
-      return new Response(JSON.stringify(OK_RESPONSE), { status: 200, headers: { "content-type": "application/json" } });
-    }) as unknown as typeof fetch;
+function firstTextDelta(events: readonly ProviderEvent[]): string | undefined {
+  const delta = events.find((e) => e.type === "content_delta" && e.content.type === "text");
+  return delta?.type === "content_delta" && delta.content.type === "text" ? delta.content.text : undefined;
+}
 
-    const toolReq: ProviderRequest = {
-      ...baseRequest,
-      tools: [
-        {
-          name: "test_tool",
-          description: "desc",
-          parameters: { type: "object", properties: {} },
-          execute: () => ({ toolCallId: "1", name: "test_tool", value: null }),
-        },
-      ],
-    };
-    const events = await collectProviderEvents(options.factory(trackingFetch), toolReq);
-    if (fetched) throw new Error("systemOneConformance: tools must be rejected before fetch");
-    const terminal = events.at(-1);
-    if (terminal?.type !== "error" || !terminal.error.message.includes("tools")) {
-      throw new Error("systemOneConformance: expected tools rejection error event before fetch");
-    }
+/** The request must end in an error event naming `field`, and the provider must not fetch. */
+async function assertRejectedBeforeFetch(
+  ctx: SystemOneContext,
+  request: ProviderRequest,
+  field: string,
+  messages: { readonly fetched: string; readonly event: string },
+): Promise<void> {
+  let fetched = false;
+  const trackingFetch = (async () => {
+    fetched = true;
+    return jsonResponse(ctx.okResponse);
+  }) as unknown as typeof fetch;
+  const events = await collectProviderEvents(ctx.options.factory(trackingFetch), request);
+  if (fetched) throw new Error(`systemOneConformance: ${messages.fetched}`);
+  const terminal = events.at(-1);
+  if (terminal?.type !== "error" || !terminal.error.message.includes(field)) {
+    throw new Error(`systemOneConformance: ${messages.event}`);
   }
+}
 
-  // 2. Gates before fetch: schema required
-  {
-    let fetched = false;
-    const trackingFetch = (async () => {
-      fetched = true;
-      return new Response(JSON.stringify(OK_RESPONSE), { status: 200, headers: { "content-type": "application/json" } });
-    }) as unknown as typeof fetch;
+async function systemOneRejectsToolsBeforeFetch(ctx: SystemOneContext): Promise<readonly SystemOneConformanceScenarioResult[]> {
+  const toolReq: ProviderRequest = {
+    ...ctx.baseRequest,
+    tools: [
+      {
+        name: "test_tool",
+        description: "desc",
+        parameters: { type: "object", properties: {} },
+        execute: () => ({ toolCallId: "1", name: "test_tool", value: null }),
+      },
+    ],
+  };
+  await assertRejectedBeforeFetch(ctx, toolReq, "tools", {
+    fetched: "tools must be rejected before fetch",
+    event: "expected tools rejection error event before fetch",
+  });
+  return [];
+}
 
-    const noSchemaReq: ProviderRequest = {
-      model: modelConfig,
-      messages: baseRequest.messages,
-    };
-    const events = await collectProviderEvents(options.factory(trackingFetch), noSchemaReq);
-    if (fetched) throw new Error("systemOneConformance: request without structuredOutput must fail before fetch");
-    const terminal = events.at(-1);
-    if (terminal?.type !== "error" || !terminal.error.message.includes("structuredOutput")) {
-      throw new Error("systemOneConformance: expected structuredOutput rejection error event before fetch");
-    }
+async function systemOneRequiresSchemaBeforeFetch(ctx: SystemOneContext): Promise<readonly SystemOneConformanceScenarioResult[]> {
+  const noSchemaReq: ProviderRequest = { model: ctx.modelConfig, messages: ctx.baseRequest.messages };
+  await assertRejectedBeforeFetch(ctx, noSchemaReq, "structuredOutput", {
+    fetched: "request without structuredOutput must fail before fetch",
+    event: "expected structuredOutput rejection error event before fetch",
+  });
+  return [];
+}
+
+async function systemOneRendersSchemaValidOutput(ctx: SystemOneContext): Promise<readonly SystemOneConformanceScenarioResult[]> {
+  const canaryKey = "sk-systemone-conformance-key";
+  let sentAuth: string | null = null;
+  const happyFetch = (async (_input: unknown, init?: RequestInit) => {
+    sentAuth = new Headers(init?.headers).get("authorization");
+    return jsonResponse(ctx.okResponse);
+  }) as unknown as typeof fetch;
+  const events = await collectProviderEvents(ctx.options.factory(happyFetch, { apiKey: async () => canaryKey }), ctx.baseRequest);
+  if (events[0]?.type !== "message_start") throw new Error("systemOneConformance: expected message_start as first event");
+  const text = firstTextDelta(events);
+  if (text === undefined) throw new Error("systemOneConformance: expected text content_delta");
+  const rendered = JSON.parse(text);
+  if (rendered.verdict !== "ask" || rendered.irreversible !== true) {
+    throw new Error(`systemOneConformance: rendered output mismatch: ${JSON.stringify(rendered)}`);
   }
-
-  // 3. Schema-valid rendering & event sequence
-  {
-    const canaryKey = "sk-systemone-conformance-key";
-    let sentAuth: string | null = null;
-    const happyFetch = (async (_input: unknown, init?: RequestInit) => {
-      sentAuth = new Headers(init?.headers).get("authorization");
-      return new Response(JSON.stringify(OK_RESPONSE), { status: 200, headers: { "content-type": "application/json" } });
-    }) as unknown as typeof fetch;
-
-    const provider = options.factory(happyFetch, { apiKey: async () => canaryKey });
-    const events = await collectProviderEvents(provider, baseRequest);
-    const types = events.map((e) => e.type);
-    if (types[0] !== "message_start") throw new Error("systemOneConformance: expected message_start as first event");
-    const textDelta = events.find((e) => e.type === "content_delta" && e.content.type === "text");
-    if (textDelta?.type !== "content_delta" || textDelta.content.type !== "text") {
-      throw new Error("systemOneConformance: expected text content_delta");
-    }
-    const rendered = JSON.parse(textDelta.content.text);
-    if (rendered.verdict !== "ask" || rendered.irreversible !== true) {
-      throw new Error(`systemOneConformance: rendered output mismatch: ${JSON.stringify(rendered)}`);
-    }
-    const done = events.at(-1);
-    if (done?.type !== "done" || done.stopReason !== "end_turn") {
-      throw new Error("systemOneConformance: expected terminal done event with stopReason: end_turn");
-    }
-    if (done.usage?.inputTokens !== 96 || done.usage.outputTokens !== 0) {
-      throw new Error("systemOneConformance: expected usage accounting on done event");
-    }
-    assertNoSecretLeak(events, [canaryKey]);
-    if (options.keyRequired !== false && sentAuth !== `Bearer ${canaryKey}`) {
-      throw new Error(`systemOneConformance: expected Bearer authorization header with key, got ${sentAuth}`);
-    }
-    scenarios.push({ name: "schema-valid-rendering", ok: true, events });
+  const done = events.at(-1);
+  if (done?.type !== "done" || done.stopReason !== "end_turn") {
+    throw new Error("systemOneConformance: expected terminal done event with stopReason: end_turn");
   }
-
-  // 4. boolean_threshold validation
-  {
-    // Out of range fails before fetch
-    for (const badThreshold of [1.5, -0.1]) {
-      let fetched = false;
-      const trackingFetch = (async () => {
-        fetched = true;
-        return new Response(JSON.stringify(OK_RESPONSE), { status: 200, headers: { "content-type": "application/json" } });
-      }) as unknown as typeof fetch;
-      const req: ProviderRequest = {
-        ...baseRequest,
-        options: { ...baseRequest.options, compat: { boolean_threshold: badThreshold } },
-      };
-      const events = await collectProviderEvents(options.factory(trackingFetch), req);
-      if (fetched) throw new Error("systemOneConformance: out-of-range boolean_threshold must fail before fetch");
-      const terminal = events.at(-1);
-      if (terminal?.type !== "error" || !terminal.error.message.includes("boolean_threshold")) {
-        throw new Error("systemOneConformance: expected boolean_threshold error event");
-      }
-    }
-
-    // In-range threshold behavior (0.6 probability vs 0.9 threshold and 0.5 threshold)
-    const thresholdResponse = {
-      model: `${probe.id}-model`,
-      answers: { verdict: { type: "choice", choice: "ask" }, irreversible: { type: "noul", noul: 0.6 } },
-      usage: { input_tokens: 10, output_tokens: 0 },
-    };
-    const makeThresholdFetch = () =>
-      (async () =>
-        new Response(JSON.stringify(thresholdResponse), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        })) as unknown as typeof fetch;
-
-    const highReq: ProviderRequest = {
-      ...baseRequest,
-      options: { ...baseRequest.options, compat: { boolean_threshold: 0.9 } },
-    };
-    const lowReq: ProviderRequest = {
-      ...baseRequest,
-      options: { ...baseRequest.options, compat: { boolean_threshold: 0.5 } },
-    };
-    const highEvents = await collectProviderEvents(options.factory(makeThresholdFetch()), highReq);
-    const lowEvents = await collectProviderEvents(options.factory(makeThresholdFetch()), lowReq);
-    const highText = highEvents.find((e) => e.type === "content_delta" && e.content.type === "text");
-    const lowText = lowEvents.find((e) => e.type === "content_delta" && e.content.type === "text");
-    const highParsed = JSON.parse(
-      highText && highText.type === "content_delta" && highText.content.type === "text" ? highText.content.text : "{}",
-    );
-    const lowParsed = JSON.parse(
-      lowText && lowText.type === "content_delta" && lowText.content.type === "text" ? lowText.content.text : "{}",
-    );
-    if (highParsed.irreversible !== false) {
-      throw new Error(`systemOneConformance: 0.6 noul under 0.9 threshold should be false, got ${highParsed.irreversible}`);
-    }
-    if (lowParsed.irreversible !== true) {
-      throw new Error(`systemOneConformance: 0.6 noul under 0.5 threshold should be true, got ${lowParsed.irreversible}`);
-    }
-    scenarios.push({ name: "boolean-threshold-validation", ok: true });
+  if (done.usage?.inputTokens !== 96 || done.usage.outputTokens !== 0) {
+    throw new Error("systemOneConformance: expected usage accounting on done event");
   }
-
-  // 5. 401 and 422 mapping
-  {
-    const canary401 = "sk-bad-secret-401";
-    let attempts401 = 0;
-    const fetch401 = (async () => {
-      attempts401++;
-      return new Response(JSON.stringify({ error: { code: "invalid_api_key", message: `bad key ${canary401}` } }), {
-        status: 401,
-        headers: { "content-type": "application/json" },
-      });
-    }) as unknown as typeof fetch;
-    const events401 = await collectProviderEvents(options.factory(fetch401, { apiKey: async () => canary401 }), baseRequest);
-    if (attempts401 !== 1) throw new Error(`systemOneConformance: 401 must not be retried, attempts: ${attempts401}`);
-    const term401 = events401.at(-1);
-    if (term401?.type !== "error" || !term401.error.message.includes("401")) {
-      throw new Error("systemOneConformance: 401 response must yield error event mentioning 401");
-    }
-    if (term401.error.message.includes(canary401)) {
-      throw new Error("systemOneConformance: 401 error message must redact API key");
-    }
-    assertNoSecretLeak(events401, [canary401]);
-
-    let attempts422 = 0;
-    const detail422 = "questions.verdict.criteria: expected at least 2 options";
-    const fetch422 = (async () => {
-      attempts422++;
-      return new Response(JSON.stringify({ error: { code: "invalid_request", message: detail422 } }), {
-        status: 422,
-        headers: { "content-type": "application/json" },
-      });
-    }) as unknown as typeof fetch;
-    const events422 = await collectProviderEvents(options.factory(fetch422), baseRequest);
-    if (attempts422 !== 1) throw new Error(`systemOneConformance: 422 must not be retried, attempts: ${attempts422}`);
-    const term422 = events422.at(-1);
-    if (term422?.type !== "error" || !term422.error.message.includes("expected at least 2 options")) {
-      throw new Error("systemOneConformance: 422 response must surface field detail in error event");
-    }
-    scenarios.push({ name: "error-mapping-401-422", ok: true });
+  assertNoSecretLeak(events, [canaryKey]);
+  if (ctx.options.keyRequired !== false && sentAuth !== `Bearer ${canaryKey}`) {
+    throw new Error(`systemOneConformance: expected Bearer authorization header with key, got ${sentAuth}`);
   }
+  return [{ name: "schema-valid-rendering", ok: true, events }];
+}
+
+async function systemOneValidatesBooleanThreshold(ctx: SystemOneContext): Promise<readonly SystemOneConformanceScenarioResult[]> {
+  const withThreshold = (threshold: number): ProviderRequest => ({
+    ...ctx.baseRequest,
+    options: { ...ctx.baseRequest.options, compat: { boolean_threshold: threshold } },
+  });
+  // Out of range fails before fetch
+  for (const badThreshold of [1.5, -0.1]) {
+    await assertRejectedBeforeFetch(ctx, withThreshold(badThreshold), "boolean_threshold", {
+      fetched: "out-of-range boolean_threshold must fail before fetch",
+      event: "expected boolean_threshold error event",
+    });
+  }
+  // In-range threshold behavior (0.6 probability vs 0.9 threshold and 0.5 threshold)
+  const thresholdResponse = {
+    model: `${ctx.probe.id}-model`,
+    answers: { verdict: { type: "choice", choice: "ask" }, irreversible: { type: "noul", noul: 0.6 } },
+    usage: { input_tokens: 10, output_tokens: 0 },
+  };
+  const makeThresholdFetch = () => (async () => jsonResponse(thresholdResponse)) as unknown as typeof fetch;
+  const highEvents = await collectProviderEvents(ctx.options.factory(makeThresholdFetch()), withThreshold(0.9));
+  const lowEvents = await collectProviderEvents(ctx.options.factory(makeThresholdFetch()), withThreshold(0.5));
+  const highParsed = JSON.parse(firstTextDelta(highEvents) ?? "{}");
+  const lowParsed = JSON.parse(firstTextDelta(lowEvents) ?? "{}");
+  if (highParsed.irreversible !== false) {
+    throw new Error(`systemOneConformance: 0.6 noul under 0.9 threshold should be false, got ${highParsed.irreversible}`);
+  }
+  if (lowParsed.irreversible !== true) {
+    throw new Error(`systemOneConformance: 0.6 noul under 0.5 threshold should be true, got ${lowParsed.irreversible}`);
+  }
+  return [{ name: "boolean-threshold-validation", ok: true }];
+}
+
+async function systemOneMapsStatus401And422(ctx: SystemOneContext): Promise<readonly SystemOneConformanceScenarioResult[]> {
+  const canary401 = "sk-bad-secret-401";
+  let attempts401 = 0;
+  const fetch401 = (async () => {
+    attempts401++;
+    return jsonResponse({ error: { code: "invalid_api_key", message: `bad key ${canary401}` } }, 401);
+  }) as unknown as typeof fetch;
+  const events401 = await collectProviderEvents(ctx.options.factory(fetch401, { apiKey: async () => canary401 }), ctx.baseRequest);
+  if (attempts401 !== 1) throw new Error(`systemOneConformance: 401 must not be retried, attempts: ${attempts401}`);
+  const term401 = events401.at(-1);
+  if (term401?.type !== "error" || !term401.error.message.includes("401")) {
+    throw new Error("systemOneConformance: 401 response must yield error event mentioning 401");
+  }
+  if (term401.error.message.includes(canary401)) {
+    throw new Error("systemOneConformance: 401 error message must redact API key");
+  }
+  assertNoSecretLeak(events401, [canary401]);
+
+  let attempts422 = 0;
+  const detail422 = "questions.verdict.criteria: expected at least 2 options";
+  const fetch422 = (async () => {
+    attempts422++;
+    return jsonResponse({ error: { code: "invalid_request", message: detail422 } }, 422);
+  }) as unknown as typeof fetch;
+  const events422 = await collectProviderEvents(ctx.options.factory(fetch422), ctx.baseRequest);
+  if (attempts422 !== 1) throw new Error(`systemOneConformance: 422 must not be retried, attempts: ${attempts422}`);
+  const term422 = events422.at(-1);
+  if (term422?.type !== "error" || !term422.error.message.includes("expected at least 2 options")) {
+    throw new Error("systemOneConformance: 422 response must surface field detail in error event");
+  }
+  return [{ name: "error-mapping-401-422", ok: true }];
+}
+
+async function systemOneRejectsMalformedSuccess(ctx: SystemOneContext): Promise<readonly SystemOneConformanceScenarioResult[]> {
   for (const badAnswer of [
     { type: "choice", choice: "ask", confidence: 2 },
     { type: "choice", choice: "ask", probabilities: { ask: -1 } },
     { type: "choice", choice: 123 },
   ]) {
-    const malformedFetch = (async () =>
-      new Response(JSON.stringify({ ...OK_RESPONSE, answers: { verdict: badAnswer } }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      })) as unknown as typeof fetch;
-    const events = await collectProviderEvents(options.factory(malformedFetch), baseRequest);
+    const malformedFetch = (async () => jsonResponse({ ...ctx.okResponse, answers: { verdict: badAnswer } })) as unknown as typeof fetch;
+    const events = await collectProviderEvents(ctx.options.factory(malformedFetch), ctx.baseRequest);
     const term = events.at(-1);
     if (term?.type !== "error" || events.some((e) => e.type === "done" || e.type === "content_delta")) {
       throw new Error("systemOneConformance: malformed success must yield error event and no decision");
     }
   }
-  scenarios.push({ name: "malformed-success-rejected", ok: true });
+  return [{ name: "malformed-success-rejected", ok: true }];
+}
 
-  // 7. Credential resolution once per request and no secret leak
-  {
-    let resolutions = 0;
-    const secret = "rotating-systemone-conformance-credential";
-    const keySource: SecretSource = async () => {
-      resolutions++;
-      return secret;
-    };
-    const failingFetch = (async (_input: unknown, init?: RequestInit) => {
-      const auth = new Headers(init?.headers).get("authorization");
-      if (auth !== `Bearer ${secret}`) {
-        throw new Error(`systemOneConformance: expected Bearer ${secret}, got ${auth}`);
-      }
-      throw new Error(`transport failed with ${secret}`);
-    }) as unknown as typeof fetch;
-    const events = await collectProviderEvents(options.factory(failingFetch, { apiKey: keySource }), baseRequest);
-    if (resolutions !== 1) {
-      throw new Error(`systemOneConformance: credential must resolve once per request, resolved ${resolutions} times`);
+async function systemOneResolvesCredentialOnce(ctx: SystemOneContext): Promise<readonly SystemOneConformanceScenarioResult[]> {
+  let resolutions = 0;
+  const secret = "rotating-systemone-conformance-credential";
+  const keySource: SecretSource = async () => {
+    resolutions++;
+    return secret;
+  };
+  const failingFetch = (async (_input: unknown, init?: RequestInit) => {
+    const auth = new Headers(init?.headers).get("authorization");
+    if (auth !== `Bearer ${secret}`) {
+      throw new Error(`systemOneConformance: expected Bearer ${secret}, got ${auth}`);
     }
-    const term = events.at(-1);
-    if (term?.type !== "error") {
-      throw new Error("systemOneConformance: expected error event on transport failure");
-    }
-    assertNoSecretLeak(events, [secret]);
-    scenarios.push({ name: "credential-resolution-once-and-redacted", ok: true });
+    throw new Error(`transport failed with ${secret}`);
+  }) as unknown as typeof fetch;
+  const events = await collectProviderEvents(ctx.options.factory(failingFetch, { apiKey: keySource }), ctx.baseRequest);
+  if (resolutions !== 1) {
+    throw new Error(`systemOneConformance: credential must resolve once per request, resolved ${resolutions} times`);
   }
-
-  // 8. Key policy: anonymous keyless when keyRequired === false
-  if (options.keyRequired === false) {
-    let capturedAuth: string | null = null;
-    const fake = (async (_input: unknown, init?: RequestInit) => {
-      capturedAuth = new Headers(init?.headers).get("authorization");
-      return new Response(JSON.stringify(OK_RESPONSE), { status: 200, headers: { "content-type": "application/json" } });
-    }) as unknown as typeof fetch;
-    await collectProviderEvents(options.factory(fake), baseRequest);
-    if (capturedAuth !== null) {
-      throw new Error(`systemOneConformance: keyRequired: false must send no authorization header without a key, got ${capturedAuth}`);
-    }
-    scenarios.push({ name: "keyless-sends-no-auth", ok: true });
+  if (events.at(-1)?.type !== "error") {
+    throw new Error("systemOneConformance: expected error event on transport failure");
   }
-  await assertAbortIsObserved({ provider: options.factory(), request: baseRequest });
-  scenarios.push({ name: "abort-observed", ok: true });
+  assertNoSecretLeak(events, [secret]);
+  return [{ name: "credential-resolution-once-and-redacted", ok: true }];
+}
 
-  // 10. decisions(): raw answers, images, custom path, error mapping, credential resolution
-  {
-    if (!probe.decisions) throw new Error("systemOneConformance: provider must expose decisions()");
+/** Key policy: a provider built with `keyRequired: false` and no key sends no authorization header. */
+async function systemOneKeylessSendsNoAuth(ctx: SystemOneContext): Promise<readonly SystemOneConformanceScenarioResult[]> {
+  if (ctx.options.keyRequired !== false) return [];
+  let capturedAuth: string | null = null;
+  const fake = (async (_input: unknown, init?: RequestInit) => {
+    capturedAuth = new Headers(init?.headers).get("authorization");
+    return jsonResponse(ctx.okResponse);
+  }) as unknown as typeof fetch;
+  await collectProviderEvents(ctx.options.factory(fake), ctx.baseRequest);
+  if (capturedAuth !== null) {
+    throw new Error(`systemOneConformance: keyRequired: false must send no authorization header without a key, got ${capturedAuth}`);
+  }
+  return [{ name: "keyless-sends-no-auth", ok: true }];
+}
 
-    const decideResponse = {
-      model: `${probe.id}-checkpoint`,
+async function systemOneObservesAbort(ctx: SystemOneContext): Promise<readonly SystemOneConformanceScenarioResult[]> {
+  await assertAbortIsObserved({ provider: ctx.options.factory(), request: ctx.baseRequest });
+  return [{ name: "abort-observed", ok: true }];
+}
+
+const DECIDE_QUESTIONS = {
+  urgent: { type: "noul", instructions: "Is the customer blocked right now?" },
+  team: { type: "choice", instructions: "Which team owns this?", criteria: { billing: null, shipping: null } },
+  severity: { type: "score", instructions: "How severe is it?", criteria: ["low", "medium", "high"] },
+} as const;
+
+interface DecideFixture {
+  readonly ctx: SystemOneContext;
+  readonly response: { readonly answers: JsonObject } & JsonObject;
+  readonly decideRequest: { readonly model: string; readonly state: string; readonly questions: typeof DECIDE_QUESTIONS };
+}
+
+/** decisions(): raw answers, images, custom path, error mapping, credential resolution. */
+async function systemOneDecisions(ctx: SystemOneContext): Promise<readonly SystemOneConformanceScenarioResult[]> {
+  if (!ctx.probe.decisions) throw new Error("systemOneConformance: provider must expose decisions()");
+  const fixture: DecideFixture = {
+    ctx,
+    response: {
+      model: `${ctx.probe.id}-checkpoint`,
       answers: {
         urgent: { type: "noul", noul: 0.93 },
         team: { type: "choice", choice: "billing", probabilities: { billing: 0.71, shipping: 0.29 }, confidence: 0.71 },
@@ -1288,199 +1323,206 @@ export async function systemOneConformance(options: SystemOneConformanceOptions)
         },
       },
       usage: { input_tokens: 64, output_tokens: 0 },
-    } as const;
-    const questions = {
-      urgent: { type: "noul", instructions: "Is the customer blocked right now?" },
-      team: { type: "choice", instructions: "Which team owns this?", criteria: { billing: null, shipping: null } },
-      severity: { type: "score", instructions: "How severe is it?", criteria: ["low", "medium", "high"] },
-    } as const;
+    },
+    decideRequest: { model: ctx.modelConfig.model, state: "ticket", questions: DECIDE_QUESTIONS },
+  };
+  await assertDecideReturnsRawAnswers(fixture);
+  await assertDecideImagePolicy(fixture);
+  await assertDecideCustomPath(fixture);
+  await assertDecideStatusMapping(fixture);
+  await assertDecideCredentialOnce(fixture);
+  return [{ name: "decisions-raw-answers-images-path-and-errors", ok: true }];
+}
 
-    // Raw answers, probabilities intact, and no images key on a text-only body.
-    let decideBody: Record<string, unknown> | undefined;
-    const decideFetch = (async (_input: unknown, init?: RequestInit) => {
-      decideBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
-      return new Response(JSON.stringify(decideResponse), { status: 200, headers: { "content-type": "application/json" } });
-    }) as unknown as typeof fetch;
-    const adapter = options.factory(decideFetch).decisions!();
-    const result = await adapter.decide({ model: modelConfig.model, state: "ticket", questions });
-    if (JSON.stringify(result.answers) !== JSON.stringify(decideResponse.answers)) {
-      throw new Error("systemOneConformance: decisions() must return raw answers with probabilities and confidence intact");
-    }
-    if (result.usage?.inputTokens !== 64 || !(typeof result.timingMs === "number" && result.timingMs >= 0)) {
-      throw new Error("systemOneConformance: decisions() must map usage and timing");
-    }
-    const rawBody = await (async () => {
-      await adapter.decide({ model: modelConfig.model, state: "ticket", questions });
-      return decideBody;
-    })();
-    if (!rawBody || "images" in rawBody) throw new Error("systemOneConformance: decisions() must omit an empty images field");
+/** Raw answers, probabilities intact, and no images key on a text-only body. */
+async function assertDecideReturnsRawAnswers({ ctx, response, decideRequest }: DecideFixture): Promise<void> {
+  let decideBody: Record<string, unknown> | undefined;
+  const decideFetch = (async (_input: unknown, init?: RequestInit) => {
+    decideBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return jsonResponse(response);
+  }) as unknown as typeof fetch;
+  const adapter = ctx.options.factory(decideFetch).decisions!();
+  const result = await adapter.decide(decideRequest);
+  if (JSON.stringify(result.answers) !== JSON.stringify(response.answers)) {
+    throw new Error("systemOneConformance: decisions() must return raw answers with probabilities and confidence intact");
+  }
+  if (result.usage?.inputTokens !== 64 || !(typeof result.timingMs === "number" && result.timingMs >= 0)) {
+    throw new Error("systemOneConformance: decisions() must map usage and timing");
+  }
+  await adapter.decide(decideRequest);
+  const rawBody = decideBody as Record<string, unknown> | undefined;
+  if (!rawBody || "images" in rawBody) throw new Error("systemOneConformance: decisions() must omit an empty images field");
+}
 
-    // Image input: sent only to a model whose capabilities declare it; rejected before fetch otherwise.
-    const declaredInput = modelConfig.capabilities?.input;
-    const image = "data:image/png;base64,iVBORw0KGgo=";
-    let imageFetchCalls = 0;
-    const imageFetch = (async (_input: unknown, init?: RequestInit) => {
-      imageFetchCalls++;
-      decideBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
-      return new Response(JSON.stringify(decideResponse), { status: 200, headers: { "content-type": "application/json" } });
-    }) as unknown as typeof fetch;
-    const imageAdapter = options.factory(imageFetch).decisions!();
-    const textOnly = declaredInput !== undefined && !declaredInput.includes("image");
-    if (textOnly) {
-      let rejected: unknown;
-      try {
-        await imageAdapter.decide({ model: modelConfig.model, state: "ticket", questions, images: [image] });
-      } catch (error) {
-        rejected = error;
-      }
-      if (!(rejected instanceof DecisionsError) || rejected.code !== "invalid_request") {
-        throw new Error("systemOneConformance: images to a text-only model must reject with DecisionsError(invalid_request)");
-      }
-      if (imageFetchCalls !== 0) throw new Error("systemOneConformance: text-only image rejection must happen before fetch");
-    } else {
-      await imageAdapter.decide({ model: modelConfig.model, state: "ticket", questions, images: [image] });
-      if (!Array.isArray(decideBody?.images) || (decideBody!.images as string[])[0] !== image) {
-        throw new Error("systemOneConformance: an image-capable or unknown model must forward images as data URLs");
-      }
+/** Image input: sent only to a model whose capabilities declare it; rejected before fetch otherwise. */
+async function assertDecideImagePolicy({ ctx, response, decideRequest }: DecideFixture): Promise<void> {
+  const declaredInput = ctx.modelConfig.capabilities?.input;
+  const image = "data:image/png;base64,iVBORw0KGgo=";
+  let imageFetchCalls = 0;
+  let decideBody: Record<string, unknown> | undefined;
+  const imageFetch = (async (_input: unknown, init?: RequestInit) => {
+    imageFetchCalls++;
+    decideBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return jsonResponse(response);
+  }) as unknown as typeof fetch;
+  const imageAdapter = ctx.options.factory(imageFetch).decisions!();
+  const textOnly = declaredInput !== undefined && !declaredInput.includes("image");
+  if (!textOnly) {
+    await imageAdapter.decide({ ...decideRequest, images: [image] });
+    const sent = (decideBody as Record<string, unknown> | undefined)?.images;
+    if (!Array.isArray(sent) || sent[0] !== image) {
+      throw new Error("systemOneConformance: an image-capable or unknown model must forward images as data URLs");
     }
+    return;
+  }
+  let rejected: unknown;
+  try {
+    await imageAdapter.decide({ ...decideRequest, images: [image] });
+  } catch (error) {
+    rejected = error;
+  }
+  if (!(rejected instanceof DecisionsError) || rejected.code !== "invalid_request") {
+    throw new Error("systemOneConformance: images to a text-only model must reject with DecisionsError(invalid_request)");
+  }
+  if (imageFetchCalls !== 0) throw new Error("systemOneConformance: text-only image rejection must happen before fetch");
+}
 
-    // Custom path is honored; a relative path is a construction error.
-    let customUrl: string | undefined;
-    const customFetch = (async (input: unknown) => {
-      customUrl = String(input);
-      return new Response(JSON.stringify(decideResponse), { status: 200, headers: { "content-type": "application/json" } });
+/** Custom path is honored; a relative path is a construction error. */
+async function assertDecideCustomPath({ ctx, response, decideRequest }: DecideFixture): Promise<void> {
+  let customUrl: string | undefined;
+  const customFetch = (async (input: unknown) => {
+    customUrl = String(input);
+    return jsonResponse(response);
+  }) as unknown as typeof fetch;
+  const customPath = "/providers/microsoft/v1/systemone";
+  const customAdapter = ctx.options.factory(customFetch, { path: customPath }).decisions?.();
+  await customAdapter!.decide(decideRequest);
+  const sentUrl = customUrl as string | undefined;
+  if (!sentUrl?.endsWith(customPath)) {
+    throw new Error(`systemOneConformance: custom path not honored, url was ${sentUrl}`);
+  }
+  let pathRejected = false;
+  try {
+    ctx.options.factory(undefined, { path: "v1/systemone" });
+  } catch {
+    pathRejected = true;
+  }
+  if (!pathRejected) throw new Error("systemOneConformance: a path without a leading slash must fail at construction");
+}
+
+/** 401/422 map to DecisionsError(invalid_request) and never retry or leak. */
+async function assertDecideStatusMapping({ ctx, decideRequest }: DecideFixture): Promise<void> {
+  for (const status of [401, 422] as const) {
+    const canary = `sk-decide-${status}-secret`;
+    let attempts = 0;
+    const failingFetch = (async () => {
+      attempts++;
+      return jsonResponse({ error: { code: "invalid_request", message: `rejected ${canary}` } }, status);
     }) as unknown as typeof fetch;
-    const customPath = "/providers/microsoft/v1/systemone";
-    const customAdapter = options.factory(customFetch, { path: customPath }).decisions?.();
-    await customAdapter!.decide({ model: modelConfig.model, state: "ticket", questions });
-    if (!customUrl?.endsWith(customPath)) {
-      throw new Error(`systemOneConformance: custom path not honored, url was ${customUrl}`);
-    }
-    let pathRejected = false;
+    const failingAdapter = ctx.options.factory(failingFetch, { apiKey: async () => canary }).decisions?.();
+    let mapped: unknown;
     try {
-      options.factory(undefined, { path: "v1/systemone" });
-    } catch {
-      pathRejected = true;
-    }
-    if (!pathRejected) throw new Error("systemOneConformance: a path without a leading slash must fail at construction");
-
-    // 401/422 map to DecisionsError(invalid_request) and never retry or leak.
-    for (const status of [401, 422] as const) {
-      const canary = `sk-decide-${status}-secret`;
-      let attempts = 0;
-      const failingFetch = (async () => {
-        attempts++;
-        return new Response(JSON.stringify({ error: { code: "invalid_request", message: `rejected ${canary}` } }), {
-          status,
-          headers: { "content-type": "application/json" },
-        });
-      }) as unknown as typeof fetch;
-      const failingAdapter = options.factory(failingFetch, { apiKey: async () => canary }).decisions?.();
-      let mapped: unknown;
-      try {
-        await failingAdapter!.decide({ model: modelConfig.model, state: "ticket", questions });
-      } catch (error) {
-        mapped = error;
-      }
-      if (!(mapped instanceof DecisionsError) || mapped.code !== "invalid_request") {
-        throw new Error(`systemOneConformance: ${status} must map to DecisionsError(invalid_request)`);
-      }
-      if (attempts !== 1) throw new Error(`systemOneConformance: ${status} must not be retried, attempts: ${attempts}`);
-      if (mapped.message.includes(canary)) throw new Error(`systemOneConformance: ${status} decide error must redact the key`);
-    }
-
-    // Credential resolves once per decide, and a transport failure carries no secret.
-    let resolutions = 0;
-    const secret = "rotating-decide-credential";
-    const keySource: SecretSource = async () => {
-      resolutions++;
-      return secret;
-    };
-    const throwingFetch = (async (_input: unknown, init?: RequestInit) => {
-      const auth = new Headers(init?.headers).get("authorization");
-      if (auth !== `Bearer ${secret}`) throw new Error(`systemOneConformance: expected Bearer secret, got ${auth}`);
-      throw new Error(`transport failed with ${secret}`);
-    }) as unknown as typeof fetch;
-    const throwingAdapter = options.factory(throwingFetch, { apiKey: keySource }).decisions?.();
-    let transportError: unknown;
-    try {
-      await throwingAdapter!.decide({ model: modelConfig.model, state: "ticket", questions });
+      await failingAdapter!.decide(decideRequest);
     } catch (error) {
-      transportError = error;
+      mapped = error;
     }
-    if (resolutions !== 1) throw new Error(`systemOneConformance: decide must resolve the credential once, resolved ${resolutions}`);
-    if (!(transportError instanceof DecisionsError) || transportError.message.includes(secret)) {
-      throw new Error("systemOneConformance: decide transport failure must be a DecisionsError with the key redacted");
+    if (!(mapped instanceof DecisionsError) || mapped.code !== "invalid_request") {
+      throw new Error(`systemOneConformance: ${status} must map to DecisionsError(invalid_request)`);
     }
-    scenarios.push({ name: "decisions-raw-answers-images-path-and-errors", ok: true });
+    if (attempts !== 1) throw new Error(`systemOneConformance: ${status} must not be retried, attempts: ${attempts}`);
+    if (mapped.message.includes(canary)) throw new Error(`systemOneConformance: ${status} decide error must redact the key`);
   }
+}
 
-  // 11. Wire recordings replay
-  if (options.recordings) {
-    const recordingsDir = options.recordings instanceof URL ? fileURLToPath(options.recordings) : resolve(String(options.recordings));
-    if (existsSync(recordingsDir)) {
-      const files = findJsonFiles(recordingsDir);
-      for (const file of files) {
-        const scenarioName = basename(file, ".json");
-        const raw = readFileSync(file, "utf8");
-        const parsed = JSON.parse(raw);
-        const exchanges: RecordedExchange[] = Array.isArray(parsed)
-          ? parsed
-          : parsed && typeof parsed === "object" && "responseBody" in parsed
-            ? [parsed as RecordedExchange]
-            : [];
-        if (exchanges.length === 0) continue;
+/** Credential resolves once per decide, and a transport failure carries no secret. */
+async function assertDecideCredentialOnce({ ctx, decideRequest }: DecideFixture): Promise<void> {
+  let resolutions = 0;
+  const secret = "rotating-decide-credential";
+  const keySource: SecretSource = async () => {
+    resolutions++;
+    return secret;
+  };
+  const throwingFetch = (async (_input: unknown, init?: RequestInit) => {
+    const auth = new Headers(init?.headers).get("authorization");
+    if (auth !== `Bearer ${secret}`) throw new Error(`systemOneConformance: expected Bearer secret, got ${auth}`);
+    throw new Error(`transport failed with ${secret}`);
+  }) as unknown as typeof fetch;
+  const throwingAdapter = ctx.options.factory(throwingFetch, { apiKey: keySource }).decisions?.();
+  let transportError: unknown;
+  try {
+    await throwingAdapter!.decide(decideRequest);
+  } catch (error) {
+    transportError = error;
+  }
+  if (resolutions !== 1) throw new Error(`systemOneConformance: decide must resolve the credential once, resolved ${resolutions}`);
+  if (!(transportError instanceof DecisionsError) || transportError.message.includes(secret)) {
+    throw new Error("systemOneConformance: decide transport failure must be a DecisionsError with the key redacted");
+  }
+}
 
-        let requestForScenario: ProviderRequest;
-        if (parsed.request) {
-          requestForScenario = {
-            ...parsed.request,
-            model: {
-              ...modelConfig,
-              ...parsed.request.model,
-              capabilities: parsed.request.model?.capabilities ?? modelConfig.capabilities,
-            },
-          };
-        } else {
-          requestForScenario = baseRequest;
-        }
+/** Wire recordings replay: one scenario per recording file, in file order. */
+async function systemOneReplaysRecordings(ctx: SystemOneContext): Promise<readonly SystemOneConformanceScenarioResult[]> {
+  const { recordings } = ctx.options;
+  if (!recordings) return [];
+  const recordingsDir = recordings instanceof URL ? fileURLToPath(recordings) : resolve(String(recordings));
+  if (!existsSync(recordingsDir)) return [];
+  const scenarios: SystemOneConformanceScenarioResult[] = [];
+  for (const file of findJsonFiles(recordingsDir)) {
+    const scenario = await replaySystemOneRecording(ctx, file);
+    if (scenario) scenarios.push(scenario);
+  }
+  return scenarios;
+}
 
-        const replay = replayFetch(exchanges);
-        const provider = options.factory(replay as unknown as typeof fetch, { apiKey: async () => "conformance-wire-key" });
+async function replaySystemOneRecording(ctx: SystemOneContext, file: string): Promise<SystemOneConformanceScenarioResult | undefined> {
+  const scenarioName = basename(file, ".json");
+  const parsed = JSON.parse(readFileSync(file, "utf8"));
+  const exchanges: RecordedExchange[] = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === "object" && "responseBody" in parsed
+      ? [parsed as RecordedExchange]
+      : [];
+  if (exchanges.length === 0) return undefined;
 
-        const events = await collectProviderEvents(provider, requestForScenario);
-        const terminal = events.at(-1);
-        if (!terminal || (terminal.type !== "done" && terminal.type !== "error")) {
-          throw new Error(`systemOneConformance: recorded scenario "${scenarioName}" must end with done or error`);
-        }
-        if (exchanges[0]?.status && exchanges[0].status >= 400) {
-          if (terminal.type !== "error") {
-            throw new Error(
-              `systemOneConformance: recorded scenario "${scenarioName}" expected error event for status ${exchanges[0].status}`,
-            );
-          }
-        } else {
-          if (terminal.type !== "done") {
-            throw new Error(
-              `systemOneConformance: recorded scenario "${scenarioName}" expected done event, got ${terminal.type}${
-                terminal.type === "error" ? `: ${terminal.error.message}` : ""
-              }`,
-            );
-          }
-        }
-        assertNoSecretLeak(events, ["conformance-wire-key"]);
-        scenarios.push({ name: `wire:${scenarioName}`, ok: true, events });
+  const requestForScenario: ProviderRequest = parsed.request
+    ? {
+        ...parsed.request,
+        model: {
+          ...ctx.modelConfig,
+          ...parsed.request.model,
+          capabilities: parsed.request.model?.capabilities ?? ctx.modelConfig.capabilities,
+        },
       }
-    }
+    : ctx.baseRequest;
+  const replay = replayFetch(exchanges);
+  const provider = ctx.options.factory(replay as unknown as typeof fetch, { apiKey: async () => "conformance-wire-key" });
+  const events = await collectProviderEvents(provider, requestForScenario);
+  const terminal = events.at(-1);
+  if (!terminal || (terminal.type !== "done" && terminal.type !== "error")) {
+    throw new Error(`systemOneConformance: recorded scenario "${scenarioName}" must end with done or error`);
   }
+  const status = exchanges[0]?.status;
+  if (status && status >= 400) {
+    if (terminal.type !== "error") {
+      throw new Error(`systemOneConformance: recorded scenario "${scenarioName}" expected error event for status ${status}`);
+    }
+  } else if (terminal.type !== "done") {
+    throw new Error(
+      `systemOneConformance: recorded scenario "${scenarioName}" expected done event, got ${terminal.type}${
+        terminal.type === "error" ? `: ${terminal.error.message}` : ""
+      }`,
+    );
+  }
+  assertNoSecretLeak(events, ["conformance-wire-key"]);
+  return { name: `wire:${scenarioName}`, ok: true, events };
+}
 
-  // Stalled transport: connect and idle timeouts fail the decision call as transient ETIMEDOUT.
+/** Stalled transport: connect and idle timeouts fail the decision call as transient ETIMEDOUT. */
+async function systemOneStalledStream(ctx: SystemOneContext): Promise<readonly SystemOneConformanceScenarioResult[]> {
   await assertStalledStreamTimesOut(
-    (fetchImpl) => options.factory(fetchImpl, { apiKey: async () => "conformance-stall-key", fetch: fetchImpl }),
-    baseRequest,
+    (fetchImpl) => ctx.options.factory(fetchImpl, { apiKey: async () => "conformance-stall-key", fetch: fetchImpl }),
+    ctx.baseRequest,
     "application/json",
   );
-  scenarios.push({ name: "stalled-stream", ok: true });
-
-  return { ok: true, scenarios };
+  return [{ name: "stalled-stream", ok: true }];
 }

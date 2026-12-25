@@ -1,10 +1,12 @@
 import type { Message, SessionEntry, ToolCallContent, ToolEffectKey, ToolEffectRecord, ToolResult } from "../contracts.js";
 import { toToolResultMessage } from "../input.js";
+import { capToolResult, isResultRef } from "../tool-result-cap.js";
 import { deriveToolEffectKey, toolEffectArgumentsHash } from "../tool-effects.js";
 import { interruptedResult } from "./history-repair.js";
 import type { RunStateBounds, StoredAgentRunState } from "../agent-run-state.js";
 import { parseRunCheckpoint } from "./session/persist.js";
 import type { SessionHost } from "./session/types.js";
+import { ignore } from "../util/ignore.js";
 
 /** The `error.code` of a settled result whose durable effect was dispatched but never recorded. */
 export const TOOL_CALL_OUTCOME_UNKNOWN = "tool_call_outcome_unknown";
@@ -89,6 +91,17 @@ function failedResult(call: ToolCallContent, record: ToolEffectRecord): ToolResu
   };
 }
 
+/** The recorded result of a completed effect, or its stored copy, bounded by this run's cap. */
+async function completedResult(session: SessionHost, call: ToolCallContent, record: ToolEffectRecord): Promise<ToolResult | undefined> {
+  const run = session.runScope;
+  if (record.result) {
+    const result = { ...record.result, toolCallId: call.id, name: call.name };
+    return capToolResult(result, { maxBytes: run?.limits.limits.maxToolResultBytes, redactor: run?.redactor });
+  }
+  if (!isResultRef(record.resultRef)) return undefined;
+  return run?.toolResultOffload?.replay(record.resultRef, call).catch(ignore("an unreadable result leaves the outcome unknown"));
+}
+
 /**
  * Settle one interrupted call from the run's effect store. The key uses the call's own entry run id,
  * because the effect key includes the run that dispatched it. Nothing is re-dispatched.
@@ -122,7 +135,7 @@ async function settleCall(session: SessionHost, runId: string, call: ToolCallCon
   if (!record) return interruptedResult(call);
   switch (record.status) {
     case "completed":
-      return record.result ? { ...record.result, toolCallId: call.id, name: call.name } : outcomeUnknownResult(call);
+      return (await completedResult(session, call, record)) ?? outcomeUnknownResult(call);
     case "dispatched":
       if (record.claimToken) {
         await store
@@ -132,8 +145,7 @@ async function settleCall(session: SessionHost, runId: string, call: ToolCallCon
             expectedVersion: record.version,
             failure: { code: "ERR_PRISM_TOOL_EFFECT_INTERRUPTED" },
           })
-          // A version conflict means another writer moved it; the outcome is still unknown to this run.
-          .catch(() => undefined);
+          .catch(ignore("a version conflict means another writer moved it; the outcome is still unknown to this run"));
       }
       return outcomeUnknownResult(call);
     case "unknown":

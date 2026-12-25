@@ -30,6 +30,7 @@ import type {
   RunLimitBreach,
   RunLimits,
   SystemPromptConfig,
+  ToolBudget,
   ToolCallAuthority,
   ToolCallContent,
   TurnBudgets,
@@ -54,7 +55,15 @@ export type ProviderEvent =
   | { readonly type: "tool_call"; readonly call: ToolCallContent }
   | { readonly type: "usage"; readonly usage: Usage }
   | { readonly type: "continuation_required"; readonly cursor: string; readonly reason?: string }
-  | { readonly type: "done"; readonly usage?: Usage; readonly stopReason?: ProviderStopReason }
+  | {
+      readonly type: "done";
+      readonly usage?: Usage;
+      readonly stopReason?: ProviderStopReason;
+      /** Metadata read from the response headers (`RoutedProviderOptions.onResponse`). */
+      readonly response?: JsonObject;
+      /** The model id the response body names; absent when it names none. */
+      readonly responseModel?: string;
+    }
   | { readonly type: "error"; readonly error: ErrorInfo };
 
 /** Provider-input ordering. `"cache_aware"` (stable instructions, attachments, summaries, history, tool results, then input) is the only layout. */
@@ -84,6 +93,11 @@ export interface RunOptions {
   readonly compaction?: false | CompactionOptions;
   readonly retry?: false | RetryOptions;
   readonly metadata?: Readonly<Record<string, unknown>>;
+  /**
+   * Host trace id for the run (1-128 printable ASCII characters). Absent, the run inherits its `chargeTo` ancestor's
+   * active trace id, keeps a resumed/continued run's stored trace id, or generates a W3C-shaped 32-hex id.
+   */
+  readonly traceId?: string;
   /**
    * Whether this run may ask the host a question (roadmap §2.4). Defaults to `true` when the agent
    * has a `HostUi`. `false` skips only the kernel ask confirm (`resolveAskDecisions`); the ask suspends
@@ -121,6 +135,8 @@ export interface RunOptions {
     readonly only?: readonly string[];
     /** Narrows `AgentConfig.tools.concurrency` for this run (integer 1–16); it cannot raise it. */
     readonly concurrency?: number;
+    /** Narrows `AgentConfig.tools.budgets` for this run; it cannot raise one. An unknown tool name rejects the run. */
+    readonly budgets?: Readonly<Record<string, ToolBudget>>;
   };
   /**
    * Narrows this run's skills to a subset of the agent's (after `requiresTools` filtering against the run's tools).
@@ -170,6 +186,11 @@ export interface ProviderTurnMetadata {
   readonly httpStatus?: number;
   readonly rateLimitRemaining?: number;
   readonly rateLimitResetMs?: number;
+  /** Metadata the provider read from the response headers (bounded, redacted); on `turn.completed` only. Its request id is
+   *  the provider's; `requestId` above is Prism's own. */
+  readonly response?: JsonObject;
+  /** The model id the response body named, which can differ from `model`; on `turn.completed` only. Absent when it named none. */
+  readonly responseModel?: string;
   /** Why the provider turn stopped (plan 087 T1); present on `turn.completed` only. */
   readonly stopReason?: ProviderStopReason;
   /** Effective budget state at turn end (plan 087 T1); present on `turn.completed` only. */
@@ -260,6 +281,8 @@ export type AgentEventPayload =
       readonly type: "run.started";
       readonly sessionId: string;
       readonly runId: string;
+      /** The run's trace id: host-supplied, inherited, stored, or generated. */
+      readonly traceId?: string;
       /** A durable resume of a suspended run, rather than a fresh run. */
       readonly resumed?: boolean;
       /** A `session.continue()` run: no new input, picking up a branch that stopped partway. */
@@ -486,8 +509,16 @@ export type AgentEventPayload =
  * One agent event. `origin` is set when the event did not come from this agent's own Prism
  * loop (driver-observed activity, forwarded subagent work). It never replaces the event's own
  * `sessionId`/`runId`.
+ *
+ * `seq` numbers the live events of one run from 1; it is present only when `runId` is nonempty and
+ * matches the live run. `seqFrom` marks a consumer-delivered merge/replacement: the result's `seq`
+ * is the newest absorbed event and `seqFrom` is the first absorbed event's number.
  */
-export type AgentEvent = AgentEventPayload & { readonly origin?: EventOrigin };
+export type AgentEvent = AgentEventPayload & {
+  readonly origin?: EventOrigin;
+  readonly seq?: number;
+  readonly seqFrom?: number;
+};
 
 export type AgentEventSourceErrorCode =
   | "ERR_PRISM_AGENT_EVENT_SOURCE_INPUT"
@@ -600,6 +631,11 @@ export interface ToolDefinition {
    * tool that ignores its signal keeps running unobserved. `limits.maxToolTimeMs` clamps it. Default: none.
    */
   readonly timeoutMs?: number;
+  /**
+   * How many calls of this tool may run in one run (positive safe integer). A further call is blocked with
+   * `error.code: "tool_budget_exhausted"` and the run goes on. `tools.budgets` can only lower it. Default: none.
+   */
+  readonly maxCallsPerRun?: number;
   /** Force any provider turn containing this tool to dispatch sequentially. */
   readonly exclusive?: boolean;
   /** Optional side-effect declaration. Omitted tools retain legacy unmanaged dispatch. */
@@ -687,6 +723,10 @@ export interface ToolEffectRecord extends OwnershipScope {
   readonly version: number;
   readonly claimToken?: string;
   readonly result?: ToolResult;
+  /**
+   * Where the result is when `result` is absent. The kernel writes `prism-result:<32 hex digits>`, a result its session
+   * store keeps, and replays it; any other form is the host's own and is not read.
+   */
   readonly resultRef?: string;
   readonly failure?: { readonly code: string; readonly reference?: string };
   readonly createdAt: string;
@@ -720,7 +760,7 @@ export interface ToolEffectStore {
   /**
    * Complete a dispatched effect. A store that refuses `result` for size (or because it is not JSON serializable)
    * throws `ToolEffectError("ERR_PRISM_TOOL_EFFECT_LIMIT")` before writing anything and leaves the claim valid,
-   * so the caller can complete again without a result.
+   * so the caller can complete again with `resultRef`, or with neither.
    */
   complete(input: ToolEffectTransition & { readonly result?: ToolResult; readonly resultRef?: string }): Promise<ToolEffectRecord>;
   fail(
@@ -755,6 +795,7 @@ export type RunStatus = "queued" | "running" | "suspended" | "denied" | "succeed
 export interface RunRecord extends OwnershipScope {
   readonly id: string;
   readonly sessionId: string;
+  readonly traceId?: string;
   readonly branchId?: string;
   readonly agentDefinitionId?: string;
   readonly agentDefinitionVersion?: string;
@@ -782,6 +823,7 @@ export interface AgentEventRecord extends OwnershipScope {
   readonly id: string;
   readonly sessionId: string;
   readonly runId?: string;
+  readonly traceId?: string;
   /** Durable sources allocate positive, strictly increasing per-run positions. */
   readonly sequence?: number;
   readonly entryId?: string;
@@ -856,6 +898,7 @@ export interface ToolCallRecord extends OwnershipScope {
   readonly id: string;
   readonly sessionId: string;
   readonly runId?: string;
+  readonly traceId?: string;
   readonly entryId?: string;
   readonly toolCallId: string;
   readonly name: string;
@@ -889,6 +932,7 @@ export interface UsageRecord extends OwnershipScope {
   readonly id: string;
   readonly sessionId: string;
   readonly runId?: string;
+  readonly traceId?: string;
   readonly entryId?: string;
   readonly scope: UsageScope;
   readonly turn?: number;
@@ -935,7 +979,8 @@ export interface ProviderTurnResult {
   /**
    * Provenance for turns that did not come from the provider (plan 096):
    * `{ deterministic: { middleware } }`. Copied onto the assistant `Message.metadata`, so it
-   * serializes with the transcript and survives replay. Absent for provider turns.
+   * serializes with the transcript and survives replay. A provider turn has it only when the provider refused:
+   * `{ refusal: true }`.
    */
   readonly metadata?: Readonly<Record<string, unknown>>;
 }

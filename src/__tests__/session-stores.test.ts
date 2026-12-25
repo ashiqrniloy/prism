@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
+import { isSessionAppendConflict } from "../contracts-core/session.js";
 import type { BranchReader, SessionEntry } from "../index.js";
 import {
   createAgent,
   createMemorySessionStore,
   createSessionEntry,
   getSessionBranchEntries,
-  isSessionAppendConflict,
   listSessionBranches,
   rebuildSessionContext,
   SESSION_APPEND_CONFLICT_CODE,

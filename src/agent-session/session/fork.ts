@@ -5,6 +5,7 @@ import type { CompactionEntryData, Session, SessionEntry, SessionForkOptions, Se
 import { AgentDisposedError } from "../../contracts.js";
 import { forkedEntryMetadata } from "../../session/fork-lineage.js";
 import { getSessionBranchEntries, rebuildSessionContext } from "../../session-stores.js";
+import { copyStoredResults, storedResultRefs } from "../../tool-result-offload.js";
 import { tryAgentRuntime } from "../create-agent.js";
 import { randomId } from "../helpers.js";
 import type { RuntimeAgentSession } from "../session.js";
@@ -39,6 +40,18 @@ export async function fork(session: RuntimeAgentSession, options: SessionForkOpt
   // Plan 230 Task 5: one atomic batch when the store has it; otherwise one append at a time, removing the partial copy on failure.
   if (session.store.appendMany) await session.store.appendMany(copied);
   else await appendForkEntries(session.store, id, copied);
+  try {
+    await copyStoredResults({
+      from: session.store,
+      to: session.store,
+      fromSessionId: session.id,
+      toSessionId: id,
+      refs: storedResultRefs(copied),
+      ownership: session.scope,
+    });
+  } catch (error) {
+    await failPartialFork(session.store, id, error, "copying its entries");
+  }
   const forked = new (session.constructor as typeof RuntimeAgentSession)({
     agent: session.agent,
     id,
@@ -96,13 +109,12 @@ async function appendForkEntries(store: SessionStore, sessionId: string, entries
     }
   } catch (error) {
     if (written === 0) throw error;
-    const removed = store.deleteSession ? await store.deleteSession(sessionId).catch(() => false) : false;
-    if (removed) throw error;
-    throw new Error(
-      `session fork failed after ${written} of ${entries.length} entries; partial session ${sessionId} was left in the store`,
-      {
-        cause: error,
-      },
-    );
+    await failPartialFork(store, sessionId, error, `${written} of ${entries.length} entries`);
   }
+}
+
+async function failPartialFork(store: SessionStore, sessionId: string, error: unknown, after: string): Promise<never> {
+  const removed = store.deleteSession ? await store.deleteSession(sessionId).catch(() => false) : false;
+  if (removed) throw error;
+  throw new Error(`session fork failed after ${after}; partial session ${sessionId} was left in the store`, { cause: error });
 }

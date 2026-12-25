@@ -1,17 +1,16 @@
 import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
+import { assertDecisionsSupported, modelSupportsDecisions } from "../contracts-core/decisions.js";
 import {
   assertDecisionRequest,
-  assertDecisionsSupported,
   createAgent,
   createSecretRedactor,
-  DecisionsError,
-  definePackage,
   type DecisionRequest,
+  DecisionsError,
   type DecisionsProvider,
+  definePackage,
   type LoopStrategy,
   type RunController,
-  modelSupportsDecisions,
 } from "../index.js";
 import { mockProvider } from "../testing/index.js";
 

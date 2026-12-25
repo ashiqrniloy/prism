@@ -60,6 +60,12 @@ export interface HookOptions {
   readonly id?: string;
   /** Transform hooks only: a throw emits `hook.error` and keeps the current value. */
   readonly onError?: "ignore";
+  /**
+   * Longest one call of this handler may take inside a run, in ms. The smaller of this and
+   * `limits.maxHookTimeMs` applies. A handler that takes longer counts as a throw with
+   * `HookError` code `ERR_PRISM_HOOK_TIMEOUT`. For an `around` hook, time spent in `next()` does not count.
+   */
+  readonly timeoutMs?: number;
 }
 
 export interface HookRegistrationInfo {
@@ -111,8 +117,23 @@ export type ToolCallDecision =
   | "allow"
   | { readonly deny: string }
   | { readonly ask: string }
+  /**
+   * Keep the call pending until this package stops holding it. No host answer releases it: a resumed
+   * allow fires `tool.call` again, and a reject denies the call.
+   */
+  | { readonly hold: string }
   | { readonly rewrite: JsonObject }
   | { readonly respond: ToolResult };
+
+/** Kernel-internal: a combined `{ hold }`. `heldBy` comes from the registrar owners, never from a handler. */
+export interface HeldToolCall {
+  readonly hold: string;
+  /** Every owner that held the call in this round, in execution order. */
+  readonly heldBy: readonly string[];
+}
+
+/** Kernel-internal: what the bus returns for `tool.call`. */
+export type CombinedToolCallDecision = Exclude<ToolCallDecision, { readonly hold: string }> | HeldToolCall;
 
 export interface ToolExecuteHookPayload {
   readonly name: string;
@@ -258,6 +279,12 @@ export interface HookDispatchIdentity {
   readonly signal?: AbortSignal;
 }
 
+/** What bounds a handler dispatched inside a run. */
+export interface HookRunBounds {
+  readonly signal: AbortSignal;
+  readonly maxHookTimeMs: number | null;
+}
+
 export interface HookBus {
   /** The registrar for `owner`. Calling it twice with the same owner returns the same registrar. */
   registrar(owner: string): HookRegistrar;
@@ -287,9 +314,14 @@ export interface HookBus {
    * A view of this bus whose handlers receive `context.session`, bound to the registering owner so a
    * package's `session.background(...)` is checked against that package's capabilities. It shares
    * registrations with this bus. `onEvent` receives every event a handler raises through this view
-   * (`ctx.emit`, `hook.error`), so the binding session, and no other, gets them.
+   * (`ctx.emit`, `hook.error`), so the binding session, and no other, gets them. `runFor` answers with the
+   * bounds of the run a dispatch names, or `undefined` when that run is not the session's current one.
    */
-  bound(sessionFor: (owner: string) => SessionContext, onEvent: (event: AgentEvent) => void): HookBus;
+  bound(
+    sessionFor: (owner: string) => SessionContext,
+    onEvent: (event: AgentEvent) => void,
+    runFor?: (runId: string) => HookRunBounds | undefined,
+  ): HookBus;
   registrations(): readonly HookRegistrationInfo[];
   /** Whether any handler is registered for `name`. Allocation-free, unlike {@link registrations}. */
   has(name: HookName): boolean;

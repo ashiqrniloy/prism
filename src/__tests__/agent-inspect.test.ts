@@ -139,7 +139,7 @@ describe("agent.inspect()", () => {
     const agent = await createAgent({ model: MODEL, packages: [providerPackage("test-provider", [provider])] });
     assert.deepEqual(agent.inspect().store, {
       owner: "kernel",
-      capabilities: ["listSessions", "deleteSession", "searchSessions", "appendMany", "tipCheck"],
+      capabilities: ["listSessions", "deleteSession", "searchSessions", "appendMany", "tipCheck", "listSuspended", "toolResults"],
     });
 
     const hosted = await createAgent({

@@ -10,6 +10,7 @@ import type {
   OwnershipScope,
 } from "../contracts.js";
 import { AgentEventSourceError, isTerminalAgentEventType } from "../contracts-protocol.js";
+import { ignore } from "../util/ignore.js";
 
 const DEFAULT_MAX_EVENT_BYTES = 64 * 1024;
 const HARD_MAX_EVENT_BYTES = 1024 * 1024;
@@ -292,9 +293,8 @@ function handoffAgentEvents(
 
 function nextWake(wake: AsyncIterator<void>): Promise<IteratorResult<void>> {
   const next = wake.next();
-  // A slow subscriber can overflow while replay items are yielded. Keep the
-  // rejection observed until the generator reaches its next wait.
-  void next.catch(() => undefined);
+  // A slow subscriber can overflow while replay items are yielded.
+  void next.catch(ignore("keep the rejection observed until the generator reaches its next wait"));
   return next;
 }
 

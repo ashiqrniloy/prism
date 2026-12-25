@@ -204,7 +204,7 @@ async function readManifestEntry(
 }
 
 // ponytail: Phase 31 — exported so the system/project prompt file loader reuses this ENOENT-tolerant read.
-export async function readOptionalFile(path: string): Promise<string | undefined> {
+async function readOptionalFile(path: string): Promise<string | undefined> {
   try {
     return await readFile(path, "utf8");
   } catch (error) {

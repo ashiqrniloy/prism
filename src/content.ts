@@ -5,12 +5,14 @@ import {
   assertSsrfAllowedUrl,
   isAllowedByCidr,
   isBlockedIp,
+  isDeniedByCidr,
   MediaContentError,
   type MediaHostAddress,
   type MediaHostnameResolver,
   normalizeHostname,
   type SsrfPolicy,
 } from "./media-types.js";
+import { raceAbort } from "./provider-kit/abort-race.js";
 import { assertPermission } from "./security.js";
 
 export type { MediaHostAddress, MediaHostnameResolver, SsrfPolicy } from "./media-types.js";
@@ -148,10 +150,6 @@ export function contentBlockInputModality(block: ContentBlock): ModelInputCapabi
     default:
       return undefined;
   }
-}
-
-export function collectMessageContentBlocks(messages: readonly Message[]): ContentBlock[] {
-  return messages.flatMap((message) => [...message.content]);
 }
 
 export function assertModelSupportsContentBlocks(model: ModelConfig, blocks: readonly ContentBlock[]): void {
@@ -504,6 +502,9 @@ async function resolvePublicAddress(
   const addresses = await raceAbort(resolver(hostname, signal), signal);
   if (addresses.length === 0) throw new MediaContentError("fetch_failed", "Media hostname resolved to no addresses");
   if (addresses.length > 32) throw new MediaContentError("fetch_failed", "Media hostname resolved to too many addresses");
+  if (addresses.some(({ address }) => isDeniedByCidr(address, policy?.deniedCidrs))) {
+    throw new MediaContentError("ssrf_denied", `Media URL host ${hostname} resolved to a denied range`);
+  }
   if (policy?.denyPrivateHosts !== false && !policy?.allowedHostnames?.length) {
     // An allow-listed CIDR covers resolved answers too, but only the private-IP block.
     const blocked = addresses.some(
@@ -518,28 +519,6 @@ async function resolvePublicAddress(
     throw new MediaContentError("fetch_failed", "Media hostname resolver returned an invalid address");
   }
   return { address: normalizeHostname(selected.address), family: selected.family };
-}
-
-async function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  signal.throwIfAborted();
-  return new Promise<T>((resolve, reject) => {
-    const cleanup = () => signal.removeEventListener("abort", onAbort);
-    const onAbort = () => {
-      cleanup();
-      reject(signal.reason);
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      (value) => {
-        cleanup();
-        resolve(value);
-      },
-      (error) => {
-        cleanup();
-        reject(error);
-      },
-    );
-  });
 }
 
 async function readFetchResponse(response: Response, maxBytes: number): Promise<Uint8Array> {

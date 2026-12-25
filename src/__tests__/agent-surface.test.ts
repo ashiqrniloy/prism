@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
+import { isUnsupportedStoreCapability } from "../contracts-core/session.js";
 import {
   type AgentEvent,
-  type ModelProvider,
   createAgent,
   createMemorySessionStore,
   createSecretRedactor,
   definePackage,
-  isUnsupportedStoreCapability,
   type ModelConfig,
+  type ModelProvider,
   type PackageDefinitionInput,
   providerDone,
   providerTextDelta,
@@ -18,8 +18,8 @@ import {
   type ToolDefinition,
   UnsupportedStoreCapabilityError,
 } from "../index.js";
-import { mockProvider, createMockProvider } from "../testing/index.js";
 import { providerPackage } from "../provider-kit/index.js";
+import { createMockProvider, mockProvider } from "../testing/index.js";
 
 const MODEL = { provider: "mock", model: "demo" } as const;
 const SECRET = "sk-agent-surface-0123456789";

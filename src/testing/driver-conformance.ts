@@ -22,6 +22,7 @@ import { assertIsolation } from "../driver-kit/materialize.js";
 import { createProfiles, resolveProtected } from "../driver-kit/profiles.js";
 import { createAgent } from "../index.js";
 import { definePackage } from "../packages/define.js";
+import { ignore } from "../util/ignore.js";
 import {
   createScriptedCli,
   type ScriptedCli,
@@ -319,7 +320,7 @@ function legs(ctx: Context): Leg[] {
             // Abort only once the binary has started, so the abort tests the stop, not a spawn that never began.
             await waitUntil(() => opened.cli.record().some((entry) => entry.event === "argv"), 5000, "the binary never started");
             controller.abort();
-            await running.catch(() => undefined);
+            await running.catch(ignore("the aborted run may reject; only its stop time is checked"));
           });
           const elapsed = Date.now() - started;
           if (elapsed > 2 * ctx.graceMs + 3000) throw new Error(`abort took ${elapsed}ms, over the ${ctx.graceMs}ms grace bound`);
@@ -622,7 +623,7 @@ async function withSession<T>(agent: Agent, body: (session: Session, events: Age
     return await body(session, events);
   } finally {
     await session.close();
-    await pump.catch(() => undefined);
+    await pump.catch(ignore("the event pump ends when the session closes; its failure is not the check"));
   }
 }
 

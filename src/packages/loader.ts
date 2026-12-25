@@ -29,7 +29,7 @@ import {
   type State,
 } from "./loader-types.js";
 import { createPackageApi, type PackageApiContext } from "./package-api.js";
-import { generatePackageCall } from "./package-call.js";
+import { decidePackageCall, generatePackageCall } from "./package-call.js";
 import { createProviderRegistry } from "./provider-registry.js";
 import { createRegistrations } from "./registrations.js";
 import { validateJsonSchema } from "./schema.js";
@@ -306,6 +306,7 @@ export async function loadPackages(options: LoadPackagesOptions): Promise<Loaded
     redactValue,
     generateFor: credentials.generateFor,
     resolveProvider: providers.resolveProvider,
+    pricing: { costCatalog: hostConfig.costCatalog, catalogCost: providers.catalogCost },
     emitAgentEvent: options.emitAgentEvent,
   };
   const apiContext: PackageApiContext = {
@@ -327,6 +328,7 @@ export async function loadPackages(options: LoadPackagesOptions): Promise<Loaded
     providers,
     credentials,
     generate: (owner, model, request, callOptions) => generatePackageCall(callContext, owner, model, request, callOptions),
+    decide: (owner, model, adapter, request, callOptions) => decidePackageCall(callContext, owner, model, adapter, request, callOptions),
     services,
     markSessionState: () => {
       usesSessionState = true;
@@ -443,8 +445,10 @@ export async function loadPackages(options: LoadPackagesOptions): Promise<Loaded
     providers: () => providers.list(),
     resolveProvider: providers.resolveProvider,
     generateFor: credentials.generateFor,
+    countTokensFor: credentials.countTokensFor,
     markCredentialCaller: credentials.markCredentialCaller,
     describeModel: providers.describeModel,
+    catalogCost: providers.catalogCost,
     kernelNote: (level, message) => note(KERNEL_OWNER, level, message),
     commands: () => [...commandEntries.values()],
     disabled,

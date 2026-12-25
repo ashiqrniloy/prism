@@ -18,14 +18,14 @@ import {
   providerTextDelta,
   providerToolCall,
   providerUsage,
-  resolveSessionLimits,
   SessionLimitError,
   SessionLimitsUnreadableError,
   type SessionStore,
   toolCallContent,
 } from "../index.js";
-import type { SessionContext } from "../session-context.js";
 import { providerPackage } from "../provider-kit/index.js";
+import { resolveSessionLimits } from "../run-limits.js";
+import type { SessionContext } from "../session-context.js";
 import { assertCompactorConforms } from "../testing/compaction-conformance.js";
 import { mockProvider, storeConformance } from "../testing/index.js";
 
@@ -346,6 +346,34 @@ describe("session limits (plan 239 Task 8)", () => {
       (error) => error instanceof SessionLimitError && error.code === "session_limit" && error.message.includes("deadline"),
     );
     assert.equal((await store.list(expiredSession.id)).length, 0);
+    await agent.dispose();
+  });
+
+  it("persist_failed_run_session_limits_write_failure_surfaces", async () => {
+    // Plan 267 Task 6: a failed run's session_limits record used to be dropped when the store
+    // refused it, so a restarted session undercounted its budget without anyone knowing.
+    const inner = createMemorySessionStore();
+    const storeOutage = new Error("store outage: session_limits not written");
+    let refuseLimits = false;
+    const store: SessionStore = {
+      ...inner,
+      append: async (entry) => {
+        if (refuseLimits && entry.kind === "session_limits") throw storeOutage;
+        return inner.append(entry);
+      },
+      list: inner.list.bind(inner),
+      appendMany: undefined,
+    };
+    const provider: ModelProvider = {
+      id: "mock",
+      async *generate() {
+        throw new Error("provider down");
+      },
+    };
+    const agent = await createAgent({ model: MODEL, packages: [providerPackage("mock", [provider])], slots: { store } });
+    const session = await agent.session({ limits: { maxRuns: 5 } });
+    refuseLimits = true;
+    await assert.rejects(session.run("fails"), (error) => error === storeOutage);
     await agent.dispose();
   });
 

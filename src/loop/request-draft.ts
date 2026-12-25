@@ -3,6 +3,7 @@ import type { ContextBlock, Message, ProviderRequest, ToolDefinition } from "../
 import type { ContextDraft, HookBus } from "../hooks/index.js";
 import { createId } from "../ids.js";
 import { contextMessages } from "../input.js";
+import { servedModelOf } from "../models/cost-catalog.js";
 import { skillCatalogDraft } from "../skills-catalog.js";
 
 /** The draft a `context.build` handler sees for one assembled request. */
@@ -76,5 +77,7 @@ export async function applyRequestTransforms(
   } else if (transformedRequest) {
     outgoing = transformedRequest;
   }
-  return { request: outgoing, secrets };
+  // A handler that spreads the model into another one copies its price along.
+  const model = servedModelOf(request.model, outgoing.model);
+  return { request: model === outgoing.model ? outgoing : { ...outgoing, model }, secrets };
 }

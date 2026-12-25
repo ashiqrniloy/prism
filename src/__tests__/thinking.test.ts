@@ -5,16 +5,14 @@ import {
   applyThinkingLevel,
   applyThinkingLevelForModel,
   isSupportedThinkingLevel,
-  isThinkingLevel,
   mergeProviderRequestOptions,
   normalizeThinkingLevel,
   parseThinkingLevel,
   snapThinkingLevel,
   THINKING_LEVELS,
-  thinkingCompatFor,
-  thinkingFamilyForModel,
   thinkingLevelsForModel,
 } from "../provider-kit/index.js";
+import { isThinkingLevel, thinkingCompatFor, thinkingFamilyForModel } from "../provider-kit/thinking.js";
 
 type ModelLike = Pick<ModelConfig, "provider" | "compat" | "capabilities">;
 

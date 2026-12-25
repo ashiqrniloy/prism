@@ -1,6 +1,7 @@
 /** Plan 255 Task 12: the per-owner `SessionContext` views a session hands to packages and hooks, moved out of `session.ts`. */
 
-import type { AgentEvent, ModelConfig, ProviderRequest, Usage } from "../../contracts.js";
+import type { AgentEvent, ModelConfig, ProviderRequest } from "../../contracts.js";
+import type { PricedUsage } from "../../models/cost-catalog.js";
 import { PACKAGE_CALL_SEAM, type PackageCallSeam } from "../../package-call-seam.js";
 import { requireCapability } from "../../packages/capabilities.js";
 import { bindSessionState } from "../../session/state.js";
@@ -55,7 +56,7 @@ export function sessionContextFor(session: RuntimeAgentSession, owner: string): 
         get recordUsage() {
           return session.runScope?.packageUsage;
         },
-        recordSessionUsage: (model: ModelConfig, usage: Usage | undefined) => session.recordSessionUsage(model, usage),
+        recordSessionUsage: (model: ModelConfig, usage: PricedUsage | undefined) => session.recordSessionUsage(model, usage),
       } satisfies PackageCallSeam,
     });
     session.sessionViews.set(owner, view);

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { chmod, lstat, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { toPackageDefinition } from "../manifest/definition.js";
 import {
   install,
   list,
@@ -13,7 +14,6 @@ import {
   readManifest,
   remove,
   scopeDirs,
-  toPackageDefinition,
   verify,
   writeManifest,
 } from "../manifest/index.js";

@@ -3,6 +3,18 @@
 import type { ToolResult } from "../contracts-protocol.js";
 import type { ToolCallContent } from "./content.js";
 
+/** A spend cap in one currency. */
+export interface CostLimit {
+  readonly amount: number;
+  readonly currency: string;
+  /**
+   * What reported usage without a price does under this cap. `"fail"` (default) breaches the cap. `"warn"` counts its
+   * tokens, adds no cost, and emits one `usage.unpriced` `package.event` per model per run. Estimated or missing usage
+   * and a cost in another currency always breach. An inner layer can only tighten `"warn"` to `"fail"`.
+   */
+  readonly unpriced?: "fail" | "warn";
+}
+
 /**
  * Host-authored run limits. Policy axes accept `null` to explicitly disable the cap
  * (process safety still caps request/response bytes, which reject `null`). Omitted keys
@@ -25,7 +37,7 @@ export interface RunLimits {
   readonly maxInputTokens?: number | null;
   readonly maxOutputTokens?: number | null;
   readonly maxTotalTokens?: number | null;
-  readonly maxCost?: { readonly amount: number; readonly currency: string };
+  readonly maxCost?: CostLimit;
   /**
    * Clean cap on `run.end` continuations in one run (plan 145 Task 4; was `maxStopContinuations`).
    * Default 3; `0` observes `run.end` but never continues; `null` disables the cap. Layers narrow by
@@ -40,6 +52,18 @@ export interface RunLimits {
    * counter axis: it never ends the run.
    */
   readonly maxToolTimeMs?: number | null;
+  /**
+   * Upper bound on one call of one hook handler inside a run, in ms. Default `null` (no limit). A handler's own
+   * `timeoutMs` applies too and the smaller wins; layers narrow by min. An expired call counts as a throw with
+   * `HookError` code `ERR_PRISM_HOOK_TIMEOUT`, under the hook's documented error policy; `tool.call` denies.
+   * Not a counter axis.
+   */
+  readonly maxHookTimeMs?: number | null;
+  /**
+   * Byte bound on one tool result. Default 524,288; at least 4,096; `null` disables it. Layers narrow by min.
+   * Not a counter axis: it never ends the run.
+   */
+  readonly maxToolResultBytes?: number | null;
   /**
    * How long `session.close()` waits for background tasks before aborting the rest (plan 146 Task 7).
    * Default 5,000 ms; `0` aborts immediately. Agent-wide only: it applies to a session, not a run, so a
@@ -74,11 +98,15 @@ export interface ResolvedRunLimits {
   readonly maxInputTokens: number | null;
   readonly maxOutputTokens: number | null;
   readonly maxTotalTokens: number | null;
-  readonly maxCost?: { readonly amount: number; readonly currency: string };
+  readonly maxCost?: CostLimit;
   /** `run.end` continuation cap; not a run-limit counter axis. */
   readonly maxContinuations: number | null;
   /** Per-call tool time cap; `null` when no layer sets one. Not a run-limit counter axis. */
   readonly maxToolTimeMs: number | null;
+  /** Time cap per hook handler call; `null` when no layer sets one. Not a counter axis. */
+  readonly maxHookTimeMs: number | null;
+  /** Byte bound on one tool result; `null` when disabled. Not a counter axis. */
+  readonly maxToolResultBytes: number | null;
   /** Hold a turn's deltas until its usage is charged; `true` when either layer sets it. Not a counter axis. */
   readonly bufferOutput: boolean;
   /** Byte bound on one saved durable run state. Not a counter axis. */
@@ -88,7 +116,7 @@ export interface ResolvedRunLimits {
 /** Counter-backed limit axes; `maxContinuations` caps a clean stop instead of a breach. */
 export type RunLimitName = Exclude<
   keyof Required<RunLimits>,
-  "maxContinuations" | "maxToolTimeMs" | "backgroundSettleMs" | "bufferOutput" | "maxRunStateBytes"
+  "maxContinuations" | "maxToolTimeMs" | "maxHookTimeMs" | "maxToolResultBytes" | "backgroundSettleMs" | "bufferOutput" | "maxRunStateBytes"
 >;
 
 export interface RunLimitCounters {
@@ -112,7 +140,7 @@ export type SessionLimitName = "maxCost" | "maxTotalTokens" | "maxRuns" | "deadl
 
 /** Host-authored budget spanning every run of one session, persisted in the store across restarts. */
 export interface SessionLimits {
-  readonly maxCost?: { readonly amount: number; readonly currency: string } | null;
+  readonly maxCost?: CostLimit | null;
   readonly maxTotalTokens?: number | null;
   readonly maxRuns?: number | null;
   /** ISO 8601 instant after which new runs are refused and active runs fail on `deadline`. */
@@ -121,7 +149,7 @@ export interface SessionLimits {
 
 /** Resolved session limits: every axis is a finite cap/instant or `null` (disabled). */
 export interface ResolvedSessionLimits {
-  readonly maxCost: { readonly amount: number; readonly currency: string } | null;
+  readonly maxCost: CostLimit | null;
   readonly maxTotalTokens: number | null;
   readonly maxRuns: number | null;
   readonly deadline: string | null;
@@ -144,6 +172,19 @@ export interface SessionLimitRemaining {
   readonly deadlineMs: number | null;
 }
 
+/** Per-run call budget of one tool (`tools.budgets`). */
+export interface ToolBudget {
+  /** Calls that may run (positive safe integer); a further call is blocked with `tool_budget_exhausted`. */
+  readonly maxCallsPerRun: number;
+}
+
+/** Calls one budgeted tool has used in a run. */
+export interface ToolBudgetUsage {
+  readonly name: string;
+  readonly used: number;
+  readonly max: number;
+}
+
 /** Snapshot returned by `session.limits()`. */
 export interface SessionLimitsStatus {
   readonly limits: ResolvedSessionLimits;
@@ -151,6 +192,8 @@ export interface SessionLimitsStatus {
   readonly remaining: SessionLimitRemaining;
   readonly exhausted: boolean;
   readonly breach?: RunLimitBreach;
+  /** The live run's per-tool budget counts; absent with no live run or no budgeted tool. Not session-wide. */
+  readonly toolBudgets?: readonly ToolBudgetUsage[];
 }
 
 export interface RunLimitBreach {

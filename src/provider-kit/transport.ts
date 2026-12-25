@@ -1,6 +1,8 @@
 import type { JsonObject, ProviderFailureClass, ProviderRequestTimeouts } from "../contracts.js";
 import { TRANSIENT_NETWORK_CODES } from "../models/retry.js";
 import { redactSecrets } from "../redaction.js";
+import { ignore } from "../util/ignore.js";
+import { utf8ByteLength } from "../util/text.js";
 
 const DEFAULT_MAX_JSON_DEPTH = 32;
 const DEFAULT_MAX_JSON_PROPERTIES = 4_096;
@@ -350,7 +352,7 @@ function idleTimedBody(
     if (!error) return;
     finish();
     sink?.error(error);
-    reader.cancel(error).catch(() => {});
+    reader.cancel(error).catch(ignore("the idle timeout already errored the stream; cancel is best effort"));
   };
   const arm = (): void => {
     if (idleMs === undefined) return;
@@ -378,8 +380,8 @@ function idleTimedBody(
         // The idle timer already errored the stream with its own error; otherwise pass the failure on.
         try {
           controller.error(error);
-        } catch {
-          // already errored
+        } catch (error) {
+          ignore("the idle timer may already have errored the stream")(error);
         }
         return;
       } finally {
@@ -396,7 +398,7 @@ function idleTimedBody(
     },
     async cancel(reason) {
       finish();
-      await reader.cancel(reason).catch(() => {});
+      await reader.cancel(reason).catch(ignore("the consumer cancelled; the source cancel is best effort"));
       // Hand the source back unlocked, as a direct reader that cancels would.
       reader.releaseLock();
     },
@@ -432,11 +434,6 @@ function resolveLimits(options?: BoundedStreamLimits) {
     maxBufferBytes: options?.maxBufferBytes ?? DEFAULT_MAX_BUFFER_BYTES,
     maxResponseBodyBytes: options?.maxResponseBodyBytes ?? DEFAULT_MAX_RESPONSE_BODY_BYTES,
   };
-}
-
-/** UTF-8 length without encoding or allocating (plan 228 Task 4; was a fresh `TextEncoder` per call). */
-function byteLength(text: string): number {
-  return Buffer.byteLength(text, "utf8");
 }
 
 /** An SSE frame delimiter (`\n\n`, `\r\n\r\n`, or a mix); at most four characters long. */
@@ -491,7 +488,7 @@ function parseSseEventBlock(block: string): SseEvent | undefined {
 }
 
 function eventBlockBytes(block: string): number {
-  return byteLength(block);
+  return utf8ByteLength(block);
 }
 
 /** Incremental O(bytes) SSE parser with finite buffer/event limits. */
@@ -510,7 +507,7 @@ export async function* readSseEvents(body: ReadableStream<Uint8Array>, options?:
   const append = (text: string): boolean => {
     if (!text) return false;
     buffer += text;
-    bufferBytes += byteLength(text);
+    bufferBytes += utf8ByteLength(text);
     if (bufferBytes > limits.maxBufferBytes) {
       throw new ProviderTransportError("sse_buffer_overflow", `SSE buffer exceeded ${limits.maxBufferBytes} bytes`, limits.maxBufferBytes);
     }
@@ -565,8 +562,8 @@ export async function* readSseEvents(body: ReadableStream<Uint8Array>, options?:
     }
     try {
       reader.releaseLock();
-    } catch {
-      // already released
+    } catch (error) {
+      ignore("the reader lock may already be released")(error);
     }
   }
 }
@@ -586,7 +583,7 @@ export async function readBoundedResponseText(response: Response, options?: Read
   if (!response.body) {
     try {
       const text = await response.text();
-      if (byteLength(text) > limits.maxResponseBodyBytes) {
+      if (utf8ByteLength(text) > limits.maxResponseBodyBytes) {
         throw new ProviderTransportError(
           "response_body_overflow",
           `Response body exceeded ${limits.maxResponseBodyBytes} bytes`,
@@ -630,8 +627,8 @@ export async function readBoundedResponseText(response: Response, options?: Read
     }
     try {
       reader.releaseLock();
-    } catch {
-      // already released
+    } catch (error) {
+      ignore("the reader lock may already be released")(error);
     }
   }
 }
@@ -686,7 +683,7 @@ export function tryParseJsonObjectArguments(text: string, options?: ParseJsonObj
   const maxBytes = options?.maxBytes ?? DEFAULT_MAX_ARGUMENT_BYTES;
   const suffix = options?.toolName ? ` for tool ${options.toolName}` : "";
   if (!text) return { ok: true, value: {} };
-  if (byteLength(text) > maxBytes) {
+  if (utf8ByteLength(text) > maxBytes) {
     return {
       ok: false,
       error: new ProviderTransportError("invalid_json_arguments", `Tool arguments${suffix} exceeded ${maxBytes} bytes`, maxBytes),

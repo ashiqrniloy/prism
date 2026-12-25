@@ -291,6 +291,7 @@ export interface SessionEntryQuery extends PersistenceQuery, OwnershipScope {
 /** Query for runs. */
 export interface RunQuery extends PersistenceQuery, OwnershipScope {
   readonly sessionId?: string;
+  readonly traceId?: string;
   readonly branchId?: string;
   readonly agentDefinitionId?: string;
   readonly agentDefinitionVersion?: string;

@@ -27,11 +27,13 @@ import type {
 } from "../../contracts.js";
 import { AgentDecisionError, AgentDelegationSuspendedError, MAX_ATTRIBUTION_DEPTH, MAX_NESTED_STICKY_RESUMES } from "../../contracts.js";
 import { toToolResultMessage } from "../../input.js";
-import { isRunControlError, settleOutstandingToolCalls } from "../../loop/index.js";
+import { type AskRequest, isRunControlError, settleOutstandingToolCalls } from "../../loop/index.js";
 import { ceilingsOf } from "../../run-limits.js";
 import type { SessionContext } from "../../session-context.js";
 import { canonicalToolEffectJson, toolEffectArgumentsHash } from "../../tool-effects.js";
+import { capToolResult, isResultRef } from "../../tool-result-cap.js";
 import { dispatchToolCallWithCaller, resolveToolEffectDeclaration } from "../../tools.js";
+import { isRecord } from "../../util/records.js";
 import { randomId } from "../helpers.js";
 import { toolOwner, tryAgentRuntime } from "../runtime-registry.js";
 import { suspendDurable } from "./persist.js";
@@ -57,12 +59,20 @@ export function matchNestedSticky(session: SessionHost, decision: PendingDecisio
   return stickies?.find(
     (sticky) =>
       sticky.attribution !== undefined &&
+      // A held call stays with its holder: only a reject answers it without the host.
+      (decision.heldBy === undefined || sticky.outcome === "reject_for_run") &&
       pathsEqual(sticky.attribution.path, decision.attribution?.path) &&
       decisionScopesEqual(sticky.scope, decision.scope),
   );
 }
 
-export function matchStickyDecision(session: SessionHost, call: ToolCallContent, registry: ToolRegistry): StickyDecision | undefined {
+/** `rejectsOnly`: the call is held, so a sticky allow is skipped and a later matching reject still counts. */
+export function matchStickyDecision(
+  session: SessionHost,
+  call: ToolCallContent,
+  registry: ToolRegistry,
+  rejectsOnly = false,
+): StickyDecision | undefined {
   const stickies = session.durable?.state?.stickyDecisions;
   if (!stickies?.length) return undefined;
   const identityRef = decisionPrincipalRef(session.runScope?.principal);
@@ -71,6 +81,7 @@ export function matchStickyDecision(session: SessionHost, call: ToolCallContent,
   let effectResolved = false;
   return stickies.find((sticky) => {
     if (sticky.attribution !== undefined) return false;
+    if (rejectsOnly && sticky.outcome !== "reject_for_run") return false;
     const scope = sticky.scope;
     if (scope.toolName !== undefined && scope.toolName !== call.name) return false;
     if (scope.identity !== undefined && scope.identity !== identityRef) return false;
@@ -209,7 +220,7 @@ async function resumeNestedCall(
 async function driveNested(ctx: RoundContext, surface: NestedSurface, first: NestedRunOutcome): Promise<ToolResult | undefined> {
   let outcome = first;
   for (let resumes = 0; ; resumes += 1) {
-    if (outcome.status !== "suspended") return nestedOutcomeToolResult(outcome, surface.call.id, surface.call.name);
+    if (outcome.status !== "suspended") return bindCapToolResult(ctx)(nestedOutcomeToolResult(outcome, surface.call.id, surface.call.name));
     if (outcome.pendingDecisions.length === 0) {
       throw new AgentDecisionError("ERR_PRISM_DECISION_INVALID", "Nested-run suspension carries no pending decisions");
     }
@@ -336,17 +347,26 @@ function buildRunInterruption(input: {
  * Stage the `{ ask }` calls of one tool round as pending decisions on the session, exactly like
  * the charge-time gate. The round's allowed calls still run; {@link suspendGatedRound} throws at the
  * next turn boundary or loop end, so a loop body that runs after `executeTools` completes first.
+ *
+ * A held call is always a `tool_approval`: an elicitation answer settles its call without the gate, so it
+ * would release the hold. Once nothing holds the call, its elicitation is staged as usual.
  */
-export function stageAskDecisions(
-  ctx: RoundContext,
-  requests: readonly { readonly call: ToolCallContent; readonly reason: string }[],
-): void {
-  for (const { call, reason } of requests) {
+export function stageAskDecisions(ctx: RoundContext, requests: readonly AskRequest[]): void {
+  for (const { call, reason, heldBy } of requests) {
     const approvalId = randomId("approval");
     const base = buildPendingDecision(ctx.session, call, approvalId, ctx.registry, ctx.runId, ctx.metadata, ctx.controller.signal);
-    (ctx.scope.gatedRound ??= new Map()).set(call.id, {
-      entry: { call, status: "ready", approvalId },
-      decision: { ...base, reason: base.kind === "elicitation" ? base.reason : reason },
+    const gatedRound = (ctx.scope.gatedRound ??= new Map());
+    if (heldBy === undefined) {
+      gatedRound.set(call.id, {
+        entry: { call, status: "ready", approvalId },
+        decision: { ...base, reason: base.kind === "elicitation" ? base.reason : reason },
+      });
+      continue;
+    }
+    const { elicitationSchema: _schema, ...plain } = base;
+    gatedRound.set(call.id, {
+      entry: { call, status: "ready", approvalId, heldBy },
+      decision: { ...plain, kind: "tool_approval", reason, heldBy },
     });
   }
   // The staged decisions are the run's suspension cause; announce them redacted (PendingDecision
@@ -400,6 +420,11 @@ export async function suspendGatedRound(ctx: RoundContext): Promise<void> {
   );
 }
 
+/** Bounds a result that dispatch did not settle; the run's redactor runs before a cut. */
+export function bindCapToolResult(ctx: Pick<RoundContext, "limits" | "scope">): (result: ToolResult) => ToolResult {
+  return (result) => capToolResult(result, { maxBytes: ctx.limits.limits.maxToolResultBytes, redactor: ctx.scope.redactor });
+}
+
 export async function replayToolResult(ctx: RoundContext, result: ToolResult): Promise<void> {
   const message = toToolResultMessage(result);
   // Keep the loop's history in step with the store: a replayed row must reach the next provider turn.
@@ -412,7 +437,8 @@ export async function replayToolResult(ctx: RoundContext, result: ToolResult): P
  * `RunController.executeTools`, so `tool.call` (two rounds), `tool.execute`, `tool.result`, and the
  * transcript append run exactly as for a fresh turn. `resolveAskDecisions` satisfies the `ask` with
  * the resumed decision, so an approved call is not re-prompted; a call a rewrite moved off the
- * approved arguments is staged again by the gate (`suspendGatedRound` after the batch).
+ * approved arguments is staged again by the gate (`suspendGatedRound` after the batch), and so is a
+ * call that a package still holds.
  */
 async function executeApproved(ctx: RoundContext, calls: readonly ToolCallContent[]): Promise<void> {
   if (calls.length === 0) return;
@@ -439,8 +465,21 @@ async function replayRejected(ctx: RoundContext, result: ToolResult): Promise<vo
 
 export function bindChargeToolRound(ctx: RoundContext): (calls: readonly ToolCallContent[]) => void | Promise<void> {
   return async (calls) => {
-    if (calls.length > 0) ctx.limits.charge("maxToolRounds");
+    // A resumed round that only staged its calls again ran nothing. It is free when it checked a held call; a plain ask
+    // that a moving rewrite stages again is charged, so an automatic approver cannot repeat it without end.
+    const wasHeld = (key: string | undefined) =>
+      ctx.resumed?.state?.pendingCalls?.some((pending) => pending.approvalId === key && pending.heldBy !== undefined) ?? false;
+    const keys = calls.map((call) => (ctx.scope.gatedRound?.has(call.id) ? resumedPendingKey(ctx, call.id) : undefined));
+    if (keys.every((key) => key !== undefined) && keys.some(wasHeld)) return;
+    ctx.limits.charge("maxToolRounds");
   };
+}
+
+/** `block` (or an error) without the random refs of stored results in its text at `key`. */
+function withoutRefs(block: unknown, key: "text" | "message"): unknown {
+  const text = isRecord(block) ? block[key] : undefined;
+  if (typeof text !== "string" || !text.includes("prism-result:")) return block;
+  return { ...(block as object), [key]: text.replace(/prism-result:[0-9a-f]{32}/g, "prism-result:") };
 }
 
 /**
@@ -451,9 +490,11 @@ export function bindChargeToolRound(ctx: RoundContext): (calls: readonly ToolCal
  */
 export function toolResultHash(result: ToolResult): string | undefined {
   const payload: Record<string, unknown> = {};
-  if (result.content !== undefined) payload.content = result.content;
+  if (result.content !== undefined) {
+    payload.content = Array.isArray(result.content) ? result.content.map((block) => withoutRefs(block, "text")) : result.content;
+  }
   if (result.value !== undefined) payload.value = result.value;
-  if (result.error !== undefined) payload.error = result.error;
+  if (result.error !== undefined) payload.error = withoutRefs(result.error, "message");
   try {
     return `sha256:${toolEffectArgumentsHash(payload as JsonObject)}`;
   } catch {
@@ -516,6 +557,7 @@ function toolSession(ctx: RoundContext, tool: string): { session?: SessionContex
 
 /** The context a tool sees for one call; `resumeNested` gets the hosting call's context too. */
 function toolExecutionContext(ctx: RoundContext, call: Pick<ToolCallContent, "id" | "name">): ToolExecutionContext {
+  const advertised = ctx.scope.toolsWithoutReader ?? ctx.tools;
   return {
     sessionId: ctx.session.id,
     runId: ctx.runId,
@@ -526,10 +568,10 @@ function toolExecutionContext(ctx: RoundContext, call: Pick<ToolCallContent, "id
     metadata: {
       ...ctx.metadata,
       loadedSkills: ctx.session.loadedSkills,
-      activeTools: ctx.tools,
+      activeTools: advertised,
       activeSkillNames: ctx.activeSkills.map((skill) => skill.name),
       // What this turn advertised (`when`, per-turn clamps), so `load_skill` cannot load a skill whose tools are hidden.
-      advertisedToolNames: ctx.turnAllow ?? ctx.tools.map((tool) => tool.name),
+      advertisedToolNames: ctx.turnAllow ?? advertised.map((tool) => tool.name),
     },
     principal: ctx.scope.principal,
     interactive: ctx.options.interactive ?? true,
@@ -575,6 +617,7 @@ export function bindDispatchToolCall(ctx: RoundContext): (call: ToolCallContent,
           ledger: ctx.scope.ledger,
           effectStore: ctx.scope.effectStore,
           ownership: ctx.scope.ownership,
+          traceId: ctx.scope.traceId,
           principal: ctx.scope.principal,
           ...dispatchFilter(ctx),
           limitTracker: ctx.limits,
@@ -587,8 +630,12 @@ export function bindDispatchToolCall(ctx: RoundContext): (call: ToolCallContent,
           validate: ctx.validate,
           validation: ctx.validation,
         },
-        packages && ((context, signal) => packages.markCredentialCaller(context, { sessionId, principal, signal })),
+        {
+          bindCaller: packages && ((context, signal) => packages.markCredentialCaller(context, { sessionId, principal, signal })),
+          offload: ctx.scope.toolResultOffload,
+        },
       );
+      if (isResultRef(result.metadata?.resultRef)) ctx.scope.toolsWithoutReader = undefined;
       ctx.toolResults.push(result);
       return result;
     } catch (error) {
@@ -631,7 +678,7 @@ export async function replayDurableNestedAndPending(ctx: RoundContext): Promise<
         });
         continue;
       }
-      if (decision?.elicitation !== undefined) {
+      if (decision?.elicitation !== undefined && entry.heldBy === undefined) {
         await replayToolResult(ctx, { toolCallId: entry.call.id, name: entry.call.name, value: decision.elicitation });
         continue;
       }

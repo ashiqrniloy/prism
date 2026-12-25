@@ -1,4 +1,5 @@
 import type { ChildProcess } from "node:child_process";
+import { ignore } from "../../util/ignore.js";
 
 export interface ExitInfo {
   readonly code: number | null;
@@ -36,8 +37,8 @@ export function signalProcessGroup(child: ChildProcess, signal: NodeJS.Signals):
   }
   try {
     child.kill(signal);
-  } catch {
-    // Already reaped.
+  } catch (error) {
+    ignore("the child may already be reaped")(error);
   }
 }
 

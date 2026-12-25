@@ -212,8 +212,8 @@ export function requestBytes(request: object, previous?: RequestPartSizes): numb
 /** Fixed per-event allowance for the JSON framing around an event's strings (keys, type tags, numbers). */
 export const PROVIDER_EVENT_OVERHEAD_BYTES = 64;
 
-function stringBytes(value: string | undefined): number {
-  return value === undefined ? 0 : Buffer.byteLength(value, "utf8");
+function stringBytes(value: unknown): number {
+  return typeof value === "string" ? Buffer.byteLength(value, "utf8") : 0;
 }
 
 /**
@@ -228,7 +228,8 @@ export function providerEventBytes(event: ProviderEvent): number {
   }
   if (event.type === "content_delta") {
     const block = event.content;
-    if (block.type === "text" && typeof block.text === "string") return PROVIDER_EVENT_OVERHEAD_BYTES + stringBytes(block.text);
+    if (block.type === "text" && typeof block.text === "string" && !block.citations)
+      return PROVIDER_EVENT_OVERHEAD_BYTES + stringBytes(block.text);
     if (
       block.type === "thinking" &&
       typeof block.text === "string" &&

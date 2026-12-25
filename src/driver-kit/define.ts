@@ -2,6 +2,7 @@ import type { HostPort, LoopStrategy, RunController, SkillRegistry, ToolDefiniti
 import type { PackageAPI, PackageDefinition } from "../packages/api.js";
 import { definePackage } from "../packages/define.js";
 import type { JsonSchema } from "../packages/schema.js";
+import { ignore } from "../util/ignore.js";
 import { KERNEL_API_LEVEL, KERNEL_VERSION } from "../version.js";
 import { assertDriverDescriptor, assertDriverRequires, type DriverDescriptor, type DriverRequires } from "./descriptor.js";
 import { DriverError } from "./errors.js";
@@ -153,7 +154,7 @@ async function probeWithTimeout<Extra extends object>(
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
-      definition.start.probe(config).catch(() => undefined),
+      definition.start.probe(config).catch(ignore("a failed probe reads as no probe result")),
       new Promise<undefined>((resolve) => {
         timer = setTimeout(() => resolve(undefined), timeoutMs);
       }),

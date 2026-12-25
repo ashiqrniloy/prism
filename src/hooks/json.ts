@@ -1,9 +1,6 @@
 import type { JsonObject, JsonValue } from "../contracts.js";
 import { deepFreeze } from "../json-safe.js";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+import { isRecord } from "../util/records.js";
 
 /** Structural JSON equality: the `tool.call` conflict/no-op rule and the `tool.execute` wrap-only check. */
 export function jsonEqual(a: JsonValue, b: JsonValue): boolean {

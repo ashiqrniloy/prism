@@ -14,7 +14,6 @@ import type {
 import { createAgent } from "../index.js";
 import {
   createRoutedProvider,
-  OMITTED_TOOL_RESULT_IMAGE_NOTE,
   OPENAI_RESPONSES_UNSUPPORTED_FIELDS,
   type OpenAIResponsesEventsOptions,
   openAIResponsesBody,
@@ -24,6 +23,7 @@ import {
   ResponsesMaxOutputTokensError,
   replayFetch,
 } from "../provider-kit/index.js";
+import { OMITTED_TOOL_RESULT_IMAGE_NOTE } from "../provider-kit/openai-primitives.js";
 import { failedRun } from "./run-result-helpers.js";
 
 /** A Responses SSE body from raw frames; `[DONE]` is optional because the wire never sends it. */

@@ -127,7 +127,8 @@ export async function resolveRunDecisions(input: {
       else await validateElicitationPayload(agent, state, target, decision.elicitation, input.signal);
     }
     decisionsById.set(decision.approvalId, decision);
-    if (decision.outcome === "allow_for_run" || decision.outcome === "reject_for_run") {
+    // An allow on a held call only checks again, so it must not stick and later release an ask nobody saw.
+    if (decision.outcome === "reject_for_run" || (decision.outcome === "allow_for_run" && target.heldBy === undefined)) {
       stickies.push({
         // A decision with modified arguments must not stick to the original arguments hash:
         // the modification is one-off, so the sticky scope matches by name/effect/identity only.

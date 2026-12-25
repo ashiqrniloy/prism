@@ -10,7 +10,7 @@ import type {
   ToolEffectStore,
   ToolRegistry,
 } from "../contracts-protocol.js";
-import type { Session } from "../contracts-run-state.js";
+import type { PendingDecision, Session } from "../contracts-run-state.js";
 import type { HookRegistrar } from "../hooks/types.js";
 import type { HostPort } from "../host/types.js";
 import type { SecretRedactor } from "../redaction.js";
@@ -22,7 +22,7 @@ import type { ContentBlock, JsonObject, ModelConfig, ModelRef, ModelSpec } from 
 import type { OwnershipScope, PersistencePage } from "./persistence.js";
 import type { ModelProvider, ProviderRequestOptions } from "./provider.js";
 import type { ResourceLoader } from "./resources.js";
-import type { RunLimits, SessionLimits } from "./run-limits.js";
+import type { RunLimits, SessionLimits, ToolBudget } from "./run-limits.js";
 import type { SessionActor, SessionListQuery, SessionParentLink, SessionSearchHit, SessionSearchQuery, SessionSummary } from "./session.js";
 import type { SystemPromptConfig } from "./system-prompt.js";
 
@@ -71,6 +71,11 @@ export interface AgentConfig {
      * are appended in call order. `RunOptions.tools.concurrency` can only lower it.
      */
     readonly concurrency?: number;
+    /**
+     * Calls per run for each named tool. The smallest of this, `RunOptions.tools.budgets` and the tool's own
+     * `maxCallsPerRun` applies. A name with no tool is ignored and reported by the event `tool_budget.unknown`.
+     */
+    readonly budgets?: Readonly<Record<string, ToolBudget>>;
   };
   readonly skills?: {
     readonly dirs?: readonly string[];
@@ -91,6 +96,13 @@ export interface AgentConfig {
    * `failureClass` and is never retried. Estimates are marked `Usage.estimated` and never priced.
    */
   readonly usageEstimation?: "fallback" | "off" | "strict";
+  /**
+   * How a run measures a request's input before it is sent. `countTokens: "native"` asks a provider that has
+   * `ModelProvider.countTokens`: one extra request per provider request, waited for at most `countTimeoutMs`
+   * (default 2,000). A count over the model's input cap compacts once before the send; a count never fails a run. A
+   * failed or slow count, or a provider without one, uses the estimate (`"estimate"`, the default).
+   */
+  readonly models?: { readonly countTokens?: "estimate" | "native"; readonly countTimeoutMs?: number };
   readonly resourceLoader?: ResourceLoader;
   /** Optional trust check for tool and resource targets. */
   readonly trust?: TrustPolicy;
@@ -212,6 +224,12 @@ export interface SessionIndex {
   delete(id: string): Promise<void>;
   /** Needs `SessionStore.searchSessions` (the memory and JSONL stores implement it as a capped linear scan). */
   search(query?: SessionSearchQuery): Promise<PersistencePage<SessionSearchHit>>;
+  /**
+   * The pending decisions of the session's branch tip, read through the kernel's tip rule
+   * (`pendingSuspensionOf`). Empty when the session is not suspended. Rejects with `SessionNotFoundError`
+   * when the session is absent or outside the agent's scope.
+   */
+  pending(id: string): Promise<readonly PendingDecision[]>;
 }
 
 /** The provider and model a reference resolves to. */
@@ -237,6 +255,18 @@ export interface ModelIndex {
 
 /** `AgentConfig` after `createAgent` parsed `model` into a `ModelSpec`. */
 export type ResolvedAgentConfig = Omit<AgentConfig, "model"> & { readonly model?: ModelSpec };
+
+export type AgentConfigErrorCode = "invalid_trace_id";
+
+/** A run option the kernel refuses before it starts or emits any event. */
+export class AgentConfigError extends Error {
+  readonly code: AgentConfigErrorCode;
+  constructor(code: AgentConfigErrorCode, message: string) {
+    super(message);
+    this.name = "AgentConfigError";
+    this.code = code;
+  }
+}
 
 export const AGENT_DISPOSED_CODE = "ERR_PRISM_AGENT_DISPOSED";
 
@@ -394,6 +424,11 @@ export interface AgentCeilings {
    * [32,768].
    */
   readonly askPreviewChars?: number;
+  /**
+   * Bytes of one tool result the session store keeps whole when `limits.maxToolResultBytes` cuts it. A larger one is
+   * only cut [32 MiB].
+   */
+  readonly storedToolResultBytes?: number;
 }
 
 /** Every ceiling resolved: the host's value, or the shipped default. */

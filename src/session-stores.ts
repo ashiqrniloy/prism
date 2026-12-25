@@ -1,11 +1,11 @@
 import {
-  type BranchReader,
   assertSessionLinkFilter,
+  type BranchReader,
   type CompactionEntryData,
+  clipSessionSearchSnippet,
   DEFAULT_MAX_SESSION_SEARCH_LINEAR_BYTES,
   DEFAULT_MAX_SESSION_SEARCH_LINEAR_ENTRIES,
   DEFAULT_MAX_SESSION_SEARCH_LINEAR_SESSIONS,
-  clipSessionSearchSnippet,
   type Message,
   type OwnershipScope,
   type PersistencePage,
@@ -25,6 +25,7 @@ import {
   type SessionLinkFilter,
   type SessionLinks,
   type SessionListQuery,
+  SessionNotFoundError,
   type SessionQueryLimits,
   type SessionSearchHit,
   type SessionSearchQuery,
@@ -34,6 +35,7 @@ import {
   type SessionSummary,
 } from "./contracts.js";
 import { createId } from "./ids.js";
+import { utf8ByteLength } from "./util/text.js";
 
 export interface CreateSessionEntryOptions extends Omit<SessionEntry, "id" | "timestamp"> {
   readonly id?: string;
@@ -472,8 +474,12 @@ export function sessionStoreCapabilities(store: SessionStore): readonly SessionS
   const methods = (["listSessions", "deleteSession", "searchSessions", "appendMany"] as const).filter(
     (capability) => typeof store[capability] === "function",
   );
-  // `tipCheck` is a declared append guard, not a method (plan 230 Task 2).
-  return store.tipCheck === true ? [...methods, "tipCheck"] : methods;
+  const declared: SessionStoreCapability[] = [];
+  // `tipCheck` and `listSuspended` are declared capabilities, not methods; `toolResults` is a pair of methods.
+  if (store.tipCheck === true) declared.push("tipCheck");
+  if (store.listSuspended === true) declared.push("listSuspended");
+  if (typeof store.putToolResult === "function" && typeof store.readToolResult === "function") declared.push("toolResults");
+  return [...methods, ...declared];
 }
 
 /** What a store checks before writing an `appendMany` batch: its session and the parents it must already hold. */
@@ -509,7 +515,10 @@ export function createMemorySessionStore(
   const byId = new Map<string, SessionEntry>();
   const bySession = new Map<string, SessionEntry[]>();
   const leafBySession = new Map<string, string>();
+  const suspendedBySession = new Set<string>();
   const idempotencySeen = new Set<string>();
+  /** Session id → ref → stored tool result body. */
+  const toolResults = new Map<string, Map<string, string>>();
   /** Parent id → its one linear (tip-checked) child. Entry ids are store-unique, so the parent id is the key. */
   const linearChild = new Map<string, string>();
   const mode = options.sessionSearchMode ?? "linear";
@@ -520,7 +529,9 @@ export function createMemorySessionStore(
 
   return {
     tipCheck: true,
+    listSuspended: true,
     async append(entry, appendOptions) {
+      appendOptions?.signal?.throwIfAborted();
       add(entry, appendOptions);
     },
     async appendMany(entries, manyOptions) {
@@ -549,19 +560,29 @@ export function createMemorySessionStore(
     },
     async listSessions(query) {
       query.signal?.throwIfAborted();
-      return listMemorySessions(bySession, leafBySession, query, queryLimits);
+      return listMemorySessions(bySession, leafBySession, suspendedBySession, query, queryLimits);
     },
     async deleteSession(sessionId, scope) {
-      const entries = bySession.get(sessionId);
       // Fail closed and non-enumerating: an absent session and another scope's session answer alike.
-      if (!entries || entries.length === 0 || !entriesInScope(entries, scope)) return false;
-      for (const entry of entries) {
+      if (!sessionInScope(sessionId, scope)) return false;
+      for (const entry of bySession.get(sessionId) ?? []) {
         byId.delete(entry.id);
         linearChild.delete(entry.id);
       }
       bySession.delete(sessionId);
       leafBySession.delete(sessionId);
+      suspendedBySession.delete(sessionId);
+      toolResults.delete(sessionId);
       return true;
+    },
+    async putToolResult({ ref, sessionId, body, ownership }) {
+      if (!sessionInScope(sessionId, ownership)) throw new SessionNotFoundError(sessionId);
+      const results = toolResults.get(sessionId) ?? new Map<string, string>();
+      if (results.has(ref)) throw new Error(`Duplicate tool result ref: ${ref}`);
+      toolResults.set(sessionId, results.set(ref, body));
+    },
+    async readToolResult({ ref, sessionId, ownership }) {
+      return sessionInScope(sessionId, ownership) ? toolResults.get(sessionId)?.get(ref) : undefined;
     },
     async readBranchPath(query) {
       const entries = bySession.get(query.sessionId) ?? [];
@@ -581,6 +602,11 @@ export function createMemorySessionStore(
       return { items, nextCursor: next < chain.length ? String(next) : undefined };
     },
   };
+
+  function sessionInScope(sessionId: string, scope: OwnershipScope | undefined): boolean {
+    const entries = bySession.get(sessionId) ?? [];
+    return entries.length > 0 && entriesInScope(entries, scope);
+  }
 
   function add(entry: SessionEntry, options?: SessionAppendOptions): void {
     // ponytail: idempotency dedup keyed on (session, key, expectedParentId) so a
@@ -619,6 +645,8 @@ export function createMemorySessionStore(
     entries.push(snapshot);
     bySession.set(snapshot.sessionId, entries);
     leafBySession.set(snapshot.sessionId, snapshot.id);
+    if (snapshot.kind === "suspended_run") suspendedBySession.add(snapshot.sessionId);
+    else if (snapshot.kind !== "package_state") suspendedBySession.delete(snapshot.sessionId);
   }
 }
 
@@ -749,7 +777,7 @@ function metaProvider(entry: SessionEntry): string | undefined {
 }
 
 function utf8Bytes(value: string | undefined): number {
-  return value ? new TextEncoder().encode(value).byteLength : 0;
+  return value ? utf8ByteLength(value) : 0;
 }
 
 function clipSnippet(value: string | undefined, maxBytes: number): string | undefined {
@@ -925,6 +953,7 @@ export function summarizeSession(sessionId: string, entries: readonly SessionEnt
 function listMemorySessions(
   bySession: Map<string, SessionEntry[]>,
   leafBySession: Map<string, string>,
+  suspendedBySession: ReadonlySet<string>,
   query: SessionListQuery,
   limits: ResolvedSessionQueryLimits,
 ): PersistencePage<SessionSummary> {
@@ -936,7 +965,10 @@ function listMemorySessions(
   for (const [sessionId, entries] of bySession) {
     if (entries.length === 0 || !entriesInScope(entries, query)) continue;
     if (!sessionLinksMatch(sessionLinksOf(entries), query)) continue;
-    summaries.push(summarizeSession(sessionId, entries, leafBySession.get(sessionId)));
+    const suspended = suspendedBySession.has(sessionId);
+    if (query.suspended === true && !suspended) continue;
+    const summary = summarizeSession(sessionId, entries, leafBySession.get(sessionId));
+    summaries.push(suspended ? { ...summary, suspended: true } : summary);
   }
   const key = (summary: SessionSummary) => `${summary.updatedAt ?? ""}\t${summary.sessionId}`;
   summaries.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0) * (order === "asc" ? 1 : -1));

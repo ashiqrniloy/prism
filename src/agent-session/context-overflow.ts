@@ -37,6 +37,8 @@ export class ProviderOverflowRecovery extends Error {
   constructor(
     readonly info: import("../contracts.js").ErrorInfo,
     readonly counts: ContextOverflowCounts,
+    /** The kernel's own token count stopped the send: no provider rejected anything, so recovery must not fail the run. */
+    readonly preflight = false,
   ) {
     super(info.message);
     this.name = "ProviderOverflowRecovery";

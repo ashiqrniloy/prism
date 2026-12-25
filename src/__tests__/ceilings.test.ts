@@ -66,6 +66,7 @@ describe("ceilings (plan 239 Task 4)", () => {
         branchReadPages: 64,
         toolConcurrency: 16,
         askPreviewChars: 32_768,
+        storedToolResultBytes: 32 * MiB,
       },
     );
     assert.equal(resolveCeilings().maxResponseBytes, HARD_RUN_LIMITS.maxResponseBytes);

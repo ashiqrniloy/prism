@@ -9,8 +9,8 @@
  *  is the conservative fallback used when a model id/name matches no family. */
 export type ModelFamily = "anthropic" | "openai" | "google" | "deepseek" | "openrouter-generic" | "mistral" | "unknown";
 
-/** Confidence label on an estimated token count. `high` is reserved for a real
- *  tokenizer (Prism ships none); the calibrated family tables are `medium`, and
+/** Confidence label on an estimated token count. `high` is a provider's own count
+ *  of the request (`models.countTokens: "native"`; Prism ships no tokenizer); the calibrated family tables are `medium`, and
  *  the unknown-family fallback is `low`. */
 export type TokenEstimateConfidence = "high" | "medium" | "low";
 
@@ -28,7 +28,7 @@ export interface TokenEstimate {
  * Context-fill read for hosts (plan 091 Task 2): the latest provider turn's input
  * tokens with their provenance, plus the cap/budget resolved the same way the
  * turn-budget snapshot resolves them. `source: "reported"` means the provider
- * reported those tokens; `"estimated"` means they are a labeled approximation
+ * reported those tokens (turn usage, or its count of the request about to be sent); `"estimated"` means they are a labeled approximation
  * (never billing, never conflated with reported usage). Cap/budget/ratio are
  * absent when the model or run cannot derive them.
  */

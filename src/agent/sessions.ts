@@ -1,7 +1,10 @@
 /** `agent.sessions` (roadmap §2.3): list, get, delete and search over the `store` slot's declared capabilities. */
 import type {
   OwnershipScope,
+  PendingDecision,
   PersistencePage,
+  SessionBranchRead,
+  SessionEntry,
   SessionIndex,
   SessionListQuery,
   SessionSearchHit,
@@ -11,6 +14,7 @@ import type {
 } from "../contracts.js";
 import { OwnershipScopeError, SessionNotFoundError, UnsupportedStoreCapabilityError } from "../contracts.js";
 import { entriesInScope, getSessionBranchEntries, OWNERSHIP_SCOPE_KEYS, summarizeSession } from "../session-stores.js";
+import { pendingSuspensionOf } from "../suspended-run.js";
 
 /** What a scope conflict does: `throw` for an authorization scope (session open, run), `base` for a query filter. */
 type ScopeConflictMode = "throw" | "base";
@@ -48,8 +52,8 @@ function scoped<T extends OwnershipScope>(query: T | undefined, scope: Ownership
 }
 
 /**
- * `SessionIndex` over a store without an `Agent`: list, get, delete and search under `ownership`, enforced
- * exactly as `agent.sessions` enforces it. `store` is a store or a getter (the agent resolves its slot lazily).
+ * `SessionIndex` over a store without an `Agent`: list, get, delete, search and pending under `ownership`,
+ * enforced exactly as `agent.sessions` enforces it. `store` is a store or a getter (the agent resolves its slot lazily).
  */
 export function createSessionIndex(
   store: SessionStore | (() => SessionStore),
@@ -62,6 +66,9 @@ export function createSessionIndex(
   return {
     async list(query?: SessionListQuery): Promise<PersistencePage<SessionSummary>> {
       const store = sources.store();
+      if (query?.suspended === true && store.listSuspended !== true) {
+        throw new UnsupportedStoreCapabilityError("listSuspended");
+      }
       if (!store.listSessions) throw new UnsupportedStoreCapabilityError("listSessions");
       return store.listSessions(scoped(query, sources.ownership));
     },
@@ -82,6 +89,19 @@ export function createSessionIndex(
       const store = sources.store();
       if (!store.searchSessions) throw new UnsupportedStoreCapabilityError("searchSessions");
       return store.searchSessions(scoped(query, sources.ownership));
+    },
+    async pending(id: string): Promise<readonly PendingDecision[]> {
+      const store = sources.store();
+      let branch: readonly SessionEntry[];
+      if (store.readBranchPath) {
+        const read = store.readBranchPath;
+        const reader = (query: SessionBranchRead) => read.call(store, query);
+        branch = await getSessionBranchEntries(reader, { sessionId: id });
+      } else {
+        branch = await store.list(id);
+      }
+      if (branch.length === 0 || !entriesInScope(branch, sources.ownership)) throw new SessionNotFoundError(id);
+      return pendingSuspensionOf(branch)?.interruption.pendingDecisions ?? [];
     },
   };
 }

@@ -5,9 +5,8 @@ import {
   createLoadedSkillSet,
   DEFAULT_MAX_SKILL_CATALOG_ENTRIES,
   DEFAULT_MAX_SKILL_DESCRIPTION_BYTES,
-  EMPTY_SKILL_DESCRIPTION,
 } from "../index.js";
-import { skillMessages, skillPromptText } from "../skill-disclosure.js";
+import { EMPTY_SKILL_DESCRIPTION, skillMessages, skillPromptText } from "../skill-disclosure.js";
 
 const PREAMBLE = "Skills are task-specific instructions. When a task matches a skill below, call load_skill with its name before starting.";
 

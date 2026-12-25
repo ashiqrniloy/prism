@@ -91,6 +91,7 @@ const FROZEN_MEMBERS: Readonly<Record<string, readonly string[]>> = {
     "compaction",
     "retry",
     "metadata",
+    "traceId",
     "interactive",
     // 0.14.2: deny instead of suspend for an unanswered ask.
     "approvals",
@@ -114,6 +115,7 @@ const FROZEN_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   RunResult: [
     "sessionId",
     "runId",
+    "traceId",
     "status",
     "leafId",
     "text",
@@ -123,6 +125,7 @@ const FROZEN_MEMBERS: Readonly<Record<string, readonly string[]>> = {
     "usage",
     "limit",
     "attribution",
+    "toolBudgets",
     "error",
     "abortReason",
     "stopReason",

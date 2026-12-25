@@ -1,5 +1,3 @@
-import type { ErrorInfo } from "./contracts.js";
-
 export interface TrustRequest {
   readonly kind: "project" | "resource" | "extension" | string;
   readonly target: string;
@@ -102,10 +100,4 @@ export function createStaticPermissionPolicy(
       return { allowed: true };
     },
   };
-}
-
-export function denialToErrorInfo(error: unknown): ErrorInfo {
-  return error instanceof Error
-    ? { name: error.name, message: error.message, code: (error as { code?: string }).code }
-    : { message: String(error) };
 }

@@ -5,6 +5,7 @@ import { type AddressInfo, createServer as createNetServer, type Server as NetSe
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { ExternalActivity, ExternalAskSupport, ExternalToolRequest, JsonValue, RunController, RunEndResult } from "../index.js";
+import { isRecord } from "../util/records.js";
 import { DriverError } from "./errors.js";
 import { type JsonlItem, readJsonl } from "./process/jsonl.js";
 import {
@@ -299,10 +300,6 @@ function parseLine(text: string): JsonlItem {
   } catch {
     return { kind: "invalid", raw: text.slice(0, 256) };
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function bearerMatches(header: string | undefined, token: string): boolean {

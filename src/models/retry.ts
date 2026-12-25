@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ErrorInfo, RetryDecision, RetryOptions, RetryPolicy } from "../contracts.js";
+import { raceRunAbort } from "../provider-kit/abort-race.js";
 
 export interface DefaultRetryPolicyOptions {
   readonly name?: string;
@@ -177,14 +178,17 @@ export async function retryLoop<T>(attempt: (n: number, willRetry: RetryProbe) =
   for (let n = 1; ; n += 1) {
     let decided: RetryDecision | undefined;
     const decide = async (info: ErrorInfo): Promise<RetryDecision> => {
-      decided ??= await policy!.decide({
-        sessionId: options.sessionId,
-        runId: options.runId,
-        attempt: n,
-        error: info,
-        metadata: retry?.metadata,
+      decided ??= await raceRunAbort(
+        policy!.decide({
+          sessionId: options.sessionId,
+          runId: options.runId,
+          attempt: n,
+          error: info,
+          metadata: retry?.metadata,
+          signal,
+        }),
         signal,
-      });
+      );
       return decided;
     };
     const willRetry: RetryProbe = async (info, final) => (!policy || final ? false : (await decide(info)).retry);

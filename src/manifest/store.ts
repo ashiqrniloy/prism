@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { ManifestError } from "./errors.js";
 import { type ManifestScope, type PrismManifestV1, parseManifest } from "./format.js";
+import { appendManifestLog, type ManifestChange } from "./log.js";
 
 /** Where one scope keeps its manifest and its managed Bun project. */
 export interface ScopeDirs {
@@ -42,6 +43,10 @@ export function scopeDirs(location: ScopeLocation): ScopeDirs {
 
 export const EMPTY_MANIFEST: PrismManifestV1 = Object.freeze({ version: 1, packages: Object.freeze([]) as PrismManifestV1["packages"] });
 
+function digestOf(bytes: Buffer | string): string {
+  return `sha256-${createHash("sha256").update(bytes).digest("hex")}`;
+}
+
 /** Reads and validates one scope's manifest. `undefined` when the file does not exist. */
 export async function readManifest(dirs: ScopeDirs): Promise<PrismManifestV1 | undefined> {
   return (await readManifestFile(dirs))?.manifest;
@@ -73,24 +78,34 @@ export async function readManifestFile(dirs: ScopeDirs): Promise<{ manifest: Pri
     });
   }
   const manifest = parseManifest(json, { scope: dirs.scope, path: dirs.manifestPath });
-  return { manifest, digest: `sha256-${createHash("sha256").update(bytes).digest("hex")}` };
+  return { manifest, digest: digestOf(bytes) };
 }
 
 export interface WriteIo {
   readonly rename?: typeof rename;
+  /** What the scope's change log records. Default `{ op: "write" }`. */
+  readonly change?: ManifestChange;
+  /** Called when the manifest was written but the change log could not be. */
+  readonly onWarning?: ((message: string) => void) | undefined;
 }
 
-/** Writes the manifest atomically: a private temp file in the same directory, then a rename. */
+/**
+ * Writes the manifest atomically: a private temp file in the same directory, then a rename. Then appends the change to
+ * the scope's log (`readManifestLog`).
+ */
 export async function writeManifest(dirs: ScopeDirs, manifest: PrismManifestV1, io: WriteIo = {}): Promise<void> {
   // Never write a manifest the reader would refuse.
   parseManifest(JSON.parse(JSON.stringify(manifest)), { scope: dirs.scope, path: dirs.manifestPath });
   await mkdir(dirs.base, { recursive: true, mode: 0o700 });
+  const before = await readFile(dirs.manifestPath).then(digestOf, () => null);
+  const text = `${JSON.stringify(manifest, null, 2)}\n`;
   const temp = join(dirs.base, `.packages.json.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
   try {
-    await writeFile(temp, `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+    await writeFile(temp, text, { mode: 0o600, flag: "wx" });
     await (io.rename ?? rename)(temp, dirs.manifestPath);
   } catch (error) {
     await rm(temp, { force: true });
     throw error;
   }
+  await appendManifestLog(dirs, io.change ?? { op: "write" }, { before, after: digestOf(text) }, io.onWarning);
 }

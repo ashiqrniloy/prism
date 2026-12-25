@@ -1,4 +1,14 @@
-import type { ContentBlock, JsonObject, JsonValue, Message, ModelConfig, ProviderEvent, ProviderRequest, Usage } from "../../contracts.js";
+import type {
+  ContentBlock,
+  JsonObject,
+  JsonValue,
+  Message,
+  ModelConfig,
+  ProviderEvent,
+  ProviderRequest,
+  TextCitation,
+  Usage,
+} from "../../contracts.js";
 import {
   mapProviderStopReason,
   providerContentDelta,
@@ -11,8 +21,10 @@ import {
 } from "../../models/events.js";
 import { cleanObject } from "../json.js";
 import { OMITTED_TOOL_RESULT_IMAGE_NOTE } from "../openai-primitives.js";
+import { readResponseModel } from "../response-metadata.js";
 import { assertStructuredOutputRequestSupported } from "../structured-output.js";
 import { resolveReasoningEffort, stripOwnedCompat } from "../thinking.js";
+import { boundCitation, MAX_CITATIONS_PER_BLOCK, serverToolFromWire, serverToolStreamLimits, toWireServerTools } from "../server-tools.js";
 import { withWireToolCallIds } from "../tool-call-ids.js";
 import { createToolNameMap, productToolName, type ToolNameMap, wireToolName } from "../tool-names.js";
 import { type BoundedStreamLimits, isContextOverflowMessage, readSseEvents } from "../transport.js";
@@ -117,7 +129,9 @@ export function openAIResponsesBody(request: ProviderRequest, options: OpenAIRes
   const stream = options.stream ?? true;
   const imageInput = options.imageInput ?? "capability-gated";
 
-  const { instructions, developer, conversation } = splitSystemMessages(request.messages);
+  const { instructions, developer, conversation } = splitSystemMessages(
+    toWireServerTools(request.messages, request.model.provider, "responses"),
+  );
   const input: JsonObject[] = [];
   for (const message of developer) {
     input.push({ role: "developer", content: [{ type: "input_text", text: message }] });
@@ -153,7 +167,9 @@ export function openAIResponsesBody(request: ProviderRequest, options: OpenAIRes
   if (instructions) body.instructions = instructions;
 
   const tools = request.tools?.map((tool) => serializeResponsesTool(tool, toolNames));
-  if (tools && tools.length > 0) body.tools = tools;
+  // Vendor-run tools come next to the agent's own, not instead of them.
+  const extraTools = request.options?.extra?.tools;
+  if (tools && tools.length > 0) body.tools = Array.isArray(extraTools) ? [...tools, ...extraTools] : tools;
 
   const include = store === false ? unique([...(options.include ?? []), "reasoning.encrypted_content"]) : options.include;
   if (include && include.length > 0) body.include = [...include];
@@ -310,6 +326,7 @@ function toInputItems(
   }
 
   if (message.role === "assistant") {
+    if (message.content.some((part) => part.type === "server_tool")) return orderedAssistantItems(message, model, toolNames);
     // Encrypted reasoning is replayed whenever it came from this provider: dropping it would
     // break the next turn, and it is not the provider's choice to make.
     for (const part of message.content) {
@@ -323,12 +340,7 @@ function toInputItems(
     if (outputText.length > 0) items.push({ role: "assistant", content: outputText });
     for (const part of message.content) {
       if (part.type !== "tool_call") continue;
-      items.push({
-        type: "function_call",
-        call_id: part.id,
-        name: wireToolName(part.name, toolNames),
-        arguments: JSON.stringify(part.arguments ?? {}),
-      });
+      items.push(functionCallItem(part, toolNames));
     }
     return items;
   }
@@ -352,6 +364,40 @@ function toInputItems(
     }
   }
   if (content.length > 0) items.push({ role: message.role, content });
+  return items;
+}
+
+function functionCallItem(call: Extract<ContentBlock, { type: "tool_call" }>, toolNames?: ToolNameMap): JsonObject {
+  return {
+    type: "function_call",
+    call_id: call.id,
+    name: wireToolName(call.name, toolNames),
+    arguments: JSON.stringify(call.arguments ?? {}),
+  };
+}
+
+/** A reply with vendor-run tool items goes back in the order the vendor sent it, as a stateless route asks. */
+function orderedAssistantItems(message: Message, model: ModelConfig, toolNames?: ToolNameMap): JsonObject[] {
+  const items: JsonObject[] = [];
+  let text: JsonObject[] | undefined;
+  for (const part of message.content) {
+    if (part.type === "text") {
+      if (!text) items.push({ role: "assistant", content: (text = []) });
+      text.push({ type: "output_text", text: part.text });
+      continue;
+    }
+    const item =
+      part.type === "thinking"
+        ? replayReasoningItem(part.data, model.provider)
+        : part.type === "server_tool"
+          ? part.wire
+          : part.type === "tool_call"
+            ? functionCallItem(part, toolNames)
+            : undefined;
+    if (!item) continue;
+    text = undefined;
+    items.push(item);
+  }
   return items;
 }
 
@@ -390,11 +436,15 @@ export async function* openAIResponsesEvents(
   const secrets = options.secrets ?? [];
   const tools = createToolCallAccumulator<ResponsesCallDraft>();
   const streamedSummary = new Set<number>();
+  const parts = new Map<string, TextPart>();
+  let textLength = 0;
+  let refused = false;
   let usage: Usage | undefined;
   let completed = false;
   let stopReason: string | undefined;
+  let responseModel: string | undefined;
 
-  for await (const sseEvent of readSseEvents(body, { ...options.streamLimits, signal: options.signal })) {
+  for await (const sseEvent of readSseEvents(body, { ...serverToolStreamLimits(options.streamLimits), signal: options.signal })) {
     const data = sseEvent.data.trim();
     if (!data || data === "[DONE]") continue;
     let event: JsonObject;
@@ -415,7 +465,33 @@ export async function* openAIResponsesEvents(
     }
 
     if (type === "response.output_text.delta") {
-      if (typeof event.delta === "string" && event.delta) yield providerTextDelta(event.delta);
+      if (typeof event.delta === "string" && event.delta) {
+        const part = textPart(parts, event, textLength);
+        part.length += event.delta.length;
+        textLength += event.delta.length;
+        yield providerTextDelta(event.delta);
+      }
+      continue;
+    }
+
+    if (type === "response.output_text.annotation.added") {
+      const annotation = asObject(event.annotation);
+      if (annotation) textPart(parts, event, textLength).annotations.push(annotation);
+      continue;
+    }
+
+    if (type === "response.output_text.done") {
+      const block = citationBlock([textPart(parts, event, textLength)], textLength);
+      if (block) yield providerContentDelta(block);
+      continue;
+    }
+
+    if (type === "response.refusal.delta") {
+      if (typeof event.delta === "string" && event.delta) {
+        refused = true;
+        textLength += event.delta.length;
+        yield providerTextDelta(event.delta);
+      }
       continue;
     }
 
@@ -470,6 +546,16 @@ export async function* openAIResponsesEvents(
           name: current.name ?? (typeof item.name === "string" ? productToolName(item.name, options.toolNames) : undefined),
           argumentsText: current.argumentsText || (typeof item.arguments === "string" ? item.arguments : current.argumentsText),
         });
+      } else if (item.type === "message") {
+        // Annotations that no `output_text.done` followed.
+        const block = citationBlock(
+          [...parts.values()].filter((part) => part.outputIndex === outputIndex),
+          textLength,
+        );
+        if (block) yield providerContentDelta(block);
+      } else {
+        const block = serverToolFromWire(item);
+        if (block) yield providerContentDelta(block);
       }
       continue;
     }
@@ -482,6 +568,7 @@ export async function* openAIResponsesEvents(
         yield providerUsage(mapped);
       }
       completed = true;
+      responseModel = readResponseModel(response.model, secrets);
       stopReason =
         type === "response.incomplete" ? incompleteReason(response) : typeof response.status === "string" ? response.status : "completed";
       continue;
@@ -493,7 +580,7 @@ export async function* openAIResponsesEvents(
       return;
     }
 
-    // response.created / in_progress / content_part.* / output_text.done /
+    // response.created / in_progress / content_part.* / refusal.done /
     // function_call_arguments.done / reasoning_summary_part.* / response.metadata carry no
     // event the kernel consumes.
   }
@@ -517,8 +604,48 @@ export async function* openAIResponsesEvents(
     return;
   }
 
-  for (const call of tools.drafts()) yield draftToolCall(responsesCallId(call)!, call);
-  yield providerDone(usage, mapProviderStopReason(stopReason));
+  if (!refused) for (const call of tools.drafts()) yield draftToolCall(responsesCallId(call)!, call);
+  yield providerDone(usage, mapProviderStopReason(refused ? "refusal" : stopReason), responseModel);
+}
+
+/** One `output_text` part: where its text starts in the streamed text, and the annotations that index into it. */
+interface TextPart {
+  readonly outputIndex: unknown;
+  readonly start: number;
+  length: number;
+  annotations: JsonObject[];
+}
+
+function textPart(parts: Map<string, TextPart>, event: JsonObject, start: number): TextPart {
+  const key = `${event.output_index}:${event.content_index}`;
+  let part = parts.get(key);
+  if (!part) {
+    part = { outputIndex: event.output_index ?? 0, start, length: 0, annotations: [] };
+    parts.set(key, part);
+  }
+  return part;
+}
+
+/** The parts' collected annotations as one text-less delta placed after `streamed` characters, once. */
+function citationBlock(parts: readonly TextPart[], streamed: number): ContentBlock | undefined {
+  const citations = parts.flatMap((part) => {
+    const annotations = part.annotations;
+    part.annotations = [];
+    return part.length === 0 ? [] : annotations.flatMap((annotation) => toCitation(annotation, part, streamed) ?? []);
+  });
+  return citations.length > 0 ? { type: "text", text: "", citations: citations.slice(0, MAX_CITATIONS_PER_BLOCK) } : undefined;
+}
+
+function toCitation(annotation: JsonObject, part: TextPart, streamed: number): TextCitation | undefined {
+  const { url, title, filename, file_id, start_index: start, end_index: end } = annotation;
+  const source = filename ?? file_id;
+  const spans = typeof start === "number" && typeof end === "number" && start >= 0 && start < end && end <= part.length;
+  return boundCitation({
+    ...(typeof url === "string" ? { url } : {}),
+    ...(typeof title === "string" ? { title } : {}),
+    ...(typeof source === "string" ? { source } : {}),
+    ...(spans ? { start: part.start + start - streamed, end: part.start + end - streamed } : {}),
+  });
 }
 
 /** A Responses function call under assembly: the wire's `call_id` names it, else the output item's `id`. */

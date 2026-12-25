@@ -231,6 +231,9 @@ function blockText(block: ContentBlock): string {
   if (block.type === "audio") return "[audio]";
   if (block.type === "file") return "[file]";
   if (block.type === "document") return "[document]";
+  if (block.type === "server_tool") return `[server_tool ${block.name} ${block.status}]`;
+  if (block.type === "video") return "[content]";
+  block satisfies never;
   return "[content]";
 }
 

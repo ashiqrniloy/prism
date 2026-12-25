@@ -16,6 +16,7 @@ import {
   readSessionSnapshot,
   snapshotTail,
 } from "../../session-stores.js";
+import { ignore } from "../../util/ignore.js";
 import { buildHistoryRepair, extendHistoryRepair, type HistoryRepair, repairUnansweredToolCalls } from "../history-repair.js";
 import type { RuntimeAgentSession } from "../session.js";
 import { carryBranchMessageTokens } from "./compaction-runner.js";
@@ -110,11 +111,16 @@ export function branchReader(session: RuntimeAgentSession) {
  * Appends at the tip, one at a time. A `package_state` write from a hook or background task can overlap
  * the run's own append, and two appends from the same tip would orphan one of them. An entry made for
  * the tip it saw is rebased onto the tip it lands on.
+ *
+ * `signal` is opt-in: pass it only for an entry the session can lose when the run is aborted. A tool result,
+ * an answer to an undispatched call, a suspension, a checkpoint or the session limits must still be written.
  */
-export async function appendEntry(session: RuntimeAgentSession, entry: SessionEntry): Promise<void> {
+export async function appendEntry(session: RuntimeAgentSession, entry: SessionEntry, signal?: AbortSignal): Promise<void> {
   const forTip = entry.parentId === session.currentLeafId;
   await session.serialAppend(() =>
-    session.appendNow(forTip && entry.parentId !== session.currentLeafId ? { ...entry, parentId: session.currentLeafId } : entry),
+    session.appendNow(forTip && entry.parentId !== session.currentLeafId ? { ...entry, parentId: session.currentLeafId } : entry, {
+      signal,
+    }),
   );
 }
 
@@ -124,7 +130,7 @@ export function serialAppend<T>(session: RuntimeAgentSession, job: () => Promise
     settleTipConflict(session);
     return job();
   });
-  session.appendTail = run.catch(() => undefined);
+  session.appendTail = run.catch(ignore("the caller awaits run itself; this tail only keeps the append queue alive"));
   return run;
 }
 
@@ -145,10 +151,11 @@ export function settleTipConflict(session: RuntimeAgentSession): void {
 /**
  * Plan 241 Task 9: the claim a resume makes on a suspension. Always a tip append, even after `checkout()`,
  * so a store with `tipCheck` admits one claim per suspension; a conflict means another resume claimed it.
+ * An abort before the claim is written leaves the suspension resumable.
  */
-export async function appendClaim(session: RuntimeAgentSession, entry: SessionEntry): Promise<void> {
+export async function appendClaim(session: RuntimeAgentSession, entry: SessionEntry, signal?: AbortSignal): Promise<void> {
   try {
-    await session.serialAppend(() => session.appendNow({ ...entry, parentId: session.currentLeafId }, true));
+    await session.serialAppend(() => session.appendNow({ ...entry, parentId: session.currentLeafId }, { forceTip: true, signal }));
   } catch (error) {
     if (isSessionAppendConflict(error)) {
       throw new AgentDecisionError("ERR_PRISM_DECISION_STALE", "suspension already claimed by another resume", { cause: error });
@@ -157,7 +164,14 @@ export async function appendClaim(session: RuntimeAgentSession, entry: SessionEn
   }
 }
 
-export async function appendNow(session: RuntimeAgentSession, entry: SessionEntry, forceTip = false): Promise<void> {
+export interface AppendNowOptions {
+  /** Append as a tip append even after `checkout()`. */
+  readonly forceTip?: boolean;
+  /** Passed to the store. Leave it out for an entry that must be written after an abort. */
+  readonly signal?: AbortSignal;
+}
+
+export async function appendNow(session: RuntimeAgentSession, entry: SessionEntry, options: AppendNowOptions = {}): Promise<void> {
   // Entries carry the owning scope so a resume by id can fail closed across scopes.
   const scope = session.runScope?.ownership ?? session.scope;
   const stamp: Record<string, unknown> = {};
@@ -169,12 +183,13 @@ export async function appendNow(session: RuntimeAgentSession, entry: SessionEntr
   const previousLeafId = session.currentLeafId;
   const cached = session.snapshotCache;
   // Plan 230 Task 2: an append at session session's own tip is linear; the first one after `checkout(leafId)` is a branch.
-  const tip = previousLeafId !== undefined && (forceTip || !session.branchPending);
+  const tip = previousLeafId !== undefined && (options.forceTip === true || !session.branchPending);
   try {
     await session.store.append(redacted, {
       expectedParentId: previousLeafId,
       idempotencyKey: session.runScope?.idempotencyKey,
       ...(tip ? { tip: true } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
     });
   } catch (error) {
     session.invalidateSnapshot();

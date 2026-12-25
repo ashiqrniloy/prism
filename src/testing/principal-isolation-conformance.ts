@@ -13,6 +13,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { Principal } from "../contracts-core/principal.js";
+import { errorMessage } from "../util/errors.js";
 
 export const PRINCIPAL_ISOLATION_OPERATIONS = ["list", "read", "resume", "search", "fork", "delete"] as const;
 
@@ -121,7 +122,8 @@ const BASE_PRINCIPALS: readonly [Principal, Principal] = [
   { kind: "user", id: "principal-b" },
 ];
 
-const FORBIDDEN_CODE_RE = /^(401|403)$|forbidden|unauthorized|unauthenticated|access[_-]?denied|permission[_-]?denied|not[_-]?allowed|ownership[_-]?widen/i;
+const FORBIDDEN_CODE_RE =
+  /^(401|403)$|forbidden|unauthorized|unauthenticated|access[_-]?denied|permission[_-]?denied|not[_-]?allowed|ownership[_-]?widen/i;
 const FORBIDDEN_TEXT_RE =
   /\b(forbidden|unauthorized|unauthenticated|access denied|permission denied|not authorized|belongs to another|wrong owner|foreign owner)\b/i;
 
@@ -130,13 +132,6 @@ function fieldOf(error: unknown, key: string): unknown {
     return (error as Record<string, unknown>)[key];
   }
   return undefined;
-}
-
-function messageOf(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  const msg = fieldOf(error, "message");
-  if (typeof msg === "string") return msg;
-  return String(error);
 }
 
 function isForbiddenError(error: unknown): boolean {
@@ -148,7 +143,7 @@ function isForbiddenError(error: unknown): boolean {
   if (rpcCode === -32016) return true;
   const name = error instanceof Error ? error.name : typeof fieldOf(error, "name") === "string" ? String(fieldOf(error, "name")) : "";
   if (FORBIDDEN_TEXT_RE.test(name)) return true;
-  if (FORBIDDEN_TEXT_RE.test(messageOf(error))) return true;
+  if (FORBIDDEN_TEXT_RE.test(errorMessage(error))) return true;
   return false;
 }
 
@@ -158,12 +153,13 @@ function normalizeMessage(message: string, probedId: string): string {
 }
 
 function errorSignature(error: unknown, probedId: string): string {
-  const name = error instanceof Error ? error.name : typeof fieldOf(error, "name") === "string" ? String(fieldOf(error, "name")) : typeof error;
+  const name =
+    error instanceof Error ? error.name : typeof fieldOf(error, "name") === "string" ? String(fieldOf(error, "name")) : typeof error;
   const code = fieldOf(error, "code");
   const status = fieldOf(error, "status") ?? fieldOf(error, "statusCode") ?? fieldOf(error, "httpStatus");
   const rpcCode = fieldOf(error, "rpcCode");
   const reason = fieldOf(error, "reason");
-  const message = normalizeMessage(messageOf(error), probedId);
+  const message = normalizeMessage(errorMessage(error), probedId);
   return canonicalJson({
     name,
     ...(code !== undefined ? { code } : {}),
@@ -200,11 +196,13 @@ function formatError(error: unknown): string {
   const parts = [name];
   if (code !== undefined) parts.push(`code=${String(code)}`);
   if (status !== undefined) parts.push(`status=${String(status)}`);
-  parts.push(`message=${JSON.stringify(messageOf(error))}`);
+  parts.push(`message=${JSON.stringify(errorMessage(error))}`);
   return parts.join(" ");
 }
 
-async function probeRejection(fn: () => Promise<unknown>): Promise<{ readonly rejected: true; readonly error: unknown } | { readonly rejected: false; readonly value: unknown }> {
+async function probeRejection(
+  fn: () => Promise<unknown>,
+): Promise<{ readonly rejected: true; readonly error: unknown } | { readonly rejected: false; readonly value: unknown }> {
   try {
     const value = await fn();
     return { rejected: false, value };
@@ -213,7 +211,10 @@ async function probeRejection(fn: () => Promise<unknown>): Promise<{ readonly re
   }
 }
 
-function normalizeCreated(raw: string | PrincipalIsolationCreated, defaultMarker: string): Required<Pick<PrincipalIsolationCreated, "id" | "searchQuery">> & Pick<PrincipalIsolationCreated, "suspendedId"> {
+function normalizeCreated(
+  raw: string | PrincipalIsolationCreated,
+  defaultMarker: string,
+): Required<Pick<PrincipalIsolationCreated, "id" | "searchQuery">> & Pick<PrincipalIsolationCreated, "suspendedId"> {
   if (typeof raw === "string") return { id: raw, searchQuery: defaultMarker };
   return {
     id: raw.id,
@@ -517,10 +518,7 @@ async function runDirection(ctx: DirectionContext): Promise<void> {
     const missingSig = errorSignature(missingOutcome.error, missingId);
     const foreignSig = errorSignature(foreignOutcome.error, targetId);
     if (missingSig !== foreignSig) {
-      fail(
-        operation,
-        `foreign error is distinguishable from missing-target error (missing=${missingSig}, foreign=${foreignSig})`,
-      );
+      fail(operation, `foreign error is distinguishable from missing-target error (missing=${missingSig}, foreign=${foreignSig})`);
       return;
     }
 

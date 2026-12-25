@@ -1,20 +1,18 @@
-import type {
-  JsonValue,
-  ModelConfig,
-  ModelRef,
-  ModelSpec,
-  ProviderEvent,
-  ProviderRequest,
-  ResolvedAgentCeilings,
-  Secret,
-} from "../contracts.js";
-import { assertDecisionRequest, type DecisionRequest, DecisionsError, modelSupportsDecisions } from "../contracts-core/decisions.js";
+import type { JsonValue, ModelRef, ModelSpec, ProviderEvent, ProviderRequest, ResolvedAgentCeilings, Secret } from "../contracts.js";
+import {
+  assertDecisionRequest,
+  type DecisionCallOptions,
+  type DecisionRequest,
+  type DecisionResult,
+  DecisionsError,
+  type DecisionsProvider,
+  modelSupportsDecisions,
+} from "../contracts-core/decisions.js";
 import { EmbeddingsError, modelSupportsEmbeddings } from "../contracts-core/embeddings.js";
 import type { HookBus } from "../hooks/index.js";
 import type { HostPort, Logger } from "../host/types.js";
 import { cloneJson, deepFreeze } from "../json-safe.js";
 import { parseModelRef } from "../models/ref.js";
-import { packageCallSeamOf } from "../package-call-seam.js";
 import { createAgentState, createSessionLog, createSessionState } from "../session/state.js";
 import { SLOT_NAMES, type SlotRegistry } from "../slots/index.js";
 import type { CredentialCaller, ModelCallOptions, ModelClient, PackageAPI, PackageInstance, PackageSource, SlotRegistrar } from "./api.js";
@@ -58,19 +56,16 @@ export interface PackageApiContext {
     request: Omit<ProviderRequest, "model">,
     callOptions: ModelCallOptions | undefined,
   ) => AsyncGenerator<ProviderEvent>;
+  readonly decide: (
+    owner: string,
+    model: ModelSpec,
+    adapter: DecisionsProvider,
+    request: DecisionRequest,
+    callOptions: DecisionCallOptions | undefined,
+  ) => Promise<DecisionResult>;
   readonly services: Map<string, { readonly owner: string; readonly implementation: unknown }>;
   /** Called when a package declares session state, so sessions read their branch before use. */
   readonly markSessionState: () => void;
-}
-
-/**
- * The request a decision call is estimated from when its provider reports no usage: its state and question
- * instructions as one user message. Only the run's usage estimator reads it; it is never sent.
- */
-function decisionEstimateRequest(model: ModelConfig, request: DecisionRequest): ProviderRequest {
-  const parts = [request.state, ...Object.values(request.questions).map((question) => question.instructions)];
-  const text = parts.map((part) => (part === undefined ? "" : typeof part === "string" ? part : JSON.stringify(part))).join("\n");
-  return { model, messages: [{ id: "decision", role: "user", content: [{ type: "text", text }] }] };
 }
 
 function assertReadable(ctx: PackageApiContext, pkg: string, member: string): void {
@@ -185,13 +180,7 @@ function modelsMember(ctx: PackageApiContext, entry: Entry): PackageAPI<any>["mo
         async decide(request, callOptions) {
           const bound = { ...request, model: model.model };
           assertDecisionRequest(bound, model);
-          const result = await adapter.decide(bound);
-          // Plan 237 Task 3: with a session in a run, the call is charged like a package `generate` call. No
-          // `model.request`/`model.call` hook runs: their payloads are a `ProviderRequest` and a stream. A missing
-          // usage report falls back to the run's estimate of the state the call sent.
-          const seam = callOptions?.session ? packageCallSeamOf(callOptions.session) : undefined;
-          if (seam?.recordUsage) await seam.recordUsage(model, result.usage, decisionEstimateRequest(model, bound));
-          return result;
+          return ctx.decide(name, model, adapter, bound, callOptions);
         },
       };
     },

@@ -1,9 +1,9 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
+import { isSessionAppendConflict } from "../contracts-core/session.js";
 import {
   createAgent,
   createMemorySessionStore,
-  isSessionAppendConflict,
   type ModelProvider,
   providerDone,
   providerTextDelta,
@@ -13,8 +13,8 @@ import {
   type SessionStore,
 } from "../index.js";
 import { providerPackage } from "../provider-kit/index.js";
-import { storeConformance } from "../testing/store-conformance.js";
 import { assertStateConcurrencyConforms } from "../testing/state-concurrency-conformance.js";
+import { storeConformance } from "../testing/store-conformance.js";
 
 /** Plan 230 Task 2: a linear append fails when another writer has moved the tip. */
 

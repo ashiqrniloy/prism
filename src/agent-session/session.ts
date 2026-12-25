@@ -52,6 +52,7 @@ import {
 } from "../contracts.js";
 import { createHookBus, type HookBus } from "../hooks/index.js";
 import type { AgentInput } from "../input.js";
+import { type PricedUsage, requoteUsage } from "../models/cost-catalog.js";
 import { resolveRunOptions } from "../models/ref.js";
 import { type Capability } from "../packages/capabilities.js";
 import { errorToErrorInfo, redactProviderRequest, type SecretRedactor } from "../redaction.js";
@@ -76,19 +77,19 @@ import { validateLoadedSkillBodies } from "../skill-load.js";
 import { resolveAllActiveSkills } from "../skills.js";
 import { createSlotDefaults, createSlotRegistry, type SlotRegistry } from "../slots/index.js";
 import { pendingSuspensionOf, type SuspendedRunEntryData } from "../suspended-run.js";
+import { createTraceId } from "../trace-id.js";
 import { assertRunOptionsShape } from "./config-shape.js";
 import { tryAgentRuntime } from "./create-agent.js";
 import { EventSubscriber } from "./event-subscriber.js";
 import { type RequestPartSizes, randomId } from "./helpers.js";
 import { type HistoryRepairState } from "./history-repair.js";
-import { agentSkillSource } from "./runtime-registry.js";
+import { agentSkillSource, agentToolList } from "./runtime-registry.js";
 import * as append from "./session/append.js";
 import { executeRun } from "./session/assemble.js";
 import * as compaction from "./session/compaction-runner.js";
 import * as events from "./session/events.js";
 import * as forks from "./session/fork.js";
 import * as lifecycle from "./session/lifecycle.js";
-import { withCatalogCost } from "./session/provider-round.js";
 import * as resume from "./session/resume.js";
 import { liveRun, type RunScope } from "./session/run-scope.js";
 import { asSessionHost } from "./session/types.js";
@@ -117,6 +118,8 @@ export class RuntimeAgentSession implements Session {
   runScope?: RunScope;
   /** Plan 255 Task 6: see `SessionHost.runReservation`. */
   runReservation?: string;
+  /** A resumed run's `decision.resolved`, announced once the run scope exists so it gets its sequence and ledger row. */
+  pendingRunAnnouncement?: { readonly runId: string; readonly event: AgentEvent };
   readonly steerListeners = new Set<() => void>();
   /** See `SessionHost.durable`: the last run's durable state, kept after a suspension. */
   durable?: ActiveDurableRun;
@@ -124,6 +127,8 @@ export class RuntimeAgentSession implements Session {
   inputMeter?: { readonly tokens: number; readonly source: "reported" | "estimated" };
   /** See `SessionHost.requestOverheadTokens`: recorded per main turn, read by the compaction vote. */
   requestOverheadTokens?: () => number;
+  overCap?: { readonly tokens: number; readonly cap: number };
+  lastCompactionId?: string;
   readonly requestPartSizes: RequestPartSizes = new Map();
   readonly loadedSkills = createLoadedSkillSet();
   /** Plan 018 Task 6 (closeout `checkpoint-bodies`): persisted exact instructions, registry-independent. */
@@ -249,10 +254,7 @@ export class RuntimeAgentSession implements Session {
     this.hookBusInstance = runtime?.hooks ?? createHookBus();
     this.packageCapabilities = runtime?.packages.capabilities ?? new Map();
     // `hook.error`/`ctx.emit` events raised by a hook dispatched here route back to this session only.
-    this.boundHooks = this.hookBusInstance.bound(
-      (owner) => this.sessionContextFor(owner),
-      (event) => this.emit(event),
-    );
+    this.boundHooks = this.bindHooks(this.hookBusInstance);
     this.slotRegistry = runtime?.slots ?? createSlotRegistry(createSlotDefaults());
     this.metadata = config.metadata;
     this.scope = freezeOwnership(config.ownership);
@@ -292,12 +294,21 @@ export class RuntimeAgentSession implements Session {
     const bus = tryAgentRuntime(this.agent)?.hooks;
     if (bus && bus !== this.hookBusInstance) {
       this.hookBusInstance = bus;
-      this.boundHooks = bus.bound(
-        (owner) => this.sessionContextFor(owner),
-        (event) => this.emit(event),
-      );
+      this.boundHooks = this.bindHooks(bus);
     }
     return this.boundHooks;
+  }
+
+  private bindHooks(bus: HookBus): HookBus {
+    return bus.bound(
+      (owner) => this.sessionContextFor(owner),
+      (event) => this.emit(event),
+      (runId) => {
+        // A settling run still bounds its hooks; a dispatch left over from an earlier run is not cut by this one.
+        const run = this.runScope;
+        return run?.id === runId ? { signal: run.controller.signal, maxHookTimeMs: run.limits.limits.maxHookTimeMs } : undefined;
+      },
+    );
   }
 
   /** This session as `owner` sees it. A package without `"background"` gets `capability_missing` from `background(...)`. */
@@ -402,7 +413,9 @@ export class RuntimeAgentSession implements Session {
   async limits(): Promise<SessionLimitsStatus> {
     await this.ready();
     if (this.sessionLimitsError) throw this.sessionLimitsError;
-    return this.sessionLimitsTracker.status();
+    const status = this.sessionLimitsTracker.status();
+    const toolBudgets = liveRun(this)?.limits.toolBudgetUsage ?? [];
+    return toolBudgets.length > 0 ? Object.freeze({ ...status, toolBudgets }) : status;
   }
 
   hasSessionLimits(): boolean {
@@ -426,8 +439,8 @@ export class RuntimeAgentSession implements Session {
     return append.appendSessionLimits(this, runId);
   }
 
-  async recordSessionUsage(model: ModelConfig, usage: Usage | undefined): Promise<void> {
-    const effective = usage && usage.estimated !== true ? await withCatalogCost(this.agent.config.costCatalog, model, usage) : usage;
+  async recordSessionUsage(model: ModelConfig, priced: PricedUsage | undefined): Promise<void> {
+    const effective = priced && (await requoteUsage(this.agent.config.costCatalog, model, priced)).usage;
     let breachError: unknown;
     try {
       this.sessionLimitsTracker.recordUsage(effective);
@@ -565,7 +578,10 @@ export class RuntimeAgentSession implements Session {
     if (this.closing) return Promise.reject(new SessionClosedError());
     const run = this.startRun(input, options, runId, resumed, continued);
     this.liveRuns.add(run);
-    const settle = () => this.liveRuns.delete(run);
+    const settle = () => {
+      this.liveRuns.delete(run);
+      if (this.pendingRunAnnouncement?.runId === runId) this.pendingRunAnnouncement = undefined;
+    };
     run.then(settle, settle);
     return run;
   }
@@ -594,6 +610,7 @@ export class RuntimeAgentSession implements Session {
     if (tryAgentRuntime(this.agent)?.reloading) throw new Error("Agent is reloading; retry the run");
     if (options.chargeTo !== undefined) this.assertChargeTarget(options.chargeTo);
     if (options.skills !== undefined && options.skills !== false) this.assertRunSkills(options.skills.only);
+    if (options.tools?.budgets !== undefined) this.assertRunBudgets(options.tools.budgets);
   }
 
   /** Whether `close()` has started. */
@@ -641,6 +658,7 @@ export class RuntimeAgentSession implements Session {
 
   buildRunResult(input: {
     readonly runId: string;
+    readonly traceId?: string;
     /** The persisted run status; the result carries the host-facing {@link RunResultStatus}. */
     readonly status: AgentRunStatus;
     readonly usage?: Usage;
@@ -655,7 +673,7 @@ export class RuntimeAgentSession implements Session {
     /** Succeeded runs only: parse and validate the final reply against this schema (plan 235 Task 2). */
     readonly structuredOutput?: import("../contracts.js").StructuredOutputOptions;
   }): RunResult {
-    return lifecycle.buildRunResult(this, input);
+    return lifecycle.buildRunResult(this, { ...input, traceId: input.traceId ?? this.runScope?.traceId ?? createTraceId() });
   }
 
   async compact(options: CompactionOptions = {}): Promise<CompactionResult> {
@@ -738,6 +756,13 @@ export class RuntimeAgentSession implements Session {
       all.filter((skill) => only.has(skill.name)),
       tools,
     );
+  }
+
+  /** `RunOptions.tools.budgets` names tools the agent has: a typo must not leave a tool unbounded. */
+  assertRunBudgets(budgets: NonNullable<NonNullable<RunOptions["tools"]>["budgets"]>): void {
+    const known = new Set(agentToolList(this.agent).map((tool) => tool.name));
+    const unknown = Object.keys(budgets).filter((name) => !known.has(name));
+    if (unknown.length > 0) throw new TypeError(`RunOptions.tools.budgets names unknown tools: ${unknown.slice(0, 8).join(", ")}`);
   }
 
   /** `RunOptions.skills.only` names skills the agent has; checked before the run starts, and again at assembly. */
@@ -841,10 +866,13 @@ export class RuntimeAgentSession implements Session {
     return events.drainSteers(this, runId, signal);
   }
 
-  async appendMessage(message: Message, runId: string): Promise<void> {
+  async appendMessage(message: Message, runId: string, signal?: AbortSignal): Promise<void> {
     // Host input and steering may carry tool calls the run did not ingest: their ids join the run's set.
     liveRun(this)?.toolCallIds?.addMessages([message]);
-    await this.appendEntry(createSessionEntry({ sessionId: this.id, parentId: this.currentLeafId, runId, kind: "message", message }));
+    await this.appendEntry(
+      createSessionEntry({ sessionId: this.id, parentId: this.currentLeafId, runId, kind: "message", message }),
+      signal,
+    );
   }
 
   autoCompact(runId: string, options: ResolvedRunOptions, signal: AbortSignal, inputMessages: readonly Message[]): Promise<void> {
@@ -879,8 +907,8 @@ export class RuntimeAgentSession implements Session {
    * the run's own append, and two appends from the same tip would orphan one of them. An entry made for
    * the tip it saw is rebased onto the tip it lands on.
    */
-  appendEntry(entry: SessionEntry): Promise<void> {
-    return append.appendEntry(this, entry);
+  appendEntry(entry: SessionEntry, signal?: AbortSignal): Promise<void> {
+    return append.appendEntry(this, entry, signal);
   }
 
   serialAppend<T>(job: () => Promise<T>): Promise<T> {
@@ -891,12 +919,12 @@ export class RuntimeAgentSession implements Session {
    * Plan 241 Task 9: the claim a resume makes on a suspension. Always a tip append, even after `checkout()`,
    * so a store with `tipCheck` admits one claim per suspension; a conflict means another resume claimed it.
    */
-  appendClaim(entry: SessionEntry): Promise<void> {
-    return append.appendClaim(this, entry);
+  appendClaim(entry: SessionEntry, signal?: AbortSignal): Promise<void> {
+    return append.appendClaim(this, entry, signal);
   }
 
-  appendNow(entry: SessionEntry, forceTip = false): Promise<void> {
-    return append.appendNow(this, entry, forceTip);
+  appendNow(entry: SessionEntry, options?: append.AppendNowOptions): Promise<void> {
+    return append.appendNow(this, entry, options);
   }
 
   invalidateSnapshot(): void {

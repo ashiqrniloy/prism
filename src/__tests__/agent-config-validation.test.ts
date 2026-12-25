@@ -72,6 +72,9 @@ describe("AgentConfig shape (plan 229 Task 3)", () => {
       ["host", () => undefined, /AgentConfig\.host must be an object/],
       ["instructions", ["be brief"], /AgentConfig\.instructions must be a string/],
       ["model", 42, /AgentConfig\.model must be a "provider\/model" string or a model object/],
+      ["models", { countTokens: "exact" }, /AgentConfig\.models\.countTokens must be "estimate" or "native"/],
+      ["models", { countTimeoutMs: 0 }, /AgentConfig\.models\.countTimeoutMs must be a positive safe integer/],
+      ["models", { countToken: "native" }, /AgentConfig\.models has unknown key "countToken"; did you mean "countTokens"\?/],
       ["usageEstimation", "sometimes", /AgentConfig\.usageEstimation must be "fallback" or "off" or "strict"/],
     ];
     for (const [key, value, pattern] of cases) await rejectsWith({ model, [key]: value }, pattern);

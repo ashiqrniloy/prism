@@ -1,5 +1,6 @@
-import type { AgentEvent, ModelConfig, ProviderRequest, Usage } from "./contracts.js";
+import type { AgentEvent, ModelConfig, ProviderRequest } from "./contracts.js";
 import type { HookBus } from "./hooks/types.js";
+import type { PricedUsage } from "./models/cost-catalog.js";
 
 /**
  * Kernel-internal seam on a {@link SessionContext} view: what a package's model call needs from the session it was
@@ -18,13 +19,13 @@ export interface PackageCallSeam {
   /** The active run's id, or `""` between runs. */
   readonly runId: string;
   /**
-   * Charges one finished model call to the active run: price, limits, run usage, one ledger row of `scope`
+   * Charges one finished model call, priced by the caller, to the active run: limits, run usage, one ledger row of `scope`
    * (`package_call` by default; `child_run` when a child session's run mirrors its usage here through
    * `RunOptions.chargeTo`). Defined only while a run is active. A limit breach aborts the run and throws.
    */
   readonly recordUsage?: (
     model: ModelConfig,
-    usage: Usage | undefined,
+    usage: PricedUsage | undefined,
     request: ProviderRequest | undefined,
     scope?: PackageUsageScope,
   ) => Promise<void>;
@@ -32,7 +33,7 @@ export interface PackageCallSeam {
    * Kernel-internal: charges usage to this session's session-wide limits when no run is active on it
    * (for example an async child run outliving its parent's run via `RunOptions.chargeTo`).
    */
-  readonly recordSessionUsage?: (model: ModelConfig, usage: Usage | undefined) => Promise<void>;
+  readonly recordSessionUsage?: (model: ModelConfig, usage: PricedUsage | undefined) => Promise<void>;
 }
 
 /** The ledger scopes a session's usage seam records under. */

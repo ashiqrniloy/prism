@@ -1,13 +1,13 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { RuntimeAgentSession } from "../agent-session/session.js";
+import { isSessionAppendConflict } from "../contracts-core/session.js";
 import {
   type CompactionEntryData,
   type Compactor,
   createAgent,
   createMemorySessionStore,
   createSessionEntry,
-  isSessionAppendConflict,
   type Message,
   type SessionEntry,
   type SessionStore,

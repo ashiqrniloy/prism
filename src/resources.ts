@@ -2,6 +2,7 @@ import { assertJsonObject } from "./config.js";
 import { DEFAULT_MAX_MEDIA_ITEM_BYTES, loadBoundedBinaryResource, type MediaContentBounds } from "./content.js";
 import type { JsonObject, ResourceLoadContext, ResourceLoader } from "./contracts.js";
 import { assertPermission, assertTrusted } from "./security.js";
+import { errorMessage } from "./util/errors.js";
 
 export async function loadTextResource(loader: ResourceLoader, uri: string, context?: ResourceLoadContext): Promise<string> {
   await assertTrusted(context?.trust, { kind: "resource", target: uri, capability: "load", metadata: context?.metadata });
@@ -40,8 +41,4 @@ export async function loadBinaryResource(
     options?.maxItemBytes ?? DEFAULT_MAX_MEDIA_ITEM_BYTES,
     options?.signal ?? context?.signal,
   );
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

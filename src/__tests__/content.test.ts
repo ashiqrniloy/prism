@@ -1,5 +1,6 @@
-import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
+import assert from "node:assert/strict";
+import { toolDeclarationTokens } from "../agent-session/session/assemble.js";
 import {
   type AudioContent,
   assertDeclaredMediaTypeMatches,
@@ -18,9 +19,8 @@ import {
   sniffMediaMimeType,
   UnsupportedModalityError,
 } from "../content.js";
-import { assembleProviderInput } from "../input.js";
-import { toolDeclarationTokens } from "../agent-session/session/assemble.js";
 import type { Message, ToolDefinition } from "../contracts.js";
+import { assembleProviderInput } from "../input.js";
 
 const tinyPdf = Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34]);
 const tinyPdfBase64 = Buffer.from(tinyPdf).toString("base64");
@@ -284,6 +284,9 @@ describe("multimodal content contracts", () => {
     for (const options of [
       { ssrf: { allowedCidrs: ["10.0.0.0/8"] }, answers: [{ address: "169.254.169.254", family: 4 as const }] },
       { ssrf: { allowedCidrs: ["10.0.0.0/33"] }, answers: [{ address: "10.0.0.5", family: 4 as const }] },
+      { ssrf: { deniedCidrs: ["93.184.216.0/24"] }, answers: [{ address: "93.184.216.34", family: 4 as const }] },
+      { ssrf: { deniedCidrs: ["93.184.216.0/24"] }, answers: [{ address: "::ffff:93.184.216.34", family: 6 as const }] },
+      { ssrf: { denyPrivateHosts: false, deniedCidrs: ["10.0.0.0/8"] }, answers: [{ address: "10.0.0.5", family: 4 as const }] },
     ]) {
       await assert.rejects(
         () =>

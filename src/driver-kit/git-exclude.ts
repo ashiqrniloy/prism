@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import * as nodeFs from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { ignore } from "../util/ignore.js";
 import { DriverError } from "./errors.js";
 
 /** The slice of `node:fs/promises` the exclude helper uses, injectable for tests. */
@@ -111,7 +112,7 @@ async function withExcludeLock<T>(fs: GitExcludeFs, path: string, body: () => Pr
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
-    const stat = await fs.lstat(lock).catch(() => undefined);
+    const stat = await fs.lstat(lock).catch(ignore("the lock may vanish between create and lstat; retry the loop"));
     if (stat !== undefined && Date.now() - stat.mtimeMs > LOCK_STALE_MS) {
       await fs.rm(lock, { force: true });
       continue;
@@ -174,17 +175,53 @@ export async function writeExcludeBlock(
     await writeLines(fs, path, lines);
     return out;
   });
-  return {
-    path,
-    lines: merged,
-    async dispose() {
-      await withExcludeLock(fs, path, async () => {
-        const current = await readLines(fs, path);
-        const at = blockBounds(current, id);
-        if (at === undefined) return;
-        current.splice(at.from, at.to - at.from);
-        await writeLines(fs, path, current);
-      });
-    },
-  };
+  return { path, lines: merged, dispose: () => removeExcludeBlock(path, id, options) };
+}
+
+/** Removes the block `id` owns from the exclude file at `path`, and nothing else. */
+export async function removeExcludeBlock(path: string, id: string, options: { fs?: GitExcludeFs } = {}): Promise<void> {
+  const fs = options.fs ?? nodeFs;
+  await withExcludeLock(fs, path, async () => {
+    const lines = await readLines(fs, path);
+    const bounds = blockBounds(lines, id);
+    if (bounds === undefined) return;
+    lines.splice(bounds.from, bounds.to - bounds.from);
+    await writeLines(fs, path, lines);
+  });
+}
+
+/** The lines inside the blocks at `lines` of owners other than `id`. */
+function otherBlockLines(lines: readonly string[], id: string): Set<string> {
+  const others = new Set<string>();
+  let owner: string | undefined;
+  for (const line of lines) {
+    const marker = /^# prism-overlay (\S+) (begin|end)$/.exec(line);
+    if (marker !== null) owner = marker[2] === "begin" ? marker[1] : undefined;
+    else if (owner !== undefined && owner !== id) others.add(line);
+  }
+  return others;
+}
+
+/**
+ * The lines inside the block `id` owns at `path`, and those inside other owners' blocks; undefined when `id` has no
+ * block. `path` is not trusted: anything but a regular `info/exclude` file of a real git directory reads as no block,
+ * and nothing is created.
+ */
+export async function readExcludeBlock(
+  path: string,
+  id: string,
+): Promise<{ readonly own: readonly string[]; readonly others: ReadonlySet<string> } | undefined> {
+  const info = dirname(path);
+  if (basename(path) !== "exclude" || basename(info) !== "info") return undefined;
+  try {
+    await assertGitDir(nodeFs, dirname(info));
+    if (!(await nodeFs.lstat(info)).isDirectory() || !(await nodeFs.lstat(path)).isFile()) return undefined;
+  } catch {
+    // The repository, or its exclude file, is gone: no block is left to remove.
+    return undefined;
+  }
+  const lines = await readLines(nodeFs, path);
+  const bounds = blockBounds(lines, id);
+  if (bounds === undefined) return undefined;
+  return { own: lines.slice(bounds.from + 1, bounds.innerTo), others: otherBlockLines(lines, id) };
 }

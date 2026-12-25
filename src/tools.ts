@@ -27,6 +27,9 @@ import type { RunLimitTracker } from "./run-limits.js";
 import { compileToolSchema } from "./packages/schema.js";
 import { assertTrusted, type TrustPolicy } from "./security.js";
 import { deriveToolEffectKey, ToolEffectError, toolEffectArgumentsHash } from "./tool-effects.js";
+import { capToolResult, isResultRef, withoutResultRef } from "./tool-result-cap.js";
+import type { ToolResultOffload } from "./tool-result-offload.js";
+import { ignore } from "./util/ignore.js";
 
 export interface ToolFilter {
   readonly allow?: readonly string[];
@@ -116,6 +119,8 @@ export interface DispatchToolCallOptions {
   /** Optional shared recovery store. Only declared optional/required effects use it. */
   readonly effectStore?: ToolEffectStore;
   readonly ownership?: OwnershipScope;
+  /** The run's trace id, stamped on every tool-call ledger row when present. */
+  readonly traceId?: string;
   /** Opaque host principal, passed through unchanged. */
   readonly principal?: import("./contracts-core/principal.js").Principal;
   /** Shared run tracker; direct hosts may supply one for their call scope. */
@@ -169,6 +174,12 @@ function assertToolTimeout(tool: ToolDefinition): void {
   if (!Number.isSafeInteger(timeout) || timeout < 1) throw new TypeError(`Tool ${tool.name} timeoutMs must be a positive safe integer`);
 }
 
+function assertToolMaxCalls(tool: ToolDefinition): void {
+  const max = tool.maxCallsPerRun;
+  if (max === undefined) return;
+  if (!Number.isSafeInteger(max) || max < 1) throw new TypeError(`Tool ${tool.name} maxCallsPerRun must be a positive safe integer`);
+}
+
 /**
  * Capabilities reported to `tool.call` hooks. A tool with no `effects` resolves to all kinds, so a
  * missing annotation never widens what an effects-based policy allows.
@@ -185,6 +196,7 @@ export function createToolRegistry(tools: readonly ToolDefinition[] = [], option
       assertCanRegister(byName, tool.name, "tool", tool.name, options.duplicate);
       assertToolEffects(tool);
       assertToolTimeout(tool);
+      assertToolMaxCalls(tool);
       byName.set(tool.name, tool);
     },
     get(name) {
@@ -405,11 +417,19 @@ export async function dispatchToolCall(options: DispatchToolCallOptions): Promis
   return dispatchToolCallWithCaller(options);
 }
 
-/** Kernel dispatch can bind credential identity to the final context at execution. */
-export async function dispatchToolCallWithCaller(options: DispatchToolCallOptions, bindCaller?: BindToolCaller): Promise<ToolResult> {
+/** What a session's dispatch has beside the public options. */
+interface KernelDispatch {
+  /** Binds credential identity to the final context at execution. */
+  readonly bindCaller?: BindToolCaller;
+  /** Keeps the full result when the cap cuts it, and reads it back for a replay. */
+  readonly offload?: ToolResultOffload;
+}
+
+/** Dispatch for a session's run. */
+export async function dispatchToolCallWithCaller(options: DispatchToolCallOptions, kernel: KernelDispatch = {}): Promise<ToolResult> {
   const scope = new ToolCallScope(options.context.signal);
   try {
-    return await dispatchToolCallInScope(options, scope, bindCaller);
+    return await dispatchToolCallInScope(options, scope, kernel);
   } finally {
     scope.close();
   }
@@ -418,14 +438,21 @@ export async function dispatchToolCallWithCaller(options: DispatchToolCallOption
 async function dispatchToolCallInScope(
   options: DispatchToolCallOptions,
   scope: ToolCallScope,
-  bindCaller?: BindToolCaller,
+  kernel: KernelDispatch,
 ): Promise<ToolResult> {
   const startedAt = new Date().toISOString();
   options.limitTracker?.charge("maxToolCalls");
-  const outcome = await resolveToolCall(options, scope, startedAt, bindCaller);
+  const outcome = await resolveToolCall(options, scope, startedAt, kernel);
   // A completed durable effect replays its stored result: the call settled when it first ran.
-  if ("replayed" in outcome) return outcome.replayed;
-  return settleToolCall(options, startedAt, outcome);
+  if ("replayed" in outcome) return capSettled(options, outcome.replayed);
+  // `executeToolCall` capped a finished result before its effect record; every other one is bounded here.
+  const settlement = outcome.status === "finished" ? outcome : { ...outcome, result: capSettled(options, outcome.result) };
+  return settleToolCall(options, startedAt, settlement);
+}
+
+/** Bound a result that did not go through the redaction in `executeToolCall`. */
+function capSettled(options: DispatchToolCallOptions, result: ToolResult): ToolResult {
+  return capToolResult(result, { maxBytes: options.limitTracker?.limits.maxToolResultBytes, redactor: options.redactor });
 }
 
 /**
@@ -492,7 +519,7 @@ async function resolveToolCall(
   options: DispatchToolCallOptions,
   scope: ToolCallScope,
   startedAt: string,
-  bindCaller: BindToolCaller | undefined,
+  kernel: KernelDispatch,
 ): Promise<ToolCallOutcome> {
   const secrets = options.secrets ?? [];
   const call = options.call;
@@ -520,9 +547,17 @@ async function resolveToolCall(
   const validation = await options.validate?.(tool, call.arguments, context);
   if (validation) return blockedSettlement(call, "validation_failed", toErrorInfo(validation, secrets));
 
+  // Charged after every check, so a refused call spends nothing, and with no await before the charge is
+  // recorded, so calls of one round cannot share the last slot.
+  const spent = options.limitTracker?.chargeToolBudget(tool.name, tool.maxCallsPerRun);
+  if (spent !== undefined) {
+    const message = `${tool.name} may run at most ${spent} times per run`;
+    return blockedSettlement(call, "tool_budget_exhausted", { code: "tool_budget_exhausted", message });
+  }
+
   let effect: ClaimedToolEffect | undefined;
   try {
-    const prepared = await prepareToolEffect(tool, call, context, options);
+    const prepared = await prepareToolEffect(tool, call, context, options, kernel.offload);
     if (prepared.result) return { replayed: prepared.result };
     context = prepared.context;
     effect = prepared.effect;
@@ -538,7 +573,7 @@ async function resolveToolCall(
     if (isRunControlError(error)) throw error;
     return blockedSettlement(call, "execution_denied", errorToErrorInfo(error, secrets));
   }
-  return executeToolCall(tool, context, effect, options, scope, startedAt, bindCaller);
+  return executeToolCall(tool, context, effect, options, scope, startedAt, kernel);
 }
 
 /** The context a tool runs with: the call's own signal, and progress that a closed scope drops. */
@@ -579,7 +614,7 @@ async function executeToolCall(
   options: DispatchToolCallOptions,
   scope: ToolCallScope,
   startedAt: string,
-  bindCaller: BindToolCaller | undefined,
+  { bindCaller, offload }: KernelDispatch,
 ): Promise<ToolCallSettlement> {
   const call = options.call;
   let dispatchAttempted = false;
@@ -596,26 +631,38 @@ async function executeToolCall(
     }
     const raw = await executeInterruptibly(tool, call, context, scope, effectiveToolTimeoutMs(tool, options), bindCaller);
     if (effect && raw.error) return await unknownEffectSettlement(effect, call);
-    const redacted = options.redactor?.redact(raw) ?? raw;
-    if (!effect) return { status: "finished", result: redacted, bestEffort: true };
+    const redacted = withoutResultRef(options.redactor?.redact(raw) ?? raw);
+    const maxBytes = options.limitTracker?.limits.maxToolResultBytes;
+    let capped = capToolResult(redacted, { maxBytes });
+    // A cut result is a new object. The cut is then repeated with the ref in its marker.
+    const ref = capped === redacted ? undefined : await offload?.put?.(redacted, call);
+    if (ref !== undefined) capped = capToolResult(redacted, { maxBytes, ref });
+    if (!effect) return { status: "finished", result: capped, bestEffort: true };
     // A durable result carries the call's own id and name: the effect store keys it by them.
-    return await completeEffect(effect, call, { ...redacted, toolCallId: call.id, name: call.name });
+    return await completeEffect(effect, call, { ...capped, toolCallId: call.id, name: call.name }, ref, offload);
   } catch (error) {
     return failedSettlement(error, effect, dispatchAttempted, call, options.secrets ?? []);
   }
 }
 
-/** Record a durable result. Plan 243 Task 5: a store that refuses it for size completes without one. */
-async function completeEffect(effect: ClaimedToolEffect, call: ToolCallContent, result: ToolResult): Promise<ToolCallSettlement> {
+/** Record a durable result, or the ref of an offloaded one. A result the store refuses for size is offloaded then. */
+async function completeEffect(
+  effect: ClaimedToolEffect,
+  call: ToolCallContent,
+  result: ToolResult,
+  ref: string | undefined,
+  offload: ToolResultOffload | undefined,
+): Promise<ToolCallSettlement> {
   let record: ToolEffectRecord;
   try {
-    record = await effect.store.complete({ ...transition(effect), result });
+    record = await effect.store.complete({ ...transition(effect), ...(ref === undefined ? { result } : { resultRef: ref }) });
   } catch (error) {
     // A store that refuses the result for size (or serializability) wrote nothing and kept the claim:
-    // the tool succeeded, so complete without a replayable result and return the real one.
+    // the tool succeeded, so complete with a stored copy, or without a replayable result, and return the real one.
     if (!(error instanceof ToolEffectError && error.code === "ERR_PRISM_TOOL_EFFECT_LIMIT")) return unknownEffectSettlement(effect, call);
+    const stored = ref === undefined ? await offload?.put?.(result, call) : undefined;
     try {
-      record = await effect.store.complete(transition(effect));
+      record = await effect.store.complete({ ...transition(effect), ...(stored === undefined ? {} : { resultRef: stored }) });
     } catch {
       return unknownEffectSettlement(effect, call);
     }
@@ -667,6 +714,7 @@ async function prepareToolEffect(
   call: ToolCallContent,
   context: ToolExecutionContext,
   options: DispatchToolCallOptions,
+  offload: ToolResultOffload | undefined,
 ): Promise<PreparedToolEffect> {
   const ownership = options.ownership;
   const declaration = resolveToolEffectDeclaration(tool, call.arguments, context);
@@ -698,7 +746,7 @@ async function prepareToolEffect(
     if (error instanceof ToolEffectError) throw error;
     throw new ToolEffectError("ERR_PRISM_TOOL_EFFECT_UNKNOWN", "tool effect claim outcome is unknown");
   }
-  if (begun.outcome === "existing") return { context: keyedContext, result: replayEffectResult(begun.record) };
+  if (begun.outcome === "existing") return { context: keyedContext, result: await replayEffectResult(begun.record, call, offload) };
   if (!begun.record.claimToken) throw new ToolEffectError("ERR_PRISM_TOOL_EFFECT_UNKNOWN", "tool effect claim outcome is unknown");
   return {
     context: keyedContext,
@@ -737,9 +785,17 @@ export function resolveToolEffectDeclaration(
   return declaration;
 }
 
-function replayEffectResult(record: import("./contracts.js").ToolEffectRecord): ToolResult {
+async function replayEffectResult(
+  record: ToolEffectRecord,
+  call: ToolCallContent,
+  offload: ToolResultOffload | undefined,
+): Promise<ToolResult> {
   if (record.status === "completed") {
     if (record.result) return record.result;
+    if (isResultRef(record.resultRef)) {
+      const stored = await offload?.replay(record.resultRef, call).catch(ignore("an unreadable result answers like a missing one"));
+      if (stored) return stored;
+    }
     throw new ToolEffectError("ERR_PRISM_TOOL_EFFECT_COMPLETED", "tool effect already completed without replayable result");
   }
   if (record.status === "dispatched" || record.status === "unknown") {
@@ -833,6 +889,7 @@ function appendToolCallRecord(
     id: randomId("toolcall"),
     sessionId: options.context.sessionId,
     runId: options.context.runId,
+    ...(options.traceId !== undefined ? { traceId: options.traceId } : {}),
     toolCallId: call.id,
     name: call.name,
     arguments: call.arguments,

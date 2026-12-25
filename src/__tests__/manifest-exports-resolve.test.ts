@@ -1,6 +1,6 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { resolvePackageExport } from "../manifest/index.js";
+import { resolvePackageExport } from "../manifest/exports-resolve.js";
 
 describe("resolvePackageExport", () => {
   it("resolve_package_export_conditions_and_wildcards", () => {

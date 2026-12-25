@@ -26,6 +26,8 @@ import {
 import { providerPackage } from "../provider-kit/package.js";
 import { createMemorySessionStore } from "../session-stores.js";
 import { SLOT_NAMES } from "../slots/index.js";
+import { errorMessage } from "../util/errors.js";
+import { ignore } from "../util/ignore.js";
 import { createScriptedHostUi } from "./host-ui.js";
 
 export type PackageConformanceCheckName =
@@ -59,10 +61,6 @@ export interface PackageConformanceResult {
 
 const FAIL = (name: PackageConformanceCheckName, message: string): ConformanceCheck => ({ name, ok: false, message });
 const PASS = (name: PackageConformanceCheckName): ConformanceCheck => ({ name, ok: true });
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 function asInstance(input: PackageInput, config: Readonly<Record<string, unknown>> | undefined): PackageInstance {
   if (typeof input === "function") return input(config as never);
@@ -201,7 +199,7 @@ function authorityCheck(definition: PackageDefinition, config: Readonly<Record<s
     keys = configAuthorityKeys(schema);
     defaults = schemaDefaults(schema);
   } catch (error) {
-    return FAIL(name, messageOf(error));
+    return FAIL(name, errorMessage(error));
   }
   const problems: string[] = [];
   for (const key of keys) {
@@ -217,13 +215,13 @@ function authorityCheck(definition: PackageDefinition, config: Readonly<Record<s
       problems.push(`${key} was accepted from the project manifest`);
     } catch (error) {
       if (!(error instanceof PackageLoadError && error.code === "config_scope_denied")) {
-        problems.push(`${key} from the project manifest failed with ${messageOf(error)}`);
+        problems.push(`${key} from the project manifest failed with ${errorMessage(error)}`);
       }
     }
     try {
       resolvePackageConfig(definition, { ...layers, manifestScopes: { [key]: "user" } });
     } catch (error) {
-      problems.push(`${key} from the user manifest failed: ${messageOf(error)}`);
+      problems.push(`${key} from the user manifest failed: ${errorMessage(error)}`);
     }
   }
   return problems.length === 0 ? PASS(name) : FAIL(name, problems.join("; "));
@@ -255,7 +253,7 @@ export async function packageConformance(input: PackageInput, options: PackageCo
       checks.push(PASS("config_schema_valid"));
     }
   } catch (error) {
-    checks.push(FAIL("config_schema_valid", messageOf(error)));
+    checks.push(FAIL("config_schema_valid", errorMessage(error)));
   }
 
   // --- authority_fields_refused_from_project: each `x-prism-authority` key, set to a sample value (its schema
@@ -311,7 +309,7 @@ export async function packageConformance(input: PackageInput, options: PackageCo
     }
   } catch (error) {
     loadError = error;
-    checks.push(FAIL("setup_dispose_idempotent", `load or dispose threw: ${messageOf(error)}`));
+    checks.push(FAIL("setup_dispose_idempotent", `load or dispose threw: ${errorMessage(error)}`));
   }
 
   // --- capabilities_cover_usage: every gated member the recording proxy saw is held, and the
@@ -321,9 +319,9 @@ export async function packageConformance(input: PackageInput, options: PackageCo
   const capabilities: readonly string[] = held ?? definition.capabilities ?? [];
   const missing = [...used].filter((capability) => !capabilities.includes(capability));
   if (loadError instanceof PackageLoadError && loadError.code === "capability_missing") {
-    checks.push(FAIL("capabilities_cover_usage", messageOf(loadError)));
+    checks.push(FAIL("capabilities_cover_usage", errorMessage(loadError)));
   } else if (runError instanceof PackageLoadError && runError.code === "capability_missing") {
-    checks.push(FAIL("capabilities_cover_usage", messageOf(runError)));
+    checks.push(FAIL("capabilities_cover_usage", errorMessage(runError)));
   } else if (missing.length > 0) {
     checks.push(FAIL("capabilities_cover_usage", `used ${missing.join(", ")} without declaring the capability`));
   } else {
@@ -372,10 +370,10 @@ export async function packageConformance(input: PackageInput, options: PackageCo
     await session.close();
     checks.push(PASS("unavailable_fails_closed"));
   } catch (error) {
-    checks.push(FAIL("unavailable_fails_closed", `setup, a run, or a command did not fail closed on unavailable: ${messageOf(error)}`));
+    checks.push(FAIL("unavailable_fails_closed", `setup, a run, or a command did not fail closed on unavailable: ${errorMessage(error)}`));
   } finally {
     // Disposing closes any session the failed leg left open, so a failure leaks no agent.
-    await closed?.dispose().catch(() => undefined);
+    await closed?.dispose().catch(ignore("cleanup after the check; the check result is already recorded"));
   }
 
   restore();

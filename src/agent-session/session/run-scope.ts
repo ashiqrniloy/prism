@@ -16,6 +16,7 @@ import type {
   RunLedger,
   Skill,
   ToolCallSummary,
+  ToolDefinition,
   ToolEffectStore,
 } from "../../contracts.js";
 import type { Principal } from "../../contracts-core/principal.js";
@@ -23,11 +24,23 @@ import type { LoopStrategy } from "../../loop/index.js";
 import type { PackageCallSeam } from "../../package-call-seam.js";
 import type { SecretRedactor } from "../../redaction.js";
 import type { RunLimitTracker } from "../../run-limits.js";
+import type { ToolResultOffload } from "../../tool-result-offload.js";
 import type { RunToolCallIds } from "../tool-call-ids.js";
+
+/**
+ * Dispatches one hook that records what already happened (the run's input, a tool call that ran, a message to append).
+ * Its signal aborts with the run's reason, a grace after the run does.
+ */
+export type RecordStep = <T>(dispatch: (signal: AbortSignal) => Promise<T>) => Promise<T>;
 
 export interface RunScope {
   readonly id: string;
+  readonly traceId: string;
+  /** Next live event `seq` for this run; seeded after a resumed/continued run's stored sequence. */
+  nextEventSeq: number;
   readonly controller: AbortController;
+  /** Bounds the hooks that record what already happened, so an abort does not lose the record. */
+  readonly record: RecordStep;
   readonly redactor?: SecretRedactor;
   readonly ledger?: RunLedger;
   readonly effectStore?: ToolEffectStore;
@@ -41,6 +54,8 @@ export interface RunScope {
   readonly limits: RunLimitTracker;
   /** Deltas are buffered when a layer opts into `limits.bufferOutput` (plan 228 Task 2). */
   readonly limitOutputBuffer: boolean;
+  /** Models (`provider/model`) this run already warned about because their usage has no price. */
+  readonly unpricedModels: Set<string>;
   /** Bounded last-N tool-call summaries (plan 087 T2): ids, names, arg hashes. */
   readonly recentToolCalls: ToolCallSummary[];
   /** Messages the run appended to the branch, as stored (after redaction). */
@@ -59,6 +74,8 @@ export interface RunScope {
   settling: boolean;
   /** The current provider turn's abort, so a soft-interrupt steer can cut it short. */
   providerTurnAbort?: AbortController;
+  /** The latest provider turn was refused: with a message on the branch, or with nothing to keep. */
+  refusal?: "message" | "empty";
   provider?: ModelProvider;
   /** Charges a package's model call to this run (plan 225 Task 5); set once the round context is built. */
   packageUsage?: PackageCallSeam["recordUsage"];
@@ -66,6 +83,14 @@ export interface RunScope {
   toolCallIds?: RunToolCallIds;
   /** Names-only grant for this run; undefined means the full registered set. */
   toolNames?: readonly string[];
+  /** Stores what `limits.maxToolResultBytes` cuts, and reads it back; absent when the session store cannot. */
+  toolResultOffload?: ToolResultOffload;
+  /**
+   * What the run advertises until the session holds a stored result: every tool but `read_tool_result`, so an agent
+   * that never needs the reader sends no declaration for it. Cleared at the first ref. The reader answers a call by
+   * name before that too.
+   */
+  toolsWithoutReader?: readonly ToolDefinition[];
   /** Skills of this run (for the bodies snapshot). */
   skills: readonly Skill[];
   loop?: LoopStrategy;
@@ -80,8 +105,44 @@ export interface RunScope {
   nestedRound?: Map<string, { entry: NestedRunRef; decisions: readonly PendingDecision[] }>;
 }
 
+/** The grace all recording hooks share after an abort, and again the time those that start after it have in total. */
+const RECORD_GRACE_MS = 1_000;
+/** What a recording hook has when both are used up: enough for a handler that does not wait for anything. */
+const LAST_RECORD_MS = 10;
+
+/** A signal that aborts `delayMs` after `signal`, with the same reason. */
+export function delayedAbort(signal: AbortSignal, delayMs: number): AbortSignal {
+  const delayed = new AbortController();
+  const start = () => {
+    setTimeout(() => delayed.abort(signal.reason), delayMs).unref?.();
+  };
+  if (signal.aborted) start();
+  else signal.addEventListener("abort", start, { once: true });
+  return delayed.signal;
+}
+
+/** One slow handler can use up the shared grace, so a hook that starts after it still gets a bounded chance. */
+function createRecordStep(signal: AbortSignal): RecordStep {
+  const shared = delayedAbort(signal, RECORD_GRACE_MS);
+  let lateMs = RECORD_GRACE_MS;
+  return async (dispatch) => {
+    if (!shared.aborted) return dispatch(shared);
+    const own = new AbortController();
+    const started = performance.now();
+    const timer = setTimeout(() => own.abort(signal.reason), Math.max(lateMs, LAST_RECORD_MS));
+    try {
+      return await dispatch(own.signal);
+    } finally {
+      clearTimeout(timer);
+      lateMs -= performance.now() - started;
+    }
+  };
+}
+
 export function createRunScope(input: {
   readonly id: string;
+  readonly traceId: string;
+  readonly nextEventSeq?: number;
   readonly controller: AbortController;
   readonly redactor?: SecretRedactor;
   readonly ledger?: RunLedger;
@@ -98,6 +159,9 @@ export function createRunScope(input: {
 }): RunScope {
   return {
     ...input,
+    record: createRecordStep(input.controller.signal),
+    nextEventSeq: input.nextEventSeq ?? 1,
+    unpricedModels: new Set(),
     recentToolCalls: [],
     messages: [],
     tailSegments: new Map(),

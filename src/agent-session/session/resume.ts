@@ -13,6 +13,7 @@ import type {
   ResolvedRunOptions,
   RunOptions,
   RunResult,
+  SessionEntry,
   SubscribeOptions,
 } from "../../contracts.js";
 import { AgentDecisionError, AgentRunStateError, SessionContinueError, SessionNotFoundError } from "../../contracts.js";
@@ -21,6 +22,7 @@ import { ceilingsOf } from "../../run-limits.js";
 import { createMemoryRunStateCell, type DurableRunStateOptions } from "../../run-state-cell.js";
 import { entriesInScope } from "../../session-stores.js";
 import { pendingSuspensionOf } from "../../suspended-run.js";
+import { ignore } from "../../util/ignore.js";
 import { assertRunOptionsShape } from "../config-shape.js";
 import { continuationCheckpoint, owesModelTurn } from "../continue.js";
 import { randomId, throwIfAbortedSignal } from "../helpers.js";
@@ -47,20 +49,29 @@ export async function continueSuspendedRun(
   pending?: readonly PendingDecision[],
 ): Promise<RunResult> {
   session.pendingSuspendedRun = undefined;
-  if (decisions && decisions.size > 0) {
-    const pendingByApproval = new Map((pending ?? pendingDecisionsOf(state) ?? []).map((entry) => [entry.approvalId, entry]));
+  const pendingByApproval = new Map((pending ?? pendingDecisionsOf(state) ?? []).map((entry) => [entry.approvalId, entry]));
+  // An allow on a held call checks again and approves nothing, so it is not announced.
+  const announced = [...(decisions?.values() ?? [])].filter(
+    ({ approvalId, outcome }) => !outcome.startsWith("allow") || pendingByApproval.get(approvalId)?.heldBy === undefined,
+  );
+  if (announced.length > 0) {
     const principal = runOptions.principal ?? session.agent.config.principal;
-    session.emit({
-      type: "decision.resolved",
-      sessionId: session.id,
+    session.pendingRunAnnouncement = {
       runId: state.runId,
-      decisions: [...decisions.values()].map((decision) => ({
-        toolCallId: pendingByApproval.get(decision.approvalId)?.toolCallId ?? decision.approvalId,
-        outcome: decision.outcome.startsWith("allow") ? ("allow" as const) : ("deny" as const),
-      })),
-      via: "resume",
-      ...(principal !== undefined ? { principal } : {}),
-    });
+      event: {
+        type: "decision.resolved",
+        sessionId: session.id,
+        runId: state.runId,
+        decisions: announced.map((decision) => ({
+          toolCallId: pendingByApproval.get(decision.approvalId)?.toolCallId ?? decision.approvalId,
+          outcome: decision.outcome.startsWith("allow") ? ("allow" as const) : ("deny" as const),
+        })),
+        via: "resume",
+        ...(principal !== undefined ? { principal } : {}),
+      },
+    };
+  } else {
+    session.pendingRunAnnouncement = undefined;
   }
   return session.runInternal(state.input ?? [], { ...runOptions, ownership, signal }, state.runId, {
     options: runState,
@@ -113,10 +124,10 @@ export async function* resume(
     if (subscriber.overflowed) {
       // Plan 228 Task 3: an overflow is the consumer falling behind, not stopping. The iterator throws
       // `SubscriberOverflowError` and the run settles on its own (its messages and ledger are stored).
-      void runPromise.catch(() => undefined);
+      void runPromise.catch(ignore("an overflowed run settles on its own; the iterator already threw the overflow"));
     } else if (!settled) {
       session.abort(new Error("resume stream consumer closed"));
-      await runPromise.catch(() => undefined);
+      await runPromise.catch(ignore("the consumer closed the stream and aborted the run; its failure is expected"));
     }
   }
 }
@@ -155,6 +166,19 @@ export async function prepareResume(
   } finally {
     session.resumeClaiming = false;
   }
+}
+
+/**
+ * The state to resume with: its wall deadline moved by the time the run was suspended, so `maxWallTimeMs`
+ * counts run time and not the wait for a decision. The time that was left at suspension stays the time left.
+ */
+function withoutWaitTime(state: StoredAgentRunState, branch: readonly SessionEntry[]): StoredAgentRunState {
+  if (state.deadlineAt === undefined) return state;
+  // The pending suspension is the branch's newest `suspended_run` entry (`pendingSuspensionOf`).
+  const suspendedAt = branch.filter((entry) => entry.kind === "suspended_run").at(-1)?.timestamp;
+  const left = Date.parse(state.deadlineAt) - Date.parse(suspendedAt ?? "");
+  if (!Number.isFinite(left)) return state;
+  return { ...state, deadlineAt: new Date(Date.now() + Math.max(0, left)).toISOString() };
 }
 
 export async function claimSuspension(
@@ -204,17 +228,18 @@ export async function claimSuspension(
   // The durable claim (plan 241 Task 9): a running checkpoint for the suspended run's id, appended at the tip
   // the suspension was read from. After it, `pendingSuspensionOf` finds nothing, so the suspension resumes once.
   const bounds = runStateBounds(ceilingsOf(session.agent));
+  const resumable = withoutWaitTime(stored, branch);
   const checkpoint = await saveAgentRunState({
     cell: createMemoryRunStateCell(),
-    state: runCheckpointValue(stored),
+    state: runCheckpointValue(resumable),
     bounds,
   });
   // Stamped with the run's scope, as the resumed run's own appends are, so its scope check still holds.
   const claim = runCheckpointEntry(session.id, session.currentLeafId, checkpoint.state);
   const stamp = ownershipStamp(scope);
-  await session.appendClaim(stamp ? { ...claim, metadata: { ...claim.metadata, ...stamp } } : claim);
+  await session.appendClaim(stamp ? { ...claim, metadata: { ...claim.metadata, ...stamp } } : claim, runOptions.signal);
   restoreRunSessionState(session, stored, { persistSessionState: true, includeSkillBodies: true });
-  const { version: _version, ...unversioned } = stored;
+  const { version: _version, ...unversioned } = resumable;
   const claimed = await saveAgentRunState({
     cell: runState.cell,
     state: { ...unversioned, status: "running", interruption: undefined, stickyDecisions: resolved.stickyDecisions },

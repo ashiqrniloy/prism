@@ -44,7 +44,6 @@ import {
   composeSystemPrompt,
   createAgent,
   createDefaultCompactor,
-  createDefaultInputBuilder,
   createDefaultRetryPolicy,
   createMemorySessionStore,
   createSessionEntry,
@@ -53,10 +52,10 @@ import {
   dispatchToolCall,
   filterTools,
   rebuildSessionContext,
-  renderPromptTemplate,
   resolveActiveSkills,
   withContextBlocks,
 } from "../index.js";
+import { createDefaultInputBuilder, renderPromptTemplate } from "../input.js";
 import type { CacheUsageReport } from "../provider-kit/index.js";
 import {
   applyDefaultProviderRequestOptions,

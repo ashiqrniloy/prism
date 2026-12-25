@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
+import { isSessionSearchUnsupported, SessionSearchUnsupportedError } from "../contracts-core/session.js";
 import {
   DEFAULT_MAX_SESSION_SEARCH_LINEAR_BYTES,
   DEFAULT_MAX_SESSION_SEARCH_LINEAR_ENTRIES,
@@ -7,14 +8,12 @@ import {
   DEFAULT_SESSION_SEARCH_LIMIT,
   HARD_MAX_SESSION_SEARCH_LIMIT,
   HARD_MAX_SESSION_SEARCH_QUERY_BYTES,
-  isSessionSearchUnsupported,
   resolveSessionSearchQuery,
   SESSION_SEARCH_UNSUPPORTED_CODE,
   SESSION_SEARCH_WORKSPACE_METADATA_KEY,
-  type SessionSearchIndex,
   type SessionSearchHit,
+  type SessionSearchIndex,
   type SessionSearchKind,
-  SessionSearchUnsupportedError,
   type SessionStore,
 } from "../index.js";
 import { createMemorySessionStore, createSessionEntry } from "../session-stores.js";

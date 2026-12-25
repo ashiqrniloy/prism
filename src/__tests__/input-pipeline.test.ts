@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { restoreRunSessionState } from "../agent-run-restore.js";
 import {
   assembleProviderInput,
-  createDefaultInputBuilder,
   createLoadedSkillSet,
   createLoadSkillTool,
   createSkillRegistry,
@@ -11,13 +10,13 @@ import {
   dispatchToolCall,
   type Message,
   type ResourceLoader,
-  renderPromptTemplate,
   resolveActiveSkills,
   type StoredAgentRunState,
   type ToolDefinition,
   type ToolResult,
   toolCallContent,
 } from "../index.js";
+import { createDefaultInputBuilder, renderPromptTemplate } from "../input.js";
 
 const text = (message: Message) => message.content.find((part) => part.type === "text")?.text;
 

@@ -35,6 +35,7 @@ import {
   providerTextDelta,
   toolCallContent,
 } from "../index.js";
+import { ignore } from "../util/ignore.js";
 
 /**
  * Loop conformance (roadmap §2.2), promoted from the plan 144 test helper into `@arnilo/prism/testing`.
@@ -217,7 +218,7 @@ export async function loopConformance(input: LoopStrategy | LoopConformanceOptio
     }
   } finally {
     await session.close();
-    await pump.catch(() => {});
+    await pump.catch(ignore("the event pump ends when the session closes; its failure is not the check"));
   }
 }
 

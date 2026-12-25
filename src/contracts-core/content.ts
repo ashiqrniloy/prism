@@ -34,6 +34,9 @@ export interface ErrorInfo {
   readonly owner?: string;
   /** The hook a failing handler was registered on, e.g. `model.request`. */
   readonly hook?: string;
+  /** Provider failures only: what `RoutedProviderOptions.onResponse` read from the failed response. Present on a provider's
+   *  `error` event and `turn.completed.error`, not on `run.failed`. */
+  readonly details?: { readonly response?: JsonObject };
   readonly cause?: unknown;
 }
 
@@ -47,11 +50,54 @@ export type ContentBlock =
   | ThinkingContent
   | ToolCallDeltaContent
   | ToolCallContent
-  | ToolResultContent;
+  | ToolResultContent
+  | ServerToolContent;
 
 export interface TextContent {
   readonly type: "text";
   readonly text: string;
+  /** The sources the provider named for parts of this text; at most 32. */
+  readonly citations?: readonly TextCitation[];
+}
+
+/** A source for a span of assistant text. It is provider output: `url` is data and is never fetched. */
+export interface TextCitation {
+  readonly url?: string;
+  readonly title?: string;
+  /** A document title, file name or file id, for a source without a `url`. */
+  readonly source?: string;
+  /** The cited part of the source. */
+  readonly quote?: string;
+  /**
+   * The span of this block's `text` the source supports, in UTF-16 units; `end` is exclusive. In a `message.delta` it
+   * counts from the start of that delta, so it is negative for text that was already streamed.
+   */
+  readonly start?: number;
+  readonly end?: number;
+  /** The provider id of the call that produced the citation, set by the kernel when there is a `wire`. */
+  readonly provider?: string;
+  /** The raw citation, kept in the session entry only, to send back to the same provider. */
+  readonly wire?: JsonObject;
+}
+
+/**
+ * A step of a tool the provider ran itself, such as a web search. Model output only: the kernel never dispatches it and
+ * no `tool.call` handler sees it. A Messages provider sends the call and its result as two blocks with one `id`; a
+ * Responses provider sends one finished block.
+ */
+export interface ServerToolContent {
+  readonly type: "server_tool";
+  readonly id: string;
+  readonly name: string;
+  readonly input?: JsonObject;
+  /** The readable result, at most about 16 KiB and without encrypted fields. Untrusted, like any tool result. */
+  readonly result?: JsonValue;
+  /** `running`: the call; its result is a later block with the same `id`. */
+  readonly status: "running" | "completed" | "failed";
+  /** The provider id (`ModelConfig.provider`) of the call that produced this block, set by the kernel. */
+  readonly provider?: string;
+  /** The raw provider block, kept in the session entry only. A codec sends the block back only from this. */
+  readonly wire?: JsonObject;
 }
 
 export interface ImageContent {
@@ -276,12 +322,14 @@ export interface Usage {
 }
 
 /**
- * Host-supplied pricing adapter (plan 062): quotes cost rates per model id. Core
- * ships no pricing tables — when no catalog is configured, usage is reported
- * without cost fields. Quotes follow the repo-wide `per_million_tokens` unit
- * convention (see {@link ModelCost}); a stale or unknown model must resolve to
- * `undefined` (degrades to usage-only), never throw.
+ * Host-supplied pricing adapter: quotes cost rates per model, keyed by the model id
+ * and `options.provider` (two providers can list the same id at different prices).
+ * Core ships no pricing tables. `undefined` means "no quote here": the model's own
+ * `cost`, then its provider's catalog, price the usage. Any quote it does return is
+ * final, and a throw leaves the usage without a cost. Quotes follow the repo-wide
+ * `per_million_tokens` unit convention (see {@link ModelCost}).
  */
 export interface CostCatalog {
-  get(modelId: string, options?: { readonly signal?: AbortSignal }): Promise<ModelCost | undefined>;
+  /** `signal` ends the read after a fixed time. It is not the run's signal: an aborted run still owes its usage. */
+  get(modelId: string, options?: { readonly provider?: string; readonly signal?: AbortSignal }): Promise<ModelCost | undefined>;
 }

@@ -1,4 +1,26 @@
 import { DEFAULT_MAX_AGENT_RUN_STATE_BYTES, HARD_MAX_AGENT_RUN_STATE_BYTES } from "./agent-run-state.js";
+import type {
+  AgentCeilings,
+  BudgetAxisUsage,
+  BudgetConsumedCounters,
+  CostLimit,
+  ResolvedAgentCeilings,
+  ResolvedRunLimits,
+  ResolvedSessionLimits,
+  RunLimitBreach,
+  RunLimitCounters,
+  RunLimitName,
+  RunLimits,
+  SessionEntry,
+  SessionLimitName,
+  SessionLimits,
+  SessionLimitsEntryData,
+  SessionLimitsStatus,
+  ToolBudget,
+  ToolBudgetUsage,
+  ToolCallSummary,
+  Usage,
+} from "./contracts.js";
 import {
   DEFAULT_MAX_PENDING_STEER_BYTES,
   DEFAULT_MAX_PENDING_STEERS,
@@ -9,28 +31,9 @@ import {
   SessionLimitError,
   SessionLimitsUnreadableError,
 } from "./contracts.js";
-import type {
-  AgentCeilings,
-  BudgetAxisUsage,
-  BudgetConsumedCounters,
-  ResolvedRunLimits,
-  ResolvedSessionLimits,
-  RunLimitBreach,
-  RunLimitCounters,
-  ResolvedAgentCeilings,
-  RunLimitName,
-  RunLimits,
-  SessionEntry,
-  SessionLimitName,
-  SessionLimits,
-  SessionLimitsEntryData,
-  SessionLimitsStatus,
-  ToolCallSummary,
-  Usage,
-} from "./contracts.js";
-import { DEFAULT_MAX_BRANCH_PAGES } from "./session-stores.js";
 import { MAX_EXTERNAL_STATE_BYTES, MAX_EXTERNAL_STATE_ENTRIES } from "./session/external-state.js";
 import { MAX_STATE_LOG_ENTRIES, MAX_STATE_VALUE_BYTES } from "./session/state.js";
+import { DEFAULT_MAX_BRANCH_PAGES } from "./session-stores.js";
 import { HARD_MAX_SKILL_INSTRUCTION_BYTES } from "./skill-disclosure.js";
 import { MAX_TOOL_CONCURRENCY } from "./tools.js";
 
@@ -71,6 +74,10 @@ export const DEFAULT_RUN_LIMITS: Readonly<{
 
 /** `run.end` continuation cap when no layer configures one. Not a counter axis. */
 const DEFAULT_MAX_CONTINUATIONS = 3;
+/** Large enough for a file or a page of search output; beyond it a result costs more history than it is worth. */
+const DEFAULT_MAX_TOOL_RESULT_BYTES = 512 * 1024;
+/** Below this the cap could not hold its own truncation marker. */
+const SMALLEST_TOOL_RESULT_CAP_BYTES = 4_096;
 
 /** How long `session.close()` waits for background tasks when no limit configures it. */
 export const DEFAULT_BACKGROUND_SETTLE_MS = 5_000;
@@ -99,6 +106,9 @@ export const HARD_RUN_LIMITS = Object.freeze({
 /** Default `ceilings.askPreviewChars`: the longest argument preview a kernel `host.ui` confirm shows (plan 255 Task 10). */
 const DEFAULT_ASK_PREVIEW_CHARS = 32_768;
 
+/** Default `ceilings.storedToolResultBytes`: the largest cut tool result a session store keeps whole. */
+const DEFAULT_STORED_TOOL_RESULT_BYTES = 32 * 1024 * 1024;
+
 const CEILING_NAMES = [
   "maxRequestBytes",
   "maxResponseBytes",
@@ -116,6 +126,7 @@ const CEILING_NAMES = [
   "branchReadPages",
   "toolConcurrency",
   "askPreviewChars",
+  "storedToolResultBytes",
 ] as const satisfies readonly (keyof AgentCeilings)[];
 
 /** The shipped ceilings, read at call time so module order never matters. */
@@ -137,6 +148,7 @@ function defaultCeilings(): ResolvedAgentCeilings {
     branchReadPages: DEFAULT_MAX_BRANCH_PAGES,
     toolConcurrency: MAX_TOOL_CONCURRENCY,
     askPreviewChars: DEFAULT_ASK_PREVIEW_CHARS,
+    storedToolResultBytes: DEFAULT_STORED_TOOL_RESULT_BYTES,
   };
 }
 
@@ -225,7 +237,7 @@ export class RunLimitError extends Error {
 
 export interface RunLimitTrackerOptions {
   readonly onExceeded?: (breach: RunLimitBreach) => void;
-  /** Durable resumption restores cumulative counters and original wall deadline. */
+  /** Durable resumption restores cumulative counters and the wall deadline (a resume moves it by the time spent suspended). */
   readonly snapshot?: RunLimitCounters;
   readonly deadlineAt?: string;
   /** Internal scope (`"run"` default; `"session"` stamps `breach.scope = "session"`). */
@@ -236,6 +248,10 @@ export interface RunLimitTrackerOptions {
   readonly session?: RunLimitTracker;
   /** Durable resumption restores the stall window: the run's most recent tool-round digests, oldest first. */
   readonly toolRoundDigests?: readonly string[];
+  /** Configured calls per run by tool name ({@link resolveToolBudgets}). */
+  readonly toolBudgets?: ReadonlyMap<string, number>;
+  /** Durable resumption restores the per-tool counts and caps; a configured cap can only lower a restored one. */
+  readonly toolBudgetUsage?: readonly ToolBudgetUsage[];
 }
 
 /** How many previous tool rounds a round is compared with for the stall axis (plan 239 Task 9). */
@@ -249,6 +265,30 @@ export function isToolRoundDigestWindow(value: unknown): value is readonly strin
     value.length <= STALL_WINDOW_SIZE &&
     value.every((digest) => typeof digest === "string" && ROUND_DIGEST_PATTERN.test(digest))
   );
+}
+
+/** Fail-closed check of persisted per-tool counts. */
+export function isToolBudgetUsage(value: unknown): value is readonly ToolBudgetUsage[] {
+  if (!Array.isArray(value)) return false;
+  const names = new Set<string>();
+  return value.every((row: Partial<ToolBudgetUsage> | null) => {
+    if (typeof row?.name !== "string" || row.name === "" || names.has(row.name)) return false;
+    names.add(row.name);
+    const { used, max } = row;
+    return Number.isSafeInteger(used) && (used as number) >= 0 && Number.isSafeInteger(max) && (max as number) >= 1;
+  });
+}
+
+/** The calls per run of every tool either layer names; the smaller cap wins. */
+export function resolveToolBudgets(
+  agent?: Readonly<Record<string, ToolBudget>>,
+  run?: Readonly<Record<string, ToolBudget>>,
+): ReadonlyMap<string, number> {
+  const budgets = new Map<string, number>();
+  for (const [name, { maxCallsPerRun }] of [...Object.entries(agent ?? {}), ...Object.entries(run ?? {})]) {
+    budgets.set(name, Math.min(budgets.get(name) ?? maxCallsPerRun, maxCallsPerRun));
+  }
+  return budgets;
 }
 
 /** `null` means "no cap" and behaves as +Infinity when narrowing against a finite layer. */
@@ -297,7 +337,7 @@ export function resolveRunLimits(
     const turns = resolved.maxTurns;
     if (attempts !== null && turns !== null && attempts < turns) resolved.maxProviderAttempts = turns;
   }
-  const maxCost = override?.maxCost ?? base?.maxCost;
+  const maxCost = narrowCost(base?.maxCost, override?.maxCost, "Run");
   // `run.end` continuation cap: no counters-table row — the loop turns it into a
   // clean `hook_limit` stop, not a breach — so it resolves outside the counter-backed axes and
   // keeps the same narrowing-only law (min, `null` = uncapped).
@@ -305,30 +345,43 @@ export function resolveRunLimits(
   // Per-call tool time: same shape and same narrowing, default uncapped. A tool's own `timeoutMs` is
   // clamped to it at dispatch.
   const toolTime = minCap(base?.maxToolTimeMs, override?.maxToolTimeMs);
+  const hookTime = minCap(base?.maxHookTimeMs, override?.maxHookTimeMs);
+  const resultBytes = minCap(base?.maxToolResultBytes, override?.maxToolResultBytes);
   const stateBytes = minCap(base?.maxRunStateBytes, override?.maxRunStateBytes);
   return Object.freeze({
     ...resolved,
     maxRunStateBytes: stateBytes ?? Math.min(DEFAULT_MAX_AGENT_RUN_STATE_BYTES, ceilings.runStateBytes),
     maxContinuations: continuations !== undefined ? continuations : DEFAULT_MAX_CONTINUATIONS,
     maxToolTimeMs: toolTime ?? null,
+    maxHookTimeMs: hookTime ?? null,
+    // `null` is a layer's choice to disable the cap; only an unset axis takes the default.
+    maxToolResultBytes: resultBytes !== undefined ? resultBytes : DEFAULT_MAX_TOOL_RESULT_BYTES,
     // Delivery mode, not a cap: `true` at either layer wins (a run cannot unbuffer an agent that buffers).
     bufferOutput: base?.bufferOutput === true || override?.bufferOutput === true,
-    ...(maxCost
-      ? {
-          maxCost:
-            base?.maxCost && override?.maxCost
-              ? {
-                  amount: Math.min(base.maxCost.amount, override.maxCost.amount),
-                  currency: base.maxCost.currency === override.maxCost.currency ? base.maxCost.currency : failCurrency(),
-                }
-              : maxCost,
-        }
-      : {}),
+    ...(maxCost ? { maxCost } : {}),
   }) as Readonly<ResolvedRunLimits>;
 }
 
-function failCurrency(): never {
-  throw new TypeError("Run limit currencies must match when narrowed");
+/** The stricter of two cost caps. `"warn"` survives only when the outer layer chose it and the inner one does not say `"fail"`. */
+function narrowCost(
+  outer: CostLimit | null | undefined,
+  inner: CostLimit | null | undefined,
+  scope: "Run" | "Session",
+): CostLimit | undefined {
+  const base = outer ?? inner;
+  if (!base) return undefined;
+  const override = outer && inner ? inner : base;
+  if (base.currency !== override.currency) throw new TypeError(`${scope} limit currencies must match when narrowed`);
+  return Object.freeze({
+    amount: Math.min(base.amount, override.amount),
+    currency: base.currency,
+    ...(base.unpriced === "warn" && override.unpriced !== "fail" ? { unpriced: "warn" as const } : {}),
+  });
+}
+
+function validateUnpriced(cost: CostLimit): void {
+  if (cost.unpriced !== undefined && cost.unpriced !== "fail" && cost.unpriced !== "warn")
+    throw new TypeError('maxCost.unpriced must be "fail" or "warn"');
 }
 
 function validateLimits(input: RunLimits, ceilings: Readonly<ResolvedAgentCeilings>): RunLimits {
@@ -349,6 +402,7 @@ function validateLimits(input: RunLimits, ceilings: Readonly<ResolvedAgentCeilin
     const { amount, currency } = input.maxCost;
     if (!Number.isFinite(amount) || amount < 0 || !currency.trim())
       throw new TypeError("maxCost requires a finite non-negative amount and currency");
+    validateUnpriced(input.maxCost);
   }
   resolveBackgroundSettleMs(input);
   const continuations = input.maxContinuations;
@@ -358,6 +412,20 @@ function validateLimits(input: RunLimits, ceilings: Readonly<ResolvedAgentCeilin
   const toolTime = input.maxToolTimeMs;
   if (toolTime !== undefined && toolTime !== null && (!Number.isSafeInteger(toolTime) || toolTime < 1)) {
     throw new TypeError("maxToolTimeMs must be a positive safe integer or null to disable the cap");
+  }
+  const hookTime = input.maxHookTimeMs;
+  if (hookTime !== undefined && hookTime !== null && (!Number.isSafeInteger(hookTime) || hookTime < 1)) {
+    throw new TypeError("maxHookTimeMs must be a positive safe integer or null to disable the cap");
+  }
+  const resultBytes = input.maxToolResultBytes;
+  if (
+    resultBytes !== undefined &&
+    resultBytes !== null &&
+    (!Number.isSafeInteger(resultBytes) || resultBytes < SMALLEST_TOOL_RESULT_CAP_BYTES)
+  ) {
+    throw new TypeError(
+      `maxToolResultBytes must be a safe integer of at least ${SMALLEST_TOOL_RESULT_CAP_BYTES}, or null to disable the cap`,
+    );
   }
   const stateBytes = input.maxRunStateBytes;
   if (stateBytes !== undefined && (!Number.isSafeInteger(stateBytes) || stateBytes < 1 || stateBytes > ceilings.runStateBytes)) {
@@ -380,6 +448,8 @@ export class RunLimitTracker {
   private costCurrency?: string;
   /** The stall window: digests of the run's last {@link STALL_WINDOW_SIZE} settled tool rounds, oldest first. */
   private readonly roundDigests: string[] = [];
+  /** Budgeted tools by name: configured ones from the start, a tool's own budget from its first charge. */
+  private readonly toolBudgets = new Map<string, { readonly used: number; readonly max: number }>();
 
   constructor(
     limits: Readonly<ResolvedRunLimits>,
@@ -404,6 +474,13 @@ export class RunLimitTracker {
     if (options.toolRoundDigests !== undefined) {
       if (!isToolRoundDigestWindow(options.toolRoundDigests)) throw new TypeError("Run limit tool-round window is malformed");
       this.roundDigests.push(...options.toolRoundDigests);
+    }
+    for (const [name, max] of options.toolBudgets ?? []) this.toolBudgets.set(name, { used: 0, max });
+    if (options.toolBudgetUsage !== undefined) {
+      if (!isToolBudgetUsage(options.toolBudgetUsage)) throw new TypeError("Run limit tool budgets are malformed");
+      for (const { name, used, max } of options.toolBudgetUsage) {
+        this.toolBudgets.set(name, { used, max: Math.min(max, this.toolBudgets.get(name)?.max ?? max) });
+      }
     }
     for (const [key, value] of Object.entries(this.counters)) {
       if (!Number.isFinite(value) || value < 0 || (key !== "cost" && !Number.isSafeInteger(value))) {
@@ -488,6 +565,25 @@ export class RunLimitTracker {
     if (cap !== null && observed >= cap) this.exceed("maxRepeatedToolRounds", observed);
   }
 
+  /** The per-tool counts to report, and to persist with the run's counters (a copy). */
+  get toolBudgetUsage(): readonly ToolBudgetUsage[] {
+    return [...this.toolBudgets].map(([name, { used, max }]) => ({ name, used, max }));
+  }
+
+  /**
+   * Charge one call of tool `name`, whose definition declares `declared` calls per run. Returns the cap when the
+   * budget is spent; that call is not charged. Never ends the run.
+   */
+  chargeToolBudget(name: string, declared?: number): number | undefined {
+    const entry = this.toolBudgets.get(name);
+    const max = Math.min(entry?.max ?? Number.POSITIVE_INFINITY, declared ?? Number.POSITIVE_INFINITY);
+    if (max === Number.POSITIVE_INFINITY) return undefined;
+    const used = entry?.used ?? 0;
+    const spent = used >= max;
+    this.toolBudgets.set(name, { used: spent ? used : used + 1, max });
+    return spent ? max : undefined;
+  }
+
   charge(limit: Exclude<RunLimitName, "maxCost" | "maxRepeatedToolRounds">, delta = 1): void {
     if (!Number.isSafeInteger(delta) || delta < 0) throw new TypeError("Run limit delta must be a non-negative safe integer");
     const counter = COUNTER_FOR[limit];
@@ -548,6 +644,8 @@ export class RunLimitTracker {
       }
       return;
     }
+    // Only the provider's own report may go on unpriced; an estimate says nothing about what was billed.
+    if (usage.cost === undefined && usage.estimated !== true && this.limits.maxCost.unpriced === "warn") return;
     if (usage.cost === undefined || usage.currency !== this.limits.maxCost.currency) this.exceed("maxCost", Number.POSITIVE_INFINITY);
     this.costCurrency ??= usage.currency;
     const observed = this.counters.cost + usage.cost!;
@@ -681,6 +779,7 @@ function validateSessionLimits(input: SessionLimits): SessionLimits {
     ) {
       throw new TypeError("maxCost requires a finite non-negative amount and currency");
     }
+    validateUnpriced(cost);
   }
   if (input.deadline !== undefined && input.deadline !== null) {
     const deadline = input.deadline;
@@ -697,20 +796,7 @@ export function resolveSessionLimits(agent?: SessionLimits, session?: SessionLim
   const override = session ? validateSessionLimits(session) : undefined;
   const maxTotalTokens = minCap(base?.maxTotalTokens, override?.maxTotalTokens) ?? null;
   const maxRuns = minCap(base?.maxRuns, override?.maxRuns) ?? null;
-  let maxCost: ResolvedSessionLimits["maxCost"] = null;
-  if (base?.maxCost && override?.maxCost) {
-    if (base.maxCost.currency !== override.maxCost.currency) {
-      throw new TypeError("Session limit currencies must match when narrowed");
-    }
-    maxCost = Object.freeze({
-      amount: Math.min(base.maxCost.amount, override.maxCost.amount),
-      currency: base.maxCost.currency,
-    });
-  } else if (base?.maxCost) {
-    maxCost = Object.freeze({ amount: base.maxCost.amount, currency: base.maxCost.currency });
-  } else if (override?.maxCost) {
-    maxCost = Object.freeze({ amount: override.maxCost.amount, currency: override.maxCost.currency });
-  }
+  const maxCost = narrowCost(base?.maxCost, override?.maxCost, "Session") ?? null;
   let deadline: string | null = null;
   if (base?.deadline && override?.deadline) {
     const baseMs = Date.parse(base.deadline);
@@ -833,6 +919,8 @@ export class SessionLimitTracker {
       ...(this.limits.maxCost ? { maxCost: this.limits.maxCost } : {}),
       maxContinuations: null,
       maxToolTimeMs: null,
+      maxHookTimeMs: null,
+      maxToolResultBytes: null,
       bufferOutput: false,
       maxRunStateBytes: DEFAULT_MAX_AGENT_RUN_STATE_BYTES,
     });

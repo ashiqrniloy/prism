@@ -1,16 +1,6 @@
 import type { JsonObject, JsonValue } from "./contracts.js";
 import { assertSafeKey, isPlainObject, mergeJson } from "./json-safe.js";
 
-export interface ConfigLoadContext {
-  readonly signal?: AbortSignal;
-  readonly metadata?: Readonly<Record<string, unknown>>;
-}
-
-export interface ConfigProvider {
-  readonly name: string;
-  load(context?: ConfigLoadContext): Promise<JsonObject | undefined> | JsonObject | undefined;
-}
-
 export interface ConfigLayer {
   readonly name: string;
   readonly config: JsonObject;
@@ -23,18 +13,6 @@ export function isJsonObject(value: unknown): value is JsonObject {
 export function assertJsonObject(value: unknown, label = "value"): asserts value is JsonObject {
   if (!isPlainObject(value) || !isJsonValue(value)) throw new Error(`${label} must be a JSON object`);
   assertSafeJsonValue(value, label);
-}
-
-export async function loadConfigLayers(providers: readonly ConfigProvider[], context?: ConfigLoadContext): Promise<ConfigLayer[]> {
-  const layers: ConfigLayer[] = [];
-  for (const provider of providers) {
-    const config = await provider.load(context);
-    if (config !== undefined) {
-      assertJsonObject(config, `config provider ${provider.name}`);
-      layers.push({ name: provider.name, config });
-    }
-  }
-  return layers;
 }
 
 export function mergeConfigLayers(layers: readonly ConfigLayer[]): JsonObject {

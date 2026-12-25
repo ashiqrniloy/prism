@@ -128,10 +128,6 @@ export class SkillLoadError extends Error {
   }
 }
 
-export function isSkillLoadError(error: unknown): error is SkillLoadError {
-  return error instanceof Error && (error as { code?: unknown }).code === SKILL_LOAD_ERROR_CODE;
-}
-
 /** A registered skill whose `requiresTools` this turn does not advertise; the run continues. */
 export class SkillUnavailableError extends SkillLoadError {
   readonly unavailableCode = SKILL_UNAVAILABLE_ERROR_CODE;

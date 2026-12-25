@@ -108,12 +108,12 @@ function withHistory(live: string, match: (file: string) => boolean): string {
 const releaseDoc = () => withHistory("docs/release.md", (f) => /(?:release-handoffs|retire-node-runtime)\.md$/.test(f));
 
 // Plan 125 Task 1 flipped the live manifests to `engines.bun`, so the era's declared Node floor is
-// read from the immutable support-matrix record (scripts/phase12-freeze-manifest.json) rather than
+// read from the immutable support-matrix record (scripts/capacity-manifest.json) rather than
 // from package.json. The page rows these helpers pin are the 0.1.x matrix section, kept as the era
 // record; the live runtime contract is Bun.
 function _declaredEngines(): string {
-  return (JSON.parse(readFileSync("scripts/phase12-freeze-manifest.json", "utf8")) as { support: { node: { enginesRange: string } } })
-    .support.node.enginesRange;
+  return (JSON.parse(readFileSync("scripts/capacity-manifest.json", "utf8")) as { support: { node: { enginesRange: string } } }).support
+    .node.enginesRange;
 }
 const readinessDoc = () => withHistory("docs/history/0.1.0-readiness.md", () => false);
 
@@ -210,18 +210,27 @@ const EXECUTED_EXAMPLES = [
   "examples/workflow-postgres-resume.ts",
   "examples/workflow-event-sink.ts",
   "examples/workflow-loop.ts",
+  "examples/workflow-saga.ts",
   "examples/build-workflow.ts",
   "examples/remote-agent.ts",
   "examples/a2a-server.ts",
   "examples/a2a-client.ts",
   "examples/channel-slack.ts",
   "examples/channel-discord.ts",
+  "examples/channel-teams.ts",
+  "examples/channel-google-chat.ts",
+  "examples/channel-twilio.ts",
+  "examples/channel-email.ts",
+  "examples/ag-ui-widget.ts",
+  "examples/openai-endpoint.ts",
   "examples/headless-host.ts",
   "examples/host-kit-http.ts",
+  "examples/event-reducer.ts",
   "examples/ag-ui-a2ui.ts",
   "examples/durable-loops-and-approvals.ts",
   "examples/continue-after-failure.ts",
   "examples/long-running-job.ts",
+  "examples/long-task-limits.ts",
   "examples/custom-loop.ts",
   "examples/define-package.ts",
   "examples/session.ts",
@@ -234,16 +243,20 @@ const EXECUTED_EXAMPLES = [
   "examples/side-call.ts",
   "examples/decision-models.ts",
   "examples/sqlite-resume.ts",
+  "examples/encrypted-store.ts",
   "examples/session-memory.ts",
   "examples/durable-approval.ts",
   "examples/coding-approval.ts",
+  "examples/coding-edit-loop.ts",
   "examples/web-no-key.ts",
   "examples/mcp-trust.ts",
   "examples/mcp-oauth.ts",
   "examples/guardrail-packs.ts",
   "examples/guardrail-content.ts",
   "examples/eval-judges.ts",
+  "examples/evals-ci.ts",
   "examples/governance-deny.ts",
+  "examples/governance-quorum.ts",
   "examples/external-agent.ts",
   "examples/serve-tools.ts",
   "examples/custom-adapter.ts",
@@ -437,6 +450,11 @@ describe("docs", () => {
     }
   });
 
+  it("indexes the deployment guide under Guides", () => {
+    const index = readFileSync("docs/index.md", "utf8");
+    assert.match(index, /^## Guides\n(?:(?!## )[\s\S])*?\]\(deploy\.md\)/m);
+  });
+
   // The kernel pages that were staged under docs/next/ before the 0.13.0 cut. They do not all follow the
   // 0.12 API-page template, so they sit outside `apiPages` and get the checks below instead.
   const kernelPages = [
@@ -458,6 +476,7 @@ describe("docs", () => {
     "slots",
     "testing",
     "tools",
+    "util",
   ].map((name) => `docs/${name}.md`);
 
   it("docs_next_is_promoted", () => {
@@ -759,7 +778,7 @@ describe("docs", () => {
       // History stays verbatim: exempt pages (migration records, the
       // self-declared 0.1.x readiness record) and lines tied to dated records
       // (release decisions, plan/phase cites, version-pinned tags).
-      const retired = [...readFileSync("docs/_evidence/phase54-package-map.md", "utf8").matchAll(/^\| `(@arnilo\/prism-[a-z0-9-]+)` \|/gm)]
+      const retired = [...readFileSync("docs/_evidence/package-map.md", "utf8").matchAll(/^\| `(@arnilo\/prism-[a-z0-9-]+)` \|/gm)]
         .map((m) => m[1])
         // Current packages and never-published draft names are not retired. Plan 173 Task 8: the
         // Prism Code app left the repo but is not a retired 0.3 name — it is the published 0.4.1 app,
@@ -844,10 +863,10 @@ describe("docs", () => {
     }
     for (const job of ["dependency-review", "codeql", "supply-chain"]) assert.ok(security.includes(job), `security.yml missing ${job}`);
     assert.ok(
-      pkg.scripts["security:threat-suites"].includes("scripts/phase8-conformance.test.mjs"),
+      pkg.scripts["security:threat-suites"].includes("scripts/durable-run-conformance.test.mjs"),
       "threat-suites leg must aggregate Phase 8 conformance",
     );
-    for (const file of ["phase9-conformance.test.mjs", "phase11-conformance.test.mjs"])
+    for (const file of ["coding-tools-conformance.test.mjs", "identity-policy-conformance.test.mjs"])
       assert.ok(pkg.scripts["security:threat-suites"].includes(file), `threat-suites leg missing ${file}`);
     assert.ok(hostSecurity.includes("### 0.1.0 security evidence (plan 012 Task 6)"), "host-security missing 0.1.0 evidence section");
     for (const token of ["npm run security:threat-suites", "--audit-level=moderate", "negative fixtures", "canary-report.json"])
@@ -1739,6 +1758,14 @@ describe("docs", () => {
           assert.ok(out.includes('"executedBy":"external"'));
           assert.ok(!out.includes("demo-peer-token"), "a2a-client demo emitted its token");
         }
+        if (file === "examples/openai-endpoint.ts") {
+          assert.ok(out.includes('"refusedStatus":401'));
+          assert.ok(out.includes('"streamDone":true'));
+          assert.ok(out.includes('"gatedCode":"approval_required"'));
+          assert.ok(out.includes('"refunds":0') && out.includes('"sessionsLeft":0'));
+          assert.ok(out.includes('"waitingFor":["refund"]') && out.includes('"resumedStatus":"completed"'));
+          assert.ok(out.includes('"refundsAfterApproval":1') && out.includes('"deleted":true'));
+        }
         if (file === "examples/channel-slack.ts") {
           assert.ok(out.includes('"unsignedStatus":401'));
           assert.ok(out.includes('"replyInThread":true'));
@@ -1750,6 +1777,37 @@ describe("docs", () => {
           assert.ok(out.includes('"foreignClickRuns":0'));
           assert.ok(out.includes('"toolRuns":1'));
           assert.ok(!out.includes("demo-discord-bot-token"), "discord demo emitted a credential");
+        }
+        if (file === "examples/channel-teams.ts") {
+          assert.ok(out.includes('"unsignedStatus":401'));
+          assert.ok(out.includes('"repliedInThread":true'));
+          assert.ok(out.includes('"toolRuns":1'));
+          assert.ok(
+            !out.includes("demo-teams-app-password") && !out.includes("demo-teams-access-token"),
+            "teams demo emitted a credential",
+          );
+        }
+        if (file === "examples/channel-google-chat.ts") {
+          assert.ok(out.includes('"unsignedStatus":401'));
+          assert.ok(out.includes('"repliedInThread":true'));
+          assert.ok(out.includes('"toolRuns":1'));
+          assert.ok(!out.includes("demo-google-access-token") && !out.includes("PRIVATE KEY"), "google chat demo emitted a credential");
+        }
+        if (file === "examples/channel-twilio.ts") {
+          assert.ok(out.includes('"unsignedStatus":403') && out.includes('"messageStatus":200'));
+          assert.ok(out.includes('"askedForApproval":true') && out.includes('"toolRuns":1'));
+          assert.ok(out.includes('"reportedReplyState":"delivery_failed"'));
+          assert.ok(!out.includes("demo-twilio-auth-token"), "twilio demo emitted a credential");
+        }
+        if (file === "examples/channel-email.ts") {
+          assert.ok(out.includes('"forged":"unauthenticated_sender"') && out.includes('"firstMail":"accepted"'));
+          assert.ok(out.includes('"decision":"accepted"') && out.includes('"repliedInThread":true'));
+          assert.ok(out.includes('"toolRuns":1'));
+        }
+        if (file === "examples/ag-ui-widget.ts") {
+          assert.ok(out.includes('"pageStatus":200') && out.includes('"inlineAllowed":false'));
+          assert.ok(out.includes('"moduleUnder30KiB":true') && out.includes('"interruptType":"interrupt"'));
+          assert.ok(out.includes("Launch notes"));
         }
         if (file === "examples/host-kit-http.ts") {
           assert.ok(out.includes('"foreignHost":403,"noBearer":401,"tooLarge":413,"firstStatus":200'));
@@ -1887,6 +1945,13 @@ describe("docs", () => {
           assert.equal(content.deniedBodyStored, false);
           assert.deepEqual(content.statuses, ["completed", "completed", "completed"]);
         }
+        if (file === "examples/governance-quorum.ts") {
+          const quorum = JSON.parse(out.trim().split("\n").at(-1) ?? "{}") as Record<string, unknown>;
+          assert.equal(quorum.runsAfterRequesterYes, 0, "the requester's own yes releases nothing");
+          assert.deepEqual(quorum.votes, ["pending", "approved"]);
+          assert.deepEqual(quorum.executed, [{ env: "prod" }], "the approved call runs once");
+          assert.equal(quorum.digestRecorded, true);
+        }
         if (file === "examples/governance-deny.ts") {
           const deny = JSON.parse(out.trim().split("\n").at(-1) ?? "{}") as {
             runStatus: string;
@@ -1902,6 +1967,21 @@ describe("docs", () => {
           assert.equal(deny.blockedCode, "hook_denied");
           assert.match(deny.blockedReason, /denied by policy/);
           assert.deepEqual(deny.auditOutcomes, ["allow", "deny"], "the audit ledger holds both decisions");
+        }
+        if (file === "examples/coding-edit-loop.ts") {
+          const loop = JSON.parse(result.stdout) as {
+            bothFilesPatched: boolean;
+            stale: string;
+            otherEditKept: boolean;
+            rewind: { restored: string[]; refused: { path: string; reason: string }[] };
+            map: string;
+          };
+          assert.equal(loop.bothFilesPatched, true);
+          assert.ok(loop.stale.includes("the file changed since you last read it"), loop.stale);
+          assert.equal(loop.otherEditKept, true);
+          assert.deepEqual(loop.rewind.restored, ["src/price.ts"]);
+          assert.deepEqual(loop.rewind.refused, [{ path: "src/rate.ts", reason: "file_changed" }]);
+          assert.ok(loop.map.includes("function price :1") && loop.map.includes("const RATE :1"), loop.map);
         }
         if (file === "examples/coding-approval.ts") {
           const coding = JSON.parse(out) as {
@@ -2368,6 +2448,15 @@ describe("docs", () => {
       assert.ok(entry.plan202Task > 0, `${entry.id} names no plan 202 task`);
       assert.ok(existsSync(entry.evidence), `${entry.id} evidence path is missing: ${entry.evidence}`);
     }
+  });
+
+  it("product_md_names_the_current_version", () => {
+    const { version } = JSON.parse(readFileSync("package.json", "utf8")) as { version: string };
+    const versionLine = readFileSync("PRODUCT.md", "utf8").split(/\r?\n/)[2];
+    assert.ok(
+      versionLine?.startsWith(`This page describes \`@arnilo/prism\` ${version}.`),
+      "PRODUCT.md must name the package.json version",
+    );
   });
 
   it("readme_and_product_describe_0_13", () => {

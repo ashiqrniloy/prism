@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
+import { agentFingerprint } from "../agent-run-state.js";
 import {
+  type AgentEvent,
   AgentLoopStateError,
-  agentFingerprint,
   askEveryTool,
   createAgent,
   createMemorySessionStore,
-  type AgentEvent,
   type JsonValue,
-  loadSuspendedRunEntry,
   type LoopStrategy,
+  loadSuspendedRunEntry,
   providerDone,
   providerTextDelta,
   toolCallContent,

@@ -420,7 +420,8 @@ function textBesideValue(result: ToolResult, text: string): boolean {
 
 const VALUE_CARRY_SCAN_LIMIT = 10_000;
 
-function valueCarriesText(value: unknown, text: string): boolean {
+/** Whether the serialized `value`, or a string inside it, already contains `text`. */
+export function valueCarriesText(value: unknown, text: string): boolean {
   let json: string | undefined;
   try {
     json = JSON.stringify(value);
@@ -435,7 +436,8 @@ function valueCarriesText(value: unknown, text: string): boolean {
     if (typeof next === "string") {
       if (next.includes(text)) return true;
     } else if (next !== null && typeof next === "object") {
-      pending.push(...(Array.isArray(next) ? next : Object.values(next)));
+      // The scan pops from the end and never reaches more than its limit; spreading a huge array overflows the stack.
+      pending.push(...(Array.isArray(next) ? next : Object.values(next)).slice(-VALUE_CARRY_SCAN_LIMIT));
     }
   }
   return false;
@@ -624,6 +626,9 @@ function blockText(block: ContextBlock): string {
       if (part.type === "audio") return part.transcript ?? part.name ?? part.url ?? part.resourceUri ?? part.mediaType ?? "[audio]";
       if (part.type === "file") return part.name ?? part.url ?? part.resourceUri ?? part.mediaType ?? "[file]";
       if (part.type === "document") return part.transcript ?? part.name ?? part.url ?? part.resourceUri ?? part.mediaType ?? "[document]";
+      if (part.type === "server_tool") return `${part.name}: ${JSON.stringify(part.result ?? part.input ?? null)}`;
+      if (part.type === "video") return "[content]";
+      part satisfies never;
       return "[content]";
     })
     .join("\n");

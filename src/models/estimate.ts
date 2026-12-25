@@ -131,6 +131,10 @@ function messageText(message: Message): string {
       if (part.type === "audio") return part.transcript ?? part.name ?? part.url ?? part.resourceUri ?? part.mediaType ?? "[audio]";
       if (part.type === "file") return part.name ?? part.url ?? part.resourceUri ?? part.mediaType ?? "[file]";
       if (part.type === "document") return part.transcript ?? part.name ?? part.url ?? part.resourceUri ?? part.mediaType ?? "[document]";
+      // A replay sends the raw block, so that is what the provider counts.
+      if (part.type === "server_tool") return `${part.name}(${JSON.stringify(part.wire ?? { input: part.input, result: part.result })})`;
+      if (part.type === "video") return "[content]";
+      part satisfies never;
       return "[content]";
     })
     .join("\n");

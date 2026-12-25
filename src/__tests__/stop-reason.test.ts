@@ -26,7 +26,7 @@ const NATIVE_CASES: readonly (readonly [string, string])[] = [
   ["pause_turn", "end_turn"],
   ["tool_use", "tool_calls"],
   ["max_tokens", "max_output_tokens"],
-  ["refusal", "content_filter"],
+  ["refusal", "refusal"],
   // Google generateContent (`finishReason`)
   ["STOP", "end_turn"],
   ["MAX_TOKENS", "max_output_tokens"],
@@ -48,7 +48,16 @@ const NATIVE_CASES: readonly (readonly [string, string])[] = [
   ["other", "unknown"],
 ];
 
-const TAXONOMY = new Set(["end_turn", "tool_calls", "max_output_tokens", "content_filter", "abort", "provider_error", "unknown"]);
+const TAXONOMY = new Set([
+  "end_turn",
+  "tool_calls",
+  "max_output_tokens",
+  "content_filter",
+  "refusal",
+  "abort",
+  "provider_error",
+  "unknown",
+]);
 
 function sse(lines: readonly string[]) {
   const encoder = new TextEncoder();

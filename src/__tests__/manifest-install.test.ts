@@ -12,11 +12,11 @@ import {
   ManifestError,
   parseManifest,
   remove,
-  resolveUserHome,
   scopeDirs,
   verifyInstalled,
   writeManifest,
 } from "../manifest/index.js";
+import { resolveUserHome } from "../manifest/store.js";
 
 const FIXTURE = resolve("src/__tests__/fixtures/manifest/hello-package");
 const marker = globalThis as unknown as Record<string, number | undefined>;

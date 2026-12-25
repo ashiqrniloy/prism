@@ -2,7 +2,7 @@ import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Readable, Writable } from "node:stream";
@@ -138,6 +138,48 @@ describe("prism manifest cli", () => {
     assert.deepEqual(JSON.parse(await readFile(path, "utf8")).packages[0].config, { greeting: "hi" });
   });
 
+  it("verify_remember_stores_trust_and_trust_commands_manage_it", async () => {
+    const { root, home } = await project();
+    assert.equal((await run(["add", `file:${FIXTURE}`, "--yes"], root, home)).code, 0);
+
+    const untrusted = await run(["verify"], root, home);
+    assert.equal(untrusted.code, 0, untrusted.err);
+    assert.match(untrusted.out, /@acme\/hello \[project\] \(integrity only\)/);
+
+    const remembered = await run(["verify", "--trust-project", "--remember"], root, home);
+    assert.equal(remembered.code, 0, remembered.err);
+    assert.match(remembered.out, /ok {4}@acme\/hello \[project\]/);
+    assert.equal(remembered.out.includes("(integrity only)"), false);
+
+    const listed = await run(["trust", "list"], root, home);
+    assert.equal(listed.code, 0, listed.err);
+    assert.match(listed.out, /sha256-[0-9a-f]{64}/);
+    assert.equal(listed.out.includes(await realpath(root)), true);
+
+    // A remembered digest answers without --trust-project.
+    const reused = await run(["verify", "--remember"], root, home);
+    assert.equal(reused.code, 0, reused.err);
+    assert.match(reused.out, /ok {4}@acme\/hello \[project\]/);
+    assert.equal(reused.out.includes("(integrity only)"), false);
+
+    const forgotOne = await run(["trust", "forget", root], root, home);
+    assert.equal(forgotOne.code, 0, forgotOne.err);
+    assert.match(forgotOne.out, /Forgot project trust/);
+    assert.match((await run(["trust", "list"], root, home)).out, /No remembered project trust/);
+
+    const afterForget = await run(["verify", "--remember"], root, home);
+    assert.equal(afterForget.code, 0, afterForget.err);
+    assert.match(afterForget.out, /@acme\/hello \[project\] \(integrity only\)/);
+
+    assert.equal((await run(["verify", "--trust-project", "--remember"], root, home)).code, 0);
+    const forgotAll = await run(["trust", "forget"], root, home);
+    assert.equal(forgotAll.code, 0, forgotAll.err);
+    assert.match(forgotAll.out, /Forgot all project trust/);
+    assert.match((await run(["trust", "list"], root, home)).out, /No remembered project trust/);
+
+    assert.equal((await run(["trust", "bogus"], root, home)).code, 2);
+  });
+
   it("add_without_tty_needs_yes", async () => {
     const { root, home } = await project();
     const refused = await run(["add", `file:${FIXTURE}`], root, home);
@@ -231,5 +273,65 @@ describe("prism new package", () => {
 
     assert.ok(existsSync(join(dir, "src", "__tests__", "wire", "README.md")));
     assert.ok(existsSync(join(dir, "src", "__tests__", "live.test.ts")));
+  });
+});
+
+describe("prism new host", () => {
+  it("new_host_unknown_shape_lists_shapes", async () => {
+    const { root, home } = await project();
+    const result = await run(["new", "host", "unknown", "demo"], root, home);
+    assert.equal(result.code, 2);
+    assert.match(result.err, /Shapes: cli, worker, server, slack/);
+    assert.deepEqual(await readdir(root), []);
+  });
+
+  it("new_host_refuses_non_empty_dir", async () => {
+    const { root, home } = await project();
+    const existing = join(root, "README.md");
+    await writeFile(existing, "keep me");
+    const result = await run(["new", "host", "cli", "demo", "--dir", ".", "--no-install"], root, home);
+    assert.equal(result.code, 1);
+    assert.match(result.err, /is not empty/);
+    assert.deepEqual(await readdir(root), ["README.md"]);
+    assert.equal(await readFile(existing, "utf8"), "keep me");
+  });
+
+  it("new_host_no_install_runs_no_bun", async () => {
+    const { root } = await project();
+    const out = sink();
+    const err = sink();
+    const runtime = { cwd: root, stdout: out.stream, stderr: err.stream, isBun: false, bun: join(root, "missing-bun") };
+    const args = ["new", "host", "worker", "@scope/demo"];
+    assert.equal(await runManifestCommand(args, runtime), 1);
+    assert.match(err.text(), /bun_required/);
+    assert.deepEqual(await readdir(root), []);
+    assert.equal(await runManifestCommand([...args, "--no-install"], runtime), 0, err.text());
+    assert.equal(JSON.parse(await readFile(join(root, "demo", "package.json"), "utf8")).name, "@scope/demo");
+    assert.match(out.text(), /bun test and bunx tsc --noEmit/);
+    assert.equal(existsSync(join(root, "demo", "node_modules")), false);
+  });
+
+  it("new_host_adds_all_runtime_bundles_without_install_scripts", async () => {
+    const { root, home } = await project();
+    const bun = join(home, "fake-bun");
+    await writeFile(bun, '#!/bin/sh\nprintf "%s\\n" "$@" > install-args\n', { mode: 0o700 });
+    const err = sink();
+    const code = await runManifestCommand(["new", "host", "cli", "demo"], {
+      cwd: root,
+      stdout: sink().stream,
+      stderr: err.stream,
+      bun,
+    });
+    assert.equal(code, 0, err.text());
+    const target = join(root, "demo");
+    const args = await readFile(join(target, "install-args"), "utf8");
+    assert.deepEqual(args.trim().split("\n"), [
+      "add",
+      "--ignore-scripts",
+      "@arnilo/prism",
+      "@arnilo/prism-hosts",
+      "@arnilo/prism-extensions",
+    ]);
+    assert.equal(JSON.parse(await readFile(join(target, "package.json"), "utf8")).dependencies, undefined);
   });
 });

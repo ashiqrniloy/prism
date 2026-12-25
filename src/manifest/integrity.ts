@@ -234,19 +234,29 @@ export interface HashPackageClosureOptions {
   readonly maxTreeBytes?: number;
 }
 
+/** One installed package of a dependency closure. */
+export interface ClosurePackage {
+  /** The name its parent declares it under. The closure hash uses this one; an alias differs from `manifest.name`. */
+  readonly name: string;
+  readonly dir: string;
+  /** The same declared name; absent for the closure's root. */
+  readonly dependency?: string;
+  /** Its parsed `package.json`, unvalidated. */
+  readonly manifest: Record<string, unknown>;
+  /** Directories of the packages its own dependencies resolve to. */
+  readonly dependsOn: readonly string[];
+}
+
 /**
- * Computes the canonical integrity hash over an installed package and its full runtime dependency
- * closure (dependencies and non-optional peerDependencies, plus optionalDependencies and optional peers
- * that are installed), resolved via Node resolution within the managed project. Undeclared hoisted packages
- * stay outside the hash. Each package is hashed with `hashPackageTree`, and the hashes are combined in
- * sorted package name order.
+ * Walks an installed package and its runtime dependency closure, breadth first. The one walk behind the
+ * integrity hash and the SBOM: recorded hashes depend on which packages it returns and under which names.
  */
-export async function hashPackageClosure(
+export async function walkPackageClosure(
   packagesDir: string,
   rootName: string,
   scope: ManifestScope,
-  options: HashPackageClosureOptions = {},
-): Promise<string> {
+  options: { readonly maxClosurePackages?: number | undefined } = {},
+): Promise<ClosurePackage[]> {
   rootName = splitSpecifier(rootName).root;
   const maxClosurePackages = options.maxClosurePackages ?? MAX_CLOSURE_PACKAGES;
   const rootDir = installedPackageDir(packagesDir, rootName);
@@ -279,11 +289,11 @@ export async function hashPackageClosure(
   const visitedDirs = new Set<string>();
   visitedDirs.add(rootDir);
 
-  const packages: Array<{ readonly name: string; readonly dir: string; readonly dependency?: string }> = [{ name: rootName, dir: rootDir }];
-  const queue: Array<{ readonly name: string; readonly dir: string; readonly dependency?: string }> = [{ name: rootName, dir: rootDir }];
+  const found: Array<{ readonly name: string; readonly dir: string; readonly dependency?: string }> = [{ name: rootName, dir: rootDir }];
+  const packages: ClosurePackage[] = [];
 
-  while (queue.length > 0) {
-    const current = queue.shift()!;
+  // `found` grows while it is walked, so this is a queue.
+  for (const current of found) {
     let pkgJson: Record<string, unknown>;
     try {
       const text = await readFile(join(current.dir, "package.json"), "utf8");
@@ -313,6 +323,7 @@ export async function hashPackageClosure(
     }
     for (const dep of Object.keys(record(pkgJson.optionalDependencies))) optional.add(dep);
     for (const dep of dependencies) optional.delete(dep);
+    const dependsOn = new Set<string>();
 
     for (const dep of [...dependencies, ...optional]) {
       let depDir: string;
@@ -323,8 +334,9 @@ export async function hashPackageClosure(
         if (optional.has(dep) && error instanceof ManifestError && error.code === "package_missing") continue;
         throw error;
       }
+      dependsOn.add(depDir);
       if (!visitedDirs.has(depDir)) {
-        if (packages.length >= maxClosurePackages) {
+        if (found.length >= maxClosurePackages) {
           throw new ManifestError(
             "integrity_mismatch",
             `Package ${rootName} (${scope}) dependency closure exceeds ${maxClosurePackages} packages.`,
@@ -332,15 +344,31 @@ export async function hashPackageClosure(
           );
         }
         visitedDirs.add(depDir);
-        const item = { name: dep, dir: depDir, dependency: dep };
-        packages.push(item);
-        queue.push(item);
+        found.push({ name: dep, dir: depDir, dependency: dep });
       }
     }
+    packages.push({ ...current, manifest: pkgJson, dependsOn: [...dependsOn] });
   }
+  return packages;
+}
 
+/**
+ * Computes the canonical integrity hash over an installed package and its full runtime dependency
+ * closure (dependencies and non-optional peerDependencies, plus optionalDependencies and optional peers
+ * that are installed), resolved via Node resolution within the managed project. Undeclared hoisted packages
+ * stay outside the hash. Each package is hashed with `hashPackageTree`, and the hashes are combined in
+ * sorted package name order.
+ */
+export async function hashPackageClosure(
+  packagesDir: string,
+  rootName: string,
+  scope: ManifestScope,
+  options: HashPackageClosureOptions = {},
+): Promise<string> {
+  rootName = splitSpecifier(rootName).root;
+  const packages = await walkPackageClosure(packagesDir, rootName, scope, options);
   const state = options.context as ClosureHashState | undefined;
-  const treeHash = (pkg: (typeof packages)[number]): Promise<string> => {
+  const treeHash = (pkg: ClosurePackage): Promise<string> => {
     const key = JSON.stringify([pkg.dir, options.maxTreeFiles ?? MAX_TREE_FILES, options.maxTreeBytes ?? MAX_TREE_BYTES]);
     const memo = state?.trees.get(key);
     if (memo) return memo;
@@ -380,6 +408,7 @@ export async function verifyInstalled(
   scope: ManifestScope,
   options: HashPackageClosureOptions & { readonly cache?: Map<string, Promise<string>> } = {},
 ): Promise<void> {
+  const restoreHint = `Run \`prism install${scope === "user" ? " --user" : ""}\` to restore it.`;
   let actual: string;
   try {
     const { root } = splitSpecifier(entry.name);
@@ -392,14 +421,15 @@ export async function verifyInstalled(
     actual = await hash;
   } catch (error) {
     if (error instanceof ManifestError) {
-      throw new ManifestError(error.code, `Package ${entry.name} (${scope}): ${error.message}`, {
+      const hint = error.code === "package_missing" ? ` ${restoreHint}` : "";
+      throw new ManifestError(error.code, `Package ${entry.name} (${scope}): ${error.message}${hint}`, {
         scope,
         package: entry.name,
         ...(error.dependency ? { dependency: error.dependency } : {}),
       });
     }
     if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error as NodeJS.ErrnoException).code === "ENOTDIR") {
-      throw new ManifestError("package_missing", `Package ${entry.name} (${scope}) is not installed in ${packagesDir}.`, {
+      throw new ManifestError("package_missing", `Package ${entry.name} (${scope}) is not installed in ${packagesDir}. ${restoreHint}`, {
         scope,
         package: entry.name,
       });

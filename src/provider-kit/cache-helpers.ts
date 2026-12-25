@@ -77,7 +77,8 @@ function isNonEmptyContentBlock(block: ContentBlock): boolean {
   if (block.type === "tool_result") {
     return block.result !== undefined || block.error !== undefined;
   }
-  return true;
+  // No vendor documents a cache marker on a block of a tool it ran.
+  return block.type !== "server_tool";
 }
 
 function findLastNonEmptyBlockIndex(content: readonly ContentBlock[]): number {

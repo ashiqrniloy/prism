@@ -12,6 +12,7 @@ import type {
   Message,
   ModelConfig,
   ModelProvider,
+  OwnershipScope,
   ProviderRequest,
   ResolvedRunOptions,
   RunOptions,
@@ -43,6 +44,8 @@ export type SessionHost = {
   readonly agent: Agent;
   readonly metadata?: Readonly<Record<string, unknown>>;
   readonly store: SessionStore;
+  /** The ownership the session was opened with; a run may narrow it. */
+  readonly scope: OwnershipScope | undefined;
   currentLeafId?: string;
   history: Message[];
   /**
@@ -60,6 +63,8 @@ export type SessionHost = {
    * `checkout()` or `compact()` starts in between. A placeholder until the suspension is read, then the run id.
    */
   runReservation?: string;
+  /** A resumed run's `decision.resolved`, announced inside `executeRun` after it owns the run scope. */
+  pendingRunAnnouncement?: { readonly runId: string; readonly event: AgentEvent };
   /**
    * The durable state of the run that resumed (or suspended) last. Set at each run start; kept after a suspension on
    * purpose, so a history rebuild between runs leaves the suspended calls to the resume.
@@ -68,6 +73,10 @@ export type SessionHost = {
   /** Plan 091 T2: input tokens of the latest provider turn plus whether the
    *  provider reported them. Set by the usage seam; read by `contextMeter()`; cleared by `compact`. */
   inputMeter?: { readonly tokens: number; readonly source: "reported" | "estimated" };
+  /** The provider's last count that was still over the input cap when the request went out anyway: compacting again needs clear growth beyond it. */
+  overCap?: { readonly tokens: number; readonly cap: number };
+  /** The newest compaction entry this session object wrote. */
+  lastCompactionId?: string;
   readonly loadedSkills: LoadedSkillSet;
 
   restoredSkillBodies: readonly LoadedSkillBodiesEntry[];
@@ -84,10 +93,11 @@ export type SessionHost = {
   sessionContextFor(owner: string): import("../../session-context.js").SessionContext;
   /** Redacted, cap-checked steer queue push (plan 106 R1 uses it for stop-hook continuations). */
   steer(input: AgentInput): void;
-  appendEntry(entry: SessionEntry): Promise<void>;
+  /** `signal` only for an entry the session can lose when the run is aborted (see `appendEntry` in `append.ts`). */
+  appendEntry(entry: SessionEntry, signal?: AbortSignal): Promise<void>;
   externalState(vendor: string, key: string): import("../../session/external-state.js").ExternalStateHandle;
   redact<T>(value: T): T;
-  appendMessage(message: Message, runId: string): Promise<void>;
+  appendMessage(message: Message, runId: string, signal?: AbortSignal): Promise<void>;
   autoCompact(runId: string, options: ResolvedRunOptions, signal: AbortSignal, inputMessages: readonly Message[]): Promise<void>;
   autoCompactTurn(runId: string, options: ResolvedRunOptions, signal: AbortSignal, turn: number): Promise<void>;
   /** Overflow recovery: compact regardless of `compaction.when`; a failure propagates (plan 194 Task 3). */
@@ -99,6 +109,7 @@ export type SessionHost = {
   drainLedger(): Promise<void>;
   buildRunResult(input: {
     readonly runId: string;
+    readonly traceId: string;
     /** The persisted run status; the result carries the host-facing status. */
     readonly status: AgentRunStatus;
     readonly usage?: Usage;

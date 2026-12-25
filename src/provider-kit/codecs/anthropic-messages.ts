@@ -8,6 +8,7 @@ import type {
   ModelConfig,
   ProviderEvent,
   ProviderRequest,
+  TextCitation,
   ToolDefinition,
   Usage,
 } from "../../contracts.js";
@@ -40,12 +41,23 @@ import {
   serializePdfDocumentWireBlock,
 } from "../media.js";
 import { OMITTED_TOOL_RESULT_IMAGE_NOTE, serializeToolResultText } from "../openai-primitives.js";
+import { readResponseModel } from "../response-metadata.js";
 import { canonicalizeJsonSchema } from "../schema.js";
 import { assertStructuredOutputRequestSupported, StructuredOutputError } from "../structured-output.js";
 import { resolvePreserveThinking, resolveReasoningEffort, resolveThinkingObject, stripOwnedCompat } from "../thinking.js";
+import {
+  blockWithoutWire,
+  boundCitation,
+  citedText,
+  isServerToolCallType,
+  MAX_CITATIONS_PER_BLOCK,
+  serverToolFromWire,
+  serverToolStreamLimits,
+  toWireServerTools,
+} from "../server-tools.js";
 import { withWireToolCallIds } from "../tool-call-ids.js";
 import { createToolNameMap, productToolName, type ToolNameMap, wireToolName } from "../tool-names.js";
-import { type BoundedStreamLimits, classifyProviderFailure, readSseEvents } from "../transport.js";
+import { type BoundedStreamLimits, classifyProviderFailure, readSseEvents, tryParseJsonObjectArguments } from "../transport.js";
 import { normalizeUsage } from "../usage.js";
 import { createToolCallAccumulator, draftToolCall, type ToolCallDraft } from "./tool-accumulator.js";
 
@@ -131,7 +143,7 @@ export async function anthropicMessagesBody(request: ProviderRequest, hooks: Ant
   const hasTools = Boolean(request.tools && request.tools.length > 0);
 
   // Budget media first: the cache plan, markers, resolution and serialization all read this view.
-  const budgeted = budgetProviderMedia(request.messages);
+  const budgeted = budgetProviderMedia(toWireServerTools(request.messages, request.model.provider, "messages"));
   const plan = resolvePromptCachePlan(budgeted, breakpoints, {
     ttl,
     maxBreakpoints,
@@ -151,6 +163,13 @@ export async function anthropicMessagesBody(request: ProviderRequest, hooks: Ant
   });
   const strip = hooks.stripOwnedCompat ?? stripOwnedCompat();
   const compatRest = strip(request.options?.compat);
+  const functionTools = request.tools?.map((tool, index, array) => {
+    const isLast = index === array.length - 1;
+    const marker = plan.markTools && isLast ? plan.cacheControl : undefined;
+    return toTool(tool, marker, toolNames);
+  });
+  // Vendor-run tools come next to the agent's own; a replaced list would leave the agent without its tools.
+  const extraTools = request.options?.extra?.tools;
   const resolvedEffort = (hooks.effort ?? resolveReasoningEffort)(request);
   const resolvedThinking = (hooks.thinking ?? resolveThinkingObject)(request);
   const conversation = messages.filter((m) => m.role !== "system");
@@ -162,16 +181,13 @@ export async function anthropicMessagesBody(request: ProviderRequest, hooks: Ant
       model: request.model.model,
       messages: omitEmptyAssistantMessages(mergeToolResultRuns(conversation, wire)),
       system: systemCacheControlField(messages, (m) => text(m, preserveThinking)),
-      tools: request.tools?.map((tool, index, array) => {
-        const isLast = index === array.length - 1;
-        const marker = plan.markTools && isLast ? plan.cacheControl : undefined;
-        return toTool(tool, marker, toolNames);
-      }),
+      tools: functionTools,
       stream: true,
       ...parameters,
       max_tokens: maxTokens ?? request.model.limits?.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
       ...compatRest,
       ...(request.options?.extra ?? {}),
+      ...(Array.isArray(extraTools) ? { tools: [...(functionTools ?? []), ...extraTools] } : {}),
       // Resolved official fields win over raw compat/extra escape hatches.
       thinking: resolvedThinking,
       output_config:
@@ -190,6 +206,41 @@ export async function anthropicMessagesBody(request: ProviderRequest, hooks: Ant
   return hooks.transformBody ? hooks.transformBody(body, request) : body;
 }
 
+/** A started block that is not one of the accumulator's: plain text, a call the vendor runs, or a type this codec skips. */
+type OpenBlock =
+  | { readonly type: "text"; length: number; readonly citations: TextCitation[] }
+  | { readonly type: "server"; readonly start: JsonObject; argumentsText: string }
+  | { readonly type: "other" };
+
+/** A finished vendor-run call: its input is what streamed, or what the block started with when nothing did. */
+function serverToolCall(block: Extract<OpenBlock, { type: "server" }>): ContentBlock | undefined {
+  if (!block.argumentsText) return serverToolFromWire({ ...block.start, input: block.start.input ?? {} });
+  const parsed = tryParseJsonObjectArguments(block.argumentsText);
+  if (parsed.ok) return serverToolFromWire({ ...block.start, input: parsed.value });
+  const call = serverToolFromWire({ ...block.start, input: {} });
+  // The vendor would refuse a call whose input is not the one it made.
+  return call && blockWithoutWire(call);
+}
+
+function toCitation(wire: JsonObject): TextCitation | undefined {
+  const text = (...keys: readonly string[]) =>
+    keys.map((key) => wire[key]).find((value): value is string => typeof value === "string" && value !== "");
+  const [url, title, source, quote] = [
+    text("url"),
+    text("title"),
+    text("source", "document_title", "filename", "file_id"),
+    text("cited_text"),
+  ];
+  return boundCitation({
+    ...(url ? { url } : {}),
+    ...(title ? { title } : {}),
+    ...(source ? { source } : {}),
+    ...(quote ? { quote } : {}),
+    // Only these are sent back; see `citedText`.
+    ...(wire.type === "web_search_result_location" ? { wire } : {}),
+  });
+}
+
 export async function* anthropicMessagesEvents(
   body: ReadableStream<Uint8Array>,
   options?: AnthropicMessagesEventsOptions,
@@ -201,8 +252,13 @@ export async function* anthropicMessagesEvents(
   const blocks = createToolCallAccumulator<PartialBlock>(() => ({ type: "tool_use", argumentsText: "" }));
   let rawUsage: AnthropicUsage | undefined;
   let usage: Usage | undefined;
+  let responseModel: string | undefined;
   let sawMessageStop = false;
   let stopReason: string | undefined;
+  let refusalText: string | undefined;
+  let sawText = false;
+  const open = new Map<number, OpenBlock>();
+  const serverCallNames = new Map<string, string>();
 
   function mergeAnthropicUsage(delta?: AnthropicUsage): void {
     if (!delta) return;
@@ -219,7 +275,7 @@ export async function* anthropicMessagesEvents(
     return customMapUsage ? customMapUsage(rawUsage) : toUsage(rawUsage);
   }
 
-  for await (const sseEvent of readSseEvents(body, { ...options?.streamLimits, signal })) {
+  for await (const sseEvent of readSseEvents(body, { ...serverToolStreamLimits(options?.streamLimits), signal })) {
     if (sseEvent.event === "ping") continue;
     const data = sseEvent.data.trim();
     if (!data) continue;
@@ -253,6 +309,7 @@ export async function* anthropicMessagesEvents(
     }
 
     if (event.type === "message_start") {
+      responseModel = readResponseModel(event.message?.model, secrets);
       mergeAnthropicUsage(event.message?.usage);
       usage = resolveUsage() ?? usage;
     }
@@ -264,6 +321,8 @@ export async function* anthropicMessagesEvents(
     if (event.type === "message_delta" || event.type === "message.delta" || sseEvent.event === "message_delta") {
       if (event.delta?.stop_reason) {
         stopReason = event.delta.stop_reason;
+        const explanation = event.delta.stop_details?.explanation;
+        if (stopReason === "refusal" && typeof explanation === "string") refusalText = explanation;
       }
       mergeAnthropicUsage(event.usage);
       usage = resolveUsage() ?? usage;
@@ -274,7 +333,9 @@ export async function* anthropicMessagesEvents(
 
     if (event.type === "content_block_start") {
       const index = event.index ?? 0;
-      const blockType = event.content_block?.type;
+      const started = event.content_block;
+      const blockType = started?.type;
+      open.delete(index);
       if (blockType === "tool_use") {
         blocks.start(index, {
           type: "tool_use",
@@ -297,17 +358,39 @@ export async function* anthropicMessagesEvents(
           complete: true,
         });
         yield providerContentDelta({ type: "thinking", text: "", redacted: true, data });
+      } else if (blockType === "text") {
+        open.set(index, { type: "text", length: 0, citations: [] });
+      } else if (started && isServerToolCallType(blockType)) {
+        open.set(index, { type: "server", start: started as JsonObject, argumentsText: "" });
+        if (started.id && started.name) serverCallNames.set(started.id, started.name);
+      } else if (started) {
+        open.set(index, { type: "other" });
+        const callId = started.tool_use_id;
+        const result = serverToolFromWire(started as JsonObject, typeof callId === "string" ? serverCallNames.get(callId) : undefined);
+        if (result) yield providerContentDelta(result);
       }
     }
 
     if (event.type === "content_block_stop") {
       const current = blocks.get(event.index ?? 0);
       if (current) current.complete = true;
+      const block = open.get(event.index ?? 0);
+      open.delete(event.index ?? 0);
+      if (block?.type === "text" && block.length > 0 && block.citations.length > 0) {
+        const citations = block.citations.map((citation) => ({ ...citation, start: -block.length, end: 0 }));
+        yield providerContentDelta({ type: "text", text: "", citations });
+      } else if (block?.type === "server") {
+        const call = serverToolCall(block);
+        if (call) yield providerContentDelta(call);
+      }
     }
 
     if (event.type === "content_block_delta") {
       const delta = event.delta;
+      const openBlock = open.get(event.index ?? 0);
       if (delta?.type === "text_delta" && delta.text) {
+        sawText = true;
+        if (openBlock?.type === "text") openBlock.length += delta.text.length;
         yield providerTextDelta(delta.text);
       }
       if (delta?.type === "thinking_delta" && delta.thinking) {
@@ -320,7 +403,13 @@ export async function* anthropicMessagesEvents(
         }
         yield providerThinkingDelta("", delta.signature);
       }
-      if (delta?.type === "input_json_delta") {
+      if (delta?.type === "citations_delta" && delta.citation && openBlock?.type === "text") {
+        const citation = openBlock.citations.length < MAX_CITATIONS_PER_BLOCK ? toCitation(delta.citation) : undefined;
+        if (citation) openBlock.citations.push(citation);
+      }
+      if (delta?.type === "input_json_delta" && openBlock) {
+        if (openBlock.type === "server") openBlock.argumentsText += delta.partial_json ?? "";
+      } else if (delta?.type === "input_json_delta") {
         const index = event.index ?? 0;
         const current = blocks.draft(index);
         current.argumentsText += delta.partial_json ?? "";
@@ -329,8 +418,12 @@ export async function* anthropicMessagesEvents(
     }
   }
 
+  const refused = stopReason === "refusal";
+  // A refusal may cut a call in half, and none of its calls are used.
   const danglingBlock =
-    blocks.firstIncomplete((block) => block.type !== "tool_use" || Boolean(block.id && block.name && block.complete)) !== undefined;
+    !refused &&
+    (blocks.firstIncomplete((block) => block.type !== "tool_use" || Boolean(block.id && block.name && block.complete)) !== undefined ||
+      [...open.values()].some((block) => block.type === "server"));
   if (!sawMessageStop || danglingBlock) {
     // Truncated streams must fail loudly — emitting done would mark partial output as succeeded.
     yield providerError(
@@ -343,10 +436,11 @@ export async function* anthropicMessagesEvents(
     );
     return;
   }
-  for (const call of blocks.drafts()) {
+  if (refused && !sawText && refusalText) yield providerTextDelta(refusalText);
+  for (const call of refused ? [] : blocks.drafts()) {
     if (call.type === "tool_use") yield draftToolCall(call.id!, call);
   }
-  yield providerDone(usage, stopReason === undefined ? undefined : mapProviderStopReason(stopReason));
+  yield providerDone(usage, stopReason === undefined ? undefined : mapProviderStopReason(stopReason), responseModel);
 }
 
 async function toMessage(
@@ -396,7 +490,18 @@ async function toMessage(
   for (const part of message.content) {
     const marker = (part.cache_control ?? undefined) as unknown as JsonObject | undefined;
     if (part.type === "text") {
-      content.push(withMarker({ type: "text", text: part.text }, marker));
+      const pieces = message.role === "assistant" ? citedText(part, model.provider) : [part];
+      pieces.forEach(({ text, citations }, index) => {
+        const block: JsonObject = {
+          type: "text",
+          text,
+          ...(citations ? { citations: citations as readonly JsonObject[] as JsonObject[] } : {}),
+        };
+        content.push(withMarker(block, index === pieces.length - 1 ? marker : undefined));
+      });
+    } else if (part.type === "server_tool") {
+      // Only blocks this wire takes back are left; see `toWireServerTools`.
+      if (part.wire) content.push({ ...part.wire });
     } else if (part.type === "thinking") {
       // Plan 245 Task 5: signed and redacted reasoning is bound to the provider that produced it.
       if (!replaysOwnThinking(part, model.provider)) continue;
@@ -580,6 +685,7 @@ interface AnthropicEvent {
     readonly id?: string;
     readonly name?: string;
     readonly data?: string;
+    readonly tool_use_id?: string;
   };
   readonly delta?: {
     readonly type?: string;
@@ -588,8 +694,10 @@ interface AnthropicEvent {
     readonly signature?: string;
     readonly partial_json?: string;
     readonly stop_reason?: string;
+    readonly stop_details?: { readonly explanation?: unknown } | null;
+    readonly citation?: JsonObject;
   };
-  readonly message?: { readonly usage?: AnthropicUsage };
+  readonly message?: { readonly model?: unknown; readonly usage?: AnthropicUsage };
   readonly usage?: AnthropicUsage;
   readonly error?: {
     readonly type?: string;

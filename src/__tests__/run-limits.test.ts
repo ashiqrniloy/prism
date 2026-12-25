@@ -1,5 +1,6 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
+import { jsonBytes, PROVIDER_EVENT_OVERHEAD_BYTES, providerEventBytes, requestBytes } from "../agent-session/helpers.js";
 import {
   type AgentEvent,
   askEveryTool,
@@ -22,7 +23,6 @@ import {
 import { providerPackage } from "../provider-kit/index.js";
 // The tracker class is kernel-internal since plan 215 Task 26; the root exports its type and factory.
 import { RunLimitTracker } from "../run-limits.js";
-import { jsonBytes, PROVIDER_EVENT_OVERHEAD_BYTES, providerEventBytes, requestBytes } from "../agent-session/helpers.js";
 import { mockProvider } from "../testing/index.js";
 
 async function collect(iterable: AsyncIterable<AgentEvent>): Promise<AgentEvent[]> {
@@ -61,6 +61,8 @@ describe("run limits", () => {
         maxCost: undefined,
         maxContinuations: 3,
         maxToolTimeMs: null,
+        maxHookTimeMs: null,
+        maxToolResultBytes: 512 * 1024,
         bufferOutput: false,
         maxRunStateBytes: 256 * 1024,
       },
@@ -102,6 +104,22 @@ describe("run limits", () => {
   it("rejects non-positive, non-integer, and Infinity policy caps", () => {
     for (const bad of [0, -1, 1.5, Number.POSITIVE_INFINITY]) {
       assert.throws(() => resolveRunLimits(undefined, { maxTurns: bad }), /positive safe integer or null/);
+    }
+  });
+
+  it("narrows and validates the hook time and tool result caps", () => {
+    assert.equal(resolveRunLimits({ maxHookTimeMs: 10 }, { maxHookTimeMs: 20 }).maxHookTimeMs, 10);
+    assert.equal(resolveRunLimits({ maxHookTimeMs: 10 }, { maxHookTimeMs: null }).maxHookTimeMs, 10);
+    assert.equal(resolveRunLimits(undefined, { maxHookTimeMs: 20 }).maxHookTimeMs, 20);
+    assert.equal(resolveRunLimits({ maxToolResultBytes: null }).maxToolResultBytes, null);
+    assert.equal(resolveRunLimits({ maxToolResultBytes: null }, { maxToolResultBytes: 4_096 }).maxToolResultBytes, 4_096);
+    assert.equal(resolveRunLimits({ maxToolResultBytes: 8_192 }, { maxToolResultBytes: 1_048_576 }).maxToolResultBytes, 8_192);
+    assert.equal(resolveRunLimits({ maxToolResultBytes: 1_048_576 }).maxToolResultBytes, 1_048_576);
+    for (const bad of [0, -1, 1.5, Number.POSITIVE_INFINITY]) {
+      assert.throws(() => resolveRunLimits({ maxHookTimeMs: bad }), /maxHookTimeMs must be a positive safe integer or null/);
+    }
+    for (const bad of [0, 4_095, 4_096.5, Number.POSITIVE_INFINITY]) {
+      assert.throws(() => resolveRunLimits({ maxToolResultBytes: bad }), /maxToolResultBytes must be a safe integer of at least 4096/);
     }
   });
 
@@ -691,6 +709,11 @@ describe("byte accounting without re-serializing (plan 228 Task 4)", () => {
     const argDelta = { type: "tool_call_delta" as const, index: 0, id: "call_1", name: "read", argumentsText: '{"path":"ü"}' };
     // Argument text is charged at its own UTF-8 length; JSON escaping of its quotes is not counted.
     assert.equal(providerEventBytes(argDelta), PROVIDER_EVENT_OVERHEAD_BYTES + 6 + 4 + Buffer.byteLength(argDelta.argumentsText));
+    // An upstream stream may carry null for an absent delta id or name (plan 222 Task 3, gate K-1): never a crash.
+    assert.equal(
+      providerEventBytes({ type: "tool_call_delta", index: 0, id: null, name: null, argumentsText: "{}" } as never),
+      PROVIDER_EVENT_OVERHEAD_BYTES + 2,
+    );
     const call = providerToolCall(toolCallContent("call_1", "read", { path: "a" }));
     assert.equal(providerEventBytes(call), jsonBytes(call));
   });

@@ -1,6 +1,6 @@
 import type { JsonObject, Message, ProviderEvent, ProviderRequest, Usage } from "../contracts.js";
 import type { SecretSource } from "./provider-package.js";
-import { createRoutedProvider, type RoutedProvider } from "./routed-provider.js";
+import { createRoutedProvider, type RoutedProvider, type RoutedProviderOptions } from "./routed-provider.js";
 import {
   type OpenAIChatCodecOptions,
   type OpenAIChatEventsOptions,
@@ -32,6 +32,8 @@ export interface OpenAICompatibleProviderOptions {
   readonly serializeMessage?: (message: Message, request: ProviderRequest) => JsonObject;
   /** Custom usage mapping (e.g. provider cost fields). Defaults to `mapOpenAIChatUsage`. */
   readonly mapUsage?: (usage: unknown) => Usage | undefined;
+  /** Reads metadata from the response headers; see `RoutedProviderOptions.onResponse`. */
+  readonly onResponse?: RoutedProviderOptions["onResponse"];
   /** Extra request headers (merged over caller headers; provider auth/content-type still win). */
   readonly extraHeaders?: (request: ProviderRequest) => Record<string, string>;
   /** Final body transform applied last (token limits, compat stripping). Wins over everything. */
@@ -68,6 +70,7 @@ export function createOpenAICompatibleProvider(options: OpenAICompatibleProvider
     requestFailedPrefix: options.requestFailedPrefix,
     mapHttpError: options.mapHttpError,
     mapUsage: options.mapUsage,
+    onResponse: options.onResponse,
     routes: {
       openai: {
         format: "openai-chat",

@@ -9,10 +9,9 @@ import { PackageLoadError } from "./errors.js";
 import { listNames, type NoteFn, type PackageCommandEntry, type PackageToolEntry } from "./loader-types.js";
 import { assertJsonSchemaSupported, compileToolSchema } from "./schema.js";
 
-/** Names the kernel generates tools under, so a package cannot shadow them. `search_tools` left
- *  this set in plan 158 Task 7 — `@arnilo/prism-extensions/context-engineering` owns the activation tool, and
- *  Task 8 deleted the kernel's own run-assembly path — so `load_skill` is the only name left. */
-export const RESERVED_TOOL_NAMES: ReadonlySet<string> = new Set(["load_skill"]);
+/** Names the kernel registers its own tools under, so a package cannot shadow them. `search_tools` is not one:
+ *  `@arnilo/prism-extensions/context-engineering` owns it. */
+export const RESERVED_TOOL_NAMES: ReadonlySet<string> = new Set(["load_skill", "read_tool_result"]);
 
 const MAX_COMMAND_NAME = 128;
 

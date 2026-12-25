@@ -30,6 +30,8 @@ export interface RunTurnResult {
   readonly toolCalls: readonly ToolCallContent[];
   /** A mid-turn soft interrupt was drained: the loop must re-enter with a fresh turn. */
   readonly steered?: boolean;
+  /** The model declined to answer and wrote nothing: the turn added no message, so an earlier one is not its answer. */
+  readonly refused?: boolean;
   readonly finishReason?: AgentFinishReason;
   readonly usage?: Usage;
 }

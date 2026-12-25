@@ -1,5 +1,6 @@
 import type { JsonObject, JsonValue } from "../contracts.js";
 import { cloneJson, isPlainObject, isSafeKey } from "../json-safe.js";
+import { isRecord } from "../util/records.js";
 import { PackageLoadError } from "./errors.js";
 
 /**
@@ -145,10 +146,6 @@ function permissiveNode(): Node {
 
 /** Each schema object is checked and compiled at most once. */
 const compiled = new WeakMap<object, Node>();
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function pointer(parent: string, key: string | number): string {
   return `${parent}/${String(key).replace(/~/g, "~0").replace(/\//g, "~1")}`;

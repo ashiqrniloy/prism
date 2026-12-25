@@ -214,24 +214,35 @@ export interface KeyedCatalogSpec {
   readonly configured?: readonly ModelConfig[];
   /** Live discovery. A throw (no key, HTTP error, oversize body) falls back to `offline`. */
   readonly list?: () => Promise<readonly ModelConfig[]>;
-  /** The package's curated catalog. Without it, a failed `list` rethrows, so the loader asks again later. */
+  /**
+   * The package's curated catalog: the answer when `list` fails, and the price of a listed model that came without one.
+   * Without it, a failed `list` rethrows, so the loader asks again later.
+   */
   readonly offline?: readonly ModelConfig[];
 }
 
 /**
  * The one keyed-catalog rule: the configured list; else live discovery; else (discovery failed, or there is none) the
  * offline catalog. With no offline catalog a discovery failure rethrows: the loader does not cache a rejection.
+ * A listed model without a `cost` takes the whole `cost` of the offline entry with the same id; a live one is never mixed.
  */
 export async function keyedCatalog(spec: KeyedCatalogSpec): Promise<readonly ModelConfig[]> {
   if (spec.configured !== undefined) return spec.configured;
   const offline = spec.offline?.map((model) => (model.provider === spec.id ? model : { ...model, provider: spec.id }));
   if (spec.list === undefined) return offline ?? [];
+  let live: readonly ModelConfig[];
   try {
-    return await spec.list();
+    live = await spec.list();
   } catch (error) {
     if (offline !== undefined) return offline;
     throw error;
   }
+  if (offline === undefined) return live;
+  const costs = new Map(offline.map((model) => [model.model, model.cost]));
+  return live.map((model) => {
+    const cost = model.cost === undefined ? costs.get(model.model) : undefined;
+    return cost === undefined ? model : { ...model, cost };
+  });
 }
 
 /** The options {@link RegisterKeyedProviderSpec.list} receives. */

@@ -2,11 +2,24 @@
  * Plan 228 Task 3: the one merge rule for adjacent streamed content. Message assembly
  * (`pushCoalescedContent`) and a lagging subscriber's queue (`EventSubscriber`) both use it.
  */
-import type { AgentEvent, ContentBlock, EventOrigin } from "../contracts.js";
+import type { AgentEvent, ContentBlock, EventOrigin, TextCitation, TextContent } from "../contracts.js";
+import { MAX_CITATIONS_PER_BLOCK } from "../provider-kit/server-tools.js";
 
 /** A subscriber never merges a delta past this many UTF-16 code units (at most 48 KiB of UTF-8), so
  *  host mappers that truncate one delta at 64 KiB (AG-UI, ACP) never cut merged text. */
 export const MAX_COALESCED_DELTA_CHARS = 16 * 1024;
+
+/** `next`'s spans count from its own start, which moves behind `last`'s text. */
+function mergeCitations(last: TextContent, next: TextContent): readonly TextCitation[] {
+  if (!next.citations?.length) return last.citations ?? [];
+  const by = last.text.length;
+  const moved = next.citations.map((citation) => ({
+    ...citation,
+    ...(citation.start === undefined ? {} : { start: citation.start + by }),
+    ...(citation.end === undefined ? {} : { end: citation.end + by }),
+  }));
+  return [...(last.citations ?? []), ...moved].slice(0, MAX_CITATIONS_PER_BLOCK);
+}
 
 /**
  * Merge `next` onto `last` when both are text, or both are thinking with neither side `redacted`,
@@ -17,7 +30,8 @@ export function mergeContentBlocks(last: ContentBlock | undefined, next: Content
   if (!last) return undefined;
   if (last.type === "text" && next.type === "text") {
     if (last.text.length + next.text.length > maxChars) return undefined;
-    return { type: "text", text: last.text + next.text };
+    const citations = mergeCitations(last, next);
+    return { type: "text", text: last.text + next.text, ...(citations.length > 0 ? { citations } : {}) };
   }
   if (
     last.type === "thinking" &&
@@ -57,5 +71,12 @@ export function mergeDeltaEvents(last: AgentEvent, next: AgentEvent, maxChars = 
   if (last.type !== "message.delta" || next.type !== "message.delta") return undefined;
   if (last.sessionId !== next.sessionId || last.runId !== next.runId || !sameOrigin(last.origin, next.origin)) return undefined;
   const content = mergeContentBlocks(last.content, next.content, maxChars);
-  return content ? { ...last, content } : undefined;
+  if (!content) return undefined;
+  const seqFrom = last.seqFrom ?? last.seq;
+  return {
+    ...last,
+    content,
+    ...(next.seq !== undefined ? { seq: next.seq } : {}),
+    ...(next.seq !== undefined && seqFrom !== undefined ? { seqFrom } : {}),
+  };
 }

@@ -1,4 +1,13 @@
-import type { AgentEvent, ErrorInfo, Message, ProviderFailureClass, ProviderRequest, RunLedgerRecord, SessionEntry } from "./contracts.js";
+import type {
+  AgentEvent,
+  ContentBlock,
+  ErrorInfo,
+  Message,
+  ProviderFailureClass,
+  ProviderRequest,
+  RunLedgerRecord,
+  SessionEntry,
+} from "./contracts.js";
 
 const REDACTED = "[REDACTED]";
 // Depth bound matching agent-run-state.ts; hostile deep structures yield a placeholder
@@ -31,7 +40,54 @@ export function createSecretRedactor(secrets: readonly (string | undefined)[]): 
 
 /** Applies secret redaction; identity when no redactor is given (compat). */
 function afterSecrets<T>(value: T, redactor: SecretRedactor | undefined): T {
-  return redactor?.redact(value) ?? value;
+  const after = redactor?.redact(value) ?? value;
+  return after === value ? value : dropStaleCitations(value, after);
+}
+
+/** The parts of a message, event, session entry or request that hold content blocks. */
+interface BlockHolder {
+  readonly content?: ContentBlock | readonly ContentBlock[];
+  readonly message?: Message;
+  readonly messages?: readonly Message[];
+}
+
+/**
+ * `after` without the citations of each text block whose text differs from `before`: `start` and `end` count
+ * characters of the old text, so they would cite, or cut, the wrong part of the new one.
+ */
+function dropStaleCitations<T>(before: T, after: T): T {
+  if (!before || !after || typeof before !== "object" || typeof after !== "object") return after;
+  const [from, to] = [before as BlockHolder, after as BlockHolder];
+  if (Array.isArray(to.content) && Array.isArray(from.content)) {
+    const old: readonly ContentBlock[] = from.content;
+    return replaced(after, "content", to.content, (block, index) => withoutStaleCitations(old[index], block));
+  }
+  if (to.content && !Array.isArray(to.content)) {
+    const block = withoutStaleCitations(from.content as ContentBlock | undefined, to.content as ContentBlock);
+    return block === to.content ? after : { ...after, content: block };
+  }
+  if (to.message && typeof to.message === "object") {
+    const message = dropStaleCitations(from.message ?? to.message, to.message);
+    return message === to.message ? after : { ...after, message };
+  }
+  if (Array.isArray(to.messages)) {
+    return replaced(after, "messages", to.messages as readonly Message[], (message, index) =>
+      dropStaleCitations(from.messages?.[index] ?? message, message),
+    );
+  }
+  return after;
+}
+
+/** `holder` with every item of its `key` list mapped; the same object when no item changed. */
+function replaced<T, I>(holder: T, key: string, items: readonly I[], map: (item: I, index: number) => I): T {
+  const next = items.map(map);
+  return next.some((item, index) => item !== items[index]) ? { ...holder, [key]: next } : holder;
+}
+
+export function withoutStaleCitations(before: ContentBlock | undefined, after: ContentBlock): ContentBlock {
+  if (after?.type !== "text" || !after.citations || (before?.type === "text" && before.text === after.text)) return after;
+  const { citations: _citations, ...plain } = after;
+  return plain;
 }
 
 export function redactMessage(message: Message, redactor?: SecretRedactor): Message {

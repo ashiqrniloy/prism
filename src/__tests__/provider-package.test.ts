@@ -8,12 +8,14 @@ import type { ModelConfig, ModelProvider, PackageAPI, ProviderRequest, Secret } 
 import { CredentialUnavailableError } from "../index.js";
 import {
   baseUrlProperty,
+  createRoutedProvider,
   defineProviderPackage,
   keyedCatalog,
   modelEntrySchema,
   modelsProperty,
   optionalRefSource,
   providerPackageInstance,
+  type RoutedProviderTokenCount,
   refSource,
   registerKeyedProvider,
   secretRefProperty,
@@ -181,6 +183,22 @@ describe("registerKeyedProvider", () => {
     assert.deepEqual(fake.notes, []);
   });
 
+  it("keyed_provider_keeps_a_routed_providers_countTokens", async () => {
+    const register = async (countTokens?: RoutedProviderTokenCount) => {
+      const fake = fakeApi({}, "k");
+      const route = { format: "openai-chat", path: "/c", ...(countTokens ? { countTokens } : {}) } as const;
+      await registerKeyedProvider(fake.api, {
+        id: "acme",
+        ref: "env:ACME",
+        label: "acme",
+        create: () => createRoutedProvider({ id: "acme", baseUrl: "https://acme.test", routes: { chat: route } }),
+      });
+      return fake.provider();
+    };
+    assert.equal("countTokens" in (await register()), false, "no endpoint, no member");
+    assert.equal(typeof (await register({ path: "/count", body: (body) => body, tokens: () => 1 })).countTokens, "function");
+  });
+
   it("keyed_provider_uses_offline_catalog_without_a_key", async () => {
     const fake = fakeApi({}, undefined);
     await registerKeyedProvider(fake.api, {
@@ -223,5 +241,29 @@ describe("registerKeyedProvider", () => {
     assert.deepEqual(await keyedCatalog({ id: "acme", list: async () => live, offline }), live);
     assert.deepEqual(await keyedCatalog({ id: "acme", offline }), offline);
     await assert.rejects(keyedCatalog({ id: "acme", list: async () => Promise.reject(new Error("down")) }), /down/);
+  });
+
+  it("live_discovery_without_price_keeps_offline_price", async () => {
+    const curated: readonly ModelConfig[] = [
+      { provider: "acme", model: "both", cost: { input: 1, output: 2, cacheRead: 0.1, currency: "USD", unit: "per_million_tokens" } },
+      { provider: "acme", model: "unlisted", cost: { input: 9, output: 9 } },
+      { provider: "acme", model: "unpriced" },
+    ];
+    const list = async (): Promise<readonly ModelConfig[]> => [
+      { provider: "acme", model: "both", limits: { contextWindow: 7 } },
+      { provider: "acme", model: "unpriced" },
+      { provider: "acme", model: "new" },
+    ];
+    assert.deepEqual(await keyedCatalog({ id: "acme", list, offline: curated }), [
+      { provider: "acme", model: "both", limits: { contextWindow: 7 }, cost: curated[0]!.cost },
+      { provider: "acme", model: "unpriced" },
+      { provider: "acme", model: "new" },
+    ]);
+    // A live price stands whole: the offline cache rate is not mixed into it.
+    const priced: readonly ModelConfig[] = [{ provider: "acme", model: "both", cost: { input: 3 } }];
+    assert.deepEqual(await keyedCatalog({ id: "acme", list: async () => priced, offline: curated }), priced);
+    // A host's own list says what the host wants, so a missing price stays missing.
+    const configured: readonly ModelConfig[] = [{ provider: "acme", model: "both" }];
+    assert.deepEqual(await keyedCatalog({ id: "acme", configured, list, offline: curated }), configured);
   });
 });

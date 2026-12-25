@@ -175,8 +175,14 @@ export function definePackage<C = Readonly<Record<string, never>>>(input: Packag
 }
 
 /**
- * Binds a definition to manifest config and provenance. Only `@arnilo/prism/manifest` calls it; the public
- * `PackageInstanceOptions` has no `source`, so a package cannot claim to come from a manifest.
+ * Binds a definition to config plus manifest provenance (`source`: scope, slot assigns, per-key scopes),
+ * which the loader exposes to the package as `prism.configSources`. The manifest loader
+ * (`@arnilo/prism/manifest`) calls it for every listed entry, and the package conformance kit calls it to
+ * load a package the way a manifest would. Tests and examples reach it through `@arnilo/prism/testing` to
+ * simulate a user- or project-scoped install (for example the MCP package's project-scope trust rule).
+ * It grants no capability: capabilities still come from the definition and the host's grants. Only the
+ * host builds instances, so a package cannot claim a provenance; calling a definition
+ * (`definition(config, options)`) takes the public `PackageInstanceOptions`, which has no `source`.
  */
 export function bindManifestInstance(
   definition: PackageDefinition<any>,

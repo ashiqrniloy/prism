@@ -37,19 +37,22 @@ import type { RoundContext, SessionHost } from "./types.js";
 /** Definition revision of a kernel suspension; the fingerprint binds to it on resume. */
 export const KERNEL_SUSPENSION_REVISION = "kernel-suspension";
 
-export async function persistDurable(session: SessionHost, state: StoredAgentRunState): Promise<AgentRunState> {
-  return (await persistDurableRaw(session, state)).publicValue;
+export async function persistDurable(session: SessionHost, state: StoredAgentRunState, lastEventSeq?: number): Promise<AgentRunState> {
+  return (await persistDurableRaw(session, state, lastEventSeq)).publicValue;
 }
 
 /** Like {@link persistDurable}, but also returns the bounded stored state (for the store entry). */
 export async function persistDurableRaw(
   session: SessionHost,
   state: StoredAgentRunState,
+  lastEventSeq = session.runScope ? session.runScope.nextEventSeq - 1 : state.lastEventSeq,
 ): Promise<{ readonly state: StoredAgentRunState; readonly publicValue: AgentRunState }> {
   const durable = session.durable;
   if (!durable) throw new AgentRunStateError("Durable run state is not configured");
   const toolNames = session.runScope?.toolNames;
-  const withGrant = toolNames !== undefined ? { ...state, toolNames } : state;
+  const withTrace = session.runScope?.traceId !== undefined ? { ...state, traceId: session.runScope.traceId } : state;
+  const withSequence = lastEventSeq !== undefined ? { ...withTrace, lastEventSeq } : withTrace;
+  const withGrant = toolNames !== undefined ? { ...withSequence, toolNames } : withSequence;
   const persistSessionState = durable.options.persistSessionState === true;
   const bounds = runStateBounds(ceilingsOf(session.agent));
   const sessionState = {
@@ -135,6 +138,7 @@ export async function suspendDurable(
       agent: session.agent,
       options: durable.options,
       runId: input.runId,
+      traceId: session.runScope?.traceId,
       sessionId: session.id,
       leafId: session.currentLeafId,
       model: input.model,
@@ -161,9 +165,9 @@ export async function suspendDurable(
     nestedRuns: input.nestedRuns ?? state.nestedRuns,
     ...(loopState ? { loopState } : {}),
     counters: input.limits.snapshot(),
-    ...stallWindow(input.limits),
+    ...trackerState(input.limits),
     ...(sessionLimits ? { sessionLimits } : {}),
-  });
+  }, session.runScope?.nextEventSeq ?? state.lastEventSeq);
   // Store-slot anchor (roadmap §2.4 ask path): one self-contained entry so a new process over the
   // same session store can find and resume the suspension with no other read.
   await session.appendEntry(
@@ -184,10 +188,13 @@ export async function suspendDurable(
   return saved.publicValue;
 }
 
-/** The stall window rides the durable state (plan 239 Task 9); omitted while the run has no settled round. */
-function stallWindow(limits: RunLimitTracker): { readonly toolRoundDigests?: readonly string[] } {
-  const digests = limits.toolRoundDigests;
-  return digests.length > 0 ? { toolRoundDigests: digests } : {};
+/** Tracker state beside the counters: the stall window and the tool budgets, each omitted while empty. */
+function trackerState(limits: RunLimitTracker): Pick<StoredAgentRunState, "toolRoundDigests" | "toolBudgets"> {
+  const { toolRoundDigests, toolBudgetUsage } = limits;
+  return {
+    ...(toolRoundDigests.length > 0 ? { toolRoundDigests } : {}),
+    ...(toolBudgetUsage.length > 0 ? { toolBudgets: toolBudgetUsage } : {}),
+  };
 }
 
 /**
@@ -209,6 +216,7 @@ export async function writeRunCheckpoint(
     agent: session.agent,
     options,
     runId: input.runId,
+    traceId: session.runScope?.traceId,
     sessionId: session.id,
     model: input.model,
     counters: input.limits.snapshot(),
@@ -222,8 +230,9 @@ export async function writeRunCheckpoint(
     state: {
       ...base,
       ...(session.runScope?.toolNames !== undefined ? { toolNames: session.runScope?.toolNames } : {}),
+      ...(session.runScope ? { lastEventSeq: session.runScope.nextEventSeq - 1 } : {}),
       ...(loopState ? { loopState } : {}),
-      ...stallWindow(input.limits),
+      ...trackerState(input.limits),
       ...(sessionLimits ? { sessionLimits } : {}),
     },
     redactor: session.runScope?.redactor,
@@ -251,8 +260,8 @@ export function runCheckpointEntry(
 
 /**
  * Plan 241 Task 9: the running checkpoint a resume claims a suspension with, built from the stored suspension
- * state alone (pure): the run id, counters, wall deadline, tool grant, loop state, stall window and session
- * limits, as `writeRunCheckpoint` writes them. The pending calls, input and decisions stay on the suspension.
+ * state alone (pure): the run id, counters, wall deadline, tool grant, loop state, stall window, tool budgets
+ * and session limits, as `writeRunCheckpoint` writes them. The pending calls, input and decisions stay on the suspension.
  */
 export function runCheckpointValue(stored: StoredAgentRunState): StoredAgentRunState {
   return {
@@ -261,6 +270,7 @@ export function runCheckpointValue(stored: StoredAgentRunState): StoredAgentRunS
     definitionRevision: stored.definitionRevision,
     fingerprint: stored.fingerprint,
     runId: stored.runId,
+    ...(stored.traceId !== undefined ? { traceId: stored.traceId } : {}),
     sessionId: stored.sessionId,
     model: stored.model,
     status: "running",
@@ -269,7 +279,9 @@ export function runCheckpointValue(stored: StoredAgentRunState): StoredAgentRunS
     ...(stored.toolNames !== undefined ? { toolNames: stored.toolNames } : {}),
     ...(stored.loopState !== undefined ? { loopState: stored.loopState } : {}),
     ...(stored.toolRoundDigests !== undefined ? { toolRoundDigests: stored.toolRoundDigests } : {}),
+    ...(stored.toolBudgets !== undefined ? { toolBudgets: stored.toolBudgets } : {}),
     ...(stored.sessionLimits !== undefined ? { sessionLimits: stored.sessionLimits } : {}),
+    ...(stored.lastEventSeq !== undefined ? { lastEventSeq: stored.lastEventSeq } : {}),
   };
 }
 
@@ -289,6 +301,7 @@ export async function persistSucceeded(ctx: RoundContext, loopUsage: Usage | und
       id: randomId("usage"),
       sessionId: session.id,
       runId,
+      traceId: session.runScope?.traceId,
       scope: "run_total",
       usage,
       recordedAt: new Date().toISOString(),
@@ -312,11 +325,12 @@ export async function persistSucceeded(ctx: RoundContext, loopUsage: Usage | und
         stickyDecisions: undefined,
         interruption: undefined,
         ...(continuableStop ? {} : { loopState: undefined }),
-      })
+      }, session.runScope?.nextEventSeq)
     : undefined;
   const stopReason = ctx.loopFinishReason;
   const result = session.buildRunResult({
     runId,
+    traceId: ctx.scope.traceId,
     status: "succeeded",
     usage,
     runState,
@@ -360,6 +374,7 @@ export async function cleanupRun(input: {
       const finishRecord = {
         id: runId,
         sessionId: session.id,
+        traceId: scope.traceId,
         branchId: session.currentLeafId,
         model,
         ...(model ? { provider: model.provider } : {}),
@@ -377,10 +392,10 @@ export async function cleanupRun(input: {
       await ledger.appendRun(redactRunLedgerRecord(finishRecord, scope.redactor));
       if (isFlushableRunLedger(ledger) && ledger.durability === "flush_on_terminal") await ledger.flush();
     }
-    if (runStatus !== "suspended" && session.hasSessionLimits()) {
-      if (runStatus === "succeeded") await session.appendSessionLimits(runId);
-      else await session.appendSessionLimits(runId).catch(() => undefined);
-    }
+    // A failed or aborted run's usage counts toward the session budget as much as a succeeded run's,
+    // so a store that refuses the record fails the settle for every status (plan 267 Task 6): a
+    // dropped record would let a restarted session undercount its budget.
+    if (runStatus !== "suspended" && session.hasSessionLimits()) await session.appendSessionLimits(runId);
   } finally {
     scope.limits.dispose();
     // The whole run goes at once. A run that claimed the session while this one settled keeps its own state.

@@ -14,13 +14,14 @@ import type {
 } from "../../contracts.js";
 import { DEFAULT_COMPACTION_TRIGGER, resolveShouldCompact } from "../../contracts.js";
 import { estimateAssemblyTokens, estimateMessageTokens, estimateTextTokens, resolveInputCap } from "../../models/estimate.js";
+import { raceRunAbort } from "../../provider-kit/abort-race.js";
 import { errorToErrorInfo, redactSecrets } from "../../redaction.js";
 import { foldExternalState } from "../../session/external-state.js";
 import { foldPackageState } from "../../session/state.js";
 import type { SessionContextSnapshot } from "../../session-stores.js";
 import { createSessionEntry, sessionLinksOfEntry, snapshotTail } from "../../session-stores.js";
-import { tryAgentRuntime } from "../create-agent.js";
 import { mergeCompaction, throwIfAbortedSignal, withoutTrailingInput } from "../helpers.js";
+import { tryAgentRuntime } from "../runtime-registry.js";
 import type { RuntimeAgentSession } from "../session.js";
 
 export async function autoCompact(
@@ -67,6 +68,11 @@ export async function compactOverflow(
   session.replaceHistory(withoutTrailingInput(compacted.messages, inputMessages));
 }
 
+/** Whether `compaction: false` is in effect for this run; the run's value wins over the agent's. */
+export function compactionDisabled(session: { readonly agent: Agent }, options: Pick<ResolvedRunOptions, "compaction">): boolean {
+  return (options.compaction ?? session.agent.config.compaction) === false;
+}
+
 /**
  * Resolve the auto-compaction decision, or `undefined` when there is nothing to do. A
  * `compaction.when` handler votes `true`/`false` or abstains; the kernel trigger is the fallback
@@ -82,7 +88,7 @@ export async function resolveAutoCompact(
   turn: number | undefined,
 ): Promise<CompactionOptions | undefined> {
   const agentCompaction = session.agent.config.compaction;
-  const disabled = options.compaction === false || (options.compaction === undefined && agentCompaction === false);
+  const disabled = compactionDisabled(session, options);
   const compaction = mergeCompaction(agentCompaction, options.compaction);
   const usesDefault = !disabled && compaction?.trigger === undefined && compaction?.thresholdEntries === undefined;
   const hasWhen = session.hooks().has("compaction.when");
@@ -144,14 +150,14 @@ export async function resolveAutoCompact(
 }
 
 /** `spec` with the provider catalog's `limits` filled in when the host wrote none (plan 229 Task 4). */
-export async function describeModelForCap(session: RuntimeAgentSession, spec: ModelSpec | undefined): Promise<ModelSpec | undefined> {
+export async function describeModelForCap(session: { readonly agent: Agent }, spec: ModelSpec | undefined): Promise<ModelSpec | undefined> {
   if (!spec || spec.limits?.contextWindow !== undefined) return spec;
   const packages = tryAgentRuntime(session.agent)?.packages;
   return packages ? packages.describeModel(spec) : spec;
 }
 
 /** The model's input cap for sizing a compaction, or `undefined` when none resolves (plan 229 Task 5). */
-export async function inputCapFor(session: RuntimeAgentSession, model: ModelSpec | undefined): Promise<number | undefined> {
+export async function inputCapFor(session: { readonly agent: Agent }, model: ModelSpec | undefined): Promise<number | undefined> {
   try {
     return resolveInputCap({}, await describeModelForCap(session, model));
   } catch {
@@ -220,7 +226,7 @@ export async function compactBranch(
     ...(owner === "host" || owner === "kernel" ? {} : { session: session.sessionContextFor(owner) }),
   };
   session.emit({ type: "compaction.started", sessionId: session.id, runId });
-  let result = await compactor.compact(context);
+  let result = await raceRunAbort(compactor.compact(context), signal);
   result = { ...result, summary: redactSecrets(result.summary, secrets) };
   const source = result.entries?.find((entry) => entry.kind === "compaction");
   const data = isCompactionEntryData(source?.data) ? keepPinnedEntries(entries, source.data) : undefined;
@@ -237,7 +243,8 @@ export async function compactBranch(
       summary: result.summary,
       data: checkpoint ? { ...data, checkpoint } : data,
     });
-    await session.appendNow(built);
+    await session.appendNow(built, { signal });
+    session.lastCompactionId = built.id;
     return built;
   });
   const finalResult = { ...result, entries: [entry] };

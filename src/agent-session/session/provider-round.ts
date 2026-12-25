@@ -2,7 +2,6 @@
 
 import type {
   ContentBlock,
-  CostCatalog,
   ErrorInfo,
   Message,
   ModelConfig,
@@ -20,12 +19,16 @@ import type {
   Usage,
   UsageRecord,
 } from "../../contracts.js";
+import { packageEventFor } from "../../hooks/emit.js";
+import { type PricedUsage, requoteUsage, servedModelOf, withCatalogCost } from "../../models/cost-catalog.js";
 import { estimateMessageTokens, estimateRequestExtrasTokens, resolveInputCap } from "../../models/estimate.js";
 import { normalizeStopReason, providerError, providerToolCallDeltaContent } from "../../models/events.js";
 import { isTransientErrorInfo, mergeRetry, type RetryProbe, retryLoop } from "../../models/retry.js";
 import { createProviderTurnMetadata, readProviderHttpStatus } from "../../observability.js";
 import type { PackageUsageScope } from "../../package-call-seam.js";
+import { untilAborted } from "../../provider-kit/abort-race.js";
 import { cacheUsageReport } from "../../provider-kit/cache-helpers.js";
+import { blockWithoutWire } from "../../provider-kit/server-tools.js";
 import { errorToErrorInfo, redactRunLedgerRecord, redactSecrets } from "../../redaction.js";
 import { RunLimitError } from "../../run-limits.js";
 import { estimateTextTokensForFamily } from "../../usage-estimation.js";
@@ -45,13 +48,23 @@ import {
 } from "../helpers.js";
 import { tryAgentRuntime } from "../runtime-registry.js";
 import { RunToolCallIds } from "../tool-call-ids.js";
+import { NativeCounter } from "./native-count.js";
 import type { RoundContext, SessionHost } from "./types.js";
 
-async function* stampThinkingProvider(stream: AsyncIterable<ProviderEvent>, provider: string): AsyncIterable<ProviderEvent> {
+/** `content` with the provider that wrote it on every part only that provider takes back. */
+function stampProvider(content: ContentBlock, provider: string): ContentBlock {
+  if (content.type === "thinking" || content.type === "server_tool") return { ...content, provider };
+  if (content.type === "text" && content.citations?.some((citation) => citation.wire)) {
+    return { ...content, citations: content.citations.map((citation) => (citation.wire ? { ...citation, provider } : citation)) };
+  }
+  return content;
+}
+
+/** Stamps each block with the provider that wrote it, and tells `served` when this stream reports the turn's usage. */
+async function* stampServed(stream: AsyncIterable<ProviderEvent>, provider: string, served: () => void): AsyncIterable<ProviderEvent> {
   for await (const event of stream) {
-    yield event.type === "content_delta" && event.content.type === "thinking"
-      ? { ...event, content: { ...event.content, provider } }
-      : event;
+    if (event.type === "usage" || event.type === "done") served();
+    yield event.type === "content_delta" ? { ...event, content: stampProvider(event.content, provider) } : event;
   }
 }
 
@@ -103,66 +116,67 @@ function normalizeTurnStopReason(native: ProviderStopReason | undefined, calls: 
   return native;
 }
 
-/**
- * Plan 062: price usage through the host's {@link CostCatalog} when the provider
- * did not report a cost itself. Stale/unknown quotes, catalog failures, or
- * non-`per_million_tokens` units degrade to usage-only (cost untouched).
- */
-export async function withCatalogCost(
-  catalog: CostCatalog | undefined,
-  model: ModelConfig,
-  usage: Usage,
-  signal?: AbortSignal,
-): Promise<Usage> {
-  if (!catalog || usage.cost !== undefined) return usage;
-  try {
-    const quote = await catalog.get(model.model, signal ? { signal } : {});
-    if (!quote || (quote.unit !== undefined && quote.unit !== "per_million_tokens")) return usage;
-    const uncachedInput = Math.max(0, (usage.inputTokens ?? 0) - (usage.cacheReadTokens ?? 0) - (usage.cacheWriteTokens ?? 0));
-    const cost =
-      (uncachedInput * (quote.input ?? 0) +
-        (usage.cacheReadTokens ?? 0) * (quote.cacheRead ?? 0) +
-        (usage.cacheWriteTokens ?? 0) * (quote.cacheWrite ?? 0) +
-        (usage.outputTokens ?? 0) * (quote.output ?? 0)) /
-      1_000_000;
-    if (!Number.isFinite(cost) || cost <= 0) return usage;
-    return { ...usage, cost, ...(quote.currency !== undefined ? { currency: quote.currency } : {}) };
-  } catch {
-    return usage; // catalog failure degrades to usage-only
-  }
+/** Prices reported usage with everything `session`'s agent knows: the host's catalog, the model, its provider's catalog. */
+export function priceUsage(session: Pick<SessionHost, "agent">, model: ModelConfig, usage: Usage): Promise<PricedUsage> {
+  const pricing = { costCatalog: session.agent.config.costCatalog, catalogCost: tryAgentRuntime(session.agent)?.packages.catalogCost };
+  return withCatalogCost(pricing, model, usage);
 }
 
 /**
- * The steps every metered model call shares: price through the cost catalog, charge the run's limits, add to the run's
- * usage, append one ledger row of `scope`. A breach throws from `limits.recordUsage` after aborting the run.
+ * Says once per model per run that a cost cap set to `"warn"` could not count this usage. Called after the limits
+ * accepted it, so a run the usage already failed does not also warn.
+ */
+export function warnUnpriced(ctx: Pick<RoundContext, "session" | "limits" | "runId">, model: ModelConfig, usage: Usage): void {
+  const { session, limits, runId } = ctx;
+  if (usage.cost !== undefined || usage.estimated === true || !session.runScope) return;
+  const caps = [limits.limits.maxCost, session.sessionLimitsTracker?.limits.maxCost];
+  if (!caps.some((cap) => cap?.unpriced === "warn")) return;
+  const name = `${model.provider}/${model.model}`;
+  if (session.runScope.unpricedModels.has(name)) return;
+  session.runScope.unpricedModels.add(name);
+  session.emit(packageEventFor("kernel", session.id, runId, "usage.unpriced", { provider: model.provider, model: model.model }));
+}
+
+/** What one attempt tells the usage seam beside its usage, and what it hears back before a breach can throw. */
+interface TurnUsageCall {
+  /** The provider's own count of the request, for a turn that reports no usage. */
+  readonly countedTokens?: number;
+  /** The model whose stream reported the usage, when a `model.call` handler answered from another one. */
+  readonly servedModel?: ModelConfig;
+  readonly onPriced?: (usage: Usage) => void;
+}
+
+type RecordTurnUsage = (usage: Usage | undefined, turn: number, attempt: number, call?: TurnUsageCall) => Promise<Usage | undefined>;
+
+/**
+ * The steps every metered and already priced model call shares: charge the run's limits, add to the run's usage,
+ * append one ledger row of `scope`, mirror it to the `chargeTo` ancestor. A breach throws from `limits.recordUsage` after aborting the run.
  */
 async function meterUsage(
   ctx: RoundContext,
   model: ModelConfig,
-  usage: Usage | undefined,
+  priced: PricedUsage | undefined,
   scope: "provider_turn" | PackageUsageScope,
   row: { readonly turn?: number; readonly attempt?: number } = {},
 ): Promise<Usage | undefined> {
   const { session, limits, runUsage, runId } = ctx;
-  // An estimate is never priced: a catalog quote on estimated tokens would invent billing.
-  const effective =
-    usage && usage.estimated !== true
-      ? await withCatalogCost(session.agent.config.costCatalog, model, usage, ctx.controller.signal)
-      : usage;
-  limits.recordUsage(effective);
-  if (!effective) return undefined;
+  limits.recordUsage(priced?.usage);
+  if (!priced) return undefined;
+  const effective = priced.usage;
+  warnUnpriced(ctx, model, effective);
   if (scope === "provider_turn" && effective.inputTokens !== undefined) {
     session.inputMeter = { tokens: effective.inputTokens, source: effective.estimated === true ? "estimated" : "reported" };
   }
   runUsage.add(effective);
   if (!session.runScope?.ledger) {
-    await chargeAncestor(session, model, effective);
+    await chargeAncestor(session, model, priced);
     return effective;
   }
   const usageRecord: UsageRecord = {
     id: randomId("usage"),
     sessionId: session.id,
     runId,
+    traceId: session.runScope?.traceId,
     scope,
     ...row,
     usage: effective,
@@ -170,7 +184,7 @@ async function meterUsage(
     ...session.runScope?.ownership,
   };
   await session.runScope?.ledger.appendUsage(redactRunLedgerRecord(usageRecord, session.runScope?.redactor));
-  await chargeAncestor(session, model, effective);
+  await chargeAncestor(session, model, priced);
   return effective;
 }
 
@@ -180,7 +194,7 @@ async function meterUsage(
  * active run (an async child outliving its parent's run), no `child_run` ledger row is written while its session
  * limits (if any) are still charged (plan 239 Task 8). A breach aborts the ancestor's run and throws here.
  */
-export async function chargeAncestor(session: RoundContext["session"], model: ModelConfig, usage: Usage): Promise<void> {
+export async function chargeAncestor(session: RoundContext["session"], model: ModelConfig, usage: PricedUsage): Promise<void> {
   const seam = session.runScope?.chargeTo;
   if (!seam) return;
   if (seam.recordUsage) await seam.recordUsage(model, usage, undefined, "child_run");
@@ -193,23 +207,35 @@ export async function recordProviderUsage(
   turn: number,
   attempt: number,
   request?: ProviderRequest,
+  call: TurnUsageCall = {},
 ): Promise<Usage | undefined> {
-  return meterUsage(ctx, ctx.model, turnUsage ?? estimateTurnUsage(ctx.session, ctx.model, request), "provider_turn", { turn, attempt });
+  const estimate = turnUsage ? undefined : estimateTurnUsage(ctx.session, ctx.model, request);
+  const counted = estimate && call.countedTokens;
+  const usage = turnUsage ?? (counted === undefined ? estimate : { inputTokens: counted, estimated: true, confidence: "high" as const });
+  const model = call.servedModel ?? ctx.model;
+  const priced = usage && (await priceUsage(ctx.session, model, usage));
+  if (priced) call.onPriced?.(priced.usage);
+  const effective = await meterUsage(ctx, model, priced, "provider_turn", { turn, attempt });
+  // The usage is an estimate of the turn, but the provider did report this count of its input.
+  if (counted !== undefined) ctx.session.inputMeter = { tokens: counted, source: "reported" };
+  return effective;
 }
 
 /**
- * Plan 225 Task 5: charges one finished package model call to the active run. Priced with the call's own model, so a
- * side call to another model is not billed at the run's rate. A call whose provider reported no usage is estimated
+ * Plan 225 Task 5: charges one finished package model call, or a child run's usage, to the active run. The caller has
+ * priced it; only a price no host set may still be replaced, by this agent's own `costCatalog`. A call whose provider reported no usage is estimated
  * like a run turn, so a `maxCost` run fails closed on it the same way.
  */
-export function recordPackageCallUsage(
+export async function recordPackageCallUsage(
   ctx: RoundContext,
   model: ModelConfig,
-  usage: Usage | undefined,
+  priced: PricedUsage | undefined,
   request: ProviderRequest | undefined,
   scope: PackageUsageScope = "package_call",
 ): Promise<Usage | undefined> {
-  return meterUsage(ctx, model, usage ?? estimateTurnUsage(ctx.session, model, request), scope);
+  if (priced) return meterUsage(ctx, model, await requoteUsage(ctx.session.agent.config.costCatalog, model, priced), scope);
+  const estimate = estimateTurnUsage(ctx.session, model, request);
+  return meterUsage(ctx, model, estimate && { usage: estimate }, scope);
 }
 
 /**
@@ -225,9 +251,15 @@ function estimateTurnUsage(session: SessionHost, model: ModelConfig, request: Pr
   // Omitted is the documented default (`"fallback"`), not a reason to skip estimation.
   const mode = session.agent.config.usageEstimation ?? "fallback";
   if (!request || mode !== "fallback") return undefined;
-  const estimate = estimateMessagesMemoized(request.messages, model.model);
-  const extras = estimateRequestExtrasTokens(request.tools, request.context, (text) => estimateTextTokensForFamily(text, model.model));
-  return { inputTokens: estimate.tokens + extras, estimated: true, confidence: estimate.confidence };
+  const estimate = estimateRequestInput(request, model.model);
+  return { inputTokens: estimate.tokens, estimated: true, confidence: estimate.confidence };
+}
+
+/** The whole request's input estimate: messages, tools and context. */
+function estimateRequestInput(request: ProviderRequest, family: string): ReturnType<typeof estimateMessageTokens> {
+  const estimate = estimateMessagesMemoized(request.messages, family);
+  const extras = estimateRequestExtrasTokens(request.tools, request.context, (text) => estimateTextTokensForFamily(text, family));
+  return { ...estimate, tokens: estimate.tokens + extras };
 }
 
 /**
@@ -279,19 +311,14 @@ const OVERFLOW_STATUSES = new Set([400, 413, 422]);
 /**
  * Overflow evidence for one failed attempt: the route's body already classified it, or (for a route
  * whose body is not distinguishable, plan 194 Task 1) a 400/413/422 while our own estimate exceeds
- * the model's declared window. Estimates are advisory, exactly like usage estimates.
+ * the model's declared window. Estimates are advisory, exactly like usage estimates; a provider's own count replaces one.
  */
 function contextOverflowEvidence(
   request: ProviderRequest,
   info: import("../../contracts.js").ErrorInfo,
+  countedTokens: number | undefined,
 ): { estimatedTokens: number; windowTokens?: number } | undefined {
-  const estimate = () => {
-    const tokens = estimateMessageTokens(request.messages, request.model.model);
-    const extras = estimateRequestExtrasTokens(request.tools, request.context, (text) =>
-      estimateTextTokensForFamily(text, request.model.model),
-    );
-    return tokens.tokens + extras;
-  };
+  const estimate = () => countedTokens ?? estimateRequestInput(request, request.model.model).tokens;
   const windowTokens = resolveTurnInputCap(request.model);
   if (info.failureClass === "context_overflow")
     return { estimatedTokens: estimate(), ...(windowTokens === undefined ? {} : { windowTokens }) };
@@ -309,8 +336,9 @@ export async function generateWithRetry(
   signal: AbortSignal,
   requestSecrets: readonly (string | undefined)[] = [],
   turn = 1,
-  recordUsage?: (usage: Usage | undefined, turn: number, attempt: number) => Promise<Usage | undefined>,
+  recordUsage?: RecordTurnUsage,
   toolResults: readonly ToolResult[] = [],
+  sendContext: TurnSendContext = {},
 ): Promise<ProviderTurnResult> {
   const retry = mergeRetry(session.agent.config.retry, options.retry);
   const secrets = [...requestSecrets, ...(retry?.secrets ?? [])];
@@ -323,6 +351,7 @@ export async function generateWithRetry(
     const retried = opening;
     opening = undefined;
     return generateProviderTurn(session, request, runId, signal, secrets, turn, attempt, recordUsage, toolResults, {
+      ...(attempt === 1 ? sendContext : {}),
       ...(retried ? { retry: retried } : {}),
       willRetry: (info, observable) => willRetry(info, isFinal(info, observable)),
     });
@@ -355,8 +384,16 @@ interface TurnRetry {
   readonly error: ErrorInfo;
 }
 
+/** How a turn's first attempt is sent; a retry of it gets neither. */
+export interface TurnSendContext {
+  /** `true`: a native token count over the model's input cap stops the send. `false`: it is only noted. Absent: the cap is not read. */
+  readonly enforceCap?: boolean;
+  /** A send that a token count stopped already charged this attempt. */
+  readonly charged?: boolean;
+}
+
 /** What `generateWithRetry` tells one attempt: why it was opened, and how to ask whether its failure will be retried. */
-interface TurnAttemptContext {
+interface TurnAttemptContext extends TurnSendContext {
   readonly retry?: TurnRetry;
   readonly willRetry?: (info: ErrorInfo, observable: boolean) => Promise<boolean>;
 }
@@ -369,13 +406,13 @@ export async function generateProviderTurn(
   secrets: readonly (string | undefined)[] = [],
   turn = 1,
   attempt = 1,
-  recordUsage?: (usage: Usage | undefined, turn: number, attempt: number) => Promise<Usage | undefined>,
+  recordUsage?: RecordTurnUsage,
   // biome-ignore lint/correctness/noUnusedFunctionParameters: the name is part of the published declaration surface (scripts/compat-baseline/arnilo__prism.txt).
   toolResults: readonly ToolResult[] = [],
   attemptContext: TurnAttemptContext = {},
 ): Promise<ProviderTurnResult> {
   const run = session.runScope!;
-  run.limits.charge("maxProviderAttempts");
+  if (!attemptContext.charged) run.limits.charge("maxProviderAttempts");
   run.limits.charge("maxRequestBytes", requestBytes(request, session.requestPartSizes));
   const startedAt = performance.now();
   const providerId = run.provider?.id ?? request.model.provider;
@@ -399,6 +436,9 @@ export async function generateProviderTurn(
   let nativeStopReason: ProviderStopReason | undefined;
   let usageRecorded = false;
   let effectiveUsage: Usage | undefined;
+  let servedModel: ModelConfig | undefined;
+  let counter: NativeCounter | undefined;
+  let answered: Pick<ProviderTurnMetadata, "response" | "responseModel"> = {};
   // `limits.bufferOutput` (plan 228 Task 2): held until usage is charged; otherwise each delta goes out live.
   const bufferedOutput: import("../../contracts.js").AgentEvent[] | undefined = session.runScope?.limitOutputBuffer ? [] : undefined;
   const emitOutput = (event: import("../../contracts.js").AgentEvent) => {
@@ -409,8 +449,26 @@ export async function generateProviderTurn(
     if (usageRecorded) return effectiveUsage;
     usageRecorded = true;
     // The seam may return a labeled estimate (plan 091 T2); without a callback the reported value stands.
-    effectiveUsage = (await recordUsage?.(usage, turn, attempt)) ?? usage;
+    effectiveUsage = usage;
+    const call: TurnUsageCall = {
+      ...(servedModel ? { servedModel } : {}),
+      ...(counter?.tokens === undefined ? {} : { countedTokens: counter.tokens }),
+      onPriced: (priced) => {
+        effectiveUsage = priced;
+      },
+    };
+    effectiveUsage = (await recordUsage?.(usage, turn, attempt, call)) ?? usage;
     return effectiveUsage;
+  };
+  // On a turn that already ended badly: the breach is answered after `turn.completed`, so the event still goes out.
+  const settleTurnUsage = async (): Promise<RunLimitError | undefined> => {
+    try {
+      await recordTurnUsage();
+      return undefined;
+    } catch (error) {
+      if (error instanceof RunLimitError) return error;
+      throw error;
+    }
   };
   const turnAbort = new AbortController();
   const cleanupTurn = bridgeAbort(signal, turnAbort);
@@ -420,6 +478,7 @@ export async function generateProviderTurn(
     turnAbort.abort(new SteerSoftInterrupt());
   }
   const turnRequest = { ...request, signal: turnAbort.signal };
+  let failed = false;
   try {
     throwIfAborted(turnAbort.signal);
     const provider = run.provider!;
@@ -432,28 +491,52 @@ export async function generateProviderTurn(
       principal: session.runScope?.principal ?? session.agent.config.principal,
       signal: turnAbort.signal,
     };
-    // Plan 245 Task 5: every thinking block is stamped with the provider of the request that produced it — this inner
-    // request, not the outer one, since a `model.call` handler may answer from another model.
-    const call = (target: ModelProvider, request: ProviderRequest) =>
-      stampThinkingProvider(
-        runtime ? runtime.packages.generateFor(target, request, caller) : target.generate(request),
-        request.model.provider,
+    if (session.agent.config.models?.countTokens === "native") {
+      counter = new NativeCounter(
+        session,
+        caller,
+        (request) => estimateRequestInput(request, request.model.model).tokens,
+        // Once output has started, a stop could not be recovered from.
+        () => (started ? undefined : attemptContext.enforceCap),
       );
+    }
+    const open = (target: ModelProvider, request: ProviderRequest) =>
+      runtime ? runtime.packages.generateFor(target, request, caller) : target.generate(request);
+    // Every thinking and server-tool block is stamped with the provider of the request that produced it — this inner
+    // request, not the outer one, since a `model.call` handler may answer from another model. The same request names
+    // the model to price: a handler can open several streams, and the last one to report usage is the one billed.
+    const call = (target: ModelProvider, request: ProviderRequest) => {
+      // A `model.call` handler the turn gave up on may still get here: it opens no stream.
+      throwIfAborted(turnAbort.signal);
+      return stampServed(
+        // Counted here, so `model.request`, redaction and every `model.call` handler have already run.
+        counter ? counter.stream(target, request, () => open(target, request)) : open(target, request),
+        request.model.provider,
+        () => {
+          servedModel = servedModelOf(turnRequest.model, request.model);
+        },
+      );
+    };
     const stream = await session.hooks().around(
       "model.call",
       turnRequest,
       (request) => Promise.resolve(call(provider, request)),
-      { sessionId: session.id, runId },
+      // The turn's signal, so a soft-interrupt steer also ends a handler that never returns its stream.
+      { sessionId: session.id, runId, signal: turnAbort.signal },
       // The onward path for a handler that picks another model: the registry, no hooks, no metering.
       runtime ? (request) => call(runtime.packages.resolveProvider(request.model), request) : undefined,
     );
-    for await (const event of stream) {
+    for await (const event of untilAborted(stream, turnAbort.signal)) {
       throwIfAborted(turnAbort.signal);
       run.limits.charge("maxResponseBytes", providerEventBytes(event));
       if (event.type === "error") throw new ProviderTurnFailure(event.error, started);
       if (event.type === "usage") usage = event.usage;
       if (event.type === "done") {
         usage = event.usage ?? usage;
+        answered = {
+          ...(event.response ? { response: event.response } : {}),
+          ...(event.responseModel ? { responseModel: event.responseModel } : {}),
+        };
         nativeStopReason = normalizeStopReason(event.stopReason);
         break;
       }
@@ -476,10 +559,18 @@ export async function generateProviderTurn(
         const block = event.type === "tool_call" ? callIds.call(event.call) : providerContent(event);
         pushCoalescedContent(content, block);
         if (block.type === "tool_call") calls.push(block);
-        emitOutput({ type: "message.delta", sessionId: session.id, runId, content: block });
+        emitOutput({ type: "message.delta", sessionId: session.id, runId, content: blockWithoutWire(block) });
       }
     }
-    for (const call of reconstructMissingToolCalls(toolDeltas, calls)) {
+    const refused = nativeStopReason === "refusal";
+    if (refused) {
+      // The vendor may cut a refused reply anywhere, also after a complete call: none of its calls may run.
+      calls.length = 0;
+      const kept = content.filter((block) => block.type !== "tool_call");
+      content.splice(0, content.length, ...kept);
+    }
+    run.refusal = refused ? (content.length > 0 ? "message" : "empty") : undefined;
+    for (const call of refused ? [] : reconstructMissingToolCalls(toolDeltas, calls)) {
       content.push(call);
       calls.push(call);
       emitOutput({ type: "message.delta", sessionId: session.id, runId, content: call });
@@ -503,16 +594,21 @@ export async function generateProviderTurn(
       turn,
       metadata: buildMetadata({
         latencyMs,
+        ...answered,
         stopReason: normalizeTurnStopReason(nativeStopReason, calls),
         budgets: turnBudgets(session, request.model, effectiveUsage),
         ...cacheMetadata(effectiveUsage),
       }),
       usage: effectiveUsage,
     });
+    if (refused) return { content, calls, messageId, started: content.length > 0, usage: effectiveUsage, metadata: { refusal: true } };
     return { content, calls, messageId, started, usage: effectiveUsage };
   } catch (error) {
+    failed = true;
+    // Ended while its tokens were counted: nothing reached a provider, so there is no usage to estimate.
+    if (counter && !counter.sent && usage === undefined) usageRecorded = true;
     if (isSteerSoftInterrupt(error) || isSteerSoftInterrupt(turnAbort.signal.reason)) {
-      await recordTurnUsage();
+      const breach = await settleTurnUsage();
       const latencyMs = Math.round(performance.now() - startedAt);
       session.emit({
         type: "turn.completed",
@@ -521,17 +617,18 @@ export async function generateProviderTurn(
         turn,
         metadata: buildMetadata({
           latencyMs,
+          ...answered,
           stopReason: "abort",
           budgets: turnBudgets(session, request.model, effectiveUsage),
           ...cacheMetadata(effectiveUsage),
         }),
         usage: effectiveUsage,
       });
-      throw new SteerSoftInterrupt();
+      throw breach ?? new SteerSoftInterrupt();
     }
     const latencyMs = Math.round(performance.now() - startedAt);
     const info = error instanceof ProviderTurnFailure ? redactSecrets(error.info, secrets) : providerError(error, secrets).error;
-    const overflow = contextOverflowEvidence(request, info);
+    const overflow = contextOverflowEvidence(request, info, counter?.tokens);
     // A rejected request was never processed: do not project (or bill) an estimate for it. The retry
     // records the call that actually ran; a provider that did report usage keeps it.
     if (overflow && usage === undefined) usageRecorded = true;
@@ -541,7 +638,7 @@ export async function generateProviderTurn(
     const observable = error instanceof ProviderTurnFailure ? error.observable : started;
     if (usage === undefined && !usageRecorded && (await attemptContext.willRetry?.(info, observable).catch(() => false)))
       usageRecorded = true;
-    await recordTurnUsage();
+    const breach = await settleTurnUsage();
     session.emit({
       type: "turn.completed",
       sessionId: session.id,
@@ -550,6 +647,8 @@ export async function generateProviderTurn(
       metadata: buildMetadata({
         latencyMs,
         httpStatus: readProviderHttpStatus(info),
+        ...(info.details?.response ? { response: info.details.response } : {}),
+        ...answered,
         stopReason: signal.aborted || turnAbort.signal.aborted ? "abort" : "provider_error",
         budgets: turnBudgets(session, request.model, effectiveUsage),
         ...cacheMetadata(effectiveUsage),
@@ -557,16 +656,20 @@ export async function generateProviderTurn(
       usage: effectiveUsage,
       error: info,
     });
+    if (breach) throw breach;
     if (overflow) {
       const counts = { ...overflow, ...(started ? { started: true } : {}) };
       if (started) throw new ContextOverflowError(contextOverflowMessage(counts), counts, info);
-      throw new ProviderOverflowRecovery(info, counts);
+      throw new ProviderOverflowRecovery(info, counts, counter?.stopped);
     }
     if (error instanceof RunLimitError) throw error;
     if (error instanceof ProviderTurnFailure) throw error;
     throw new ProviderTurnFailure(info, started);
   } finally {
     cleanupTurn();
+    // A handler that timed out may have left a stream open: stop it. Here, not in the `catch`, which reads
+    // `turnAbort.signal.aborted` to tell an abort from a failure.
+    if (failed && !turnAbort.signal.aborted) turnAbort.abort(new Error("Provider turn failed"));
     if (run.providerTurnAbort === turnAbort) run.providerTurnAbort = undefined;
   }
 }

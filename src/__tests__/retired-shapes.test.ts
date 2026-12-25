@@ -74,8 +74,8 @@ function sweepFiles(): string[] {
 
 /**
  * Files that may still name a retired shape: the migration guides that record the replacement,
- * changelogs, this test and the type-level guards that assert the shape stays gone, the retired
- * `phase<N>-freeze` gates, which are immutable release evidence (`scripts/truth-current.test.mjs`),
+ * changelogs, this test and the type-level guards that assert the shape stays gone, the
+ * `scripts/security-*` release-blocker gates, which name the shapes they regress against,
  * the compat baselines (the 0.3.3 legacy-registry symbol source), and the dated budget ledger.
  */
 function sanctioned(rel: string): boolean {
@@ -85,7 +85,7 @@ function sanctioned(rel: string): boolean {
     rel === "docs/credentials-and-redaction.md" ||
     rel === "src/__tests__/retired-shapes.test.ts" ||
     rel === "src/__tests__/public-contracts.test.ts" ||
-    /^scripts\/phase\d+-(freeze|security)/.test(rel) ||
+    /^scripts\/security-[a-z-]+\.test\.mjs$/.test(rel) ||
     rel.startsWith("scripts/compat-baseline/") ||
     rel === "scripts/retired-names.json" ||
     rel === "scripts/budgets.json"

@@ -30,6 +30,7 @@ import {
   serializeOpenAITool,
   serializeToolResultText,
 } from "../openai-primitives.js";
+import { readResponseModel } from "../response-metadata.js";
 import { assertStructuredOutputRequestSupported } from "../structured-output.js";
 import {
   DEFAULT_OWNED_COMPAT_KEYS,
@@ -43,6 +44,7 @@ import {
   stripOwnedCompat,
   thinkingObject,
 } from "../thinking.js";
+import { toWireServerTools } from "../server-tools.js";
 import { withWireToolCallIds } from "../tool-call-ids.js";
 import { createToolNameMap, productToolName, type ToolNameMap, wireToolName } from "../tool-names.js";
 import { type BoundedStreamLimits, ProviderTransportError, readSseEvents } from "../transport.js";
@@ -143,6 +145,8 @@ export interface OpenAIChatCodecOptions {
 
   /** Accept EOF after a finish reason followed by a final usage-only frame, instead of `[DONE]`. */
   readonly allowFinalUsageWithoutDone?: boolean;
+  /** Read a content delta that is one whole `<reasoning>…</reasoning>` element as thinking (Amazon Bedrock's Chat stream). */
+  readonly inlineReasoning?: boolean;
 
   /** Emit final stream usage on done event. */
   readonly doneUsage?: boolean;
@@ -160,6 +164,8 @@ export interface OpenAIChatEventsOptions {
   readonly strictCompletion?: boolean;
   /** Accept EOF after a finish reason followed by a final usage-only frame, instead of `[DONE]`. */
   readonly allowFinalUsageWithoutDone?: boolean;
+  /** Read a content delta that is one whole `<reasoning>…</reasoning>` element as thinking (Amazon Bedrock's Chat stream). */
+  readonly inlineReasoning?: boolean;
   /** Emit the final stream usage on the `done` event. */
   readonly doneUsage?: boolean;
   readonly mapUsage?: (usage: unknown, chunk?: JsonObject) => Usage | undefined;
@@ -195,7 +201,8 @@ export function openAIChatBody(request: ProviderRequest, options: OpenAIChatCode
   const resolvedReasoning = (options.reasoningObject ?? resolveReasoningObject)(request);
 
   const messages: JsonObject[] = [];
-  const sourceMessages = options.mapMessages?.(request) ?? request.messages;
+  // This wire has no block for a tool the vendor ran.
+  const sourceMessages = toWireServerTools(options.mapMessages?.(request) ?? request.messages, request.model.provider);
   const cachePlan = chatCachePlan(request, sourceMessages, options);
   /** Stamps the plan's `cache_control` marker on a serialized message's last non-empty text part. */
   const stampMessage = (message: JsonObject, index: number): JsonObject =>
@@ -469,6 +476,8 @@ export async function* openAIChatEvents(
       yield providerError(error, secrets);
       return;
     }
+    // The first chunk that names one: some gateways open the stream with an empty model.
+    state.responseModel ??= readResponseModel(parsed.model, secrets);
     const usage = chatChunkUsage(parsed, state, options);
     if (usage) yield providerUsage(usage);
 
@@ -484,7 +493,7 @@ export async function* openAIChatEvents(
         yield streamErrorEvent(undefined, secrets);
         return;
       }
-      yield* chatChoiceEvents(choice, state, options.toolNames);
+      yield* chatChoiceEvents(choice, state, options);
     }
   }
 
@@ -498,6 +507,7 @@ export async function* openAIChatEvents(
   yield providerDone(
     (options.strictCompletion ?? true) || options.doneUsage ? state.usage : undefined,
     state.finishReason === undefined ? undefined : mapProviderStopReason(state.finishReason),
+    state.responseModel,
   );
 }
 
@@ -509,6 +519,7 @@ interface ChatStreamState {
   sawFinishReason: boolean;
   finalUsageAfterFinish: boolean;
   finishReason?: string;
+  responseModel?: string;
   readonly reasoningDetails: ReasoningDetail[];
   sawReasoningDetails: boolean;
 }
@@ -538,18 +549,21 @@ function chatChunkUsage(parsed: OpenAIStreamChunk, state: ChatStreamState, optio
 
 type OpenAIStreamChoice = NonNullable<OpenAIStreamChunk["choices"]>[number];
 
+/** Bedrock wraps every reasoning delta in its own element, so a tag never spans deltas. */
+const INLINE_REASONING = /^<reasoning>([\s\S]*)<\/reasoning>$/;
+
 /** Text, thinking and tool-call fragments of one non-error choice. */
-function* chatChoiceEvents(
-  choice: OpenAIStreamChoice,
-  state: ChatStreamState,
-  toolNames: ToolNameMap | undefined,
-): Iterable<ProviderEvent> {
+function* chatChoiceEvents(choice: OpenAIStreamChoice, state: ChatStreamState, options: OpenAIChatEventsOptions): Iterable<ProviderEvent> {
   if (choice.finish_reason) {
     state.sawFinishReason = true;
     state.finishReason = choice.finish_reason;
   }
   const delta = choice.delta ?? {};
-  if (typeof delta.content === "string" && delta.content) yield providerTextDelta(delta.content);
+  if (typeof delta.content === "string" && delta.content) {
+    const inline = options.inlineReasoning ? INLINE_REASONING.exec(delta.content)?.[1] : undefined;
+    if (inline === undefined) yield providerTextDelta(delta.content);
+    else if (inline) yield providerThinkingDelta(inline);
+  }
   // Details arrive first: when a gateway sends both, the entries own the thinking text, so
   // `delta.reasoning` never duplicates it.
   let sawDetails = false;
@@ -565,7 +579,7 @@ function* chatChoiceEvents(
   }
   for (const tool of delta.tool_calls ?? []) {
     const index = state.tools.chatIndex(tool.index ?? 0, tool.id);
-    const name = productToolName(tool.function?.name ?? "", toolNames);
+    const name = productToolName(tool.function?.name ?? "", options.toolNames);
     const current = state.tools.draft(index);
     current.id = tool.id || current.id;
     current.name = name || current.name;
@@ -612,6 +626,7 @@ function* reasoningDetailEvents(reasoningDetails: readonly ReasoningDetail[]): I
 }
 
 interface OpenAIStreamChunk {
+  readonly model?: unknown;
   readonly error?: JsonObject;
   readonly choices?: readonly {
     readonly finish_reason?: string | null;

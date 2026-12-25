@@ -116,11 +116,12 @@ describe("ModelRef", () => {
       id: true,
       auth: true,
       generate: true,
+      countTokens: true,
       models: true,
       embeddings: true,
       decisions: true,
     };
-    assert.deepEqual(Object.keys(members).sort(), ["auth", "decisions", "embeddings", "generate", "id", "models"]);
+    assert.deepEqual(Object.keys(members).sort(), ["auth", "countTokens", "decisions", "embeddings", "generate", "id", "models"]);
     assert.equal(provider.auth?.length, 2);
   });
 });

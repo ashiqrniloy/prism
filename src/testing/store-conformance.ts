@@ -3,6 +3,7 @@
 // and every durable adapter. Each leg is named so a failure names what broke. Throws plain Error;
 // no test runner.
 
+import { randomUUID } from "node:crypto";
 import {
   HARD_MAX_SESSION_SEARCH_LIMIT,
   HARD_MAX_SESSION_SEARCH_QUERY_BYTES,
@@ -25,13 +26,14 @@ import { askEveryTool } from "../hooks/ask.js";
 import { providerDone, providerTextDelta, providerToolCall, toolCallContent } from "../models/events.js";
 import { providerPackage } from "../provider-kit/package.js";
 import { entriesInScope, sessionStoreCapabilities } from "../session-stores.js";
-import { principalIsolationConformance } from "./principal-isolation-conformance.js";
+import { type PrincipalIsolationAdapter, principalIsolationConformance } from "./principal-isolation-conformance.js";
 
 export type StoreConformanceFactory = () => SessionStore | Promise<SessionStore>;
 
 /** Every leg `storeConformance` runs, in order. A failure message starts with `[<leg>]`. */
 export const STORE_CONFORMANCE_STEPS = [
   "append-and-read",
+  "append-signal",
   "branch-and-fork",
   "tip-check",
   "tail-read",
@@ -47,9 +49,11 @@ export const STORE_CONFORMANCE_STEPS = [
   "title",
   "query-limits",
   "list-and-delete",
+  "list-suspended",
   "owner-scope",
   "principal-isolation",
   "session-links",
+  "tool-results",
   "restart",
 ] as const;
 
@@ -62,9 +66,10 @@ export interface StoreConformanceOptions {
   readonly otherSessionId?: string;
   /**
    * The optional `agent.sessions` capabilities the store claims (`listSessions`, `deleteSession`,
-   * `searchSessions`). Defaults to the methods the store implements. A claimed capability the store
+   * `searchSessions`, ...). Defaults to what the store implements. A claimed capability the store
    * does not implement fails; an unclaimed one must answer `agent.sessions` with
-   * `UnsupportedStoreCapabilityError`.
+   * `UnsupportedStoreCapabilityError`. `toolResults` is behind no `agent.sessions` call, so its leg is skipped
+   * for a store that does not claim it.
    */
   readonly capabilities?: readonly SessionStoreCapability[];
   /**
@@ -104,9 +109,12 @@ export async function storeConformance(factory: StoreConformanceFactory, options
   const otherSessionId = options.otherSessionId ?? `${sessionId}-other`;
   const claimed = new Set<SessionStoreCapability>(options.capabilities ?? sessionStoreCapabilities(store));
   for (const capability of claimed) {
-    if (capability === "tipCheck" ? store.tipCheck !== true : typeof store[capability] !== "function") {
+    if (!implementsCapability(store, capability)) {
       throw new Error(`[capabilities] the store claims ${capability} but does not implement it`);
     }
+  }
+  if ((typeof store.putToolResult === "function") !== (typeof store.readToolResult === "function")) {
+    throw new Error("[capabilities] a store must implement both putToolResult and readToolResult, or neither");
   }
   const sessions = createSessionIndex(store);
   const title = "conformance title";
@@ -208,6 +216,38 @@ export async function storeConformance(factory: StoreConformanceFactory, options
         throw new Error("Concurrent parent append wrote no child entries");
       }
     }
+  });
+
+  await leg("append-signal", async () => {
+    // Plan 272 Task 15. Its own session id, so the probe entries never touch the other legs' branches.
+    const signalSession = `${sessionId}-signal`;
+    const at = (id: string, parentId: string | undefined, n: number): SessionEntry => ({
+      ...entry(id, parentId, n),
+      sessionId: signalSession,
+    });
+    const reason = new Error("append aborted");
+    await reject(
+      () => store.append(at("signal-1", undefined, 7), { signal: AbortSignal.abort(reason), idempotencyKey: "signal-key" }),
+      (error) => error === reason,
+      "an append with an aborted signal must reject with the signal's reason",
+    );
+    assertIds(await store.list(signalSession), [], "an append with an aborted signal must write nothing");
+    // Neither the id nor the idempotency key was used.
+    const live = new AbortController();
+    await store.append(at("signal-1", undefined, 7), { signal: live.signal, idempotencyKey: "signal-key" });
+    live.abort(reason);
+    assertIds(await store.list(signalSession), ["signal-1"], "an abort after the append must keep the entry");
+
+    // An abort while the append is in flight: it may reject or finish, but a rejection means nothing was written.
+    const racing = new AbortController();
+    const pending = store.append(at("signal-2", "signal-1", 8), { signal: racing.signal, expectedParentId: "signal-1" });
+    racing.abort(reason);
+    const [outcome] = await Promise.allSettled([pending]);
+    assertIds(
+      await store.list(signalSession),
+      outcome.status === "fulfilled" ? ["signal-1", "signal-2"] : ["signal-1"],
+      "an append aborted in flight must reject only when it wrote nothing",
+    );
   });
 
   await leg("branch-and-fork", async () => {
@@ -762,6 +802,55 @@ export async function storeConformance(factory: StoreConformanceFactory, options
     }
   });
 
+  await leg("list-suspended", async () => {
+    if (!claimed.has("listSuspended")) {
+      await reject(
+        () => sessions.list({ suspended: true }),
+        (error) => isUnsupportedStoreCapability(error) && error.capability === "listSuspended",
+        "listSuspended on a store without the capability must throw UnsupportedStoreCapabilityError('listSuspended')",
+      );
+      return;
+    }
+    const suspendedEntry: SessionEntry = {
+      id: "cap-suspended",
+      parentId: await tip(),
+      sessionId,
+      timestamp: now(56),
+      kind: "suspended_run",
+    };
+    await store.append(suspendedEntry);
+    const listed = await sessions.list({ suspended: true, limit: 100 });
+    const summary = listed.items.find((item) => item.sessionId === sessionId);
+    if (!summary) throw new Error("listSuspended must include a session whose tip is suspended_run");
+    if (summary.suspended !== true) throw new Error("a listSuspended summary must carry suspended: true");
+    const packaged: SessionEntry = {
+      id: "cap-suspend-package-state",
+      parentId: suspendedEntry.id,
+      sessionId,
+      timestamp: now(57),
+      kind: "package_state",
+      data: { package: "@acme/suspend", key: "marker", op: "set", value: { held: true } },
+    };
+    await store.append(packaged);
+    const preserved = await sessions.list({ suspended: true, limit: 100 });
+    if (!preserved.items.some((item) => item.sessionId === sessionId)) {
+      throw new Error("a package_state entry after suspended_run must preserve the suspended marker");
+    }
+    const after: SessionEntry = {
+      id: "cap-after-suspend",
+      parentId: suspendedEntry.id,
+      sessionId,
+      timestamp: now(58),
+      kind: "label",
+      label: "after suspend",
+    };
+    await store.append(after);
+    const cleared = await sessions.list({ suspended: true, limit: 100 });
+    if (cleared.items.some((item) => item.sessionId === sessionId)) {
+      throw new Error("a non-package_state entry after suspended_run must clear the suspended marker");
+    }
+  });
+
   // Plan 246 Task 1: scoped reads see the sessions the kernel writes (entries stamped in `metadata`), and a
   // session whose entries disagree on an owner key is in no scope for that key (the `entriesInScope` rule).
   const ownerTenantA = `tenant-${suffix}-oa`;
@@ -839,158 +928,15 @@ export async function storeConformance(factory: StoreConformanceFactory, options
   });
 
   await leg("principal-isolation", async () => {
-    const pendingApprovalBySession = new Map<string, string>();
-    let callSeq = 0;
-    const listLimit = Math.min(100, options.queryLimits?.maxListLimit ?? 100);
-    const searchLimit = Math.min(20, options.queryLimits?.maxSearchLimit ?? 20);
-    const mockPkg = providerPackage("store-conformance-pi-mock", [
-      {
-        id: "mock",
-        async *generate(request) {
-          const last = request.messages.at(-1);
-          if (last?.role === "tool") {
-            yield providerTextDelta("approved-done");
-            yield providerDone();
-            return;
-          }
-          const text =
-            last?.role === "user"
-              ? last.content
-                  .filter((part): part is { readonly type: "text"; readonly text: string } => part.type === "text")
-                  .map((part) => part.text)
-                  .join(" ")
-              : "";
-          if (text.startsWith("suspend:")) {
-            yield providerToolCall(toolCallContent(`pi-call-${++callSeq}`, "gated_echo", { note: text }));
-            yield providerDone();
-            return;
-          }
-          yield providerTextDelta(`reply ${text}`);
-          yield providerDone();
-        },
-      },
-    ]);
-
-    const result = await principalIsolationConformance({
-      surface: "store",
-      isNotFound: (error) => error instanceof SessionNotFoundError,
-      snapshot: (id) => store.list(id),
-      skipReasons: {
-        list: "store does not claim listSessions",
-        search: "store does not claim searchSessions",
-        delete: "store does not claim deleteSession",
-      },
-      open: async (principal) => {
-        const ownership = { tenantId: `tenant-${suffix}-pi-${principal.id}`, userId: principal.id };
-        const agent = await createAgent({
-          id: `store-pi-${principal.id}`,
-          model: { provider: "mock", model: "mock" },
-          ownership,
-          principal,
-          slots: { store },
-          packages: [mockPkg],
-          hooks: askEveryTool("approval required"),
-          tools: {
-            add: [
-              {
-                name: "gated_echo",
-                parameters: { type: "object" },
-                execute: (_args, context) => ({ toolCallId: context.toolCallId, name: "gated_echo", value: "ok" }),
-              },
-            ],
-          },
-        });
-        return {
-          async create({ marker }) {
-            const session = await agent.session({ id: `pi-${suffix}-${principal.id}-main`, create: true });
-            try {
-              const settled = await session.run(`hello ${marker}`);
-              if (settled.status !== "completed") {
-                throw new Error(`expected completed run for create(); got ${settled.status}`);
-              }
-              return session.id;
-            } finally {
-              await session.close();
-            }
-          },
-          async createSuspended({ marker }) {
-            const session = await agent.session({ id: `pi-${suffix}-${principal.id}-susp`, create: true });
-            try {
-              const settled = await session.run(`suspend:${marker}`, { interactive: false });
-              const approvalId = settled.pending?.[0]?.approvalId;
-              if (settled.status !== "suspended" || !approvalId) {
-                throw new Error(`expected suspended run with pending decision; got ${settled.status}`);
-              }
-              pendingApprovalBySession.set(session.id, approvalId);
-              return session.id;
-            } finally {
-              await session.close();
-            }
-          },
-          ...(claimed.has("listSessions")
-            ? {
-                async list() {
-                  return (await agent.sessions.list({ limit: listLimit })).items.map((item) => item.sessionId);
-                },
-              }
-            : {}),
-          async read(id) {
-            const session = await agent.session({ id });
-            try {
-              return await session.entries();
-            } finally {
-              await session.close();
-            }
-          },
-          async resume(id) {
-            const session = await agent.session({ id });
-            try {
-              const approvalId = pendingApprovalBySession.get(id) ?? "missing-approval";
-              let terminal: string | undefined;
-              for await (const event of session.resume([{ approvalId, outcome: "allow_once" }])) {
-                if (event.type === "run.completed" || event.type === "run.failed" || event.type === "run.suspended") {
-                  terminal = event.type;
-                }
-              }
-              if (terminal !== "run.completed") {
-                throw new Error(`expected completed resume for "${id}"; got ${String(terminal)}`);
-              }
-              return terminal;
-            } finally {
-              await session.close();
-            }
-          },
-          ...(claimed.has("searchSessions")
-            ? {
-                async search(query) {
-                  return (await agent.sessions.search({ query, limit: searchLimit })).items.map((item) => item.sessionId);
-                },
-              }
-            : {}),
-          async fork(id) {
-            const session = await agent.session({ id });
-            try {
-              const forked = await session.fork();
-              try {
-                return forked.id;
-              } finally {
-                await forked.close();
-              }
-            } finally {
-              await session.close();
-            }
-          },
-          ...(claimed.has("deleteSession")
-            ? {
-                async delete(id) {
-                  await agent.sessions.delete(id);
-                },
-              }
-            : {}),
-          close: () => agent.dispose(),
-        };
-      },
-    });
+    const result = await principalIsolationConformance(
+      storePrincipalIsolationAdapter({
+        storeFor: () => store,
+        snapshot: (id) => store.list(id),
+        capabilities: claimed,
+        suffix,
+        queryLimits: options.queryLimits,
+      }),
+    );
     if (!result.ok) {
       throw new Error(result.failures.map((f) => f.message ?? f.name).join("; "));
     }
@@ -1125,6 +1071,68 @@ export async function storeConformance(factory: StoreConformanceFactory, options
     }
   });
 
+  const results = {
+    session: `results-a-${suffix}`,
+    twin: `results-b-${suffix}`,
+    ref: `prism-result:${randomUUID().replaceAll("-", "")}`,
+    // Larger than an effect record may hold, with multi-byte text and an escaped NUL.
+    body: JSON.stringify({ toolCallId: "call-1", name: "big", value: `é漢\u0000${"x".repeat(600 * 1024)}` }),
+  };
+  await leg("tool-results", async () => {
+    const access = claimed.has("toolResults") ? toolResultAccess(store) : undefined;
+    if (!access) return;
+    const { session, twin, ref, body } = results;
+    const doomedResults = `results-c-${suffix}`;
+    const absent = `results-none-${suffix}`;
+    const mineOnly = { tenantId: tenantA };
+    const put = async (target: string, text: string, ownership = mineOnly) =>
+      access.put({ ref, sessionId: target, toolCallId: "call-1", body: text, ownership });
+    const read = async (target: string, ownership = mineOnly, key = ref) => access.read({ ref: key, sessionId: target, ownership });
+    const rejects = (run: () => Promise<void>, message: string) => reject(run, () => true, message);
+    for (const id of [session, twin, doomedResults]) await store.append(stamp(id, 90, tenantA));
+
+    await rejects(() => put(absent, body), "putToolResult must reject an absent session");
+    if ((await read(absent)) !== undefined) throw new Error("readToolResult of an absent session must answer undefined");
+    await rejects(() => put(session, body, { tenantId: tenantB }), "putToolResult must reject a session of another owner");
+    if ((await read(session)) !== undefined) throw new Error("a refused putToolResult stored its body");
+
+    await put(session, body);
+    if ((await read(session)) !== body) throw new Error("readToolResult must return the stored body unchanged");
+    if ((await read(twin)) !== undefined) throw new Error("readToolResult must not answer with the result of another session");
+    if ((await read(session, { tenantId: tenantB })) !== undefined) {
+      throw new Error("readToolResult must answer undefined to another owner");
+    }
+    for (const unknown of [`prism-result:${"0".repeat(32)}`, "prism-result:../../etc/passwd", ""]) {
+      if ((await read(session, mineOnly, unknown)) !== undefined) {
+        throw new Error(`readToolResult must answer undefined for the unknown ref ${JSON.stringify(unknown)}`);
+      }
+    }
+    await rejects(() => put(session, "second"), "a second put of one ref in one session must reject");
+    if ((await read(session)) !== body) throw new Error("a refused second put replaced the stored body");
+
+    await put(twin, "twin");
+    if ((await read(twin)) !== "twin" || (await read(session)) !== body) {
+      throw new Error("the same ref in two sessions must keep two bodies");
+    }
+
+    await assertToolResultOwners(store, access, { stamp, tenantA, tenantB, suffix });
+
+    if (!claimed.has("deleteSession")) return;
+    await put(doomedResults, "doomed");
+    if (!(await store.deleteSession?.(doomedResults, mineOnly))) throw new Error("deleteSession must delete a session with tool results");
+    if ((await read(doomedResults)) !== undefined) throw new Error("readToolResult must answer undefined for a deleted session");
+    await store.append({ ...stamp(doomedResults, 91, tenantA), id: `${doomedResults}-e2` });
+    if ((await read(doomedResults)) !== undefined) throw new Error("a new session under a deleted id must not see the deleted results");
+    if ((await read(session)) !== body) throw new Error("deleteSession must keep the tool results of other sessions");
+  });
+
+  const resultSurvives = async (reopened: SessionStore) => {
+    if (!claimed.has("toolResults")) return;
+    const { ref, session, body } = results;
+    const stored = await toolResultAccess(reopened)?.read({ ref, sessionId: session, ownership: { tenantId: tenantA } });
+    if (stored !== body) throw new Error("a stored tool result must survive reopen");
+  };
+
   const reopen = options.reopen;
   if (reopen) {
     await leg("restart", async () => {
@@ -1188,6 +1196,7 @@ export async function storeConformance(factory: StoreConformanceFactory, options
           throw new Error("a scoped search over kernel-stamped sessions must survive reopen");
         }
       }
+      await resultSurvives(reopened);
       if (claimed.has("deleteSession")) {
         if (!(await reopened.deleteSession!(mine, { tenantId: tenantA })))
           throw new Error("deleteSession must still delete an in-scope session after reopen");
@@ -1201,6 +1210,175 @@ export async function storeConformance(factory: StoreConformanceFactory, options
  * query round-trip (`entryId`/`runId`/`turn`/`snippet`), the `kind` filter, one hit per session, and the
  * ownership bound.
  */
+/** What {@link storePrincipalIsolationAdapter} drives. */
+export interface StorePrincipalIsolationInput {
+  /** The store of the principal's agent. A store that is bound to one tenant gets its tenant here. */
+  readonly storeFor: (tenantId: string) => SessionStore;
+  /** The stored entries of a session of either principal, read past any isolation. */
+  readonly snapshot: (sessionId: string) => Promise<unknown>;
+  readonly capabilities: ReadonlySet<SessionStoreCapability>;
+  /** Makes the ids of one run unique. */
+  readonly suffix: string;
+  readonly queryLimits?: SessionQueryLimits;
+}
+
+/** The `principal-isolation` leg's adapter: two agents of different tenants over one database, asked for each other's sessions. */
+export function storePrincipalIsolationAdapter(input: StorePrincipalIsolationInput): PrincipalIsolationAdapter {
+  const { capabilities, suffix } = input;
+  const pendingApprovalBySession = new Map<string, string>();
+  let callSeq = 0;
+  const listLimit = Math.min(100, input.queryLimits?.maxListLimit ?? 100);
+  const searchLimit = Math.min(20, input.queryLimits?.maxSearchLimit ?? 20);
+  const mockPkg = providerPackage("store-conformance-pi-mock", [
+    {
+      id: "mock",
+      async *generate(request) {
+        const last = request.messages.at(-1);
+        if (last?.role === "tool") {
+          yield providerTextDelta("approved-done");
+          yield providerDone();
+          return;
+        }
+        const text =
+          last?.role === "user"
+            ? last.content
+                .filter((part): part is { readonly type: "text"; readonly text: string } => part.type === "text")
+                .map((part) => part.text)
+                .join(" ")
+            : "";
+        if (text.startsWith("suspend:")) {
+          yield providerToolCall(toolCallContent(`pi-call-${++callSeq}`, "gated_echo", { note: text }));
+          yield providerDone();
+          return;
+        }
+        yield providerTextDelta(`reply ${text}`);
+        yield providerDone();
+      },
+    },
+  ]);
+
+  return {
+    surface: "store",
+    isNotFound: (error) => error instanceof SessionNotFoundError,
+    snapshot: input.snapshot,
+    skipReasons: {
+      list: "store does not claim listSessions",
+      search: "store does not claim searchSessions",
+      delete: "store does not claim deleteSession",
+    },
+    open: async (principal) => {
+      const ownership = { tenantId: `tenant-${suffix}-pi-${principal.id}`, userId: principal.id };
+      const agent = await createAgent({
+        id: `store-pi-${principal.id}`,
+        model: { provider: "mock", model: "mock" },
+        ownership,
+        principal,
+        slots: { store: input.storeFor(ownership.tenantId) },
+        packages: [mockPkg],
+        hooks: askEveryTool("approval required"),
+        tools: {
+          add: [
+            {
+              name: "gated_echo",
+              parameters: { type: "object" },
+              execute: (_args, context) => ({ toolCallId: context.toolCallId, name: "gated_echo", value: "ok" }),
+            },
+          ],
+        },
+      });
+      return {
+        async create({ marker }) {
+          const session = await agent.session({ id: `pi-${suffix}-${principal.id}-main`, create: true });
+          try {
+            const settled = await session.run(`hello ${marker}`);
+            if (settled.status !== "completed") {
+              throw new Error(`expected completed run for create(); got ${settled.status}`);
+            }
+            return session.id;
+          } finally {
+            await session.close();
+          }
+        },
+        async createSuspended({ marker }) {
+          const session = await agent.session({ id: `pi-${suffix}-${principal.id}-susp`, create: true });
+          try {
+            const settled = await session.run(`suspend:${marker}`, { interactive: false });
+            const approvalId = settled.pending?.[0]?.approvalId;
+            if (settled.status !== "suspended" || !approvalId) {
+              throw new Error(`expected suspended run with pending decision; got ${settled.status}`);
+            }
+            pendingApprovalBySession.set(session.id, approvalId);
+            return session.id;
+          } finally {
+            await session.close();
+          }
+        },
+        ...(capabilities.has("listSessions")
+          ? {
+              async list() {
+                return (await agent.sessions.list({ limit: listLimit })).items.map((item) => item.sessionId);
+              },
+            }
+          : {}),
+        async read(id) {
+          const session = await agent.session({ id });
+          try {
+            return await session.entries();
+          } finally {
+            await session.close();
+          }
+        },
+        async resume(id) {
+          const session = await agent.session({ id });
+          try {
+            const approvalId = pendingApprovalBySession.get(id) ?? "missing-approval";
+            let terminal: string | undefined;
+            for await (const event of session.resume([{ approvalId, outcome: "allow_once" }])) {
+              if (event.type === "run.completed" || event.type === "run.failed" || event.type === "run.suspended") {
+                terminal = event.type;
+              }
+            }
+            if (terminal !== "run.completed") {
+              throw new Error(`expected completed resume for "${id}"; got ${String(terminal)}`);
+            }
+            return terminal;
+          } finally {
+            await session.close();
+          }
+        },
+        ...(capabilities.has("searchSessions")
+          ? {
+              async search(query) {
+                return (await agent.sessions.search({ query, limit: searchLimit })).items.map((item) => item.sessionId);
+              },
+            }
+          : {}),
+        async fork(id) {
+          const session = await agent.session({ id });
+          try {
+            const forked = await session.fork();
+            try {
+              return forked.id;
+            } finally {
+              await forked.close();
+            }
+          } finally {
+            await session.close();
+          }
+        },
+        ...(capabilities.has("deleteSession")
+          ? {
+              async delete(id) {
+                await agent.sessions.delete(id);
+              },
+            }
+          : {}),
+        close: () => agent.dispose(),
+      };
+    },
+  };
+}
+
 async function assertSessionStoreSearchSessions(store: SessionStore, token: string, queryLimits?: SessionQueryLimits): Promise<void> {
   const search = store.searchSessions!;
   const maxSearchLimit = queryLimits?.maxSearchLimit ?? HARD_MAX_SESSION_SEARCH_LIMIT;
@@ -1300,6 +1478,78 @@ function stripUndefined(entry: SessionEntry): Record<string, unknown> {
     if (value !== undefined) out[key] = value;
   }
   return out;
+}
+
+/** Both `toolResults` methods of a store that has both. */
+function toolResultAccess(store: SessionStore) {
+  const { putToolResult, readToolResult } = store;
+  if (typeof putToolResult !== "function" || typeof readToolResult !== "function") return undefined;
+  return { put: putToolResult.bind(store), read: readToolResult.bind(store) };
+}
+
+/** Every scope field and every entry decide who may put and read, not only the tenant or only one entry. */
+async function assertToolResultOwners(
+  store: SessionStore,
+  access: NonNullable<ReturnType<typeof toolResultAccess>>,
+  context: {
+    readonly stamp: (id: string, at: number, tenantId: string) => SessionEntry;
+    readonly tenantA: string;
+    readonly tenantB: string;
+    readonly suffix: string;
+  },
+): Promise<void> {
+  const { stamp, tenantA, tenantB, suffix } = context;
+  // A new ref for each check, so only the owner check can refuse a put.
+  const result = (sessionId: string) => ({
+    ref: `prism-result:${randomUUID().replaceAll("-", "")}`,
+    sessionId,
+    toolCallId: "call-1",
+    body: "owned",
+  });
+  const refuses = (run: () => Promise<void>, message: string) => reject(run, () => true, message);
+
+  for (const field of ["accountId", "userId"] as const) {
+    const input = result(`results-${field}-${suffix}`);
+    const owner = { tenantId: tenantA, [field]: `${field}-1` };
+    const other = { tenantId: tenantA, [field]: `${field}-2` };
+    await store.append({ ...stamp(input.sessionId, 92, tenantA), metadata: owner });
+    await refuses(() => access.put({ ...input, ownership: other }), `putToolResult must reject another ${field} of the same tenant`);
+    await access.put({ ...input, ownership: owner });
+    if ((await access.read({ ...input, ownership: other })) !== undefined) {
+      throw new Error(`readToolResult must answer undefined to another ${field} of the same tenant`);
+    }
+    if ((await access.read({ ...input, ownership: owner })) !== input.body) {
+      throw new Error(`readToolResult must answer the ${field} that owns the session`);
+    }
+  }
+
+  // A second owner's entry closes the session to both.
+  const stored = result(`results-mixed-${suffix}`);
+  const first = stamp(stored.sessionId, 93, tenantA);
+  await store.append(first);
+  await access.put({ ...stored, ownership: { tenantId: tenantA } });
+  await store.append({ ...stamp(stored.sessionId, 94, tenantB), id: `${stored.sessionId}-e2`, parentId: first.id });
+  for (const tenantId of [tenantA, tenantB]) {
+    await refuses(
+      () => access.put({ ...result(stored.sessionId), ownership: { tenantId } }),
+      "putToolResult must reject either owner of a session with entries of two owners",
+    );
+    if ((await access.read({ ...stored, ownership: { tenantId } })) !== undefined) {
+      throw new Error("readToolResult must answer undefined to either owner of a session with entries of two owners");
+    }
+  }
+}
+
+function implementsCapability(store: SessionStore, capability: SessionStoreCapability): boolean {
+  switch (capability) {
+    case "tipCheck":
+    case "listSuspended":
+      return store[capability] === true;
+    case "toolResults":
+      return toolResultAccess(store) !== undefined;
+    default:
+      return typeof store[capability] === "function";
+  }
 }
 
 function unclaimed(capability: SessionStoreCapability, method: string): string {

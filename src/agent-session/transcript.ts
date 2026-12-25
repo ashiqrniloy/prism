@@ -53,6 +53,12 @@ function toolResultText(block: Extract<ContentBlock, { type: "tool_result" }>, m
   return result === undefined ? "" : cut(JSON.stringify(result));
 }
 
+function serverToolText(block: Extract<ContentBlock, { type: "server_tool" }>, max: number): string {
+  const body = block.result ?? block.input;
+  const text = body === undefined ? "" : typeof body === "string" ? body : JSON.stringify(body);
+  return `[server_tool ${block.name} ${block.status}${text ? `: ${max > 0 && text.length > max ? `${text.slice(0, max)}…` : text}` : ""}]`;
+}
+
 function blockText(block: ContentBlock): string {
   if (block.type === "text") return block.text;
   if (block.type === "image") return "[image omitted]";
@@ -60,7 +66,11 @@ function blockText(block: ContentBlock): string {
   if (block.type === "file") return "[file omitted]";
   if (block.type === "document") return "[document omitted]";
   if (block.type === "video") return "[video omitted]";
-  // Thinking is provider-bound and a signature never survives a different provider.
+  if (block.type === "server_tool") return serverToolText(block, DEFAULT_MAX_TOOL_CHARS);
+  // Tool activity is rendered by the caller. Thinking is provider-bound and a signature never survives a different provider.
+  if (block.type === "thinking" || block.type === "tool_call" || block.type === "tool_call_delta" || block.type === "tool_result")
+    return "";
+  block satisfies never;
   return "";
 }
 
@@ -98,6 +108,8 @@ export function selectTranscript(entries: readonly SessionEntry[] | readonly Mes
         parts.push(toolCallText(block));
       } else if (block.type === "tool_result") {
         parts.push(`[tool_result ${block.name}: ${toolResultText(block, maxToolChars)}]`);
+      } else if (block.type === "server_tool") {
+        parts.push(serverToolText(block, maxToolChars));
       } else {
         const text = blockText(block);
         if (text.length > 0) parts.push(text);

@@ -2,7 +2,6 @@ export { createSessionIndex } from "./agent/sessions.js";
 export type { PendingToolCall, RunStateBounds, StoredAgentRunState } from "./agent-run-state.js";
 export {
   AGENT_RUN_STATE_SCHEMA_VERSION,
-  agentFingerprint,
   DEFAULT_MAX_AGENT_RUN_STATE_BYTES,
   HARD_MAX_AGENT_RUN_STATE_BYTES,
   runStateBounds,
@@ -26,8 +25,8 @@ export {
   DEFAULT_KEEP_RECENT_TOKENS_FLOOR,
   isCompactionEntryData,
 } from "./compaction.js";
-export type { ConfigLayer, ConfigLoadContext, ConfigProvider } from "./config.js";
-export { assertJsonObject, isJsonObject, loadConfigLayers, mergeConfigLayers } from "./config.js";
+export type { ConfigLayer } from "./config.js";
+export { isJsonObject, mergeConfigLayers } from "./config.js";
 export type {
   AudioContent,
   DocumentContent,
@@ -45,30 +44,22 @@ export type {
   SsrfPolicy,
 } from "./content.js";
 export {
-  assertDeclaredMediaTypeMatches,
-  assertMediaBlocksWithinBounds,
   assertMessagesSupportModelCapabilities,
-  assertModelSupportsContentBlocks,
   assertSsrfAllowedUrl,
-  collectMessageContentBlocks,
-  contentBlockInputModality,
   DEFAULT_MAX_AUDIO_DURATION_MS,
   DEFAULT_MAX_MEDIA_ITEM_BYTES,
   DEFAULT_MAX_MEDIA_ITEMS_PER_REQUEST,
   DEFAULT_MAX_MEDIA_REQUEST_BYTES,
   DEFAULT_MEDIA_FETCH_TIMEOUT_MS,
-  loadBoundedBinaryResource,
   MediaContentError,
-  MODEL_INPUT_CAPABILITIES,
   resolveMediaContentBlock,
   resolveMediaContentBlocks,
-  sniffMediaMimeType,
-  UnsupportedModalityError,
 } from "./content.js";
 export type { ContextSource } from "./context-build.js";
 export { registerContextSources, withContextBlocks } from "./context-build.js";
 export type * from "./contracts.js";
 export type {
+  AgentConfigErrorCode,
   ApprovalOutcome,
   CompactionTrigger,
   CompactionTriggerContext,
@@ -88,6 +79,9 @@ export type {
   ResumeNestedRun,
   RunLimitCounters,
   RunLimitName,
+  ServerToolContent,
+  SessionImportErrorCode,
+  SessionImportErrorDetails,
   SessionLimitCounters,
   SessionLimitName,
   SessionLimitRemaining,
@@ -95,8 +89,11 @@ export type {
   SessionLimitsEntryData,
   SessionLimitsStatus,
   StickyDecision,
+  TextCitation,
   TokenEstimate,
   TokenEstimateConfidence,
+  ToolBudget,
+  ToolBudgetUsage,
   ToolCallAuthority,
   ToolCapabilityKind,
   ToolEffectClassifier,
@@ -112,6 +109,7 @@ export type {
 } from "./contracts.js";
 export {
   AGENT_DISPOSED_CODE,
+  AgentConfigError,
   AgentDecisionError,
   AgentDelegationSuspendedError,
   AgentDisposedError,
@@ -119,12 +117,8 @@ export {
   AgentRunStateError,
   assertCompactionTrigger,
   assertDecisionRequest,
-  assertDecisionsSupported,
-  assertEmbeddingsSupported,
   assertSessionLinkFilter,
-  assertSessionLinks,
   assertSessionMetadataKey,
-  clipSessionSearchSnippet,
   DEFAULT_COMPACTION_TRIGGER,
   DEFAULT_MAX_DECISION_IMAGE_BYTES,
   DEFAULT_MAX_DECISION_STATE_BYTES,
@@ -140,7 +134,6 @@ export {
   DEFAULT_SESSION_SEARCH_LIMIT,
   DEFAULT_SNAPSHOT_CACHE_TTL_MS,
   DecisionsError,
-  EmbeddingsError,
   HARD_MAX_ACTION_CONSTRAINT_BYTES,
   HARD_MAX_ACTION_CONSTRAINTS,
   HARD_MAX_DECISION_REASON_BYTES,
@@ -151,12 +144,8 @@ export {
   HARD_MAX_SESSION_SEARCH_LIMIT,
   HARD_MAX_SESSION_SEARCH_QUERY_BYTES,
   HARD_MAX_SNAPSHOT_CACHE_TTL_MS,
-  isSessionAppendConflict,
   isSessionEntryKind,
-  isSessionMetadataConflict,
   isSessionNotFound,
-  isSessionSearchUnsupported,
-  isUnsupportedStoreCapability,
   MAX_ACTION_CONSTRAINT_BYTES,
   MAX_ACTION_CONSTRAINTS,
   MAX_ATTRIBUTION_DEPTH,
@@ -169,8 +158,6 @@ export {
   MAX_SESSION_LINK_DEPTH,
   MAX_SESSION_LINK_ID_LENGTH,
   MAX_SESSION_SEED_ENTRIES,
-  modelSupportsDecisions,
-  modelSupportsEmbeddings,
   OWNERSHIP_WIDEN_CODE,
   OwnershipScopeError,
   resolveSessionListLimit,
@@ -198,12 +185,11 @@ export {
   SessionBranchReadLimitError,
   SessionClosedError,
   SessionContinueError,
+  SessionImportError,
   SessionLimitError,
   SessionLimitsUnreadableError,
   SessionMetadataConflictError,
   SessionNotFoundError,
-  SessionSearchUnsupportedError,
-  toRunResultStatus,
   UNSUPPORTED_STORE_CAPABILITY_CODE,
   UnsupportedStoreCapabilityError,
 } from "./contracts.js";
@@ -227,13 +213,7 @@ export { CredentialRefNotWritableError, CredentialStoreUnavailableError } from "
 export type { FileOperationDetails } from "./file-ops.js";
 export { collectFileOperations, formatFileOperations } from "./file-ops.js";
 export type { GuardrailRunResult, RunGuardrailListOptions } from "./guardrails.js";
-export {
-  assertGuardrailsAllowed,
-  GuardrailError,
-  guardrailRefusalText,
-  MAX_GUARDRAIL_CONCURRENCY,
-  runGuardrailList,
-} from "./guardrails.js";
+export { GuardrailError, guardrailRefusalText, MAX_GUARDRAIL_CONCURRENCY, runGuardrailList } from "./guardrails.js";
 export type {
   AroundHook,
   AroundHookName,
@@ -269,7 +249,7 @@ export type {
   TurnBeforeDecision,
   TurnBeforePayload,
 } from "./hooks/index.js";
-export { askEveryTool, HOOK_CATALOG, HookError, HookRejectedError, UnknownHookError } from "./hooks/index.js";
+export { askEveryTool, HOOK_CATALOG, HookError, HookRejectedError } from "./hooks/index.js";
 export type {
   HostPort,
   HostUi,
@@ -296,14 +276,7 @@ export type {
   PromptInstruction,
   PromptTemplateOptions,
 } from "./input.js";
-export {
-  assembleProviderInput,
-  createDefaultInputBuilder,
-  EMPTY_TOOL_RESULT_TEXT,
-  formatUntrustedToolText,
-  renderPromptTemplate,
-  UNTRUSTED_EXTERNAL_TRUST,
-} from "./input.js";
+export { assembleProviderInput, EMPTY_TOOL_RESULT_TEXT, formatUntrustedToolText, UNTRUSTED_EXTERNAL_TRUST } from "./input.js";
 export type {
   ExternalActivity,
   ExternalAskSupport,
@@ -317,6 +290,7 @@ export type {
 } from "./loop/index.js";
 export { defaultLoop } from "./loop/index.js";
 export { CredentialUnavailableError } from "./models/builtin.js";
+export { createModelCostCatalog } from "./models/cost-catalog.js";
 export type { InputCapOptions, TokenEstimator } from "./models/estimate.js";
 export {
   DEFAULT_INPUT_RESERVE_TOKENS,
@@ -329,8 +303,6 @@ export {
 } from "./models/estimate.js";
 export {
   mapProviderStopReason,
-  providerContentDelta,
-  providerContinuationRequired,
   providerDone,
   providerError,
   providerTextDelta,
@@ -342,12 +314,12 @@ export {
   toolCallFromArgumentsText,
 } from "./models/events.js";
 export type { ProviderRegistry, ProviderRegistryOptions } from "./models/providers.js";
-export { createProviderRegistry, createProviderResolver } from "./models/providers.js";
+export { createProviderRegistry } from "./models/providers.js";
 export { ModelRefError, parseModelRef } from "./models/ref.js";
 export type { ModelRegistry, ModelRegistryOptions } from "./models/registry.js";
 export { createModelRegistry } from "./models/registry.js";
 export type { DefaultRetryPolicyOptions } from "./models/retry.js";
-export { createDefaultRetryPolicy, isTransientErrorInfo, waitForRetry } from "./models/retry.js";
+export { createDefaultRetryPolicy, isTransientErrorInfo } from "./models/retry.js";
 // Node-only path helpers, exported from the root so an external context/files package can reuse
 // them instead of copying security-critical containment code. Importing them pulls node:fs/promises
 // into the root entry graph.
@@ -373,7 +345,7 @@ export {
   resolveContainedPathSync,
 } from "./node/contained-path.js";
 export { createPathTrustPolicy, isPathInside } from "./node/trust.js";
-export { createProviderTurnMetadata, readProviderHttpStatus } from "./observability.js";
+
 export type { SecretRedactor } from "./redaction.js";
 export {
   createSecretRedactor,
@@ -389,7 +361,7 @@ export {
 export type { DuplicateRegistrationOptions, DuplicateRegistrationPolicy } from "./registry-options.js";
 export type { LoadBinaryResourceOptions } from "./resources.js";
 export { loadBinaryResource, loadJsonResource, loadTextResource } from "./resources.js";
-export { isFlushableRunLedger } from "./run-ledger.js";
+
 export type { BudgetExhaustionAttribution, RunLimitTracker, RunLimitTrackerOptions } from "./run-limits.js";
 export {
   createRunLimitTracker,
@@ -398,7 +370,6 @@ export {
   RunLimitError,
   resolveCeilings,
   resolveRunLimits,
-  resolveSessionLimits,
 } from "./run-limits.js";
 export type { PermissionDecision, PermissionPolicy, PermissionRequest, TrustDecision, TrustPolicy, TrustRequest } from "./security.js";
 export {
@@ -407,7 +378,6 @@ export {
   checkPermission,
   createStaticPermissionPolicy,
   createStaticTrustPolicy,
-  denialToErrorInfo,
   isTrusted,
   PermissionDeniedError,
   TrustDeniedError,
@@ -437,13 +407,24 @@ export {
   summaryLinkFields,
   validateSessionAppendBatch,
 } from "./session-stores.js";
+export type {
+  CopySessionsOptions,
+  SessionCopyFailure,
+  SessionCopyProgress,
+  SessionCopyReport,
+  SessionCopyStatus,
+  SessionExportOptions,
+  SessionImportOptions,
+  SessionImportResult,
+  SessionTransferOptions,
+} from "./session-transfer.js";
+export { copySessions, exportSession, importSession } from "./session-transfer.js";
 export type { LoadedSkillSet, SkillCatalogOptions, SkillRenderContext, SkillsDisclosure } from "./skill-disclosure.js";
 export {
   createLoadedSkillSet,
   DEFAULT_MAX_SKILL_CATALOG_ENTRIES,
   DEFAULT_MAX_SKILL_DESCRIPTION_BYTES,
   DEFAULT_MAX_SKILL_INSTRUCTION_BYTES,
-  EMPTY_SKILL_DESCRIPTION,
   HARD_MAX_SKILL_INSTRUCTION_BYTES,
   resolveSkillsDisclosure,
 } from "./skill-disclosure.js";
@@ -453,20 +434,14 @@ export type {
   ResolveSkillLoadOptions,
 } from "./skill-load.js";
 export {
-  applyRestoredSkillBodies,
   createLoadSkillTool,
   DEFAULT_LOAD_SKILL_TOOL_NAME,
   HARD_MAX_PERSISTED_SKILL_BODY_TOTAL_BYTES,
-  isSkillLoadError,
   MAX_LOAD_SKILL_RESULT_BYTES,
   MAX_PERSISTED_SKILL_BODIES,
   MAX_PERSISTED_SKILL_BODY_BYTES,
   MAX_PERSISTED_SKILL_BODY_NAME_CHARS,
-  resolveSkillLoad,
   SKILL_LOAD_ERROR_CODE,
-  SkillLoadError,
-  snapshotLoadedSkillBodies,
-  validateLoadedSkillBodies,
 } from "./skill-load.js";
 export type { ResolveActiveSkillsOptions, SkillRegistryOptions } from "./skills.js";
 export { createSkillRegistry, resolveActiveSkills } from "./skills.js";
@@ -480,11 +455,11 @@ export {
   UnknownSlotOwnerError,
 } from "./slots/index.js";
 export type { SuspendedRunEntryData, SuspendedRunLoopRef } from "./suspended-run.js";
-export { loadSuspendedRunEntry, parseSuspendedRunEntry, pendingSuspensionOf, SUSPENDED_RUN_ENTRY_SCHEMA_VERSION } from "./suspended-run.js";
+export { loadSuspendedRunEntry, pendingSuspensionOf, SUSPENDED_RUN_ENTRY_SCHEMA_VERSION } from "./suspended-run.js";
 export type { ComposeSystemPromptOptions } from "./system-prompts.js";
 export { composeSystemPrompt, mergeSystemPromptConfig } from "./system-prompts.js";
 export type { ToolEffectErrorCode } from "./tool-effects.js";
-export { createMemoryToolEffectStore, ToolEffectError } from "./tool-effects.js";
+export { createMemoryToolEffectStore, ToolEffectError, toolEffectArgumentsHash } from "./tool-effects.js";
 export type {
   DispatchToolCallOptions,
   ToolArgumentValidation,

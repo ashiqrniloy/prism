@@ -1,4 +1,5 @@
-import type { ModelConfig, ModelProvider, ModelRef, ModelSpec } from "../contracts.js";
+import type { ModelConfig, ModelCost, ModelProvider, ModelRef, ModelSpec } from "../contracts.js";
+import { CATALOG_PRICE_WAIT_MS } from "../models/cost-catalog.js";
 import { parseModelRef } from "../models/ref.js";
 import { PackageLoadError } from "./errors.js";
 import { KERNEL_OWNER } from "./loader-types.js";
@@ -90,6 +91,30 @@ export function createProviderRegistry(
     return entry ? { ...entry, ...spec, provider: spec.provider } : spec;
   };
 
+  /**
+   * The cost the provider lists for `model`, for pricing only. The wait is bounded by time and not by the run's signal,
+   * because an aborted turn still owes its usage. A catalog that ran out of time once is not waited for again until it answers.
+   */
+  const late = new Set<string>();
+  const catalogCost = async (model: ModelConfig): Promise<ModelCost | undefined> => {
+    if (late.has(model.provider)) return undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const catalog = catalogOf(model.provider).finally(() => late.delete(model.provider));
+    const timeout = new Promise<readonly ModelConfig[]>((resolve) => {
+      timer = setTimeout(() => {
+        late.add(model.provider);
+        resolve([]);
+      }, CATALOG_PRICE_WAIT_MS);
+    });
+    try {
+      return (await Promise.race([catalog, timeout])).find((candidate) => candidate.model === model.model)?.cost;
+    } catch {
+      return undefined; // a `models()` that answers something other than a list
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   const removeOwner = (owner: string): void => {
     for (const [id, entry] of entries) if (entry.owner === owner) entries.delete(id);
   };
@@ -99,6 +124,7 @@ export function createProviderRegistry(
     resolveProvider,
     clientModel,
     describeModel,
+    catalogCost,
     removeOwner,
     get: (id: string): ModelProvider | undefined => entries.get(id)?.provider,
     list: () => [...entries.values()].map((entry) => ({ owner: entry.owner, provider: entry.provider })),

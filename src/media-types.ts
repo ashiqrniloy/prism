@@ -26,7 +26,26 @@ export interface SsrfPolicy {
    * `docs/multimodal-content.md` / `docs/host-security.md`.
    */
   readonly allowedCidrs?: readonly string[];
+  /**
+   * Optional CIDR deny-list (IPv4 + IPv6). A denied range always wins: it is checked before
+   * `allowedHostnames`, `allowedCidrs`, `denyPrivateHosts: false` and any loopback opt-in, on URL
+   * literals and on every resolved DNS candidate. An IPv4 range also covers the IPv6 forms that
+   * carry the address (mapped, NAT64, 6to4). An unparseable entry fails the check closed.
+   */
+  readonly deniedCidrs?: readonly string[];
 }
+
+/** Loopback and "this host" ranges, for `deniedCidrs`. */
+export const LOOPBACK_CIDRS: readonly string[] = Object.freeze(["127.0.0.0/8", "0.0.0.0/8", "::1/128", "::/128"]);
+
+/** Link-local ranges and the cloud metadata addresses outside them (Alibaba, AWS and Google over IPv6), for `deniedCidrs`. */
+export const METADATA_CIDRS: readonly string[] = Object.freeze([
+  "169.254.0.0/16",
+  "100.100.100.200/32",
+  "fe80::/10",
+  "fd00:ec2::/32",
+  "fd20:ce::254/128",
+]);
 
 export interface MediaHostAddress {
   readonly address: string;
@@ -50,6 +69,7 @@ export class MediaContentError extends Error {
     | "fetch_timeout"
     | "resource_required"
     | "mime_mismatch"
+    | "proxy"
     | "unsupported_url_scheme";
 
   constructor(code: MediaContentError["code"], message: string, options?: ErrorOptions) {
@@ -73,10 +93,17 @@ export function assertSsrfAllowedUrl(url: string, policy: SsrfPolicy = {}): void
     throw new MediaContentError("ssrf_denied", "Media URL must not embed credentials");
   }
 
+  if (hasEmptyLabel(parsed.hostname)) {
+    throw new MediaContentError("ssrf_denied", "Media URL host has an empty label");
+  }
+
   const hostname = normalizeHostname(parsed.hostname);
   // Parsed up front so a malformed policy entry always fails closed, even when another
   // allow-list short-circuits below. Membership only matters after the denied-name list.
   const cidrAllowed = isAllowedByCidr(hostname, policy.allowedCidrs);
+  if (isDeniedByCidr(hostname, policy.deniedCidrs)) {
+    throw new MediaContentError("ssrf_denied", `Media URL host ${hostname} is in a denied range`);
+  }
   if (policy.allowedHostnames?.length) {
     if (!policy.allowedHostnames.some((allowed) => hostname === normalizeHostname(allowed))) {
       throw new MediaContentError("ssrf_denied", `Media URL host ${hostname} is not allow-listed`);
@@ -112,6 +139,15 @@ export function normalizeHostname(value: string): string {
     .replace(/\.$/, "");
 }
 
+/**
+ * True for a host such as `evil.com..`, `a..b` or `.a`. No real host is written like this, but the URL parser accepts it
+ * and a resolver may drop the extra dot, so it would name a host that no rule for `evil.com` matches. One trailing dot
+ * is the absolute form of a name and is fine.
+ */
+export function hasEmptyLabel(hostname: string): boolean {
+  return hostname.replace(/\.$/, "").split(".").includes("");
+}
+
 export function isBlockedIp(hostname: string): boolean {
   const normalized = normalizeHostname(hostname);
   const family = isIP(normalized);
@@ -127,27 +163,73 @@ export function isBlockedIp(hostname: string): boolean {
  */
 export function isAllowedByCidr(hostname: string, allowedCidrs: readonly string[] | undefined): boolean {
   if (!allowedCidrs?.length) return false;
-  const ranges = allowedCidrs.map((entry) => {
+  const ranges = parseRanges(allowedCidrs);
+  const address = normalizeHostname(hostname);
+  const family = isIP(address);
+  if (family !== 4 && family !== 6) return false;
+  return inRanges(address, family, ranges);
+}
+
+/**
+ * Membership test for `SsrfPolicy.deniedCidrs`. Unlike the allow test it also looks at the IPv4
+ * address an IPv6 address carries (and at the mapped form of an IPv4 address), so a denied range
+ * cannot be reached by writing the same address in the other family. An IPv6 address that cannot
+ * be decoded counts as denied. Non-IP hostnames never match; a malformed entry throws `ssrf_denied`.
+ */
+export function isDeniedByCidr(hostname: string, deniedCidrs: readonly string[] | undefined): boolean {
+  if (!deniedCidrs?.length) return false;
+  const ranges = parseRanges(deniedCidrs);
+  const address = normalizeHostname(hostname);
+  const family = isIP(address);
+  if (family === 4) {
+    const mapped = ranges.filter((range) => range.bits === 128 && range.prefix >= 96);
+    return inRanges(address, 4, ranges) || inRanges(`::ffff:${address}`, 6, mapped);
+  }
+  if (family !== 6) return false;
+  const words = parseIpv6Words(address);
+  if (!words) return true;
+  const embedded = embeddedIpv4(words);
+  return inRanges(address, 6, ranges) || (embedded !== undefined && inRanges(embedded, 4, ranges));
+}
+
+/** One parsed `address/prefix` range. `bits` is 32 for IPv4 and 128 for IPv6. */
+export interface CidrRange {
+  readonly base: bigint;
+  readonly bits: number;
+  readonly prefix: number;
+}
+
+/** Parsed lists by identity. Only frozen lists are kept: a caller may still change any other array. */
+const parsedRanges = new WeakMap<readonly string[], readonly CidrRange[]>();
+
+function parseRanges(entries: readonly string[]): readonly CidrRange[] {
+  const known = parsedRanges.get(entries);
+  if (known) return known;
+  const ranges = entries.map((entry) => {
     const range = parseCidr(entry);
     if (!range) throw new MediaContentError("ssrf_denied", `SSRF policy CIDR '${entry}' is not a valid range`);
     return range;
   });
-  const address = normalizeHostname(hostname);
-  const family = isIP(address);
-  if (family !== 4 && family !== 6) return false;
+  if (Object.isFrozen(entries)) parsedRanges.set(entries, ranges);
+  return ranges;
+}
+
+function inRanges(address: string, family: 4 | 6, ranges: readonly CidrRange[]): boolean {
   const bits = family === 4 ? 32 : 128;
   const target = addressToBigInt(address, family);
   return ranges.some((range) => range.bits === bits && target >> BigInt(bits - range.prefix) === range.base >> BigInt(bits - range.prefix));
 }
 
-function parseCidr(value: string): { readonly base: bigint; readonly bits: number; readonly prefix: number } | undefined {
+/** Parse `address/prefix`; `undefined` when it is not a valid IPv4 or IPv6 range. */
+export function parseCidr(value: string): CidrRange | undefined {
   const [address, prefixText, ...rest] = value.split("/");
-  if (rest.length > 0 || address === undefined || prefixText === undefined) return undefined;
+  if (rest.length > 0 || address === undefined || prefixText === undefined || !/^\d{1,3}$/.test(prefixText)) return undefined;
   const family = isIP(normalizeHostname(address));
   if (family !== 4 && family !== 6) return undefined;
   const prefix = Number(prefixText);
   const bits = family === 4 ? 32 : 128;
-  if (!Number.isInteger(prefix) || prefix < 0 || prefix > bits) return undefined;
+  // `isIP` accepts a zone id (`fe80::1%eth0`), which has no numeric form here.
+  if (prefix > bits || (family === 6 && !parseIpv6Words(normalizeHostname(address)))) return undefined;
   return { base: addressToBigInt(normalizeHostname(address), family), bits, prefix };
 }
 

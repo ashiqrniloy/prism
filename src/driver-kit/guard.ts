@@ -1,3 +1,4 @@
+import { ignore } from "../util/ignore.js";
 import type { DriverBinary } from "./define.js";
 import type { AuthMode } from "./descriptor.js";
 import { DriverError } from "./errors.js";
@@ -175,8 +176,9 @@ export function createPolicyGuard(options: PolicyGuardOptions): PolicyGuard {
         if (entry !== undefined)
           seen.set(profile, { ...entry, record: { ...entry.record, auth: { signedIn: false, checkedAt: new Date().toISOString() } } });
         signedOut.add(profile);
-        // A failed write still leaves `signedOut` set, so this guard checks status on the next acquire.
-        const write = options.profiles.markSignedOut(profile).catch(() => undefined);
+        const write = options.profiles
+          .markSignedOut(profile)
+          .catch(ignore("a failed write still leaves signedOut set, so this guard checks status on the next acquire"));
         signingOut.set(profile, write);
         void write.finally(() => {
           if (signingOut.get(profile) === write) signingOut.delete(profile);

@@ -65,6 +65,7 @@ export function isRelayMcpFrame(value: unknown): value is RelayMcpFrame {
   return isRecord(value) && typeof value.status === "number" && typeof value.body === "string";
 }
 
+// Kept local, not imported from `../util/`: `relay_imports_only_relay_module` pins this module to no imports.
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

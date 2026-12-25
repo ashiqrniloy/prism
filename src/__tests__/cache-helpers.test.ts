@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
 import type { Message, ModelConfig } from "../index.js";
+import { mapCacheRetention } from "../provider-kit/cache-helpers.js";
 import {
   anthropicMessagesBody,
   applyCacheControl,
@@ -8,7 +9,6 @@ import {
   cacheHitRate,
   cacheSavings,
   cacheUsageReport,
-  mapCacheRetention,
   resolveBreakpoint,
   sanitizeCacheKey,
 } from "../provider-kit/index.js";

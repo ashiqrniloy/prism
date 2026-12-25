@@ -537,4 +537,48 @@ describe("routed-provider header precedence (plan 257 Task 16)", () => {
       authorization: "Bearer k",
     });
   });
+
+  it("count_tokens_makes_the_checks_generate_makes_and_no_response_callback", async () => {
+    const urls: string[] = [];
+    let responses = 0;
+    const provider = createRoutedProvider({
+      id: "counted",
+      baseUrl: "https://api.test.example/v1/",
+      apiKey: async () => "secret-key-12345",
+      require: { sessionId: true },
+      onResponse: () => {
+        responses += 1;
+        return undefined;
+      },
+      fetch: (async (url: string) => {
+        urls.push(url);
+        return Response.json({ total: 7 });
+      }) as unknown as typeof fetch,
+      routes: {
+        chat: {
+          format: "openai-chat",
+          path: "/c",
+          countTokens: {
+            path: "/count",
+            body: ({ messages }) => ({ messages: messages! }),
+            tokens: (body) => (body as { total: number }).total,
+          },
+        },
+        plain: { format: "openai-chat", path: "/p" },
+      },
+    });
+    const request = (route?: string): ProviderRequest => ({
+      model: { provider: "counted", model: "m", ...(route ? { compat: { route } } : {}) },
+      messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+    });
+    const options = { sessionId: "s" };
+    await assert.rejects(provider.countTokens!(request()), ProviderRequirementError, "no session id");
+    await assert.rejects(provider.countTokens!({ ...request("plain"), options }), /'plain'.*no token count endpoint/);
+    const aborted = AbortSignal.abort(new Error("stop"));
+    await assert.rejects(provider.countTokens!({ ...request(), options, signal: aborted }), /stop/);
+    assert.deepEqual(urls, []);
+    assert.deepEqual(await provider.countTokens!({ ...request(), options }), { inputTokens: 7 });
+    assert.deepEqual(urls, ["https://api.test.example/v1/count"]);
+    assert.equal(responses, 0);
+  });
 });

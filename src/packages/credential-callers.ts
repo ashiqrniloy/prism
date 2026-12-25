@@ -1,5 +1,6 @@
 import type { CredentialContext, ModelProvider, ProviderEvent, ProviderRequest, Secret } from "../contracts.js";
 import { CredentialRefNotWritableError, CredentialStoreUnavailableError } from "../credentials/errors.js";
+import { raceAbort } from "../provider-kit/abort-race.js";
 import type { SlotAssignments, SlotName, SlotRegistry } from "../slots/index.js";
 import type { CredentialCaller } from "./api.js";
 import type { CallerIdentity } from "./loader-types.js";
@@ -39,23 +40,44 @@ export function createCredentialAccess(ctx: CredentialAccessContext) {
   };
 
   // Providers keep their private token across request spreads. Tool contexts are keyed by identity.
+  const stampCaller = (request: ProviderRequest, caller: CallerIdentity) => {
+    const token = Object.freeze({});
+    const revoke = markCredentialCaller(token, caller);
+    return { request: Object.assign({ ...request }, { [REQUEST_CALLER]: token }) as ProviderRequest, revoke };
+  };
+
   const generateFor = (provider: ModelProvider, request: ProviderRequest, caller: CallerIdentity): AsyncIterable<ProviderEvent> => {
     if (!caller.sessionId && !caller.principal) return provider.generate(request);
     return (async function* () {
-      const token = Object.freeze({});
-      const revoke = markCredentialCaller(token, caller);
+      const stamped = stampCaller(request, caller);
       try {
-        yield* provider.generate(Object.assign({ ...request }, { [REQUEST_CALLER]: token }));
+        yield* provider.generate(stamped.request);
       } finally {
-        revoke();
+        stamped.revoke();
       }
     })();
+  };
+
+  // Raced here, so the token is revoked when the wait ends even if the provider ignores its signal.
+  const countTokensFor = async (
+    provider: ModelProvider,
+    request: ProviderRequest,
+    caller: CallerIdentity,
+  ): Promise<{ readonly inputTokens: number }> => {
+    const stamped = stampCaller(request, caller);
+    try {
+      return await raceAbort(provider.countTokens!(stamped.request), request.signal);
+    } finally {
+      stamped.revoke();
+    }
   };
 
   const callerContext = (caller?: CredentialCaller, owner?: string): CredentialContext => {
     const toolContext = caller && credentialCallers.get(caller);
     const token = !toolContext && caller ? (caller as { [REQUEST_CALLER]?: object })[REQUEST_CALLER] : undefined;
-    const context = toolContext?.signal?.aborted ? undefined : (toolContext ?? (token && credentialCallers.get(token)));
+    const found = toolContext ?? (token && credentialCallers.get(token));
+    // An aborted call may leave its provider or tool running: what it resolves from then on has no caller.
+    const context = found?.signal?.aborted ? undefined : found;
     return { ...(owner !== undefined ? { package: owner } : {}), ...context };
   };
 
@@ -90,7 +112,7 @@ export function createCredentialAccess(ctx: CredentialAccessContext) {
     await slot.delete(ref, callerContext(caller, owner));
   };
 
-  return { resolver, markCredentialCaller, generateFor, callerContext, resolve, write };
+  return { resolver, markCredentialCaller, generateFor, countTokensFor, callerContext, resolve, write };
 }
 
 export type CredentialAccess = ReturnType<typeof createCredentialAccess>;

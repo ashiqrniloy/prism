@@ -10,6 +10,7 @@ import {
   SESSION_APPEND_CONFLICT_CODE,
   SessionAppendConflictError,
 } from "../index.js";
+import { entriesInScope, sessionStoreCapabilities } from "../session-stores.js";
 import { assertCompactorConforms } from "../testing/compaction-conformance.js";
 import { assertRunLedgerConforms, runRunLedgerConformance } from "../testing/run-ledger-conformance.js";
 import { storeConformance } from "../testing/store-conformance.js";
@@ -82,12 +83,118 @@ void describe("store conformance helper", () => {
     await assert.rejects(() => storeConformance(createMemorySessionStore, { capabilities: [] }), /\[search\]/);
   });
 
+  it("tool_results_leg_skips_a_store_without_the_capability", async () => {
+    const without = () => {
+      const { putToolResult: _put, readToolResult: _read, ...store } = createMemorySessionStore();
+      return store;
+    };
+    assert.equal(sessionStoreCapabilities(without()).includes("toolResults"), false);
+    await storeConformance(without);
+  });
+
+  it("store_conformance_rejects_half_of_the_tool_results_capability", async () => {
+    const half = () => ({ ...createMemorySessionStore(), readToolResult: undefined });
+    assert.equal(sessionStoreCapabilities(half()).includes("toolResults"), false);
+    await assert.rejects(() => storeConformance(half), /\[capabilities\].*putToolResult and readToolResult/);
+    await assert.rejects(() => storeConformance(customStore, { capabilities: ["toolResults"] }), /\[capabilities\].*claims toolResults/);
+  });
+
+  it("tool_results_leg_fails_a_store_that_reads_across_sessions", async () => {
+    await assert.rejects(
+      () => storeConformance(() => looseResults((row, input) => row.ref === input.ref)),
+      /\[tool-results\].*another session/,
+    );
+  });
+
+  it("tool_results_leg_fails_a_store_that_ignores_the_owner_on_read", async () => {
+    await assert.rejects(
+      () => storeConformance(() => looseResults((row, input) => row.ref === input.ref && row.sessionId === input.sessionId)),
+      /\[tool-results\].*another owner/,
+    );
+  });
+
+  it("tool_results_leg_accepts_a_store_that_checks_every_owner_field_of_every_entry", async () => {
+    await storeConformance(() => scopedResults(entriesInScope));
+  });
+
+  for (const field of ["accountId", "userId"] as const) {
+    it(`tool_results_leg_fails_a_store_that_ignores_${field}`, async () => {
+      const inScope: ScopeCheck = (entries, scope) => entriesInScope(entries, { ...scope, [field]: undefined });
+      await assert.rejects(() => storeConformance(() => scopedResults(inScope)), new RegExp(`\\[tool-results\\].*${field}`));
+      await assert.rejects(
+        () => storeConformance(() => scopedResults(entriesInScope, inScope)),
+        new RegExp(`\\[tool-results\\].*${field}`),
+      );
+    });
+  }
+
+  it("tool_results_leg_fails_a_store_that_does_not_check_every_entry", async () => {
+    const checks: ScopeCheck[] = [
+      (entries, scope) => entriesInScope(entries.slice(0, 1), scope),
+      (entries, scope) => entriesInScope(entries.slice(-1), scope),
+      (entries, scope) => entries.some((entry) => entriesInScope([entry], scope)),
+    ];
+    for (const inScope of checks) {
+      await assert.rejects(() => storeConformance(() => scopedResults(inScope)), /\[tool-results\].*putToolResult.*two owners/);
+      await assert.rejects(
+        () => storeConformance(() => scopedResults(entriesInScope, inScope)),
+        /\[tool-results\].*readToolResult.*two owners/,
+      );
+    }
+  });
+
+  it("tool_results_leg_fails_a_store_that_overwrites_a_ref", async () => {
+    await assert.rejects(
+      () =>
+        storeConformance(() => {
+          const inner = createMemorySessionStore();
+          const seen = new Set<string>();
+          return {
+            ...inner,
+            async putToolResult(input) {
+              const key = `${input.sessionId}/${input.ref}`;
+              if (seen.has(key)) return;
+              await inner.putToolResult?.(input);
+              seen.add(key);
+            },
+          };
+        }),
+      /\[tool-results\].*second put/,
+    );
+  });
+
+  it("tool_results_leg_fails_a_store_that_keeps_results_after_delete", async () => {
+    await assert.rejects(
+      () =>
+        storeConformance(() => {
+          const inner = createMemorySessionStore();
+          const kept = new Map<string, string>();
+          return {
+            ...inner,
+            async putToolResult(input) {
+              await inner.putToolResult?.(input);
+              kept.set(`${input.sessionId}/${input.ref}`, input.body);
+            },
+            async readToolResult(input) {
+              const present = await inner.readToolResult?.(input);
+              if (present !== undefined) return present;
+              const entries = await inner.list(input.sessionId);
+              const visible = entries.length > 0 && entriesInScope(entries, input.ownership);
+              return visible ? kept.get(`${input.sessionId}/${input.ref}`) : undefined;
+            },
+          };
+        }),
+      /\[tool-results\].*deleted/,
+    );
+  });
+
   it("the testing root exports storeConformance and the old subpath is gone", async () => {
     const testing = await import("../testing/index.js");
     assert.equal(typeof testing.storeConformance, "function");
     assert.ok(testing.STORE_CONFORMANCE_STEPS.includes("restart"));
     assert.ok(testing.STORE_CONFORMANCE_STEPS.includes("package-state-log"));
     assert.ok(testing.STORE_CONFORMANCE_STEPS.includes("principal-isolation"));
+    assert.ok(testing.STORE_CONFORMANCE_STEPS.includes("tool-results"));
     const pkg = JSON.parse(readFileSync("package.json", "utf8"));
     assert.equal(pkg.exports["./testing/session-store-conformance"], undefined);
   });
@@ -258,6 +365,7 @@ function customStore(): SessionStore {
   const idempotencySeen = new Set<string>();
   return {
     async append(entry, options) {
+      options?.signal?.throwIfAborted();
       if (byId.has(entry.id)) throw new Error(`Duplicate session entry id: ${entry.id}`);
       if (options?.expectedParentId && !byId.has(options.expectedParentId)) {
         throw new SessionAppendConflictError({ code: SESSION_APPEND_CONFLICT_CODE, expectedParentId: options.expectedParentId });
@@ -300,6 +408,54 @@ function lenientStore(): SessionStore {
     },
     async list(sessionId) {
       return [...(bySession.get(sessionId) ?? [])];
+    },
+  };
+}
+
+interface StoredResult {
+  readonly ref: string;
+  readonly sessionId: string;
+  readonly body: string;
+}
+
+// A memory store whose tool-result read finds a row by `matches` alone and checks nothing else.
+function looseResults(matches: (row: StoredResult, input: { readonly ref: string; readonly sessionId: string }) => boolean): SessionStore {
+  const inner = createMemorySessionStore();
+  const rows: StoredResult[] = [];
+  return {
+    ...inner,
+    async putToolResult(input) {
+      await inner.putToolResult?.(input);
+      rows.push(input);
+    },
+    readToolResult: async (input) => rows.find((row) => matches(row, input))?.body,
+  };
+}
+
+type ScopeCheck = typeof entriesInScope;
+
+// A store whose tool results are correct but for the owner checks it is given.
+function scopedResults(putInScope: ScopeCheck, readInScope: ScopeCheck = putInScope): SessionStore {
+  const inner = createMemorySessionStore();
+  const bodies = new Map<string, Map<string, string>>();
+  const visible = async (sessionId: string, inScope: ScopeCheck, ownership: Parameters<ScopeCheck>[1]) => {
+    const entries = await inner.list(sessionId);
+    return entries.length > 0 && inScope(entries, ownership);
+  };
+  return {
+    ...inner,
+    async deleteSession(sessionId, scope) {
+      const deleted = (await inner.deleteSession?.(sessionId, scope)) ?? false;
+      if (deleted) bodies.delete(sessionId);
+      return deleted;
+    },
+    async putToolResult({ ref, sessionId, body, ownership }) {
+      const results = bodies.get(sessionId) ?? new Map<string, string>();
+      if (!(await visible(sessionId, putInScope, ownership)) || results.has(ref)) throw new Error("refused");
+      bodies.set(sessionId, results.set(ref, body));
+    },
+    async readToolResult({ ref, sessionId, ownership }) {
+      return (await visible(sessionId, readInScope, ownership)) ? bodies.get(sessionId)?.get(ref) : undefined;
     },
   };
 }

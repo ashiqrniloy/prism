@@ -4,6 +4,7 @@ import type {
   CredentialContext,
   JsonObject,
   ModelConfig,
+  ModelCost,
   ModelProvider,
   ModelSpec,
   ProviderEvent,
@@ -35,10 +36,10 @@ export interface LoadPackagesOptions {
   /** The kernel version `requires.prism` is checked against. Tests inject one. */
   readonly kernelVersion: string;
   /**
-   * The host's own contributions and overrides: collision checks for tools and skills, `disable`, and the
+   * The host's own contributions and overrides: collision checks for tools and skills, `disable`, pricing, and the
    * provider resolution `models.client` shares with sessions. Never mutated.
    */
-  readonly hostConfig?: Partial<Pick<AgentConfig, "model" | "tools" | "skills" | "retry" | "disable">>;
+  readonly hostConfig?: Partial<Pick<AgentConfig, "model" | "tools" | "skills" | "retry" | "disable" | "costCatalog">>;
   /** The agent's resolved ceilings (plan 239 Task 4): read-only to packages as `prism.ceilings`. Shipped defaults when absent. */
   readonly ceilings?: Readonly<ResolvedAgentCeilings>;
   /** Values resolved through `credentials.resolve`. Shared with the hook bus so its errors are redacted too. */
@@ -139,6 +140,11 @@ export interface LoadedPackages {
    * cannot reach this seam.
    */
   generateFor(provider: ModelProvider, request: ProviderRequest, caller: CallerIdentity): AsyncIterable<ProviderEvent>;
+  /**
+   * Kernel-internal seam: runs a provider's `countTokens` with the same caller token `generateFor` stamps, so the
+   * credential resolve sees the same caller. The wait ends, and the token is revoked, when `request.signal` aborts.
+   */
+  countTokensFor(provider: ModelProvider, request: ProviderRequest, caller: CallerIdentity): Promise<{ readonly inputTokens: number }>;
   /** Binds the final tool context for the duration of trusted execution. */
   markCredentialCaller(key: object, caller: CallerIdentity): () => void;
   /**
@@ -146,6 +152,11 @@ export interface LoadedPackages {
    * provider per agent. No entry, or no catalog, answers `spec` as given. Never called during `createAgent`.
    */
   describeModel(spec: ModelSpec): Promise<ModelSpec>;
+  /**
+   * Kernel-internal seam: the cost `model`'s provider lists for it, for pricing usage only. Bounded in time and never
+   * rejects: a slow or failing catalog answers `undefined`.
+   */
+  catalogCost(model: ModelConfig): Promise<ModelCost | undefined>;
   /** Kernel-internal seam: records a status note under the `kernel` owner on the `package.status` channel. */
   kernelNote(level: "info" | "warn", message: string): void;
   /** Commands packages registered, after `disable`. */

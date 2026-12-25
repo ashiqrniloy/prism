@@ -165,7 +165,10 @@ async function pipeStdin(stdin: RelayRuntime["stdin"], socket: import("node:net"
   } finally {
     if (signal.aborted) {
       if (typeof stdin.destroy === "function") stdin.destroy();
-      else void Promise.resolve(iterator.return?.()).catch(() => undefined);
+      else
+        void Promise.resolve(iterator.return?.()).catch(() => {
+          // Aborted: closing the stdin iterator is a best-effort teardown.
+        });
     } else {
       socket.end();
     }

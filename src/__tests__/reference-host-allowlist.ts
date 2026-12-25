@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
  */
 
 const KERNEL = "@arnilo/prism";
-const KERNEL_SUBPATHS = new Set(["manifest", "driver-kit"]);
+const KERNEL_SUBPATHS = new Set(["manifest", "driver-kit", "net"]);
 export const REJECT = new Set([
   "@arnilo/" + "prism-core",
   "@arnilo/prism-" + "coding-tools",

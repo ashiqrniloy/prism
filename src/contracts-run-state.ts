@@ -13,6 +13,7 @@ import type {
   SessionForkOptions,
   SessionLimitsStatus,
   SubscribeOptions,
+  ToolBudgetUsage,
   ToolCallContent,
   Usage,
 } from "./contracts-core.js";
@@ -59,6 +60,11 @@ export interface PendingDecision {
   readonly guardrailRule?: { readonly pack: string; readonly rule: string };
   /** Delegation chain, root-first; core-written, never client-supplied. */
   readonly attribution?: { readonly path: readonly string[] };
+  /**
+   * Hook owners (package names, or `"host"` for a host hook) that hold this call; kernel-set. No decision
+   * releases a held call: an allow only checks again, and a reject denies it.
+   */
+  readonly heldBy?: readonly string[];
 }
 
 /** Redacted safe-boundary descriptor; never contains tool arguments. */
@@ -202,6 +208,7 @@ export interface AgentRunState {
   readonly definitionRevision: string;
   readonly fingerprint: string;
   readonly runId: string;
+  readonly traceId?: string;
   readonly sessionId: string;
   readonly leafId?: string;
   readonly model?: ModelConfig;
@@ -277,6 +284,8 @@ export function toRunResultStatus(status: AgentRunStatus, stopReason?: AgentFini
 export interface RunResult {
   readonly sessionId: string;
   readonly runId: string;
+  /** The run's trace id: host-supplied, inherited through `chargeTo`, stored, or generated 32-hex. */
+  readonly traceId?: string;
   readonly status: RunResultStatus;
   /** Branch leaf after the run settles. */
   readonly leafId?: string;
@@ -297,6 +306,8 @@ export interface RunResult {
    * `run.failed` event carries (`limit` stays on {@link RunResult.limit}).
    */
   readonly attribution?: BudgetExhaustionAttribution;
+  /** Calls used of each budgeted tool; absent when the run had no budgeted tool. */
+  readonly toolBudgets?: readonly ToolBudgetUsage[];
   /** Present when `status` is `"failed"` or when a failed attempt still produced partial output. */
   readonly error?: ErrorInfo;
   /** String form of the abort reason when `status` is `"aborted"`. */

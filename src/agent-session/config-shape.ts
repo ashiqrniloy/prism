@@ -4,9 +4,11 @@
  * walked. Messages name keys and expected shapes, never values: a config can hold secrets.
  */
 import { assertCompactionTrigger, type CompactionTrigger } from "../contracts-core/compaction.js";
-import type { SessionLimits } from "../contracts-core/run-limits.js";
+import type { SessionLimits, ToolBudget } from "../contracts-core/run-limits.js";
 import { resolveCeilings, resolveRunLimits, resolveSessionLimits } from "../run-limits.js";
-import { resolveToolConcurrency } from "../tools.js";
+import { HARD_RUN_TOOL_NAMES, resolveToolConcurrency } from "../tools.js";
+import { assertTraceId } from "../trace-id.js";
+import { isRecord } from "../util/records.js";
 
 type Check = (value: unknown, path: string) => void;
 
@@ -19,10 +21,6 @@ function kindOf(value: unknown): string {
 
 function fail(path: string, expected: string, value: unknown): never {
   throw new TypeError(`${path} must be ${expected}; received ${kindOf(value)}`);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** Levenshtein distance, bounded to short key names. */
@@ -182,6 +180,8 @@ const LIMIT_KEYS: Readonly<Record<string, Check>> = Object.fromEntries(
     "maxCost",
     "maxContinuations",
     "maxToolTimeMs",
+    "maxHookTimeMs",
+    "maxToolResultBytes",
     "backgroundSettleMs",
     "bufferOutput",
     "maxRunStateBytes",
@@ -243,6 +243,20 @@ const packageConfig: Check = (value, path) => {
 
 const usageEstimation = oneOf("fallback", "off", "strict");
 
+const toolBudget = closedObject({ maxCallsPerRun: positiveInteger }, "{ maxCallsPerRun: number }");
+const toolBudgets: Check = (value, path) => {
+  if (!isRecord(value)) fail(path, "an object of tool name to { maxCallsPerRun: number }", value);
+  const names = Object.keys(value);
+  if (names.length > HARD_RUN_TOOL_NAMES) throw new TypeError(`${path} exceeds ${HARD_RUN_TOOL_NAMES} entries`);
+  for (const name of names) {
+    if (name.length === 0 || name.length > 256) throw new TypeError(`${path} tool names must be 1 to 256 characters`);
+    const at = `${path}["${name}"]`;
+    toolBudget(value[name], at);
+    // `closedObject` skips a missing key, and a budget without its number would bound nothing.
+    if ((value[name] as ToolBudget).maxCallsPerRun === undefined) positiveInteger(undefined, `${at}.maxCallsPerRun`);
+  }
+};
+
 /** Keys `AgentConfig` and `RunOptions` share, with the same shape. */
 const SHARED: Readonly<Record<string, Check>> = {
   model: modelRef,
@@ -256,6 +270,7 @@ const SHARED: Readonly<Record<string, Check>> = {
   compaction,
   retry,
   metadata: object,
+  traceId: any,
   redactor: instance,
   runLedger: instance,
   effectStore: instance,
@@ -273,8 +288,8 @@ const AGENT_CONFIG: Readonly<Record<string, Check>> = {
   instructions: string,
   sessionLimits: sessionLimitsCheck,
   tools: closedObject(
-    { add: toolDefinitions, validation: oneOf("schema", "off"), concurrency },
-    '{ add?: ToolDefinition[], validation?: "schema" | "off", concurrency?: number }',
+    { add: toolDefinitions, validation: oneOf("schema", "off"), concurrency, budgets: toolBudgets },
+    '{ add?: ToolDefinition[], validation?: "schema" | "off", concurrency?: number, budgets?: { [tool]: { maxCallsPerRun: number } } }',
   ),
   skills: closedObject(
     {
@@ -289,6 +304,10 @@ const AGENT_CONFIG: Readonly<Record<string, Check>> = {
     "{ dirs?: string[], add?: Skill[], disclosure?, catalog? }",
   ),
   usageEstimation,
+  models: closedObject(
+    { countTokens: oneOf("estimate", "native"), countTimeoutMs: positiveInteger },
+    '{ countTokens?: "estimate" | "native", countTimeoutMs?: number }',
+  ),
   durability: oneOf("suspension", "turn"),
   resourceLoader: instance,
   trust: instance,
@@ -315,7 +334,10 @@ const RUN_OPTIONS: Readonly<Record<string, Check>> = {
     if (value !== "suspend" && value !== "deny") fail(path, '"suspend" or "deny"', value);
   },
   validate: fn,
-  tools: closedObject({ only: stringArray, concurrency }, "{ only?: string[], concurrency?: number }"),
+  tools: closedObject(
+    { only: stringArray, concurrency, budgets: toolBudgets },
+    "{ only?: string[], concurrency?: number, budgets?: { [tool]: { maxCallsPerRun: number } } }",
+  ),
   skills: (value, path) => {
     if (value === false) return;
     if (!isRecord(value)) fail(path, "false or { only: string[] }", value);
@@ -374,7 +396,10 @@ export function assertAgentConfigShape(config: unknown): void {
 /** The same check for `RunOptions`; `stream()` and `resume()` pass `subscribe: true` to accept `SubscribeOptions` keys. */
 export function assertRunOptionsShape(options: unknown, subscribe = false): void {
   const value = root(options, "RunOptions");
-  if (value) checkKeys(value, "RunOptions", RUN_OPTIONS, subscribe ? SUBSCRIBE_KEYS : []);
+  if (value) {
+    checkKeys(value, "RunOptions", RUN_OPTIONS, subscribe ? SUBSCRIBE_KEYS : []);
+    assertTraceId(value.traceId);
+  }
 }
 
 /** The same check for `SessionOptions`. `store` keeps its removed-field message, checked by the caller first. */

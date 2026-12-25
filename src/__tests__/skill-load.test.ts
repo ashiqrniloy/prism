@@ -12,13 +12,12 @@ import {
   type Message,
   type ProviderRequest,
   providerDone,
-  resolveSkillLoad,
-  SkillLoadError,
   type ToolDefinition,
   toolCallContent,
 } from "../index.js";
 import { providerPackage } from "../provider-kit/index.js";
 import { skillPromptText } from "../skill-disclosure.js";
+import { resolveSkillLoad, SkillLoadError } from "../skill-load.js";
 
 describe("skill load", () => {
   it("resolveSkillLoad succeeds for active registry skill", () => {

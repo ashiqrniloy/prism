@@ -4,8 +4,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAgent, definePackage, type JsonValue, type RunController, type ToolDefinition } from "../../index.js";
+import { createDriverLoop } from "../define.js";
 import {
-  createDriverLoop,
   createProfiles,
   type DriverDescriptor,
   type DriverRequires,

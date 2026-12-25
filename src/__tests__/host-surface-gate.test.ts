@@ -16,8 +16,10 @@ const REPO = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const ROOT = process.env.PRISM_HOST_GATE_ROOT ?? REPO;
 
 const KERNEL = "@arnilo/prism";
-/** Kernel subpaths a host module may import. `manifest` is the public loader a bin uses to build an agent from a manifest; `driver-kit` is the driver contract a host adapter implements (roadmap §2.8 `serveTools`); `net` (SSRF-safe fetch, loopback checks) and `artifacts` (artifact and citation records) left the root for their own subpaths in plan 215 Task 26. `testing`, `provider-kit`, `node/*` and `src/*` are not host surface. */
-const PUBLIC_SUBPATHS = new Set(["manifest", "driver-kit", "net", "artifacts"]);
+/** Kernel subpaths a host module may import. `manifest` is the public loader a bin uses to build an agent from a manifest; `driver-kit` is the driver contract a host adapter implements (roadmap §2.8 `serveTools`); `net` (SSRF-safe fetch, loopback checks) and `artifacts` (artifact and citation records) left the root for their own subpaths in plan 215 Task 26. `util` holds the small shared helpers (`errorMessage`, `ignore`, …) packages import instead of copying (plan 267 Tasks 2, 4 and 6). `testing`, `provider-kit`, `node/*` and `src/*` are not host surface. */
+const PUBLIC_SUBPATHS = new Set(["manifest", "driver-kit", "net", "artifacts", "util"]);
+/** Single names a host module may import from a subpath that is otherwise closed to it: it must strip vendor data before it shows a stored message. */
+const PUBLIC_SUBPATH_NAMES: Readonly<Record<string, readonly string[]>> = { "provider-kit": ["messageWithoutWire"] };
 /**
  * 0.12 family subpaths retired into packages (plan 168 Tasks 6-7). A host library must
  * never reach them: the engine is `@arnilo/prism-extensions/workflows` and the timeline is `@arnilo/prism-extensions/observability`.
@@ -135,6 +137,7 @@ function scanHostSurface(root: string, allowed: Set<string>): Scan {
       } else if (spec.startsWith(`${KERNEL}/`)) {
         const sub = spec.slice(KERNEL.length + 1);
         if (sub.startsWith("src/")) scan.importViolations.push(`${where} imports a deep kernel path: ${spec}`);
+        else if (clause !== undefined && clauseNames(clause)?.every((name) => PUBLIC_SUBPATH_NAMES[sub]?.includes(name))) continue;
         else if (!PUBLIC_SUBPATHS.has(sub)) scan.importViolations.push(`${where} imports ${spec}, which is not a host-surface subpath`);
       } else if (spec.startsWith(".")) {
         const libRoot = join(root, "packages/hosts", mod.lib);

@@ -128,6 +128,12 @@ export interface ModelProvider {
   readonly auth?: readonly AuthMethod[];
   generate(request: ProviderRequest): AsyncIterable<ProviderEvent>;
   /**
+   * Optional input-token count from the provider's own counting endpoint, for the request `generate` would send. Used
+   * only by an agent with `models.countTokens: "native"`. Honor `request.signal`. A rejection means "not counted":
+   * the run goes on with the estimate.
+   */
+  countTokens?(request: ProviderRequest): Promise<{ readonly inputTokens: number }>;
+  /**
    * Optional model discovery behind `agent.models.list()`. Each model is the existing `ModelConfig` (id =
    * `model`, context window = `limits`). A provider without it contributes no models of its own.
    */
@@ -154,6 +160,8 @@ export type ProviderStopReason =
   | "tool_calls"
   | "max_output_tokens"
   | "content_filter"
+  /** The model declined to answer. The turn's tool calls are dropped and its message has `metadata.refusal: true`. */
+  | "refusal"
   | "abort"
   | "provider_error"
   | "unknown";

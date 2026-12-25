@@ -38,6 +38,7 @@ import { type AgentRuntime, OpenSessionRegistry, registerAgentRuntime, skillSour
 import { RuntimeAgentSession, type RuntimeSessionInternals } from "./session.js";
 import type { PackageSessionOpenOptions } from "../packages/api.js";
 
+import { ignore } from "../util/ignore.js";
 export { agentRuntime, tryAgentRuntime, type AgentRuntime } from "./runtime-registry.js";
 
 /** Test seam: the kernel version a package's `requires.prism` is checked against. */
@@ -394,8 +395,7 @@ export async function createAgentWith(input: AgentConfig, internals: CreateAgent
       disposing ??= (async () => {
         disposed = true;
         if (runtime) runtime.disposed = true;
-        // A reload in flight either commits first or unwinds itself once it sees `disposed`.
-        await reloading?.catch(() => undefined);
+        await reloading?.catch(ignore("a reload in flight either commits first or unwinds itself once it sees disposed"));
         // Abort first, so no tool runs after this point even if a loop ignores its signal.
         for (const session of [...openSessions]) session.abort(agentDisposedAbort());
         // Plan 255 Task 4: together, so dispose waits for the slowest session, not the sum.

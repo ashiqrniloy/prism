@@ -16,6 +16,7 @@ import type {
   JsonValue,
 } from "./contracts.js";
 import type { SecretRedactor } from "./redaction.js";
+import { utf8ByteLength } from "./util/text.js";
 
 export const MAX_GUARDRAIL_CONCURRENCY = 16;
 const MAX_REASON_BYTES = 4 * 1024;
@@ -199,7 +200,7 @@ function boundedMetadata(value: unknown, redactor: SecretRedactor | undefined): 
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   try {
     const json = JSON.stringify(redactor?.redact(value) ?? value);
-    if (!json || byteLength(json) > MAX_METADATA_BYTES) return { truncated: true };
+    if (!json || utf8ByteLength(json) > MAX_METADATA_BYTES) return { truncated: true };
     const parsed: unknown = JSON.parse(json);
     return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Readonly<Record<string, unknown>>) : undefined;
   } catch {
@@ -210,8 +211,4 @@ function boundedMetadata(value: unknown, redactor: SecretRedactor | undefined): 
 function boundText(value: string, limit: number): string {
   const bytes = new TextEncoder().encode(value);
   return bytes.length <= limit ? value : new TextDecoder().decode(bytes.subarray(0, limit));
-}
-
-function byteLength(value: string): number {
-  return new TextEncoder().encode(value).length;
 }

@@ -64,14 +64,23 @@ export function observeOnly(session: RuntimeAgentSession, event: AgentEvent): vo
   tryAgentRuntime(session.agent)?.emitAgentEvent?.(redacted);
 }
 
+function runIdOf(event: AgentEvent): string | undefined {
+  const runId = "runId" in event ? event.runId : undefined;
+  return typeof runId === "string" && runId.length > 0 ? runId : undefined;
+}
+
 export function dispatchEvent(session: RuntimeAgentSession, event: AgentEvent, redactor: SecretRedactor | undefined): void {
-  const redacted = redactAgentEvent(event, redactor);
+  const runId = runIdOf(event);
+  const run = session.runScope;
+  const sequenced =
+    runId !== undefined && run?.id === runId ? ({ ...event, seq: run.nextEventSeq++ } as AgentEvent) : event;
+  const redacted = redactAgentEvent(sequenced, redactor);
   for (const subscriber of session.subscribers) subscriber.push(redacted);
   observe(session, redacted);
   // Background work is agent-visible: a host watching `agent.subscribe()` sees it without a session stream.
   if (redacted.type.startsWith("background.")) tryAgentRuntime(session.agent)?.emitAgentEvent?.(redacted);
 
-  recordToLedger(session, event, redacted);
+  recordToLedger(session, sequenced, redacted);
 }
 
 /**
@@ -85,10 +94,13 @@ export function observe(session: RuntimeAgentSession, redacted: AgentEvent): voi
 export function recordToLedger(session: RuntimeAgentSession, event: AgentEvent, redacted: AgentEvent): void {
   const run = session.runScope;
   if (run?.ledger) {
+    const sequence = redacted.seq ?? event.seq;
     const record: AgentEventRecord = {
       id: randomId("event"),
       sessionId: event.sessionId ?? session.id,
       runId: event.runId,
+      traceId: run.traceId,
+      ...(sequence !== undefined ? { sequence } : {}),
       type: event.type,
       timestamp: new Date().toISOString(),
       event: redacted,
@@ -171,7 +183,7 @@ export async function drainSteers(session: RuntimeAgentSession, runId: string, s
       continue;
     }
     for (const survivor of steered) session.history.push(survivor);
-    for (const survivor of steered) await session.appendMessage(survivor, runId);
+    for (const survivor of steered) await session.appendMessage(survivor, runId, signal);
     kept.push(...steered);
   }
   return kept;

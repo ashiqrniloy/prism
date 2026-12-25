@@ -41,5 +41,8 @@ export class UnknownHookError extends Error {
   }
 }
 
+/** A handler took longer than its `timeoutMs` or the run's `limits.maxHookTimeMs`. */
+export const HOOK_TIMEOUT = "ERR_PRISM_HOOK_TIMEOUT";
+
 /** `tool.execute` is wrap-only: a handler that replaces the call's name or arguments is refused (plan 177 Task 2). */
 export const HOOK_EXECUTE_REWRITE = "ERR_PRISM_HOOK_EXECUTE_REWRITE";

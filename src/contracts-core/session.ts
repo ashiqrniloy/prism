@@ -86,6 +86,12 @@ export interface SessionStore {
    */
   listSessions?(query: SessionListQuery): Promise<PersistencePage<SessionSummary>>;
   /**
+   * Declares that `listSessions({ suspended: true })` filters by the session's pending-suspension tip
+   * marker, and summaries carry `suspended: true` for a suspended session. A store without the declaration
+   * answers `agent.sessions.list({ suspended: true })` with `UnsupportedStoreCapabilityError("listSuspended")`.
+   */
+  readonly listSuspended?: boolean;
+  /**
    * Optional store capability behind `agent.sessions.delete()`: removes every entry of the session and resolves
    * `true`, or resolves `false` (and removes nothing) when the session is absent or any entry is outside `scope`.
    */
@@ -103,6 +109,29 @@ export interface SessionStore {
    * `append` does. Batch entries are not tip-checked and carry no idempotency key. `session.fork()` uses it.
    */
   appendMany?(entries: readonly SessionEntry[], options?: SessionAppendManyOptions): Promise<void>;
+  /**
+   * Capability `toolResults`: a store has this method and `readToolResult`, or neither. Keeps `body`, an opaque
+   * string holding the full redacted result of one tool call, under `(sessionId, ref)` until the session is
+   * deleted. Rejects, and writes nothing, when the session is absent, any of its entries is outside `ownership`,
+   * or the pair is already taken. The caller makes the ref, `prism-result:` and 32 lowercase hex digits; a store
+   * that uses it in a path or a key must reject any other shape.
+   */
+  putToolResult?(input: {
+    readonly ref: string;
+    readonly sessionId: string;
+    readonly toolCallId: string;
+    readonly body: string;
+    readonly ownership?: OwnershipScope;
+  }): Promise<void>;
+  /**
+   * The body stored under `(sessionId, ref)`, whole. The ref can come from a model, so a malformed or unknown ref,
+   * another session's ref, and a session outside `ownership` all answer `undefined` alike.
+   */
+  readToolResult?(input: {
+    readonly ref: string;
+    readonly sessionId: string;
+    readonly ownership?: OwnershipScope;
+  }): Promise<string | undefined>;
 }
 
 export interface SessionAppendManyOptions {
@@ -168,6 +197,8 @@ export interface SessionLinkFilter {
 
 /** Bounded page request for `SessionStore.listSessions`. The scope is the agent's `ownership`. */
 export interface SessionListQuery extends PersistenceQuery, OwnershipScope, SessionLinkFilter {
+  /** With `true`, list only sessions whose branch tip is a pending suspension. */
+  readonly suspended?: boolean;
   readonly signal?: AbortSignal;
 }
 
@@ -190,13 +221,25 @@ export interface SessionSummary {
   readonly workflowRunId?: string;
   readonly delegationId?: string;
   readonly actor?: SessionActor;
+  /** Present and `true` when the session's branch tip is a pending suspension. */
+  readonly suspended?: true;
 }
 
 export const DEFAULT_SESSION_LIST_LIMIT = 20;
 export const HARD_MAX_SESSION_LIST_LIMIT = 100;
 
-/** The optional `agent.sessions` methods a store implements, plus the declared `tipCheck` append guard. */
-export type SessionStoreCapability = "listSessions" | "deleteSession" | "searchSessions" | "tipCheck" | "appendMany";
+/**
+ * The optional `agent.sessions` methods a store implements, the declared `tipCheck` and `listSuspended` flags, and
+ * `toolResults` for a store with both `putToolResult` and `readToolResult`.
+ */
+export type SessionStoreCapability =
+  | "listSessions"
+  | "deleteSession"
+  | "searchSessions"
+  | "tipCheck"
+  | "appendMany"
+  | "listSuspended"
+  | "toolResults";
 
 /** `ErrorInfo.code` of a run that failed because another writer moved the session's tip (plan 230 Task 2). */
 export const SESSION_CONFLICT_CODE = "session_conflict" as const;
@@ -501,6 +544,32 @@ export function isSessionNotFound(error: unknown): error is SessionNotFoundError
   return error instanceof Error && (error as { code?: unknown }).code === SESSION_NOT_FOUND_CODE;
 }
 
+/** Stable error codes carried by `SessionImportError`. */
+export type SessionImportErrorCode = "session_exists" | "invalid_entries" | "ownership_scope" | "partial_write";
+
+/** Details carried by `SessionImportError`; never entry content or credentials. */
+export interface SessionImportErrorDetails {
+  readonly sessionId?: string;
+  /** Last entry id persisted before a non-atomic (`append` fallback) import failed. */
+  readonly lastWrittenId?: string;
+  readonly cause?: unknown;
+}
+
+/** Thrown when `importSession` cannot import a session (existing session, invalid batch, scope, or partial write). */
+export class SessionImportError extends Error {
+  readonly code: SessionImportErrorCode;
+  readonly sessionId?: string;
+  readonly lastWrittenId?: string;
+
+  constructor(code: SessionImportErrorCode, message: string, details: SessionImportErrorDetails = {}) {
+    super(message, details.cause === undefined ? undefined : { cause: details.cause });
+    this.name = "SessionImportError";
+    this.code = code;
+    this.sessionId = details.sessionId;
+    this.lastWrittenId = details.lastWrittenId;
+  }
+}
+
 export const SESSION_BRANCH_READ_LIMIT_CODE = "branch_read_limit" as const;
 
 /**
@@ -617,6 +686,12 @@ export interface SessionAppendOptions {
    * tip append. Ignored without `expectedParentId`, and by stores that do not declare `tipCheck`.
    */
   readonly tip?: boolean;
+  /**
+   * Checked before the write: when it is aborted, `append` rejects with the signal's reason. Once the write
+   * is sent it finishes and the signal is ignored, so a rejection with the reason means nothing was written.
+   * A store never retries an append.
+   */
+  readonly signal?: AbortSignal;
 }
 
 /**

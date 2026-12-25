@@ -1,5 +1,6 @@
 import type { Readable, Writable } from "node:stream";
 import type { JsonValue } from "../../contracts.js";
+import { ignore } from "../../util/ignore.js";
 import { type JsonlItem, readJsonl } from "./jsonl.js";
 import { createStdinWriter } from "./stdin.js";
 
@@ -138,7 +139,7 @@ export function createJsonRpcPeer(options: JsonRpcPeerOptions): JsonRpcPeer {
       pending.clear();
     }
   })();
-  closed.catch(() => undefined);
+  closed.catch(ignore("unhandled-rejection guard: callers await closed themselves"));
 
   return {
     closed,

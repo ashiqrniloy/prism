@@ -12,14 +12,16 @@ import type {
   RunLimitCounters,
   SessionLimitsEntryData,
   StickyDecision,
+  ToolBudgetUsage,
   ToolCallContent,
 } from "./contracts.js";
 import { AgentLoopStateError, AgentRunStateError } from "./contracts.js";
 import type { SecretRedactor } from "./redaction.js";
 import type { DurableRunStateOptions, RunStateCell, RunStateCellRecord } from "./run-state-cell.js";
 import { type LoadedSkillBodiesEntry, MAX_PERSISTED_SKILL_BODY_BYTES, validateLoadedSkillBodies } from "./skill-load.js";
-import { ceilingsOf, isToolRoundDigestWindow, parseSessionLimitsData } from "./run-limits.js";
+import { ceilingsOf, isToolBudgetUsage, isToolRoundDigestWindow, parseSessionLimitsData } from "./run-limits.js";
 import { HARD_RUN_TOOL_NAMES } from "./tools.js";
+import { isValidTraceId } from "./trace-id.js";
 
 export const AGENT_RUN_STATE_SCHEMA_VERSION = 1 as const;
 export const DEFAULT_MAX_AGENT_RUN_STATE_BYTES = 256 * 1024;
@@ -34,6 +36,8 @@ export interface PendingToolCall {
   readonly approvalId: string;
   /** Decision persisted by a partial batch; applied when the run finally resumes. */
   readonly decision?: Decision;
+  /** Owners whose `{ hold }` staged this call. A resumed allow then only fires `tool.call` again. */
+  readonly heldBy?: readonly string[];
 }
 
 export interface StoredAgentRunState extends AgentRunState {
@@ -75,6 +79,10 @@ export interface StoredAgentRunState extends AgentRunState {
    * first. Hashes only. Absent on states saved before Task 9 and on runs with no settled round.
    */
   readonly toolRoundDigests?: readonly string[];
+  /** Per-tool budget counts of the run with the cap each had, so a resume can narrow a budget but not widen it. */
+  readonly toolBudgets?: readonly ToolBudgetUsage[];
+  /** Last live event sequence assigned for this run; resumes continue after it. */
+  readonly lastEventSeq?: number;
 }
 
 /** Session-state caps (plan 015 Task 4): bounded names charged against the run-state byte budget. */
@@ -218,6 +226,8 @@ export function publicState(state: StoredAgentRunState): AgentRunState {
     stopReason: _stopReason,
     sessionLimits: _sessionLimits,
     toolRoundDigests: _toolRoundDigests,
+    toolBudgets: _toolBudgets,
+    lastEventSeq: _lastEventSeq,
     ...publicValue
   } = state;
   return publicValue;
@@ -227,6 +237,7 @@ export function initialAgentRunState(input: {
   readonly agent: Agent;
   readonly options: DurableRunStateOptions;
   readonly runId: string;
+  readonly traceId?: string;
   readonly sessionId: string;
   readonly leafId?: string;
   readonly model: ModelConfig | undefined;
@@ -250,6 +261,7 @@ export function initialAgentRunState(input: {
     definitionRevision: input.options.definitionRevision,
     fingerprint: agentFingerprint(input.agent, input.options.definitionRevision),
     runId: input.runId,
+    ...(input.traceId !== undefined ? { traceId: input.traceId } : {}),
     sessionId: input.sessionId,
     ...(input.leafId ? { leafId: input.leafId } : {}),
     model: input.model,
@@ -314,6 +326,7 @@ export function parseAgentRunState(
   // Plan 255 Task 3: a corrupt counter or deadline fails here, before a resume claims the session or
   // spends the suspension, never later inside `RunLimitTracker`.
   if (!isRunCounters(state.counters)) throw new AgentRunStateError("Malformed agent run counters");
+  if (state.traceId !== undefined && !isValidTraceId(state.traceId)) throw new AgentRunStateError("Malformed agent run traceId");
   if (state.deadlineAt !== undefined && (typeof state.deadlineAt !== "string" || !Number.isFinite(Date.parse(state.deadlineAt)))) {
     throw new AgentRunStateError("Malformed agent run deadline");
   }
@@ -391,6 +404,12 @@ export function parseAgentRunState(
   }
   if (state.toolRoundDigests !== undefined && !isToolRoundDigestWindow(state.toolRoundDigests)) {
     throw new AgentRunStateError("Malformed agent run tool-round window");
+  }
+  if (state.toolBudgets !== undefined && !isToolBudgetUsage(state.toolBudgets)) {
+    throw new AgentRunStateError("Malformed agent run tool budgets");
+  }
+  if (state.lastEventSeq !== undefined && (!Number.isSafeInteger(state.lastEventSeq) || state.lastEventSeq < 0)) {
+    throw new AgentRunStateError("Malformed agent run event sequence");
   }
   // Load bounds against the ceiling, not the save bound: `limits.maxRunStateBytes` is a save-side policy
   // knob, while the load-side bound is only a DoS ceiling. States saved with a raised save bound must

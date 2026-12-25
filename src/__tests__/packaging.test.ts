@@ -171,6 +171,7 @@ describe("packaging guard", () => {
             "host-builder/data/api.json",
             "host-builder/data/errors.json",
             "host-builder/data/examples.json",
+            "host-builder/data/retired-names.json",
             "host-builder/data/examples/define-package.ts",
             "host-builder/bin/prism-host-builder.ts",
             "host-builder/skills/prism-host-builder/SKILL.md",
@@ -217,13 +218,17 @@ describe("packaging guard", () => {
           assert.ok(files.includes("templates/README.md"), `${pkg.name} missing templates README`);
         });
 
-        it("packed_kernel_ships_only_package_and_provider_templates", () => {
+        it("packed_kernel_ships_host_templates", () => {
           const files = getPackList(pkg.dir, pkg.name);
           assert.ok(files.includes("templates/provider/package.json.tmpl"), `${pkg.name} missing templates/provider`);
           const trees = new Set(
             files.filter((file) => file.startsWith("templates/") && file.split("/").length > 2).map((file) => file.split("/")[1]),
           );
-          assert.deepEqual([...trees].sort(), ["package", "provider"], `${pkg.name} ships unexpected template trees`);
+          assert.deepEqual(
+            [...trees].sort(),
+            ["deploy", "host-cli", "host-server", "host-slack", "host-worker", "package", "provider"],
+            `${pkg.name} ships unexpected template trees`,
+          );
         });
       }
 
@@ -312,10 +317,20 @@ describe("packaging guard", () => {
       Object.keys(exportsMap)
         .filter((key) => key === "./channels" || key.startsWith("./channels/"))
         .sort(),
-      ["./channels", "./channels/discord", "./channels/signal", "./channels/slack", "./channels/telegram"],
+      [
+        "./channels",
+        "./channels/discord",
+        "./channels/email",
+        "./channels/google-chat",
+        "./channels/signal",
+        "./channels/slack",
+        "./channels/teams",
+        "./channels/telegram",
+        "./channels/twilio",
+      ],
     );
     assert.ok((manifest.peerDependencies as Record<string, string>)["@arnilo/prism"]);
-    assert.deepEqual(Object.keys(manifest.dependencies ?? {}), ["@arnilo/prism-extensions"]);
+    assert.deepEqual(Object.keys(manifest.dependencies ?? {}).sort(), ["@arnilo/prism-extensions", "postal-mime"]);
     const files = getPackList("packages/hosts", "@arnilo/prism-hosts");
     for (const required of [
       "channels/src/index.ts",
@@ -324,6 +339,14 @@ describe("packaging guard", () => {
       "channels/src/slack.ts",
       "channels/src/discord.ts",
       "channels/src/discord-gateway.ts",
+      "channels/src/teams/index.ts",
+      "channels/src/teams/adapter.ts",
+      "channels/src/google-chat/index.ts",
+      "channels/src/google-chat/adapter.ts",
+      "channels/src/twilio/index.ts",
+      "channels/src/twilio/adapter.ts",
+      "channels/src/email/index.ts",
+      "channels/src/email/adapter.ts",
     ]) {
       assert.ok(files.includes(required), `channels pack missing ${required}`);
     }
@@ -351,6 +374,54 @@ describe("packaging guard", () => {
         `${file} must not load another adapter or Unix sockets`,
       );
     }
+    const adapterDirs = ["teams", "google-chat", "twilio", "email"];
+    for (const dir of adapterDirs) {
+      const others = ["slack", "discord", "signal", "telegram", ...adapterDirs].filter((name) => name !== dir).join("|");
+      // Twilio sends its reply commands through Signal's formatter (`signal-wire.ts`), which opens no socket.
+      const foreign = new RegExp(`\\.\\./(?:${others})(?:\\.js|/|-(?!wire\\.js))`);
+      for (const file of files.filter((name) => name.startsWith(`channels/src/${dir}/`))) {
+        const source = readFileSync(join(repoRoot, "packages/hosts", file), "utf8");
+        assert.equal(foreign.test(source), false, `${file} must not load another adapter`);
+        // Only the email transport speaks a raw socket protocol; the others send through `pinnedFetch`.
+        if (file !== "channels/src/email/smtp.ts") {
+          assert.equal(source.includes("node:net"), false, `${file} must not open raw sockets`);
+          assert.equal(source.includes("postal-mime") && dir !== "email", false, `${file} must not load the mail parser`);
+        }
+      }
+    }
+    const root = readFileSync(join(repoRoot, "packages/hosts/channels/src/index.ts"), "utf8");
+    for (const dir of adapterDirs) assert.equal(root.includes(`./${dir}/`), false, `the channels root must not load the ${dir} adapter`);
+  });
+
+  it("hosts reducer publishes its browser-safe source and README without optional peers", () => {
+    const manifest = readPkg("packages/hosts");
+    assert.equal((manifest.exports as Record<string, string>)["./reducer"], "./reducer/src/index.ts");
+    const files = getPackList("packages/hosts", "@arnilo/prism-hosts");
+    for (const required of ["reducer/src/index.ts", "reducer/src/reduce.ts", "reducer/src/types.ts", "reducer/README.md"]) {
+      assert.ok(files.includes(required), `reducer pack missing ${required}`);
+    }
+    assert.equal(
+      files.some((file) => file.startsWith("reducer/src/__tests__/")),
+      false,
+      "reducer tarball must not ship tests",
+    );
+    const source = readFileSync(join(repoRoot, "packages/hosts/reducer/src/reduce.ts"), "utf8");
+    assert.match(source, /import type \{[^}]+\} from "@arnilo\/prism";/);
+    assert.doesNotMatch(source, /import \{[^}]+\} from "@arnilo\/prism";/);
+  });
+
+  it("extensions schedules publishes its source and README without tests or a cron dependency", () => {
+    const manifest = readPkg("packages/extensions");
+    assert.equal((manifest.exports as Record<string, string>)["./schedules"], "./schedules/src/index.ts");
+    const files = getPackList("packages/extensions", "@arnilo/prism-extensions").filter((file) => file.startsWith("schedules/"));
+    assert.deepEqual(files.sort(), [
+      "schedules/README.md",
+      "schedules/src/config.ts",
+      "schedules/src/cron.ts",
+      "schedules/src/index.ts",
+      "schedules/src/runner.ts",
+    ]);
+    assert.equal(manifest.dependencies, undefined, "the extensions bundle installs nothing");
   });
 
   it("tools-browser publishes the browser source surface and the web-tools workspace is gone", () => {
@@ -835,7 +906,7 @@ describe("packaging guard", () => {
   });
 
   it("plan 054 Task 7: every retired name has legacy-registry metadata and a successor/recipe anchor", () => {
-    const evidence = readFileSync(join(repoRoot, "docs/_evidence/phase54-package-map.md"), "utf8");
+    const evidence = readFileSync(join(repoRoot, "docs/_evidence/package-map.md"), "utf8");
     const guide = readFileSync(join(repoRoot, "docs/history/migrate-to-0.4.md"), "utf8");
     const section = evidence.split("## 8. Legacy Registry Plan & Deprecation Commands (55 Packages)")[1];
     assert.ok(section, "evidence carries the legacy registry command block");

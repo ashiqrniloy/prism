@@ -1,10 +1,10 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { createServer, type RequestListener, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, createServer as createTcpServer } from "node:net";
 import { MediaContentError } from "../content.js";
-import { isBlockedIp } from "../media-types.js";
-import { boundResponse, pinnedFetch, requestPinned, resolvePinnedAddress } from "../pinned-fetch.js";
+import { isBlockedIp, isDeniedByCidr } from "../media-types.js";
+import { boundResponse, pinnedFetch, raceAbort, requestPinned, resolvePinnedAddress } from "../pinned-fetch.js";
 
 function listen(handler: RequestListener): Promise<{ origin: string; server: Server }> {
   return new Promise((resolve) => {
@@ -291,5 +291,260 @@ describe("SSRF guard: IPv6 addresses that embed IPv4 (plan 257 Task 15)", () => 
     assert.equal(isBlockedIp("::ffff:127.0.0.1"), true);
     // Teredo is not decoded.
     assert.equal(isBlockedIp("2001:0:4136:e378:8000:63bf:3fff:fdd2"), false);
+  });
+});
+
+describe("pinned fetch: denied ranges", () => {
+  const resolvesTo = (address: string) => async () => [{ address, family: address.includes(":") ? (6 as const) : (4 as const) }];
+  const deniedCidrs = ["93.184.216.0/24"];
+
+  it("denied_cidr_refuses_a_resolved_public_address", async () => {
+    const url = new URL("https://api.example/");
+    for (const address of ["93.184.216.34", "::ffff:93.184.216.34", "64:ff9b::93.184.216.34", "2002:5db8:d822::1"]) {
+      await assert.rejects(pinnedFetch(url, undefined, { resolver: resolvesTo(address), ssrf: { deniedCidrs } }), ssrfDenied, address);
+    }
+    // Without the denied range the same answer is accepted.
+    const pinned = await resolvePinnedAddress(url, resolvesTo("93.184.216.34"), undefined, false, undefined);
+    assert.equal(pinned.address, "93.184.216.34");
+  });
+
+  it("denied_beats_every_allow_rule_on_literals_and_on_answers", async () => {
+    const url = new URL("https://api.example/");
+    for (const allow of [
+      { allowedHostnames: ["api.example", "93.184.216.34"] },
+      { allowedCidrs: ["93.184.216.34/32"] },
+      { denyPrivateHosts: false },
+    ]) {
+      const ssrf = { ...allow, deniedCidrs };
+      await assert.rejects(resolvePinnedAddress(url, resolvesTo("93.184.216.34"), undefined, false, ssrf), ssrfDenied);
+      await assert.rejects(pinnedFetch(new URL("https://93.184.216.34/"), undefined, { ssrf }), ssrfDenied);
+      await assert.rejects(pinnedFetch(new URL("https://[::ffff:93.184.216.34]/"), undefined, { ssrf }), ssrfDenied);
+    }
+  });
+
+  it("denied_beats_the_loopback_opt_in", async () => {
+    const { origin, server } = await listen((_request, response) => response.end("ok"));
+    try {
+      const ssrf = { deniedCidrs: ["127.0.0.0/8"] };
+      await assert.rejects(pinnedFetch(new URL(origin), undefined, { allowLoopback: true, ssrf }), ssrfDenied);
+      await assert.rejects(
+        pinnedFetch(localUrl(origin, "/"), undefined, { allowLoopback: true, ssrf, resolver: resolvesTo("127.0.0.1") }),
+        ssrfDenied,
+      );
+    } finally {
+      server.close();
+    }
+  });
+
+  it("a_mapped_ipv6_range_also_denies_the_ipv4_address", () => {
+    assert.equal(isDeniedByCidr("93.184.216.34", ["::ffff:93.184.216.0/120"]), true);
+    assert.equal(isDeniedByCidr("93.184.217.34", ["::ffff:93.184.216.0/120"]), false);
+    // A plain IPv6 range says nothing about IPv4.
+    assert.equal(isDeniedByCidr("93.184.216.34", ["::/0"]), false);
+  });
+
+  it("an_unparseable_range_fails_closed_in_either_list", async () => {
+    // `10.0.0.0/` used to be read as /0, which opened every address in an allow list.
+    for (const entry of ["10.0.0.0/33", "10.0.0.0", "10.0.0.0/", "10.0.0.0/ 8", "10.0.0.0/1e1", "nonsense/8", ""]) {
+      for (const ssrf of [{ deniedCidrs: [entry] }, { allowedCidrs: [entry] }]) {
+        await assert.rejects(
+          resolvePinnedAddress(new URL("https://api.example/"), resolvesTo("10.0.0.5"), undefined, false, ssrf),
+          ssrfDenied,
+          `${Object.keys(ssrf)[0]} ${JSON.stringify(entry)}`,
+        );
+      }
+    }
+  });
+
+  it("a_changed_list_is_read_again", () => {
+    const list = ["10.0.0.0/8"];
+    assert.equal(isDeniedByCidr("93.184.216.34", list), false);
+    list.push("93.184.216.0/24");
+    assert.equal(isDeniedByCidr("93.184.216.34", list), true);
+  });
+});
+
+describe("pinned fetch: connection pool", () => {
+  it("pinned_address_is_part_of_the_pool_key", async () => {
+    // Two servers on the same port: a pooled socket to the first must not answer a request pinned to the second.
+    const first = createServer((_request, response) => response.end("first"));
+    await new Promise<void>((resolve) => first.listen(0, "127.0.0.1", resolve));
+    const { port } = first.address() as AddressInfo;
+    const second = createServer((_request, response) => response.end("second"));
+    await new Promise<void>((resolve) => second.listen(port, "127.0.0.2", resolve));
+    try {
+      const url = new URL(`http://one.test:${port}/`);
+      const get = async (address: string) => (await requestPinned(url, { address, family: 4 }, undefined)).text();
+      assert.deepEqual([await get("127.0.0.2"), await get("127.0.0.1"), await get("127.0.0.2")], ["second", "first", "second"]);
+    } finally {
+      for (const server of [first, second]) {
+        server.closeAllConnections();
+        server.close();
+      }
+    }
+  });
+
+  it("the_host_header_is_the_url_authority", async () => {
+    const { origin, server } = await listen((request, response) => response.end(request.headers.host));
+    try {
+      const { port } = new URL(origin);
+      const address = { address: "127.0.0.1", family: 4 as const };
+      const response = await requestPinned(new URL(`http://one.test:${port}/`), address, { headers: { Host: "evil.test" } });
+      assert.equal(await response.text(), `one.test:${port}`);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+describe("pinned fetch: unusual answers", () => {
+  /** Answers every connection with `reply`, byte for byte. */
+  async function rawAnswer<T>(reply: string, use: (url: URL) => Promise<T>): Promise<T> {
+    const server = createTcpServer((socket) => {
+      socket.on("error", () => socket.destroy());
+      socket.once("data", () => socket.end(reply, "latin1"));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      return await use(new URL(`http://one.test:${(server.address() as AddressInfo).port}/`));
+    } finally {
+      server.close();
+    }
+  }
+  const address = { address: "127.0.0.1", family: 4 as const };
+  const signal = () => AbortSignal.timeout(2_000);
+
+  it("a_status_that_no_response_can_carry_fails_the_request", async () => {
+    for (const status of [600, 999]) {
+      await assert.rejects(
+        rawAnswer(`HTTP/1.1 ${status} Denied\r\nContent-Length: 2\r\n\r\nok`, (url) =>
+          requestPinned(url, address, { signal: signal() }, "Web fetch"),
+        ),
+        (error: unknown) => {
+          assert.ok(error instanceof MediaContentError, String(error));
+          assert.equal(error.code, "fetch_failed");
+          assert.equal(error.message, `Web fetch answer has an invalid status ${status}`);
+          return true;
+        },
+      );
+    }
+  });
+
+  it("an_unrequested_protocol_switch_fails_the_request", async () => {
+    for (const headers of ["", "Connection: Upgrade\r\nUpgrade: websocket\r\n"]) {
+      await assert.rejects(
+        rawAnswer(`HTTP/1.1 101 Switching Protocols\r\n${headers}\r\n`, (url) => requestPinned(url, address, { signal: signal() })),
+        /^MediaContentError: Request answer has an invalid status 101$/,
+      );
+    }
+  });
+
+  it("an_answer_that_only_advertises_an_upgrade_is_read", async () => {
+    const reply = "HTTP/1.1 200 OK\r\nUpgrade: h2,h2c\r\nConnection: Upgrade\r\nContent-Length: 2\r\n\r\nok";
+    assert.equal(await rawAnswer(reply, async (url) => (await requestPinned(url, address, { signal: signal() })).text()), "ok");
+  });
+
+  it("a_205_answer_has_no_body", async () => {
+    const response = await rawAnswer("HTTP/1.1 205 Reset Content\r\nContent-Length: 2\r\n\r\nok", (url) =>
+      requestPinned(url, address, { signal: signal() }),
+    );
+    assert.equal(response.status, 205);
+    assert.equal(response.body, null);
+  });
+
+  it("a_reason_phrase_that_no_response_can_carry_fails_the_request", async () => {
+    // Runtimes differ in whether they read this phrase. Neither a crash nor a hang is an answer.
+    const outcome = await rawAnswer("HTTP/1.1 200 a\x01b\r\nContent-Length: 2\r\n\r\nok", (url) =>
+      requestPinned(url, address, { signal: signal() }).then(
+        (response) => response.status,
+        (error: unknown) => (error as Error).name,
+      ),
+    );
+    assert.notEqual(outcome, "TimeoutError");
+  });
+});
+
+describe("pinned fetch: a signal that outlives the request", () => {
+  const address = { address: "127.0.0.1", family: 4 as const };
+
+  /** Runs `use` with a signal shared by several requests, and returns how many abort listeners are left on it. */
+  async function listenersLeft(use: (url: URL, signal: AbortSignal) => Promise<unknown>): Promise<number> {
+    const { origin, server } = await listen((request, response) => {
+      if (request.url === "/cut") return void request.socket.destroy();
+      const status = Number(request.url?.slice(1));
+      if (status) response.writeHead(status);
+      if (request.url === "/slow") response.write("first");
+      else response.end(status ? undefined : "ok");
+    });
+    const { signal } = new AbortController();
+    const open = new Set<unknown>();
+    const add = signal.addEventListener.bind(signal);
+    const remove = signal.removeEventListener.bind(signal);
+    signal.addEventListener = (type: string, listener: never, options?: never) => {
+      open.add(listener);
+      add(type, listener, options);
+    };
+    signal.removeEventListener = (type: string, listener: never) => {
+      open.delete(listener);
+      remove(type, listener);
+    };
+    try {
+      for (let request = 0; request < 3; request += 1) await use(new URL(origin), signal);
+      for (let wait = 0; open.size > 0 && wait < 50; wait += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+      return open.size;
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  }
+  const send = (url: URL, path: string, init: RequestInit) => requestPinned(new URL(path, url), address, init);
+
+  it("a_finished_request_leaves_no_abort_listener", async () => {
+    const cases: Readonly<Record<string, (url: URL, signal: AbortSignal) => Promise<unknown>>> = {
+      "read body": async (url, signal) => (await send(url, "/", { signal })).text(),
+      "cancelled body": async (url, signal) => (await send(url, "/slow", { signal })).body?.cancel(),
+      "HEAD answer": (url, signal) => send(url, "/", { signal, method: "HEAD" }),
+      "204": (url, signal) => send(url, "/204", { signal }),
+      "205": (url, signal) => send(url, "/205", { signal }),
+      "connection error": (url, signal) => assert.rejects(send(url, "/cut", { signal })),
+    };
+    for (const [name, use] of Object.entries(cases)) assert.equal(await listenersLeft(use), 0, name);
+  });
+
+  it("an_abort_during_the_body_still_ends_it", async () => {
+    const { origin, server } = await listen((_request, response) => response.write("first"));
+    try {
+      const controller = new AbortController();
+      const response = await send(new URL(origin), "/", { signal: controller.signal });
+      const reader = response.body?.getReader();
+      assert.equal(new TextDecoder().decode((await reader?.read())?.value), "first");
+      const rest = reader?.read().then(
+        (next) => (next.done ? "ended" : "data"),
+        () => "ended",
+      );
+      controller.abort(new Error("stop"));
+      const late = new Promise((resolve) => setTimeout(resolve, 2_000, "still open"));
+      assert.equal(await Promise.race([rest, late]), "ended");
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+});
+
+describe("raceAbort", () => {
+  it("an_aborted_signal_leaves_no_unhandled_rejection", async () => {
+    const unhandled: unknown[] = [];
+    const record = (error: unknown) => void unhandled.push(error);
+    process.on("unhandledRejection", record);
+    try {
+      const reason = new Error("cancelled");
+      const work = new Promise<never>((_resolve, reject) => setTimeout(reject, 5, new Error("late")));
+      await assert.rejects(raceAbort(work, AbortSignal.abort(reason)), (error: unknown) => error === reason);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      assert.deepEqual(unhandled, []);
+    } finally {
+      process.off("unhandledRejection", record);
+    }
   });
 });

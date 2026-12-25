@@ -349,6 +349,41 @@ void describe("provider conformance", () => {
     }
   });
 
+  it("conformance_fails_on_unencrypted_reasoning_replay_and_ignores_non_json_bodies", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "wire-reasoning-"));
+    try {
+      const recording = {
+        method: "POST",
+        path: "/v1/responses",
+        requestBody: { model: "test-model", input: "think" },
+        status: 200,
+        contentType: "text/event-stream",
+        responseBody: "data: {}\n\n",
+      };
+      writeFileSync(join(tempDir, "unencrypted-reasoning.json"), JSON.stringify(recording), "utf8");
+      const providerSending =
+        (body: string) =>
+        (fetchImpl?: typeof fetch): ModelProvider => ({
+          id: "reasoning",
+          async *generate() {
+            await (fetchImpl ?? fetch)("http://127.0.0.1/v1/responses", { method: "POST", body });
+            yield { type: "done", stopReason: "end_turn", usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
+          },
+        });
+      const options = { recordings: tempDir, models: [{ provider: "reasoning", model: "test-model" }] };
+
+      await assert.rejects(
+        () => providerConformance(providerSending(JSON.stringify({ input: [{ type: "reasoning", summary: [] }] })), options),
+        /conformance_fails_on_unencrypted_reasoning_replay: replayed reasoning item without encrypted_content in scenario "unencrypted-reasoning"/,
+      );
+      // A body that is not JSON is not checked here; the conformance run fails later or not at all, never on the seal check.
+      const plain = await providerConformance(providerSending("not json"), options).catch((error: unknown) => error);
+      assert.ok(!(plain instanceof Error && /conformance_fails_on_/.test(plain.message)));
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
   it("scaffolded_provider_package_passes_its_own_tests", async () => {
     const tempDir = mkdtempSync(join(tmpdir(), "scaffold-provider-"));
     try {

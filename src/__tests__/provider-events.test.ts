@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
 import {
-  providerContentDelta,
   providerDone,
   providerError,
   providerTextDelta,
@@ -12,7 +11,7 @@ import {
   toolCallContent,
   toolCallFromArgumentsText,
 } from "../index.js";
-import { reconstructToolCallDeltas } from "../models/events.js";
+import { providerContentDelta, reconstructToolCallDeltas } from "../models/events.js";
 import { ProviderTransportError } from "../provider-kit/transport.js";
 
 describe("provider event helpers", () => {
