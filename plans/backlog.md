@@ -3266,6 +3266,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Implications: A restart loses them silently. It belongs with "A2A: durable task state across restarts".
 
 ## Kernel: keep an own `__proto__` key in redacted arguments
+- Status: done — plan 278 Task 9.1 (2026-12-26).
 - Section: Further Actions
 - Priority: P1
 - Source: plans/270-Phase-22-Part-C-Channels-And-Protocol-Surfaces-Platform-Rendering-Shared-Threads-Teams-Slack-Install-Approval-Cards-OpenAPI-3.0-An-OpenAI-Compatible-Endpoint-And-A2A-Push-Tasks-And-Verified-Cards.md
@@ -4059,3 +4060,45 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/277-Phase-22-Part-J-Web-And-Browser-Keyboard-And-History-Actions-A-Remote-CDP-Browser-PDF-And-Text-Fetch-Batch-Fetch-Revalidation-And-A-Polite-Crawl.md
 - What: An image over `maxScreenshotMegapixels` is refused at once.
 - Why: The retry at half the width would often pass.
+
+## A2UI: a model can write to `Object.prototype` in the renderer page
+- Section: Further Actions
+- Priority: P1
+- Source: plans/278-Release-0.17.0.md (plan 278 Task 9.1)
+- What: `setAtPointer` (`packages/hosts/ag-ui/src/renderer/core.ts:225`) follows `/__proto__/x`. Refuse `__proto__`, `prototype` and `constructor` path tokens before the batch is applied, and descend only through own properties. Also look up components with `Object.hasOwn` (`renderer/bind.ts:85`): a component of type `constructor` ends the stream.
+- Why: Confirmed with a probe: tool-call text from the model set a property on every object in the host page.
+
+## Driver: a vendor call whose input is not an object is approved as `{}`
+- Section: Further Actions
+- Priority: P1
+- Source: plans/278-Release-0.17.0.md (plan 278 Task 9.1)
+- What: `RunController.ask` (`src/loop/run-controller.ts:864`) replaces string, array and number input with `{}` for the hooks and the confirm, then answers a plain allow. Deny it with `invalid_arguments`, or show the raw input; adapters for free-text tools can wrap it.
+- Why: Confirmed with a probe: the person saw `{}` and the vendor was allowed to run `rm -rf /`.
+
+## ACP and MCP hosts: say that a pending approval does not show its arguments
+- Section: Further Actions
+- Priority: P2
+- Source: plans/278-Release-0.17.0.md (plan 278 Task 9.1)
+- What: ACP `session/request_permission` (`packages/hosts/acp/src/serve.ts:286`) and the MCP approval elicitation send only the tool name and still offer Allow. Send the redacted arguments, or say that they are missing. The MCP server also cuts a long package confirm without saying so.
+- Why: AG-UI and channels already show the arguments or withhold Allow.
+
+## Memory: the word "constructor" breaks ranking across scopes
+- Section: Further Actions
+- Priority: P2
+- Source: plans/278-Release-0.17.0.md (plan 278 Task 9.1)
+- What: `mergeLexicalStats` (`packages/memory/core/src/scoring.ts:174`) sums into a plain `{}`; use a `Map`. Every score becomes 0 when a query over several scopes has the word `constructor`. Give this to the memory track.
+- Why: Confirmed on the Markdown store: the matching note was not in the results.
+
+## Plain-object lookups with outside keys
+- Section: Further Actions
+- Priority: P3
+- Source: plans/278-Release-0.17.0.md (plan 278 Task 9.1)
+- What: Use own-property access in the Markdown store for a `threadId` of `__proto__` (`packages/memory/core/src/fabric/index.ts:343`), nested workflow state (`packages/extensions/workflows/src/run/validation.ts:85`) and run summary tool counts (`packages/extensions/observability/src/summary.ts:182`).
+- Why: Each loses or corrupts a value for a key such as `__proto__` or `constructor`.
+
+## Field policy: `redact` or `tokenize` on an object throws
+- Section: Further Actions
+- Priority: P3
+- Source: plans/278-Release-0.17.0.md (plan 278 Task 9.1)
+- What: `climb` puts the object in `active` before `shapePreserving` checks `active` (`packages/extensions/governance/src/field-policy.ts`), so a policy that redacts a whole object is always refused as "cyclic".
+- Why: It fails closed, but the documented shape-preserving redaction of objects cannot work.

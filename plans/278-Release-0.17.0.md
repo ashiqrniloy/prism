@@ -123,7 +123,7 @@ Measured on a frozen copy of the uncommitted tree (`14343125`, an unreferenced c
 
       `examples_demos_run_to_completion…` passes without a 60 s cap (45 s alone). The scripts stage was cut at 25 minutes by five crashed or hung workers (`coding-journey`, `e2e-cli-live`, `process-recovery`, `pty-protected`, `security-build-coverage-integrity`); **run these one at a time in Task 14.**
     - **P0/P1 backlog (68 entries).** Covered here: Bun type drift and `build:core` (Task 3), the merge (Task 4), computer-use `device` (Task 5), `prism` startup and the managed scanner (Task 6). Later tasks: budgets, packaging and gate drift (Task 12), native counts and connector live checks (Task 15), the Postgres principal-isolation leg (Task 14; it passed in the evaluation), channels and evals handles (done by plan 263 and Task 8). The P0 is a 0.13.0 decision and is closed. Memory-track entries (plans 188–223) are plan 223's. Entries from plans 147–197 were reviewed on 2026-10-14 as stale or post-0.13 and do not block. Stable versions on the experimental names stay with D2.
-    - **Finding without an owning task:** `redactSecrets` and the `host.ui` argument preview drop an own `__proto__` key (P1, plan 270), so an approver is not shown that argument. Recommended before the release; needs the owner's word.
+    - **Finding without an owning task:** the lost `__proto__` argument (P1, plan 270). It became Task 9.1.
 
 - [x] Task 2: Commit the tree and open the release worktree
   - Acceptance Criteria:
@@ -496,6 +496,27 @@ Measured on a frozen copy of the uncommitted tree (`14343125`, an unreferenced c
     - A `grep` that exits 0 with no output now falls back to reading the files (`fallback: "no-grep"`), as the plan asked.
     - 55 runs in a row passed at load 38 on 16 cores, 5 of them below a dot directory. Exec count is still at most 11.
     - Cause 1 is in published 0.16.1 too: with `TMPDIR` below `~/.cache`, the same six tests fail on `ccf6a644`.
+
+- [x] Task 9.1: Show every argument to the approver, also one named `__proto__`
+  - Added 2026-12-26 with the owner's approval ("yes fix the bug"). Source: `plans/backlog.md` (plan 270, P1).
+  - Acceptance Criteria:
+    - Functional: an own `__proto__` key, at any depth, is shown in the `host.ui` confirm and the approval package's prompt, with and without a redactor, and is redacted like any other key. A digest, cache key or merge over arguments covers it.
+    - Performance: output, key order and digests of ordinary values do not change; the redactor's hot path keeps plain assignment.
+    - Code Quality: fixed in each existing copy function, with `Object.fromEntries` (as the channel and AG-UI cards already do) or one `defineProperty` branch.
+    - Security: the key is data; it never sets a prototype.
+  - Approach:
+    - Rejected: refuse such calls in the gate. Native tools already refuse them; for a vendor's call, a deny is a new policy, and showing the argument is enough.
+  - Test Cases to Write (each failed on the old code):
+    - `confirm_shows_an_argument_named_proto`, `vendor_call_is_allowed_only_after_every_argument_was_shown`, `redaction_keeps_and_redacts_an_own_proto_key`, `redaction_keeps_a_map_key_named_proto`, `prompt_shows_an_argument_named_proto`, `hooks_json_cache_sees_an_argument_named_proto`, `tool_result_redact_keeps_a_field_named_proto`, `stable_stringify_keeps_a_key_named_proto`, and cases in the hook-bus, draft digest, field policy and `fingerprintJson` tests
+  - Documentation/Wiki Assessment:
+    - Public behavior: changelogs only. No API or config change.
+  - Notes (executed 2026-12-26):
+    - **What was at risk.** A Prism tool never runs with such a key (`src/tools.ts:869`, `invalid_arguments`, after the gate), so there the prompt was only incomplete. An external agent runs its own copy of the call: it got a plain `allow` for an argument the person was not shown. The code is the same in published 0.16.1.
+    - **Copies fixed:** `src/redaction.ts`, `assemble.ts` (`sortedKeysReplacer`), `src/hooks/bus.ts` (which also reported a false `rewrite_conflict` for `constructor` or `toString`), and in packages: approval, hooks-json, guardrail-packs, governance field policy, workflows `stableStringify`, coding `fingerprintJson`, work draft digest.
+    - **Review:** five reviewers and five verifiers. No approval path still loses the key. One consequence: a web search provider whose JSON holds `__proto__` is now refused also when a credential is set, as the existing check intends.
+    - **Not touched:** `forge/github.ts` `canonical()` has the same copy; its arguments have fixed names.
+    - **Checks:** build and typecheck exit 0 everywhere. In the full package and root suites, 8 failures were not in the previous run: 7 pass alone (load), and one was the stale host-builder index, now regenerated.
+    - **Confirmed findings outside this task are in `plans/backlog.md`** (search "plan 278 Task 9.1"). Two need the owner's decision before the release: the A2UI prototype write and vendor calls with non-object input.
 
 - [ ] Task 10: Land the memory results and re-pin the goldens
   - Acceptance Criteria:

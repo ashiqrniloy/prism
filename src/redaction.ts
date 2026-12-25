@@ -143,7 +143,9 @@ export function redactSecrets<T>(value: T, secrets: readonly (string | undefined
 
   const assignKey = (target: Record<string, unknown>, key: string, value: unknown): void => {
     if (!Object.hasOwn(target, key)) {
-      target[key] = value;
+      // Assigning `__proto__` would set the prototype, and the reader would not see that the field exists.
+      if (key === "__proto__") Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true });
+      else target[key] = value;
       return;
     }
     let suffix = 2;

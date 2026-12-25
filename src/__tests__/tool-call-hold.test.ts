@@ -303,6 +303,13 @@ describe("tool.call hold (plan 271 Task 6)", () => {
     assert.deepEqual(await decide({ hold: "h" }, { deny: "d" }), { deny: "d" });
     assert.deepEqual(await decide({ hold: "h" }, { rewrite: { a: 1 } }, { rewrite: { a: 2 } }), { deny: "rewrite_conflict: a" });
     assert.deepEqual(await decide({ hold: "h" }, { rewrite: { a: 2 } }), { rewrite: { a: 2 } });
+    // Only a key that another rewrite set can conflict, not one every object inherits.
+    assert.deepEqual(await decide({ rewrite: { constructor: "c", toString: "t" } }), { rewrite: { constructor: "c", toString: "t" } });
+    const proto = JSON.parse('{"__proto__":{"to":"x"},"a":1}') as JsonObject;
+    assert.equal(JSON.stringify(await decide({ rewrite: proto })), '{"rewrite":{"__proto__":{"to":"x"},"a":1}}');
+    assert.deepEqual(await decide({ rewrite: proto }, { rewrite: JSON.parse('{"__proto__":{"to":"y"}}') }), {
+      deny: "rewrite_conflict: __proto__",
+    });
     assert.deepEqual(await decide({ rewrite: { a: 1 } }, { ask: "q" }, { respond: result }, { hold: "h" }, "allow"), {
       hold: "h",
       heldBy: ["p3"],

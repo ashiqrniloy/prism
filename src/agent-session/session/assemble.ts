@@ -133,9 +133,12 @@ const PROMPT_VERSION_HASH_PATTERN = /^sha256:[0-9a-f]{64}$/;
 /** Object keys in code-unit order, so one call renders the same preview every time. */
 function sortedKeysReplacer(_key: string, value: unknown): unknown {
   if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-  const out: Record<string, unknown> = {};
-  for (const key of Object.keys(value).sort()) out[key] = (value as Record<string, unknown>)[key];
-  return out;
+  // `fromEntries` defines every key as its own property, so a `__proto__` argument is shown too.
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, (value as Record<string, unknown>)[key]]),
+  );
 }
 
 /**

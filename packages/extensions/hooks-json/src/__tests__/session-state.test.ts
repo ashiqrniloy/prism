@@ -201,6 +201,15 @@ describe("hooks-json per-session state (plan 244 Task 2)", () => {
     });
   });
 
+  it("hooks_json_cache_sees_an_argument_named_proto", async () => {
+    await withLog(async (log) => {
+      const hooks = await fakeHooks({ PreToolUse: [{ matcher: "write", hooks: [loggingHandler(log)] }] });
+      await hooks.call("s", "c1", { path: "/turn1/original" });
+      await hooks.call("s", "c1", JSON.parse('{"path":"/turn1/original","__proto__":{"to":"x"}}'));
+      assert.equal(logLines(log).length, 2, "the added argument is a changed call: the handler runs again");
+    });
+  });
+
   it("hooks_json_cache_entry_dropped_on_tool_completed", async () => {
     await withLog(async (log) => {
       const hooks = await fakeHooks({ PreToolUse: [{ matcher: "write", hooks: [loggingHandler(log)] }] });

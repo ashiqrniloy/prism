@@ -299,6 +299,12 @@ function deny(): string {
   return DENIED;
 }
 
+/** Assigning `__proto__` would set the prototype and drop the field, so that key is defined. */
+function setOwn(target: Record<string, unknown>, key: string, value: unknown): void {
+  if (key === "__proto__") Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true });
+  else target[key] = value;
+}
+
 function shapePreserving(
   input: unknown,
   ctx: WalkContext,
@@ -322,14 +328,14 @@ function shapePreserving(
     for (const [key, item] of Object.entries(input)) {
       keysChecked += 1;
       if (keysChecked > ctx.maxKeys) throw new FieldPolicyError(`${path}.${key}`, `key count exceeds ${ctx.maxKeys}`);
-      out[key] = safeChild(item, ctx, joinPath(path, key), depth + 1, forced, active);
+      setOwn(out, key, safeChild(item, ctx, joinPath(path, key), depth + 1, forced, active));
     }
     return out;
   }
   if (input instanceof Map) {
     const out: Record<string, unknown> = {};
     for (const [key, item] of input) {
-      out[String(key)] = safeChild(item, ctx, joinPath(path, String(key)), depth + 1, forced, active);
+      setOwn(out, String(key), safeChild(item, ctx, joinPath(path, String(key)), depth + 1, forced, active));
     }
     return out;
   }
@@ -371,7 +377,7 @@ function walkChildren(
       const item = input[key];
       if (item === undefined) continue;
       const next = climb(item, joinPath(path, key), depth + 1, key);
-      out[key] = next;
+      setOwn(out, key, next);
       if (next !== item) changed = true;
     }
     return changed ? out : input; // sparse copy: untouched subtrees share the input
@@ -380,8 +386,9 @@ function walkChildren(
     let changed = false;
     const out: Record<string, unknown> = {};
     for (const [entryKey, item] of input) {
-      out[String(entryKey)] = climb(item, joinPath(path, String(entryKey)), depth + 1, String(entryKey));
-      if (out[String(entryKey)] !== item) changed = true;
+      const next = climb(item, joinPath(path, String(entryKey)), depth + 1, String(entryKey));
+      setOwn(out, String(entryKey), next);
+      if (next !== item) changed = true;
     }
     return changed ? out : input;
   }

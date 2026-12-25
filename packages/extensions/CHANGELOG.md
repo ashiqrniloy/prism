@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- **Fixed (plan 278 Task 9.1):** a key named `__proto__` is no longer lost. `./approval` shows it in the prompt; `./hooks-json` runs `PreToolUse` again when it is added to a call; `./guardrail-packs` and `./governance` keep and redact it; `./workflows` covers it in hashes and size limits.
 - **Changed (plan 278 Task 3):** `./store-sqlite`: a value SQLite cannot bind (an object, array, `Date`, function or `DataView`) is refused with a `TypeError` that names its position and type, before the statement runs.
 - **Added (plan 277 Task 9):** `./hooks-json`: the Claude name `WebFetch` also matches the new `web_crawl` tool, so a hook that denies `WebFetch` denies a crawl.
 - **Added (plan 276 Task 7):** `./workflows`: `fanOut({ settle: "all" })` runs every item and returns one `{ ok: true, value }` or `{ ok: false, error: { message, code? } }` per item (type `FanOutItemOutcome`); `settle: "failFast"` stays the default. `itemRetries` runs a failed item again in its own slot with the node's `retryBackoff`. With `checkpoints`, each finished item is recorded (type `WorkflowNodeItemRecord`), so a resume runs only the rest; `checkpointItems: false` turns that off. Cost: one checkpoint write per finished item.

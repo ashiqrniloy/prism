@@ -188,6 +188,16 @@ describe("guardrail scan bounds (plan 244 Task 5)", () => {
     assert.ok(stored.includes("[redacted:email-tool_result:unscanned"));
   });
 
+  it("tool_result_redact_keeps_a_field_named_proto", async () => {
+    const value = JSON.parse(`{"note":"${EMAIL}","__proto__":{"owner":"${EMAIL}","kept":"yes"}}`);
+    const { stored } = await runWithTool(
+      { packs: [{ id: "pii", options: { detectors: ["email"], stages: ["tool_result"] } }] },
+      { name: "odd", parameters: { type: "object" }, execute: (_args, ctx) => ({ toolCallId: ctx.toolCallId, name: "odd", value }) },
+    );
+    assert.equal(stored.includes(EMAIL), false);
+    assert.ok(stored.includes('"__proto__":{"owner":"[redacted:email-tool_result]","kept":"yes"}'), "the field stays, redacted");
+  });
+
   it("tool_call_rules_scan_keys_and_all_strings", () => {
     const hygiene = { id: "secrets-hygiene" };
     const blocked = (args: Record<string, unknown>) => evaluateToolCall(hygiene, args)[0]?.action === "block";

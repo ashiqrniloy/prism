@@ -151,6 +151,24 @@ describe("redaction", () => {
   });
 });
 
+describe("a key named __proto__ (plan 278 Task 9.1)", () => {
+  const secret = "sk-proto-secret";
+
+  it("redaction_keeps_and_redacts_an_own_proto_key", () => {
+    const input = JSON.parse(`{"a":1,"__proto__":{"token":"${secret}"},"list":[{"__proto__":"${secret}"}]}`);
+    const output = redactSecrets(input, [secret]) as Record<string, unknown>;
+    assert.equal(JSON.stringify(output), '{"a":1,"__proto__":{"token":"[REDACTED]"},"list":[{"__proto__":"[REDACTED]"}]}');
+    assert.equal(Object.getPrototypeOf(output), Object.prototype, "the prototype is not the caller's data");
+    assert.equal((output as { token?: unknown }).token, undefined);
+    assert.equal(({} as { token?: unknown }).token, undefined);
+  });
+
+  it("redaction_keeps_a_map_key_named_proto", () => {
+    const output = redactSecrets(new Map<string, unknown>([["__proto__", { token: secret }]]), [secret]);
+    assert.equal(JSON.stringify(output), '{"__proto__":{"token":"[REDACTED]"}}');
+  });
+});
+
 // Plan 070 Task 9: `redactSecrets` uses one left-to-right scan (a compiled alternation) for
 // large strings when that is provably equivalent to the ordered split/join loop, and the loop
 // otherwise. The loop is the contract; these tests pin both paths to it.

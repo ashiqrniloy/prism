@@ -22,14 +22,13 @@ export function canonicalJson(value: unknown): unknown {
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (Array.isArray(value)) return value.map(canonicalJson);
   if (value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value).sort()) {
-      const v = (value as Record<string, unknown>)[key];
-      if (v !== undefined) {
-        out[key] = canonicalJson(v);
-      }
-    }
-    return out;
+    // `fromEntries` defines every key as its own property, so the digest an approval names covers a `__proto__` key too.
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([, item]) => item !== undefined)
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([key, item]) => [key, canonicalJson(item)]),
+    );
   }
   throw new WorkToolError("ERR_PRISM_WORK_INPUT", "Draft payload must be JSON serializable");
 }

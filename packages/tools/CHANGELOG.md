@@ -123,6 +123,7 @@
 
 #### Fixed
 
+- **Draft approvals cover a key named `__proto__` (plan 278 Task 9.1)** — `@arnilo/prism-tools/work`: the payload digest an approval is tied to left that key out, so a changed draft could keep its approval. `@arnilo/prism-tools/coding`: `fingerprintJson` covers it too. Digests of all other values are unchanged.
 - **Sandbox search below a dot directory (plan 278 Task 9):** in `./coding`, `grep` in a sandbox whose workspace path has a hidden parent (`/home/user/.work/ws`) answered "no matches" for every query, because GNU grep applied `--exclude-dir=.*` to the parent. A `grep` that reports a match but prints nothing now also falls back to reading the files (`fallback: "no-grep"`).
 - **Repeatable scan budget (plan 278 Task 9):** the host search charges `maxScanBytes` in walk order. Concurrent reads raced for it, so a truncated search could drop a file it had already paid for.
 - `./browser`: disposing an agent right after closing a session no longer closes the browser while that session's context is still closing.

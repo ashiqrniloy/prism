@@ -102,6 +102,14 @@ describe("field policy boundary matrix (ERP-T9)", () => {
     assert.equal(inbound.anythingUnknown, "xyz", "unknown inbound fields are accepted");
   });
 
+  test("a field named __proto__ is kept and covered by the policy", () => {
+    const value = JSON.parse('{"__proto__":{"secret":"s1"},"secret":"s2"}') as Record<string, unknown>;
+    const redactSecret: FieldPolicy = (input) => ({ action: input.path.endsWith("secret") ? "redact" : "allow" });
+    const out = applyFieldPolicy(value, redactSecret, { destination: "audit", direction: "outbound", labelFor: () => "secret" });
+    assert.equal(JSON.stringify(out), '{"__proto__":{"secret":"[REDACTED]"},"secret":"[REDACTED]"}');
+    assert.equal(Object.getPrototypeOf(out), Object.prototype);
+  });
+
   test("tenant-owned canaries are denied when the tenant context mismatches", () => {
     const value = { accountSecret: "sk-proj-XYZ" };
     const tenantCheck: typeof protectedPolicy = (input) => {

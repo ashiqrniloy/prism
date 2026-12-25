@@ -536,9 +536,8 @@ function rebuildValue(value: unknown, texts: readonly string[], cursor: { index:
   }
   if (Array.isArray(value)) return value.map((item) => rebuildValue(item, texts, cursor, depth + 1, withhold));
   if (value && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value)) out[key] = rebuildValue(item, texts, cursor, depth + 1, withhold);
-    return out;
+    // `fromEntries` defines every key as its own property, so a `__proto__` field is kept too.
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, rebuildValue(item, texts, cursor, depth + 1, withhold)]));
   }
   return value;
 }
