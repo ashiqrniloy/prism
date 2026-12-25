@@ -145,6 +145,7 @@
 
 #### Security
 
+- **`domutils` advisories (plan 278 Task 7):** the locked `domutils` 4.x is 4.1.0, which fixes six advisories (GHSA-42h4-gpjh-8xhf and five more). `linkedom`, used by native `web_fetch`, also brings a 3.x copy with no patched release. A test proves the conversion worker never calls it, so the audit ignores those six until 2027-03-31 (`security/audit-ignores.json`). `bun audit` in your own project still lists that copy.
 - **Only the host or the user configures the desktop (plan 278 Task 5):** in `./computer-use` every config key, now including `device`, `runLimits`, `includeSetupTools` and `display`, is refused from a project manifest with `config_scope_denied`. Before, a cloned repository could enable the desktop device and waive its approval. Breaking for a project manifest that sets them; see [the migration guide](../../docs/migration.md#0161--next-release-unreleased).
 - `./browser`: a page could send WebRTC traffic to loopback and LAN addresses, with and without a proxy. Without a proxy, WebTransport and TURN over TCP reached any address. No route sees these transports, so they are now switched off.
 - `./browser`: request filtering stays on until a context is closed. Before, it was removed first, so a page could send unfiltered requests while closing.

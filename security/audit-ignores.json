@@ -1,0 +1,12 @@
+{
+  "$comment": "Advisories `bun audit` ignores in .github/workflows/security.yml. The six cover domutils 1.x to 4.0.2. The 4.x copy in bun.lock is patched; the 3.x copy under linkedom > htmlparser2@10 has no patched release in its range. packages/tools/web/src/__tests__/domutils-reach.test.ts proves that the web conversion worker never calls the 3.x copy, that no other vulnerable copy is locked, that this list matches the workflow, and that `revisit` has not passed. Drop the list when linkedom accepts htmlparser2 11 (domutils ^4.0.0).",
+  "revisit": "2027-03-31",
+  "ignores": [
+    { "id": "GHSA-42h4-gpjh-8xhf", "package": "domutils", "reason": "removeSubsets(): linkedom passes css-select its own version of this function." },
+    { "id": "GHSA-67qx-9g9r-35qr", "package": "domutils", "reason": "getFeed(): called only by htmlparser2's parseFeed, which linkedom does not use." },
+    { "id": "GHSA-qx47-vpjg-465w", "package": "domutils", "reason": "find() and findAll(): not called; linkedom uses only htmlparser2's Parser." },
+    { "id": "GHSA-f3vc-4w2g-4762", "package": "domutils", "reason": "Text extraction: not called; linkedom uses only htmlparser2's Parser." },
+    { "id": "GHSA-5pwf-qwq7-cwxj", "package": "domutils", "reason": "findOne(), existsOne(), getElementById(): not called; linkedom has its own." },
+    { "id": "GHSA-pvqx-4ghw-x6gp", "package": "domutils", "reason": "Comparing positions: not called; linkedom uses only htmlparser2's Parser." }
+  ]
+}

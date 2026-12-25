@@ -67,7 +67,8 @@ jobs:
         with:
           bun-version: "1.4.4"
       - run: bun ci
-      - run: bun audit --audit-level=moderate
+      # The reason and the revisit date of each ignored advisory: security/audit-ignores.json
+      - run: bun audit --audit-level=moderate --ignore=GHSA-42h4-gpjh-8xhf --ignore=GHSA-67qx-9g9r-35qr --ignore=GHSA-qx47-vpjg-465w --ignore=GHSA-f3vc-4w2g-4762 --ignore=GHSA-5pwf-qwq7-cwxj --ignore=GHSA-pvqx-4ghw-x6gp
       - name: generate and verify SPDX SBOM
         run: |
           mkdir -p security-artifacts
