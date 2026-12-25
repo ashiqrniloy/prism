@@ -22,7 +22,7 @@
       "dependencies": {
         "@arnilo/prism-ai": "workspace:*",
         "@arnilo/prism-extensions": "workspace:*",
-        "@arnilo/prism-hosts": "^0.15.0",
+        "@arnilo/prism-hosts": "workspace:*",
         "@arnilo/prism-knowledge": "workspace:*",
         "@arnilo/prism-memory-system": "workspace:*",
         "@arnilo/prism-tools": "workspace:*",
@@ -41,9 +41,15 @@
         "@arnilo/prism-knowledge": "workspace:*",
         "@arnilo/prism-memory-system": "workspace:*",
         "@arnilo/prism-tools": "workspace:*",
+        "@cedar-policy/cedar-wasm": "^4.16.0",
         "@modelcontextprotocol/server": "^2.3.0",
         "@napi-rs/keyring": "^2.0.0",
-        "@opentelemetry/api": "1.9.0",
+        "@opentelemetry/api": "1.10.0",
+        "@opentelemetry/otlp-exporter-base": "0.303.0",
+        "@opentelemetry/otlp-transformer": "0.303.0",
+        "@opentelemetry/resources": "^3.2.0",
+        "@opentelemetry/sdk-metrics": "^3.2.0",
+        "@opentelemetry/sdk-trace": "^3.2.0",
         "@types/bun": "1.4.2",
         "@types/node": "^22.20.0",
         "@types/pg": "^8.23.1",
@@ -52,16 +58,32 @@
       },
       "peerDependencies": {
         "@arnilo/prism": "^0.15.0",
+        "@aws-sdk/client-secrets-manager": "^3.714.0",
+        "@cedar-policy/cedar-wasm": "^4.16.0",
         "@modelcontextprotocol/client": "^2.3.0",
         "@napi-rs/keyring": "^2.0.0",
         "@opentelemetry/api": "^1.9.0",
+        "@opentelemetry/otlp-exporter-base": "0.303.0",
+        "@opentelemetry/otlp-transformer": "0.303.0",
+        "@opentelemetry/resources": "^3.2.0",
+        "@opentelemetry/sdk-metrics": "^3.2.0",
+        "@opentelemetry/sdk-trace": "^3.2.0",
+        "google-auth-library": ">=10.0.0 <12.0.0",
         "pg": "^8.23.0",
         "zod": "^4.6.6",
       },
       "optionalPeers": [
+        "@aws-sdk/client-secrets-manager",
+        "@cedar-policy/cedar-wasm",
         "@modelcontextprotocol/client",
         "@napi-rs/keyring",
         "@opentelemetry/api",
+        "@opentelemetry/otlp-exporter-base",
+        "@opentelemetry/otlp-transformer",
+        "@opentelemetry/resources",
+        "@opentelemetry/sdk-metrics",
+        "@opentelemetry/sdk-trace",
+        "google-auth-library",
         "pg",
         "zod",
       ],
@@ -75,6 +97,7 @@
       },
       "dependencies": {
         "@arnilo/prism-extensions": "^0.15.0",
+        "postal-mime": "4.3.0",
       },
       "devDependencies": {
         "@ag-ui/client": "1.0.4",
@@ -264,6 +287,8 @@
 
     "@bufbuild/protobuf": ["@bufbuild/protobuf@2.16.0", "", {}, "sha512-FWa0sPlqYGJgpTs6OxBRcL/AW4JT0OIO+W1ajerluoTVh8CV0B7XM1qsNCRgnkSCkRCgOICKHRQlY17jrsm0+Q=="],
 
+    "@cedar-policy/cedar-wasm": ["@cedar-policy/cedar-wasm@4.16.0", "", {}, "sha512-YB4WP/ei3EMRKhUjVOj6mzbxm2vp0kf/qr5gp8CebhCvsl5o+HWTNNkJ/KsvrnAmmN2e8oNpQvhK46W5z/vHEg=="],
+
     "@firecrawl/anydoc": ["@firecrawl/anydoc@0.2.4", "", { "optionalDependencies": { "@firecrawl/anydoc-darwin-arm64": "0.2.4", "@firecrawl/anydoc-darwin-x64": "0.2.4", "@firecrawl/anydoc-linux-arm64-gnu": "0.2.4", "@firecrawl/anydoc-linux-arm64-musl": "0.2.4", "@firecrawl/anydoc-linux-x64-gnu": "0.2.4", "@firecrawl/anydoc-linux-x64-musl": "0.2.4", "@firecrawl/anydoc-win32-x64-msvc": "0.2.4" }, "bin": { "anydoc": "cli.js" } }, ""],
 
     "@firecrawl/anydoc-linux-x64-gnu": ["@firecrawl/anydoc-linux-x64-gnu@0.2.4", "", { "os": "linux", "cpu": "x64" }, ""],
@@ -326,7 +351,23 @@
 
     "@office-open/xml": ["@office-open/xml@0.14.5", "", {}, ""],
 
-    "@opentelemetry/api": ["@opentelemetry/api@1.9.0", "", {}, "sha512-3giAOQvZiH5F9bMlMiv8+GSPMeqg0dbaeo58/0SlA9sxSqZhnUtxzX9/2FzyhS9sWQf5S0GJE0AKBrFqjpeYcg=="],
+    "@opentelemetry/api": ["@opentelemetry/api@1.10.0", "", {}, "sha512-lMkyes8iHrG+mk6WH7X70MdCLI2RS0FwNBY1PyQ8UemaijE2m5mv5A0Niy3HtbYTFrgkUEQjFMXmSAk2hQDuPQ=="],
+
+    "@opentelemetry/core": ["@opentelemetry/core@3.2.0", "", { "dependencies": { "@opentelemetry/semantic-conventions": "^1.29.0" }, "peerDependencies": { "@opentelemetry/api": ">=1.10.0 <1.11.0" } }, "sha512-Hh6syhhRVNkgHAnFbW8Hcw/To9OfPkPhJpM6YHLloVZA9qNpnhTozadMFZf0yk6rEea05vymb4zWHnZfYEi+Qg=="],
+
+    "@opentelemetry/otlp-exporter-base": ["@opentelemetry/otlp-exporter-base@0.303.0", "", { "dependencies": { "@opentelemetry/core": "3.2.0", "@opentelemetry/otlp-transformer": "0.303.0" }, "peerDependencies": { "@opentelemetry/api": "^1.10.0" } }, "sha512-K/gTSRau7NC3H7FTg0aY1mRNTMdwwhZtvoUCkDS2jv7EltRkDIrQHEfx3LRwZIOgvUQxXZEHGvbkWJKp7oLaoQ=="],
+
+    "@opentelemetry/otlp-transformer": ["@opentelemetry/otlp-transformer@0.303.0", "", { "dependencies": { "@opentelemetry/core": "3.2.0", "@opentelemetry/resources": "3.2.0", "@opentelemetry/sdk-logs": "3.2.0", "@opentelemetry/sdk-metrics": "3.2.0", "@opentelemetry/sdk-trace": "3.2.0" }, "peerDependencies": { "@opentelemetry/api": ">=1.10.0 <1.11.0" } }, "sha512-K+U69Hqx0dzgWo7Y1UhE3Y2W3JFAhO2kw++0eHcMMQNBBtooVf5RrvbwWfIrQV5iPitEQEBkp87eTMFz8bBwlA=="],
+
+    "@opentelemetry/resources": ["@opentelemetry/resources@3.2.0", "", { "dependencies": { "@opentelemetry/core": "3.2.0", "@opentelemetry/semantic-conventions": "^1.29.0" }, "peerDependencies": { "@opentelemetry/api": ">=1.10.0 <1.11.0" } }, "sha512-eMWIdtAd3Yu41Tk+a4dUJT8lq9jkfNZcvDPyml2cuwKDUUNUdlHeuGwX/TnEH7dxpfagHgideFrLK2D0ly+rEg=="],
+
+    "@opentelemetry/sdk-logs": ["@opentelemetry/sdk-logs@3.2.0", "", { "dependencies": { "@opentelemetry/core": "3.2.0", "@opentelemetry/resources": "3.2.0", "@opentelemetry/semantic-conventions": "^1.29.0" }, "peerDependencies": { "@opentelemetry/api": ">=1.10.0 <1.11.0" } }, "sha512-bo2Z99Bpefm8m5h78kitE0LwM1wSvasZYBwteeVgLOyjIbmvrraKxOmDzd8eLa9lgEwH3n374MK/gBFeKUowdQ=="],
+
+    "@opentelemetry/sdk-metrics": ["@opentelemetry/sdk-metrics@3.2.0", "", { "dependencies": { "@opentelemetry/core": "3.2.0", "@opentelemetry/resources": "3.2.0" }, "peerDependencies": { "@opentelemetry/api": ">=1.10.0 <1.11.0" } }, "sha512-dHwuqtMX6F+4FyaZ0PFuaD6NLWQICMb5bCxc4lq5y3Ho++NkK0+Do1NjPMh/ZzsBSJf5x9Y1rOmU2JiM2Gj3dQ=="],
+
+    "@opentelemetry/sdk-trace": ["@opentelemetry/sdk-trace@3.2.0", "", { "dependencies": { "@opentelemetry/core": "3.2.0", "@opentelemetry/resources": "3.2.0", "@opentelemetry/semantic-conventions": "^1.29.0" }, "peerDependencies": { "@opentelemetry/api": ">=1.10.0 <1.11.0" } }, "sha512-l8haEKX6004e121EPakzaiifhpvhU0skl4/HMh+8BNfN1AWuswSZXMgFLXdjEvAbDnqrwMAKbDD1oRPlEp86NA=="],
+
+    "@opentelemetry/semantic-conventions": ["@opentelemetry/semantic-conventions@1.45.0", "", {}, "sha512-aOP45mbcOKbQVvFWfQmgoOPT8R2iwbbbgl83k4CujGV9BrJhFr3qG55MFpwFs4YLabpuW3HhzUY9eQxPlDqaZw=="],
 
     "@protobuf-ts/protoc": ["@protobuf-ts/protoc@2.11.1", "", { "bin": { "protoc": "protoc.js" } }, "sha512-mUZJaV0daGO6HUX90o/atzQ6A7bbN2RSuHtdwo8SSF2Qoe3zHwa4IHyCN1evftTeHfLmdz+45qo47sL+5P8nyg=="],
 
@@ -501,6 +542,8 @@
     "pkce-challenge": ["pkce-challenge@5.0.1", "", {}, ""],
 
     "playwright-core": ["playwright-core@1.63.0", "", { "bin": "cli.js" }, ""],
+
+    "postal-mime": ["postal-mime@4.3.0", "", {}, "sha512-RWFFAuKoC0VT8o13xIEwZSUO96xF3/H0Ig1rZ9hJX/RVU4BTWihTYrSR7zGbZHzIfEJPutFb6ideC7n+w3oA+A=="],
 
     "postgres-array": ["postgres-array@2.0.0", "", {}, ""],
 

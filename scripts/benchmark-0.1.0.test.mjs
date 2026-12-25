@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 import { checkUpperBound, loadBudgets } from "./budget-gates.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const freeze = JSON.parse(readFileSync(join(here, "phase12-freeze-manifest.json"), "utf8"));
+const freeze = JSON.parse(readFileSync(join(here, "capacity-manifest.json"), "utf8"));
 const budgets = loadBudgets();
 const capacity = freeze.capacity;
 

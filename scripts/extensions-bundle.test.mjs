@@ -28,7 +28,7 @@ test("packed_extensions_resolve_self_references_without_optional_peers", () => {
       await store.close();
       const agent = await createAgent({ model: "openai-compatible/test", packages: [approval(), mcp()] });
       await agent.dispose();
-      assert.deepEqual(Object.keys(require.cache).filter((path) => /node_modules\\/(pg|@napi-rs|@opentelemetry|@modelcontextprotocol|zod)\\//.test(path)), []);
+      assert.deepEqual(Object.keys(require.cache).filter((path) => /node_modules\\/(pg|@napi-rs|@aws-sdk|google-auth-library|@opentelemetry|@modelcontextprotocol|zod|@cedar-policy)\\//.test(path)), []);
     `,
     );
     const result = spawnSync("bun", ["check.ts"], { cwd: fixture.consumer, encoding: "utf8", timeout: 30_000 });
@@ -54,7 +54,9 @@ test("extensions_subpath_import_loads_no_optional_peer", () => {
   const loaded = JSON.parse(result.stdout);
   assert.ok(loaded.some((path) => path.includes("/extensions/approval/src/index.ts")));
   assert.deepEqual(
-    loaded.filter((path) => /node_modules\/(pg|@napi-rs|@opentelemetry|@modelcontextprotocol|zod)\//.test(path)),
+    loaded.filter((path) =>
+      /node_modules\/(pg|@napi-rs|@aws-sdk|google-auth-library|@opentelemetry|@modelcontextprotocol|zod|@cedar-policy)\//.test(path),
+    ),
     [],
   );
 });
@@ -86,6 +88,13 @@ test("extensions_without_optional_peers_report_status_notes", () => {
           assert.ok(inspected.statusNotes.some((note) => note.message.includes(peer)), subpath + JSON.stringify(inspected.statusNotes));
         } finally { await agent.dispose(); }
       }
+      // Governance never runs without the policy it was given, so a missing Cedar peer fails the load.
+      const { default: governance } = await import("@arnilo/prism-extensions/governance");
+      const cedar = { policies: "permit(principal, action, resource);" };
+      await assert.rejects(
+        createAgent({ model: "openai-compatible/test", packages: [governance({ cedar })] }),
+        /cedar requires @cedar-policy\\/cedar-wasm; install it/,
+      );
     `,
     );
     const result = spawnSync("bun", ["check.ts"], { cwd: fixture, encoding: "utf8", timeout: 30_000 });

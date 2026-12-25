@@ -10,7 +10,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { activeBundles } from "./bundles.mjs";
-import { buildPackageMap, generateMarkdown } from "./phase54-package-map.mjs";
+import { buildPackageMap, generateMarkdown } from "./package-map.mjs";
 
 const DEFAULT_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -247,6 +247,8 @@ export const PACKAGE_NOTES = {
     "capability — OpenTelemetry spans and metrics over the agent event catalog as observe handlers; exports nothing itself",
   "@arnilo/prism-extensions/workflows":
     "library — typed graph workflows (DAG and cyclic) that orchestrate any set of agents from outside their sessions: checkpoints, suspend/resume, replay, graph export, and the `checkpoints`/`leases` service contracts",
+  "@arnilo/prism-extensions/schedules":
+    "capability — cron schedules and package-event triggers that start registered workflows and jobs, one process per tick under a lease",
   "@arnilo/prism-hosts/driver-process": "capability — generic external-agent process driver with a host-written adapter",
   "@arnilo/prism-extensions/delegate":
     "capability — a delegate tool whose child agent inherits a chosen subset of the parent packages, reporting delegate.step package events",
@@ -346,7 +348,7 @@ export function renderGeneratedDocs(root, truth) {
     for (const type of types) text = applyGeneratedBlock(text, type, renderers[type](truth));
     rendered[file] = text;
   }
-  rendered["docs/_evidence/phase54-package-map.md"] = generateMarkdown(buildPackageMap(root));
+  rendered["docs/_evidence/package-map.md"] = generateMarkdown(buildPackageMap(root));
   return rendered;
 }
 

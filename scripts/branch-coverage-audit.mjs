@@ -7,7 +7,7 @@
  * Plan 181 Task 3: the floor is retired, not re-measured. `scripts/branch-coverage-summary.json`
  * stays as the frozen measurement, `scripts/branch-coverage.test.mjs` still asserts it against
  * BRANCH_FLOOR, and `probeBunBranchRecords()` below re-arms this stage the moment Bun emits BRDA —
- * at which point the Node instrument and its `tooling-gate`/`phase23-coverage` exceptions go.
+ * at which point the Node instrument and its `tooling-gate`/`coverage-artifact` exceptions go.
  * Backlog: "Move the core branch-coverage floor to a Bun instrument or retire the stage".
  * Bun's gate stays `branches: null` (plan 114). This script does not replace it.
  *

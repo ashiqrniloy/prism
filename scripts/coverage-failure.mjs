@@ -33,7 +33,7 @@ export function tailOf(output, lines = TAIL_LINES, maxChars = MAX_TAIL_CHARS) {
 
 /**
  * The extra artifact fields a failed child adds to its row, and `{}` for a
- * passing one. The green row shape stays byte-identical (scripts/phase23-coverage
+ * passing one. The green row shape stays byte-identical (scripts/coverage-artifact
  * .test.mjs compares it run to run), and a row is only ever `status: "failed"`
  * here — threshold failures keep their existing `pass: false` + `belowThreshold`
  * shape, which already carries the reason.

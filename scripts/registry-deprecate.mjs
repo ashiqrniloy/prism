@@ -20,7 +20,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compareVersions, parseRange, parseVersion, satisfies } from "../src/packages/semver.ts";
-import { githubSlug } from "./phase54-legacy-registry.mjs";
+import { githubSlug } from "./legacy-registry.mjs";
 
 const DEFAULT_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const DEFAULT_REGISTRY = "https://registry.npmjs.org";

@@ -12,6 +12,8 @@
 //                       signature, summary, the docs that mention it and the examples that import it
 //   data/errors.json    per error code: owner, declaration, class, meaning, sample message, docs
 //   data/examples.json  per example in the execution gate: path, title, imports, credential needs
+//   data/retired-names.json  the retired-name map: packages, successors, subpaths, exports, error codes,
+//                       CLI flags, retired tools and the hand table in references/upgrading.md
 //   data/examples/**    the example sources, verbatim: generated, never committed; `--check` ignores them
 //
 // The export model is the release gate's (`scripts/release-gates.mjs`): the same declaration emit and
@@ -706,6 +708,68 @@ function precedingComment(lines, index) {
 }
 
 // ---------------------------------------------------------------------------------------------------------
+// Retired names.
+
+const RETIRED_SOURCE = "scripts/retired-names.json";
+const RETIRED_TOOLS_SOURCE = "scripts/retired-tool-names.json";
+const UPGRADING_REFERENCE = "packages/hosts/host-builder/skills/prism-host-builder/references/upgrading.md";
+
+function readJsonSource(root, rel, fallback) {
+  const file = join(root, rel);
+  if (!existsSync(file)) return fallback;
+  return JSON.parse(readFileSync(file, "utf8"));
+}
+
+/** The hand-written retired-name table in references/upgrading.md, one row per backticked left identifier. */
+function parseUpgradingTable(root) {
+  const file = join(root, UPGRADING_REFERENCE);
+  if (!existsSync(file)) return [];
+  const rows = [];
+  let inTable = false;
+  for (const raw of readFileSync(file, "utf8").split("\n")) {
+    const line = raw.trim();
+    if (!line.startsWith("|")) {
+      if (inTable) break;
+      continue;
+    }
+    const cells = line
+      .replace(/^\|/, "")
+      .replace(/\|$/, "")
+      .split("|")
+      .map((cell) => cell.trim());
+    if (cells.length < 2) continue;
+    if (!inTable) {
+      if (/^retired$/i.test(cells[0]) && /^use instead$/i.test(cells[1])) inTable = true;
+      continue;
+    }
+    if (/^:?-{3,}/.test(cells[0])) continue;
+    const retired = [...cells[0].matchAll(/`([^`]+)`/g)].map((match) => match[1].trim()).filter(Boolean);
+    if (!retired.length) continue;
+    const useInstead = cells[1].replace(/`/g, "").replace(/\s+/g, " ").trim();
+    for (const name of retired) rows.push({ retired: name, useInstead });
+  }
+  return rows;
+}
+
+function buildRetired(root) {
+  const source = readJsonSource(root, RETIRED_SOURCE, {});
+  const tools = readJsonSource(root, RETIRED_TOOLS_SOURCE, { tools: [] });
+  const successors = Object.fromEntries(Object.entries(source.successors ?? {}).sort(([a], [b]) => compare(a, b)));
+  return {
+    packages: [...new Set(source.packages ?? [])].sort(compare),
+    successors,
+    subpaths: [...new Set(source.subpaths ?? [])].sort(compare),
+    exports: [...(source.exports ?? [])]
+      .map((entry) => ({ name: entry.name, from: [...new Set(entry.from ?? [])].sort(compare) }))
+      .sort((a, b) => compare(a.name, b.name)),
+    errorCodes: [...new Set(source.errorCodes ?? [])].sort(compare),
+    cliFlags: [...new Set(source.cliFlags ?? [])].sort(compare),
+    tools: [...(tools.tools ?? [])].sort((a, b) => compare(a.name, b.name)),
+    table: parseUpgradingTable(root),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------
 
 /**
  * Builds every output file as `Map<path relative to out, text>` without writing anything.
@@ -724,6 +788,7 @@ export function buildIndexes({ root = DEFAULT_ROOT } = {}) {
   const examples = collectExamples(root);
   const api = buildApi(root, packages, docs, examples);
   const errors = buildErrors(root, packages, docs);
+  const retired = buildRetired(root);
 
   const files = new Map();
   files.set("api.json", withHash(header, { packages: api }, 6));
@@ -739,6 +804,7 @@ export function buildIndexes({ root = DEFAULT_ROOT } = {}) {
       2,
     ),
   );
+  files.set("retired-names.json", withHash(header, retired, 2));
   const undocumented = errors.filter((row) => row.meaning === null && row.sampleMessage === null).length;
   return {
     files,

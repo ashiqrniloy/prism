@@ -159,7 +159,13 @@ test("real repo: manifest covers every exports surface in baseline mode", () => 
   // the fabric package into `@arnilo/prism-memory-system`, so 86. Plan 236 Tasks 2, 4 and 5 add
   // `@arnilo/prism-hosts/a2a`, `./channels/slack` and `./channels/discord`, so 89. The Anthropic and
   // Bedrock providers add `@arnilo/prism-ai/anthropic` and `./bedrock` (in 0.15.0 by owner D3, plan 252), so 91.
-  assert.equal(summary.total, 91);
+  // Plan 262 Task 2 added `@arnilo/prism-hosts/kit` without a row, and plan 267 Task 2 adds the kernel's `./util`, so 93.
+  // Plan 268 Task 4 adds `@arnilo/prism-hosts/cli`, so 94.
+  // Plan 269 Task 4 adds `@arnilo/prism-hosts/reducer`, and plan 270 Task 7 adds `./channels/teams`, so 96.
+  // Plan 270 Task 9 adds `@arnilo/prism-hosts/openai`, so 97.
+  // Tasks 14-17 add `channels/google-chat`, `channels/twilio`, `channels/email` and `ag-ui/widget`, so 101.
+  // Plan 276 Task 15 adds `@arnilo/prism-extensions/schedules`, so 102.
+  assert.equal(summary.total, 102);
   assert.equal(summary.pending, 4, "four surfaces are unannotated after the 0.13 regeneration");
 });
 

@@ -189,13 +189,13 @@ jobs:
           HYPER_API_KEY: ${{ secrets.HYPER_API_KEY || secrets.PRISM_CODING_PROVIDER_API_KEY }}
           PRISM_CODING_PROVIDER_MODEL: ${{ vars.PRISM_CODING_PROVIDER_MODEL }}
           PRISM_TEST_PTY_BACKEND: /tmp/prism-journey-pty-host.mjs
-        run: bun test --timeout=0 scripts/phase26-coding-journey.test.mjs
+        run: bun test --timeout=0 scripts/coding-journey.test.mjs
       - name: retain the protected coding journey report
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: phase26-coding-journey-report-${{ github.run_id }}
-          path: scripts/phase26-coding-journey-report.json
+          name: coding-journey-report-${{ github.run_id }}
+          path: scripts/coding-journey-report.json
           if-no-files-found: warn
           retention-days: 30
 

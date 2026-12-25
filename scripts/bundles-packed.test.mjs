@@ -57,7 +57,10 @@ test("every_bundle_installs_and_runs_from_its_tarball and prism_add_subpath_from
       import { providerPackage } from "@arnilo/prism/provider-kit";
       import { install, readManifest, scopeDirs } from "@arnilo/prism/manifest";
       import { routeHostUi } from "@arnilo/prism-hosts/headless";
+      import { initialAgentView, reduceAgentEvent } from "@arnilo/prism-hosts/reducer";
       const provider = { id: "mock", async *generate() { yield providerTextDelta("packed-ok"); yield providerDone(); } };
+      const folded = reduceAgentEvent(initialAgentView(), { type: "message.completed", sessionId: "s", runId: "r", message: { role: "assistant", content: [{ type: "text", text: "ok" }] } });
+      assert.equal(folded.sessions.s.messages[0].text, "ok");
       for (const specifier of ${JSON.stringify(specifiers)}) {
         const definition = (await import(specifier)).default;
         assert.equal(definition.name, specifier);

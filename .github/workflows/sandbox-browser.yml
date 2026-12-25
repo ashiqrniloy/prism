@@ -96,7 +96,9 @@ jobs:
         timeout-minutes: 5
         env:
           PRISM_LIVE_PLAYWRIGHT: "1"
-        run: bun --cwd packages/tools/browser test --timeout=0 src/__tests__/live.test.ts
+        # `bun --cwd <subpath> test` would run the bundle's whole "test" script, where other files replace playwright-core.
+        working-directory: packages/tools
+        run: bun test --timeout=0 ./browser/src/__tests__/live.test.ts ./browser/src/__tests__/live-egress.test.ts ./browser/src/__tests__/live-sessions.test.ts
       - name: protected Obscura binary leg (plan 039)
         if: ${{ vars.PRISM_ENABLE_OBSCURA_GATE == '1' }}
         timeout-minutes: 5

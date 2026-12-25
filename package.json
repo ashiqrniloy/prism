@@ -9,6 +9,7 @@
     "./provider-kit": "./src/provider-kit/index.ts",
     "./net": "./src/net/index.ts",
     "./artifacts": "./src/artifacts/index.ts",
+    "./util": "./src/util/index.ts",
     "./driver-kit": "./src/driver-kit/index.ts",
     "./manifest": "./src/manifest/index.ts",
     "./manifest/schema.json": "./manifest/schema.json",
@@ -49,14 +50,14 @@
     "test:live": "bun scripts/live-matrix.mjs",
     "test:live:preflight": "bun scripts/live-preflight.mjs",
     "test": "bun scripts/run-all-tests.mjs",
-    "test:coverage": "bun scripts/with-build-lock.mjs bun test --coverage --timeout=0 --path-ignore-patterns=packages/** src > node_modules/.prism-core-coverage.out 2>&1; core_exit=$?; cat node_modules/.prism-core-coverage.out; PRISM_COVERAGE_CORE_OUTPUT=node_modules/.prism-core-coverage.out PRISM_COVERAGE_CORE_EXIT=$core_exit bun scripts/with-build-lock.mjs bun scripts/coverage-summary.mjs && bun test --timeout=0 scripts/phase23-coverage.test.mjs && bun test --timeout=0 scripts/phase23-skip-manifest.test.mjs; stage_exit=$?; rm -f node_modules/.prism-core-coverage.out; if [ $core_exit -ne 0 ]; then echo \"core coverage run failed (exit $core_exit)\" >&2; exit $core_exit; fi; exit $stage_exit",
+    "test:coverage": "bun scripts/with-build-lock.mjs bun test --coverage --timeout=0 --path-ignore-patterns=packages/** src > node_modules/.prism-core-coverage.out 2>&1; core_exit=$?; cat node_modules/.prism-core-coverage.out; PRISM_COVERAGE_CORE_OUTPUT=node_modules/.prism-core-coverage.out PRISM_COVERAGE_CORE_EXIT=$core_exit bun scripts/with-build-lock.mjs bun scripts/coverage-summary.mjs && bun test --timeout=0 scripts/coverage-artifact.test.mjs && bun test --timeout=0 scripts/release-skip-manifest.test.mjs; stage_exit=$?; rm -f node_modules/.prism-core-coverage.out; if [ $core_exit -ne 0 ]; then echo \"core coverage run failed (exit $core_exit)\" >&2; exit $core_exit; fi; exit $stage_exit",
     "coverage:summary": "bun scripts/with-build-lock.mjs bun scripts/coverage-summary.mjs",
     "lint": "biome lint . --reporter=sarif --reporter-file=scripts/lint-report.sarif",
     "format": "biome format --write .",
     "format:check": "biome format .",
     "pack:dry-run": "bun pm pack --dry-run && bun run --filter '*' pack:dry-run",
     "test:postgres": "bun scripts/postgres-evidence.mjs",
-    "test:postgres:run": "bun scripts/require-postgres-url.mjs && bun run --filter @arnilo/prism-extensions test:postgres && bun run --filter @arnilo/prism-hosts test:postgres && bun test --timeout=0 scripts/phase7-conformance.test.mjs scripts/phase22-conformance.test.mjs",
+    "test:postgres:run": "bun scripts/require-postgres-url.mjs && bun run --filter @arnilo/prism-extensions test:postgres && bun run --filter @arnilo/prism-hosts test:postgres && bun test --timeout=0 scripts/postgres-process-conformance.test.mjs scripts/state-concurrency-conformance.test.mjs",
     "release:dry-run": "bun run sdk:ready",
     "post-publish:smoke": "bun scripts/post-publish-smoke.mjs",
     "release:check": "bun scripts/release.mjs check",
@@ -64,7 +65,7 @@
     "release:evidence": "bun scripts/release-skip-manifest.mjs",
     "sdk:ready": "bun run typecheck && bun run lint && bun run format:check && bun run test && bun run test:coverage && bun run pack:dry-run && bun run release:gate",
     "release:gate": "bun scripts/release-skip-manifest.mjs && bun scripts/host-builder-index.mjs --check && bun scripts/check-client-neutrality.mjs && bun run --filter @arnilo/prism-agent test && bun run --filter @arnilo/prism-hosts test && bun examples/adapters/conformance.ts && bun test --timeout=0 src/__tests__/driver-kit-vendor-neutral.test.ts src/__tests__/kernel-constraints.test.ts src/__tests__/host-builder-kit.test.ts && bun scripts/package-skills-conformance.mjs && bun test --timeout=0 scripts/install-idempotence.test.mjs && bun scripts/release.mjs gate",
-    "security:threat-suites": "bun test --timeout=0 scripts/phase8-conformance.test.mjs scripts/phase9-conformance.test.mjs scripts/phase11-conformance.test.mjs scripts/phase20-security.test.mjs scripts/phase21-security.test.mjs scripts/phase22-security.test.mjs scripts/phase23-security.test.mjs scripts/phase38-codeql-regression.test.mjs src/__tests__/pinned-fetch.test.ts"
+    "security:threat-suites": "bun test --timeout=0 scripts/durable-run-conformance.test.mjs scripts/coding-tools-conformance.test.mjs scripts/identity-policy-conformance.test.mjs scripts/security-resume-env-sandbox.test.mjs scripts/security-transport-trust.test.mjs scripts/security-state-concurrency.test.mjs scripts/security-build-coverage-integrity.test.mjs scripts/codeql-regression.test.mjs src/__tests__/pinned-fetch.test.ts"
   },
   "devDependencies": {
     "@arnilo/prism": "file:.",

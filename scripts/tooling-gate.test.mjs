@@ -76,7 +76,7 @@ describe("tooling gates fail on violations", () => {
   // spawns (script paths, `-e` snippets, CLI entrypoints) are fine: they execute Bun.
   // Documented exceptions:
   //   - scripts/branch-coverage-audit.mjs keeps the Node branch instrument: Bun 1.4.2 emits no
-  //     branch data (plan 120 Task 6), asserted in scripts/phase23-coverage.test.mjs.
+  //     branch data (plan 120 Task 6), asserted in scripts/coverage-artifact.test.mjs.
   //   - packages/tools/coding/src/security/__tests__/docker-sandbox.test.ts passes the
   //     string "node" to computeCommandFingerprint as a command NAME to hash — data, not a spawn.
   //   - the release-host registry toolchain (plan 125 Task 5) spawns `npm`, not `node`.

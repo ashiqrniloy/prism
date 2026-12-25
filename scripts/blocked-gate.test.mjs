@@ -80,7 +80,7 @@ test("convention: no protected gate hand-rolls its blocked message", () => {
         '  console.error("BLOCKED GATE: PRISM_SCRATCH_URL is required");',
         "  process.exit(1);",
         "}",
-        'blockedGate("phase22-conformance");',
+        'blockedGate("state-concurrency-conformance");',
         "",
       ].join("\n"),
     );
@@ -137,7 +137,7 @@ test("audit: lists every leg this environment cannot run, and nothing when they 
     PROTECTED_GATES.map((row) => row.id),
     "with every requirement unset the audit lists every registry gate",
   );
-  for (const id of ["phase22-conformance", "phase26-recovery-conformance"]) {
+  for (const id of ["state-concurrency-conformance", "process-recovery-conformance"]) {
     assert.ok(
       blocked.some((row) => row.id === id),
       `audit must list ${id}`,

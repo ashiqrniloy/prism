@@ -102,6 +102,22 @@ for (const pkg of packages) {
         "templates/package/src/index.ts.tmpl",
         "templates/README.md",
         "templates/provider/package.json.tmpl",
+        ...["Dockerfile", "dockerignore", "compose.yaml", "env.host", "env.postgres", "prism-worker.service"].map(
+          (file) => `templates/deploy/${file}.tmpl`,
+        ),
+        ...["cli", "worker", "server", "slack"].flatMap((shape) =>
+          [
+            "package.json",
+            "tsconfig.json",
+            "host.json",
+            "src/config.ts",
+            "src/agent.ts",
+            "src/main.ts",
+            "host.test.ts",
+            "README.md",
+            "gitignore",
+          ].map((file) => `templates/host-${shape}/${file}.tmpl`),
+        ),
       ]) {
         assert.ok(files.includes(required), `${pkg.name} missing ${required} in pack`);
       }

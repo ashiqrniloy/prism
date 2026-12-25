@@ -34,7 +34,7 @@ function exampleFiles() {
 
 function demos() {
   const docs = readFileSync(join(ROOT, "src/__tests__/docs.test.ts"), "utf8");
-  const start = docs.indexOf("const demos = [");
+  const start = docs.indexOf("const EXECUTED_EXAMPLES = [");
   if (start < 0) throw new Error("docs.test.ts demos array missing");
   const end = docs.indexOf("];", start);
   return [...docs.slice(start, end).matchAll(/"(examples\/[^"]+\.ts)"/g)].map((match) => match[1]);

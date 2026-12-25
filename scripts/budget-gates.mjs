@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { cpus, loadavg, tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 
@@ -347,6 +347,148 @@ export function evaluateNonNullBudget({ budget, measured }) {
     checks.push({
       ok: entry.sites === 0,
       message: `${entry.pattern}: ${entry.sites} non-null assertion(s) in a path that must stay clean`,
+    });
+  }
+  return checks;
+}
+
+// --- cognitive complexity ceiling and ratchet (plan 267 Task 3) --------------
+//
+// biome.json turns `complexity/noExcessiveCognitiveComplexity` on at a root ceiling, with
+// an override that gives the memory track (`packages/memory/**`, `scripts/memory-bench/**`)
+// its own. budgets.json `cognitiveComplexity` records both ceilings and, per directory, how
+// many functions still score over 40; every number only goes down.
+//
+// The count is measured with the rule at 40 from a config written to a temp directory
+// outside the repository: a second root biome.json inside the tree makes `biome lint .` fail
+// ("Found a nested root configuration"), and `--config-path` accepts only a root config. With
+// VCS off, the files are listed explicitly — the ones git tracks or would track, as
+// `bun run lint` sees them.
+
+/** Biome rejects nothing above its maximum: a ceiling of 255 is accepted and then passes every function. */
+export const BIOME_MAX_COMPLEXITY = 254;
+export const COMPLEXITY_RATCHET_SCORE = 40;
+const LINTED_SOURCE = /\.(?:[cm]?[jt]sx?|[cm]ts)$/;
+
+/** The ratchet's directory key: `src`, `scripts`, `examples`, `apps/<name>`, `packages/<group>/<name>`. */
+export function complexityPathKey(path) {
+  const parts = path.split("/");
+  if (parts[0] === "packages") return parts.slice(0, 3).join("/");
+  if (parts[0] === "apps") return parts.slice(0, 2).join("/");
+  return parts[0];
+}
+
+/** The root ceiling and each override ceiling of `noExcessiveCognitiveComplexity` in biome.json. */
+export function loadComplexityPolicy(rootDir = process.cwd()) {
+  const config = JSON.parse(readFileSync(join(rootDir, "biome.json"), "utf8"));
+  const ceilingOf = (rule) => (typeof rule === "object" && rule?.level === "error" ? rule.options?.maxAllowedComplexity : undefined);
+  const overrides = [];
+  for (const override of config.overrides ?? []) {
+    const rule = override.linter?.rules?.complexity?.noExcessiveCognitiveComplexity;
+    if (rule !== undefined) overrides.push({ includes: override.includes ?? [], ceiling: ceilingOf(rule) });
+  }
+  return { ceiling: ceilingOf(config.linter?.rules?.complexity?.noExcessiveCognitiveComplexity), overrides, files: config.files };
+}
+
+/** Functions scoring over 40, per ratchet directory, with the worst few for the failure message. */
+export function measureCognitiveComplexity(rootDir = process.cwd()) {
+  const listed = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], {
+    cwd: rootDir,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  const files = [...new Set(listed.split("\0"))].filter((file) => LINTED_SOURCE.test(file) && existsSync(join(rootDir, file)));
+  const configDir = mkdtempSync(join(tmpdir(), "prism-complexity-"));
+  try {
+    const { files: filesConfig } = loadComplexityPolicy(rootDir);
+    const config = {
+      vcs: { enabled: false },
+      files: filesConfig,
+      linter: {
+        enabled: true,
+        rules: {
+          complexity: {
+            noExcessiveCognitiveComplexity: { level: "error", options: { maxAllowedComplexity: COMPLEXITY_RATCHET_SCORE } },
+          },
+        },
+      },
+    };
+    writeFileSync(join(configDir, "biome.json"), JSON.stringify(config));
+    const report = runBiomeJson(rootDir, [
+      "lint",
+      `--config-path=${configDir}`,
+      "--only=complexity/noExcessiveCognitiveComplexity",
+      `--max-diagnostics=${NON_NULL_DIAGNOSTIC_LIMIT}`,
+      "--reporter=json",
+      ...files,
+    ]);
+    const diagnostics = report.diagnostics.filter((diagnostic) => diagnostic.category === "lint/complexity/noExcessiveCognitiveComplexity");
+    if (diagnostics.length !== report.summary.errors) {
+      throw new Error(`complexity measurement truncated: ${diagnostics.length} of ${report.summary.errors} diagnostics reported`);
+    }
+    const functions = diagnostics.map((diagnostic) => ({
+      path: diagnostic.location.path,
+      line: diagnostic.location.start?.line,
+      score: Number(/complexity of (\d+)/.exec(diagnostic.message ?? JSON.stringify(diagnostic))?.[1]),
+    }));
+    const byPath = {};
+    for (const fn of functions) byPath[complexityPathKey(fn.path)] = (byPath[complexityPathKey(fn.path)] ?? 0) + 1;
+    return { total: functions.length, byPath, files: files.length, functions: functions.sort((a, b) => b.score - a.score) };
+  } finally {
+    rmSync(configDir, { recursive: true, force: true });
+  }
+}
+
+/** Pure comparison so every failure mode is unit-testable without re-running biome. */
+export function evaluateComplexityBudget({ budget, measured, policy }) {
+  const checks = [];
+  const recorded = budget.over40?.byPath ?? {};
+  for (const [dir, count] of Object.entries(measured.byPath)) {
+    const ceiling = recorded[dir];
+    if (ceiling === undefined) {
+      checks.push({
+        ok: false,
+        message: `${dir}: ${count} function(s) over ${COMPLEXITY_RATCHET_SCORE} in a directory with no budgets.json row (split them)`,
+      });
+      continue;
+    }
+    checks.push({
+      ok: count <= ceiling,
+      message: `${dir}: measured ${count} function(s) over ${COMPLEXITY_RATCHET_SCORE} vs recorded ${ceiling}`,
+    });
+  }
+  for (const [dir, ceiling] of Object.entries(recorded)) {
+    if (!(dir in measured.byPath)) {
+      checks.push({
+        ok: false,
+        message: `${dir}: no function over ${COMPLEXITY_RATCHET_SCORE} left (recorded ${ceiling}) — drop the budget row`,
+      });
+    }
+  }
+  checks.push({
+    ok: measured.total <= budget.over40.total,
+    message: `total: measured ${measured.total} function(s) over ${COMPLEXITY_RATCHET_SCORE} vs recorded ${budget.over40.total}`,
+  });
+  checks.push({
+    ok: policy.ceiling === budget.ceiling,
+    message: `biome.json root ceiling ${policy.ceiling} vs budgets.json ceiling ${budget.ceiling}`,
+  });
+  const memory = policy.overrides.find((override) => override.includes.includes("packages/memory/**"));
+  checks.push({
+    ok: memory !== undefined && memory.ceiling === budget.memoryCeiling,
+    message: `biome.json memory override ceiling ${memory?.ceiling} vs budgets.json memoryCeiling ${budget.memoryCeiling}`,
+  });
+  checks.push({
+    ok: policy.overrides.every((override) => override === memory),
+    message: "biome.json may set the complexity rule in one override only (the memory track)",
+  });
+  for (const [name, value] of [
+    ["ceiling", budget.ceiling],
+    ["memoryCeiling", budget.memoryCeiling],
+  ]) {
+    checks.push({
+      ok: Number.isInteger(value) && value >= COMPLEXITY_RATCHET_SCORE && value <= BIOME_MAX_COMPLEXITY,
+      message: `cognitiveComplexity.${name} ${value} must be an integer in ${COMPLEXITY_RATCHET_SCORE}..${BIOME_MAX_COMPLEXITY} (Biome accepts 255 silently and then fails nothing)`,
     });
   }
   return checks;

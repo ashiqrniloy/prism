@@ -35,7 +35,16 @@ test("credential matrix keeps the least-privilege scope column populated", () =>
 
 // --- peer matrix ↔ manifests -------------------------------------------------
 
-const PEER_NETWORK = ["pg", "@nats-io/jetstream", "@nats-io/transport-node", "playwright-core", "e2b"];
+const PEER_NETWORK = [
+  "pg",
+  "@nats-io/jetstream",
+  "@nats-io/transport-node",
+  "playwright-core",
+  "e2b",
+  "@aws-sdk/client-secrets-manager",
+  "google-auth-library",
+  "@opentelemetry/otlp-exporter-base",
+];
 const unquote = (cell) => cell.trim().replace(/^`|`$/g, "").replace(/\\\|/g, "|");
 
 function workspacePackages() {

@@ -273,6 +273,11 @@
           "kind": "library"
         },
         {
+          "path": "./schedules",
+          "dir": "schedules",
+          "kind": "package"
+        },
+        {
           "path": "./approval",
           "dir": "approval",
           "formerName": "@arnilo/prism-approval",
@@ -358,6 +363,11 @@
           "kind": "library"
         },
         {
+          "path": "./ag-ui/widget",
+          "dir": "ag-ui",
+          "kind": "library"
+        },
+        {
           "path": "./channels",
           "dir": "channels",
           "formerName": "@arnilo/prism-channels",
@@ -382,6 +392,26 @@
         },
         {
           "path": "./channels/discord",
+          "dir": "channels",
+          "kind": "library"
+        },
+        {
+          "path": "./channels/teams",
+          "dir": "channels",
+          "kind": "library"
+        },
+        {
+          "path": "./channels/google-chat",
+          "dir": "channels",
+          "kind": "library"
+        },
+        {
+          "path": "./channels/twilio",
+          "dir": "channels",
+          "kind": "library"
+        },
+        {
+          "path": "./channels/email",
           "dir": "channels",
           "kind": "library"
         },
@@ -416,6 +446,16 @@
           "kind": "library"
         },
         {
+          "path": "./openai",
+          "dir": "openai",
+          "kind": "library"
+        },
+        {
+          "path": "./reducer",
+          "dir": "reducer",
+          "kind": "library"
+        },
+        {
           "path": "./remote",
           "dir": "remote",
           "formerName": "@arnilo/prism-remote",
@@ -442,6 +482,11 @@
         {
           "path": "./kit",
           "dir": "kit",
+          "kind": "library"
+        },
+        {
+          "path": "./cli",
+          "dir": "cli",
           "kind": "library"
         }
       ],

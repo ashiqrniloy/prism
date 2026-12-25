@@ -23,10 +23,10 @@ const ROOT = join(import.meta.dirname, "..");
 
 // The gate segment, unchanged from the pre-runner chain (plan 070 Task 15) plus
 // this runner's own regression test. The timing-sensitive performance budget runs
-// alone below. Retired `phase<N>-(freeze|release)` gates
-// stay OUT: they are immutable release evidence, audited standalone (see
-// scripts/truth-current.test.mjs). scripts/run-all-tests.test.mjs asserts both
-// halves of that policy against this list, so it can never pass by being empty.
+// alone below. Every gate is named for what it guards: plan 267 Task 8 deleted the
+// retired `phase<N>-(freeze|release)` gates and renamed the live phase-numbered ones
+// (scripts/truth-current.test.mjs `no_phase_numbered_gate_files`). The gate stage runs
+// with `--timeout=0`, so a slow live scan (no-bare-swallow, ~3 s) cannot time out at load.
 export const GATE_FILES = [
   "scripts/release-gate.test.mjs",
   "scripts/registry-deprecate.test.mjs",
@@ -34,8 +34,8 @@ export const GATE_FILES = [
   "scripts/tooling-gate.test.mjs",
   "scripts/postgres-evidence.test.mjs",
   "scripts/run-all-tests.test.mjs",
-  "scripts/phase8-conformance.test.mjs",
-  "scripts/phase9-conformance.test.mjs",
+  "scripts/durable-run-conformance.test.mjs",
+  "scripts/coding-tools-conformance.test.mjs",
   "scripts/benchmark-0.1.0.test.mjs",
   "scripts/benchmark-multi-agent.test.mjs",
   "scripts/benchmark-tool-search.test.mjs",
@@ -50,14 +50,14 @@ export const GATE_FILES = [
   "scripts/host-completeness-evidence.test.mjs",
   "scripts/attention-measurements.test.mjs",
   "scripts/plan-review-gate.test.mjs",
-  "scripts/phase23-quality-gates.test.mjs",
-  "scripts/phase24-truth.test.mjs",
-  "scripts/phase25-bounded-accumulation.test.mjs",
+  "scripts/quality-gates.test.mjs",
+  "scripts/package-truth.test.mjs",
+  "scripts/bounded-accumulation.test.mjs",
   "scripts/bundles.test.mjs",
   "scripts/bundles-packed.test.mjs",
   "scripts/post-publish-smoke.test.mjs",
   "scripts/extensions-bundle.test.mjs",
-  "scripts/phase37-provider-matrix.test.mjs",
+  "scripts/provider-matrix.test.mjs",
   // Plan 152 Task 8: cross-vendor conformance walks moved out of the retired
   // provider-family workspace into the gate stage.
   "scripts/provider-thinking-conformance.test.mjs",
@@ -69,16 +69,23 @@ export const GATE_FILES = [
   "scripts/retired-names.test.mjs",
   // Plan 239 Task 3: the limit inventory gate and docs/limits.md freshness.
   "scripts/limits-inventory.test.mjs",
-  "scripts/phase26-index-benchmark.test.mjs",
+  "scripts/index-benchmark.test.mjs",
   "scripts/obscura-host-conformance.test.mjs",
-  "scripts/phase54-package-map.test.mjs",
-  "scripts/phase54-legacy-registry-dry-run.test.mjs",
-  "scripts/phase54-legacy-registry-apply.test.mjs",
-  "scripts/phase54-legacy-registry-fail-closed.test.mjs",
+  "scripts/package-map.test.mjs",
+  "scripts/legacy-registry-dry-run.test.mjs",
+  "scripts/legacy-registry-apply.test.mjs",
+  "scripts/legacy-registry-fail-closed.test.mjs",
   "scripts/truth-current.test.mjs",
   "scripts/scan-secrets.test.mjs",
   "scripts/packaging-current.test.mjs",
+  "scripts/host-templates.test.mjs",
+  "scripts/deploy-recipes.test.mjs",
   "scripts/import-hygiene.test.mjs",
+  // Plan 267 Task 5: dead and duplicate exports stay gone.
+  "scripts/export-hygiene.test.mjs",
+  // Plan 267 Task 6: every swallowed error is a named decision.
+  "scripts/no-bare-swallow.test.mjs",
+  "scripts/config-keys-read.test.mjs",
   "scripts/live-matrix.test.mjs",
   "scripts/live-preflight.test.mjs",
   "scripts/cache-parity/run.test.mjs",
@@ -101,7 +108,7 @@ export const GATE_FILES = [
   "scripts/document-ingestion-packed.test.mjs",
   "scripts/provider-login.test.mjs",
   "scripts/wire-proxy.test.mjs",
-  "scripts/phase126-sqlite-mapping.test.mjs",
+  "scripts/bun-sqlite-mapping.test.mjs",
   "scripts/__tests__/decision-bench-metrics.test.mjs",
 ];
 
@@ -121,7 +128,7 @@ export const SERIAL_LEAF_FILES = {
     "work/src/documents/__tests__/model.test.ts",
     "work/src/documents/__tests__/zip-bounds.test.ts",
   ],
-  "packages/hosts": ["host-builder/src/__tests__/lookup.test.ts"],
+  "packages/hosts": ["evals/src/__tests__/split-leak-scale.test.ts", "host-builder/src/__tests__/lookup.test.ts"],
   "packages/memory": ["system/src/ltm/__tests__/candidate-enrichment.test.ts", "system/src/ltm/__tests__/triggers.test.ts"],
   "packages/knowledge": ["rag/src/__tests__/access-recheck.test.ts"],
 };
@@ -251,7 +258,7 @@ export const STAGES = [
       ...GATE_FILES.filter((file) => !TIMING_FILES.includes(file)),
     ],
   },
-  { name: "build race", command: "bun", args: ["test", "--timeout=0", "scripts/phase23-build-race.test.mjs"] },
+  { name: "build race", command: "bun", args: ["test", "--timeout=0", "scripts/build-race.test.mjs"] },
   {
     // packages are independent readers (shared lock), so run them concurrently;
     // a bounded pool keeps package suites from thrashing a small host.

@@ -30,10 +30,8 @@ const RETIRED_PROVIDERS = [
 const ALLOWLIST = new Set([
   "CHANGELOG.md",
   "scripts/deprecations-0.13.json",
-  "scripts/phase14-baseline.json",
-  "scripts/phase29-freeze-manifest.json",
-  "scripts/phase54-package-map.mjs",
-  "scripts/phase54-package-map.test.mjs",
+  "scripts/package-map.mjs",
+  "scripts/package-map.test.mjs",
   "scripts/retired-providers.test.mjs",
 ]);
 

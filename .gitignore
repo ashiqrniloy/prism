@@ -44,6 +44,18 @@ dist-bin/
 /.claude/
 /laya-amd-setup.md
 /163-prism-feature-request.md
+/auth-url.txt
+/memory
+/c1.jpg
+/c1.png
+/VENT.md
+/prism-0.5.4-request-bytes-charged-cumulatively.md
+/prism-0.13.0-independent-validation-and-agentnode-worktree-reuse.md
+/prism-0.14-driver-process-group-request.md
+/prism-0.14-workflow-and-delegate-feature-requests.md
+/prism-0.14.1-credential-context-session-and-principal-feature-request.md
+/prism-fix-driver-process-line-limit.md
+/prism-request-observation-and-view-filter.md
 .types/
 .gate-fixture-*/
 

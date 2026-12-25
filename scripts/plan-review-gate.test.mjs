@@ -499,7 +499,7 @@ const PLAN_114_TASK_1 = {
     "coverage-thresholds.json",
     "plan 023",
     "measured − 3pp",
-    "phase23-coverage",
+    "coverage-artifact",
     // the decisions Task 2 executes
     "per-file",
     "aggregate",
@@ -531,7 +531,7 @@ const PLAN_115_TASK_1 = {
     "run-all-tests.mjs",
     "GATE_FILES",
     "with-build-lock.mjs",
-    "phase54-legacy-registry.test.mjs",
+    "legacy-registry.test.mjs",
     // the documented claim and its location
     "docs/release-and-install.md:317",
     "< 60s",
@@ -652,7 +652,7 @@ const PLAN_126_TASK_1 = {
     "packages/prism-core/src/sessions/sqlite/ddl.ts:L287",
     "packages/prism-core/src/sessions/sqlite/persistence.ts:L69",
     "scripts/run-all-tests.mjs:L104",
-    "scripts/phase126-sqlite-mapping.test.mjs",
+    "scripts/bun-sqlite-mapping.test.mjs",
     "24 pass",
     "3.53.2",
     "safeIntegers",

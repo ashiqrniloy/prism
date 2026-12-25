@@ -39,7 +39,7 @@
         "useYield": "off"
       },
       "complexity": {
-        "noExcessiveCognitiveComplexity": "off"
+        "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 171 } }
       },
       "style": {
         "useImportType": "off",
@@ -364,6 +364,16 @@
         "rules": {
           "style": {
             "noNonNullAssertion": "error"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["packages/memory/**", "scripts/memory-bench/**"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 251 } }
           }
         }
       }

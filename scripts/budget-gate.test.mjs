@@ -11,12 +11,15 @@ import {
   checkKernelBudget,
   checkThroughput,
   checkUpperBound,
+  evaluateComplexityBudget,
   evaluateNonNullBudget,
   isMachineLoaded,
   LOADED_LOADAVG_PER_CPU,
   loadBudgets,
+  loadComplexityPolicy,
   loadNonNullPolicy,
   loadPerCpu,
+  measureCognitiveComplexity,
   measureExportCounts,
   measureKernelSourceLines,
   measureNonNullAssertions,
@@ -26,6 +29,7 @@ import {
   selectStartupRatioCeiling,
 } from "./budget-gates.mjs";
 import { packedFilePaths } from "./release-gates.mjs";
+import { evaluateSyncCallBudget, findSyncCalls, inSyncScope, measureSyncCalls } from "./sync-calls.mjs";
 
 // Fast performance-budget gate (plan 079, Task 8). Runs in `bun run test`: gates the
 // deterministic root artifact size and a non-flaky startup bound against
@@ -483,5 +487,151 @@ describe("non-null assertion budget gate", () => {
       renamed.some((check) => !check.ok && /no file matches/.test(check.message)),
       "a renamed cluster file must fail",
     );
+  });
+});
+
+// Plan 267 Task 3: biome.json holds a hard ceiling (root, plus the memory-track override);
+// budgets.json `cognitiveComplexity.over40` ratchets the count of functions over 40 per directory.
+describe("cognitive complexity budget gate", () => {
+  const budget = budgets.cognitiveComplexity;
+  const policy = loadComplexityPolicy();
+  const measured = measureCognitiveComplexity();
+  const fixtureBudget = { ceiling: 100, memoryCeiling: 200, over40: { total: 5, byPath: { src: 2, "packages/tools/work": 3 } } };
+  const fixturePolicy = { ceiling: 100, overrides: [{ includes: ["packages/memory/**", "scripts/memory-bench/**"], ceiling: 200 }] };
+  const fixtureMeasured = (byPath) => ({ total: Object.values(byPath).reduce((a, b) => a + b, 0), byPath });
+  const failing = (checks, pattern) => checks.some((check) => !check.ok && pattern.test(check.message));
+
+  it("complexity_ratchet_by_path", () => {
+    assert.ok(measured.total > 0 && measured.files > 1000, "measurement must see the repository's source files");
+    assertAll(evaluateComplexityBudget({ budget, measured, policy }));
+    // Positive control: one below the live count fails and names the directory.
+    const dir = Object.keys(budget.over40.byPath)[0];
+    const lowered = { ...budget, over40: { ...budget.over40, byPath: { ...budget.over40.byPath, [dir]: budget.over40.byPath[dir] - 1 } } };
+    assert.ok(failing(evaluateComplexityBudget({ budget: lowered, measured, policy }), new RegExp(`^${dir}: measured`)));
+    // Negative fixtures: a directory rises, a new directory appears, a row reaches zero.
+    assertAll(
+      evaluateComplexityBudget({
+        budget: fixtureBudget,
+        measured: fixtureMeasured({ src: 2, "packages/tools/work": 3 }),
+        policy: fixturePolicy,
+      }),
+    );
+    const rise = evaluateComplexityBudget({
+      budget: fixtureBudget,
+      measured: fixtureMeasured({ src: 3, "packages/tools/work": 2 }),
+      policy: fixturePolicy,
+    });
+    assert.ok(
+      failing(rise, /^src: measured 3 function\(s\) over 40 vs recorded 2/),
+      "a directory that rises must fail even when the total does not",
+    );
+    const fresh = evaluateComplexityBudget({
+      budget: fixtureBudget,
+      measured: fixtureMeasured({ src: 2, "packages/tools/work": 2, "packages/tools/web": 1 }),
+      policy: fixturePolicy,
+    });
+    assert.ok(
+      failing(fresh, /^packages\/tools\/web: 1 function\(s\) over 40 in a directory with no budgets.json row/),
+      "a new directory must fail",
+    );
+    const stale = evaluateComplexityBudget({ budget: fixtureBudget, measured: fixtureMeasured({ src: 2 }), policy: fixturePolicy });
+    assert.ok(failing(stale, /^packages\/tools\/work: no function over 40 left/), "a directory at zero must drop its row");
+  });
+
+  it("complexity_ceiling_matches_biome_config", () => {
+    assert.equal(
+      policy.ceiling,
+      budget.ceiling,
+      "biome.json root maxAllowedComplexity must equal budgets.json cognitiveComplexity.ceiling",
+    );
+    const ok = fixtureMeasured({ src: 2, "packages/tools/work": 3 });
+    const mismatch = evaluateComplexityBudget({ budget: fixtureBudget, measured: ok, policy: { ...fixturePolicy, ceiling: 120 } });
+    assert.ok(failing(mismatch, /root ceiling 120 vs budgets.json ceiling 100/));
+    const memoryMismatch = evaluateComplexityBudget({
+      budget: fixtureBudget,
+      measured: ok,
+      policy: { ...fixturePolicy, overrides: [{ ...fixturePolicy.overrides[0], ceiling: 210 }] },
+    });
+    assert.ok(failing(memoryMismatch, /memory override ceiling 210 vs budgets.json memoryCeiling 200/));
+    const extraOverride = evaluateComplexityBudget({
+      budget: fixtureBudget,
+      measured: ok,
+      policy: { ...fixturePolicy, overrides: [...fixturePolicy.overrides, { includes: ["packages/tools/coding/**"], ceiling: 150 }] },
+    });
+    assert.ok(failing(extraOverride, /one override only/), "a second override would lift the ceiling for another directory");
+    for (const ceiling of [255, 39]) {
+      const out = evaluateComplexityBudget({
+        budget: { ...fixtureBudget, ceiling },
+        measured: ok,
+        policy: { ...fixturePolicy, ceiling },
+      });
+      assert.ok(
+        failing(out, new RegExp(`cognitiveComplexity.ceiling ${ceiling} must be an integer in 40..254`)),
+        `ceiling ${ceiling} must fail`,
+      );
+    }
+  });
+});
+
+// Plan 267 Task 7: no sync fs/child_process call on a per-run, per-tool-call or per-request path;
+// budgets.json `syncCalls` ratchets the rest (CLI one-shots, start-time reads, test kits) per directory.
+describe("sync call budget gate", () => {
+  const budget = budgets.syncCalls;
+  const measured = measureSyncCalls();
+  const fixtureBudget = { total: 5, byPath: { src: 2, "packages/tools/work": 3 } };
+  const fixtureMeasured = (byPath) => ({ total: Object.values(byPath).reduce((a, b) => a + b, 0), byPath });
+  const failing = (checks, pattern) => checks.some((check) => !check.ok && pattern.test(check.message));
+
+  it("sync_calls_ratchet_by_path", () => {
+    assert.ok(measured.total > 0, "measurement must see the repository's sync calls");
+    assertAll(evaluateSyncCallBudget({ budget, measured }));
+    // Positive control: one below the live count fails and names the directory.
+    const dir = Object.keys(budget.byPath)[0];
+    const lowered = { ...budget, byPath: { ...budget.byPath, [dir]: budget.byPath[dir] - 1 } };
+    assert.ok(failing(evaluateSyncCallBudget({ budget: lowered, measured }), new RegExp(`^${dir}: measured`)));
+    // Negative fixtures: a directory rises, a new directory appears, a row reaches zero.
+    assertAll(evaluateSyncCallBudget({ budget: fixtureBudget, measured: fixtureMeasured({ src: 2, "packages/tools/work": 3 }) }));
+    const rise = evaluateSyncCallBudget({ budget: fixtureBudget, measured: fixtureMeasured({ src: 3, "packages/tools/work": 2 }) });
+    assert.ok(failing(rise, /^src: measured 3 sync fs\/process call\(s\) vs recorded 2/), "a directory that rises must fail");
+    const fresh = evaluateSyncCallBudget({
+      budget: fixtureBudget,
+      measured: fixtureMeasured({ src: 2, "packages/tools/work": 2, "packages/tools/web": 1 }),
+    });
+    assert.ok(
+      failing(fresh, /^packages\/tools\/web: 1 sync fs\/process call\(s\) in a directory with no budgets.json/),
+      "a new directory must fail",
+    );
+    const stale = evaluateSyncCallBudget({ budget: fixtureBudget, measured: fixtureMeasured({ src: 2 }) });
+    assert.ok(failing(stale, /^packages\/tools\/work: no sync call left/), "a directory at zero must drop its row");
+  });
+
+  it("sync_calls_counts_calls_not_text", () => {
+    const source = [
+      'import { readFileSync } from "node:fs";',
+      "// readFileSync(path) in a comment is not a call",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the fixture is TypeScript source with a template literal.
+      'const s = "writeFileSync(x)"; const t = `${"a"} existsSync(p)`;',
+      "function statSync(path: string) { return path; }",
+      "interface Probe { lstatSync(path: string): unknown; }",
+      "const fake = { realpathSync(path: string) { return path; } };",
+      'const text = readFileSync("a", "utf8");',
+      "fs.mkdirSync(dir, { recursive: true });",
+      'execFileSync("git", ["status"]);',
+      "withFileLockSync(path, 10, fn);",
+    ].join("\n");
+    assert.deepEqual(
+      findSyncCalls(source).map((call) => `${call.line}:${call.name}`),
+      ["7:readFileSync", "8:mkdirSync", "9:execFileSync"],
+    );
+    assert.equal(inSyncScope("packages/tools/coding/src/agent/shell.ts"), true);
+    for (const out of [
+      "packages/tools/coding/src/__tests__/shell.test.ts",
+      "packages/memory/system/src/x.ts",
+      "apps/prism-agent/scripts/x.mjs",
+      "scripts/release.mjs",
+      "src/types.d.ts",
+    ]) {
+      assert.equal(inSyncScope(out), false, out);
+    }
   });
 });

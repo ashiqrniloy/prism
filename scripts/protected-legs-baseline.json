@@ -1,0 +1,317 @@
+{
+  "$comment": "Phase 26 (0.2.6) Task 0 baseline, captured from the 0.2.5 release state (HEAD 696809d) before any 0.2.6 source edit. Inherits the 0.2.5 exit-gate figures from scripts/phase25-baseline.json. seams holds SHA-256 hashes for every single-editor allowed file of the phase26 freeze manifest plus roadmap.md: while the owning task token is pending the file must stay byte-identical (absent files stay absent); once the task is done, the freeze test asserts content markers instead. exitGate stays null until Task 8 records it green with blocked: false. Shared coordination files (package.json, plan 026, plans/README.md, docs/index.md, changelogs, barrels, docs with multiple editors) are not hash-locked; they are marker-checked per editor task.",
+  "captured": "2026-08-16T00:26:39.089Z",
+  "release": "0.2.6",
+  "baselineRelease": "0.2.5",
+  "gitHead": "696809d",
+  "node": "v24.19.0",
+  "platform": "linux",
+  "inherited": {
+    "npmTest": {
+      "command": "PRISM_TEST_POSTGRES_URL=... npm test (npm run build && node --test dist/__tests__/*.test.js && node --test scripts/<phase gates incl. phase23 suites + package-truth + bounded-accumulation> && npm run test --workspaces --if-present)",
+      "tests": 3654,
+      "pass": 3654,
+      "fail": 0,
+      "skip": 0,
+      "note": "45 segments; dist/__tests__ 1598/1598 (0.2.4 baseline 3567/3534/33/0 -> +87: 76 Task 5 tests + 10 bounded-accumulation probe + 1 plan-025 Task 6 docs freeze test)"
+    },
+    "coverage": {
+      "core": {
+        "lines": 91.39,
+        "branches": 84.78,
+        "functions": 91.6
+      },
+      "gate": "60/70/75 core gate passed (exit 0) at the floor 90.53/84.2/90.54",
+      "note": "npm run test:coverage exit 0 (no PRISM_TEST_POSTGRES_URL, matching CI: postgres/enterprise/memory/nats durable legs skip so the protected visible-low proof holds, session-store-postgres 24.22 vs the 22.89 0.2.4 baseline); all 39 non-protected packages above scripts/coverage-thresholds.json (3pp margin); core raised from 90.53/84.2/90.54 by the 76 Task 5 behavior-backed tests (the env-set run measured 91.43/84.80/91.60)"
+    },
+    "threatSuites": {
+      "suites": 50,
+      "pass": 50,
+      "fail": 0,
+      "note": "security:threat-suites = phase8-11 + phase20-23 over built public entrypoints; the security-build-coverage-integrity T2 denominator proof reads the no-env coverage artifact (postgres 24.22 < 40)"
+    },
+    "packDryRun": {
+      "deterministic": true,
+      "packages": 50,
+      "runSha256": "cf9b12175cbc98c3",
+      "note": "two standalone npm run pack:dry-run runs byte-identical (diff empty after timestamp normalization)"
+    },
+    "releaseGate": {
+      "version": "0.2.5",
+      "packages": 50,
+      "errors": 0,
+      "breakingDeltas": 0,
+      "note": "plain pre-refresh gate at 0.2.4 (working tree): ONLY the version literal changed on @arnilo/prism (the d.ts const) — the 105 additive helper exports pass silently; migration.md 0.2.4 -> 0.2.5 note present; reviewed, --update-baseline (6 baseline files, 106 insertions/1 deletion), plain gate green; no --allow-break"
+    },
+    "node20": {
+      "version": "v20.20.2",
+      "packedImports": "14/14",
+      "note": "node20-compat CI job reproduction: node v20.20.2 --test dist/__tests__/install-smoke.test.js (the packed-imports suite: every documented core subpath + every first-party package + validator/tools/approval/capabilities/security regressions) 14 pass 0 fail"
+    },
+    "testPostgres": {
+      "tests": 91,
+      "pass": 91,
+      "fail": 0,
+      "note": "session-store-postgres 31 + memory 16 + enterprise-postgres 33 + phase7/phase12-restart-recovery/state-concurrency-conformance 11 against dockerized postgres:16-alpine on 127.0.0.1:54329 (plan-023 container); incl. the Task 2 cross-store conformance legs (state-concurrency + run-ledger + session-store conformance) unchanged at 0.2.5"
+    },
+    "audit": {
+      "moderateOrHigher": 0
+    },
+    "secrets": {
+      "files": 1559,
+      "findings": 0,
+      "command": "git ls-files -z | xargs -0 node scripts/scan-secrets.mjs"
+    },
+    "sdkReady": {
+      "exitCode": 0,
+      "note": "PRISM_TEST_POSTGRES_URL=... npm run sdk:ready composite green: typecheck + lint + format:check (0 diagnostics, 0 format diffs) + npm test (3654/3654) + test:coverage (core 91.39/84.78/91.60, belowThreshold []) + pack:dry-run + release:evidence (58 surfaces, zero blocked) + release:gate (compat 0 breaking at 0.2.5)"
+    }
+  },
+  "seams": {
+    ".github/workflows/coding-journey.yml": {
+      "sha256": "d9b85774a3b96942148a2017f09daf0b61a39b209efd44d985feff46967b2ec4",
+      "status": "present"
+    },
+    "CHANGELOG.md": {
+      "sha256": "e66375c49259fd14983731d3aaf0b8694f60efd4aa78495d55c036d3245ca05e",
+      "status": "present"
+    },
+    "docs/0.1.0-readiness.md": {
+      "sha256": "96a72e8c7dc9a4337b77c48beb79215ea1816856319ff07e6a0fd40dcd1f57cf",
+      "status": "retired",
+      "retiredTo": "docs/history/0.1.0-readiness.md",
+      "retiredBy": "plan 068 (readiness page moved into the docs/history archive; the archived copy was also edited during the move, so the frozen sha256 is kept as history and not re-derived — plan 071 Task 10, deviation D-T8-1)"
+    },
+    "docs/_evidence/phase26-primitive-review.md": {
+      "sha256": "6708f24136569bdbfec938ab4c88e1150837463b2b51c01b64cfe7dfbe7ff641",
+      "status": "present"
+    },
+    "docs/browser-automation.md": {
+      "sha256": "55fc59922cc3b1eee330df342cbd85fdc6fddf71cf655b2923003a91d4355dd4",
+      "status": "present"
+    },
+    "docs/coding-review-and-diagnostics.md": {
+      "sha256": "33ef3c4f1169be61c2bf91816608868fd7cde78f0cf193b74da3f6a77f4c0b33",
+      "status": "present"
+    },
+    "docs/coding-security.md": {
+      "sha256": "f20de5f517cb817101473efea7497a6086a1a237c58d07af40074004d4ed81c7",
+      "status": "present"
+    },
+    "docs/indexed-code-search.md": {
+      "sha256": "a1062e4a22c3c314fac298e8effe8d4a7a80051abc14dae84d5dfbb78114e4e2",
+      "status": "present"
+    },
+    "docs/language-intelligence.md": {
+      "sha256": "24e3d0c717ef1d7943088e0c64798db5db1d61997527f1f056c1f4b35cd92403",
+      "status": "present"
+    },
+    "docs/work-artifacts-and-review.md": {
+      "sha256": "e3410d1b82a89dc9423a1984287387a9fcce1411e442ddfd702e3b8754b52979",
+      "status": "present"
+    },
+    "packages/ag-ui/src/__tests__/acp-recovery.test.ts": {
+      "sha256": "5acfe36d7b0cbc66c6547da27a1af549a118a22846878aba6d00b93d71ee65b9",
+      "status": "present"
+    },
+    "packages/ag-ui/src/acp/agent.ts": {
+      "sha256": "e76b8309a0c717eda1f0c8cf2b1408e61f864f2642bc398c0040ebcafeff1569",
+      "status": "present"
+    },
+    "packages/ag-ui/src/acp/session-store.ts": {
+      "sha256": "38c5d9813390885de994bab3e8683e20867c0a3649c2b9eea48e68a4a53d1375",
+      "status": "present"
+    },
+    "packages/ag-ui/src/acp/terminal-client.ts": {
+      "sha256": "4d63ae772e61bd50f78d142a9671d5bb92a6f31656f1772f715569ff956b776b",
+      "status": "present"
+    },
+    "packages/coding-agent/src/__tests__/indexed-search.test.ts": {
+      "sha256": "f9ab730bf0d55b208e2e63e9118c8142b3b15a1059f4e160b79bc7ec4aa743ac",
+      "status": "present"
+    },
+    "packages/coding-agent/src/__tests__/language-diagnostics.test.ts": {
+      "sha256": "0cec7e04cdb7e991a288f3b3b7ab80f83296362d23ebd5dceea8e8d6117a527a",
+      "status": "present"
+    },
+    "packages/coding-agent/src/__tests__/process-pty.test.ts": {
+      "sha256": "ebdba7460360fac6ea356551ab3c69bc02bae362a45ab0f23078c5bca6aa3a81",
+      "status": "present"
+    },
+    "packages/coding-agent/src/__tests__/process-recovery.test.ts": {
+      "sha256": "d7d159f441b58fab127d55e95d0061a6d05c361bc285f78dc4c5d8a64312a85b",
+      "status": "present"
+    },
+    "packages/coding-agent/src/__tests__/review.test.ts": {
+      "sha256": "3b9e648b39aaef332f1b2b17eabd36b6a93a2bb382c3204ae3fc5fb95068fc60",
+      "status": "present"
+    },
+    "packages/coding-agent/src/__tests__/workspace-lifecycle.test.ts": {
+      "sha256": "d95543741656961615d2152cf6aa120f2b36e2c88b9f71df093c10995e20eeac",
+      "status": "present"
+    },
+    "packages/coding-agent/src/checks.ts": {
+      "sha256": "03648a0c1b31e68e992fd6bf2db4acccd2018a461bcaa4379828c198451786e4",
+      "status": "present"
+    },
+    "packages/coding-agent/src/coding-checkpoint.ts": {
+      "sha256": "1fb5e6e1fdd83273ea1be73183ac0593aaa4fcf90da4f7f44fc4dedb95a2ed2a",
+      "status": "present"
+    },
+    "packages/coding-agent/src/diagnostics.ts": {
+      "sha256": "97996df4dc3b669d19b6adefdbd7d7d90374ac807304dd95eba4c95fc7bc7460",
+      "status": "present"
+    },
+    "packages/coding-agent/src/git-tools.ts": {
+      "sha256": "ded1577ecba801c0641cf8bb6922337d8ceb247fc8babfa79182f72e52323e94",
+      "status": "present"
+    },
+    "packages/coding-agent/src/git.ts": {
+      "sha256": "313cec816a97516b4903313e83fed32a01bcd881a5c35be891f43ed104fe8712",
+      "status": "present"
+    },
+    "packages/coding-agent/src/language/client.ts": {
+      "sha256": "d1d8634b3cd9ac733ba087f9fe1ed1e804d9622e7d4dff49451e44f2b946a4f6",
+      "status": "present"
+    },
+    "packages/coding-agent/src/language/index.ts": {
+      "sha256": "adc7da238334f4562ec903bad069a17dc1ff84c6a3db5c80191b76d89af15d17",
+      "status": "present"
+    },
+    "packages/coding-agent/src/language/intelligence.ts": {
+      "sha256": "a95b9ccba49eab9f997c9f2177c40423b9a9a4a3638927f3ea7f5d476a672896",
+      "status": "present"
+    },
+    "packages/coding-agent/src/language/types.ts": {
+      "sha256": "5ccedb87cb32d598f6758829b98fdf48f23d410c05b4b29f94d1d5e5b21e0970",
+      "status": "present"
+    },
+    "packages/coding-agent/src/lifecycle.ts": {
+      "sha256": "1b80979fe5f1bed5a3f241081979db21162112b513c20a4bb5033b7fb82e96e3",
+      "status": "present"
+    },
+    "packages/coding-agent/src/process/recovery.ts": {
+      "sha256": "19f63aa3097063d457b8a3328a374609ab300beeeab5db32b7a115d7284285ad",
+      "status": "present"
+    },
+    "packages/coding-agent/src/repository.ts": {
+      "sha256": "ac3edbe9b9778989cf8d7ac89cad8bc3cd9937b35233b13605e80084245072b9",
+      "status": "present"
+    },
+    "packages/coding-agent/src/repository/indexed-search.ts": {
+      "sha256": "86c3f6e2b96a69537a56ff2780a3851eb1f7b3c90b247f793827ad0c295eb27f",
+      "status": "present"
+    },
+    "packages/coding-agent/src/repository/operations.ts": {
+      "sha256": "1c8686d9471e0877a1ad53b7569057c72eee625359a6d8dbbc80e23672586ab9",
+      "status": "present"
+    },
+    "packages/coding-agent/src/repository/search.ts": {
+      "sha256": "dd44139eb1bf992524b8879aed08e78dca86089f3b18b85addbc0d81471f5e11",
+      "status": "present"
+    },
+    "packages/coding-agent/src/repository/types.ts": {
+      "sha256": "4c44fd12e3f1f2be09e46b56dc2a643173ed231ae462dddeaae2019c75456239",
+      "status": "present"
+    },
+    "packages/coding-agent/src/review.ts": {
+      "sha256": "362403fe51057bfc78ecae9ef924e280248eb6c8bb503c580e571a55d7778df3",
+      "status": "present"
+    },
+    "packages/coding-agent/src/search.ts": {
+      "sha256": "c03043ae94b4f80e0b4960e24d21feccd016fc3f9d5e5609b5169db308d27edc",
+      "status": "present"
+    },
+    "packages/coding-agent/src/workspace-lifecycle.ts": {
+      "sha256": "99338420962b69e0a65bd4cf0808337a835c038d571de772052af8012d304008",
+      "status": "present"
+    },
+    "roadmap.md": {
+      "sha256": "9eacbe24ef171ca105f579f3592962ad73d4d0f21933555cd5e25febe1bb8b10",
+      "status": "present"
+    },
+    "scripts/fixtures/coding-journey.mjs": {
+      "sha256": "867ee5e0d5d97cb10b640b16fb836172da3da74c889c9519e9e8e4f4fbbca1de",
+      "status": "present"
+    },
+    "scripts/package-truth.json": {
+      "sha256": "f79864f7c4b7e0f08fac43c45f65b0e2a9eb5176b8b48ee745286017c47467cf",
+      "status": "present"
+    },
+    "scripts/protected-legs-baseline.mjs": {
+      "sha256": "60e522be970c97e75839751423ae15b97efd8130e52725e20df9bcf75be7e580",
+      "status": "present"
+    },
+    "scripts/coding-journey-report.json": {
+      "sha256": "b56c7a4542bc199104ffa3b10cb9be7c9501db77f4a9fc707d2e57afe6ae213c",
+      "status": "present"
+    },
+    "scripts/coding-journey.test.mjs": {
+      "sha256": "ca39a3ffcc33c78ca1e66a35b05277d88590e05990ea1c328e49744acf11588a",
+      "status": "present"
+    },
+    "scripts/phase26-freeze.test.mjs": {
+      "sha256": "38287ad87dcf5fdcf8b09cd9aa2a9c0d7327b2a8d2aa1c0dc5ab7da3b1cd3a12",
+      "status": "present"
+    },
+    "scripts/index-benchmark.test.mjs": {
+      "sha256": "cac9db8d57b0f034a29afb7e184f25c8020bee1d2c557e68d36b250cab941fd0",
+      "status": "present"
+    },
+    "scripts/pty-protected.test.mjs": {
+      "sha256": "0ec2d2d1df7e581921882637654e6eb7b93631b15e561595cd5f56cc71d64260",
+      "status": "present"
+    },
+    "scripts/process-recovery-conformance.test.mjs": {
+      "sha256": "85f1a341fe8551ed817c0c7f9540270736b5a931e4c043011e15bdc609435b01",
+      "status": "present"
+    },
+    "scripts/release-skip-manifest.mjs": {
+      "sha256": "551d44065f991f396b6fdaab556a71f0aba186a3cc5348d631606e046995de7c",
+      "status": "present"
+    }
+  },
+  "exitGate": {
+    "green": true,
+    "command": "PRISM_TEST_POSTGRES_URL=postgres://postgres:prism@127.0.0.1:54329/prism_test npm test && npm run test:coverage && npm run security:threat-suites && PRISM_TEST_POSTGRES_URL=... npm run test:postgres && node --test scripts/process-recovery-conformance.test.mjs && node --test scripts/pty-protected.test.mjs && PRISM_TEST_POSTGRES_URL=... npm run sdk:ready && npm audit --audit-level=moderate && git ls-files -z | xargs -0 node scripts/scan-secrets.mjs && npm run pack:dry-run x2 && node scripts/release.mjs gate --version 0.2.6 && node v20.20.2 packed imports",
+    "version": "0.2.6",
+    "platform": "linux",
+    "counts": {
+      "npmTest": "3716 tests / 3683 pass / 33 skip / 0 fail",
+      "scriptGates": "(dist/__tests__ 1599 + gate segments 294 + build-race 8 + workspace suites 1815; all green, freeze 11/11 + index benchmark in chain)",
+      "threatSuites": "50/50",
+      "testPostgres": "91/91",
+      "coreCoverage": "91.43/84.80/91.60 (gate 60/70/75; floor 90.53/84.2/90.54)",
+      "packDryRun": "50 packages deterministic (twice byte-identical, runSha256cf9b12175cbc98c3 pattern preserved)",
+      "releaseGate": "0.2.6 50 packages 0 errors 0 breaking deltas",
+      "node20": "14/14 packed imports (install-smoke suite under v20.20.2)",
+      "audit": "0 moderate (npm audit --audit-level=moderate)",
+      "secrets": "0 findings across 1659 tracked files (scan-secrets.mjs)",
+      "sdkReady": "legs green individually: typecheck 0, lint 0, format:check 0, npm test exit 0, test:coverage exit 0, pack:dry-run x2 byte-identical, release:evidence 0 blocked, release:gate 0 breaking"
+    },
+    "measurements": {
+      "indexBenchmark": "100k-file fixture: indexed query p95 <= 250 ms, 1k-file update <= 1 s, peak heap +64 MiB (scripts/index-benchmark.test.mjs in npm test chain)",
+      "ptyAttach": "protected PTY leg 4/4 against a real PTY host (python3 pty.fork + TIOCSWINSZ; TTY detection, interactive IO, bounded resize, cleanup) via scripts/pty-protected.test.mjs",
+      "journey": "protected real coding journey per scripts/coding-journey-report.json (not_run at Task 8; real run in .github/workflows/coding-journey.yml with real provider/Docker/Playwright/GitHub/Postgres/PTY; timings/states/ids only)",
+      "coverage": "core 91.43/84.80/91.60 (floor 90.53/84.2/90.54 maintained); postgres durable row 24.22 (< 40 denominator proof)",
+      "recoveryConformance": "8/8 memory + real Postgres two-replica (restart, split-brain lease fence, terminal-before-recovery, cross-replica cancellation)"
+    },
+    "protected": {
+      "durableConformance": "present (test:postgres 91/91 + process-recovery-conformance 8/8 with PRISM_TEST_POSTGRES_URL set)",
+      "pty": "present (4/4 with PRISM_TEST_PTY_BACKEND)",
+      "journey": "coding-journey-report.json state not_run at Task 8 (protected gap; real run in .github/workflows/coding-journey.yml)",
+      "natsRestartDurable": "nats legs skip without a NATS server (named in the release skip manifest; protected, never a passing skip)",
+      "liveCanaries": "protected rows (provider OIDC/OPA, MCP, A2A, Brave), never pass",
+      "blocked": "none (0 blocked surfaces in release:evidence; 59 surfaces recorded)"
+    },
+    "compat": "pre-refresh plain gate: version literal + additive widenings only (3 packages: prism version const; ag-ui forward onRunRef param + activeRun on AcpSessionStore/PersistedAcpSession; coding-agent process/repository type widenings for pty/index/recovery/review); zero removals; --update-baseline (no --allow-break, 197 insertions/34 deletions across 3 baselines); post-refresh plain gate green (0 breaking deltas)",
+    "note": "phase-26 freeze done-state passes: Tasks 0-7 executed + Task 8 exit evidence complete; deviations D-T3-1/D-T5-1/D-T7-1 recorded; publication remains the operator handoff (signed v0.2.6 tag + npm OIDC trusted publishing + GitHub build attestations)",
+    "blocked": false
+  },
+  "protectedEvidence": {
+    "durableConformance": "test:postgres 91/91 + process-recovery-conformance 8/8 (memory + real Postgres two-replica: restart, split-brain lease fence, terminal-before-recovery, cross-replica cancellation) with journey_<suffix> schemas",
+    "pty": "pty-protected 4/4 against a real PTY host (python3 pty.fork + TIOCSWINSZ resize) via PRISM_TEST_PTY_BACKEND",
+    "journey": "protected coding journey per scripts/coding-journey-report.json (pass/blocked/protected; real run in coding-journey.yml)",
+    "sdkReady": "exit 0 (typecheck + lint + format:check + npm test + test:coverage + pack:dry-run + release:evidence + release:gate)"
+  }
+}

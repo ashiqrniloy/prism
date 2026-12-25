@@ -25,7 +25,7 @@ import { join } from "node:path";
 
 const ROOT = join(import.meta.dirname, "..");
 
-/** The frozen record shape (scripts/phase27-freeze-manifest.json records it too). */
+/** The frozen record shape (the 0.2.7 freeze recorded it too; plan 267 Task 8 retired that manifest). */
 export const BLOCKED_RECORD_TEMPLATE = "BLOCKED GATE <id> requires=<names> evidence=<surface> hint=<how to unblock>";
 
 /**
@@ -37,39 +37,39 @@ export const BLOCKED_RECORD_TEMPLATE = "BLOCKED GATE <id> requires=<names> evide
  */
 export const PROTECTED_GATES = [
   {
-    id: "phase22-conformance",
-    script: "scripts/phase22-conformance.test.mjs",
+    id: "state-concurrency-conformance",
+    script: "scripts/state-concurrency-conformance.test.mjs",
     style: "test",
     requires: ["PRISM_TEST_POSTGRES_URL"],
-    evidence: "scripts/phase22-baseline.json",
+    evidence: "scripts/state-concurrency-baseline.json",
     hint: "PRISM_TEST_POSTGRES_URL=<url> bun run test:postgres runs the durable state-concurrency leg",
     runner: "bun run test:postgres",
     manifestClass: "required",
     surface: "test:postgres durable conformance",
   },
   {
-    id: "phase26-recovery-conformance",
-    script: "scripts/phase26-recovery-conformance.test.mjs",
+    id: "process-recovery-conformance",
+    script: "scripts/process-recovery-conformance.test.mjs",
     style: "script",
     requires: ["PRISM_TEST_POSTGRES_URL"],
-    evidence: "scripts/phase26-baseline.json",
-    hint: "PRISM_TEST_POSTGRES_URL=<url> bun test --timeout=0 scripts/phase26-recovery-conformance.test.mjs",
-    runner: "manual protected leg (8/8 recorded in scripts/phase26-baseline.json; not in a release profile)",
+    evidence: "scripts/protected-legs-baseline.json",
+    hint: "PRISM_TEST_POSTGRES_URL=<url> bun test --timeout=0 scripts/process-recovery-conformance.test.mjs",
+    runner: "manual protected leg (8/8 recorded in scripts/protected-legs-baseline.json; not in a release profile)",
     manifestClass: "protected",
   },
   {
-    id: "phase26-pty-protected",
-    script: "scripts/phase26-pty-protected.test.mjs",
+    id: "pty-protected",
+    script: "scripts/pty-protected.test.mjs",
     style: "script",
     requires: ["PRISM_TEST_PTY_BACKEND"],
-    evidence: "scripts/phase26-baseline.json",
-    hint: "PRISM_TEST_PTY_BACKEND=<module exporting createPtyBackend()> bun test --timeout=0 scripts/phase26-pty-protected.test.mjs",
-    runner: "manual protected leg (4/4 recorded in scripts/phase26-baseline.json; needs a host PTY engine)",
+    evidence: "scripts/protected-legs-baseline.json",
+    hint: "PRISM_TEST_PTY_BACKEND=<module exporting createPtyBackend()> bun test --timeout=0 scripts/pty-protected.test.mjs",
+    runner: "manual protected leg (4/4 recorded in scripts/protected-legs-baseline.json; needs a host PTY engine)",
     manifestClass: "protected",
   },
   {
-    id: "phase26-coding-journey",
-    script: "scripts/phase26-coding-journey.test.mjs",
+    id: "coding-journey",
+    script: "scripts/coding-journey.test.mjs",
     style: "script",
     requires: [
       "PRISM_CODING_JOURNEY",
@@ -81,8 +81,8 @@ export const PROTECTED_GATES = [
       "PRISM_CODING_FORGE_TOKEN",
       "PRISM_CODING_PROVIDER",
     ],
-    evidence: "scripts/phase26-coding-journey-report.json",
-    hint: "provision the frozen profile and run bun test --timeout=0 scripts/phase26-coding-journey.test.mjs (coding-journey.yml does this on demand)",
+    evidence: "scripts/coding-journey-report.json",
+    hint: "provision the frozen profile and run bun test --timeout=0 scripts/coding-journey.test.mjs (coding-journey.yml does this on demand)",
     runner: "coding-journey.yml (real provider, digest-pinned Docker, forge, Postgres, Playwright)",
     manifestClass: "required",
     surface: "protected coding journey (0.2.6, plan 026)",

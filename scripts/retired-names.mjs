@@ -47,8 +47,9 @@ export const DEFAULT_FROM_TAGS = [DEFAULT_FROM, "v0.14.3"];
 export const SCAN_ROOTS = ["src", "packages", "apps", "scripts", "examples", "docs", "README.md", "PRODUCT.md"];
 
 // Paths the sweep never reads: build output, plans, release history, migration guides (they name the
-// removed APIs by design), the lists themselves, the compat baselines, the frozen `phase<N>` release
-// evidence (immutable, audited standalone; `scripts/run-all-tests.mjs`), and tests (a test names a
+// removed APIs by design), the lists themselves, the compat baselines, the frozen release records
+// (the 0.1.x capacity manifest, the recorded baselines, and the 0.3.3 → 0.4 package map and legacy
+// registry that must name the retired 0.3.x packages; plan 267 Task 8 renamed them from `phase<N>-*`), and tests (a test names a
 // retired symbol to pin its absence; `bun run typecheck` catches a live import of one).
 export const EXCLUDE = [
   /^scripts\/bundles\.json$/,
@@ -63,8 +64,10 @@ export const EXCLUDE = [
   /^scripts\/compat-baseline\//,
   /^scripts\/retired-names\.(json|mjs|test\.mjs)$/,
   /^scripts\/retired-tool-names\.json$/,
+  /^packages\/hosts\/host-builder\/data\/retired-names\.json$/,
   /^scripts\/deprecations-0\.13\.json$/,
-  /^scripts\/phase\d+-/,
+  /^scripts\/(capacity-manifest|coding-journey-report|[a-z-]+-baseline)\.json$/,
+  /^scripts\/(package-map|legacy-registry)\.mjs$/,
   /(^|\/)__tests__\//,
   /\.test\.[cm]?[jt]sx?$/,
   /\.(png|jpe?g|gif|webp|ico|pdf|docx|xlsx|pptx|zip|gz|tgz|wasm|woff2?|ttf|sqlite|db)$/i,

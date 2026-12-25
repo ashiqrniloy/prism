@@ -435,6 +435,12 @@
       ]
     },
     {
+      "name": "agentFingerprint",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "agentId",
       "from": [
         "@arnilo/prism"
@@ -976,6 +982,12 @@
       ]
     },
     {
+      "name": "applyOpenAIChatStructuredOutput",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "applyOpenAIResponsesStructuredOutput",
       "from": [
         "@arnilo/prism"
@@ -1020,6 +1032,12 @@
       "from": [
         "@arnilo/prism-coding-agent",
         "@arnilo/prism-coding-tools"
+      ]
+    },
+    {
+      "name": "applyRestoredSkillBodies",
+      "from": [
+        "@arnilo/prism"
       ]
     },
     {
@@ -1375,6 +1393,12 @@
       ]
     },
     {
+      "name": "assertDeclaredMediaTypeMatches",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "assertDiffLines",
       "from": [
         "@arnilo/prism-prompts"
@@ -1410,6 +1434,12 @@
         "@arnilo/prism-documents",
         "@arnilo/prism-office",
         "@arnilo/prism-work"
+      ]
+    },
+    {
+      "name": "assertDriverRequires",
+      "from": [
+        "@arnilo/prism"
       ]
     },
     {
@@ -1452,6 +1482,12 @@
       ]
     },
     {
+      "name": "assertGuardrailsAllowed",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "assertImageGenerationSupported",
       "from": [
         "@arnilo/prism"
@@ -1470,6 +1506,12 @@
       ]
     },
     {
+      "name": "assertJsonObject",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "assertLineage",
       "from": [
         "@arnilo/prism-memory"
@@ -1479,6 +1521,18 @@
       "name": "assertMcpContentWithinLimit",
       "from": [
         "@arnilo/prism-mcp"
+      ]
+    },
+    {
+      "name": "assertMediaBlocksWithinBounds",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
+      "name": "assertModelSupportsContentBlocks",
+      "from": [
+        "@arnilo/prism"
       ]
     },
     {
@@ -1498,6 +1552,12 @@
       "name": "assertNotDisposed",
       "from": [
         "@arnilo/prism-coding-tools"
+      ]
+    },
+    {
+      "name": "assertOpenAIChatMessage",
+      "from": [
+        "@arnilo/prism"
       ]
     },
     {
@@ -2224,6 +2284,12 @@
       ]
     },
     {
+      "name": "buildOpenAIResponsesBody",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "buildPendingDecision",
       "from": [
         "@arnilo/prism"
@@ -2937,6 +3003,12 @@
       ]
     },
     {
+      "name": "collectMessageContentBlocks",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "collectWhileRunning",
       "from": [
         "@arnilo/prism-core"
@@ -3096,6 +3168,20 @@
       ]
     },
     {
+      "name": "compileSystemOneQuestions",
+      "from": [
+        "@arnilo/prism",
+        "@arnilo/prism-providers"
+      ]
+    },
+    {
+      "name": "compileSystemOneState",
+      "from": [
+        "@arnilo/prism",
+        "@arnilo/prism-providers"
+      ]
+    },
+    {
       "name": "COMPLETION_LIMIT",
       "from": [
         "@arnilo/prism-code"
@@ -3135,6 +3221,18 @@
       ]
     },
     {
+      "name": "ConfigLoadContext",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
+      "name": "ConfigProvider",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "configuredSessionStore",
       "from": [
         "@arnilo/prism-code"
@@ -3150,6 +3248,12 @@
       "name": "consumeRate",
       "from": [
         "@arnilo/prism-core"
+      ]
+    },
+    {
+      "name": "contentBlockInputModality",
+      "from": [
+        "@arnilo/prism"
       ]
     },
     {
@@ -3838,6 +3942,12 @@
       ]
     },
     {
+      "name": "createDefaultInputBuilder",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "createDefaultPromptBuilder",
       "from": [
         "@arnilo/prism"
@@ -3866,6 +3976,18 @@
       "name": "createDiffRenderable",
       "from": [
         "@arnilo/prism-code"
+      ]
+    },
+    {
+      "name": "createDomainPolicy",
+      "from": [
+        "@arnilo/prism-tools"
+      ]
+    },
+    {
+      "name": "createDriverLoop",
+      "from": [
+        "@arnilo/prism"
       ]
     },
     {
@@ -4560,13 +4682,6 @@
       ]
     },
     {
-      "name": "createPostgresPolicyDecisionStore",
-      "from": [
-        "@arnilo/prism-core",
-        "@arnilo/prism-enterprise-postgres"
-      ]
-    },
-    {
       "name": "createPostgresPromptStore",
       "from": [
         "@arnilo/prism-core",
@@ -4764,6 +4879,18 @@
     },
     {
       "name": "createProviderRequestPolicyChain",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
+      "name": "createProviderResolver",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
+      "name": "createProviderTurnMetadata",
       "from": [
         "@arnilo/prism"
       ]
@@ -6468,6 +6595,12 @@
       ]
     },
     {
+      "name": "defaultProviderFilename",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "defaultProviderTemplatesRoot",
       "from": [
         "@arnilo/prism"
@@ -6653,6 +6786,12 @@
       ]
     },
     {
+      "name": "denialToErrorInfo",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "deployWikiSkills",
       "from": [
         "@arnilo/prism-memory",
@@ -6831,24 +6970,6 @@
       ]
     },
     {
-      "name": "DoctorCheck",
-      "from": [
-        "@arnilo/prism-code"
-      ]
-    },
-    {
-      "name": "DoctorOptions",
-      "from": [
-        "@arnilo/prism-code"
-      ]
-    },
-    {
-      "name": "DoctorReport",
-      "from": [
-        "@arnilo/prism-code"
-      ]
-    },
-    {
       "name": "doctorReportToJson",
       "from": [
         "@arnilo/prism-code"
@@ -6858,6 +6979,12 @@
       "name": "DoctorStatus",
       "from": [
         "@arnilo/prism-code"
+      ]
+    },
+    {
+      "name": "DomainPolicy",
+      "from": [
+        "@arnilo/prism-tools"
       ]
     },
     {
@@ -6921,6 +7048,18 @@
       "name": "emit",
       "from": [
         "@arnilo/prism-coding-tools"
+      ]
+    },
+    {
+      "name": "EMPTY_SKILL_DESCRIPTION",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
+      "name": "EMPTY_VENDOR_SCHEMA",
+      "from": [
+        "@arnilo/prism"
       ]
     },
     {
@@ -7196,13 +7335,6 @@
       ]
     },
     {
-      "name": "errorMessage",
-      "from": [
-        "@arnilo/prism-core",
-        "@arnilo/prism-workflows"
-      ]
-    },
-    {
       "name": "errorResponse",
       "from": [
         "@arnilo/prism-core",
@@ -7460,6 +7592,12 @@
     },
     {
       "name": "ExtensionLoadPolicy",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
+      "name": "EXTERNAL_AGENT_SPEC_KEYS",
       "from": [
         "@arnilo/prism"
       ]
@@ -11509,6 +11647,12 @@
       ]
     },
     {
+      "name": "importDefinition",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "importToolModule",
       "from": [
         "@arnilo/prism-code"
@@ -11758,6 +11902,12 @@
       ]
     },
     {
+      "name": "isContextOverflowMessage",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "isDeactivationCommand",
       "from": [
         "@arnilo/prism-caveman"
@@ -11774,6 +11924,12 @@
       "from": [
         "@arnilo/prism-compaction-observational-memory",
         "@arnilo/prism-memory"
+      ]
+    },
+    {
+      "name": "isFlushableRunLedger",
+      "from": [
+        "@arnilo/prism"
       ]
     },
     {
@@ -11813,6 +11969,12 @@
       "name": "isInsideRoot",
       "from": [
         "@arnilo/prism-coding-tools"
+      ]
+    },
+    {
+      "name": "isInstalledEntry",
+      "from": [
+        "@arnilo/prism"
       ]
     },
     {
@@ -11905,9 +12067,21 @@
       ]
     },
     {
+      "name": "isPdfMediaType",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "isPlainObject",
       "from": [
         "@arnilo/prism-memory"
+      ]
+    },
+    {
+      "name": "isPlaintextRemote",
+      "from": [
+        "@arnilo/prism"
       ]
     },
     {
@@ -11942,6 +12116,13 @@
       ]
     },
     {
+      "name": "isRetryableSystemOneStatus",
+      "from": [
+        "@arnilo/prism",
+        "@arnilo/prism-providers"
+      ]
+    },
+    {
       "name": "isSagaStatus",
       "from": [
         "@arnilo/prism-core"
@@ -11949,6 +12130,12 @@
     },
     {
       "name": "isSkillDisclosureError",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
+      "name": "isSkillLoadError",
       "from": [
         "@arnilo/prism"
       ]
@@ -11973,6 +12160,20 @@
       ]
     },
     {
+      "name": "isSystemOneAnswer",
+      "from": [
+        "@arnilo/prism",
+        "@arnilo/prism-providers"
+      ]
+    },
+    {
+      "name": "isSystemOneResponse",
+      "from": [
+        "@arnilo/prism",
+        "@arnilo/prism-providers"
+      ]
+    },
+    {
       "name": "isTerminal",
       "from": [
         "@arnilo/prism-core"
@@ -11982,6 +12183,12 @@
       "name": "isTerminalState",
       "from": [
         "@arnilo/prism-coding-tools"
+      ]
+    },
+    {
+      "name": "isThinkingLevel",
+      "from": [
+        "@arnilo/prism"
       ]
     },
     {
@@ -12587,6 +12794,12 @@
       ]
     },
     {
+      "name": "loadBoundedBinaryResource",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "loadBundledSkills",
       "from": [
         "@arnilo/prism-memory",
@@ -12607,6 +12820,12 @@
     },
     {
       "name": "loadConfigFiles",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
+      "name": "loadConfigLayers",
       "from": [
         "@arnilo/prism"
       ]
@@ -12799,6 +13018,12 @@
       ]
     },
     {
+      "name": "mapCacheRetention",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "mapDeepseekEffort",
       "from": [
         "@arnilo/prism-provider-deepseek",
@@ -12852,6 +13077,12 @@
       "from": [
         "@arnilo/prism-provider-openai",
         "@arnilo/prism-providers"
+      ]
+    },
+    {
+      "name": "mapOpenAIResponsesUsage",
+      "from": [
+        "@arnilo/prism"
       ]
     },
     {
@@ -13276,6 +13507,12 @@
       ]
     },
     {
+      "name": "mediaFingerprint",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "MEMORY_FABRIC_WORKING_KEY",
       "from": [
         "@arnilo/prism-memory"
@@ -13620,6 +13857,12 @@
       ]
     },
     {
+      "name": "MODEL_INPUT_CAPABILITIES",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "ModelDiscoveryError",
       "from": [
         "@arnilo/prism-providers"
@@ -13659,6 +13902,12 @@
     },
     {
       "name": "modelSupportsSpeech",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
+      "name": "modelSupportsStructuredOutput",
       "from": [
         "@arnilo/prism"
       ]
@@ -14610,6 +14859,12 @@
       ]
     },
     {
+      "name": "OMITTED_TOOL_RESULT_IMAGE_NOTE",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "ONE_PX_PNG",
       "from": [
         "@arnilo/prism-browser",
@@ -15305,6 +15560,12 @@
       ]
     },
     {
+      "name": "parseSuspendedRunEntry",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "parseVault",
       "from": [
         "@arnilo/prism-core",
@@ -15442,6 +15703,12 @@
       "from": [
         "@arnilo/prism-memory",
         "@arnilo/prism-wiki"
+      ]
+    },
+    {
+      "name": "plaintextRemoteOrigin",
+      "from": [
+        "@arnilo/prism"
       ]
     },
     {
@@ -16575,6 +16842,18 @@
       ]
     },
     {
+      "name": "providerContentDelta",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
+      "name": "providerContinuationRequired",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "ProviderCredentialStatus",
       "from": [
         "@arnilo/prism-code"
@@ -16618,6 +16897,12 @@
     },
     {
       "name": "ProviderTurnFailure",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
+      "name": "providerUploadCacheKey",
       "from": [
         "@arnilo/prism"
       ]
@@ -16827,6 +17112,12 @@
       ]
     },
     {
+      "name": "readOptionalFile",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "readOptionalId",
       "from": [
         "@arnilo/prism-core",
@@ -16851,6 +17142,12 @@
       "from": [
         "@arnilo/prism-core",
         "@arnilo/prism-server"
+      ]
+    },
+    {
+      "name": "readProviderHttpStatus",
+      "from": [
+        "@arnilo/prism"
       ]
     },
     {
@@ -17229,6 +17526,12 @@
       ]
     },
     {
+      "name": "rejectProviderMediaBlock",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "rejectScopedPending",
       "from": [
         "@arnilo/prism-memory"
@@ -17335,6 +17638,12 @@
       ]
     },
     {
+      "name": "renderPromptTemplate",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "renderPrunedSources",
       "from": [
         "@arnilo/prism-memory"
@@ -17365,6 +17674,13 @@
       "name": "renderScopedMirror",
       "from": [
         "@arnilo/prism-memory"
+      ]
+    },
+    {
+      "name": "renderSystemOneOutput",
+      "from": [
+        "@arnilo/prism",
+        "@arnilo/prism-providers"
       ]
     },
     {
@@ -18129,6 +18445,12 @@
       ]
     },
     {
+      "name": "resolveRunProviderOptions",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "resolveSandboxPath",
       "from": [
         "@arnilo/prism-work"
@@ -18147,6 +18469,12 @@
       ]
     },
     {
+      "name": "resolveSessionLimits",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "resolveSessionStore",
       "from": [
         "@arnilo/prism-code"
@@ -18162,6 +18490,12 @@
       "name": "ResolveSharedScopesOptions",
       "from": [
         "@arnilo/prism-memory"
+      ]
+    },
+    {
+      "name": "resolveSkillLoad",
+      "from": [
+        "@arnilo/prism"
       ]
     },
     {
@@ -18269,6 +18603,12 @@
     },
     {
       "name": "ResolveUseCaseModelInput",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
+      "name": "resolveUserHome",
       "from": [
         "@arnilo/prism"
       ]
@@ -19167,6 +19507,12 @@
       ]
     },
     {
+      "name": "serializeOpenAIChatStructuredOutput",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "serializeOpenAIResponsesInputAudio",
       "from": [
         "@arnilo/prism"
@@ -19192,9 +19538,21 @@
       ]
     },
     {
+      "name": "serializePdfDocumentWireBlock",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "serializePendingActivations",
       "from": [
         "@arnilo/prism-core"
+      ]
+    },
+    {
+      "name": "serializeResponsesTool",
+      "from": [
+        "@arnilo/prism"
       ]
     },
     {
@@ -19464,6 +19822,12 @@
       ]
     },
     {
+      "name": "SkillLoadError",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "skillMessages",
       "from": [
         "@arnilo/prism"
@@ -19521,7 +19885,19 @@
       ]
     },
     {
+      "name": "snapshotLoadedSkillBodies",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "snapshotRunBundle",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
+      "name": "sniffMediaMimeType",
       "from": [
         "@arnilo/prism"
       ]
@@ -19860,6 +20236,48 @@
       ]
     },
     {
+      "name": "SystemOneAbortedError",
+      "from": [
+        "@arnilo/prism",
+        "@arnilo/prism-providers"
+      ]
+    },
+    {
+      "name": "SystemOneAuthError",
+      "from": [
+        "@arnilo/prism",
+        "@arnilo/prism-providers"
+      ]
+    },
+    {
+      "name": "SystemOneError",
+      "from": [
+        "@arnilo/prism",
+        "@arnilo/prism-providers"
+      ]
+    },
+    {
+      "name": "SystemOneInvalidRequestError",
+      "from": [
+        "@arnilo/prism",
+        "@arnilo/prism-providers"
+      ]
+    },
+    {
+      "name": "SystemOneRetryExhaustedError",
+      "from": [
+        "@arnilo/prism",
+        "@arnilo/prism-providers"
+      ]
+    },
+    {
+      "name": "SystemOneSchemaError",
+      "from": [
+        "@arnilo/prism",
+        "@arnilo/prism-providers"
+      ]
+    },
+    {
       "name": "systemPromptContributionKey",
       "from": [
         "@arnilo/prism"
@@ -19875,6 +20293,18 @@
       "name": "textId",
       "from": [
         "@arnilo/prism-core"
+      ]
+    },
+    {
+      "name": "thinkingCompatFor",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
+      "name": "thinkingFamilyForModel",
+      "from": [
+        "@arnilo/prism"
       ]
     },
     {
@@ -19973,12 +20403,6 @@
       ]
     },
     {
-      "name": "toolEffectArgumentsHash",
-      "from": [
-        "@arnilo/prism"
-      ]
-    },
-    {
       "name": "toolElicitationRequest",
       "from": [
         "@arnilo/prism"
@@ -20008,6 +20432,18 @@
       "name": "ToolPlaneValue",
       "from": [
         "@arnilo/prism-agent-sdk"
+      ]
+    },
+    {
+      "name": "ToolsWebDomainsConfig",
+      "from": [
+        "@arnilo/prism-tools"
+      ]
+    },
+    {
+      "name": "toPackageDefinition",
+      "from": [
+        "@arnilo/prism"
       ]
     },
     {
@@ -20214,6 +20650,12 @@
       ]
     },
     {
+      "name": "UnknownHookError",
+      "from": [
+        "@arnilo/prism"
+      ]
+    },
+    {
       "name": "unregisterActiveWorkflowRun",
       "from": [
         "@arnilo/prism-core",
@@ -20231,6 +20673,12 @@
       "name": "UNSUPPORTED_MEDIA_NOTICE",
       "from": [
         "@arnilo/prism-channels"
+      ]
+    },
+    {
+      "name": "UnsupportedModalityError",
+      "from": [
+        "@arnilo/prism"
       ]
     },
     {
@@ -20330,13 +20778,6 @@
       "name": "UseCaseModelBinding",
       "from": [
         "@arnilo/prism"
-      ]
-    },
-    {
-      "name": "utf8ByteLength",
-      "from": [
-        "@arnilo/prism-core",
-        "@arnilo/prism-workflows"
       ]
     },
     {
@@ -20448,6 +20889,12 @@
       "name": "validateGlobalPrismCodeConfigLayer",
       "from": [
         "@arnilo/prism-code"
+      ]
+    },
+    {
+      "name": "validateLoadedSkillBodies",
+      "from": [
+        "@arnilo/prism"
       ]
     },
     {
@@ -20617,6 +21064,15 @@
       ]
     },
     {
+      "name": "verifyMigrationIdempotency",
+      "from": [
+        "@arnilo/prism-core",
+        "@arnilo/prism-extensions",
+        "@arnilo/prism-session-store-postgres",
+        "@arnilo/prism-session-store-sqlite"
+      ]
+    },
+    {
       "name": "vertex",
       "from": [
         "@arnilo/prism-provider-vertex"
@@ -20672,6 +21128,12 @@
       "name": "waitFor",
       "from": [
         "@arnilo/prism-web-tools"
+      ]
+    },
+    {
+      "name": "waitForRetry",
+      "from": [
+        "@arnilo/prism"
       ]
     },
     {
@@ -22003,7 +22465,7 @@
   ],
   "allow": [
     {
-      "path": "scripts/fixtures/phase54-legacy-registry-fixture.mjs",
+      "path": "scripts/fixtures/legacy-registry-fixture.mjs",
       "reason": "fixture for the legacy-registry records of retired 0.3.3 packages"
     },
     {

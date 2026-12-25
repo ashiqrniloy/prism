@@ -30,7 +30,8 @@ const invokedDirectly = process.argv[1] !== undefined && import.meta.url === pat
 let pgMigrations,
   createPostgresPersistence,
   createSqlitePersistence,
-  ROLLBACK_018_SESSION_SEARCH_ROWID,
+  ROLLBACK_025_TOOL_RESULTS,
+  buildRollback025Ddl,
   Pool,
   Database,
   expectedStepCount,
@@ -42,17 +43,16 @@ if (invokedDirectly) {
   ({ createPersistenceMigrationContract } = await import("@arnilo/prism-extensions/store-codecs"));
   expectedStepCount = createPersistenceMigrationContract().steps.length;
   pgMigrations = postgres;
-  ({ createPostgresPersistence } = postgres);
-  ({ createSqlitePersistence, ROLLBACK_018_SESSION_SEARCH_ROWID } = await import("@arnilo/prism-extensions/store-sqlite"));
+  ({ createPostgresPersistence, buildRollback025Ddl } = postgres);
+  ({ createSqlitePersistence, ROLLBACK_025_TOOL_RESULTS } = await import("@arnilo/prism-extensions/store-sqlite"));
   Pool = (await import("pg")).Pool;
   Database = (await import("bun:sqlite")).Database;
 }
 
-// 018_session_search_rowid (Phase 21 Part I Task 10): SQLite adds `prism_session_search_rowid`, the FTS5 rowid
-// map a session delete reads instead of scanning the search table; PostgreSQL changes nothing. The drill rolls
-// the schema back one version with each store's published rollback (`buildRollback018Ddl` /
-// `ROLLBACK_018_SESSION_SEARCH_ROWID`), checks the data with raw SQL at the previous shape, then re-applies.
-const LAST_STEP = "018_session_search_rowid";
+// 025_tool_results: creates prism_tool_results, the full tool results a session keeps. The drill rolls one version back
+// with each store's published rollback (`buildRollback025Ddl` / `ROLLBACK_025_TOOL_RESULTS`), checks seeded data at the
+// previous shape, then re-applies and checks that the old results are gone, a new one is kept, and events keep their order.
+const LAST_STEP = "025_tool_results";
 
 function parseArgs(argv) {
   const args = { selfTest: false, url: undefined };
@@ -84,6 +84,34 @@ function seedEntries(sessionId) {
   ];
 }
 
+/** One redacted event of its own run: `position` must rise across runs. */
+function drillEvent(sessionId, n) {
+  const runId = `drill-run-${n}`;
+  return {
+    id: `drill-event-${n}`,
+    sessionId,
+    runId,
+    tenantId: "drill-tenant",
+    type: "run.started",
+    timestamp: `2026-01-01T00:00:0${n}.000Z`,
+    event: { type: "run.started", sessionId, runId },
+    redacted: true,
+  };
+}
+
+const drillResult = (sessionId) => ({
+  ref: `prism-result:${"d".repeat(32)}`,
+  sessionId,
+  toolCallId: "drill-call",
+  body: JSON.stringify("drill result"),
+});
+
+const POSITIONS_AFTER_REAPPLY = [
+  ["drill-event-1", 1],
+  ["drill-event-2", 2],
+  ["drill-event-3", 3],
+];
+
 async function drillPostgres(url) {
   assertCiUrl(url);
   // Fail closed on drift: a new migration must retarget this drill, not silently break it.
@@ -104,24 +132,30 @@ async function drillPostgres(url) {
     const sessionId = "drill-session";
     const store = await createPostgresPersistence({ pool, schema, skipMigrations: true }); // drill owns migrations
     for (const entry of seedEntries(sessionId)) await store.append(entry);
+    for (const n of [1, 2]) await store.appendEvent(drillEvent(sessionId, n));
+    await store.putToolResult(drillResult(sessionId));
     assert.equal((await store.list(sessionId)).length, 2, "seed must land");
     mark("seed");
 
     const before = (await store.list(sessionId)).map((entry) => entry.id);
 
-    // Downgrade one version: 018's published rollback (no Postgres object; removes the 018 history row).
-    await pool.query(pgMigrations.buildRollback018Ddl(schema));
+    // Downgrade one version: 025's published rollback drops the tool-results table and its history row.
+    await pool.query(buildRollback025Ddl(schema));
     mark("downgrade-last");
 
     // At the previous shape the seeded rows survive.
     const raw = await pool.query(`SELECT count(*)::int AS n FROM ${schema}.prism_session_entries WHERE session_id = $1`, [sessionId]);
     assert.equal(raw.rows[0].n, 2, "seeded durable data must survive the downgrade");
+    const oldEvents = await pool.query(`SELECT * FROM ${schema}.prism_agent_events ORDER BY id`);
+    assert.equal(oldEvents.rows.length, 2, "seeded events must survive the downgrade");
+    const table = await pool.query("SELECT to_regclass($1) AS name", [`${schema}.prism_tool_results`]);
+    assert.equal(table.rows[0].name, null, "the downgrade must remove the tool-results table");
     mark("verify-previous-shape");
 
-    // Re-apply restores the index; the store works and keeps the order.
+    // Re-apply creates an empty table; the store works and keeps the order.
     const reapplied = await pgMigrations.applyPostgresMigrations(pool, schema);
     assert.equal(reapplied.length, expectedStepCount, "re-apply must restore the contract");
-    await pgMigrations.verifyMigrationIdempotency(pool, schema);
+    await pgMigrations.assertPostgresSchemaReady(pool, schema);
     const restored = await createPostgresPersistence({ pool, schema, skipMigrations: true });
     assert.deepEqual(
       (await restored.list(sessionId)).map((entry) => entry.id),
@@ -136,6 +170,16 @@ async function drillPostgres(url) {
       timestamp: "2026-01-01T00:00:02.000Z",
     });
     assert.equal((await restored.list(sessionId)).length, 3, "the store must work after re-apply");
+    await restored.appendEvent(drillEvent(sessionId, 3));
+    const numbered = await pool.query(`SELECT id, position FROM ${schema}.prism_agent_events ORDER BY position`);
+    assert.deepEqual(
+      numbered.rows.map((row) => [row.id, Number(row.position)]),
+      POSITIONS_AFTER_REAPPLY,
+      "events must keep their order and continue after it",
+    );
+    assert.equal(await restored.readToolResult(drillResult(sessionId)), undefined, "a dropped result must read as absent");
+    await restored.putToolResult(drillResult(sessionId));
+    assert.equal(await restored.readToolResult(drillResult(sessionId)), drillResult(sessionId).body, "a new result must be kept");
     mark("re-apply");
 
     // Breakage canary: tamper a checksum row; the runner must fail closed.
@@ -161,14 +205,20 @@ async function drillSqlite() {
     const sessionId = "drill-session";
     const store = createSqlitePersistence({ filename });
     for (const entry of seedEntries(sessionId)) await store.append(entry);
+    for (const n of [1, 2]) store.appendEvent(drillEvent(sessionId, n));
+    await store.putToolResult(drillResult(sessionId));
     assert.equal((await store.list(sessionId)).length, 2, "seed must land");
     store.close();
     steps.push("apply+seed");
 
-    // Downgrade one version (018's published rollback: drop the FTS rowid map) on the raw handle.
+    // Downgrade one version (025's published rollback: drop the tool-results table) on the raw handle.
     const raw = new Database(filename);
-    raw.exec(ROLLBACK_018_SESSION_SEARCH_ROWID);
+    raw.exec(ROLLBACK_025_TOOL_RESULTS);
     assert.equal(raw.prepare("SELECT count(*) AS n FROM prism_migrations WHERE name = ?").get(LAST_STEP).n, 0);
+    const oldEvents = raw.prepare("SELECT * FROM prism_agent_events ORDER BY id").all();
+    assert.equal(oldEvents.length, 2, "seeded events must survive the downgrade");
+    const table = raw.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'prism_tool_results'").get();
+    assert.equal(table.n, 0, "the downgrade must remove the tool-results table");
     raw.close();
     steps.push("downgrade-last");
 
@@ -177,7 +227,21 @@ async function drillSqlite() {
     assert.equal(survived.length, 2, "seeded durable data must survive the downgrade/re-apply");
     await reopened.append({ ...seedEntries("x")[0], id: "drill-post", sessionId, timestamp: "2026-01-01T00:00:02.000Z" });
     assert.equal((await reopened.list(sessionId)).length, 3, "store must work after re-apply");
-    assert.equal(await reopened.deleteSession(sessionId), true, "the re-applied map must serve a session delete");
+    reopened.appendEvent(drillEvent(sessionId, 3));
+    const events = new Database(filename, { readonly: true });
+    assert.deepEqual(
+      events
+        .prepare("SELECT id, position FROM prism_agent_events ORDER BY position")
+        .all()
+        .map((row) => [row.id, row.position]),
+      POSITIONS_AFTER_REAPPLY,
+      "events must keep their order and continue after it",
+    );
+    events.close();
+    assert.equal(await reopened.readToolResult(drillResult(sessionId)), undefined, "a dropped result must read as absent");
+    await reopened.putToolResult(drillResult(sessionId));
+    assert.equal(await reopened.readToolResult(drillResult(sessionId)), drillResult(sessionId).body, "a new result must be kept");
+    assert.equal(await reopened.deleteSession(sessionId), true, "a session delete must work after re-apply");
     reopened.close();
     const check = new Database(filename);
     assert.equal(check.prepare("SELECT count(*) AS n FROM prism_session_search_fts").get().n, 0, "the delete must leave no search row");
@@ -186,6 +250,7 @@ async function drillSqlite() {
       0,
       "the delete must leave no rowid map row",
     );
+    assert.equal(check.prepare("SELECT count(*) AS n FROM prism_tool_results").get().n, 0, "the delete must leave no tool result");
     check.close();
     steps.push("verify-compat+re-apply");
     return { store: "sqlite", steps };

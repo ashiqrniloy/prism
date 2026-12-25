@@ -13,7 +13,7 @@ import { copyFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createPackedConsumer, installedVersion, repoRoot, resolveFromConsumer } from "./fixtures/packed-consumer.mjs";
 
-const freeze = JSON.parse(readFileSync(join(repoRoot, "scripts/phase12-freeze-manifest.json"), "utf8"));
+const freeze = JSON.parse(readFileSync(join(repoRoot, "scripts/capacity-manifest.json"), "utf8"));
 const CEILING_MS = freeze.capacity.e2eJourneyFixtureMsCeiling;
 
 const packages = [

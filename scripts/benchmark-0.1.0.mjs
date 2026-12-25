@@ -7,7 +7,7 @@
  * measures its envelope with its own fixtures, so this script reuses them as
  * child processes (no new benchmark framework) and merges their reports.
  * Every row is then checked against the Task 0 freeze-manifest ceilings
- * (scripts/phase12-freeze-manifest.json capacity block); startup/install-size
+ * (scripts/capacity-manifest.json capacity block); startup/install-size
  * rows reuse the shared budget-gate helpers (scripts/budget-gates.mjs) so
  * nothing is measured twice.
  *
@@ -28,7 +28,7 @@ import { fileURLToPath } from "node:url";
 import { checkUpperBound, loadBudgets, measureRootPack, measureStartupMs } from "./budget-gates.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const freeze = JSON.parse(readFileSync(join(here, "phase12-freeze-manifest.json"), "utf8"));
+const freeze = JSON.parse(readFileSync(join(here, "capacity-manifest.json"), "utf8"));
 const budgets = loadBudgets();
 const capacity = freeze.capacity;
 const protectedUrl = process.env.PRISM_TEST_POSTGRES_URL;

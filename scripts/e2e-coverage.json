@@ -16,8 +16,10 @@
           "src/__tests__/agents.test.ts",
           "src/__tests__/artifacts-coverage.test.ts",
           "src/__tests__/ask-resolution.test.ts",
+          "src/__tests__/tool-call-hold.test.ts",
           "examples/custom-loop.ts",
           "examples/continue-after-failure.ts",
+          "examples/long-task-limits.ts",
           "examples/structured-output.ts",
           "src/__tests__/session-continue.test.ts",
           "examples/decision-models.ts",
@@ -93,13 +95,21 @@
       },
       "./net": {
         "suites": [
-          "src/__tests__/index.test.ts"
+          "src/__tests__/egress-policy.test.ts",
+          "src/__tests__/index.test.ts",
+          "src/__tests__/pinned-fetch-proxy.test.ts"
         ],
         "mode": ""
       },
       "./artifacts": {
         "suites": [
           "src/__tests__/index.test.ts"
+        ],
+        "mode": ""
+      },
+      "./util": {
+        "suites": [
+          "src/__tests__/util.test.ts"
         ],
         "mode": ""
       },
@@ -111,7 +121,11 @@
       },
       "./manifest": {
         "suites": [
-          "src/__tests__/index.test.ts"
+          "src/__tests__/index.test.ts",
+          "src/__tests__/manifest-log.test.ts",
+          "src/__tests__/manifest-policy.test.ts",
+          "src/__tests__/manifest-provenance.test.ts",
+          "src/__tests__/manifest-sbom.test.ts"
         ],
         "mode": ""
       },
@@ -226,8 +240,14 @@
       },
       "./mcp": {
         "suites": [
-          "packages/extensions/mcp/src/__tests__/oauth-package.test.ts",
           "examples/mcp-oauth.ts",
+          "packages/extensions/mcp/src/__tests__/capability-bridge.test.ts",
+          "packages/extensions/mcp/src/__tests__/oauth-package.test.ts",
+          "packages/extensions/mcp/src/__tests__/prompt-commands.test.ts",
+          "packages/extensions/mcp/src/__tests__/registry.test.ts",
+          "packages/extensions/mcp/src/__tests__/resource-uris.test.ts",
+          "packages/extensions/mcp/src/__tests__/resources-tools.test.ts",
+          "packages/extensions/mcp/src/__tests__/tool-filter.test.ts",
           "scripts/e2e-full-surface.test.mjs"
         ],
         "mode": ""
@@ -280,7 +300,8 @@
           "packages/extensions/workflows/src/__tests__/run.test.ts",
           "packages/extensions/workflows/src/__tests__/scoped-state.test.ts",
           "packages/extensions/workflows/src/__tests__/agent-job.test.ts",
-          "examples/long-running-job.ts"
+          "examples/long-running-job.ts",
+          "examples/workflow-saga.ts"
         ],
         "mode": ""
       },
@@ -289,6 +310,13 @@
           "packages/extensions/workflows/src/__tests__/checkpoint-conformance.test.ts",
           "packages/extensions/workflows/src/__tests__/checkpoints.test.ts",
           "packages/extensions/workflows/src/__tests__/lease-conformance.test.ts"
+        ],
+        "mode": ""
+      },
+      "./schedules": {
+        "suites": [
+          "packages/extensions/schedules/src/__tests__/cron.test.ts",
+          "packages/extensions/schedules/src/__tests__/package.test.ts"
         ],
         "mode": ""
       },
@@ -328,17 +356,24 @@
       "./guardrail-packs": {
         "suites": [
           "packages/extensions/guardrail-packs/src/__tests__/package.test.ts",
-          "packages/extensions/guardrail-packs/src/__tests__/content-stages.test.ts"
+          "packages/extensions/guardrail-packs/src/__tests__/content-stages.test.ts",
+          "packages/extensions/guardrail-packs/src/__tests__/entropy.test.ts",
+          "packages/extensions/guardrail-packs/src/__tests__/stream.test.ts"
         ],
         "mode": ""
       },
       "./governance": {
         "suites": [
+          "packages/extensions/governance/src/__tests__/cedar.test.ts",
           "packages/extensions/governance/src/__tests__/claim-grounding.test.ts",
+          "packages/extensions/governance/src/__tests__/conditions.test.ts",
           "packages/extensions/governance/src/__tests__/field-evidence.test.ts",
           "packages/extensions/governance/src/__tests__/field-policy.test.ts",
+          "packages/extensions/governance/src/__tests__/opa-input.test.ts",
           "packages/extensions/governance/src/__tests__/package.test.ts",
+          "packages/extensions/governance/src/__tests__/quorum.test.ts",
           "packages/extensions/governance/src/__tests__/readiness.test.ts",
+          "packages/extensions/governance/src/__tests__/shadow.test.ts",
           "packages/extensions/governance/src/identity/__tests__/identity.test.ts",
           "packages/extensions/governance/src/policy/__tests__/approvals.test.ts",
           "packages/extensions/governance/src/policy/__tests__/audit-export.test.ts",
@@ -369,6 +404,7 @@
       "./store-codecs": {
         "suites": [
           "packages/extensions/store-codecs/src/__tests__/parity.test.ts",
+          "packages/extensions/store-codecs/src/__tests__/data-keys.test.ts",
           "scripts/e2e-full-surface.test.mjs",
           "packages/extensions/store-codecs/src/__tests__/evaluations.test.ts"
         ],
@@ -381,7 +417,9 @@
           "packages/extensions/store-sqlite/src/__tests__/state-concurrency-conformance.test.ts",
           "scripts/e2e-full-surface.test.mjs",
           "examples/sqlite-resume.ts",
+          "examples/encrypted-store.ts",
           "examples/durable-approval.ts",
+          "examples/migrate-sessions.ts",
           "packages/extensions/store-sqlite/src/__tests__/evaluations.test.ts",
           "apps/prism-agent/src/__tests__/live-provider-journey.test.ts"
         ],
@@ -389,6 +427,7 @@
       },
       "./store-postgres": {
         "suites": [
+          "packages/extensions/store-postgres/src/__tests__/data-keys.integration.test.ts",
           "packages/extensions/store-postgres/src/__tests__/event-source.integration.test.ts",
           "packages/extensions/store-postgres/src/__tests__/package.test.ts",
           "packages/extensions/store-postgres/src/__tests__/postgres-integration.test.ts",
@@ -435,12 +474,32 @@
         ],
         "mode": ""
       },
+      "./openai": {
+        "suites": [
+          "examples/openai-endpoint.ts",
+          "packages/hosts/openai/src/__tests__/auth.test.ts",
+          "packages/hosts/openai/src/__tests__/chat.test.ts",
+          "packages/hosts/openai/src/__tests__/responses.test.ts",
+          "packages/hosts/openai/src/__tests__/responses-ownership.test.ts",
+          "packages/hosts/openai/src/__tests__/responses-stream.test.ts",
+          "packages/hosts/openai/src/__tests__/roles.test.ts",
+          "packages/hosts/openai/src/__tests__/stream.test.ts"
+        ],
+        "mode": ""
+      },
       "./a2a": {
         "suites": [
           "examples/a2a-client.ts",
           "examples/a2a-server.ts",
+          "packages/hosts/a2a/src/__tests__/card-signature.test.ts",
           "packages/hosts/a2a/src/__tests__/connect.test.ts",
           "packages/hosts/a2a/src/__tests__/import.test.ts",
+          "packages/hosts/a2a/src/__tests__/lifecycle.test.ts",
+          "packages/hosts/a2a/src/__tests__/list-tasks.test.ts",
+          "packages/hosts/a2a/src/__tests__/principal-isolation.test.ts",
+          "packages/hosts/a2a/src/__tests__/proxy.test.ts",
+          "packages/hosts/a2a/src/__tests__/push.test.ts",
+          "packages/hosts/a2a/src/__tests__/resubscribe.test.ts",
           "packages/hosts/a2a/src/__tests__/serve.test.ts"
         ],
         "mode": ""
@@ -468,6 +527,14 @@
           "scripts/e2e-full-surface.test.mjs"
         ],
         "mode": "live+hermetic"
+      },
+      "./ag-ui/widget": {
+        "suites": [
+          "examples/ag-ui-widget.ts",
+          "packages/hosts/ag-ui/src/__tests__/widget.test.ts",
+          "packages/hosts/ag-ui/src/__tests__/widget-markdown.test.ts"
+        ],
+        "mode": ""
       },
       "./channels": {
         "suites": [
@@ -501,10 +568,45 @@
         ],
         "mode": ""
       },
+      "./channels/teams": {
+        "suites": [
+          "examples/channel-teams.ts",
+          "packages/hosts/channels/src/__tests__/teams-auth.test.ts",
+          "packages/hosts/channels/src/__tests__/teams.test.ts"
+        ],
+        "mode": ""
+      },
+      "./channels/google-chat": {
+        "suites": [
+          "examples/channel-google-chat.ts",
+          "packages/hosts/channels/src/__tests__/google-chat-auth.test.ts",
+          "packages/hosts/channels/src/__tests__/google-chat.test.ts"
+        ],
+        "mode": ""
+      },
+      "./channels/twilio": {
+        "suites": [
+          "examples/channel-twilio.ts",
+          "packages/hosts/channels/src/__tests__/twilio-signature.test.ts",
+          "packages/hosts/channels/src/__tests__/twilio.test.ts"
+        ],
+        "mode": ""
+      },
+      "./channels/email": {
+        "suites": [
+          "examples/channel-email.ts",
+          "packages/hosts/channels/src/__tests__/email.test.ts",
+          "packages/hosts/channels/src/__tests__/email-loops.test.ts",
+          "packages/hosts/channels/src/__tests__/email-smtp.test.ts"
+        ],
+        "mode": ""
+      },
       "./evals": {
         "suites": [
           "examples/eval-judges.ts",
           "examples/eval-injection.ts",
+          "examples/evals-ci.ts",
+          "packages/hosts/evals/src/__tests__/baseline.test.ts",
           "packages/hosts/evals/src/__tests__/calibration.test.ts",
           "packages/hosts/evals/src/__tests__/citation-integrity.test.ts",
           "packages/hosts/evals/src/__tests__/citations.test.ts",
@@ -512,13 +614,21 @@
           "packages/hosts/evals/src/__tests__/curate.test.ts",
           "packages/hosts/evals/src/__tests__/erp-invariants.test.ts",
           "packages/hosts/evals/src/__tests__/evals.test.ts",
+          "packages/hosts/evals/src/__tests__/format.test.ts",
           "packages/hosts/evals/src/__tests__/guardrail-pack-scenarios.test.ts",
           "packages/hosts/evals/src/__tests__/judges.test.ts",
           "packages/hosts/evals/src/__tests__/injection.test.ts",
+          "packages/hosts/evals/src/__tests__/injection-corpus.test.ts",
+          "packages/hosts/evals/src/__tests__/online-experiment.test.ts",
+          "packages/hosts/evals/src/__tests__/resume.test.ts",
+          "packages/hosts/evals/src/__tests__/review-queue.test.ts",
+          "packages/hosts/evals/src/__tests__/split-leak.test.ts",
+          "packages/hosts/evals/src/__tests__/split-leak-scale.test.ts",
           "packages/hosts/evals/src/__tests__/scenarios.test.ts",
           "packages/hosts/evals/src/__tests__/state-match.test.ts",
           "packages/hosts/evals/src/__tests__/user-simulator.test.ts",
           "packages/hosts/evals/src/__tests__/stats.test.ts",
+          "packages/hosts/evals/src/__tests__/threshold-cost.test.ts",
           "packages/hosts/evals/src/__tests__/trajectory.test.ts",
           "packages/hosts/evals/src/__tests__/report-record.test.ts"
         ],
@@ -566,6 +676,16 @@
         ],
         "mode": ""
       },
+      "./kit": {
+        "suites": [
+          "packages/hosts/kit/src/__tests__/auth.test.ts",
+          "packages/hosts/kit/src/__tests__/lifecycle.test.ts",
+          "packages/hosts/kit/src/__tests__/principal.test.ts",
+          "packages/hosts/kit/src/__tests__/registry.test.ts",
+          "packages/hosts/kit/src/__tests__/sse.test.ts"
+        ],
+        "mode": ""
+      },
       "./host-builder": {
         "suites": [
           "examples/host-builder-agent.ts",
@@ -579,6 +699,22 @@
           "packages/hosts/host-builder/src/__tests__/version.test.ts",
           "scripts/host-builder-evals/run.test.mjs",
           "scripts/host-builder-index.test.mjs"
+        ],
+        "mode": ""
+      },
+      "./cli": {
+        "suites": [
+          "packages/hosts/cli/src/__tests__/decisions.test.ts",
+          "packages/hosts/cli/src/__tests__/jsonl.test.ts",
+          "packages/hosts/cli/src/__tests__/run.test.ts"
+        ],
+        "mode": ""
+      },
+      "./reducer": {
+        "suites": [
+          "examples/event-reducer.ts",
+          "packages/hosts/reducer/src/__tests__/browser-bundle.test.ts",
+          "packages/hosts/reducer/src/__tests__/reduce.test.ts"
         ],
         "mode": ""
       }
@@ -598,8 +734,15 @@
       "./rag": {
         "suites": [
           "packages/knowledge/rag/src/__tests__/access-recheck.test.ts",
+          "packages/knowledge/rag/src/__tests__/background-index.test.ts",
           "packages/knowledge/rag/src/__tests__/citations.test.ts",
+          "packages/knowledge/rag/src/__tests__/confluence-connector.test.ts",
+          "packages/knowledge/rag/src/__tests__/connector-limits.test.ts",
+          "packages/knowledge/rag/src/__tests__/connector-recovery.test.ts",
+          "packages/knowledge/rag/src/__tests__/connector-safety.test.ts",
+          "packages/knowledge/rag/src/__tests__/connectors-config.test.ts",
           "packages/knowledge/rag/src/__tests__/fusion.test.ts",
+          "packages/knowledge/rag/src/__tests__/git-connector.test.ts",
           "packages/knowledge/rag/src/__tests__/google-drive-live.test.ts",
           "packages/knowledge/rag/src/__tests__/google-drive.test.ts",
           "packages/knowledge/rag/src/__tests__/hosted-rerankers.test.ts",
@@ -811,6 +954,7 @@
     "@arnilo/prism-tools": {
       "./coding": {
         "suites": [
+          "examples/coding-edit-loop.ts",
           "packages/tools/coding/src/__tests__/disable-tools.test.ts",
           "packages/tools/coding/src/__tests__/hard-deny.test.ts",
           "packages/tools/coding/src/__tests__/package.test.ts",
@@ -854,7 +998,6 @@
           "packages/tools/coding/src/agent/__tests__/todo.test.ts",
           "packages/tools/coding/src/agent/__tests__/truncate.test.ts",
           "packages/tools/coding/src/agent/__tests__/write.test.ts",
-          "packages/tools/coding/src/security/__tests__/approval.test.ts",
           "packages/tools/coding/src/security/__tests__/docker-sandbox.test.ts",
           "packages/tools/coding/src/security/__tests__/e2b-sandbox-live.test.ts",
           "packages/tools/coding/src/security/__tests__/e2b-sandbox.test.ts",
@@ -873,8 +1016,17 @@
       "./web": {
         "suites": [
           "examples/package-skills.ts",
+          "packages/tools/web/src/__tests__/crawl.test.ts",
+          "packages/tools/web/src/__tests__/egress-audit.test.ts",
+          "packages/tools/web/src/__tests__/egress-proxy.test.ts",
+          "packages/tools/web/src/__tests__/egress.test.ts",
           "packages/tools/web/src/__tests__/live.test.ts",
+          "packages/tools/web/src/__tests__/native-fetch-pdf.test.ts",
           "packages/tools/web/src/__tests__/package.test.ts",
+          "packages/tools/web/src/__tests__/revalidation.test.ts",
+          "packages/tools/web/src/__tests__/robots.test.ts",
+          "packages/tools/web/src/__tests__/search-cache.test.ts",
+          "packages/tools/web/src/__tests__/web-fetch-batch.test.ts",
           "packages/tools/web/src/__tests__/web-tools.test.ts",
           "packages/tools/web/src/obscura/__tests__/cdp.test.ts",
           "packages/tools/web/src/obscura/__tests__/cli.test.ts",
@@ -891,9 +1043,15 @@
           "packages/tools/browser/src/__tests__/browser.test.ts",
           "packages/tools/browser/src/__tests__/cdp.test.ts",
           "packages/tools/browser/src/__tests__/checkpoint.test.ts",
+          "packages/tools/browser/src/__tests__/egress-audit.test.ts",
+          "packages/tools/browser/src/__tests__/egress-package.test.ts",
+          "packages/tools/browser/src/__tests__/egress.test.ts",
           "packages/tools/browser/src/__tests__/eval-fixtures.test.ts",
           "packages/tools/browser/src/__tests__/evaluate.test.ts",
+          "packages/tools/browser/src/__tests__/keys-history-pages.test.ts",
           "packages/tools/browser/src/__tests__/leak-pages.test.ts",
+          "packages/tools/browser/src/__tests__/live-egress.test.ts",
+          "packages/tools/browser/src/__tests__/live-sessions.test.ts",
           "packages/tools/browser/src/__tests__/live.test.ts",
           "packages/tools/browser/src/__tests__/loads-no-playwright.test.ts",
           "packages/tools/browser/src/__tests__/missing-playwright.test.ts",
@@ -901,6 +1059,10 @@
           "packages/tools/browser/src/__tests__/observe.test.ts",
           "packages/tools/browser/src/__tests__/package.test.ts",
           "packages/tools/browser/src/__tests__/policy.test.ts",
+          "packages/tools/browser/src/__tests__/remote.test.ts",
+          "packages/tools/browser/src/__tests__/screenshot.test.ts",
+          "packages/tools/browser/src/__tests__/storage-state.test.ts",
+          "packages/tools/browser/src/__tests__/vault.test.ts",
           "packages/tools/browser/src/__tests__/wait-for.test.ts"
         ],
         "mode": ""
@@ -909,7 +1071,8 @@
         "suites": [
           "packages/tools/openapi/src/__tests__/live.test.ts",
           "packages/tools/openapi/src/__tests__/openapi-tools.test.ts",
-          "packages/tools/openapi/src/__tests__/package.test.ts"
+          "packages/tools/openapi/src/__tests__/package.test.ts",
+          "packages/tools/openapi/src/__tests__/response-headers.test.ts"
         ],
         "mode": ""
       },
@@ -917,6 +1080,7 @@
         "suites": [
           "packages/tools/computer-use/src/__tests__/create.test.ts",
           "packages/tools/computer-use/src/__tests__/devices.test.ts",
+          "packages/tools/computer-use/src/__tests__/downscale.test.ts",
           "packages/tools/computer-use/src/__tests__/live.test.ts",
           "packages/tools/computer-use/src/__tests__/package.test.ts",
           "packages/tools/computer-use/src/__tests__/skill.test.ts"
@@ -926,9 +1090,16 @@
       "./work": {
         "suites": [
           "packages/tools/work/src/__tests__/package.test.ts",
+          "packages/tools/work/src/connectors/__tests__/addresses.test.ts",
+          "packages/tools/work/src/connectors/__tests__/audit.test.ts",
+          "packages/tools/work/src/connectors/__tests__/calendar-body.test.ts",
+          "packages/tools/work/src/connectors/__tests__/connector-ops-package.test.ts",
+          "packages/tools/work/src/connectors/__tests__/connector-ops.test.ts",
           "packages/tools/work/src/connectors/__tests__/google-workspace-http.test.ts",
           "packages/tools/work/src/connectors/__tests__/identity.test.ts",
+          "packages/tools/work/src/connectors/__tests__/kernel-approval.test.ts",
           "packages/tools/work/src/connectors/__tests__/microsoft365-http.test.ts",
+          "packages/tools/work/src/connectors/__tests__/outbound.test.ts",
           "packages/tools/work/src/connectors/__tests__/work-tools.test.ts",
           "packages/tools/work/src/diagrams/__tests__/canonicalize.test.ts",
           "packages/tools/work/src/diagrams/__tests__/drawio-live.test.ts",
@@ -959,6 +1130,7 @@
           "packages/tools/work/src/sandbox/__tests__/legacy-convert.gated.test.ts",
           "packages/tools/work/src/sandbox/__tests__/recalc-render.gated.test.ts",
           "packages/tools/work/src/sheets/__tests__/caps.test.ts",
+          "packages/tools/work/src/sheets/__tests__/cell-values.test.ts",
           "packages/tools/work/src/sheets/__tests__/corpus.test.ts",
           "packages/tools/work/src/sheets/__tests__/csv.test.ts",
           "packages/tools/work/src/sheets/__tests__/decimal.test.ts",
@@ -966,7 +1138,9 @@
           "packages/tools/work/src/sheets/__tests__/telemetry.test.ts",
           "packages/tools/work/src/sheets/__tests__/xlsx.test.ts",
           "packages/tools/work/src/skills/__tests__/load.test.ts",
-          "packages/tools/work/src/tools/__tests__/office-tools.test.ts"
+          "packages/tools/work/src/tools/__tests__/office-paths.test.ts",
+          "packages/tools/work/src/tools/__tests__/office-tools.test.ts",
+          "packages/tools/work/src/tools/__tests__/sheet-read.test.ts"
         ],
         "mode": ""
       },

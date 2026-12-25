@@ -84,7 +84,6 @@
     "Skill"
   ],
   "phase17": [
-    "parseSuspendedRunEntry",
     "HostUiRequestKind",
     "SessionStore",
     "SESSION_LINKS_DATA_KEY",
@@ -103,5 +102,17 @@
   "phase21": [
     "resolveContainedPathSync",
     "pendingSuspensionOf"
+  ],
+  "phase22": [
+    "AgentDecisionError",
+    "AgentRunStateError",
+    "CredentialStoreUnavailableError",
+    "Logger",
+    "MediaContentError",
+    "ModelRef",
+    "StructuredOutputOptions",
+    "SubscribeOptions",
+    "SuspendedRunEntryData",
+    "assertSsrfAllowedUrl"
   ]
 }

@@ -7,6 +7,7 @@
 
 import { test } from "bun:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,6 +27,37 @@ import { effectiveTestChain } from "./run-all-tests.mjs";
 const ROOT = join(import.meta.dirname, "..");
 const stripStamp = ({ generatedAt, ...rest }) => rest;
 const readJson = (p) => JSON.parse(readFileSync(join(ROOT, p), "utf8"));
+
+test("root_holds_only_project_files", () => {
+  const allowed = new Set([
+    ".gitignore",
+    ".ignore",
+    ".mcp.json",
+    "AGENTS.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "PRODUCT.md",
+    "README.md",
+    "biome.json",
+    "bun.lock",
+    "bunfig.toml",
+    "mise.toml",
+    "opencode.json",
+    "package.json",
+    "roadmap.md",
+    "skills-lock.json",
+    "tsconfig.json",
+    "tsconfig.packages.json",
+  ]);
+  const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", ":!:*/*"], {
+    cwd: ROOT,
+    encoding: "utf8",
+    timeout: 10_000,
+  }).split("\0");
+  const present = new Set(readdirSync(ROOT));
+  const unexpected = files.filter((file) => present.has(file) && !allowed.has(file));
+  assert.deepEqual(unexpected, [], "unexpected repository root files");
+});
 
 test("committed package-truth.json equals the live generator output (regen: bun scripts/package-truth.mjs)", () => {
   const artifact = readJson("scripts/package-truth.json");
@@ -124,17 +156,17 @@ test("generated docs blocks match the live renderer on every target page", () =>
   }
 });
 
-test("package-truth generated docs include current Phase 54 evidence", () => {
+test("package-truth generated docs include the current package-map evidence", () => {
   const truth = computePackageTruth(ROOT);
   const rendered = renderGeneratedDocs(ROOT, truth);
-  const actual = rendered["docs/_evidence/phase54-package-map.md"];
-  const expected = readFileSync(join(ROOT, "docs", "_evidence", "phase54-package-map.md"), "utf8");
+  const actual = rendered["docs/_evidence/package-map.md"];
+  const expected = readFileSync(join(ROOT, "docs", "_evidence", "package-map.md"), "utf8");
   const stripGenerated = (text) => text.replace(/Generated: `[^`]+`/, "Generated: `TIMESTAMP`");
 
   assert.equal(
     stripGenerated(actual),
     stripGenerated(expected),
-    "Phase 54 evidence is stale; run: bun scripts/package-truth.mjs --emit-docs",
+    "docs/_evidence/package-map.md is stale; run: bun scripts/package-truth.mjs --emit-docs",
   );
 });
 
@@ -166,7 +198,7 @@ test("gate integrity: every scripts/*.mjs referenced by package.json scripts exi
 
 test("gate integrity: release/security gates stay in the bun run test run", () => {
   const testScript = effectiveTestChain();
-  for (const gate of ["release-gate", "tooling-gate", "budget-gate", "phase23-quality-gates", "truth-current", "packaging-current"]) {
+  for (const gate of ["release-gate", "tooling-gate", "budget-gate", "quality-gates", "truth-current", "packaging-current"]) {
     assert.ok(testScript.includes(`scripts/${gate}.test.mjs`), `test script must run scripts/${gate}.test.mjs`);
   }
   assert.ok(existsSync(join(ROOT, "scripts", "scan-secrets.mjs")), "scripts/scan-secrets.mjs must exist");
@@ -177,20 +209,23 @@ test("gate integrity: release/security gates stay in the bun run test run", () =
   );
 });
 
-test("gate integrity: retired historical freeze/release gates stay out of bun run test", () => {
-  const testScript = effectiveTestChain();
-  const retired = readdirSync(join(ROOT, "scripts"))
-    .filter((f) => /^phase\d+-(freeze|release)\.test\.mjs$/.test(f))
-    .sort();
-  assert.ok(retired.length > 0, "expected retired freeze/release gate files present");
-  for (const file of retired) {
-    assert.ok(
-      !testScript.includes(`scripts/${file}`),
-      `retired gate scripts/${file} must not run in bun run test (plan 057); audit standalone: node --test scripts/${file}`,
-    );
+// Plan 267 Task 8: gates are named for what they guard. The 0.1.x–0.3.x `phase<N>-*` names
+// collided with later roadmap phases; the retired freeze/release gates were deleted and the live
+// ones renamed. `plans/`, `docs/history/` and `docs/_evidence/` keep the old names as history.
+test("no_phase_numbered_gate_files", () => {
+  const phaseNumbered = /^phase\d+-/;
+  for (const dir of ["scripts", "scripts/fixtures"]) {
+    const files = readdirSync(join(ROOT, dir));
+    assert.ok(files.length > 0, `expected files under ${dir}`);
+    const found = files.filter((file) => phaseNumbered.test(file));
+    assert.deepEqual(found, [], `${dir} must not hold phase-numbered files; name each for what it guards`);
   }
-  // the files themselves remain as immutable release evidence
-  for (const file of retired) {
-    assert.ok(existsSync(join(ROOT, "scripts", file)), `retired gate scripts/${file} missing`);
+  // Positive control: the test chain is read and runs renamed gates.
+  const testScript = effectiveTestChain();
+  assert.ok(testScript.includes("scripts/quality-gates.test.mjs"), "the renamed quality gate must run in bun run test");
+  assert.ok(!/scripts\/phase\d+-/.test(testScript), "bun run test must not name a phase-numbered gate");
+  const { scripts } = readManifest(join(ROOT, "package.json"));
+  for (const [name, value] of Object.entries(scripts ?? {})) {
+    assert.ok(!/scripts\/phase\d+-/.test(value), `package.json script ${name} must not name a phase-numbered gate`);
   }
 });

@@ -45,7 +45,7 @@ test("the wrapper is wired into the bun chain: URL gate first, workspace legs, t
     "bun scripts/require-postgres-url.mjs",
     "bun run --filter @arnilo/prism-extensions test:postgres",
     "bun run --filter @arnilo/prism-hosts test:postgres",
-    "bun test --timeout=0 scripts/phase7-conformance.test.mjs",
+    "bun test --timeout=0 scripts/postgres-process-conformance.test.mjs",
   ].map((step) => chain.indexOf(step));
   assert.ok(
     order.every((index) => index >= 0),

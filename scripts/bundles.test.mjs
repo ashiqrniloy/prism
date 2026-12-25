@@ -95,6 +95,15 @@ test("bundle_exports_match_map and bundle_files_ship_every_subpath_asset", () =>
   }
 });
 
+test("hosts_reducer_subpath_is_declared_as_a_library_surface", () => {
+  const bundle = active.find((entry) => entry.name === "@arnilo/prism-hosts");
+  const row = bundle.subpaths.find((entry) => entry.path === "./reducer");
+  assert.equal(row?.kind, "library");
+  assert.equal(row?.dir, "reducer");
+  const manifest = JSON.parse(readFileSync(join(bundle.dir, "package.json"), "utf8"));
+  assert.equal(manifest.exports["./reducer"], "./reducer/src/index.ts");
+});
+
 test("package_definition_name_equals_specifier", async () => {
   for (const bundle of active) {
     for (const row of bundle.subpaths.filter((row) => row.kind === "package")) {

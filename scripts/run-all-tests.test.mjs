@@ -307,7 +307,7 @@ test("every workspace test file runs exactly once: default suite or an opt-in le
     claim(file, "root suites");
   }
   for (const file of GATE_FILES) claim(file, "gate suites");
-  for (const file of ["scripts/phase23-build-race.test.mjs", "scripts/budget-gate.test.mjs", "scripts/examples-execution.test.mjs"]) {
+  for (const file of ["scripts/build-race.test.mjs", "scripts/budget-gate.test.mjs", "scripts/examples-execution.test.mjs"]) {
     claim(file, "stage");
   }
   for (const dir of workspaceDirs()) {
@@ -383,22 +383,19 @@ test("the runner spawns bun by name, never through process.execPath, and never n
   assert.ok(!code.includes('"node"') && !code.includes("'node'"), "the runner may not spawn node");
 });
 
-test("protection gates stay in the chain and retired phase gates stay out", () => {
+test("protection gates stay in the chain and no gate is phase-numbered", () => {
   const chain = effectiveTestChain();
-  for (const gate of ["release-gate", "tooling-gate", "budget-gate", "phase23-quality-gates", "truth-current", "packaging-current"]) {
+  for (const gate of ["release-gate", "tooling-gate", "budget-gate", "quality-gates", "truth-current", "packaging-current"]) {
     assert.ok(chain.includes(`scripts/${gate}.test.mjs`), `effective chain must run scripts/${gate}.test.mjs`);
   }
-  const retired = readdirSync(join(ROOT, "scripts"))
-    .filter((file) => /^phase\d+-(freeze|release)\.test\.mjs$/.test(file))
-    .sort();
-  assert.ok(retired.length > 0, "expected retired freeze/release gate files to exist");
-  for (const file of retired) {
-    assert.ok(!chain.includes(`scripts/${file}`), `retired gate scripts/${file} must not run in bun run test`);
-  }
-  // Positive controls: the collector reads more than an empty stage list, and a
-  // non-retired phase gate really is present.
+  // Plan 267 Task 8: the retired phase<N>-(freeze|release) gates are deleted, the live ones renamed.
+  const phaseNumbered = readdirSync(join(ROOT, "scripts")).filter((file) => /^phase\d+-/.test(file));
+  assert.deepEqual(phaseNumbered, [], "no phase-numbered file may remain in scripts/");
+  assert.ok(!/scripts\/phase\d+-/.test(chain), "the chain must not name a phase-numbered gate");
+  // Positive controls: the collector reads more than an empty stage list, and the renamed
+  // build-race stage really is present.
   assert.ok(STAGES.length >= 5, "expected the full stage list");
-  assert.ok(chain.includes("scripts/phase23-build-race.test.mjs"), "build-race stage must be in the chain");
+  assert.ok(chain.includes("scripts/build-race.test.mjs"), "build-race stage must be in the chain");
   assert.ok(chain.includes("scripts/run-all-tests.test.mjs"), "the runner's own test must be in the chain");
 });
 
@@ -406,13 +403,13 @@ test("the gate list is a partition: every file distinct, present, and the split 
   assert.equal(new Set(GATE_FILES).size, GATE_FILES.length, "no gate file may run twice");
   for (const file of GATE_FILES) assert.ok(existsSync(join(ROOT, file)), `${file} must exist`);
   const split = [
-    "scripts/phase54-legacy-registry-dry-run.test.mjs",
-    "scripts/phase54-legacy-registry-apply.test.mjs",
-    "scripts/phase54-legacy-registry-fail-closed.test.mjs",
+    "scripts/legacy-registry-dry-run.test.mjs",
+    "scripts/legacy-registry-apply.test.mjs",
+    "scripts/legacy-registry-fail-closed.test.mjs",
   ];
   for (const file of split) assert.ok(GATE_FILES.includes(file), `${file} must run in the gate stage`);
   assert.ok(
-    !GATE_FILES.includes("scripts/phase54-legacy-registry.test.mjs") && !existsSync(join(ROOT, "scripts/phase54-legacy-registry.test.mjs")),
+    !GATE_FILES.includes("scripts/legacy-registry.test.mjs") && !existsSync(join(ROOT, "scripts/legacy-registry.test.mjs")),
     "the single critical-path file is split, not shadowed",
   );
   // Positive control: the split keeps every scenario test count (6 tests across 3 files).

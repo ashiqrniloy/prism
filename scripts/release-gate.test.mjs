@@ -8,7 +8,7 @@ import { join, relative } from "node:path";
 import { parseBunLock } from "./bun-lock.mjs";
 import { classifyChange, extractPackageSurface, normalizeDeclaration } from "./compat-shape.mjs";
 import { publishableWorkspaceDirs } from "./package-truth.mjs";
-import { CONSOLIDATION_SPEC } from "./phase54-package-map.mjs";
+import { CONSOLIDATION_SPEC } from "./package-map.mjs";
 import { loadRelease, publishArgs, satisfiesInternalRange, tarballName, validateRelease } from "./release.mjs";
 import {
   assertTarballAllowDeny,
@@ -293,7 +293,9 @@ export * as ns from "./mod.js";
     // `shell_output` and `diagnostics` are tool names registered inside `createCodingTools`, not exports: the
     // tool-registration tests own them, the shape baseline does not.
     const kernel = names(read("@arnilo/prism"));
-    assert.ok(kernel.has("serializeToolResultText") && kernel.has("OMITTED_TOOL_RESULT_IMAGE_NOTE"));
+    assert.ok(kernel.has("serializeToolResultText"));
+    // Plan 267 Task 5: off the public entries (kernel-internal only).
+    assert.ok(!kernel.has("OMITTED_TOOL_RESULT_IMAGE_NOTE"));
     assert.ok(!kernel.has("serializeToolResultJson"));
     // Every live package's baseline is in the per-entry shape format (legacy-registry baselines stay frozen literals).
     for (const pkg of loadRelease(join(import.meta.dirname, "..")).packages) {
@@ -747,11 +749,11 @@ export * as ns from "./mod.js";
 
   // Plan 174 Task 11: a baseline for a workspace that no longer exists is dead weight in the
   // release path — but the 0.3.3 legacy-registry record reads one per retired/folded/draft
-  // entry (`scripts/phase54-package-map.mjs` `retiredPackages`), so those are freeze literals.
+  // entry (`scripts/package-map.mjs` `retiredPackages`), so those are freeze literals.
   it("no_compat_baseline_without_workspace", () => {
     const live = new Set(publishableNames());
     // The 0.3.3 baseline union: retained 7 + retired 55 + office drafts 3 (the sets
-    // `phase54-package-map.test.mjs` builds from the map). Those baselines are the symbol
+    // `package-map.test.mjs` builds from the map). Those baselines are the symbol
     // source for the legacy-registry records, so they are freeze literals, not orphans.
     const legacy = new Set([
       ...CONSOLIDATION_SPEC.activePackages.map((entry) => entry.name),
