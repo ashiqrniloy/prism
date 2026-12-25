@@ -11,6 +11,7 @@ import { spawn } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
+import { ignore } from "@arnilo/prism/util";
 import { compileGlob } from "../glob-match.js";
 import { resolveRepoPath, toRepoRelative } from "./path.js";
 import type { RepositoryPathSkip, RepositorySearchMatch, RepositorySearchResult, ResolvedRepositoryLimits } from "./types.js";
@@ -28,8 +29,8 @@ export function findRipgrep(env: NodeJS.ProcessEnv = process.env): string | unde
       if (!statSync(candidate).isFile()) continue;
       accessSync(candidate, constants.X_OK);
       return candidate;
-    } catch {
-      // keep probing
+    } catch (error) {
+      ignore("the candidate is not an executable file; keep probing")(error);
     }
   }
   return undefined;

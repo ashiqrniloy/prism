@@ -63,7 +63,7 @@ describe("browser egress uses the kernel SSRF classifier (plan 250 Task 2)", () 
       assert.equal(decision.allowed, false, host);
     }
     const metadata = classifyBrowserUrl("http://[::ffff:169.254.169.254]/", noProxy);
-    assert.ok(!metadata.allowed && metadata.reason.startsWith("destination ::ffff:a9fe:a9fe is not allowed ("));
+    assert.ok(!metadata.allowed && metadata.reason.startsWith("destination denied: host ::ffff:a9fe:a9fe "));
     assert.equal(classifyBrowserUrl("https://example.com/", noProxy).allowed, true);
   });
 
@@ -80,7 +80,8 @@ describe("browser egress uses the kernel SSRF classifier (plan 250 Task 2)", () 
   it("allow_private_hosts_allows_private_ranges", () => {
     const policy = { ...noProxy, allowPrivateHosts: true };
     assert.equal(classifyBrowserUrl("http://10.0.0.5/", policy).allowed, true);
-    assert.equal(classifyBrowserUrl("http://169.254.169.254/", policy).allowed, true);
+    // Cloud metadata needs an `allowCidrs` entry of its own (`egress`).
+    assert.equal(classifyBrowserUrl("http://169.254.169.254/", policy).allowed, false);
     // Loopback still needs allowLoopback.
     assert.equal(classifyBrowserUrl("http://127.0.0.1/", policy).allowed, false);
   });

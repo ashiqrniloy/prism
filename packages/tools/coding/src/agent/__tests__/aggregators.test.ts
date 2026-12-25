@@ -9,13 +9,13 @@ async function tmp(): Promise<string> {
   return mkdtemp(join(tmpdir(), "agg-"));
 }
 
-test("createCodingTools returns shell/read/write/edit/grep/glob with unique names", async () => {
+test("createCodingTools returns the shell, file and search tools with unique names", async () => {
   const cwd = await tmp();
   try {
     const tools = createCodingTools(cwd);
     assert.deepEqual(
       tools.map((t) => t.name),
-      ["shell", "read", "write", "edit", "grep", "glob"],
+      ["shell", "read", "write", "edit", "apply_patch", "notebook_edit", "grep", "glob", "repo_map"],
     );
     // unique
     assert.equal(new Set(tools.map((t) => t.name)).size, tools.length);
@@ -27,8 +27,11 @@ test("createCodingTools returns shell/read/write/edit/grep/glob with unique name
         ["read", "read"],
         ["write", "edit"],
         ["edit", "edit"],
+        ["apply_patch", "edit"],
+        ["notebook_edit", "edit"],
         ["grep", "search"],
         ["glob", "search"],
+        ["repo_map", "search"],
       ],
     );
     // every entry is a real ToolDefinition
@@ -41,13 +44,13 @@ test("createCodingTools returns shell/read/write/edit/grep/glob with unique name
   }
 });
 
-test("createReadOnlyTools returns exactly [read, grep, glob]", async () => {
+test("createReadOnlyTools returns exactly [read, grep, glob, repo_map]", async () => {
   const cwd = await tmp();
   try {
     const tools = createReadOnlyTools(cwd);
     assert.deepEqual(
       tools.map((t) => t.name),
-      ["read", "grep", "glob"],
+      ["read", "grep", "glob", "repo_map"],
     );
   } finally {
     await rm(cwd, { recursive: true, force: true });
@@ -100,12 +103,12 @@ test("delete_move_register_only_without_shell", async () => {
   const cwd = await tmp();
   try {
     const names = (available: boolean) => createCodingTools(cwd, { shellAvailable: available }).map((t) => t.name);
-    assert.deepEqual(names(true), ["shell", "read", "write", "edit", "grep", "glob"]);
-    assert.deepEqual(names(false), ["read", "write", "edit", "grep", "glob", "delete", "move"]);
+    assert.deepEqual(names(true), ["shell", "read", "write", "edit", "apply_patch", "notebook_edit", "grep", "glob", "repo_map"]);
+    assert.deepEqual(names(false), ["read", "write", "edit", "apply_patch", "notebook_edit", "grep", "glob", "repo_map", "delete", "move"]);
     // read-only is never mutating, with or without a shell.
     assert.deepEqual(
       createReadOnlyTools(cwd, { shellAvailable: false }).map((t) => t.name),
-      ["read", "grep", "glob"],
+      ["read", "grep", "glob", "repo_map"],
     );
   } finally {
     await rm(cwd, { recursive: true, force: true });
@@ -122,10 +125,11 @@ test("tool_schema_size_recorded", async () => {
     const total = size([...coding, ...git]);
     // Recorded 2026-10-21 after removing repo_list/git_branch/git_worktree/git_apply (and
     // delete/move while a shell exists): 8,548 chars over 10 tools. This ceiling fails if a
-    // removed job comes back as a schema.
+    // removed job comes back as a schema. Plan 275 added apply_patch, notebook_edit and repo_map:
+    // 10,990 chars over 13 tools, so the ceiling went from 10,000 to 11,500.
     console.log(`tool_schema_size: tools=${coding.length + git.length} chars=${total} estTokens=${Math.round(total / 4)}`);
-    assert.ok(total <= 10_000, `default coding+git schema+description budget: ${total} chars`);
-    assert.equal(coding.length + git.length, 10);
+    assert.ok(total <= 11_500, `default coding+git schema+description budget: ${total} chars`);
+    assert.equal(coding.length + git.length, 13);
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }

@@ -1,7 +1,7 @@
 import { type DocumentCaps, type ResolvedDocumentCaps, resolveDocumentCaps } from "../documents/caps.js";
 import { DocumentsCapError, DocumentsParseError } from "../documents/errors.js";
 import { type RawXlsxCell, readWorkbookRows, type WorkbookRows } from "../documents/translate/xlsx.js";
-import { resolveSheetsCaps, validateByteCap, validateZipSignature } from "./caps.js";
+import { assertCellCap, resolveSheetsCaps, validateByteCap, validateZipSignature } from "./caps.js";
 import { SheetsCapError, SheetsParseError, SheetsValidationError } from "./errors.js";
 import { inferAndTransformRows } from "./inference.js";
 import type {
@@ -15,10 +15,17 @@ import type {
   WorkbookParse,
 } from "./types.js";
 
+/** Days between the 1900 and the 1904 date system. */
+const DATE_1904_OFFSET = 1_462;
+/** The day after 9999-12-31, the last date Excel has. */
+const SERIAL_END = 2_958_466;
+
 /**
- * Converts an Excel serial date number to ISO-8601 date or datetime string.
+ * Converts an Excel serial date number to ISO-8601 date or datetime string; `undefined` when it is no Excel date.
  */
-function excelSerialToIso(serial: number): { type: "date" | "datetime"; value: string } {
+function excelSerialToIso(stored: number, date1904: boolean): { type: "date" | "datetime"; value: string } | undefined {
+  const serial = date1904 ? stored + DATE_1904_OFFSET : stored;
+  if (!(serial >= 0 && serial < SERIAL_END)) return undefined;
   // Excel epoch: 1900-01-01 is day 1, with the 1900 leap year bug
   const adjustedSerial = serial > 60 ? serial - 1 : serial;
   const msPerDay = 86400 * 1000;
@@ -40,7 +47,7 @@ function excelSerialToIso(serial: number): { type: "date" | "datetime"; value: s
 /**
  * Types one raw cell from the shared reader as a `CellValue` (decimal-safe: numeric text is kept).
  */
-function parseRawCell(cell: RawXlsxCell, sharedStrings: readonly string[], dateStyles: ReadonlySet<number>): CellValue {
+function parseRawCell(cell: RawXlsxCell, { sharedStrings, dateStyles, date1904 }: WorkbookRows): CellValue {
   const { type: t, style: s } = cell;
   const vText = cell.value ?? "";
 
@@ -75,8 +82,8 @@ function parseRawCell(cell: RawXlsxCell, sharedStrings: readonly string[], dateS
   if (rawValueText === "") return null;
 
   if (s !== undefined && dateStyles.has(s)) {
-    const serialNum = Number(rawValueText);
-    if (!Number.isNaN(serialNum)) return excelSerialToIso(serialNum);
+    const date = excelSerialToIso(Number(rawValueText), date1904);
+    if (date) return date;
   }
 
   // Decimal-safety: parse raw text without float coercion
@@ -99,13 +106,18 @@ function resolveBoundsCaps(caps: DocumentCaps): ResolvedDocumentCaps {
   }
 }
 
+const FORMULAS_AS_VALUES: InferenceWarning = {
+  kind: "formula-value",
+  message: "Some formulas could not be read, such as those of a data table; their cells hold the last computed value",
+};
+
 /** Reads through the shared bounded reader; maps its errors to the sheets error classes. */
 function readRows(bytes: Uint8Array, caps: ResolvedSheetsCaps, userCaps: SheetsCaps | undefined): WorkbookRows {
-  // Document cells are counted across the workbook; the sheets caps bound rows and columns per sheet.
+  // Cells are counted across the workbook; the sheets caps bound rows and columns per sheet.
   const documentCaps = resolveBoundsCaps({
     maxBytes: caps.maxBytes,
     maxSheets: caps.maxSheets,
-    maxCells: Math.min(Number.MAX_SAFE_INTEGER, caps.maxSheets * caps.maxRows * caps.maxColumns),
+    maxCells: caps.maxCells,
     maxUncompressedBytes: userCaps?.maxUncompressedBytes,
     maxCompressionRatio: userCaps?.maxCompressionRatio,
   });
@@ -153,6 +165,7 @@ export async function parseWorkbook(bytes: Uint8Array, options?: ParseWorkbookOp
     const warnings: InferenceWarning[] = [];
     let totalRowCount = 0;
     let maxColumnCount = 0;
+    let gridCells = 0;
 
     // 4. Type each worksheet's cells and infer its schema
     for (const sheet of workbook.sheets) {
@@ -160,21 +173,29 @@ export async function parseWorkbook(bytes: Uint8Array, options?: ParseWorkbookOp
         resultSheets.push({ name: sheet.name, rows: [], schema: [] });
         continue;
       }
-      const rows: CellValue[][] = sheet.rows.map((row) =>
-        row.map((cell) => (cell === null ? null : parseRawCell(cell, workbook.sharedStrings, workbook.dateStyles))),
-      );
-      for (const row of rows) {
-        if (row.length > maxColumnCount) maxColumnCount = row.length;
-      }
+      const width = sheet.rows.reduce((widest, row) => Math.max(widest, row.length), 0);
+      maxColumnCount = Math.max(maxColumnCount, width);
+      // Inference widens every row to the widest one, on every sheet.
+      gridCells += sheet.rows.length * width;
+      assertCellCap(gridCells, caps);
+      const rows: CellValue[][] = sheet.rows.map((row) => row.map((cell) => (cell === null ? null : parseRawCell(cell, workbook))));
 
       totalRowCount += rows.length;
-      const { schema, rows: transformedRows, warnings: sheetWarnings } = inferAndTransformRows(rows, caps);
-      for (const w of sheetWarnings) {
+      const { schema, rows: transformedRows, warnings: sheetWarnings, hasHeader } = inferAndTransformRows(rows, caps);
+      const unread: InferenceWarning[] = sheet.lost.has("formulas") ? [FORMULAS_AS_VALUES] : [];
+      for (const w of [...unread, ...sheetWarnings]) {
         if (warnings.length < caps.maxWarnings) {
-          warnings.push(w);
+          warnings.push({ ...w, sheet: sheet.name });
         }
       }
-      resultSheets.push({ name: sheet.name, rows: transformedRows, schema });
+      resultSheets.push({
+        name: sheet.name,
+        rows: transformedRows,
+        schema,
+        // Inference returns no rows when no row holds a cell.
+        rowNumbers: transformedRows.length === 0 ? [] : sheet.rowNumbers,
+        hasHeader,
+      });
     }
 
     span?.setAttribute("sheets.sheetCount", resultSheets.length);

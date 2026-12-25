@@ -276,7 +276,14 @@ describe("@arnilo/prism-tools/work connector write services", () => {
       const needs = writeToolRequirements(name);
       assert.ok(needs?.includes("work.idempotency") && needs.includes("work.approval_or_drafts"), name);
     }
-    for (const name of ["m365_mail_draft_send", "gws_mail_draft_send", "m365_file_draft_share", "gws_file_draft_share"]) {
+    for (const name of [
+      "m365_mail_draft_send",
+      "m365_mail_draft_reply",
+      "gws_mail_draft_send",
+      "gws_mail_draft_reply",
+      "m365_file_draft_share",
+      "gws_file_draft_share",
+    ]) {
       assert.ok(writeToolRequirements(name)?.includes("work.recipients"), name);
     }
     assert.equal(writeToolRequirements("m365_mail_get"), undefined);
@@ -313,7 +320,7 @@ describe("@arnilo/prism-tools/work package", () => {
     });
     try {
       assert.equal(
-        withoutOffice.tools.some((tool) => tool.name.startsWith("office_")),
+        withoutOffice.tools.some((tool) => tool.name.startsWith("office_") || tool.name === "sheet_read"),
         false,
         "office: { enabled: false } registers no office tool",
       );
@@ -326,28 +333,46 @@ describe("@arnilo/prism-tools/work package", () => {
       createOfficeTools({ filesystem: { root: ROOT, readFile: async () => new Uint8Array(), writeFile: async () => {} } }).map(
         (tool) => tool.name,
       ),
-      ["office_parse", "office_import", "office_generate", "office_patch", "office_diff", "office_preview"],
+      ["office_parse", "office_import", "office_generate", "office_patch", "office_diff", "office_preview", "sheet_read"],
     );
   });
 
-  it("http_transport_from_config_registers_file_get", async () => {
+  it("http_transport_registers_file_get_with_the_inbound_scan", async () => {
     process.env[M365_ENV] = "prism-work-http-token";
-    const http = await createAgent({
-      model: { provider: "mock", model: "m" },
-      packages: [
-        toolsWork({
-          root: ROOT,
-          connectors: {
-            // No binary, no configDir: the HTTP transport needs only the credential and identity.
-            microsoft365: { credential: `env:${M365_ENV}`, transport: "http", identity: identityJson() },
-            google: { credential: `env:${M365_ENV}`, transport: "http", identity: identityJson() },
-          },
-        }),
-      ],
-    });
+    const httpAgent = (services: Record<string, unknown>) =>
+      createAgent({
+        model: { provider: "mock", model: "m" },
+        packages: [
+          hostServices(services),
+          toolsWork({
+            root: ROOT,
+            connectors: {
+              // No binary, no configDir: the HTTP transport needs only the credential and identity.
+              microsoft365: { credential: `env:${M365_ENV}`, transport: "http", identity: identityJson() },
+              google: { credential: `env:${M365_ENV}`, transport: "http", identity: identityJson() },
+            },
+          }),
+        ],
+      });
+    const unscanned = await httpAgent({});
+    try {
+      const names = unscanned.tools.map((tool) => tool.name);
+      assert.ok(names.includes("m365_mail_list"));
+      assert.equal(
+        names.some((name) => name.endsWith("_file_get") || name.endsWith("_attachment_get")),
+        false,
+      );
+      const note = unscanned.inspect().statusNotes.find((entry) => entry.message.includes("work.scanInbound"));
+      assert.equal(note?.level, "info");
+      assert.match(note?.message ?? "", /m365_mail_attachment_get, m365_file_get, gws_mail_attachment_get, gws_file_get need/);
+    } finally {
+      await unscanned.dispose();
+    }
+
+    const http = await httpAgent({ "work.scanInbound": () => undefined });
     try {
       const names = http.tools.map((tool) => tool.name);
-      for (const name of ["m365_file_get", "gws_file_get", "m365_mail_list", "gws_mail_list"]) {
+      for (const name of ["m365_file_get", "gws_file_get", "m365_mail_attachment_get", "gws_mail_attachment_get", "m365_mail_list"]) {
         assert.ok(names.includes(name), `${name} is registered with transport: "http"`);
       }
     } finally {

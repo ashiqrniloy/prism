@@ -2,6 +2,7 @@ import { JsonObject, OwnershipScope, ToolDefinition, ToolExecutionContext } from
 import { ArtifactBodyRef, ArtifactBodyStore } from "@arnilo/prism/artifacts";
 import type { WorkSandboxFilesystem } from "../tools/filesystem.js";
 import { AgentIdentity } from "./identity.js";
+import type { WorkOutboundInspector } from "./outbound.js";
 export type WorkProvider = "microsoft365" | "google-workspace";
 
 export type Microsoft365Capability = "mail" | "calendar" | "files" | "tasks" | "todo" | "planner" | "teams";
@@ -10,10 +11,16 @@ export type Microsoft365Op =
   | "version"
   | "mail.list"
   | "mail.get"
+  | "mail.search"
+  | "mail.attachment.get"
   | "mail.send"
+  | "mail.reply"
   | "calendar.list"
   | "calendar.add"
+  | "calendar.update"
+  | "calendar.delete"
   | "file.list"
+  | "file.search"
   | "file.get"
   | "file.add"
   | "file.copy"
@@ -31,9 +38,14 @@ export type GoogleWorkspaceOp =
   | "version"
   | "mail.list"
   | "mail.get"
+  | "mail.search"
+  | "mail.attachment.get"
   | "mail.send"
+  | "mail.reply"
   | "calendar.list"
   | "calendar.add"
+  | "calendar.update"
+  | "calendar.delete"
   | "file.list"
   | "file.get"
   | "file.add"
@@ -55,6 +67,8 @@ export interface WorkLimits {
   readonly maxRequestBytes?: number;
   readonly maxResponseBytes?: number;
   readonly maxFileBytes?: number;
+  /** Bytes of one mail attachment `*_mail_attachment_get` downloads; the smaller of this and `maxFileBytes` applies. */
+  readonly maxAttachmentBytes?: number;
   readonly maxStdoutBytes?: number;
   readonly maxStderrBytes?: number;
   readonly timeoutMs?: number;
@@ -84,25 +98,61 @@ export interface WorkCitation {
   readonly url?: string;
 }
 
+/** A file attached to a mail. */
+export interface WorkMailAttachment {
+  /** What `*_mail_attachment_get` takes as `attachmentId`. */
+  readonly id: string;
+  readonly name?: string;
+  /** The type the sender declared. */
+  readonly mimeType?: string;
+  readonly size?: number;
+}
+
 export interface WorkMailMessage extends WorkCitation {
   readonly subject?: string;
   readonly preview?: string;
   readonly from?: string;
   readonly to?: readonly string[];
   readonly cc?: readonly string[];
+  /** Where a reply goes, when the sender asked for another address than `from`. */
+  readonly replyTo?: readonly string[];
+  readonly threadId?: string;
+  /** The message's own `Message-ID` header. */
+  readonly messageIdHeader?: string;
   readonly receivedAt?: string;
   /** Plain-text body (HTML converted to text), cut at `maxMailBodyBytes`. Only `*_mail_get` returns it. */
   readonly body?: string;
   readonly bodyTruncated?: boolean;
+  readonly hasAttachments?: boolean;
+  /** Only `*_mail_get` returns it; the m365 CLI adapter cannot. */
+  readonly attachments?: readonly WorkMailAttachment[];
+  /** The provider listed more attachments than are shown. */
+  readonly attachmentsTruncated?: boolean;
   readonly isDraft?: boolean;
   readonly changeKey?: string;
   readonly untrusted: true;
 }
 
+/** A guest of a calendar event. */
+export interface WorkEventAttendee {
+  readonly email: string;
+  readonly name?: string;
+  readonly optional?: boolean;
+  /** A meeting room or equipment, not a person. */
+  readonly resource?: boolean;
+  /** The guest's answer, in the provider's words. */
+  readonly response?: string;
+}
+
 export interface WorkCalendarEvent extends WorkCitation {
   readonly subject?: string;
+  /** With its UTC offset, or `Z`; without one it is in `timeZone`. An all-day Google event has only a date. */
   readonly start?: string;
   readonly end?: string;
+  /** The provider's name of the zone `start` and `end` are in, when they carry no offset. */
+  readonly timeZone?: string;
+  readonly organizer?: string;
+  readonly attendees?: readonly WorkEventAttendee[];
   readonly changeKey?: string;
   readonly untrusted: true;
 }
@@ -111,6 +161,8 @@ export interface WorkFileItem extends WorkCitation {
   readonly name?: string;
   readonly size?: number;
   readonly eTag?: string;
+  /** The drive the file is in; `m365_file_get` needs it for a file outside the user's own drive. */
+  readonly driveId?: string;
   readonly mimeType?: string;
   readonly untrusted: true;
 }
@@ -136,6 +188,10 @@ export interface WorkDraftApproval {
   readonly policyRevision?: string;
   readonly identityKey?: string;
   readonly approver?: string;
+  /** Who approved: `"kernel"` for an allowed `tool.call` ask, `"service"` for the host's approval service. */
+  readonly via?: "kernel" | "service";
+  /** The call the kernel's ask approved. */
+  readonly toolCallId?: string;
   readonly approvedAt?: string;
   readonly expiresAt?: string;
 }
@@ -321,7 +377,10 @@ export interface WorkApprovalGate {
 }
 
 export interface ExternalRecipientPolicy {
-  /** Return true when address/domain may receive external share/mail. Default deny. */
+  /**
+   * Return true when an address, or the bare domain of a domain-wide share (`corp.example`), may
+   * receive mail or a share. Default deny.
+   */
   allow(address: string): boolean;
 }
 
@@ -355,6 +414,15 @@ export interface Microsoft365Adapter {
   readonly draftStore?: WorkDraftStore;
   ensureReady(signal?: AbortSignal, caller?: ToolExecutionContext): Promise<string>;
   runOp(op: Microsoft365Op, args: JsonObject, signal?: AbortSignal, caller?: ToolExecutionContext): Promise<unknown>;
+  /** Throw what `runOp` would refuse before it starts anything, so nobody is asked about a write that cannot be sent. */
+  checkArgs?(op: Microsoft365Op, args: JsonObject): void;
+  /**
+   * Read what a reply, an event update or an event delete acts on: the reply's recipients and headers, or
+   * the event's guests. The answer goes into the draft payload, so the recipient policy and the approval
+   * cover it. Without this method those write tools are not offered. The key `currentGuests` may hold the event's
+   * guest entries as the provider has them: it stays out of the draft, and `runOp` gets it with an event update.
+   */
+  readTarget?(op: Microsoft365Op, args: JsonObject, signal?: AbortSignal, caller?: ToolExecutionContext): Promise<JsonObject>;
   createDraft(
     op: Microsoft365Op,
     payload: JsonObject,
@@ -382,6 +450,15 @@ export interface GoogleWorkspaceAdapter {
   readonly draftStore?: WorkDraftStore;
   ensureReady(signal?: AbortSignal, caller?: ToolExecutionContext): Promise<string>;
   runOp(op: GoogleWorkspaceOp, args: JsonObject, signal?: AbortSignal, caller?: ToolExecutionContext): Promise<unknown>;
+  /** Throw what `runOp` would refuse before it starts anything, so nobody is asked about a write that cannot be sent. */
+  checkArgs?(op: GoogleWorkspaceOp, args: JsonObject): void;
+  /**
+   * Read what a reply, an event update or an event delete acts on: the reply's recipients and headers, or
+   * the event's guests. The answer goes into the draft payload, so the recipient policy and the approval
+   * cover it. Without this method those write tools are not offered. The key `currentGuests` may hold the event's
+   * guest entries as the provider has them: it stays out of the draft, and `runOp` gets it with an event update.
+   */
+  readTarget?(op: GoogleWorkspaceOp, args: JsonObject, signal?: AbortSignal, caller?: ToolExecutionContext): Promise<JsonObject>;
   createDraft(
     op: GoogleWorkspaceOp,
     payload: JsonObject,
@@ -415,6 +492,18 @@ export interface WorkFileArtifactStore {
   }): ArtifactBodyRef;
 }
 
+/** A downloaded file, before it is stored or written. */
+export interface WorkInboundFile {
+  readonly bytes: Uint8Array;
+  /** A mail attachment's file name, as its sender wrote it; for a drive file the provider's item id. */
+  readonly name?: string;
+  /** The type a mail attachment's sender declared. */
+  readonly mimeType?: string;
+}
+
+/** The host's check of a downloaded file, the package service `work.scanInbound`. A throw refuses the file. */
+export type WorkInboundScan = (file: WorkInboundFile, signal?: AbortSignal) => Promise<void> | void;
+
 export interface WorkToolsOptions {
   readonly microsoft365?: Microsoft365Adapter;
   /** File-byte limit for tool-side artifact and filesystem transfers; match adapter limits when overridden. */
@@ -427,8 +516,12 @@ export interface WorkToolsOptions {
   readonly filesystem?: WorkSandboxFilesystem;
   /** Optional host-owned artifact body store for downloaded files and sandbox-source uploads. */
   readonly artifacts?: WorkFileArtifactStore;
-  /** Optional attachment/file scan before inbound use. Required for inbound attachment bytes. */
-  readonly scanAttachment?: (input: { bytes: number; name?: string }) => Promise<void> | void;
+  /** Checks a downloaded file before it is stored. Without it `*_file_get` and `*_mail_attachment_get` are not offered. */
+  readonly scanInbound?: WorkInboundScan;
+  /** Checks what an approved write is about to send. Without it nothing is checked. */
+  readonly outbound?: WorkOutboundInspector;
+  /** Time one outbound check may take, in milliseconds. Default 10,000; past it nothing is sent. */
+  readonly outboundTimeoutMs?: number;
 }
 
 export type WorkToolSet = readonly ToolDefinition[];

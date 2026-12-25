@@ -2,19 +2,34 @@ import { type JsonObject, type MediaHostnameResolver, type ToolExecutionContext 
 import { type ArtifactBodyStore } from "@arnilo/prism/artifacts";
 import type { CheckpointStore } from "@arnilo/prism-extensions/workflows";
 import type { WorkSandboxFilesystem } from "../tools/filesystem.js";
-import { asRecord, optInteger, optString, reqString } from "./args.js";
+import { asRecord, optInteger, optString, pathSegment, reqString } from "./args.js";
+import { graphEventBody } from "./calendar-body.js";
 import { draftMethods, selectDraftStore } from "./draft-methods.js";
 import { WorkToolError } from "./errors.js";
-import { assertContentHash, readUploadBytes } from "./file-bytes.js";
+import { readApprovedUpload, requestedFileName } from "./file-bytes.js";
+import { tooLarge } from "./gmail-attachments.js";
 import { createWorkHttpClient, type WorkHttpClient } from "./http.js";
 import { type AgentIdentity, assertIdentityActive } from "./identity.js";
-import { resolveWorkLimits } from "./limits.js";
-import { DEFAULT_M365_OPS } from "./microsoft365.js";
-import type { Microsoft365Adapter, Microsoft365Op, WorkDraftStore, WorkLimits, WorkTokenProvider } from "./types.js";
+import { attachmentLimit, resolveWorkLimits } from "./limits.js";
+import { DEFAULT_M365_OPS, M365_HTTP_ONLY_OPS } from "./microsoft365.js";
+import { graphSearchValue, searchOffset, searchPage, searchQuery } from "./search.js";
+import type {
+  Microsoft365Adapter,
+  Microsoft365Op,
+  ResolvedWorkLimits,
+  WorkDraftStore,
+  WorkInboundFile,
+  WorkLimits,
+  WorkTokenProvider,
+} from "./types.js";
+import { graphEventTarget, graphReplyTarget } from "./write-target.js";
 
 const GRAPH_ORIGIN = "https://graph.microsoft.com";
 /** Hosts Graph redirects `/drive/items/{id}/content` to (pre-authenticated download URLs). */
 const GRAPH_DOWNLOAD_HOSTS: readonly string[] = ["sharepoint.com", "1drv.com"];
+/** The message fields of a search result: no body, so a page of results stays small. */
+const SEARCH_MESSAGE_FIELDS =
+  "id,subject,bodyPreview,from,toRecipients,ccRecipients,replyTo,receivedDateTime,isDraft,hasAttachments,conversationId,internetMessageId,changeKey";
 
 export interface Microsoft365HttpAdapterOptions {
   readonly identity: AgentIdentity;
@@ -52,7 +67,7 @@ export function createMicrosoft365HttpAdapter(options: Microsoft365HttpAdapterOp
   }
   assertIdentityActive(options.identity);
   const limits = resolveWorkLimits(options.limits);
-  const allowedOps = new Set<Microsoft365Op>(options.allowedOps ?? [...DEFAULT_M365_OPS, "file.get"]);
+  const allowedOps = new Set<Microsoft365Op>(options.allowedOps ?? [...DEFAULT_M365_OPS, ...M365_HTTP_ONLY_OPS]);
   const requestsFor = createWorkHttpClient({
     identity: options.identity,
     tokenProvider: options.tokenProvider,
@@ -100,18 +115,25 @@ export function createMicrosoft365HttpAdapter(options: Microsoft365HttpAdapterOp
         case "mail.list":
           return list(listUrl(mailPath(args), args, limits.maxItemsPerPage));
         case "mail.get":
-          return request({
-            url: graphUrl(`${userPath(args)}/messages/${encodeURIComponent(reqString(args, "id"))}`),
-            // Graph converts HTML bodies to text when asked; normalizeMailMessage converts any HTML that remains.
-            headers: { prefer: 'outlook.body-content-type="text"' },
-            signal,
-          });
+          return getMessage(request, args, signal);
+        case "mail.search":
+          return list(messageSearchUrl(args, limits.maxItemsPerPage));
+        case "mail.attachment.get":
+          return getAttachment(request, args, attachmentLimit(limits), signal);
         case "mail.send":
           return request({
             url: graphUrl("/me/sendMail"),
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ message: graphMessage(args), saveToSentItems: true }),
+            signal,
+          });
+        case "mail.reply":
+          return request({
+            url: graphUrl(`${messagePath(args, "messageId")}/reply`),
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ message: graphMessage(args) }),
             signal,
           });
         case "calendar.list":
@@ -121,19 +143,27 @@ export function createMicrosoft365HttpAdapter(options: Microsoft365HttpAdapterOp
             url: calendarPath(args),
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              subject: reqString(args, "subject"),
-              start: graphDateTime(reqString(args, "start")),
-              end: graphDateTime(reqString(args, "end")),
-            }),
+            body: JSON.stringify(newEvent(args)),
             signal,
           });
+        case "calendar.update":
+          return request({
+            url: eventUrl(args),
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(graphEventBody(args)),
+            signal,
+          });
+        case "calendar.delete":
+          return request({ url: eventUrl(args), method: "DELETE", signal });
         case "file.list":
           safeResourceUrl(reqString(args, "webUrl"), "webUrl");
           return list(listUrl(`${graphDriveItem(args, "folderUrl").path}/children`, args, limits.maxItemsPerPage));
+        case "file.search":
+          return searchFiles(request, args, limits, signal);
         case "file.get":
           return request({
-            url: graphUrl(`/me/drive/items/${encodeURIComponent(reqString(args, "id"))}/content`),
+            url: graphUrl(`${driveItemPath(args)}/content`),
             responseType: "bytes",
             maxResponseBytes: limits.maxFileBytes,
             followRedirect: { hosts: downloadHosts },
@@ -157,14 +187,14 @@ export function createMicrosoft365HttpAdapter(options: Microsoft365HttpAdapterOp
           });
         case "todo.complete":
           return request({
-            url: graphUrl(`${todoListPath(args)}/tasks/${encodeURIComponent(reqString(args, "id"))}`),
+            url: graphUrl(`${todoListPath(args)}/tasks/${pathSegment(reqString(args, "id"))}`),
             method: "PATCH",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ status: "completed" }),
             signal,
           });
         case "planner.list":
-          return list(listUrl(`/planner/plans/${encodeURIComponent(reqString(args, "planId"))}/tasks`, args, limits.maxItemsPerPage));
+          return list(listUrl(`/planner/plans/${pathSegment(reqString(args, "planId"))}/tasks`, args, limits.maxItemsPerPage));
         case "planner.add":
           return request({
             url: graphUrl("/planner/tasks"),
@@ -179,7 +209,7 @@ export function createMicrosoft365HttpAdapter(options: Microsoft365HttpAdapterOp
           });
         case "planner.complete":
           return request({
-            url: graphUrl(`/planner/tasks/${encodeURIComponent(reqString(args, "id"))}`),
+            url: graphUrl(`/planner/tasks/${pathSegment(reqString(args, "id"))}`),
             method: "PATCH",
             headers: { "content-type": "application/json", "if-match": "*" },
             body: JSON.stringify({ percentComplete: 100 }),
@@ -190,6 +220,18 @@ export function createMicrosoft365HttpAdapter(options: Microsoft365HttpAdapterOp
           throw new WorkToolError("ERR_PRISM_WORK_OP", `Unknown op ${_exhaustive}`);
         }
       }
+    },
+    async readTarget(op, args, signal, caller) {
+      assertAllowed(op);
+      const request = requestsFor(caller);
+      if (op === "mail.reply") {
+        const url = graphUrl(messagePath(args, "messageId"));
+        url.searchParams.set("$select", "id,subject,from,replyTo");
+        return graphReplyTarget(await request({ url, signal }));
+      }
+      const url = eventUrl(args);
+      url.searchParams.set("$select", "id,type,subject,start,end,attendees,organizer,isOrganizer");
+      return graphEventTarget(await request({ url, signal }));
     },
     ...draftMethods(draftStore, options.identity, "microsoft365", assertAllowed),
   };
@@ -204,7 +246,79 @@ function userPath(args: JsonObject): string {
   const userId = optString(args, "userId");
   if (userName && userId) throw new WorkToolError("ERR_PRISM_WORK_INPUT", "Specify userName or userId, not both");
   const user = userName ?? userId;
-  return user ? `/users/${encodeURIComponent(user)}` : "/me";
+  return user ? `/users/${pathSegment(user)}` : "/me";
+}
+
+function messagePath(args: JsonObject, key: "id" | "messageId"): string {
+  return `${userPath(args)}/messages/${pathSegment(reqString(args, key))}`;
+}
+
+/** One event by id, in whichever of the user's calendars it is. */
+function eventUrl(args: JsonObject): URL {
+  return graphUrl(`/me/events/${pathSegment(reqString(args, "eventId"))}`);
+}
+
+/** A message with its body, and the list of its attachments when it has some. */
+async function getMessage(request: WorkHttpClient, args: JsonObject, signal?: AbortSignal): Promise<unknown> {
+  const path = messagePath(args, "id");
+  // Graph converts HTML bodies to text when asked; normalizeMailMessage converts any HTML that remains.
+  const raw = await request({ url: graphUrl(path), headers: { prefer: 'outlook.body-content-type="text"' }, signal });
+  const message = asRecord(raw);
+  if (message?.hasAttachments !== true) return raw;
+  const url = graphUrl(`${path}/attachments`);
+  url.searchParams.set("$select", "id,name,contentType,size");
+  const page = asRecord(await request({ url, signal }));
+  return { ...message, attachments: page?.value, attachmentsTruncated: page?.["@odata.nextLink"] !== undefined };
+}
+
+/** An attachment's bytes. Its description comes first, so one that is too large or only a link is not downloaded. */
+async function getAttachment(request: WorkHttpClient, args: JsonObject, maxBytes: number, signal?: AbortSignal): Promise<WorkInboundFile> {
+  const path = `${messagePath(args, "messageId")}/attachments/${pathSegment(reqString(args, "attachmentId"))}`;
+  const url = graphUrl(path);
+  url.searchParams.set("$select", "id,name,contentType,size");
+  const info = asRecord(await request({ url, signal }));
+  if (string(info?.["@odata.type"])?.endsWith("referenceAttachment")) {
+    throw new WorkToolError("ERR_PRISM_WORK_CAPABILITY", "The attachment is a link to a file and has no bytes of its own");
+  }
+  if (typeof info?.size === "number" && info.size > maxBytes) throw tooLarge();
+  const bytes = await request({ url: graphUrl(`${path}/$value`), responseType: "bytes", maxResponseBytes: maxBytes, signal });
+  if (!(bytes instanceof Uint8Array)) throw new WorkToolError("ERR_PRISM_WORK_HTTP", "Connector attachment download was not bytes");
+  const name = string(info?.name);
+  const mimeType = string(info?.contentType);
+  return { bytes, ...(name === undefined ? {} : { name }), ...(mimeType === undefined ? {} : { mimeType }) };
+}
+
+function messageSearchUrl(args: JsonObject, maxItems: number): URL {
+  const url = listUrl(`${userPath(args)}/messages`, args, maxItems);
+  url.searchParams.set("$search", graphSearchValue(args));
+  url.searchParams.set("$select", SEARCH_MESSAGE_FIELDS);
+  return url;
+}
+
+async function searchFiles(request: WorkHttpClient, args: JsonObject, limits: ResolvedWorkLimits, signal?: AbortSignal): Promise<unknown> {
+  const from = searchOffset(args);
+  const size = optInteger(args, "maxResults", limits.maxItemsPerPage) ?? limits.maxItemsPerPage;
+  const answer = await request({
+    url: graphUrl("/search/query"),
+    method: "POST",
+    readOnly: true,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ requests: [{ entityTypes: ["driveItem"], query: { queryString: searchQuery(args) }, from, size }] }),
+    signal,
+  });
+  return searchPage(answer, from, size);
+}
+
+/** A drive item by id: in the drive `driveId` names, else in the user's own. */
+function driveItemPath(args: JsonObject): string {
+  const driveId = optString(args, "driveId");
+  const drive = driveId ? `/drives/${pathSegment(driveId)}` : "/me/drive";
+  return `${drive}/items/${pathSegment(reqString(args, "id"))}`;
+}
+
+function newEvent(args: JsonObject): JsonObject {
+  for (const key of ["subject", "start", "end"]) reqString(args, key);
+  return graphEventBody(args);
 }
 
 function mailPath(args: JsonObject): string {
@@ -214,7 +328,7 @@ function mailPath(args: JsonObject): string {
   if (folderName && folderName.toLowerCase() !== "inbox") {
     throw new WorkToolError("ERR_PRISM_WORK_CAPABILITY", "Microsoft Graph HTTP mail.list supports inbox or folderId");
   }
-  return `${userPath(args)}/mailFolders/${encodeURIComponent(folderId ?? "inbox")}/messages`;
+  return `${userPath(args)}/mailFolders/${pathSegment(folderId ?? "inbox")}/messages`;
 }
 
 function calendarPath(args: JsonObject): URL {
@@ -224,7 +338,7 @@ function calendarPath(args: JsonObject): URL {
   if (calendarName && calendarName.toLowerCase() !== "calendar") {
     throw new WorkToolError("ERR_PRISM_WORK_CAPABILITY", "Microsoft Graph HTTP calendar supports Calendar or calendarId");
   }
-  return graphUrl(`${userPath(args)}${calendarId ? `/calendars/${encodeURIComponent(calendarId)}` : "/calendar"}/events`);
+  return graphUrl(`${userPath(args)}${calendarId ? `/calendars/${pathSegment(calendarId)}` : "/calendar"}/events`);
 }
 
 function calendarListUrl(args: JsonObject, maxItems: number): URL {
@@ -317,10 +431,6 @@ function recipients(value: string): readonly { emailAddress: { address: string }
   return addresses.map((address) => ({ emailAddress: { address } }));
 }
 
-function graphDateTime(value: string): { dateTime: string; timeZone: string } {
-  return { dateTime: value, timeZone: "UTC" };
-}
-
 async function uploadFile(
   request: WorkHttpClient,
   args: JsonObject,
@@ -329,11 +439,11 @@ async function uploadFile(
   filesystem: WorkSandboxFilesystem | undefined,
   signal?: AbortSignal,
 ): Promise<unknown> {
-  const source = await readUploadBytes(args, bodies, limits.maxFileBytes, signal, filesystem);
-  assertContentHash(args, source.contentHash);
+  const name = requestedFileName(args);
+  const source = await readApprovedUpload(args, { bodies, filesystem }, limits.maxFileBytes, signal);
   const folder = graphDriveItem(args, "folderUrl");
   return request({
-    url: graphUrl(`${folder.path}:/${encodeURIComponent(source.name)}:/content`),
+    url: graphUrl(`${folder.path}:/${pathSegment(name ?? source.name)}:/content`),
     method: "PUT",
     headers: { "content-type": "application/octet-stream" },
     body: source.bytes,
@@ -361,7 +471,7 @@ async function createOrganizationLink(request: WorkHttpClient, args: JsonObject,
   if (scope === "anonymous") throw new WorkToolError("ERR_PRISM_WORK_POLICY", "Anonymous share denied");
   if (scope !== "organization") throw new WorkToolError("ERR_PRISM_WORK_INPUT", "scope must be organization");
   const fileId = optString(args, "fileId");
-  const file = fileId ? { path: `/me/drive/items/${encodeURIComponent(fileId)}` } : graphDriveItem(args, "fileUrl");
+  const file = fileId ? { path: `/me/drive/items/${pathSegment(fileId)}` } : graphDriveItem(args, "fileUrl");
   return request({
     url: graphUrl(`${file.path}/createLink`),
     method: "POST",
@@ -377,7 +487,7 @@ function todoListPath(args: JsonObject): string {
   if (listName && listId) throw new WorkToolError("ERR_PRISM_WORK_INPUT", "Specify listName or listId, not both");
   if (listName) throw new WorkToolError("ERR_PRISM_WORK_CAPABILITY", "Microsoft Graph HTTP To Do operations require listId");
   if (!listId) throw new WorkToolError("ERR_PRISM_WORK_INPUT", "Specify listName or listId");
-  return `/me/todo/lists/${encodeURIComponent(listId)}`;
+  return `/me/todo/lists/${pathSegment(listId)}`;
 }
 
 function graphDriveItem(args: JsonObject, key: string): { path: string; driveId?: string; itemId?: string };
@@ -396,7 +506,7 @@ function graphDriveItem(args: JsonObject, key: string, requireDriveId = false): 
     itemId &&
     url.pathname.split("/").filter(Boolean).length === 5
   ) {
-    return { path: `/drives/${encodeURIComponent(driveId)}/items/${encodeURIComponent(itemId)}`, driveId, itemId };
+    return { path: `/drives/${pathSegment(driveId)}/items/${pathSegment(itemId)}`, driveId, itemId };
   }
   if (
     !requireDriveId &&
@@ -407,7 +517,7 @@ function graphDriveItem(args: JsonObject, key: string, requireDriveId = false): 
     itemId &&
     url.pathname.split("/").filter(Boolean).length === 5
   ) {
-    return { path: `/me/drive/items/${encodeURIComponent(itemId)}`, itemId };
+    return { path: `/me/drive/items/${pathSegment(itemId)}`, itemId };
   }
   throw new WorkToolError("ERR_PRISM_WORK_CAPABILITY", `${key} must identify a Microsoft Graph drive item`);
 }

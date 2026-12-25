@@ -11,6 +11,7 @@
  * The service never pushes, never resolves a conflict, and never invents an identity.
  */
 import { GitError, type GitOperations, type GitWorktreeEntry } from "../agent/git.js";
+import { runRestores, withRestoreFailure } from "../agent/restore-failure.js";
 import { WorkspaceServiceError } from "./errors.js";
 
 export interface WorkspaceMergeRequest {
@@ -65,19 +66,26 @@ export async function mergeWorktree(context: MergeContext, request: WorkspaceMer
     source = await git.commitTree({ tree: staged, parents: [branch], message, signal });
   }
 
-  const abort = async (): Promise<void> => {
-    // The index is the only thing the fold touched; put it back exactly as it was.
-    if (restore !== undefined) await git.readTree({ tree: restore, signal }).catch(() => undefined);
-  };
+  // The index is the only thing the fold touched; put it back exactly as it was. A failed restore
+  // leaves the worktree's index changed, so it never vanishes (plan 267 Task 6): it rides on the
+  // thrown error's `cause`, or fails the merge that would have returned `conflict`.
+  const abort = (): Promise<unknown> =>
+    runRestores([
+      async () => {
+        if (restore !== undefined) await git.readTree({ tree: restore, signal });
+      },
+    ]);
 
   const holder = context.worktrees.find((entry) => entry.branch === `refs/heads/${request.into}`);
   if (holder !== undefined) {
     const holderDirty = await dirtyPaths(await context.gitFor(holder.path), signal);
     if (holderDirty.length > 0) {
-      await abort();
-      throw new WorkspaceServiceError(
-        "workspace_dirty_target",
-        `${request.into} is checked out in ${holder.path}, which has uncommitted changes`,
+      throw withRestoreFailure(
+        new WorkspaceServiceError(
+          "workspace_dirty_target",
+          `${request.into} is checked out in ${holder.path}, which has uncommitted changes`,
+        ),
+        await abort(),
       );
     }
   }
@@ -87,11 +95,17 @@ export async function mergeWorktree(context: MergeContext, request: WorkspaceMer
   try {
     ({ tree, conflicts } = await git.mergeTree({ into: request.into, from: source, signal }));
   } catch (error) {
-    await abort();
-    throw mapMergeError(error);
+    throw withRestoreFailure(mapMergeError(error), await abort());
   }
   if (conflicts.length > 0) {
-    await abort();
+    const restoreError = await abort();
+    if (restoreError !== undefined) {
+      throw new WorkspaceServiceError(
+        "workspace_merge_failed",
+        `the merge into ${request.into} has conflicts, and the worktree index could not be restored`,
+        { cause: restoreError },
+      );
+    }
     return { status: "conflict", files: conflicts };
   }
 
@@ -100,8 +114,7 @@ export async function mergeWorktree(context: MergeContext, request: WorkspaceMer
   try {
     commit = await git.commitTree({ tree, parents: [request.into, source], message, signal });
   } catch (error) {
-    await abort();
-    throw mapMergeError(error);
+    throw withRestoreFailure(mapMergeError(error), await abort());
   }
 
   try {

@@ -17,5 +17,18 @@ export async function selectPage(ctx: ActionContext, session: BrowserSession, re
     pageKind: page.kind,
   });
   session.activePageId = id;
+  // Marks it as used, for close_page.
+  ctx.resolvePage(session, id);
   return ctx.resultFor(session, "select_page", page);
+}
+
+/** Closes one page. The last open one stays: `browser_close` ends the whole context. */
+export async function closePage(ctx: ActionContext, session: BrowserSession, request: BrowserActRequest): Promise<BrowserActResult> {
+  const page = ctx.resolvePage(session, request.pageId);
+  if ([...session.pages.values()].filter((entry) => !entry.closed).length <= 1) {
+    throw new BrowserError("ERR_PRISM_BROWSER_STATE", "close_page does not close the last open page; use browser_close");
+  }
+  ctx.chargeAction(session);
+  await ctx.closePage(session, page);
+  return { ...ctx.resultFor(session, "close_page", ctx.resolvePage(session)), closedPageId: page.pageId };
 }

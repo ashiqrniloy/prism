@@ -1,7 +1,9 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { readFile, rm, stat } from "node:fs/promises";
-import { OutputAccumulator } from "../output-accumulator.js";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { MAX_PENDING_SPILL_BYTES, OutputAccumulator } from "../output-accumulator.js";
 
 test("small output: snapshot returns full content, not truncated", () => {
   const acc = new OutputAccumulator();
@@ -131,4 +133,58 @@ test("accumulator rejects invalid limits and unsafe temp prefixes", () => {
   assert.throws(() => new OutputAccumulator({ maxLines: Infinity }), /positive safe integer/);
   assert.throws(() => new OutputAccumulator({ maxTotalOutputBytes: 0 }), /positive safe integer/);
   assert.throws(() => new OutputAccumulator({ tempFilePrefix: "../escape" }), /tempFilePrefix/);
+});
+
+test("output_accumulator_spill_open_failure_is_a_storage_error_and_keeps_the_foreign_file", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "acc-open-"));
+  const taken = join(dir, "taken.log");
+  await writeFile(taken, "not ours");
+  try {
+    let storageErrors = 0;
+    const acc = new OutputAccumulator({ maxBytes: 4, maxLines: 100, tempFilePath: () => taken, onStorageError: () => storageErrors++ });
+    acc.append(Buffer.from("0123456789"));
+    await acc.flush();
+    assert.equal(acc.hasStorageError(), true);
+    assert.equal(storageErrors, 1);
+    acc.finish();
+    assert.equal(acc.snapshot({ persistIfTruncated: true }).fullOutputPath, undefined);
+    await assert.rejects(() => acc.closeTempFile(), /EEXIST/);
+    await assert.rejects(() => acc.cleanupTempFile(), /EEXIST/);
+    assert.equal(await readFile(taken, "utf-8"), "not ours", "a `wx` open failure never removes the file it found");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("output_accumulator_spill_is_async_under_the_bound_and_complete_over_it", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "acc-bound-"));
+  try {
+    const path = join(dir, "spill.log");
+    const acc = new OutputAccumulator({ maxBytes: 1024, maxLines: 1_000_000, maxTotalOutputBytes: 64 << 20, tempFilePath: () => path });
+    const chunk = Buffer.alloc(256 * 1024, 0x62);
+    // 16 MiB in one tick: past MAX_PENDING_SPILL_BYTES the writer blocks rather than queue without bound.
+    let expected = 0;
+    const pending = () => (acc as unknown as { pendingSpillBytes: number }).pendingSpillBytes;
+    let peak = 0;
+    for (let i = 0; i < 64; i++) {
+      chunk[0] = 0x30 + (i % 10);
+      acc.append(chunk);
+      expected += chunk.length;
+      // The bound applies once the spill file is open.
+      if (i === 0) await acc.flush();
+      peak = Math.max(peak, pending());
+    }
+    assert.ok(peak <= MAX_PENDING_SPILL_BYTES + chunk.length, `queued spill bytes stay bounded (peak ${peak})`);
+    assert.ok(MAX_PENDING_SPILL_BYTES < expected);
+    const head = await acc.readRaw(0, 1);
+    assert.equal(head.data.toString(), "0");
+    const last = await acc.readRaw(63 * chunk.length, 1);
+    assert.equal(last.data.toString(), "3", "positional writes land at their offset whichever path wrote them");
+    acc.finish();
+    await acc.closeTempFile();
+    assert.equal((await stat(path)).size, expected);
+    await acc.cleanupTempFile();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

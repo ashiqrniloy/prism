@@ -2,7 +2,7 @@
  * `@arnilo/prism-tools/web` — the first-party web search and fetch tools as a package.
  *
  * The default export registers `web_search`, `web_fetch`, and (through the named `createWebTools`
- * factory) `web_extract`, each declaring `effects: ["network"]`. The backend is selected by config:
+ * factory) `web_extract`, and with `fetch.crawl` also `web_crawl`, each declaring `effects: ["network"]`. The backend is selected by config:
  *
  * - `brave` / `exa`: a search key (ref-only) plus a fetch backend (`native` by default, or Firecrawl).
  * - `firecrawl`: fetch and extract only.
@@ -11,6 +11,9 @@
  *
  * A missing key ref or a missing Obscura binary registers nothing and writes a `warn` status note.
  * When a fetch backend is configured the package also provides the `web.fetch` service.
+ *
+ * `egress` is the host's policy for search results and every fetch. Each page a tool asks for leaves one audit entry, as a
+ * `web.fetch` package event and in the result's `metadata.webEgress`.
  *
  * The 0.12 factory names (`createBraveSearch`, `createExaSearch`, `createFirecrawlFetch`,
  * `createFirecrawlExtractor`, `createWebTools`, `createObscuraWebTools`, `connectObscuraCdp`,
@@ -28,10 +31,10 @@
  */
 import { fileURLToPath } from "node:url";
 import {
-  assertSsrfAllowedUrl,
   definePackage,
   type JsonObject,
   type JsonSchema,
+  type JsonValue,
   type PackageAPI,
   type PackageInstance,
   type Secret,
@@ -39,27 +42,46 @@ import {
   type ToolDefinition,
   validateJsonSchema,
 } from "@arnilo/prism";
+import { createEgressPolicy, type EgressPolicy, EgressPolicyError } from "@arnilo/prism/net";
 import manifest from "../../package.json" with { type: "json" };
 
 import { createBraveSearch } from "./brave.js";
 import { createFetchCache, resolveFetchCache } from "./cache.js";
 import { type ToolsWebConfig, toolsWebConfigSchema } from "./config.js";
-import { createDomainPolicy, type DomainPolicy } from "./domains.js";
+import {
+  createWebCrawl,
+  DEFAULT_CRAWL_CONCURRENCY,
+  DEFAULT_CRAWL_MAX_DEPTH,
+  DEFAULT_CRAWL_MAX_PAGES,
+  DEFAULT_CRAWL_TIMEOUT_MS,
+} from "./crawl.js";
+import { createEgressRecorder, WEB_FETCH_EVENT } from "./egress-audit.js";
 import { createExaSearch } from "./exa.js";
 import { createFirecrawlExtractor, createFirecrawlFetch } from "./firecrawl.js";
 import { createKagiSearch } from "./kagi.js";
 import { resolveWebLimits } from "./limits.js";
-import { createHtmlConverter, createNativeFetch, type HtmlConverter } from "./native/fetch.js";
+import { createPageConverter, type PageConverter, type PageLinkReader } from "./native/convert.js";
+import { createNativeFetcher, createTextReader, type HopGate, type NativeFetchOptions, robotsLoader } from "./native/fetch.js";
+import { createPdfReader, hasPdfPeer, type PdfReader } from "./native/pdf.js";
 import { OBSCURA_GUARDED_VERSION, probeObscuraVersion } from "./obscura/cli.js";
 import { resolveObscuraWebLimits } from "./obscura/limits.js";
 import { resolveObscuraCommand } from "./obscura/process.js";
 import { createObscuraPageFetcher, createObscuraWebTools } from "./obscura/web.js";
 import { createPromptFetch, DEFAULT_PROMPT_INPUT_CHARS, DEFAULT_PROMPT_OUTPUT_TOKENS, withOutputBudget } from "./prompt-fetch.js";
+import { agentToken, createRobotsStore, DEFAULT_MAX_CRAWL_DELAY_MS, DEFAULT_ROBOTS_TTL_SECONDS, type RobotsStore } from "./robots.js";
 import { createSearxngSearch } from "./searxng.js";
-import { packageFetchService } from "./service.js";
+import { type FetchBackend, packageFetchService } from "./service.js";
 import { createTavilySearch } from "./tavily.js";
 import { createWebTools } from "./tools.js";
-import type { PromptFetch, WebCredentialSource, WebFetchAdapter, WebFetchService, WebSearchAdapter } from "./types.js";
+import type {
+  FetchCache,
+  PromptFetch,
+  WebCredentialSource,
+  WebEgressRecorder,
+  WebFetchAdapter,
+  WebSearchAdapter,
+  WebToolsOptions,
+} from "./types.js";
 
 // The moved 0.12 surface keeps its names, now behind one entry point.
 export * from "./brave.js";
@@ -68,19 +90,30 @@ export type {
   ToolsWebBackend,
   ToolsWebCacheConfig,
   ToolsWebConfig,
-  ToolsWebDomainsConfig,
+  ToolsWebCrawlConfig,
   ToolsWebFetchConfig,
   ToolsWebObscuraConfig,
   ToolsWebPromptConfig,
   ToolsWebSearxngConfig,
 } from "./config.js";
 export { toolsWebConfigSchema } from "./config.js";
-export * from "./domains.js";
 export * from "./exa.js";
 export * from "./firecrawl.js";
 export * from "./kagi.js";
 export * from "./limits.js";
-export * from "./native/fetch.js";
+export {
+  type ConversionReason,
+  createHtmlConverter,
+  createNativeFetch,
+  DEFAULT_MAX_REDIRECTS,
+  type HtmlConversion,
+  type HtmlConversionLimits,
+  type HtmlConverter,
+  type NativeFetchOptions,
+  type NativeFetchRequest,
+  type PdfReader,
+  type PdfText,
+} from "./native/fetch.js";
 export * from "./normalize.js";
 export * from "./obscura/index.js";
 export * from "./prompt-fetch.js";
@@ -90,15 +123,12 @@ export * from "./tools.js";
 export * from "./transport.js";
 export * from "./types.js";
 
+import { errorMessage } from "@arnilo/prism/util";
 import type { ToolsWebBackend } from "./config.js";
 
 const BACKENDS: readonly ToolsWebConfig["backend"][] = ["brave", "exa", "firecrawl", "native", "obscura", "searxng", "tavily", "kagi"];
 /** Identifies the package on every native fetch; config `fetch.userAgent` replaces it. */
 const DEFAULT_USER_AGENT = `Prism-Web-Fetch/${manifest.version} (+https://github.com/ashiqrniloy/prism)`;
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 /** One validator, no second implementation: the package validates extraction against the kernel's subset. */
 const schemaValidator: ToolArgumentValidator = {
@@ -120,8 +150,7 @@ function extractAdapter(
   config: ToolsWebConfig["extract"],
   credentials: WebCredentialSource,
   limits: ReturnType<typeof resolveWebLimits>,
-  validateUrl: (url: URL) => void,
-  domains: DomainPolicy | undefined,
+  egress: EgressPolicy | undefined,
 ) {
   if (config === undefined) return undefined;
   const schema = checkExtractSchema(config.schema);
@@ -129,29 +158,165 @@ function extractAdapter(
     return createFirecrawlExtractor({
       credentials,
       limits,
-      validateUrl,
       schema,
       validator: schemaValidator,
-      ...(domains === undefined ? {} : { domains }),
+      ...(egress === undefined ? {} : { egress }),
     });
   } catch (error) {
     throw new Error(`prism-tools-web: extract.schema is not supported: ${errorMessage(error)}`);
   }
 }
 
-/** `fetch.userAgent` over the package's own name, keyless: no credential source is involved. */
-function nativeFetch(
-  config: ToolsWebConfig,
+/** What the package's native fetches share; closed on dispose. */
+interface NativeReaders {
+  readonly converter: PageConverter;
+  readonly pdfReader: PdfReader;
+}
+
+/** The keyless native backend of one agent: no credential source is involved. */
+interface NativeBackend {
+  /** The adapter behind `web_fetch` and `web.fetch`. Setup asks for it at most once. */
+  adapter(): WebFetchAdapter;
+  /** `adapter` was asked for, so native fetch is the backend in use. */
+  used(): boolean;
+  readonly options: NativeFetchOptions;
+  readonly links: PageLinkReader;
+  /** Present with `fetch.robots: "respect"` or `fetch.crawl`; both use this one store. */
+  readonly robots: RobotsStore | undefined;
+}
+
+function nativeBackend(
+  prism: PackageAPI<ToolsWebConfig>,
   limits: ReturnType<typeof resolveWebLimits>,
-  converter: HtmlConverter,
-  domains?: DomainPolicy,
-): WebFetchAdapter {
-  return createNativeFetch({
-    userAgent: config.fetch?.userAgent ?? DEFAULT_USER_AGENT,
+  readers: NativeReaders,
+  egress: EgressPolicy | undefined,
+): NativeBackend {
+  const config = prism.config.fetch;
+  const options: NativeFetchOptions = {
+    // `fetch.userAgent` replaces the package's own name.
+    userAgent: config?.userAgent ?? DEFAULT_USER_AGENT,
     limits,
-    converter,
-    ...(domains === undefined ? {} : { domains }),
+    ...readers,
+    ...(egress === undefined ? {} : { egress }),
+    // Per fetch and per caller, so each tenant's credential comes from its own scope and a rotated one is picked up.
+    proxyCredential: async (ref, caller) => (await prism.credentials.resolve(ref, caller))?.value,
+  };
+  const { links } = readers.converter;
+  const respect = config?.robots === "respect";
+  const robots = respect || config?.crawl !== undefined ? robotsStore(config, options) : undefined;
+  let used = false;
+  return {
+    options,
+    links,
+    robots,
+    used: () => used,
+    adapter() {
+      used = true;
+      if (!hasPdfPeer()) prism.status.note("info", "native fetch cannot read PDF: install the optional peer pdf-parse to read it");
+      // With `fetch.crawl` pages keep their links, so that a crawl can use one that `web_fetch` has cached.
+      return createNativeFetcher(options, { ...(respect ? { robots } : {}), ...(config?.crawl === undefined ? {} : { links }) });
+    },
+  };
+}
+
+function robotsStore(config: ToolsWebConfig["fetch"], options: NativeFetchOptions): RobotsStore {
+  const { egress, userAgent } = options;
+  return createRobotsStore({
+    load: robotsLoader(options),
+    // Site owners see `Prism-Web-Fetch` in their logs; `Prism` is a second name for it. A host's own agent has only its own.
+    agents: config?.userAgent === undefined ? [agentToken(userAgent), "Prism"] : [agentToken(userAgent)],
+    ttlMs: (config?.robotsTtlSeconds ?? DEFAULT_ROBOTS_TTL_SECONDS) * 1_000,
+    maxCrawlDelayMs: config?.maxCrawlDelayMs ?? DEFAULT_MAX_CRAWL_DELAY_MS,
+    scope: (caller) => {
+      const ownership = caller?.session?.ownership;
+      return egress?.proxyFor(ownership) === undefined ? "" : `proxy:${ownership?.tenantId ?? ""}`;
+    },
   });
+}
+
+/** `web_crawl` over the native backend, or a note when another backend fetches. */
+function crawlTools(
+  prism: PackageAPI<ToolsWebConfig>,
+  native: NativeBackend,
+  limits: ReturnType<typeof resolveWebLimits>,
+  shared: { readonly egress?: EgressPolicy; readonly audit: WebEgressRecorder; readonly cache: FetchCache },
+): readonly ToolDefinition[] {
+  const { crawl, crawlTimeoutMs, maxCrawlDelayMs, robots: policy } = prism.config.fetch ?? {};
+  const { robots, options, links } = native;
+  if (!native.used()) {
+    if (crawl !== undefined) prism.status.note("warn", "fetch.crawl needs the native fetch backend; web_crawl is not registered");
+    if (policy === "respect")
+      prism.status.note("warn", 'fetch.robots "respect" covers native page fetches only; this backend does not use it');
+    return [];
+  }
+  if (crawl === undefined || robots === undefined) return [];
+  const concurrency = crawl.concurrency ?? DEFAULT_CRAWL_CONCURRENCY;
+  // Pages of one crawl wait for each other under `Crawl-delay`, and that wait must not use up the time of a page.
+  const timeoutMs = crawlTimeoutMs ?? DEFAULT_CRAWL_TIMEOUT_MS;
+  const patience = Math.min(concurrency * (maxCrawlDelayMs ?? DEFAULT_MAX_CRAWL_DELAY_MS), timeoutMs);
+  const patient: NativeFetchOptions = { ...options, limits: { ...limits, timeoutMs: limits.timeoutMs + patience } };
+  return [
+    createWebCrawl({
+      maxPages: crawl.maxPages ?? DEFAULT_CRAWL_MAX_PAGES,
+      maxDepth: crawl.maxDepth ?? DEFAULT_CRAWL_MAX_DEPTH,
+      concurrency,
+      timeoutMs,
+      open: (gate: HopGate) => createNativeFetcher(patient, { robots, gate, links }),
+      openText: (gate: HopGate) => createTextReader(patient, { robots, gate }),
+      robots,
+      ...shared,
+    }),
+  ];
+}
+
+/** Without `cache` config the memo must hold what one crawl reads, or a later `web_fetch` of a page would not find it. */
+function pageCache(config: ToolsWebConfig): ReturnType<typeof resolveFetchCache> {
+  const resolved = resolveFetchCache(config.cache);
+  if (config.cache !== undefined || config.fetch?.crawl === undefined) return resolved;
+  return { ...resolved, maxEntries: resolved.maxEntries + (config.fetch.crawl.maxPages ?? DEFAULT_CRAWL_MAX_PAGES) };
+}
+
+/** `egress` compiled once for the package; a wrong value fails setup naming its field. */
+function compileEgress(prism: PackageAPI<ToolsWebConfig>): EgressPolicy | undefined {
+  const { egress, backend, fetch } = prism.config;
+  if (egress === undefined) return undefined;
+  let policy: EgressPolicy;
+  try {
+    policy = createEgressPolicy(egress);
+  } catch (error) {
+    if (error instanceof EgressPolicyError) throw new Error(`prism-tools-web: invalid egress config: ${error.message}`, { cause: error });
+    throw error;
+  }
+  if (policy.hasProxies && backend !== "native") {
+    const direct = fetch?.backend === "firecrawl" && !["firecrawl", "obscura"].includes(backend) ? `${backend} and firecrawl` : backend;
+    prism.status.note("warn", `egress.proxies covers native page fetches only; ${direct} requests do not go through a configured proxy`);
+  }
+  return policy;
+}
+
+/** The host's `web_fetch` bounds as tool options; an unset one keeps the tool's default. */
+function fetchBounds(config: ToolsWebConfig["fetch"]): Pick<WebToolsOptions, "maxFetchChars" | "maxBatchUrls" | "batchConcurrency"> {
+  return {
+    ...(config?.maxChars === undefined ? {} : { maxFetchChars: config.maxChars }),
+    ...(config?.maxBatchUrls === undefined ? {} : { maxBatchUrls: config.maxBatchUrls }),
+    ...(config?.batchConcurrency === undefined ? {} : { batchConcurrency: config.batchConcurrency }),
+  };
+}
+
+/** One `web.fetch` event per audit entry of a settled call. Emitted synchronously: after the run ends the ledger takes no more. */
+function registerAudit(prism: PackageAPI<ToolsWebConfig>): WebEgressRecorder {
+  const audit = createEgressRecorder();
+  prism.hooks.on(
+    "tool.completed",
+    (event, context) => {
+      // Strings, numbers, booleans and string lists only; the interface has no index signature.
+      for (const entry of audit.settle(event.sessionId, event.toolCallId ?? event.result.toolCallId))
+        context.emit(WEB_FETCH_EVENT, entry as unknown as JsonValue);
+    },
+    { id: "egress-audit" },
+  );
+  prism.hooks.on("session.closed", (event) => audit.dropSession(event.sessionId), { id: "egress-audit" });
+  return audit;
 }
 
 /** A credential source over a secret the package already resolved from its ref. */
@@ -206,24 +371,21 @@ const definition = definePackage<ToolsWebConfig>({
     } catch (error) {
       throw new Error(`prism-tools-web: invalid limits config: ${errorMessage(error)}`);
     }
-    // One set of HTML conversion workers per agent (none start until the first HTML page).
-    const converter = createHtmlConverter(limits);
-    prism.onDispose(() => converter.close());
+    // One set of HTML and PDF workers per agent (none start until the first page that needs one).
+    const readers: NativeReaders = { converter: createPageConverter(limits), pdfReader: createPdfReader(limits) };
+    prism.onDispose(async () => {
+      await Promise.all([readers.converter.close(), readers.pdfReader.close()]);
+    });
 
-    let domains: DomainPolicy | undefined;
-    if (prism.config.domains !== undefined) {
-      try {
-        domains = createDomainPolicy(prism.config.domains);
-      } catch (error) {
-        throw new Error(`prism-tools-web: invalid domains config: ${errorMessage(error)}`);
-      }
-    }
+    const egress = compileEgress(prism);
+    const audit = registerAudit(prism);
+    const native = nativeBackend(prism, limits, readers, egress);
 
     // One cache for the whole package: `prism.state.agent` keeps it in process memory for the
     // agent's lifetime, and the session hook drops a closed session's pages.
     let cacheConfig: ReturnType<typeof resolveFetchCache>;
     try {
-      cacheConfig = resolveFetchCache(prism.config.cache);
+      cacheConfig = pageCache(prism.config);
     } catch (error) {
       throw new Error(`prism-tools-web: invalid cache config: ${errorMessage(error)}`);
     }
@@ -245,22 +407,22 @@ const definition = definePackage<ToolsWebConfig>({
     }
 
     const tools: ToolDefinition[] = [];
-    let service: WebFetchService | undefined;
+    let service: FetchBackend | undefined;
     const toolOptions = {
-      ...(domains === undefined ? {} : { domains }),
+      ...(egress === undefined ? {} : { egress }),
+      audit,
       cache,
       ...(prompt === undefined ? {} : { prompt }),
-      ...(prism.config.fetch?.maxChars === undefined ? {} : { maxFetchChars: prism.config.fetch.maxChars }),
+      ...fetchBounds(prism.config.fetch),
     };
 
-    const validateUrl = (url: URL): void => assertSsrfAllowedUrl(url.toString());
     /** Every search backend shares one fetch/extract wiring; only the search adapter differs. */
     const registerSearch = async (name: ToolsWebBackend, search: WebSearchAdapter): Promise<void> => {
       const fetchBackend = prism.config.fetch?.backend ?? "native";
       let fetchAdapter: WebFetchAdapter | undefined;
       let extract: ReturnType<typeof createFirecrawlExtractor> | undefined;
       if (fetchBackend === "native") {
-        fetchAdapter = nativeFetch(prism.config, limits, converter, domains);
+        fetchAdapter = native.adapter();
         // Extraction is a Firecrawl endpoint: without its key the rest of the package still works.
         if (prism.config.extract !== undefined)
           prism.status.note("warn", `${name}: extract needs fetch backend firecrawl with an apiKey ref; skipping web_extract`);
@@ -275,10 +437,9 @@ const definition = definePackage<ToolsWebConfig>({
           fetchAdapter = createFirecrawlFetch({
             credentials: secretSource(fetchSecret),
             limits,
-            validateUrl,
-            ...(domains === undefined ? {} : { domains }),
+            ...(egress === undefined ? {} : { egress }),
           });
-          extract = extractAdapter(prism.config.extract, secretSource(fetchSecret), limits, validateUrl, domains);
+          extract = extractAdapter(prism.config.extract, secretSource(fetchSecret), limits, egress);
         }
       } else if (prism.config.extract !== undefined) {
         prism.status.note("warn", `${name}: extract needs fetch backend firecrawl with an apiKey ref; skipping web_extract`);
@@ -295,7 +456,7 @@ const definition = definePackage<ToolsWebConfig>({
     };
 
     if (backend === "native") {
-      const fetch = nativeFetch(prism.config, limits, converter, domains);
+      const fetch = native.adapter();
       tools.push(...createWebTools({ fetch, ...toolOptions }));
       service = fetch;
     } else if (backend === "obscura") {
@@ -330,17 +491,18 @@ const definition = definePackage<ToolsWebConfig>({
           nativeTools,
           fetchTools,
           ...bounds,
+          audit,
           cache,
           ...(prompt === undefined ? {} : { prompt }),
-          ...(domains === undefined ? {} : { domains }),
-          ...(prism.config.fetch?.maxChars === undefined ? {} : { maxFetchChars: prism.config.fetch.maxChars }),
+          ...(egress === undefined ? {} : { egress }),
+          ...fetchBounds(prism.config.fetch),
         }).tools,
       );
       if (fetchTools) {
         // The same page path the web_fetch tool uses, so wiki and RAG URL ingestion work with Obscura.
-        service = createObscuraPageFetcher({ command, ...bounds });
+        service = createObscuraPageFetcher({ command, ...bounds, ...(egress === undefined ? {} : { egress }) });
       } else {
-        const fetch = nativeFetch(prism.config, limits, converter, domains);
+        const fetch = native.adapter();
         tools.push(...createWebTools({ fetch, ...toolOptions }));
         service = fetch;
       }
@@ -364,8 +526,8 @@ const definition = definePackage<ToolsWebConfig>({
       const credentials = await resolveApiKey(prism, backend, true);
       if (credentials === undefined || credentials === false) return;
       if (backend === "firecrawl") {
-        const fetch = createFirecrawlFetch({ credentials, limits, validateUrl, ...(domains === undefined ? {} : { domains }) });
-        const extract = extractAdapter(prism.config.extract, credentials, limits, validateUrl, domains);
+        const fetch = createFirecrawlFetch({ credentials, limits, ...(egress === undefined ? {} : { egress }) });
+        const extract = extractAdapter(prism.config.extract, credentials, limits, egress);
         tools.push(...createWebTools({ fetch, ...(extract === undefined ? {} : { extract }), ...toolOptions }));
         service = fetch;
       } else {
@@ -381,9 +543,10 @@ const definition = definePackage<ToolsWebConfig>({
       }
     }
 
+    tools.push(...crawlTools(prism, native, limits, { ...(egress === undefined ? {} : { egress }), audit, cache }));
     for (const tool of tools) prism.tools.register(tool);
-    // The one place the host domain policy guards the service; the adapters do not repeat it.
-    if (service !== undefined) prism.services.provide("web.fetch", packageFetchService(service, domains, cache, limits.maxMarkdownBytes));
+    // The one place the host egress policy guards the service; the adapters do not repeat it.
+    if (service !== undefined) prism.services.provide("web.fetch", packageFetchService(service, egress, cache, limits.maxMarkdownBytes));
   },
 });
 

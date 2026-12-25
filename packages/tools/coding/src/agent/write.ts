@@ -18,15 +18,26 @@ import { Buffer } from "node:buffer";
 import { mkdir as fsMkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { JsonObject, ToolDefinition, ToolExecutionContext, ToolResult } from "@arnilo/prism";
+import { errorMessage } from "@arnilo/prism/util";
 import { type CodingToolRootsOptions, linksFor, resolveToolPath } from "../paths.js";
 import { atomicWriteUtf8File } from "./atomic-write.js";
 import { CODING_LOCAL_EFFECT } from "./effects.js";
 import type { ExecutionPolicy } from "./execution-policy.js";
 import { enforceExecutionPolicy } from "./execution-policy.js";
-import { withFileMutationQueue } from "./file-mutation-queue.js";
+import { mutate, withFileMutationQueue } from "./file-mutation-queue.js";
 import type { CodingLifecycleEvent } from "./lifecycle-events.js";
 import { DEFAULT_MAX_WRITE_BYTES, validateCodingLimit } from "./limits.js";
-import { type ReadBeforeWriteOptions, refuseReadBeforeWrite } from "./read-path-set.js";
+import {
+  type FileStat,
+  forceProperty,
+  guardNote,
+  hostFileStat,
+  type ReadBeforeWriteOptions,
+  readPathSetFor,
+  recordWrite,
+  refuseReadBeforeWrite,
+  refuseStaleWrite,
+} from "./read-path-set.js";
 
 /**
  * Pluggable operations for the write tool. Override to delegate file writing to remote systems
@@ -37,6 +48,8 @@ export interface WriteOperations {
   writeFile: (absolutePath: string, content: string, options?: { maxBytes: number; signal?: AbortSignal }) => Promise<void>;
   /** Create a directory recursively. */
   mkdir: (dir: string, options?: { signal?: AbortSignal }) => Promise<void>;
+  /** Used only with `staleWrites: "refuse"`; without it `write` never sees a file as stale. A missing file throws `ENOENT: ...`. */
+  statFile?: (absolutePath: string, options?: { signal?: AbortSignal }) => Promise<FileStat>;
 }
 
 export interface WriteToolOptions extends ReadBeforeWriteOptions, CodingToolRootsOptions {
@@ -53,6 +66,7 @@ export interface WriteToolOptions extends ReadBeforeWriteOptions, CodingToolRoot
 const defaultWriteOperations: WriteOperations = {
   writeFile: (path, content, options) => atomicWriteUtf8File(path, content, { signal: options?.signal }),
   mkdir: (dir) => fsMkdir(dir, { recursive: true }).then(() => {}),
+  statFile: hostFileStat,
 };
 
 function errorResult(toolCallId: string, message: string): ToolResult {
@@ -73,27 +87,19 @@ export function createWriteTool(cwd: string, options?: WriteToolOptions): ToolDe
   const containment = { roots: options?.roots, links: linksFor(options?.operations) };
   const ops = options?.operations ?? defaultWriteOperations;
   const maxInputBytes = validateCodingLimit("maxInputBytes", options?.maxInputBytes ?? DEFAULT_MAX_WRITE_BYTES);
-  const guard = options?.requireReadBeforeWrite === true;
 
   return {
     name: "write",
     kind: "edit",
     effect: CODING_LOCAL_EFFECT,
     effects: ["write"],
-    description: `Create or overwrite a file (full replace). Creates parent directories. Prefer edit for targeted changes.${guard ? " Read the path first or pass force=true to override the host's read-before-write guard." : ""}`,
+    description: `Create or overwrite a file (full replace). Creates parent directories. Prefer edit for targeted changes.${guardNote(options)}`,
     parameters: {
       type: "object",
       properties: {
         path: { type: "string", description: "Path to the file to write (relative or absolute)" },
         content: { type: "string", description: "Content to write to the file" },
-        ...(guard
-          ? {
-              force: {
-                type: "boolean",
-                description: "Bypass the read-before-write guard for this call.",
-              },
-            }
-          : {}),
+        ...forceProperty(options),
       },
       required: ["path", "content"],
       additionalProperties: false,
@@ -146,9 +152,21 @@ export function createWriteTool(cwd: string, options?: WriteToolOptions): ToolDe
           // Check abort before each fs op — do not start a new operation once aborted. We intentionally
           // do NOT throw from an abort listener: that could release the mutation queue mid-operation.
           if (context.signal?.aborted) return errorResult(toolCallId, "Operation aborted");
+          if (options?.staleWrites === "refuse" && !force && readPathSetFor(options.readPathSet, context.sessionId)?.stat(allowedPath)) {
+            const current = await ops.statFile?.(allowedPath, { signal: context.signal }).catch((error: unknown) => {
+              // Nothing is overwritten when the file is gone.
+              if (errorMessage(error).startsWith("ENOENT")) return undefined;
+              throw error;
+            });
+            const refusal = current && refuseStaleWrite("write", path, allowedPath, options, force, context.sessionId, current);
+            if (refusal) return errorResult(toolCallId, refusal);
+          }
           await ops.mkdir(dir, { signal: context.signal });
           if (context.signal?.aborted) return errorResult(toolCallId, "Operation aborted");
-          await ops.writeFile(allowedPath, content, { maxBytes: maxInputBytes, signal: context.signal });
+          await mutate(context, { path: allowedPath, content }, async () => {
+            await ops.writeFile(allowedPath, content, { maxBytes: maxInputBytes, signal: context.signal });
+            await recordWrite(options, context, allowedPath, ops.statFile);
+          });
           options?.onEvent?.({ type: "file_changed", path: allowedPath, op: "write", toolCallId });
 
           const lines = countLines(content);

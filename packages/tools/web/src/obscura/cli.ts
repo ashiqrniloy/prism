@@ -7,6 +7,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { isIP } from "node:net";
 import { assertSsrfAllowedUrl, type MediaHostAddress, type MediaHostnameResolver } from "@arnilo/prism";
 import { defaultResolver, normalizeHostname } from "@arnilo/prism/net";
+import { ignore } from "@arnilo/prism/util";
 import { ObscuraError } from "./errors.js";
 import type { ObscuraProcessLimits } from "./limits.js";
 import { resolveObscuraProcessLimits } from "./limits.js";
@@ -73,8 +74,8 @@ function kill(child: ChildProcess): void {
   }
   try {
     child.kill("SIGKILL");
-  } catch {
-    // already gone
+  } catch (error) {
+    ignore("the obscura child may already be gone")(error);
   }
 }
 
@@ -209,6 +210,8 @@ export async function probeObscuraVersion(options: ObscuraVersionProbeOptions): 
 
 export interface ValidateObscuraUrlOptions {
   readonly allowedHostnames?: readonly string[];
+  /** Ranges refused in the URL and in every resolved address, besides the private ones that Obscura never opens. */
+  readonly deniedCidrs?: readonly string[];
   readonly resolver?: MediaHostnameResolver;
   readonly signal?: AbortSignal;
 }
@@ -223,6 +226,7 @@ export async function validateObscuraWebUrl(input: string, options?: readonly st
   const allowedHostnames = opts.allowedHostnames;
   const resolver = opts.resolver ?? defaultResolver;
   const signal = opts.signal;
+  const addressRules = opts.deniedCidrs === undefined ? {} : { deniedCidrs: opts.deniedCidrs };
 
   let parsed: URL;
   try {
@@ -232,7 +236,7 @@ export async function validateObscuraWebUrl(input: string, options?: readonly st
   }
 
   try {
-    assertSsrfAllowedUrl(input, allowedHostnames === undefined ? {} : { allowedHostnames });
+    assertSsrfAllowedUrl(input, { ...addressRules, ...(allowedHostnames === undefined ? {} : { allowedHostnames }) });
   } catch {
     throw new ObscuraError("ERR_OBSCURA_SSRF", "URL is not a public HTTP(S) target: private, credentialed, or non-HTTP URLs are denied");
   }
@@ -265,7 +269,7 @@ export async function validateObscuraWebUrl(input: string, options?: readonly st
     }
     const literal = candidate.family === 6 ? `[${candidateNormalized}]` : candidateNormalized;
     try {
-      assertSsrfAllowedUrl(`${parsed.protocol}//${literal}`);
+      assertSsrfAllowedUrl(`${parsed.protocol}//${literal}`, addressRules);
     } catch {
       throw new ObscuraError(
         "ERR_OBSCURA_SSRF",

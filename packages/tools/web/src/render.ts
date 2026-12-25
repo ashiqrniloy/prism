@@ -58,13 +58,13 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 }
 /** Collapse every run of whitespace: untrusted text must not be able to fake a line or a result. */
-function singleLine(value: unknown): string | undefined {
+export function singleLine(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
-  const line = value.replace(/\s+/gu, " ").trim();
+  const line = value.replace(/[\s\p{Cc}]+/gu, " ").trim();
   return line === "" ? undefined : line;
 }
 /** Code-point-safe truncation to at most `maxChars`, ellipsis included; never splits a surrogate pair. */
-function clip(text: string, maxChars: number): string {
+export function clip(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
   const limit = maxChars - 1;
   const end = isHighSurrogate(text.charCodeAt(limit - 1)) ? limit - 1 : limit;

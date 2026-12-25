@@ -1,6 +1,6 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -164,4 +164,42 @@ test("diagnostics_dispose_stops_the_server_and_the_next_call_restarts_it", async
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }
+});
+
+/** One check with the fake server that reports each BAD line. */
+async function check(env: Record<string, string>, files: Record<string, string>, path: string, at: (cwd: string) => string = (cwd) => cwd) {
+  const cwd = await tmp();
+  try {
+    for (const [name, content] of Object.entries(files)) {
+      await mkdir(join(cwd, "repo", name, ".."), { recursive: true });
+      await writeFile(join(cwd, "repo", name), content);
+    }
+    await symlink(join(cwd, "repo"), join(cwd, "link"));
+    const { tool, dispose } = createDiagnosticsTool(at(join(cwd, "repo")), {
+      servers: { ts: { command: process.execPath, args: [FAKE_LSP], languages: ["typescript"], env: { FAKE_LSP_BAD: "1", ...env } } },
+    });
+    try {
+      return textOf(await tool.execute({ path: path.replace("<link>", join(cwd, "link")) }, ctx()));
+    } finally {
+      await dispose();
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+}
+
+test("diagnostics_match_a_server_that_escapes_more_of_the_uri", async () => {
+  const path = "app/(g)/[id]/@x/p.ts";
+  assert.equal(await check({ FAKE_LSP_ENCODE: "1" }, { [path]: "BAD x\n" }, path), `${path}:1:1 error BAD x`);
+});
+
+test("diagnostics_pushed_beside_empty_pulls_are_kept", async () => {
+  assert.equal(await check({ FAKE_LSP_PULL: "1", FAKE_LSP_PUSH_MS: "200" }, { "a.ts": "BAD x\n" }, "a.ts"), "a.ts:1:1 error BAD x");
+});
+
+test("diagnostics_accept_the_path_forms_the_other_tools_take", async () => {
+  const link = (cwd: string) => join(cwd, "..", "link");
+  for (const path of ["a.ts", "@a.ts", "<link>/a.ts"])
+    assert.equal(await check({ FAKE_LSP_PULL: "1" }, { "a.ts": "BAD x\n" }, path, link), "a.ts:1:1 error BAD x", path);
+  assert.equal(await check({ FAKE_LSP_PULL: "1" }, { "a.ts": "ok\n" }, "@a.ts"), "No diagnostics for @a.ts.");
 });

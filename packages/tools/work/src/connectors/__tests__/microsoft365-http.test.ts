@@ -4,7 +4,13 @@ import { createHash } from "node:crypto";
 import { ToolExecutionContext } from "@arnilo/prism";
 import { ArtifactBodyStore } from "@arnilo/prism/artifacts";
 import { AgentIdentity } from "../identity.js";
-import { createMemoryIdempotencyStore, createMicrosoft365HttpAdapter, createWorkTools, WorkToolError } from "../index.js";
+import {
+  createMemoryIdempotencyStore,
+  createMicrosoft365HttpAdapter,
+  createWorkTools,
+  type WorkInboundFile,
+  WorkToolError,
+} from "../index.js";
 
 const identity: AgentIdentity = {
   tenantId: "tenant-1",
@@ -199,6 +205,7 @@ describe("createMicrosoft365HttpAdapter", () => {
       },
     };
     let url: URL | undefined;
+    let scanned: WorkInboundFile | undefined;
     const adapter = createMicrosoft365HttpAdapter({
       identity,
       tokenProvider,
@@ -212,7 +219,9 @@ describe("createMicrosoft365HttpAdapter", () => {
     const get = requireTool(
       createWorkTools({
         microsoft365: adapter,
-        scanAttachment: () => undefined,
+        scanInbound: (file) => {
+          scanned = file;
+        },
         filesystem: {
           root: "/sandbox",
           rootKind: "remote",
@@ -245,6 +254,8 @@ describe("createMicrosoft365HttpAdapter", () => {
     const expectedHash = createHash("sha256").update(bytes).digest("hex");
 
     assert.equal(url?.href, "https://graph.microsoft.com/v1.0/me/drive/items/item%201/content");
+    assert.deepEqual(Buffer.from(scanned?.bytes ?? []), bytes);
+    assert.equal(scanned?.name, "item 1");
     assert.equal(value.contentHash, expectedHash);
     assert.equal(value.artifact.hash, expectedHash);
     assert.equal(value.byteLength, bytes.byteLength);

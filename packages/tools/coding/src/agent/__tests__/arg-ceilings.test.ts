@@ -39,15 +39,20 @@ test("model arguments above the default ceilings are refused", async () => {
       ctx(),
     );
     assert.match(String(shell.error?.message), /timeout must be a positive safe integer at most 3600/);
+    const files = await tool(tools, "repo_map").execute({ maxFiles: DEFAULT_CODING_ARG_CEILINGS.repoMapFiles + 1 }, ctx());
+    assert.match(String(files.error?.message), /maxFiles must be a positive safe integer at most 4000/);
+    const bytes = await tool(tools, "repo_map").execute({ maxBytes: DEFAULT_CODING_ARG_CEILINGS.repoMapBytes + 1 }, ctx());
+    assert.match(String(bytes.error?.message), /maxBytes must be a positive safe integer at most 262144/);
   });
 });
 
 test("the host raises and lowers each ceiling; the model cannot", async () => {
-  await withTools({ searchMatches: 50_000, repoDepth: 4, shellTimeoutSeconds: 4 * 3_600 }, async (tools) => {
+  await withTools({ searchMatches: 50_000, repoDepth: 4, shellTimeoutSeconds: 4 * 3_600, repoMapFiles: 5_000 }, async (tools) => {
     const grep = await tool(tools, "grep").execute({ pattern: "needle", maxMatches: 20_000 }, ctx());
     assert.equal(grep.error, undefined);
     const glob = await tool(tools, "glob").execute({ pattern: "*", maxDepth: 5 }, ctx());
     assert.match(String(glob.error?.message), /at most 4/);
+    assert.equal((await tool(tools, "repo_map").execute({ maxFiles: 5_000 }, ctx())).error, undefined);
     // The schema names the host's ceiling, so the model sees what it may ask for.
     assert.match(JSON.stringify(tool(tools, "shell").parameters), /max 14400/);
   });

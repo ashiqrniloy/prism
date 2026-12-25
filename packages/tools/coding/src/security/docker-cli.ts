@@ -4,6 +4,7 @@ import { constants as fsConstants } from "node:fs";
 import { access } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { redactSecrets } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
 
 const DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 
@@ -119,8 +120,8 @@ export async function runDockerCli(request: DockerCliRequest): Promise<DockerCli
       cleanup();
       try {
         child.kill("SIGKILL");
-      } catch {
-        // ignore
+      } catch (error) {
+        ignore("the docker cli child already exited when settling")(error);
       }
       reject(error);
     };
@@ -136,8 +137,8 @@ export async function runDockerCli(request: DockerCliRequest): Promise<DockerCli
       aborted = true;
       try {
         child.kill("SIGKILL");
-      } catch {
-        // ignore
+      } catch (error) {
+        ignore("the docker cli child already exited before the abort")(error);
       }
     };
 
@@ -147,8 +148,8 @@ export async function runDockerCli(request: DockerCliRequest): Promise<DockerCli
         timedOut = true;
         try {
           child.kill("SIGKILL");
-        } catch {
-          // ignore
+        } catch (error) {
+          ignore("the docker cli child already exited before the timeout")(error);
         }
       }, request.timeoutMs);
     }

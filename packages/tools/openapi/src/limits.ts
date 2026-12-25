@@ -12,6 +12,8 @@ export interface OpenApiLimits {
   readonly maxPages?: number;
   readonly maxPaginationItems?: number;
   readonly maxRetries?: number;
+  /** Longest wait before a retry, in ms. A response whose `Retry-After` asks for more is returned at once. Default 30,000. */
+  readonly maxRetryAfterMs?: number;
 }
 
 export interface ResolvedOpenApiLimits {
@@ -25,6 +27,7 @@ export interface ResolvedOpenApiLimits {
   readonly maxPages: number;
   readonly maxPaginationItems: number;
   readonly maxRetries: number;
+  readonly maxRetryAfterMs: number;
 }
 
 export const DEFAULT_OPENAPI_LIMITS: ResolvedOpenApiLimits = {
@@ -38,6 +41,7 @@ export const DEFAULT_OPENAPI_LIMITS: ResolvedOpenApiLimits = {
   maxPaginationItems: 1000,
   maxRetries: 0,
   maxSchemaBytes: 256 * 1024,
+  maxRetryAfterMs: 30_000,
 };
 
 export function resolveOpenApiLimits(input: OpenApiLimits = {}): ResolvedOpenApiLimits {

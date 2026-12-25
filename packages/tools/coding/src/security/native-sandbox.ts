@@ -5,6 +5,7 @@ import { access } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { PassThrough } from "node:stream";
 import { resolveContainedPath } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
 import { assertAbsoluteExecutable, createSecretRedactor } from "./docker-cli.js";
 import type {
   DisposableSandbox,
@@ -13,6 +14,7 @@ import type {
   SandboxExecFileRequest,
   SandboxExecRequest,
   SandboxExportMetadata,
+  SandboxProcessHandle,
   SandboxStatus,
   SandboxStatusState,
 } from "./sandbox.js";
@@ -159,39 +161,34 @@ export function buildNativeSpawnCommand(
   },
 ): NativeSpawnCommand {
   const modeFlags = options.mode === "plain" ? ["--net"] : ["--net", "--map-root-user"];
-  // one ulimit per call: dash rejects multiple options in a single invocation
-  const ulimit = [
-    `ulimit -v ${Math.ceil(options.limits.memoryBytes / 1024)} || exit 126`,
-    `ulimit -t ${Math.ceil(options.limits.wallTimeMs / 1000)} || exit 126`,
-    `ulimit -n ${options.limits.maxFds} || exit 126`,
-  ].join("; ");
-  if ("command" in request && options.shell !== undefined) {
-    // The command is argv to the resolved shell, after the wrapper set the limits.
-    return {
-      file: options.unshare,
-      args: [...modeFlags, SH, "-c", `${ulimit}; exec "$@"`, WRAPPER_ARGV0, options.shell, "-c", request.command],
-      env: { ...options.env },
-      cwd: request.cwd,
-    };
-  }
-  if ("command" in request) {
-    return {
-      file: options.unshare,
-      args: [...modeFlags, SH, "-c", `${ulimit}; ${request.command}`, WRAPPER_ARGV0],
-      env: { ...options.env },
-      cwd: request.cwd,
-    };
-  }
-  // execFile: file/args are argv to `exec "$@"` — never shell-interpolated.
   return {
     file: options.unshare,
-    args: [...modeFlags, SH, "-c", `${ulimit}; exec "$@"`, WRAPPER_ARGV0, request.file, ...request.args],
+    args: [...modeFlags, ...limitedCommand(request, options.limits, options.shell)],
     env: { ...options.env },
     cwd: request.cwd ?? options.root,
   };
 }
 
-function validateEnv(env: Readonly<Record<string, string>> | undefined, limits: ResolvedNativeSandboxLimits): Record<string, string> {
+function limitedCommand(
+  request: SandboxExecRequest | SandboxExecFileRequest,
+  limits: ResolvedNativeSandboxLimits,
+  shell?: string,
+): string[] {
+  // one ulimit per call: dash rejects multiple options in a single invocation
+  const ulimit = [
+    `ulimit -v ${Math.ceil(limits.memoryBytes / 1024)} || exit 126`,
+    `ulimit -t ${Math.ceil(limits.wallTimeMs / 1000)} || exit 126`,
+    `ulimit -n ${limits.maxFds} || exit 126`,
+  ].join("; ");
+  if ("command" in request && shell === undefined) return [SH, "-c", `${ulimit}; ${request.command}`, WRAPPER_ARGV0];
+  const argv = "command" in request ? [shell!, "-c", request.command] : [request.file, ...request.args];
+  return [SH, "-c", `${ulimit}; exec "$@"`, WRAPPER_ARGV0, ...argv];
+}
+
+export function validateEnv(
+  env: Readonly<Record<string, string>> | undefined,
+  limits: ResolvedNativeSandboxLimits,
+): Record<string, string> {
   const entries = Object.entries(env ?? {});
   if (entries.length > limits.maxEnvNames) {
     throw new NativeSandboxError(`env exceeds maxEnvNames (${limits.maxEnvNames})`);
@@ -294,9 +291,34 @@ const NATIVE_SANDBOX_CAPABILITIES: SandboxCapabilities = Object.freeze({
   egressRestricted: true,
 });
 
-class NativeSandboxSession implements DisposableSandbox {
+function waitForProcess(result: Promise<{ exitCode: number | null }>): SandboxProcessHandle["wait"] {
+  return async ({ signal, timeoutMs } = {}) => {
+    signal?.throwIfAborted();
+    if (!signal && timeoutMs === undefined) return result;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let abort: () => void;
+    return new Promise<{ exitCode: number | null }>((resolve, reject) => {
+      abort = () => reject(new NativeSandboxError("wait aborted"));
+      signal?.addEventListener("abort", abort, { once: true });
+      if (timeoutMs !== undefined) timer = setTimeout(() => reject(new NativeSandboxError("wait timed out")), timeoutMs);
+      result.then(resolve, reject);
+    }).finally(() => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+    });
+  };
+}
+
+export interface ProcessWrapper {
+  image: string;
+  capabilities: SandboxCapabilities;
+  prepare(cwd: string, argv: string[], env: Record<string, string>): Promise<NativeSpawnCommand & { cleanup?: () => Promise<void> }>;
+}
+
+export class NativeSandboxSession implements DisposableSandbox {
   readonly id: string;
-  readonly capabilities: SandboxCapabilities = NATIVE_SANDBOX_CAPABILITIES;
+  readonly capabilities: SandboxCapabilities;
+  readonly startProcess?: (request: SandboxExecFileRequest) => Promise<SandboxProcessHandle>;
   readonly supportsStdin = true;
   private _lastExportIdentity: SandboxExportMetadata | undefined;
   private state: SandboxStatusState = "running";
@@ -307,13 +329,12 @@ class NativeSandboxSession implements DisposableSandbox {
   private readonly active = new Set<ChildProcess>();
   private readonly execLock: Semaphore;
   private readonly redact: (text: string) => string;
-  private readonly closing: Promise<SandboxExportMetadata | undefined> | undefined;
+  private closing: Promise<SandboxExportMetadata | undefined> | undefined;
 
   constructor(
     private readonly opts: {
       readonly root: string;
-      readonly unshare: string;
-      readonly mode: NativeUnshareMode;
+      readonly backend: ProcessWrapper | { unshare: string; mode: NativeUnshareMode };
       readonly limits: ResolvedNativeSandboxLimits;
       readonly env: Record<string, string>;
       readonly secrets: readonly string[];
@@ -321,6 +342,15 @@ class NativeSandboxSession implements DisposableSandbox {
     },
   ) {
     this.id = randomUUID();
+    this.capabilities = NATIVE_SANDBOX_CAPABILITIES;
+    if ("prepare" in opts.backend) {
+      this.capabilities = opts.backend.capabilities;
+      this.startProcess = (request) =>
+        new Promise((resolve, reject) => {
+          const result = this.run(request, (handle) => resolve({ ...handle, wait: waitForProcess(result) }));
+          result.catch(reject);
+        });
+    }
     this.execLock = new Semaphore(opts.limits.maxConcurrentExecs, NativeSandboxError);
     this.redact = createSecretRedactor(opts.secrets);
   }
@@ -338,7 +368,7 @@ class NativeSandboxSession implements DisposableSandbox {
   }
 
   private assertActive(): void {
-    if (this.state !== "running") throw new NativeSandboxError(`sandbox is ${this.state}`);
+    if (this.closing || this.state !== "running") throw new NativeSandboxError(`sandbox is ${this.state}`);
     const now = Date.now();
     if (now - this.startedAt > this.opts.limits.wallTimeMs) {
       this.state = "failed";
@@ -355,8 +385,8 @@ class NativeSandboxSession implements DisposableSandbox {
     for (const child of this.active) {
       try {
         process.kill(-child.pid!, signal);
-      } catch {
-        // already gone
+      } catch (error) {
+        ignore("the sandboxed process group already exited")(error);
       }
     }
   }
@@ -373,7 +403,7 @@ class NativeSandboxSession implements DisposableSandbox {
     return {
       id: this.id,
       state: this.state,
-      image: "native:linux",
+      image: "image" in this.opts.backend ? this.opts.backend.image : "native:linux",
       startedAt: this.startedAt,
       commandCount: this.commandCount,
       lastActivityAt: this.lastActivityAt,
@@ -406,34 +436,39 @@ class NativeSandboxSession implements DisposableSandbox {
     return { exitCode };
   }
 
-  private async run(request: NativeRunRequest): Promise<{ exitCode: number | null; signal?: NodeJS.Signals }> {
+  private async run(
+    request: NativeRunRequest,
+    ready?: (handle: Omit<SandboxProcessHandle, "wait">) => void,
+  ): Promise<{ exitCode: number | null; signal?: NodeJS.Signals }> {
     this.assertActive();
     validateRunArgs(request);
-    if (this.commandCount >= this.opts.limits.maxCommands) {
-      throw new NativeSandboxError(`sandbox exceeded maxCommands (${this.opts.limits.maxCommands})`);
-    }
     const release = await this.execLock.acquire(request.signal);
-    this.commandCount += 1;
-    this.touch();
     try {
       this.assertActive();
+      if (this.commandCount >= this.opts.limits.maxCommands) {
+        throw new NativeSandboxError(`sandbox exceeded maxCommands (${this.opts.limits.maxCommands})`);
+      }
+      this.commandCount += 1;
+      this.touch();
       const { cwd, env: extraEnv } = await validateCwdAndEnv(request, this.opts.root, this.opts.limits);
       const baseEnv = Object.keys(this.opts.env).length > 0 ? this.opts.env : { PATH: process.env.PATH ?? "/usr/bin:/bin" };
-      const command = buildNativeSpawnCommand(
-        request.command !== undefined ? { command: request.command, cwd } : { file: request.file!, args: request.args!, cwd },
-        {
-          root: this.opts.root,
-          unshare: this.opts.unshare,
-          mode: this.opts.mode,
-          limits: this.opts.limits,
-          env: { ...baseEnv, ...extraEnv },
-          ...(this.opts.shell !== undefined ? { shell: this.opts.shell } : {}),
-        },
-      );
-      const timeoutMs = request.timeout !== undefined ? Math.min(request.timeout, this.remainingWallMs()) : this.remainingWallMs();
-      const result = await this.spawnWithCaps(command, request, timeoutMs);
-      this.touch();
-      return result;
+      const env = { ...baseEnv, ...extraEnv };
+      const input = request.command !== undefined ? { command: request.command, cwd } : { file: request.file!, args: request.args!, cwd };
+      const { backend, root, limits, shell } = this.opts;
+      const command: NativeSpawnCommand & { cleanup?: () => Promise<void> } =
+        "prepare" in backend
+          ? await backend.prepare(cwd, limitedCommand(input, limits, shell), env)
+          : buildNativeSpawnCommand(input, { ...backend, root, limits, env, ...(shell !== undefined ? { shell } : {}) });
+      try {
+        this.assertActive();
+        request.signal?.throwIfAborted();
+        const timeoutMs = Math.min(request.timeout ?? Infinity, this.remainingWallMs());
+        const result = await this.spawnWithCaps(command, request, timeoutMs, ready);
+        this.touch();
+        return result;
+      } finally {
+        await command.cleanup?.();
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       throw new NativeSandboxError(this.redact(message));
@@ -446,6 +481,7 @@ class NativeSandboxSession implements DisposableSandbox {
     command: NativeSpawnCommand,
     request: NativeRunRequest,
     timeoutMs: number,
+    ready?: (handle: Omit<SandboxProcessHandle, "wait">) => void,
   ): Promise<{ exitCode: number | null; signal?: NodeJS.Signals }> {
     return new Promise((resolve, reject) => {
       let settled = false;
@@ -455,7 +491,7 @@ class NativeSandboxSession implements DisposableSandbox {
         child = spawn(command.file, [...command.args], {
           cwd: command.cwd,
           env: command.env,
-          stdio: [request.stdin !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
+          stdio: [ready || request.stdin !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
           detached: true,
           windowsHide: true,
         });
@@ -466,6 +502,15 @@ class NativeSandboxSession implements DisposableSandbox {
       }
       this.active.add(child);
 
+      const signalGroup = (signal: NodeJS.Signals) => {
+        if (settled || !child.pid) return;
+        try {
+          process.kill(-child.pid, signal);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+        }
+      };
+      let force: ReturnType<typeof setTimeout> | undefined;
       const finalize = (exitCode: number | null, signal: NodeJS.Signals | null) => {
         if (settled) return;
         settled = true;
@@ -475,10 +520,10 @@ class NativeSandboxSession implements DisposableSandbox {
       };
       const fail = (error: Error) => {
         if (settled) return;
+        signalGroup("SIGKILL");
         settled = true;
         cleanup();
         this.active.delete(child);
-        this.groupKill("SIGKILL");
         reject(error);
       };
       const noteBytes = (chunk: Buffer) => {
@@ -488,15 +533,16 @@ class NativeSandboxSession implements DisposableSandbox {
         }
       };
       const onAbort = () => {
-        this.groupKill("SIGKILL");
+        signalGroup("SIGKILL");
       };
       const onTimeout = () => {
-        this.groupKill("SIGTERM");
-        setTimeout(() => this.groupKill("SIGKILL"), Math.min(this.opts.limits.stopGraceMs, 1000));
+        signalGroup("SIGTERM");
+        force = setTimeout(() => signalGroup("SIGKILL"), Math.min(this.opts.limits.stopGraceMs, 1000));
       };
       const timer = setTimeout(onTimeout, timeoutMs);
       const cleanup = () => {
         clearTimeout(timer);
+        clearTimeout(force);
         request.signal?.removeEventListener("abort", onAbort);
         child.stdout?.removeAllListeners();
         child.stderr?.removeAllListeners();
@@ -515,6 +561,26 @@ class NativeSandboxSession implements DisposableSandbox {
         noteBytes(chunk);
         request.onData?.(chunk);
       });
+      if (ready) {
+        child.stdin?.on("error", ignore("the write callback reports closed stdin"));
+        child.once("spawn", () =>
+          ready({
+            write: (data) =>
+              new Promise<void>((done, failWrite) => {
+                child.stdin!.write(data, (error) => (error ? failWrite(error) : done()));
+              }),
+            async signal(name) {
+              signalGroup(name as NodeJS.Signals);
+            },
+            async kill() {
+              signalGroup("SIGKILL");
+            },
+            async release() {
+              child.stdin?.end();
+            },
+          }),
+        );
+      }
       if (request.stdin !== undefined && child.stdin) {
         // A command that exits before reading all of stdin gives EPIPE; its exit code reports the failure.
         child.stdin.on("error", () => undefined);
@@ -583,7 +649,7 @@ class NativeSandboxSession implements DisposableSandbox {
 
   close(options?: SandboxCloseOptions): Promise<SandboxExportMetadata | undefined> {
     if (this.closing) return this.closing;
-    return (async () => {
+    this.closing = (async () => {
       let metadata: SandboxExportMetadata | undefined;
       try {
         if (options?.export && this.state === "running") {
@@ -600,6 +666,7 @@ class NativeSandboxSession implements DisposableSandbox {
       this.state = "removed";
       return metadata;
     })();
+    return this.closing;
   }
 }
 
@@ -613,8 +680,8 @@ async function resolveUnsharePath(unshare: string | undefined): Promise<string> 
     try {
       await access(candidate, fsConstants.X_OK);
       return candidate;
-    } catch {
-      // keep probing
+    } catch (error) {
+      ignore("the unshare candidate is missing or not executable; keep probing")(error);
     }
   }
   throw new NativeSandboxError(
@@ -648,8 +715,7 @@ export async function createNativeSandbox(options: CreateNativeSandboxOptions): 
   const env = validateEnv(options.env, limits);
   return new NativeSandboxSession({
     root: options.root,
-    unshare,
-    mode,
+    backend: { unshare, mode },
     limits,
     env,
     secrets: options.secrets ?? [],

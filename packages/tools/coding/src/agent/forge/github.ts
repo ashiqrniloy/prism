@@ -1,8 +1,11 @@
 import type { ToolEffectKey, ToolEffectStore, ToolEffectTransition } from "@arnilo/prism";
-
+import { clipUtf8, delay, ignore } from "@arnilo/prism/util";
 import { sha256Hex } from "../artifacts.js";
+import type { ExecutionPolicy } from "../execution-policy.js";
+import { assertExecutionAllowed } from "../execution-policy.js";
 import type { BoundGitRunner } from "../git-exec.js";
 import { createBoundGitRunner } from "../git-exec.js";
+import { type AgentIdentity, assertIdentityMatchesOwnership } from "../identity.js";
 import type {
   CreateGitHubForgeOptions,
   ForgeCheck,
@@ -12,9 +15,7 @@ import type {
   ResolvedForgeLimits,
 } from "./types.js";
 import { ForgeError, resolveForgeLimits } from "./types.js";
-import type { ExecutionPolicy } from "../execution-policy.js";
-import { assertExecutionAllowed } from "../execution-policy.js";
-import { type AgentIdentity, assertIdentityMatchesOwnership } from "../identity.js";
+
 const API_BASE = "https://api.github.com";
 const MUTATION_TTL_MS = 5 * 60_000;
 const MAX_PAGE_SIZE = 100;
@@ -52,10 +53,6 @@ function validateRef(ref: string, label: string): string {
 function validateNumber(value: number, label: string): number {
   if (!Number.isSafeInteger(value) || value < 1) throw new ForgeError("ERR_PRISM_FORGE_LIMIT", `${label} must be a positive integer`);
   return value;
-}
-
-function truncate(text: string, maxBytes: number): string {
-  return Buffer.byteLength(text, "utf8") <= maxBytes ? text : Buffer.from(text, "utf8").subarray(0, maxBytes).toString("utf8");
 }
 
 /** Bounded single HTTP request against the GitHub REST API with rate-limit backoff. */
@@ -96,7 +93,7 @@ async function requestJson(
       if (rateLimited || response.status === 429) {
         const waitMs = backoffMs(response.headers.get("retry-after"), attempt, remaining);
         if (waitMs >= remaining) throw new ForgeError("ERR_PRISM_FORGE_RATE_LIMIT", "GitHub rate limit not cleared before deadline");
-        await sleep(waitMs, controller.signal);
+        await delay(waitMs, controller.signal);
         continue;
       }
       if (response.status === 401) throw new ForgeError("ERR_PRISM_FORGE_AUTH", "GitHub API authentication failed");
@@ -130,7 +127,7 @@ async function readBounded(response: Response, maxBytes: number): Promise<string
     if (done) break;
     total += value.byteLength;
     if (total > maxBytes) {
-      await reader.cancel().catch(() => undefined);
+      await reader.cancel().catch(ignore("the size-limit error is thrown next; a cancel failure adds nothing"));
       throw new ForgeError("ERR_PRISM_FORGE_LIMIT", `GitHub response exceeds ${maxBytes} byte limit`);
     }
     chunks.push(Buffer.from(value));
@@ -153,20 +150,6 @@ function backoffMs(retryAfter: string | null, attempt: number, remaining: number
     if (Number.isFinite(seconds) && seconds >= 0) return Math.min(seconds * 1000, remaining);
   }
   return Math.min(500 * 2 ** Math.min(attempt - 1, 5), remaining);
-}
-
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(timer);
-        reject(new DOMException("aborted", "AbortError"));
-      },
-      { once: true },
-    );
-  });
 }
 
 function errorForStatus(status: number, json: unknown, fallback: string): ForgeError | undefined {
@@ -560,7 +543,7 @@ export function createGitHubForge(options: CreateGitHubForgeOptions): ForgeOpera
         : [];
       const files = Array.isArray(record.files) ? record.files : [];
       const changedPaths = files.map((f) => stringField(asRecord(f, "file"), "filename")).filter(Boolean);
-      const diffstat = truncate(
+      const diffstat = clipUtf8(
         files
           .map((f) => {
             const file = asRecord(f, "file");

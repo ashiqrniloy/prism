@@ -40,25 +40,39 @@ export function computePayloadDigest(payload: JsonObject): string {
   return `sha256:${createHash("sha256").update(json).digest("hex")}`;
 }
 
+/**
+ * Who a draft payload sends to, shares with or notifies, lower-cased: the mail addresses, a share's
+ * `emailAddress`, the `domain` of a domain share, and the invited `attendees` and present `guests` of an event. The recipient policy checks each of them. An address
+ * in angle brackets is taken out of them, so `<eve@evil.example>al@corp.example` cannot pass as one address.
+ */
 export function extractDraftRecipients(payload: JsonObject): readonly string[] {
   const recipients: string[] = [];
   const add = (val: unknown) => {
     if (typeof val === "string") {
-      for (const part of val.split(/[,;\s]+/)) {
+      for (const part of val.split(/[,;<>\s]+/)) {
         const trimmed = part.trim().toLowerCase();
         if (trimmed && !recipients.includes(trimmed)) recipients.push(trimmed);
       }
     } else if (Array.isArray(val)) {
       for (const item of val) add(item);
+    } else if (val !== null && typeof val === "object") {
+      add((val as { readonly email?: unknown }).email);
     }
   };
   add(payload.to);
   add(payload.cc);
   add(payload.bcc);
   add(payload.emailAddress);
+  add(payload.domain);
   add(payload.recipients);
+  add(payload.attendees);
+  add(payload.guests);
   add(payload.user);
   return Object.freeze(recipients);
+}
+
+function hasExpired({ expiresAt }: WorkDraftApproval, now: number = Date.now()): boolean {
+  return expiresAt !== undefined && Date.parse(expiresAt) <= now;
 }
 
 export function validateApproval(
@@ -84,12 +98,8 @@ export function validateApproval(
   if (approval.identityKey && draft.identityKey && approval.identityKey !== draft.identityKey) {
     throw new WorkToolError("ERR_PRISM_WORK_IDENTITY", "Approval identity does not match draft identity");
   }
-  if (approval.expiresAt) {
-    const expiresMs = Date.parse(approval.expiresAt);
-    const currentTime = options?.now ?? Date.now();
-    if (Number.isFinite(expiresMs) && expiresMs <= currentTime) {
-      throw new WorkToolError("ERR_PRISM_WORK_APPROVAL_EXPIRED", "Approval has expired");
-    }
+  if (hasExpired(approval, options?.now)) {
+    throw new WorkToolError("ERR_PRISM_WORK_APPROVAL_EXPIRED", "Approval has expired");
   }
   const expectedPolicy = options?.policyRevision ?? draft.policyRevision;
   if (expectedPolicy !== undefined && approval.policyRevision !== expectedPolicy) {
@@ -196,7 +206,7 @@ export function updateDraftValue(
 
 /**
  * The approved draft. Re-approving the same revision and digest returns `current` itself, so a
- * store can skip the save when `next === current`.
+ * store can skip the save when `next === current`; an approval that has expired is replaced.
  */
 export function approveDraftValue(
   current: WorkDraft | undefined,
@@ -217,7 +227,8 @@ export function approveDraftValue(
     draft.status === "approved" &&
     draft.approval &&
     draft.approval.revision === input.approval.revision &&
-    draft.approval.payloadDigest === input.approval.payloadDigest
+    draft.approval.payloadDigest === input.approval.payloadDigest &&
+    !hasExpired(draft.approval)
   ) {
     return draft;
   }

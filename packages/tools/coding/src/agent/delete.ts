@@ -5,9 +5,10 @@ import { type CodingToolRootsOptions, linksFor, type ReadRootsFn, resolveToolPat
 import { CODING_LOCAL_EFFECT } from "./effects.js";
 import type { ExecutionPolicy } from "./execution-policy.js";
 import { enforceExecutionPolicy } from "./execution-policy.js";
-import { withFileMutationQueue } from "./file-mutation-queue.js";
+import { mutate, withFileMutationQueue } from "./file-mutation-queue.js";
 import type { CodingLifecycleEvent } from "./lifecycle-events.js";
 import { type CodingArgCeilings, resolveCodingArgCeilings, validateCodingLimit } from "./limits.js";
+import { type ReadPathSetSource, readPathSetFor } from "./read-path-set.js";
 
 export interface MutationStat {
   isFile(): boolean;
@@ -28,6 +29,8 @@ export interface DeleteToolOptions extends CodingToolRootsOptions {
   operations?: DeleteOperations;
   /** Optional consumer-gated lifecycle listener (file_changed / permission_denied). */
   onEvent?: (event: CodingLifecycleEvent) => void;
+  /** The session's read record; a deleted file is dropped from it. */
+  readPathSet?: ReadPathSetSource;
   /** Recursive-delete fan-out when the model sets no `maxEntries`. Default 10,000. */
   maxEntries?: number;
   /** Ceiling on the model's `maxEntries` (`recursiveDeleteEntries`, default 100,000; plan 239 Task 5). */
@@ -169,8 +172,13 @@ export function createDeleteTool(cwd: string, options?: DeleteToolOptions): Tool
 
           if (context.signal?.aborted) return errorResult(toolCallId, "Operation aborted");
 
+          const unlinkFile = (path: string) =>
+            mutate(context, { path }, async () => {
+              await ops.unlink(path, { signal: context.signal });
+              readPathSetFor(options?.readPathSet, context.sessionId)?.delete(path);
+            });
           if (st.isFile() || st.isSymbolicLink()) {
-            await ops.unlink(allowedPath, { signal: context.signal });
+            await unlinkFile(allowedPath);
             options?.onEvent?.({ type: "file_changed", path: allowedPath, op: "delete", toolCallId });
             return {
               toolCallId,
@@ -229,7 +237,7 @@ export function createDeleteTool(cwd: string, options?: DeleteToolOptions): Tool
                   dirs.push(childPath);
                   stack.push({ dir: childPath });
                 } else {
-                  await ops.unlink(childPath, { signal: context.signal });
+                  await unlinkFile(childPath);
                   options?.onEvent?.({ type: "file_changed", path: childPath, op: "delete", toolCallId });
                 }
               }

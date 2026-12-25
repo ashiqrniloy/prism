@@ -24,11 +24,13 @@
  *    (argv `-c` only). Default spawn env is the allow-list from `env.ts` (PATH,
  *    locale, HOME, TERM) — never the full `process.env` (P1 hardening).
  */
+
 import { type ChildProcess, spawn } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
 import { access as fsAccess, readdir, readFile } from "node:fs/promises";
 import { basename, delimiter, isAbsolute, join } from "node:path";
 import type { JsonObject, ToolDefinition, ToolResult } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
 import { CODING_UNSUPPORTED_EFFECT } from "./effects.js";
 import { buildChildEnv, DEFAULT_CHILD_ENV_INHERIT } from "./env.js";
 import type { ExecutionPolicy } from "./execution-policy.js";
@@ -168,7 +170,11 @@ function isExecutableFile(path: string): boolean {
   }
 }
 
-function findOnPath(name: string, env: NodeJS.ProcessEnv, isExecutable: (path: string) => boolean): string | undefined {
+export function findOnPath(
+  name: string,
+  env: NodeJS.ProcessEnv = process.env,
+  isExecutable: (path: string) => boolean = isExecutableFile,
+): string | undefined {
   for (const dir of (env.PATH ?? "").split(delimiter)) {
     if (dir.length === 0 || !isAbsolute(dir)) continue;
     const candidate = join(dir, name);
@@ -220,8 +226,8 @@ export function killProcessTree(pid: number): void {
   } catch {
     try {
       process.kill(pid, "SIGKILL");
-    } catch {
-      // already dead
+    } catch (error) {
+      ignore("the process already exited; nothing is left to kill")(error);
     }
   }
 }
@@ -293,8 +299,8 @@ export async function stopLeftoverGroup(pgid: number, graceMs = LEFTOVER_GROUP_G
   if (groupAlive(pgid)) {
     try {
       process.kill(-pgid, "SIGKILL");
-    } catch {
-      // already gone
+    } catch (error) {
+      ignore("the process group already exited before the kill")(error);
     }
   }
   return counted ?? 1;
@@ -600,7 +606,12 @@ export function createShellTool(cwd: string, options?: ShellToolOptions): ToolDe
         maxBytes,
         maxTotalOutputBytes,
         tempFilePrefix,
-        ...(spillDir !== undefined ? { tempFilePath: () => spillDir.filePath(context.sessionId, tempFilePrefix) } : {}),
+        ...(spillDir !== undefined
+          ? {
+              tempFilePath: () => spillDir.filePath(context.sessionId, tempFilePrefix),
+              tempFileReady: async (path: string) => await spillDir.ready?.(path),
+            }
+          : {}),
         onLimit: () => outputAbort.abort("output-limit"),
         onStorageError: () => outputAbort.abort("output-storage-error"),
       });
@@ -613,6 +624,7 @@ export function createShellTool(cwd: string, options?: ShellToolOptions): ToolDe
         acceptingOutput = false;
         output.finish();
         const snapshot = output.snapshot({ persistIfTruncated: true });
+        await output.flush();
         if (retainSpill) {
           await output.closeTempFile();
           if (spillDir !== undefined && snapshot.fullOutputPath !== undefined)
@@ -647,6 +659,8 @@ export function createShellTool(cwd: string, options?: ShellToolOptions): ToolDe
           executionError = error;
         }
 
+        // Spill writes are async: settle them so a storage error is known before the result is chosen.
+        await output.flush();
         if (executionError !== undefined || output.isOutputLimitExceeded() || output.hasStorageError() || context.signal?.aborted) {
           const outputLimitExceeded = output.isOutputLimitExceeded();
           const outputStorageFailed = output.hasStorageError();

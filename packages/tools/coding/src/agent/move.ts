@@ -8,8 +8,9 @@ import type { MutationStat } from "./delete.js";
 import { CODING_LOCAL_EFFECT } from "./effects.js";
 import type { ExecutionPolicy } from "./execution-policy.js";
 import { enforceExecutionPolicy } from "./execution-policy.js";
-import { withFileMutationQueue } from "./file-mutation-queue.js";
+import { mutate, queueMutation } from "./file-mutation-queue.js";
 import type { CodingLifecycleEvent } from "./lifecycle-events.js";
+import { moveReadPaths, type ReadPathSetSource, readPathSetFor } from "./read-path-set.js";
 
 const accessAsync = promisify(access);
 
@@ -25,6 +26,8 @@ export interface MoveToolOptions extends CodingToolRootsOptions {
   operations?: MoveOperations;
   /** Optional consumer-gated lifecycle listener (file_changed / permission_denied). */
   onEvent?: (event: CodingLifecycleEvent) => void;
+  /** The session's read record; a moved file keeps its entry under the new path. */
+  readPathSet?: ReadPathSetSource;
 }
 
 const defaultMoveOperations: MoveOperations = {
@@ -52,8 +55,9 @@ function errorResult(toolCallId: string, message: string): ToolResult {
 }
 
 async function withDualFileMutationQueue<T>(pathA: string, pathB: string, fn: () => Promise<T>): Promise<T> {
+  if (pathA === pathB) throw new Error("Source and destination are identical");
   const [first, second] = pathA <= pathB ? [pathA, pathB] : [pathB, pathA];
-  return withFileMutationQueue(first, () => withFileMutationQueue(second, fn));
+  return queueMutation(first, () => queueMutation(second, fn));
 }
 
 export function createMoveTool(cwd: string, options?: MoveToolOptions): ToolDefinition {
@@ -149,11 +153,14 @@ export function createMoveTool(cwd: string, options?: MoveToolOptions): ToolDefi
           if (destStat) {
             if (!overwrite) return errorResult(toolCallId, `Destination already exists: ${to}. Pass overwrite=true to replace.`);
             if (destStat.isDirectory()) return errorResult(toolCallId, `Destination is a directory: ${to}`);
-            await ops.unlink(allowedTo, { signal: context.signal });
           }
 
           if (context.signal?.aborted) return errorResult(toolCallId, "Operation aborted");
-          await ops.rename(allowedFrom, allowedTo, { signal: context.signal });
+          await mutate(context, { path: allowedFrom, to: allowedTo, directory: fromStat.isDirectory() }, async () => {
+            await ops.rename(allowedFrom, allowedTo, { signal: context.signal });
+            const readPaths = readPathSetFor(options?.readPathSet, context.sessionId);
+            if (readPaths) moveReadPaths(readPaths, allowedFrom, allowedTo);
+          });
           options?.onEvent?.({ type: "file_changed", path: allowedTo, op: "move", toolCallId });
 
           return {

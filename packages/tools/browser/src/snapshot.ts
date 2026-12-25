@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
+import { clipUtf8 } from "@arnilo/prism/util";
 import { BrowserError, foreignErrorText } from "./errors.js";
 import type { ResolvedBrowserLimits } from "./limits.js";
 import { parseSnapshotRefs } from "./targets.js";
-import { truncateUtf8 } from "./text.js";
 import type { BrowserSnapshotResult, PlaywrightPage, SnapshotRefInfo } from "./types.js";
 
 export interface LiveSnapshot {
@@ -21,7 +21,13 @@ export function createSnapshotId(): string {
   return `snap_${randomBytes(8).toString("hex")}`;
 }
 
-export async function captureAriaSnapshot(page: PlaywrightPage, pageId: string, limits: ResolvedBrowserLimits): Promise<LiveSnapshot> {
+/** `scrub` runs over the whole text, before it is cut to `maxSnapshotBytes`. */
+export async function captureAriaSnapshot(
+  page: PlaywrightPage,
+  pageId: string,
+  limits: ResolvedBrowserLimits,
+  scrub: (text: string) => string = (text) => text,
+): Promise<LiveSnapshot> {
   let yaml: string;
   try {
     yaml = await page.ariaSnapshot({
@@ -36,11 +42,12 @@ export async function captureAriaSnapshot(page: PlaywrightPage, pageId: string, 
     throw new BrowserError("ERR_PRISM_BROWSER", "ariaSnapshot returned a non-string value");
   }
 
+  yaml = scrub(yaml);
   let truncated = false;
   let truncatedBy: LiveSnapshot["truncatedBy"];
   const bytes = Buffer.byteLength(yaml, "utf8");
   if (bytes > limits.maxSnapshotBytes) {
-    yaml = truncateUtf8(yaml, limits.maxSnapshotBytes, "");
+    yaml = clipUtf8(yaml, limits.maxSnapshotBytes);
     // Avoid cutting mid-line for readability.
     const lastNl = yaml.lastIndexOf("\n");
     if (lastNl > 0) yaml = yaml.slice(0, lastNl);
@@ -70,8 +77,8 @@ export async function captureAriaSnapshot(page: PlaywrightPage, pageId: string, 
   return {
     snapshotId: createSnapshotId(),
     pageId,
-    url: truncateUtf8(url, 2_048, ""),
-    title: truncateUtf8(title, 1_024, ""),
+    url: clipUtf8(scrub(url), 2_048),
+    title: clipUtf8(scrub(title), 1_024),
     ariaSnapshot: yaml,
     refs: parsed.refs,
     truncated,

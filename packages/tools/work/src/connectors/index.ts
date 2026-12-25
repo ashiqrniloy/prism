@@ -1,3 +1,4 @@
+export type { WorkMutationAuditIdentity, WorkMutationAuditRecord, WorkMutationAuditStatus } from "./audit.js";
 export { assertSafeArgv, createCliRunner, parseCliJson, parseCliNdjson } from "./cli.js";
 export {
   type CheckpointWorkDraftStoreOptions,
@@ -18,6 +19,7 @@ export {
   DEFAULT_GWS_OPS,
   GATED_GWS_OPS,
   type GoogleWorkspaceCliAdapterOptions,
+  GWS_HTTP_ONLY_OPS,
 } from "./google-workspace.js";
 export {
   createGoogleWorkspaceHttpAdapter,
@@ -30,6 +32,7 @@ export {
   createMicrosoft365CliAdapter,
   DEFAULT_M365_OPS,
   GATED_M365_OPS,
+  M365_HTTP_ONLY_OPS,
   type Microsoft365CliAdapterOptions,
 } from "./microsoft365.js";
 export {
@@ -48,6 +51,7 @@ export {
   normalizeTaskPage,
   type WorkPageInfo,
 } from "./normalize.js";
+export type { WorkOutboundAttachment, WorkOutboundDecision, WorkOutboundInput, WorkOutboundInspector } from "./outbound.js";
 export { createWorkTools } from "./tools.js";
 export type {
   ExternalRecipientPolicy,
@@ -74,9 +78,13 @@ export type {
   WorkDraftRefInput,
   WorkDraftStore,
   WorkDraftUpdateInput,
+  WorkEventAttendee,
   WorkFileArtifactStore,
   WorkFileItem,
+  WorkInboundFile,
+  WorkInboundScan,
   WorkLimits,
+  WorkMailAttachment,
   WorkMailMessage,
   WorkMutationBeginInput,
   WorkMutationFailure,

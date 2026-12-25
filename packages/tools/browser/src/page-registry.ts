@@ -3,13 +3,15 @@
  * popup and listener limits, the per-page dialog/close/crash/websocket listeners, the page CDP
  * sessions, and closing a page that reached a denied destination.
  */
+
+import { ignore } from "@arnilo/prism/util";
 import type { BrowserSession, ManagedPage, PageCdpState } from "./actions/types.js";
 import { type CdpMode, createPageCdpSession } from "./cdp.js";
 import { BrowserError } from "./errors.js";
 import type { ResolvedBrowserLimits } from "./limits.js";
-import { type BrowserNetworkPolicy, browserUrlDenyReason } from "./network.js";
+import { browserUrlDenyReason } from "./network.js";
 import { createObservationRing, installCdpObservation } from "./observe.js";
-import { truncateUtf8 } from "./text.js";
+import { clipWithMarker } from "./text.js";
 import type {
   BrowserDialogInfo,
   BrowserPageInfo,
@@ -33,7 +35,6 @@ function nextPageId(): string {
 
 export interface PageRegistryOptions {
   readonly limits: ResolvedBrowserLimits;
-  readonly networkPolicy: BrowserNetworkPolicy;
   readonly cdpMode: CdpMode;
   /** The live browser; it changes after a relaunch. */
   readonly browser: () => PlaywrightBrowser;
@@ -46,6 +47,7 @@ export interface PageRegistry {
   openOwnPage(session: BrowserSession): Promise<PlaywrightPage>;
   /** Refuses to attach `count` more listeners past `maxListeners`. */
   reserveListeners(session: BrowserSession, count: number): void;
+  /** The named page, or the active one. It counts as used now. */
   resolvePage(session: BrowserSession, pageId?: string): ManagedPage;
   activePageUrl(session: BrowserSession): string | undefined;
   ensurePageCdp(session: BrowserSession, page: ManagedPage): Promise<PageCdpState>;
@@ -56,6 +58,8 @@ export interface PageRegistry {
    * the page (a fresh blank page replaces the last one) and fails the action; no page content returns.
    */
   assertPageWithinPolicy(session: BrowserSession, managed: ManagedPage): Promise<void>;
+  /** Closes a page without its `beforeunload` prompt; the page used last before it becomes the active one. */
+  closePage(session: BrowserSession, managed: ManagedPage): Promise<void>;
   /**
    * Redirect-hop fallback for browsers without a browser-level CDP session: detection, not prevention
    * (the hop's request is already sent). A hop to a denied URL, or past `maxRedirectsPerRequest`, closes
@@ -65,7 +69,7 @@ export interface PageRegistry {
 }
 
 export function createPageRegistry(options: PageRegistryOptions): PageRegistry {
-  const { limits, networkPolicy, cdpMode } = options;
+  const { limits, cdpMode } = options;
 
   const registry: PageRegistry = {
     acceptPage,
@@ -76,6 +80,7 @@ export function createPageRegistry(options: PageRegistryOptions): PageRegistry {
     ensurePageCdp,
     stopLoading,
     assertPageWithinPolicy,
+    closePage,
     detectDeniedHop,
   };
   return registry;
@@ -117,7 +122,7 @@ export function createPageRegistry(options: PageRegistryOptions): PageRegistry {
     }
     if (kind === "popup") session.popupCount += 1;
 
-    const managed: ManagedPage = { pageId: nextPageId(), page, kind, closed: false };
+    const managed: ManagedPage = { pageId: nextPageId(), page, kind, closed: false, usedAt: 0 };
     session.pages.set(managed.pageId, managed);
     if (!session.activePageId) session.activePageId = managed.pageId;
     attachPageListeners(session, managed);
@@ -129,13 +134,15 @@ export function createPageRegistry(options: PageRegistryOptions): PageRegistry {
     const page = managed.page;
     const onDialog = (dialog: PlaywrightDialog) => {
       session.dialogCount += 1;
-      if (session.dialogCount > limits.maxDialogs) {
-        void dialog.dismiss().catch(() => undefined);
+      // A dialog opened while the session closes would block the page, and with it the read of its storage state.
+      if (session.closed || session.dialogCount > limits.maxDialogs) {
+        void dialog.dismiss().catch(ignore("dismissing an over-limit or late dialog may race the page closing"));
         return;
       }
       // The newest dialog is the one blocking the page; the timer always tracks it.
       session.pendingDialog = dialog;
-      session.dialogNotice = describeDialog(dialog);
+      session.dialogPageId = managed.pageId;
+      session.dialogNotice = describeDialog(dialog, session.secrets.scrub);
       clearTimeout(session.dialogTimer);
       session.dialogTimer = setTimeout(() => autoDismissDialog(session, dialog), limits.dialogTimeoutMs);
       session.dialogTimer.unref?.();
@@ -152,14 +159,8 @@ export function createPageRegistry(options: PageRegistryOptions): PageRegistry {
     };
     // A closed page leaves the registry and gives its listeners back, so maxPages is a concurrent cap.
     const onClose = () => {
-      managed.closed = true;
-      if (session.pages.get(managed.pageId) === managed) session.pages.delete(managed.pageId);
-      session.cdpPages.delete(managed.pageId);
-      if (session.activePageId === managed.pageId) {
-        session.activePageId = [...session.pages.values()].find((p) => !p.closed)?.pageId;
-      }
+      forgetPage(session, managed);
       detach();
-      invalidateSnapshot(session);
     };
     const onCrash = () => {
       managed.closed = true;
@@ -188,6 +189,7 @@ export function createPageRegistry(options: PageRegistryOptions): PageRegistry {
     if (!page || page.closed || page.page.isClosed()) {
       throw new BrowserError("ERR_PRISM_BROWSER_STATE", `Page ${id} is closed`);
     }
+    page.usedAt = 1 + Math.max(...[...session.pages.values()].map((entry) => entry.usedAt));
     return page;
   }
 
@@ -212,7 +214,7 @@ export function createPageRegistry(options: PageRegistryOptions): PageRegistry {
       maxConsoleEntries: limits.maxConsoleEntries,
       maxNetworkRequests: limits.maxNetworkRequests,
     });
-    const unsubscribe = installCdpObservation(cdpSession, ring);
+    const unsubscribe = installCdpObservation(cdpSession, ring, session.secrets.scrub);
     const state: PageCdpState = {
       session: cdpSession,
       ring,
@@ -226,10 +228,10 @@ export function createPageRegistry(options: PageRegistryOptions): PageRegistry {
     session.cleanup.push(() => {
       try {
         state.unsubscribe();
-      } catch {
-        /* ignore */
+      } catch (error) {
+        ignore("cdp unsubscribe at session cleanup is best effort")(error);
       }
-      void cdpSession.detach?.().catch(() => undefined);
+      void cdpSession.detach?.().catch(ignore("the page cdp session may already be detached at cleanup"));
     });
     return state;
   }
@@ -253,7 +255,7 @@ export function createPageRegistry(options: PageRegistryOptions): PageRegistry {
     }
     for (const url of urls) {
       if (isLocalDocumentUrl(url)) continue;
-      if (await browserUrlDenyReason(url, networkPolicy)) {
+      if (await browserUrlDenyReason(url, session.networkPolicy)) {
         await closeDeniedPage(session, managed);
         throw new BrowserError("ERR_PRISM_BROWSER_POLICY", "navigation reached a denied destination");
       }
@@ -261,14 +263,19 @@ export function createPageRegistry(options: PageRegistryOptions): PageRegistry {
   }
 
   async function closeDeniedPage(session: BrowserSession, managed: ManagedPage): Promise<void> {
-    invalidateSnapshot(session);
-    managed.closed = true;
-    session.pages.delete(managed.pageId);
-    if (session.activePageId === managed.pageId) {
-      session.activePageId = [...session.pages.values()].find((p) => !p.closed)?.pageId;
-    }
-    session.cdpPages.delete(managed.pageId);
-    await managed.page.close().catch(() => undefined);
+    forgetPage(session, managed);
+    await managed.page.close().catch(ignore("the page may already be closed"));
+    await ensureOpenPage(session);
+  }
+
+  async function closePage(session: BrowserSession, managed: ManagedPage): Promise<void> {
+    await managed.page.close();
+    forgetPage(session, managed);
+    // The others can have closed themselves meanwhile.
+    await ensureOpenPage(session);
+  }
+
+  async function ensureOpenPage(session: BrowserSession): Promise<void> {
     if (session.activePageId || session.closed) return;
     // Keep the context usable: a fresh blank page replaces the last one.
     try {
@@ -290,7 +297,7 @@ export function createPageRegistry(options: PageRegistryOptions): PageRegistry {
       const reason =
         hops > limits.maxRedirectsPerRequest
           ? `maxRedirectsPerRequest ${limits.maxRedirectsPerRequest} exceeded`
-          : await browserUrlDenyReason(request.url(), networkPolicy);
+          : await browserUrlDenyReason(request.url(), session.networkPolicy);
       if (!reason) return;
       if (session.closed) return;
       session.policyViolation = reason;
@@ -342,11 +349,35 @@ export function createPageRegistry(options: PageRegistryOptions): PageRegistry {
   }
 }
 
+/** Takes a closed page out of the session, with its dialog, its CDP state and the snapshot. */
+function forgetPage(session: BrowserSession, managed: ManagedPage): void {
+  managed.closed = true;
+  session.pages.delete(managed.pageId);
+  session.cdpPages.delete(managed.pageId);
+  if (session.pendingDialog !== undefined && session.dialogPageId === managed.pageId) {
+    session.pendingDialog = undefined;
+    session.dialogNotice = undefined;
+    clearTimeout(session.dialogTimer);
+    session.dialogTimer = undefined;
+  }
+  if (session.activePageId === managed.pageId) session.activePageId = lastUsedPage(session)?.pageId;
+  invalidateSnapshot(session);
+}
+
+/** The open page used last; of pages not used yet, the newest. */
+function lastUsedPage(session: BrowserSession): ManagedPage | undefined {
+  let last: ManagedPage | undefined;
+  for (const page of session.pages.values()) {
+    if (!page.closed && (last === undefined || page.usedAt >= last.usedAt)) last = page;
+  }
+  return last;
+}
+
 async function closeQuietly(page: PlaywrightPage): Promise<void> {
   try {
     await page.close();
-  } catch {
-    /* ignore */
+  } catch (error) {
+    ignore("closeQuietly: the page may already be closed")(error);
   }
 }
 
@@ -356,7 +387,7 @@ function autoDismissDialog(session: BrowserSession, dialog: PlaywrightDialog): v
   session.dialogTimer = undefined;
   if (session.dialogNotice) session.dialogNotice = { ...session.dialogNotice, autoDismissed: true };
   invalidateSnapshot(session);
-  void dialog.dismiss().catch(() => undefined);
+  void dialog.dismiss().catch(ignore("auto-dismiss may race the dialog closing on its own"));
 }
 
 export function listPages(session: BrowserSession): BrowserPageInfo[] {
@@ -365,7 +396,7 @@ export function listPages(session: BrowserSession): BrowserPageInfo[] {
     if (page.closed) continue;
     out.push({
       pageId: page.pageId,
-      url: safeUrl(page.page),
+      url: safeUrl(page.page, session.secrets.scrub),
       title: "",
       active: page.pageId === session.activePageId,
       kind: page.kind,
@@ -378,16 +409,17 @@ export function invalidateSnapshot(session: BrowserSession): void {
   session.snapshot = undefined;
 }
 
-export function safeUrl(page: PlaywrightPage): string {
+/** The page's URL cut to 2,048 characters. A result passes the session's `scrub`, because a GET form puts its fields there. */
+export function safeUrl(page: PlaywrightPage, scrub: (text: string) => string = (text) => text): string {
   try {
-    return page.url().slice(0, 2_048);
+    return scrub(page.url()).slice(0, 2_048);
   } catch {
     return "";
   }
 }
 
 /** Documents that never leave the browser: blank, srcdoc, inline data/blob and Chromium's error page. */
-function isLocalDocumentUrl(url: string): boolean {
+export function isLocalDocumentUrl(url: string): boolean {
   return (
     url === "" ||
     url === "about:blank" ||
@@ -402,7 +434,7 @@ const DIALOG_TYPES = new Set<BrowserDialogInfo["type"]>(["alert", "confirm", "pr
 const MAX_DIALOG_MESSAGE_BYTES = 512;
 
 /** The dialog's type (a fixed word) and its message bounded to 512 bytes; the message is page text. */
-function describeDialog(dialog: PlaywrightDialog): BrowserDialogInfo {
+function describeDialog(dialog: PlaywrightDialog, scrub: (text: string) => string): BrowserDialogInfo {
   let type: BrowserDialogInfo["type"] = "unknown";
   let message = "";
   try {
@@ -412,5 +444,5 @@ function describeDialog(dialog: PlaywrightDialog): BrowserDialogInfo {
   } catch {
     /* a detached dialog still reports as open */
   }
-  return { type, message: truncateUtf8(message, MAX_DIALOG_MESSAGE_BYTES) };
+  return { type, message: clipWithMarker(scrub(message), MAX_DIALOG_MESSAGE_BYTES) };
 }

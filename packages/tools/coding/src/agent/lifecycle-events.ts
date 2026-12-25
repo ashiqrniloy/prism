@@ -4,7 +4,7 @@
  * Ships only event kinds with a consumer in 0.0.27 (ACP mapper and/or host
  * `CodingLifecycleEmitter` callback). Deferred kinds — check_started/finished,
  * task_created/completed, compaction_started/finished — MUST NOT be added here
- * until a consumer exists (scripts/phase10-freeze-manifest.json lifecycle.deferredEvents).
+ * until a consumer exists (the Phase 10 freeze lifecycle.deferredEvents).
  *
  * Types only: no runtime code, so a tool that type-imports the event it emits does not pull the
  * limits or the emitter (those live in `lifecycle.ts`, which re-exports this module).

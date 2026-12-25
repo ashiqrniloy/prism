@@ -1,6 +1,6 @@
-import { resolveSheetsCaps, validateByteCap } from "./caps.js";
+import { assertCellCap, resolveSheetsCaps, validateByteCap } from "./caps.js";
 import { SheetsCapError, SheetsFormatError } from "./errors.js";
-import { inferAndTransformRows } from "./inference.js";
+import { inferAndTransformRows, isZeroLedNumber } from "./inference.js";
 import type { CellValue, CsvDialect, CsvParse, InferenceWarning, ParseCsvOptions, ResolvedSheetsCaps } from "./types.js";
 
 const CANDIDATE_DELIMITERS = [",", ";", "\t", "|"] as const;
@@ -85,6 +85,27 @@ function parseCsvRecords(
   let inQuotes = false;
   let isQuotedField = false;
 
+  let cells = 0;
+
+  const endField = () => {
+    if (currentRow.length + 1 > caps.maxColumns) {
+      throw new SheetsCapError(`CSV row ${rows.length + 1} exceeds maxColumns cap (${caps.maxColumns})`);
+    }
+    cells += 1;
+    assertCellCap(cells, caps);
+    currentRow.push({ value: currentField, quoted: isQuotedField });
+    currentField = "";
+    isQuotedField = false;
+  };
+  const endRow = () => {
+    endField();
+    if (rows.length + 1 > caps.maxRows) {
+      throw new SheetsCapError(`CSV input exceeds maxRows cap (${caps.maxRows})`);
+    }
+    rows.push(currentRow);
+    currentRow = [];
+  };
+
   let i = 0;
   const len = text.length;
 
@@ -125,12 +146,7 @@ function parseCsvRecords(
     }
 
     if (ch === delimiter) {
-      if (currentRow.length + 1 > caps.maxColumns) {
-        throw new SheetsCapError(`CSV row ${rows.length + 1} exceeds maxColumns cap (${caps.maxColumns})`);
-      }
-      currentRow.push({ value: currentField, quoted: isQuotedField });
-      currentField = "";
-      isQuotedField = false;
+      endField();
       i += 1;
       continue;
     }
@@ -139,33 +155,13 @@ function parseCsvRecords(
       if (i + 1 < len && text[i + 1] === "\n") {
         i += 1;
       }
-      if (currentRow.length + 1 > caps.maxColumns) {
-        throw new SheetsCapError(`CSV row ${rows.length + 1} exceeds maxColumns cap (${caps.maxColumns})`);
-      }
-      currentRow.push({ value: currentField, quoted: isQuotedField });
-      if (rows.length + 1 > caps.maxRows) {
-        throw new SheetsCapError(`CSV input exceeds maxRows cap (${caps.maxRows})`);
-      }
-      rows.push(currentRow);
-      currentRow = [];
-      currentField = "";
-      isQuotedField = false;
+      endRow();
       i += 1;
       continue;
     }
 
     if (ch === "\n") {
-      if (currentRow.length + 1 > caps.maxColumns) {
-        throw new SheetsCapError(`CSV row ${rows.length + 1} exceeds maxColumns cap (${caps.maxColumns})`);
-      }
-      currentRow.push({ value: currentField, quoted: isQuotedField });
-      if (rows.length + 1 > caps.maxRows) {
-        throw new SheetsCapError(`CSV input exceeds maxRows cap (${caps.maxRows})`);
-      }
-      rows.push(currentRow);
-      currentRow = [];
-      currentField = "";
-      isQuotedField = false;
+      endRow();
       i += 1;
       continue;
     }
@@ -176,14 +172,7 @@ function parseCsvRecords(
 
   // Trailing record if input did not end with a newline
   if (currentField.length > 0 || isQuotedField || currentRow.length > 0) {
-    if (currentRow.length + 1 > caps.maxColumns) {
-      throw new SheetsCapError(`CSV row ${rows.length + 1} exceeds maxColumns cap (${caps.maxColumns})`);
-    }
-    currentRow.push({ value: currentField, quoted: isQuotedField });
-    if (rows.length + 1 > caps.maxRows) {
-      throw new SheetsCapError(`CSV input exceeds maxRows cap (${caps.maxRows})`);
-    }
-    rows.push(currentRow);
+    endRow();
   }
 
   // Dialect validation: verify expected column count across rows
@@ -217,7 +206,8 @@ function mapTokenToCellValue(token: RawToken): CellValue {
 
   const str = token.value;
 
-  if (!token.quoted) {
+  // An identifier such as a ZIP code keeps its leading zero.
+  if (!token.quoted && !isZeroLedNumber(str)) {
     const lower = str.toLowerCase();
     if (lower === "true") return true;
     if (lower === "false") return false;
@@ -312,7 +302,14 @@ export async function parseCsv(input: string | Uint8Array, options?: ParseCsvOpt
     const { rows: rawRows, warnings: parseWarnings } = parseCsvRecords(text, delimiter, quote, escape, caps);
 
     const mappedRows: CellValue[][] = rawRows.map((row) => row.map(mapTokenToCellValue));
-    const { schema, rows: transformedRows, warnings: inferenceWarnings } = inferAndTransformRows(mappedRows, caps);
+    // A bare number is data, and one with a leading zero is text only to keep the zero.
+    const firstRowIsData = rawRows[0]?.some((token) => !token.quoted && isZeroLedNumber(token.value)) ?? false;
+    const {
+      schema,
+      rows: transformedRows,
+      warnings: inferenceWarnings,
+      hasHeader,
+    } = inferAndTransformRows(mappedRows, caps, firstRowIsData);
 
     const allWarnings: InferenceWarning[] = [...parseWarnings];
     for (const w of inferenceWarnings) {
@@ -321,8 +318,6 @@ export async function parseCsv(input: string | Uint8Array, options?: ParseCsvOpt
       }
     }
 
-    const hasHeader = transformedRows.length > 1 && transformedRows[0].every((c) => typeof c === "string" && c.trim() !== "");
-
     const dialect: CsvDialect = {
       delimiter,
       quote,
@@ -330,7 +325,7 @@ export async function parseCsv(input: string | Uint8Array, options?: ParseCsvOpt
       hasHeader,
     };
 
-    const maxCols = Math.max(...transformedRows.map((r) => r.length), 0);
+    const maxCols = transformedRows.reduce((widest, row) => Math.max(widest, row.length), 0);
 
     span?.setAttribute("sheets.sheetCount", 1);
     span?.setAttribute("sheets.rows", transformedRows.length);

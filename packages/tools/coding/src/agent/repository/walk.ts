@@ -1,8 +1,10 @@
 /** Repository walk family (0.2.5 plan 025 Task 1 split).
  * Moved verbatim from repository.ts; public surface unchanged behind the barrel. */
+
 import type { Dir, Dirent } from "node:fs";
 import { lstat, opendir } from "node:fs/promises";
 import { join } from "node:path";
+import { ignore } from "@arnilo/prism/util";
 import { assertDeadline, assertNotAborted, isPathInsideRoot, kindFromDirent, shouldSkipName, toRepoRelative } from "./path.js";
 import type { RepoListEntry } from "./types.js";
 import { RepositoryError } from "./types.js";
@@ -67,7 +69,7 @@ export async function* walkRepository(
         names.push(dirent);
       }
     } finally {
-      await dir.close().catch(() => undefined);
+      await dir.close().catch(ignore("a directory handle close failure does not affect the names already read"));
     }
 
     names.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));

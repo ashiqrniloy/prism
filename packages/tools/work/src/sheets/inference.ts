@@ -1,3 +1,4 @@
+import { assertCellCap } from "./caps.js";
 import { isCurrencyString, isScientificNotation, normalizeDecimal } from "./decimal.js";
 import type { CellValue, ColumnSchema, ColumnType, InferenceWarning, ResolvedSheetsCaps } from "./types.js";
 
@@ -13,6 +14,7 @@ interface ColumnStats {
   sample?: string;
   hasCurrency: boolean;
   hasScientific: boolean;
+  hasLeadingZero: boolean;
   hasMixedDecimalSeparator: boolean;
   typeCounts: Map<ColumnType, number>;
 }
@@ -21,6 +23,8 @@ export interface InferAndTransformResult {
   readonly schema: readonly ColumnSchema[];
   readonly rows: readonly (readonly CellValue[])[];
   readonly warnings: readonly InferenceWarning[];
+  /** Whether the first row is a header; it is then still `rows[0]`. */
+  readonly hasHeader: boolean;
 }
 
 type Cell = Exclude<CellValue, null>;
@@ -51,8 +55,27 @@ function sampleOf(cell: Cell): string {
   return String(cell);
 }
 
-/** Detector for a string token; sets the currency and scientific flags as it goes. */
+/** Characters a number or a date can have; longer text is never one, so it is not scanned for each cell that holds it. */
+const MAX_TYPED_CHARS = 1_024;
+const LEADING_ZERO = /^[-−(]?0\d/;
+
+/** Whether text is all digits (or reads as a number) but starts with a zero, such as the ZIP code `02139`: it is an identifier. */
+export function isZeroLedNumber(text: string): boolean {
+  return text.length <= MAX_TYPED_CHARS && LEADING_ZERO.test(text.trim()) && normalizeDecimal(text) !== null;
+}
+
+/** {@link normalizeDecimal} for a cell: an identifier with a leading zero is not a number. */
+function cellNumber(text: string): ReturnType<typeof normalizeDecimal> {
+  return text.length > MAX_TYPED_CHARS || isZeroLedNumber(text) ? null : normalizeDecimal(text);
+}
+
+/** Detector for a string token; sets the currency, scientific and leading-zero flags as it goes. */
 function detectStringType(strVal: string, stat: ColumnStats): ColumnType {
+  if (strVal.length > MAX_TYPED_CHARS) return "string";
+  if (isZeroLedNumber(strVal)) {
+    stat.hasLeadingZero = true;
+    return "string";
+  }
   if (isScientificNotation(strVal)) {
     stat.hasScientific = true;
     return "string";
@@ -85,6 +108,7 @@ function collectStats(rows: readonly (readonly CellValue[])[], colCount: number)
     totalCount: 0,
     hasCurrency: false,
     hasScientific: false,
+    hasLeadingZero: false,
     hasMixedDecimalSeparator: false,
     typeCounts: new Map<ColumnType, number>(),
   }));
@@ -120,7 +144,8 @@ function dominantType(stat: ColumnStats): ColumnType {
 function deduceColumn(name: string, stat: ColumnStats, sampledRows: number): ColumnSchema {
   const flags: string[] = [];
   let type: ColumnType;
-  if (stat.hasScientific) {
+  // One identifier makes a column of identifiers: `10001` beside `02139` is text too.
+  if (stat.hasScientific || stat.hasLeadingZero) {
     type = "string";
     flags.push("numeric-ambiguous");
   } else {
@@ -144,7 +169,7 @@ function toDecimal(cell: Cell): Transformed {
   if (typedAs(cell, "decimal")) return { cell, matched: true };
   if (typeof cell === "number") return { cell: { type: "decimal", value: String(cell) }, matched: true };
   if (typeof cell === "string") {
-    const norm = normalizeDecimal(cell);
+    const norm = cellNumber(cell);
     return norm !== null ? { cell: { type: "decimal", value: norm.value }, matched: true } : MISMATCH(cell);
   }
   return MISMATCH(cell);
@@ -153,7 +178,7 @@ function toDecimal(cell: Cell): Transformed {
 function toInteger(cell: Cell): Transformed {
   if (typeof cell === "number" && Number.isInteger(cell)) return { cell, matched: true };
   if (typeof cell !== "string") return MISMATCH(cell);
-  const norm = normalizeDecimal(cell);
+  const norm = cellNumber(cell);
   if (norm === null || !/^-?\d+$/.test(norm.value)) return MISMATCH(cell);
   const num = Number(norm.value);
   return { cell: Number.isSafeInteger(num) ? num : { type: "decimal", value: norm.value }, matched: true };
@@ -161,7 +186,7 @@ function toInteger(cell: Cell): Transformed {
 
 function toBoolean(cell: Cell): Transformed {
   if (typeof cell === "boolean") return { cell, matched: true };
-  if (typeof cell !== "string") return MISMATCH(cell);
+  if (typeof cell !== "string" || cell.length > MAX_TYPED_CHARS) return MISMATCH(cell);
   const lower = cell.trim().toLowerCase();
   if (lower === "true" || lower === "1") return { cell: true, matched: true };
   if (lower === "false" || lower === "0") return { cell: false, matched: true };
@@ -171,7 +196,8 @@ function toBoolean(cell: Cell): Transformed {
 function toDateLike(type: "date" | "datetime", pattern: RegExp): (cell: Cell) => Transformed {
   return (cell) => {
     if (typedAs(cell, type)) return { cell, matched: true };
-    if (typeof cell === "string" && pattern.test(cell.trim())) return { cell: { type, value: cell.trim() }, matched: true };
+    if (typeof cell === "string" && cell.length <= MAX_TYPED_CHARS && pattern.test(cell.trim()))
+      return { cell: { type, value: cell.trim() }, matched: true };
     return MISMATCH(cell);
   };
 }
@@ -206,21 +232,31 @@ function transformerFor(column: ColumnSchema): (cell: Cell) => Transformed {
  *
  * @param rawRows 2D array of parsed cell values.
  * @param caps Resolved limits and window configuration.
+ * @param firstRowIsData The caller knows that the first row is no header, though all its cells are text.
  * @returns Inferred column schemas, typed rows, and validation warnings.
  */
-export function inferAndTransformRows(rawRows: readonly (readonly CellValue[])[], caps: ResolvedSheetsCaps): InferAndTransformResult {
+export function inferAndTransformRows(
+  rawRows: readonly (readonly CellValue[])[],
+  caps: ResolvedSheetsCaps,
+  firstRowIsData = false,
+): InferAndTransformResult {
   if (rawRows.length === 0) {
-    return { schema: [], rows: [], warnings: [] };
+    return { schema: [], rows: [], warnings: [], hasHeader: false };
   }
 
-  const colCount = Math.max(...rawRows.map((r) => r.length), 0);
+  const colCount = rawRows.reduce((widest, row) => Math.max(widest, row.length), 0);
   if (colCount === 0) {
-    return { schema: [], rows: [], warnings: [] };
+    return { schema: [], rows: [], warnings: [], hasHeader: false };
   }
+
+  assertCellCap(rawRows.length * colCount, caps);
 
   // 1. Header row: every cell of a full-width first row is non-blank text
   const hasHeaderRow =
-    rawRows.length > 1 && rawRows[0].length === colCount && rawRows[0].every((cell) => typeof cell === "string" && cell.trim() !== "");
+    !firstRowIsData &&
+    rawRows.length > 1 &&
+    rawRows[0].length === colCount &&
+    rawRows[0].every((cell) => typeof cell === "string" && cell.trim() !== "");
 
   const headerNames = hasHeaderRow
     ? rawRows[0].map((cell, idx) => (typeof cell === "string" && cell.trim() ? cell.trim() : `Column ${idx + 1}`))
@@ -286,5 +322,6 @@ export function inferAndTransformRows(rawRows: readonly (readonly CellValue[])[]
     schema,
     rows: finalRows,
     warnings,
+    hasHeader: hasHeaderRow,
   };
 }

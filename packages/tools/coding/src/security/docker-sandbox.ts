@@ -4,6 +4,7 @@ import { constants as fsConstants } from "node:fs";
 import { access, realpath } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { PassThrough } from "node:stream";
+import { ignore } from "@arnilo/prism/util";
 import type { ProcessRecoveryBackend } from "../agent/process/recovery.js";
 import type { ProcessSandboxHandle } from "../agent/process/types.js";
 import {
@@ -176,17 +177,17 @@ function formatTmpfs(path: string, sizeBytes: number, mode = "1777"): string {
   return `${path}:rw,nosuid,size=${sizeBytes},mode=${mode}`;
 }
 
-function validateImage(image: string): string {
+export function validateImage(image: string): string {
   if (!image || typeof image !== "string") {
     throw new DockerSandboxError("image is required");
   }
-  if (!IMAGE_DIGEST_RE.test(image)) {
+  if (image.startsWith("-") || image.startsWith("@") || /\s/.test(image) || !IMAGE_DIGEST_RE.test(image)) {
     throw new DockerSandboxError("image must be digest-pinned as name@sha256:<64-hex>");
   }
   return image;
 }
 
-function validateUser(user: string): string {
+export function validateUser(user: string): string {
   if (!USER_RE.test(user)) {
     throw new DockerSandboxError("user must be numeric uid:gid");
   }
@@ -481,8 +482,8 @@ class DockerProcessHandle implements SandboxProcessHandle {
     if (this.childProcess) {
       try {
         this.childProcess.kill(name as NodeJS.Signals);
-      } catch {
-        // best effort
+      } catch (error) {
+        ignore("the docker exec child may exit before the signal lands")(error);
       }
     }
   }
@@ -492,13 +493,13 @@ class DockerProcessHandle implements SandboxProcessHandle {
     this.abortController.abort();
     try {
       this.childProcess?.kill("SIGKILL");
-    } catch {
-      // ignore
+    } catch (error) {
+      ignore("the docker exec child may already have exited")(error);
     }
     try {
       this.stdinStream.end();
-    } catch {
-      // ignore
+    } catch (error) {
+      ignore("stdin may already be closed when the process is killed")(error);
     }
   }
 
@@ -507,13 +508,13 @@ class DockerProcessHandle implements SandboxProcessHandle {
     this._released = true;
     try {
       this.stdinStream.end();
-    } catch {
-      // ignore
+    } catch (error) {
+      ignore("stdin may already be closed when the process is released")(error);
     }
     try {
       this.childProcess?.unref();
-    } catch {
-      // ignore
+    } catch (error) {
+      ignore("a released child that already exited needs no unref")(error);
     }
   }
 
@@ -808,7 +809,7 @@ class DockerSandboxSession implements DisposableSandbox {
         onData: (chunk) => {
           outputBytes += chunk.byteLength;
           if (outputBytes > this.opts.limits.maxOutputBytes) {
-            handle.kill().catch(() => undefined);
+            handle.kill().catch(ignore("the output-limit error is thrown next; a kill failure adds nothing"));
             throw new DockerSandboxError(`command output exceeded maxOutputBytes (${this.opts.limits.maxOutputBytes})`);
           }
           request.onData?.(chunk);
@@ -858,7 +859,7 @@ class DockerSandboxSession implements DisposableSandbox {
 
   async stop(options?: { graceMs?: number; signal?: AbortSignal }): Promise<void> {
     for (const proc of this.activeProcesses.values()) {
-      await proc.kill().catch(() => undefined);
+      await proc.kill().catch(ignore("one failed exec kill must not block stopping the container"));
     }
     this.activeProcesses.clear();
     if (this.state === "removed" || this.state === "stopped") return;
@@ -882,7 +883,7 @@ class DockerSandboxSession implements DisposableSandbox {
 
   async kill(options?: { signal?: AbortSignal }): Promise<void> {
     for (const proc of this.activeProcesses.values()) {
-      await proc.kill().catch(() => undefined);
+      await proc.kill().catch(ignore("one failed exec kill must not block killing the container"));
     }
     this.activeProcesses.clear();
     if (this.state === "removed") return;
@@ -991,9 +992,7 @@ class DockerSandboxSession implements DisposableSandbox {
       });
 
     try {
-      const verify = await verifyPromise;
-      await run2;
-      await hostWrite;
+      const [verify] = await Promise.all([verifyPromise, run2, hostWrite]);
       if (verify.sha256 !== metadata.sha256 || verify.byteCount !== metadata.byteCount) {
         throw new DockerSandboxError("export hash mismatch between passes");
       }
@@ -1020,9 +1019,9 @@ class DockerSandboxSession implements DisposableSandbox {
         try {
           await this.stop({ signal: options?.signal });
         } catch {
-          await this.kill({ signal: options?.signal }).catch(() => undefined);
+          await this.kill({ signal: options?.signal }).catch(ignore("cleanup after a failed start; the start error is rethrown"));
         }
-        await this.remove(options?.signal).catch(() => undefined);
+        await this.remove(options?.signal).catch(ignore("container removal after a failed start; the start error is rethrown"));
         const message = error instanceof Error ? error.message : String(error);
         throw new DockerSandboxError(this.redact(message));
       }
@@ -1136,7 +1135,7 @@ export async function createDockerSandbox(options: CreateDockerSandboxOptions): 
         args: ["rm", "-f", containerId],
         timeoutMs: limits.cleanupDeadlineMs,
         redact,
-      }).catch(() => undefined);
+      }).catch(ignore("container removal after a failed create; the create error is rethrown"));
     }
     if (error instanceof DockerSandboxError || error instanceof DockerCliError || error instanceof SandboxTarError) {
       throw new DockerSandboxError(redact(error.message));

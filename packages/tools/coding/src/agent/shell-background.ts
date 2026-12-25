@@ -13,6 +13,7 @@
  * The process-session registry is the single spawner: this module never spawns a child itself.
  */
 
+import { ignore } from "@arnilo/prism/util";
 import type { ExecutionPolicy } from "./execution-policy.js";
 import { type CodingArgCeilings, DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, resolveCodingArgCeilings, validateCodingLimit } from "./limits.js";
 import { createProcessSessions } from "./process/sessions.js";
@@ -126,7 +127,12 @@ export function createBackgroundProcesses(options: BackgroundProcessOptions = {}
       ...(options.sandbox !== undefined ? { sandbox: options.sandbox } : {}),
       ...(options.policy !== undefined ? { policy: options.policy } : {}),
       // Held: the budget sweep after a foreground spill never deletes a live record's file.
-      ...(spillDir !== undefined ? { spillFilePath: (owner: string) => spillDir.filePath(owner, "prism-proc", { held: true }) } : {}),
+      ...(spillDir !== undefined
+        ? {
+            spillFilePath: (owner: string) => spillDir.filePath(owner, "prism-proc", { held: true }),
+            spillFileReady: async (path: string) => await spillDir.ready?.(path),
+          }
+        : {}),
       // The per-session cap below is the real bound; this only bounds the total.
       limits: {
         maxSessions: validateCodingLimit("maxTotalProcesses", options.maxTotalProcesses ?? DEFAULT_MAX_BACKGROUND_TOTAL_PROCESSES),
@@ -283,7 +289,9 @@ export function createBackgroundProcesses(options: BackgroundProcessOptions = {}
       tracked.clear();
       const all = [...registries.values()];
       registries.clear();
-      await Promise.all(all.map((registry) => registry.dispose().catch(() => undefined)));
+      await Promise.all(
+        all.map((registry) => registry.dispose().catch(ignore("one registry dispose failure must not block disposing the others"))),
+      );
     },
 
     liveCount(sessionId) {

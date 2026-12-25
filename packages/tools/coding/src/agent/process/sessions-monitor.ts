@@ -107,8 +107,13 @@ export async function evictRecoveryOverflow(host: SessionsHost): Promise<void> {
     for (const { record } of [...page.records].reverse()) {
       if (evicted >= overflow) break;
       if (record.state === "running" || record.state === "starting") continue;
-      await deleteProcessRecoveryRecord({ checkpoints: seams.checkpoints, id: record.id, ownership: host.ownership });
-      evicted += 1;
+      try {
+        await deleteProcessRecoveryRecord({ checkpoints: seams.checkpoints, id: record.id, ownership: host.ownership });
+        evicted += 1;
+      } catch (error) {
+        // A record on legal hold stays; the next older one goes instead.
+        if ((error as { code?: unknown } | undefined)?.code !== "ERR_PRISM_LIFECYCLE_HELD") throw error;
+      }
     }
   } catch {
     // best effort: caps are enforced again on the next transition

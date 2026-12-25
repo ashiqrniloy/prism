@@ -3,6 +3,7 @@ import { createReadStream } from "node:fs";
 import { lstat, opendir, realpath } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
+import { ignore } from "@arnilo/prism/util";
 
 export interface TarBounds {
   readonly maxEntries: number;
@@ -117,7 +118,7 @@ async function* walkRegularFiles(root: string, bounds: TarBounds): AsyncGenerato
         yield { abs, rel, size: st.size, mode: st.mode, dir: false };
       }
     } finally {
-      await handle.close().catch(() => undefined);
+      await handle.close().catch(ignore("a file handle close failure after the walk is harmless"));
     }
   }
 

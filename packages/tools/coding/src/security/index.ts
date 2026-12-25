@@ -86,6 +86,16 @@ export {
   DEFAULT_MAX_EGRESS_RULES,
   DEFAULT_MAX_EGRESS_TRANSFER_TIME_MS,
 } from "./egress/limits.js";
+export {
+  buildBubblewrapArgs,
+  buildLandlockArgs,
+  buildSeatbeltArgs,
+  buildSeatbeltProfile,
+  type CreateLocalSandboxOptions,
+  createLocalSandbox,
+  type LocalSandboxConfig,
+  type LocalSandboxProfile,
+} from "./local-sandbox.js";
 export type {
   CreateNativeSandboxOptions,
   NativeSandboxLimitOptions,

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { expandPath, pathExists, resolveReadPath, resolveToCwd } from "../path-utils.js";
+import { expandPath, pathExists, resolveReadPathAsync, resolveToCwd } from "../path-utils.js";
 
 test("expandPath: ~ expands to homedir, @ stripped", () => {
   assert.equal(expandPath("~"), homedir());
@@ -36,12 +36,12 @@ test("pathExists: existing vs missing", async () => {
   }
 });
 
-test("resolveReadPath: returns resolved path for existing file", async () => {
+test("resolveReadPathAsync: returns resolved path for existing file", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pu-"));
   try {
     const f = join(dir, "read.txt");
     await writeFile(f, "x", "utf-8");
-    assert.equal(resolveReadPath("read.txt", dir), f);
+    assert.equal(await resolveReadPathAsync("read.txt", dir), f);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

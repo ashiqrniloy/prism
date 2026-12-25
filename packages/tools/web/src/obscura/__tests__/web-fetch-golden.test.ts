@@ -1,8 +1,8 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
+import { createEgressPolicy } from "@arnilo/prism/net";
 import { createFetchCache, resolveFetchCache } from "../../cache.js";
-import { createDomainPolicy } from "../../domains.js";
 import type { PromptFetch } from "../../types.js";
 import { createObscuraWebTools } from "../web.js";
 import { fakeObscuraCliPath } from "./fake-cli.js";
@@ -26,7 +26,7 @@ function webFetch(variant: "plain" | "configured") {
     resolver: async () => [{ address: "93.184.216.34", family: 4 }],
     ...(variant === "configured"
       ? {
-          domains: createDomainPolicy({ allow: ["example.com"] }),
+          egress: createEgressPolicy({ allow: ["example.com"] }),
           cache: createFetchCache(resolveFetchCache({ ttlSeconds: 60 })),
           prompt,
           maxFetchChars: 5000,
@@ -38,9 +38,9 @@ function webFetch(variant: "plain" | "configured") {
   return tool;
 }
 
-/** retrievedAt is the only field that changes between runs. */
+/** The two times are the only fields that change between runs. */
 function stable(value: unknown): unknown {
-  return JSON.parse(JSON.stringify(value, (key, field) => (key === "retrievedAt" ? "<time>" : field)));
+  return JSON.parse(JSON.stringify(value, (key, field) => (key === "retrievedAt" || key === "at" ? "<time>" : field)));
 }
 
 async function snapshot() {

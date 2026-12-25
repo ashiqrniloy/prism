@@ -37,7 +37,7 @@ export function snapshotWebEvidence(input: {
   readonly excerpt?: string;
   readonly span?: { readonly start: number; readonly end: number };
   readonly revision?: string;
-}): ArtifactCitation {
+}): ArtifactCitation & { readonly contentHash: string } {
   const base = citation(input.provider, input.url, input.sourceId);
   const bytes = typeof input.body === "string" ? Buffer.from(input.body, "utf8") : Buffer.from(input.body);
   if (input.excerpt !== undefined && Buffer.byteLength(input.excerpt, "utf8") > HARD_CITATION_EXCERPT_BYTES) {

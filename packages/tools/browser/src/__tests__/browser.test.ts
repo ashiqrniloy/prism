@@ -54,12 +54,13 @@ describe("@arnilo/prism-tools/browser", () => {
       "- generic [active] [ref=e1]:",
       '  - button "One" [ref=e2]',
       '  - button "Two" [ref=e3]',
-      '  - textbox "Q" [ref=e4]:',
+      '  - textbox "Q" [ref=f1e4]:',
     ].join("\n");
     const parsed = parseSnapshotRefs(yaml, 10);
     assert.equal(parsed.refs.size, 4);
     assert.equal(parsed.refs.get("e2")?.role, "button");
     assert.equal(parsed.refs.get("e2")?.name, "One");
+    assert.equal(parsed.refs.get("f1e4")?.name, "Q");
     const capped = parseSnapshotRefs(yaml, 2);
     assert.equal(capped.refs.size, 2);
     assert.equal(capped.truncatedByRefs, true);
@@ -71,6 +72,8 @@ describe("@arnilo/prism-tools/browser", () => {
     assert.throws(() => normalizeTarget({ selector: ".x" }), /selector/);
     assert.throws(() => normalizeTarget({ evaluate: "1" }), /selector/);
     assert.deepEqual(normalizeTarget({ ref: "e12" }), { ref: "e12" });
+    assert.deepEqual(normalizeTarget({ ref: "f2e12" }), { ref: "f2e12" });
+    for (const ref of ["f2", "fe1", "e1 >> x", "ff1e1"]) assert.throws(() => normalizeTarget({ ref }), /Invalid snapshot ref/);
   });
 
   it("createBrowserManager requires a browser", () => {
@@ -557,7 +560,7 @@ describe("the action queue cannot deadlock (plan 250 Task 7)", () => {
     assert.equal(answered.dialog, undefined, "an answered dialog is not reported");
     assert.equal(dialog.dismissed, true);
     assert.equal(navigationSettled, false, "the dialog answer did not wait behind the navigation");
-    await assert.rejects(navigation, /did not settle within 301 ms/);
+    await assert.rejects(navigation, /did not settle within 30[01] ms/);
     await manager.close();
   });
 
@@ -781,6 +784,8 @@ describe("browser_act field table", () => {
         queued.push(request);
         return { action: request.action, pageId: "page-1", url: "" };
       },
+      secretNames: [],
+      takeEgress: () => [],
     } as unknown as BrowserManager;
     const act = createBrowserTools({ manager }).find((tool) => tool.name === "browser_act")!;
     return { act, queued };
@@ -795,6 +800,8 @@ describe("browser_act field table", () => {
       [{ action: "select", target: { label: "Size" } }, "values"],
       [{ action: "upload", target: { label: "File" } }, "paths"],
       [{ action: "select_page" }, "pageId"],
+      [{ action: "press" }, "key"],
+      [{ action: "hover" }, "target"],
       [{ action: "block_urls" }, "patterns"],
     ] as const) {
       const result = await act.execute(args, ctx());
@@ -811,7 +818,7 @@ describe("browser_act field table", () => {
     assert.equal(wrongType.error?.message, "browser_act navigate field url has the wrong type");
     const partialClip = await act.execute({ action: "screenshot", clip: { x: 0, y: 0 } }, ctx());
     assert.equal(partialClip.error?.message, "browser_act screenshot field clip has the wrong type");
-    const unknown = await act.execute({ action: "press" }, ctx());
+    const unknown = await act.execute({ action: "explode" }, ctx());
     assert.equal(unknown.error?.message, "browser_act requires a supported action");
     assert.equal(queued.length, 0);
   });
@@ -826,12 +833,19 @@ describe("browser_act field table", () => {
       { action: "select", target: { label: "Size" }, values: ["m"] },
       { action: "check", target: { label: "Agree" } },
       { action: "uncheck", target: { label: "Agree" } },
+      { action: "press", key: "Enter" },
+      { action: "press", target: { label: "Name" }, key: "Shift+Tab", pageId: "page-1" },
+      { action: "hover", target: { label: "Menu" } },
+      { action: "back" },
+      { action: "forward", pageId: "page-1" },
+      { action: "close_page", pageId: "page-2" },
       { action: "scroll", direction: "down", amount: 300 },
       { action: "wait", text: "Done", timeoutMs: 1_000 },
       { action: "dialog", dialogResponse: "accept", promptText: "yes" },
       { action: "select_page", pageId: "page-2" },
       { action: "upload", target: { label: "File" }, paths: ["/tmp/a.txt"] },
       { action: "screenshot", fullPage: false, clip: { x: 0, y: 0, width: 10, height: 10 } },
+      { action: "screenshot", format: "jpeg", quality: 70, maxWidth: 1280 },
       { action: "download_release", downloadId: "d1" },
       { action: "block_urls", patterns: ["*.png"] },
       { action: "unblock_urls" },

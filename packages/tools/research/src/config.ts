@@ -1,7 +1,7 @@
 import type { JsonSchema } from "@arnilo/prism";
 
 /** Tools whose results are ledger sources. A name that is never registered is noted, not rejected. */
-export const DEFAULT_SOURCE_TOOLS = ["web_fetch", "web_search", "web_extract", "browser_observe", "rag_search"] as const;
+export const DEFAULT_SOURCE_TOOLS = ["web_fetch", "web_search", "web_crawl", "web_extract", "browser_observe", "rag_search"] as const;
 
 /** Query parameter names stripped before a URL is stored. */
 export const DEFAULT_REDACT_QUERY = ["key", "token", "api_key", "access_token", "sig", "signature"] as const;
@@ -17,7 +17,7 @@ export interface ToolsResearchConfig {
   readonly maxSources?: number;
   /** A report with no `[[cite:<id>]]` markers counts as unresolved. Default false. */
   readonly requireCitations?: boolean;
-  /** Citing a source that only appeared as a `web_search` result counts as unresolved. Default false. */
+  /** Citing a source that only appeared in a `web_search` or `web_crawl` result counts as unresolved. Default false. */
   readonly requireFetched?: boolean;
   readonly redactQuery?: readonly string[];
 }

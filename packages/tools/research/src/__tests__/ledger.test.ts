@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { UNTRUSTED_EXTERNAL_TRUST } from "@arnilo/prism";
 import { providerDone, providerToolCall, toolCallContent } from "@arnilo/prism/testing";
 import { withLedgerLine } from "../check.js";
+import { sourcesIn, viaOf } from "../ledger.js";
 import { fetchCall, fetchTool, researchAgent, searchCall, searchTool, textTurn, verify, writeTool } from "./helpers.js";
 
 describe("research ledger", () => {
@@ -163,5 +164,28 @@ describe("research ledger", () => {
     } finally {
       await run.dispose();
     }
+  });
+
+  it("pages_of_a_batch_fetch_and_a_crawl_are_sources", () => {
+    const batch = sourcesIn(
+      "web_fetch",
+      {
+        items: [
+          { url: "https://a.test/old", finalUrl: "https://a.test/new", title: "A" },
+          { url: "https://b.test/x", error: { code: "ERR_PRISM_WEB_REQUEST", message: "failed" } },
+          { url: "https://c.test/y?token=secret" },
+        ],
+      },
+      ["token"],
+    );
+    assert.deepEqual(
+      batch.map((hit) => hit.url),
+      ["https://a.test/new", "https://c.test/y"],
+    );
+    const crawl = sourcesIn("web_crawl", { url: "https://d.test/", pages: [{ url: "https://d.test/one", title: "One" }], skipped: [] }, []);
+    assert.deepEqual(crawl, [{ key: "https://d.test/one", url: "https://d.test/one", title: "One" }]);
+    // An excerpt is not a read page: `requireFetched` still wants a fetch.
+    assert.equal(viaOf("web_crawl"), "search");
+    assert.equal(viaOf("web_fetch"), "fetch");
   });
 });

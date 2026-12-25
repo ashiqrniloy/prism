@@ -1,6 +1,17 @@
+import { parseMailboxes } from "./addresses.js";
 import { asRecord } from "./args.js";
+import { gmailAttachments } from "./gmail-attachments.js";
 import { DEFAULT_WORK_LIMITS } from "./limits.js";
-import type { WorkCalendarEvent, WorkFileItem, WorkMailMessage, WorkPage, WorkProvider, WorkTaskItem } from "./types.js";
+import type {
+  WorkCalendarEvent,
+  WorkEventAttendee,
+  WorkFileItem,
+  WorkMailAttachment,
+  WorkMailMessage,
+  WorkPage,
+  WorkProvider,
+  WorkTaskItem,
+} from "./types.js";
 
 function str(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined;
@@ -34,14 +45,12 @@ function addresses(value: unknown): string[] | undefined {
 
 function headerList(value: string | undefined): string[] | undefined {
   if (!value) return undefined;
-  const parts = value
-    .split(",")
-    .map((part) => part.trim())
-    .filter(Boolean);
+  const parts = parseMailboxes(value).map(({ text }) => text);
   return parts.length > 0 ? parts : undefined;
 }
 
-function gmailHeaders(payload: Record<string, unknown> | undefined): Map<string, string> {
+/** A Gmail payload's headers by lower-cased name; the first of a repeated header counts. */
+export function gmailHeaders(payload: Record<string, unknown> | undefined): Map<string, string> {
   const out = new Map<string, string>();
   if (!payload || !Array.isArray(payload.headers)) return out;
   for (const header of payload.headers) {
@@ -179,6 +188,39 @@ function internalDateIso(value: unknown): string | undefined {
   return new Date(Number(text)).toISOString();
 }
 
+/** The attached files of a Graph `attachments` list, or of a Gmail payload. */
+function mailAttachments(obj: Record<string, unknown>): WorkMailAttachment[] | undefined {
+  if (Array.isArray(obj.attachments)) {
+    return obj.attachments.flatMap((entry) => {
+      const file = asRecord(entry);
+      const id = str(file?.id);
+      return id === undefined
+        ? []
+        : [{ id, ...defined({ name: str(file?.name), mimeType: str(file?.contentType), size: num(file?.size) }) }];
+    });
+  }
+  const payload = asRecord(obj.payload);
+  if (!payload) return undefined;
+  return gmailAttachments(payload).map(({ id, name, mimeType, size }) => ({ id, ...defined({ name, mimeType, size }) }));
+}
+
+/** `fields` without the undefined ones. */
+function defined<T extends object>(fields: T): { [K in keyof T]?: Exclude<T[K], undefined> } {
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as {
+    [K in keyof T]?: Exclude<T[K], undefined>;
+  };
+}
+
+/** The fields only a single message has: its attached files. */
+function attachmentFields(obj: Record<string, unknown>): Pick<WorkMailMessage, "hasAttachments" | "attachments" | "attachmentsTruncated"> {
+  const attachments = mailAttachments(obj);
+  return {
+    hasAttachments: typeof obj.hasAttachments === "boolean" ? obj.hasAttachments : attachments && attachments.length > 0,
+    ...(attachments ? { attachments } : {}),
+    ...(obj.attachmentsTruncated === true ? { attachmentsTruncated: true } : {}),
+  };
+}
+
 /** Map provider-specific mail payloads onto the shared WorkMailMessage shape. */
 export function normalizeMailMessage(
   provider: WorkProvider,
@@ -205,28 +247,67 @@ export function normalizeMailMessage(
       return str(addr?.address) ?? str(nested?.email) ?? str(headers.get("from"));
     })(),
     to: addresses(obj.to) ?? addresses(obj.toRecipients) ?? headerList(headers.get("to")),
+    replyTo: addresses(obj.replyTo) ?? headerList(headers.get("reply-to")),
+    threadId: str(obj.threadId) ?? str(obj.conversationId),
+    messageIdHeader: str(obj.internetMessageId) ?? str(headers.get("message-id")),
     cc: addresses(obj.cc) ?? addresses(obj.ccRecipients) ?? headerList(headers.get("cc")),
     receivedAt: str(obj.receivedAt) ?? str(obj.receivedDateTime) ?? str(headers.get("date")) ?? internalDateIso(obj.internalDate),
     ...(body ? { body: body.text, ...(body.truncated ? { bodyTruncated: true } : {}) } : {}),
+    ...(options.body === false ? {} : attachmentFields(obj)),
     isDraft: typeof obj.isDraft === "boolean" ? obj.isDraft : undefined,
     changeKey: str(obj.changeKey) ?? str(obj.etag) ?? str(obj.historyId),
     untrusted: true,
   };
 }
 
+function eventAttendee(entry: unknown): WorkEventAttendee | undefined {
+  const guest = asRecord(entry);
+  const mailbox = asRecord(guest?.emailAddress);
+  const email = str(mailbox?.address) ?? str(guest?.email);
+  if (email === undefined) return undefined;
+  return {
+    email,
+    ...defined({
+      name: str(mailbox?.name) ?? str(guest?.displayName),
+      optional: guest?.type === "optional" || guest?.optional === true || undefined,
+      resource: guest?.type === "resource" || guest?.resource === true || undefined,
+      response: str(asRecord(guest?.status)?.response) ?? str(guest?.responseStatus),
+    }),
+  };
+}
+
+/** Who an event names: its organizer and guests, from a Graph or a Google event. */
+function eventPeople(obj: Record<string, unknown>): Pick<WorkCalendarEvent, "organizer" | "attendees"> {
+  const attendees = Array.isArray(obj.attendees) ? obj.attendees.flatMap((entry) => eventAttendee(entry) ?? []) : undefined;
+  return defined({ organizer: eventAttendee(obj.organizer)?.email, attendees });
+}
+
+const NAIVE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;
+
+/** An event's start or end. Graph gives a time without an offset and names its zone beside it: UTC becomes `Z`. */
+function eventTime(raw: unknown): { readonly time?: string; readonly timeZone?: string } {
+  const at = asRecord(raw);
+  const time = str(raw) ?? str(at?.dateTime) ?? str(at?.date);
+  const timeZone = str(at?.timeZone);
+  if (time === undefined || timeZone === undefined || !NAIVE_TIME.test(time)) return { time };
+  return timeZone === "UTC" ? { time: `${time.replace(/\.0+$/, "")}Z` } : { time, timeZone };
+}
+
 /** Map provider-specific calendar payloads onto WorkCalendarEvent. */
 export function normalizeCalendarEvent(provider: WorkProvider, raw: unknown, citationId?: string): WorkCalendarEvent {
   const obj = asRecord(raw) ?? {};
-  const start = asRecord(obj.start);
-  const end = asRecord(obj.end);
+  const start = eventTime(obj.start);
+  const end = eventTime(obj.end);
   const resourceId = str(obj.id) ?? citationId;
   return {
     citationId: citationId ?? resourceId ?? `${provider}:event`,
     provider,
     resourceId,
     subject: str(obj.subject) ?? str(obj.summary),
-    start: str(obj.start) ?? str(start?.dateTime) ?? str(start?.date),
-    end: str(obj.end) ?? str(end?.dateTime) ?? str(end?.date),
+    start: start.time,
+    end: end.time,
+    ...defined({ timeZone: start.timeZone ?? end.timeZone }),
+    ...eventPeople(obj),
     changeKey: str(obj.changeKey) ?? str(obj.etag),
     untrusted: true,
   };
@@ -243,6 +324,7 @@ export function normalizeFileItem(provider: WorkProvider, raw: unknown, citation
     name: str(obj.name) ?? str(obj.Name),
     size: num(obj.size) ?? num(obj.Size),
     eTag: str(obj.eTag) ?? str(obj.etag),
+    ...defined({ url: str(obj.webUrl), driveId: str(asRecord(obj.parentReference)?.driveId) }),
     mimeType: str(obj.mimeType) ?? str(obj.MimeType),
     untrusted: true,
   };

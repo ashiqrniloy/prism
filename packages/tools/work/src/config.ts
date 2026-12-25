@@ -1,11 +1,13 @@
 import type { JsonObject, JsonSchema } from "@arnilo/prism";
 
-/** Office tool group settings. `enabled: false` registers no `office_*` tool. */
+/** Office tool group settings. `enabled: false` registers no `office_*` tool and no `sheet_read`. */
 export interface ToolsWorkOfficeConfig {
   /** Default `true`. */
   readonly enabled?: boolean;
-  /** Document byte cap handed to the OOXML stack. */
+  /** Byte cap of one document or spreadsheet file. Default 32 MiB. */
   readonly maxBytes?: number;
+  /** Most rows one `sheet_read` call returns, whatever `limit` asks for. Default 2,000. The host value is the cap. */
+  readonly maxSheetRows?: number;
 }
 
 /** One connector's settings. `credential` is ref-only; the rest is host-declared adapter config. */
@@ -14,7 +16,8 @@ export interface ToolsWorkConnectorConfig {
   readonly credential: string;
   /**
    * `"cli"` (default) runs the `m365` / `gws` CLI; `"http"` calls Microsoft Graph / the Google APIs
-   * directly with the same credential, and adds `*_file_get`.
+   * directly with the same credential, and adds the operations the CLI has no command for, such as `mail.reply` on
+   * Microsoft 365. Downloads also need the host service `work.scanInbound`.
    */
   readonly transport?: "cli" | "http";
   /** CLI binary name or absolute path. Default `m365` / `gws`. CLI transport only. */
@@ -23,12 +26,28 @@ export interface ToolsWorkConnectorConfig {
   readonly configDir?: string;
   /** `AgentIdentity` fields as JSON; `verified: true` is added by setup. Required. */
   readonly identity?: JsonObject;
-  /** Provider operations to allow; default is the adapter's default set. */
+  /**
+   * Provider operations to allow; default is the adapter's default set. With the CLI transport an operation
+   * the CLI cannot run is left out, and a setup note names it.
+   */
   readonly allowedOps?: readonly string[];
 }
 
 /** Connector group settings. A provider with no resolvable credential registers nothing. */
 export interface ToolsWorkConnectorsConfig {
+  /**
+   * Who approves a connector write. `"service"` (default): the host's `work.approval` or `work.drafts`
+   * service. `"kernel"`: the kernel's own ask (`host.ui` confirm, or a suspended run), run once under the
+   * agent's `effectStore`; needs agent `ownership`, and ignores a `work.approval` service.
+   */
+  readonly approval?: "service" | "kernel";
+  /**
+   * `"required"` registers a write tool that sends content only when the host provides the `work.outbound`
+   * check. `"optional"` (default) runs the check when it is provided.
+   */
+  readonly outbound?: "optional" | "required";
+  /** Time one `work.outbound` check may take, in milliseconds. Default 10,000; past it nothing is sent. */
+  readonly outboundTimeoutMs?: number;
   readonly microsoft365?: ToolsWorkConnectorConfig;
   readonly google?: ToolsWorkConnectorConfig;
 }
@@ -113,6 +132,7 @@ export const toolsWorkConfigSchema: JsonSchema = {
       properties: {
         enabled: { type: "boolean", default: true },
         maxBytes: { type: "number", minimum: 1 },
+        maxSheetRows: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
       },
     },
     work: {
@@ -130,6 +150,9 @@ export const toolsWorkConfigSchema: JsonSchema = {
       examples: [{}],
       type: "object",
       properties: {
+        approval: { type: "string", enum: ["service", "kernel"], default: "service" },
+        outbound: { type: "string", enum: ["optional", "required"], default: "optional" },
+        outboundTimeoutMs: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
         microsoft365: connectorObject,
         google: connectorObject,
       },

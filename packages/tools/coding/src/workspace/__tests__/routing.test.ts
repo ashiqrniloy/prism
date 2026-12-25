@@ -15,10 +15,9 @@ import {
   type ToolExecutionContext,
 } from "@arnilo/prism";
 import { mockProvider, providerDone, providerTextDelta, providerToolCall, toolCallContent } from "@arnilo/prism/testing";
-
-import { createCodingTools } from "../../agent/index.js";
 import { createCodingCheckTool } from "../../agent/checks.js";
 import { createGitTools } from "../../agent/git-tools.js";
+import { createCodingTools } from "../../agent/index.js";
 import { createHardDenyHook } from "../../hard-deny.js";
 import toolsCoding from "../../index.js";
 import { createCodingTargets } from "../../targets.js";
@@ -136,11 +135,11 @@ describe("worktree tool routing", () => {
     assert.equal(existsSync(join(worktree.path, "unbound.txt")), false);
 
     const targets = createCodingTargets(fx.repo, [], workspace);
-    assert.deepEqual(targets("write", { path: "a.txt" }, { sessionId: "s1" })?.roots, [resolve(worktree.path)]);
-    assert.deepEqual(targets("write", { path: "a.txt" }, { sessionId: "s2" })?.roots, [resolve(fx.repo)]);
-    assert.deepEqual(targets("write", { path: "a.txt" })?.roots, [resolve(fx.repo)]);
+    assert.deepEqual((await targets("write", { path: "a.txt" }, { sessionId: "s1" }))?.roots, [resolve(worktree.path)]);
+    assert.deepEqual((await targets("write", { path: "a.txt" }, { sessionId: "s2" }))?.roots, [resolve(fx.repo)]);
+    assert.deepEqual((await targets("write", { path: "a.txt" }))?.roots, [resolve(fx.repo)]);
     assert.equal(
-      targets("write", { path: "a.txt" }, { sessionId: "s1" })?.paths[0],
+      (await targets("write", { path: "a.txt" }, { sessionId: "s1" }))?.paths[0],
       join(resolve(worktree.path), "a.txt"),
       "a relative path resolves against the bound worktree",
     );

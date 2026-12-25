@@ -34,15 +34,15 @@ const contextOf = (browser: FakeBrowser, index = 0) => browser.contexts[index] a
 
 describe("browser limits that hold (plan 264 Task 4)", () => {
   it("max_listeners_is_enforced", async () => {
-    // Context listeners: routing + page (the fake has the browser-level CDP hop guard, so no request
-    // listener) = 2; the main page adds 4. 5 cannot fit the main page; 6 fits it but no popup.
+    // Context listeners: routing, page and two for navigation records (the fake has the browser-level CDP hop
+    // guard, so no request listener) = 4; the main page adds 4. 7 cannot fit the main page; 8 fits it but no popup.
     const tight = new FakeBrowser();
-    const refused = managerFor(tight, { maxListeners: 5 });
+    const refused = managerFor(tight, { maxListeners: 7 });
     try {
       await assert.rejects(refused.open(own("s1")), (error: unknown) => {
         assert.ok(error instanceof BrowserError);
         assert.equal(error.code, "ERR_PRISM_BROWSER_LIMIT");
-        assert.match(error.message, /maxListeners 5 exceeded/);
+        assert.match(error.message, /maxListeners 7 exceeded/);
         return true;
       });
       assert.equal(contextOf(tight).closed, true, "the refused context is closed");
@@ -52,7 +52,7 @@ describe("browser limits that hold (plan 264 Task 4)", () => {
     }
 
     const browser = new FakeBrowser();
-    const manager = managerFor(browser, { maxListeners: 6, maxPopups: 10 });
+    const manager = managerFor(browser, { maxListeners: 8, maxPopups: 10 });
     try {
       await manager.open(own("s2"));
       const popup = await contextOf(browser).openPopup();
@@ -70,7 +70,7 @@ describe("browser limits that hold (plan 264 Task 4)", () => {
 
   it("closed_pages_do_not_count_against_max_pages", async () => {
     const browser = new FakeBrowser();
-    const manager = managerFor(browser, { maxPages: 2, maxPopups: 10, maxListeners: 10 });
+    const manager = managerFor(browser, { maxPages: 2, maxPopups: 10, maxListeners: 12 });
     try {
       await manager.open(own("s1"));
       const context = contextOf(browser);

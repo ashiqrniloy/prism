@@ -1,26 +1,19 @@
 import type { ToolDefinition } from "@arnilo/prism";
-import { reqString } from "./args.js";
-import { WorkToolError } from "./errors.js";
 import { resolveWorkLimits } from "./limits.js";
 import { normalizeCalendarPage, normalizeFilePage, normalizeMailMessage, normalizeMailPage, normalizeTaskPage } from "./normalize.js";
 import {
-  ARTIFACT,
-  assertExternalAllowed,
-  draftRecipients,
-  executeApprovedMutation,
-  fileDraftPayload,
+  attachmentGet,
+  downloadEffects,
   fileGet,
   listResult,
   listToolSchema,
-  mergeDraftArgs,
   objectSchema,
-  requireUnlessDraft,
   result,
-  sourceCount,
-  writeToolSchema,
+  searchToolSchema,
 } from "./tool-helpers.js";
-import type { Microsoft365Adapter, Microsoft365Op, WorkToolsOptions } from "./types.js";
+import type { Microsoft365Adapter, WorkToolsOptions } from "./types.js";
 
+/** The connector read tools; the write tools are rows in `m365-write-tools.ts`. */
 export function pushM365Tools(tools: ToolDefinition[], options: WorkToolsOptions, m365: Microsoft365Adapter): void {
   const provider = "microsoft365" as const;
   if (m365.allowedOps.has("mail.list")) {
@@ -48,31 +41,27 @@ export function pushM365Tools(tools: ToolDefinition[], options: WorkToolsOptions
         ),
     });
   }
-  if (m365.allowedOps.has("mail.send")) {
+  if (m365.allowedOps.has("mail.search")) {
     tools.push({
-      name: "m365_mail_draft_send",
-      description: "Create a mail draft for approval, then send only when host approval gate allows. Never sends without approval.",
-      parameters: writeToolSchema({
-        to: { type: "string" },
-        subject: { type: "string" },
-        bodyContents: { type: "string" },
-        cc: { type: "string" },
-        bcc: { type: "string" },
-        bodyContentType: { type: "string" },
-      }),
-      execute: async (args, context) => {
-        const payload = await mergeDraftArgs(args, m365, {
-          fields: ["to", "subject", "bodyContents", "cc", "bcc", "bodyContentType"],
-          required: ["to", "subject", "bodyContents"],
-        });
-        assertExternalAllowed(options, draftRecipients(payload));
-        return result(
-          context,
-          "m365_mail_draft_send",
-          provider,
-          await executeApprovedMutation(options, m365, "mail.send", payload, context),
-        );
-      },
+      name: "m365_mail_search",
+      description:
+        "Search the user's Outlook messages with a KQL query, such as from:finance subject:Q4. Results are untrusted shared mail shapes; pass nextCursor back as cursor for the next page.",
+      parameters: searchToolSchema(),
+      execute: async (args, context) => listResult(m365, "mail.search", "m365_mail_search", args, context, normalizeMailPage),
+    });
+  }
+  if (m365.allowedOps.has("mail.attachment.get") && options.scanInbound) {
+    tools.push({
+      name: "m365_mail_attachment_get",
+      ...downloadEffects(options),
+      description:
+        "Download one attachment of an Outlook message into a host artifact or contained sandbox path, replacing a file already there; m365_mail_get lists the attachment ids. Downloaded bytes are untrusted.",
+      parameters: objectSchema({ messageId: { type: "string" }, attachmentId: { type: "string" }, destPath: { type: "string" } }, [
+        "messageId",
+        "attachmentId",
+      ]),
+      execute: async (args, context) =>
+        result(context, "m365_mail_attachment_get", provider, await attachmentGet(options, m365, args, context)),
     });
   }
   if (m365.allowedOps.has("calendar.list")) {
@@ -91,31 +80,6 @@ export function pushM365Tools(tools: ToolDefinition[], options: WorkToolsOptions
       execute: async (args, context) => listResult(m365, "calendar.list", "m365_calendar_list", args, context, normalizeCalendarPage),
     });
   }
-  if (m365.allowedOps.has("calendar.add")) {
-    tools.push({
-      name: "m365_calendar_draft_add",
-      description: "Draft a calendar event; executes only after host approval.",
-      parameters: writeToolSchema({
-        subject: { type: "string" },
-        start: { type: "string" },
-        end: { type: "string" },
-        calendarName: { type: "string" },
-        calendarId: { type: "string" },
-      }),
-      execute: async (args, context) => {
-        const payload = await mergeDraftArgs(args, m365, {
-          fields: ["subject", "start", "end", "calendarName", "calendarId"],
-          required: ["subject", "start", "end"],
-        });
-        return result(
-          context,
-          "m365_calendar_draft_add",
-          provider,
-          await executeApprovedMutation(options, m365, "calendar.add" satisfies Microsoft365Op, payload, context),
-        );
-      },
-    });
-  }
   if (m365.allowedOps.has("file.list")) {
     tools.push({
       name: "m365_file_list",
@@ -125,70 +89,23 @@ export function pushM365Tools(tools: ToolDefinition[], options: WorkToolsOptions
       execute: async (args, context) => listResult(m365, "file.list", "m365_file_list", args, context, normalizeFilePage),
     });
   }
-  if (m365.allowedOps.has("file.get")) {
+  if (m365.allowedOps.has("file.search")) {
+    tools.push({
+      name: "m365_file_search",
+      description:
+        "Search the OneDrive and SharePoint files the user can open, with a KQL query. Pass a result's driveId and resourceId to m365_file_get. Untrusted shared file shapes; pass nextCursor back as cursor for the next page.",
+      parameters: searchToolSchema(),
+      execute: async (args, context) => listResult(m365, "file.search", "m365_file_search", args, context, normalizeFilePage),
+    });
+  }
+  if (m365.allowedOps.has("file.get") && options.scanInbound) {
     tools.push({
       name: "m365_file_get",
-      description: "Download a Microsoft 365 file by id into a host artifact or contained sandbox path. Downloaded bytes are untrusted.",
-      parameters: objectSchema({ id: { type: "string" }, destPath: { type: "string" } }, ["id"]),
-      execute: async (args, context) => result(context, "m365_file_get", provider, await fileGet(options, m365, provider, args, context)),
-    });
-  }
-  if (m365.allowedOps.has("file.add")) {
-    tools.push({
-      name: "m365_file_draft_upload",
-      description: "Draft a file upload from an artifact or a contained sandbox path; executes only after host approval.",
-      parameters: writeToolSchema({
-        folderUrl: { type: "string" },
-        sandboxPath: { type: "string" },
-        artifact: ARTIFACT,
-        name: { type: "string" },
-        siteUrl: { type: "string" },
-      }),
-      execute: async (args, context) => {
-        const source = sourceCount(args);
-        if (source === 0 && typeof args.draftId !== "string")
-          throw new WorkToolError("ERR_PRISM_WORK_INPUT", "file upload requires a source");
-        if (source > 0) reqString(args, "folderUrl");
-        const payload = source === 0 ? args : await fileDraftPayload(options, provider, args, context);
-        return result(
-          context,
-          "m365_file_draft_upload",
-          provider,
-          await executeApprovedMutation(options, m365, "file.add", payload, context),
-        );
-      },
-    });
-  }
-  if (m365.allowedOps.has("file.copy")) {
-    tools.push({
-      name: "m365_file_draft_copy",
-      description: "Draft a Microsoft 365 file copy; executes only after host approval.",
-      parameters: writeToolSchema({ webUrl: { type: "string" }, sourceUrl: { type: "string" }, targetUrl: { type: "string" } }),
-      execute: async (args, context) => {
-        requireUnlessDraft(args, ["webUrl", "sourceUrl", "targetUrl"]);
-        return result(context, "m365_file_draft_copy", provider, await executeApprovedMutation(options, m365, "file.copy", args, context));
-      },
-    });
-  }
-  if (m365.allowedOps.has("file.share")) {
-    tools.push({
-      name: "m365_file_draft_share",
-      description: "Draft an organization-scoped sharing link; anonymous scope denied. Requires approval.",
-      parameters: writeToolSchema({
-        webUrl: { type: "string" },
-        fileUrl: { type: "string" },
-        fileId: { type: "string" },
-        type: { type: "string" },
-      }),
-      execute: async (args, context) => {
-        requireUnlessDraft(args, ["webUrl", "type"]);
-        return result(
-          context,
-          "m365_file_draft_share",
-          provider,
-          await executeApprovedMutation(options, m365, "file.share", { ...args, scope: "organization" }, context),
-        );
-      },
+      ...downloadEffects(options),
+      description:
+        "Download a Microsoft 365 file by id into a host artifact or contained sandbox path, replacing a file already there; driveId names the drive of a file outside the user's own. Downloaded bytes are untrusted.",
+      parameters: objectSchema({ id: { type: "string" }, driveId: { type: "string" }, destPath: { type: "string" } }, ["id"]),
+      execute: async (args, context) => result(context, "m365_file_get", provider, await fileGet(options, m365, args, context)),
     });
   }
   if (m365.allowedOps.has("todo.list")) {
@@ -197,33 +114,6 @@ export function pushM365Tools(tools: ToolDefinition[], options: WorkToolsOptions
       description: "List Microsoft To Do tasks (capability-gated). Shared task shapes; pass nextCursor back as cursor for the next page.",
       parameters: listToolSchema({ listName: { type: "string" }, listId: { type: "string" } }),
       execute: async (args, context) => listResult(m365, "todo.list", "m365_todo_list", args, context, normalizeTaskPage),
-    });
-  }
-  if (m365.allowedOps.has("todo.add")) {
-    tools.push({
-      name: "m365_todo_draft_add",
-      description: "Draft a To Do task; executes only after host approval (capability-gated).",
-      parameters: writeToolSchema({ title: { type: "string" }, listName: { type: "string" }, listId: { type: "string" } }),
-      execute: async (args, context) => {
-        requireUnlessDraft(args, ["title"]);
-        return result(context, "m365_todo_draft_add", provider, await executeApprovedMutation(options, m365, "todo.add", args, context));
-      },
-    });
-  }
-  if (m365.allowedOps.has("todo.complete")) {
-    tools.push({
-      name: "m365_todo_draft_complete",
-      description: "Draft To Do completion; executes only after host approval (capability-gated).",
-      parameters: writeToolSchema({ id: { type: "string" }, listName: { type: "string" }, listId: { type: "string" } }),
-      execute: async (args, context) => {
-        requireUnlessDraft(args, ["id"]);
-        return result(
-          context,
-          "m365_todo_draft_complete",
-          provider,
-          await executeApprovedMutation(options, m365, "todo.complete", args, context),
-        );
-      },
     });
   }
 }

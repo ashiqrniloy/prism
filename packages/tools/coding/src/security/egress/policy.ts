@@ -1,4 +1,7 @@
-/** Allow-list egress policy: deny-all default, exact host/port/protocol rules, frozen presets. */
+/**
+ * Allow-list egress policy of the sandbox proxy: deny-all default, exact host/port/protocol rules, frozen presets.
+ * Not the `createEgressPolicy` of `@arnilo/prism/net`, which is the host policy for web and browser requests.
+ */
 
 import { createHash } from "node:crypto";
 import { DEFAULT_MAX_EGRESS_RULES } from "./limits.js";

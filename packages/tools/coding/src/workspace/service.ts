@@ -19,11 +19,13 @@
  * await wt.dispose({ force: true });
  * ```
  */
+
 import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { type ExcludeBlock, writeExcludeBlock } from "@arnilo/prism/driver-kit";
+import { ignore } from "@arnilo/prism/util";
 
 import { type CreateGitOperationsOptions, createGitOperations, type GitOperations, type GitWorktreeEntry } from "../agent/git.js";
 import { createBoundGitRunner, type GitRunner, gitText } from "../agent/git-exec.js";
@@ -263,7 +265,7 @@ export async function createWorkspaceService(options: WorkspaceServiceOptions): 
     const missing: string[] = [];
     let existing = resolve(candidate);
     for (;;) {
-      const real = await realpath(existing).catch(() => undefined);
+      const real = await realpath(existing).catch(ignore("a missing path is canonicalized through its nearest existing parent"));
       if (real !== undefined) return missing.length === 0 ? real : join(real, ...missing);
       const parent = dirname(existing);
       if (parent === existing) return resolve(candidate);
@@ -466,8 +468,9 @@ export async function createWorkspaceService(options: WorkspaceServiceOptions): 
     record.disposed = true;
     records.delete(record.path);
     ops.delete(record.path);
-    // Delete the branch only when git considers it fully merged; otherwise keep it.
-    await repo.branch({ action: "delete", name: record.branch }).catch(() => undefined);
+    await repo
+      .branch({ action: "delete", name: record.branch })
+      .catch(ignore("git deletes the branch only when fully merged; an unmerged branch is kept"));
     emitter.emit({ type: "worktree_changed", action: "remove", path: record.path });
   }
 

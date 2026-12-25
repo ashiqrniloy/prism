@@ -21,8 +21,8 @@ export type WorkspaceServiceErrorCode =
 export class WorkspaceServiceError extends Error {
   readonly code: WorkspaceServiceErrorCode;
 
-  constructor(code: WorkspaceServiceErrorCode, message: string) {
-    super(message);
+  constructor(code: WorkspaceServiceErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options);
     this.name = "WorkspaceServiceError";
     this.code = code;
   }

@@ -1,6 +1,9 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
 import type { ToolExecutionContext } from "@arnilo/prism";
+import type { ArtifactBodyStore } from "@arnilo/prism/artifacts";
+import { failureClass } from "../failures.js";
 import { parseRetryAfter } from "../http.js";
 import { type AgentIdentity } from "../identity.js";
 import {
@@ -181,12 +184,192 @@ describe("failure classes", () => {
     assert.equal(calls, 1);
   });
 
+  it("a token source that throws sent nothing, so the draft stays approved", async () => {
+    let locked = true;
+    let sends = 0;
+    const tokenProvider = {
+      tokenEnv: () => {
+        if (locked) throw new Error("keyring locked");
+        return { M365_ACCESSTOKEN: "t" };
+      },
+    };
+    const viaHttp = harness((draftStore) =>
+      createMicrosoft365HttpAdapter({
+        identity,
+        tokenProvider,
+        accessEnvVar: "M365_ACCESSTOKEN",
+        draftStore,
+        fetch: async () => {
+          sends += 1;
+          return new Response(null, { status: 202 });
+        },
+      }),
+    );
+    const runner = {
+      async exec(argv: readonly string[]): Promise<WorkCliExecResult> {
+        if (argv[0] !== "version") sends += 1;
+        return { exitCode: 0, stdout: argv[0] === "version" ? '"v11.7.0"' : "", stderr: "" };
+      },
+    };
+    const viaCli = harness((draftStore) =>
+      createMicrosoft365CliAdapter({ binary: "m365", identity, configDir: "/tmp/prism-m365-test", tokenProvider, draftStore, runner }),
+    );
+    for (const h of [viaHttp, viaCli]) {
+      locked = true;
+      sends = 0;
+      const { draftId, error } = await createThenSend(h);
+      assert.equal(error.code, "ERR_PRISM_WORK_CREDENTIAL");
+      assert.match(error.message, /keyring locked; retry later$/);
+      assert.equal((await h.draftOf(draftId)).status, "approved");
+      assert.equal((await h.recordOf(draftId))?.status, "failed_retryable");
+      locked = false;
+      const sent = (await h.send.execute({ draftId }, ctx("again"))).value as Value;
+      assert.equal(sent.status, "executed");
+      assert.equal(sends, 1);
+    }
+  });
+
   it("cli_nonzero_exit_is_unknown", async () => {
     const h = cliHarness(async () => ({ exitCode: 1, stdout: "", stderr: "boom" }));
     const { draftId, error } = await createThenSend(h);
     assert.equal(error.code, "ERR_PRISM_WORK_CLI");
     assert.equal((await h.draftOf(draftId)).status, "unknown");
     assert.equal((await h.recordOf(draftId))?.status, "unknown");
+  });
+
+  it("cli_output_over_a_limit_after_the_send_is_unknown", async () => {
+    const sends: (() => Promise<WorkCliExecResult>)[] = [
+      async () => {
+        throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "CLI stdout exceeds byte limit");
+      },
+      async () => ({ exitCode: 0, stdout: JSON.stringify({ id: "1", pad: "x".repeat(2_100_000) }), stderr: "" }),
+    ];
+    for (const send of sends) {
+      const h = cliHarness(send);
+      const { draftId, error } = await createThenSend(h);
+      assert.equal(error.code, "ERR_PRISM_WORK_LIMIT");
+      assert.doesNotMatch(error.message, /not sent|retry later/);
+      assert.equal((await h.draftOf(draftId)).status, "unknown");
+      assert.equal((await h.recordOf(draftId))?.status, "unknown");
+    }
+  });
+
+  it("cli_failure_before_the_write_starts_is_never_unknown", async () => {
+    const answer = (argv: readonly string[]) => ({ exitCode: 0, stdout: argv[0] === "version" ? '"v11.7.0"' : "{}", stderr: "" });
+    const failures: Record<string, () => WorkCliExecResult> = {
+      ERR_PRISM_WORK_CLI: () => ({ exitCode: 1, stdout: "", stderr: "" }),
+      ERR_PRISM_WORK_JSON: () => ({ exitCode: 0, stdout: "v11", stderr: "" }),
+      ERR_PRISM_WORK_ABORTED: () => {
+        throw new Error("probe timed out");
+      },
+    };
+    for (const [code, probe] of Object.entries(failures)) {
+      let broken = true;
+      let sends = 0;
+      const h = harness((draftStore) =>
+        createMicrosoft365CliAdapter({
+          binary: "/usr/bin/m365",
+          identity,
+          configDir: "/tmp/prism-m365-test",
+          draftStore,
+          runner: {
+            async exec(argv: readonly string[]) {
+              if (argv[0] === "version" && broken) return probe();
+              if (argv[0] !== "version") sends += 1;
+              return answer(argv);
+            },
+          },
+        }),
+      );
+      const { draftId, error } = await createThenSend(h);
+      assert.equal(error.code, code);
+      assert.match(error.message, /; retry later$/);
+      assert.equal((await h.draftOf(draftId)).status, "approved");
+      assert.equal((await h.recordOf(draftId))?.status, "failed_retryable");
+      broken = false;
+      assert.equal(((await h.send.execute({ draftId }, ctx("again"))).value as Value).status, "executed");
+      assert.equal(sends, 1);
+    }
+  });
+
+  it("cli_write_aborted_while_queued_is_retryable", async () => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started: string[] = [];
+    const runner = createCliRunner({
+      binary: "/usr/bin/m365",
+      configDir: "/tmp/prism-m365-test",
+      limits: { maxConcurrency: 1 },
+      exec: async (argv) => {
+        started.push(argv[0] ?? "");
+        if (argv[0] === "hold") await held;
+        return { exitCode: 0, stdout: argv[0] === "version" ? '"v11.7.0"' : "{}", stderr: "" };
+      },
+    });
+    const adapter = createMicrosoft365CliAdapter({
+      binary: "/usr/bin/m365",
+      identity,
+      configDir: "/tmp/prism-m365-test",
+      draftStore: createMemoryWorkDraftStore(),
+      runner,
+    });
+    await adapter.ensureReady();
+    const h = harness(() => adapter);
+    const pending = (await h.send.execute(args, ctx("create"))).value as Value;
+    h.gate.approved = true;
+    const holding = runner.exec(["hold"]);
+    const controller = new AbortController();
+    const sending = failedCall(() => h.send.execute({ draftId: pending.draftId }, { ...ctx("first"), signal: controller.signal }));
+    await delay(5);
+    controller.abort();
+    const error = await sending;
+    release();
+    await holding;
+    assert.equal(error.code, "ERR_PRISM_WORK_ABORTED");
+    assert.match(error.message, /process slot; retry later$/);
+    assert.equal((await h.draftOf(pending.draftId)).status, "approved");
+    assert.deepEqual(started, ["version", "hold"]);
+  });
+
+  it("an_upload_source_that_fails_at_the_send_is_retryable", async () => {
+    const artifact = { tenantId: "t", artifactId: "a", threadId: "h", version: 1, mime: "text/plain", size: 2, hash: "0".repeat(64) };
+    const uploadArgs = { folderUrl: "https://graph.microsoft.com/v1.0/me/drive/items/F", name: "a.txt", artifact };
+    const bodies = {
+      get: async () => {
+        throw new Error("store offline");
+      },
+    } as unknown as ArtifactBodyStore;
+    const calls: unknown[] = [];
+    const http = createMicrosoft365HttpAdapter({
+      identity,
+      tokenProvider: { tokenEnv: () => ({ T: "t" }) },
+      accessEnvVar: "T",
+      bodies,
+      fetch: async (url) => {
+        calls.push(url);
+        return new Response(null, { status: 200 });
+      },
+    });
+    const cli = createMicrosoft365CliAdapter({
+      binary: "/usr/bin/m365",
+      identity,
+      configDir: "/tmp/prism-m365-test",
+      bodies,
+      runner: {
+        async exec(argv: readonly string[]) {
+          calls.push(argv);
+          return { exitCode: 0, stdout: "{}", stderr: "" };
+        },
+      },
+    });
+    for (const adapter of [http, cli]) {
+      const error = await failedCall(() => adapter.runOp("file.add", uploadArgs));
+      assert.match(error.message, /store offline/);
+      assert.equal(failureClass(error), "failed_retryable");
+    }
+    assert.deepEqual(calls, []);
   });
 
   it("cli_queue_full_write_is_retryable_and_keeps_draft (plan 265 Task 8)", async () => {

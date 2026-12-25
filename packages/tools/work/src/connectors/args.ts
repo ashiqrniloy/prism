@@ -19,15 +19,28 @@ export function optString(args: JsonObject, key: string): string | undefined {
   return value;
 }
 
-/** An optional integer given as a decimal string, from 1 to `maximum` (no upper bound when undefined). */
+/** An optional integer, given as a number or a decimal string, from 1 to `maximum` (no upper bound when undefined). */
 export function optInteger(args: JsonObject, key: string, maximum?: number): number | undefined {
-  const value = optString(args, key);
+  const value = typeof args[key] === "number" ? args[key] : optString(args, key);
   if (value === undefined) return undefined;
   const number = Number(value);
   if (!Number.isSafeInteger(number) || number < 1 || (maximum !== undefined && number > maximum)) {
     throw new WorkToolError("ERR_PRISM_WORK_INPUT", `${key} must be an integer from 1 to ${maximum ?? Number.MAX_SAFE_INTEGER}`);
   }
   return number;
+}
+
+/**
+ * A value as one path segment of a request URL, percent-encoded. `.` and `..` are refused: a URL parser
+ * resolves them, also as `%2E`, so the request would reach another resource than the operation's.
+ */
+export function pathSegment(value: string): string {
+  assertNotDotSegment(value);
+  return encodeURIComponent(value);
+}
+
+export function assertNotDotSegment(value: string): void {
+  if (value === "." || value === "..") throw new WorkToolError("ERR_PRISM_WORK_INPUT", 'an id must not be "." or ".."');
 }
 
 export function asRecord(value: unknown): Record<string, unknown> | undefined {

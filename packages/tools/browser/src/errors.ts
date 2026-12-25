@@ -1,6 +1,6 @@
 /** Stable browser-package errors. Messages stay bounded and omit storage/secrets. */
 
-import { truncateUtf8 } from "./text.js";
+import { clipWithMarker } from "./text.js";
 import type { BrowserDialogInfo } from "./types.js";
 
 export type BrowserErrorCode =
@@ -31,15 +31,15 @@ export class BrowserError extends Error {
   }
 }
 
-/** The text of a caught foreign error, for {@link BrowserError.detail}. */
+/** The text of a caught foreign error, for {@link BrowserError.detail}. Without ANSI codes, which would hide a secret from the scrubber. */
 export function foreignErrorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return (error instanceof Error ? error.message : String(error)).replace(ANSI, "");
 }
 
 const MAX_ERROR_BYTES = 1_024;
 
 function truncateMessage(message: string): string {
-  return truncateUtf8(message, MAX_ERROR_BYTES);
+  return clipWithMarker(message, MAX_ERROR_BYTES);
 }
 
 const pageUrls = new WeakMap<object, string>();

@@ -241,18 +241,63 @@ describe("tools-coding shell spill directory", () => {
     assert.equal(existsSync(agentDir), false);
   });
 
+  it("tool_round_does_not_block_the_event_loop", async () => {
+    // A shell call whose output spills (~0.6 MiB, under MAX_PENDING_SPILL_BYTES, so every spill
+    // write is queued, none synchronous), then a host `read` of the spill file (the path fallbacks):
+    // the spill directory, the spill writes and the read probes are asynchronous, so a timer ticking
+    // every 5 ms is never held back by 50 ms. The first round warms module loading and the JIT; the
+    // second is measured. Larger outputs are bounded by the decoder's CPU work and the writer's
+    // synchronous overflow (backpressure), not by these sites. Bun's `monitorEventLoopDelay` does
+    // not record blocks, so the monitor measures timer lateness itself.
+    const root = await tempDir("prism-spill-root-");
+    const spills: string[] = [];
+    const round: Turn[] = [
+      () => ({ name: "shell", args: { command: "seq 1 100000" } }),
+      (seen) => {
+        const spill = spillPathIn(seen);
+        spills.push(spill);
+        return { name: "read", args: { path: spill, offset: 99_998 } };
+      },
+      TEXT,
+    ];
+    const agent = await agentWith(root, [...round, ...round]);
+    try {
+      await (await agent.session({ id: "spill-warm", create: true })).run("go");
+      const session = await agent.session({ id: "spill-loop", create: true });
+      let worst = 0;
+      let last = performance.now();
+      const tick = setInterval(() => {
+        const now = performance.now();
+        worst = Math.max(worst, now - last - 5);
+        last = now;
+      }, 5);
+      try {
+        await session.run("go");
+      } finally {
+        clearInterval(tick);
+      }
+      assert.equal(spills.length, 2, "both rounds spilled");
+      assert.ok((await lastToolText(session)).includes("100000"));
+      assert.ok(worst < 50, `the event loop was held for ${worst.toFixed(1)} ms during the tool round`);
+    } finally {
+      await agent.dispose();
+    }
+  });
+
   it("spill_budget_deletes_oldest_first", async () => {
     const parent = await tempDir("prism-spill-store-");
     const store = createSessionSpillStore({ parent, maxBytesPerSession: 100 });
     const files: string[] = [];
     for (let i = 0; i < 3; i++) {
       const path = store.filePath("s1", "prism-shell");
+      await store.ready(path);
       await writeFile(path, "x".repeat(60));
       const at = new Date(Date.UTC(2026, 0, 1, 0, 0, i));
       await utimes(path, at, at);
       files.push(path);
     }
     const other = store.filePath("s2", "prism-shell");
+    await store.ready(other);
     await writeFile(other, "y".repeat(90));
     await store.settle("s1", files[2] as string);
     assert.deepEqual(
@@ -262,6 +307,28 @@ describe("tools-coding shell spill directory", () => {
     assert.equal(existsSync(other), true, "another session's files are not charged");
     await store.dispose();
     assert.equal(existsSync(dirname(other)), false);
+  });
+
+  it("spill_store_makes_directories_async_and_reports_a_failed_make_to_the_writer", async () => {
+    const parent = await tempDir("prism-spill-async-");
+    const store = createSessionSpillStore({ parent });
+    const path = store.filePath("s1", "prism-shell");
+    assert.equal(existsSync(dirname(path)), false, "filePath makes nothing on the event loop");
+    assert.equal(store.sessionDir("s1"), undefined, "an unmade directory is not a read root yet");
+    await store.ready(path);
+    assert.equal(statSync(dirname(path)).mode & 0o777, 0o700);
+    assert.equal(statSync(dirname(dirname(path))).mode & 0o777, 0o700);
+    assert.equal(store.sessionDir("s1"), dirname(path));
+    await store.dispose();
+
+    // A parent that cannot hold the store directory: the writer's ready rejects with the make's error.
+    const blocked = join(parent, "file-not-dir");
+    await writeFile(blocked, "x");
+    const failing = createSessionSpillStore({ parent: blocked });
+    const bad = failing.filePath("s1", "prism-shell");
+    await assert.rejects(() => failing.ready(bad), /ENOTDIR/);
+    assert.equal(failing.sessionDir("s1"), undefined);
+    await failing.dispose();
   });
 
   it("library_shell_without_spill_dir_keeps_os_tmpdir", async () => {

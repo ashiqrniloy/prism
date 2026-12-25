@@ -27,8 +27,8 @@
  */
 
 import { definePackage, type PackageInstance } from "@arnilo/prism";
+import { errorMessage } from "@arnilo/prism/util";
 import manifest from "../../package.json" with { type: "json" };
-
 import { resolveCommand } from "./command.js";
 import { type ToolsComputerUseConfig, toolsComputerUseConfigSchema } from "./config.js";
 import {
@@ -37,6 +37,7 @@ import {
   type ComputerUseLinuxToolsOptions,
   createComputerUseLinuxTools,
 } from "./create.js";
+import type { ComputerUseDownscale } from "./downscale.js";
 import { buildChildEnv, DEFAULT_CHILD_ENV_INHERIT } from "./env.js";
 import { loadComputerUseLinuxSkill } from "./skill.js";
 
@@ -79,15 +80,12 @@ export {
   resolveDevicePolicy,
   runDevicePolicyConformance,
 } from "./devices.js";
+export type { ComputerUseDownscale, ComputerUseImage } from "./downscale.js";
 export { buildChildEnv, DEFAULT_CHILD_ENV_INHERIT } from "./env.js";
 export { COMPUTER_USE_LINUX_SKILL_NAME, loadComputerUseLinuxSkill, MAX_SKILL_FILE_BYTES } from "./skill.js";
 
 /** Run-limit axes the device enforces itself (per run, from the run's first device call). */
 const DEVICE_RUN_AXES = new Set(["maxToolCalls", "maxWallTimeMs"]);
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 const definition = definePackage<ToolsComputerUseConfig>({
   name: "@arnilo/prism-tools/computer-use",
@@ -121,6 +119,8 @@ const definition = definePackage<ToolsComputerUseConfig>({
 
     // Host/test override: a package may provide its own MCP bridge instead of the bundled one.
     const connect = prism.services.consume<ComputerUseLinuxConnect>("computer-use.mcp");
+    // Config cannot hold a function, so a host sets its image reducer as a service.
+    const downscale = prism.services.consume<ComputerUseDownscale>("computer-use.downscale");
     const options: ComputerUseLinuxToolsOptions = {
       command: resolved,
       device: {
@@ -139,6 +139,7 @@ const definition = definePackage<ToolsComputerUseConfig>({
         ? { env: buildChildEnv({ inherit: DEFAULT_CHILD_ENV_INHERIT, set: { DISPLAY: prism.config.display } }) }
         : {}),
       ...(connect !== undefined ? { connect } : {}),
+      ...(downscale !== undefined ? { downscale } : {}),
     };
 
     let desktop: ComputerUseLinuxTools;

@@ -18,10 +18,10 @@ test("coding and Git tools declare conservative effect metadata", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "coding-effects-"));
   try {
     const tools = new Map(createCodingTools(cwd, { shellAvailable: false }).map((tool) => [tool.name, tool]));
-    for (const name of ["read", "grep", "glob"]) {
+    for (const name of ["read", "grep", "glob", "repo_map"]) {
       assert.deepEqual(effect(tools.get(name)!), { kind: "none", idempotency: "none" });
     }
-    for (const name of ["write", "edit", "delete", "move"]) {
+    for (const name of ["write", "edit", "apply_patch", "notebook_edit", "delete", "move"]) {
       assert.deepEqual(effect(tools.get(name)!), { kind: "local_mutation", idempotency: "optional" });
     }
     // With a shell there is no delete/move tool at all.

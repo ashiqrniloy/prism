@@ -219,7 +219,10 @@ describe("list paging", () => {
 
 const ALL_M365_OPS: readonly Microsoft365Op[] = [
   "mail.send",
+  "mail.reply",
   "calendar.add",
+  "calendar.update",
+  "calendar.delete",
   "file.add",
   "file.copy",
   "file.share",
@@ -228,7 +231,10 @@ const ALL_M365_OPS: readonly Microsoft365Op[] = [
 ];
 const ALL_GWS_OPS: readonly GoogleWorkspaceOp[] = [
   "mail.send",
+  "mail.reply",
   "calendar.add",
+  "calendar.update",
+  "calendar.delete",
   "file.add",
   "file.share",
   "task.add",

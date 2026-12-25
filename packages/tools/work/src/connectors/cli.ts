@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import * as path from "node:path";
 import { WorkToolError } from "./errors.js";
+import { afterStart, beforeSend } from "./failures.js";
 import { resolveWorkLimits } from "./limits.js";
 import type { ResolvedWorkLimits, WorkCliExecResult, WorkCliRunner, WorkLimits } from "./types.js";
 
@@ -286,20 +287,37 @@ export function createCliRunner(options: {
   return {
     limits,
     async exec(argv, runOpts) {
-      assertSafeArgv(argv);
-      await acquire(runOpts?.signal);
+      const execEnv = await beforeSend(async () => {
+        assertSafeArgv(argv);
+        // Late-bound per-identity token env merges over the base env; never touches argv.
+        const merged = mergeTokenEnv(env, runOpts?.env);
+        await acquire(runOpts?.signal);
+        return merged;
+      });
       try {
         // The timeout clock starts at spawn, not while the call waits for a slot.
         const timeout = AbortSignal.timeout(limits.timeoutMs);
         const signal = runOpts?.signal ? AbortSignal.any([runOpts.signal, timeout]) : timeout;
-        // Late-bound per-identity token env merges over the base env; never touches argv.
-        const execEnv = mergeTokenEnv(env, runOpts?.env);
         return await execImpl(argv, { env: execEnv, signal, limits });
       } finally {
         release();
       }
     },
   };
+}
+
+/** Run one CLI call and return its stdout; `name` (`m365 mail.send`) labels a non-zero exit. */
+export async function execCli(
+  runner: WorkCliRunner,
+  name: string,
+  argv: readonly string[],
+  options: Parameters<WorkCliRunner["exec"]>[1],
+): Promise<string> {
+  const result = await runner.exec(argv, options).catch((error: unknown) => {
+    throw afterStart(error);
+  });
+  if (result.exitCode !== 0) throw new WorkToolError("ERR_PRISM_WORK_CLI", `${name} failed (exit ${result.exitCode})`);
+  return result.stdout;
 }
 
 function abortedWhileQueued(): WorkToolError {
@@ -377,7 +395,11 @@ export function parseCliJson(stdout: string, limits: ResolvedWorkLimits): unknow
   } catch {
     throw new WorkToolError("ERR_PRISM_WORK_JSON", "CLI returned invalid JSON");
   }
-  assertBoundedJson(value, limits.maxJsonDepth, limits.maxJsonProperties, limits.maxResponseBytes);
+  try {
+    assertBoundedJson(value, limits.maxJsonDepth, limits.maxJsonProperties, limits.maxResponseBytes);
+  } catch (error) {
+    throw afterStart(error);
+  }
   return value;
 }
 

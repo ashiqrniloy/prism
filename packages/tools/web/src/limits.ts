@@ -22,6 +22,8 @@ export const DEFAULT_WEB_LIMITS: ResolvedWebLimits = {
   maxHtmlDepth: 256,
   maxHtmlElements: 20_000,
   convertTimeoutMs: 10_000,
+  maxPdfPages: 200,
+  pdfTimeoutMs: 20_000,
 };
 export function resolveWebLimits(input: WebLimits = {}): ResolvedWebLimits {
   const out = {} as Record<keyof ResolvedWebLimits, number>;

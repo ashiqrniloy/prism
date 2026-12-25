@@ -3,10 +3,12 @@
  * Expression bytes and result bytes are capped; result is JSON-serializable by
  * construction (returnByValue) or surfaced as a bounded exception description.
  */
+
+import { ignore } from "@arnilo/prism/util";
 import { cdpRuntimeEvaluate } from "./cdp.js";
 import { clampTimeout, withDeadline } from "./deadline.js";
 import { BrowserError } from "./errors.js";
-import { truncateUtf8 } from "./text.js";
+import { clipWithMarker } from "./text.js";
 import type { PlaywrightCdpSession } from "./types.js";
 
 export interface EvaluateOutcome {
@@ -53,7 +55,9 @@ export async function evaluateInPage(
     timeout,
     signal,
     (reason) => {
-      void session.send("Runtime.terminateExecution").catch(() => undefined);
+      void session
+        .send("Runtime.terminateExecution")
+        .catch(ignore("terminating a timed-out evaluate is best effort; the deadline error is returned"));
       return reason === "abort"
         ? new BrowserError("ERR_PRISM_BROWSER", "Operation aborted")
         : new BrowserError("ERR_PRISM_BROWSER_TIMEOUT", `evaluate did not settle within ${timeout} ms`);
@@ -80,7 +84,7 @@ function describeException(details: {
     details.exception?.description && details.exception.description.length > 0
       ? details.exception.description
       : (details.text ?? "unknown exception");
-  const bounded = truncateUtf8(description, MAX_EXCEPTION_DESCRIPTION_BYTES);
+  const bounded = clipWithMarker(description, MAX_EXCEPTION_DESCRIPTION_BYTES);
   const where = details.url && details.lineNumber !== undefined ? ` at ${details.url}:${details.lineNumber + 1}` : "";
   return `${bounded}${where}`;
 }
@@ -98,5 +102,5 @@ export function boundedJson(value: unknown, maxBytes: number): { json: unknown; 
     // Round-trip back to a real value; the parse is safe (stringify just succeeded).
     return { json: JSON.parse(text) as unknown, truncated: false };
   }
-  return { json: truncateUtf8(text, maxBytes), truncated: true };
+  return { json: clipWithMarker(text, maxBytes), truncated: true };
 }

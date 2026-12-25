@@ -498,6 +498,39 @@ describe("process recovery", () => {
     }
   });
 
+  it("a record on legal hold does not stop the eviction of the others", async () => {
+    const h = await makeHarness();
+    const remove = h.checkpoints.deleteCheckpoint.bind(h.checkpoints);
+    let held = "";
+    h.checkpoints.deleteCheckpoint = async (input) => {
+      held ||= input.key; // the first one tried
+      if (input.key === held) {
+        throw Object.assign(new Error("held"), { code: "ERR_PRISM_LIFECYCLE_HELD" });
+      }
+      return remove(input);
+    };
+    try {
+      const a = makeSessions(h, "replica-a", { maxRecords: 2 });
+      const first = await a.start({ command: "/bin/sleep", args: ["1"], pty: true });
+      await first.kill();
+      const second = await a.start({ command: "/bin/sleep", args: ["2"], pty: true });
+      await second.kill();
+      await a.start({ command: "/bin/sleep", args: ["3"], pty: true });
+      const ids = async () =>
+        (await h.checkpoints.listCheckpoints({ namespace: PROCESS_RECOVERY_NAMESPACE, keyPrefix: "proc_" })).items.map((item) => item.key);
+      const deadline = Date.now() + 5000;
+      while ((await ids()).length > 2) {
+        if (Date.now() > deadline) throw new Error("the unheld record was never evicted");
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      assert.ok([first.id, second.id].includes(held));
+      assert.ok((await ids()).includes(held));
+      await a.dispose();
+    } finally {
+      await cleanup(h);
+    }
+  });
+
   it("corrupt, oversized, and forbidden-field records fail closed (skipped, never recovered)", async () => {
     const h = await makeHarness();
     try {

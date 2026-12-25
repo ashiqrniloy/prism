@@ -8,6 +8,7 @@ export const DEFAULT_WORK_LIMITS: ResolvedWorkLimits = {
   maxRequestBytes: 256 * 1024,
   maxResponseBytes: 2 * 1024 * 1024,
   maxFileBytes: 10 * 1024 * 1024,
+  maxAttachmentBytes: 5 * 1024 * 1024,
   maxStdoutBytes: 2 * 1024 * 1024,
   maxStderrBytes: 2 * 1024 * 1024,
   timeoutMs: 60_000,
@@ -31,4 +32,9 @@ export function resolveWorkLimits(input: WorkLimits = {}): ResolvedWorkLimits {
     out[key] = value;
   }
   return out as ResolvedWorkLimits;
+}
+
+/** Bytes one mail attachment may have: `maxAttachmentBytes`, never over `maxFileBytes`. */
+export function attachmentLimit(limits: ResolvedWorkLimits): number {
+  return Math.min(limits.maxAttachmentBytes, limits.maxFileBytes);
 }

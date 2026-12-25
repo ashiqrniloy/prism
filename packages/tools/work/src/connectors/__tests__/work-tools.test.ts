@@ -313,13 +313,17 @@ describe("createWorkTools", () => {
     const mutations = new Set([
       "m365_mail_draft_send",
       "m365_calendar_draft_add",
+      "m365_calendar_draft_delete",
       "m365_file_draft_upload",
       "m365_file_draft_copy",
       "m365_file_draft_share",
       "m365_todo_draft_add",
       "m365_todo_draft_complete",
       "gws_mail_draft_send",
+      "gws_mail_draft_reply",
       "gws_calendar_draft_add",
+      "gws_calendar_draft_update",
+      "gws_calendar_draft_delete",
       "gws_file_draft_upload",
       "gws_file_draft_share",
       "gws_task_draft_add",
@@ -333,7 +337,7 @@ describe("createWorkTools", () => {
     ]);
     for (const tool of tools) {
       assert.deepEqual(
-        tool.effect,
+        typeof tool.effect === "function" ? tool.effect({}, ctx()) : tool.effect,
         mutations.has(tool.name) ? { kind: "external_mutation", idempotency: "tool_managed" } : { kind: "none", idempotency: "none" },
       );
     }
@@ -365,6 +369,9 @@ describe("createWorkTools", () => {
         "m365_mail_draft_send",
         "m365_calendar_list",
         "m365_calendar_draft_add",
+        "m365_calendar_draft_delete",
+        "m365_mail_search",
+        "m365_file_search",
         "m365_file_list",
         "m365_file_draft_upload",
         "m365_file_draft_copy",
@@ -374,6 +381,10 @@ describe("createWorkTools", () => {
         "gws_mail_draft_send",
         "gws_calendar_list",
         "gws_calendar_draft_add",
+        "gws_calendar_draft_update",
+        "gws_calendar_draft_delete",
+        "gws_mail_search",
+        "gws_mail_draft_reply",
         "gws_file_list",
         "gws_file_draft_upload",
         "gws_file_draft_share",
@@ -385,7 +396,7 @@ describe("createWorkTools", () => {
   });
 
   it("keeps work-tool sources below 800 lines", () => {
-    for (const file of ["tools.ts", "tool-helpers.ts", "m365-tools.ts", "gws-tools.ts"]) {
+    for (const file of ["tools.ts", "tool-helpers.ts", "mutation.ts", "write-tool.ts", "m365-write-tools.ts", "gws-write-tools.ts"]) {
       const lines = readFileSync(new URL(`../../../src/connectors/${file}`, import.meta.url), "utf8").split("\n").length;
       assert.ok(lines <= 800, `${file} has ${lines} lines`);
     }
@@ -481,9 +492,7 @@ describe("google-workspace argv templates", () => {
       "messages",
       "list",
       "--params",
-      '{"userId":"me","q":"is:unread"}',
-      "--fields",
-      "messages(id,threadId,snippet)",
+      '{"userId":"me","q":"is:unread","fields":"messages(id,threadId,snippet),nextPageToken"}',
     ]);
     assert.deepEqual(buildGoogleWorkspaceArgv("mail.send", { to: "a@example.com", subject: "Hi", body: "Body" }), [
       "gmail",
@@ -1035,9 +1044,7 @@ describe("mail bodies and recipients (plan 251 Task 3)", () => {
       "messages",
       "get",
       "--params",
-      '{"userId":"me","id":"m1","format":"full"}',
-      "--fields",
-      "id,threadId,snippet,internalDate,labelIds,payload(mimeType,headers,body/data,parts)",
+      '{"userId":"me","id":"m1","format":"full","fields":"id,threadId,snippet,internalDate,labelIds,payload(partId,mimeType,filename,headers,body,parts)"}',
     ]);
   });
 });

@@ -145,7 +145,7 @@ export function makeHandle(host: SessionsHost, record: SessionRecord): ProcessSe
           `maxBytes exceeds maxOutputChunkBytes (${host.limits.maxOutputChunkBytes})`,
         );
       }
-      const { data, nextCursor } = record.accumulator.readRaw(cursor, maxBytes);
+      const { data, nextCursor } = await record.accumulator.readRaw(cursor, maxBytes);
       const eof = record.state !== "running" && record.state !== "starting" && nextCursor >= record.accumulator.getTotalRawBytes();
       return { data: data.toString("utf8"), cursor: nextCursor, eof };
     },
@@ -395,7 +395,7 @@ export async function startSession(host: SessionsHost, request: ProcessStartRequ
     maxLines: 100_000,
     maxTotalOutputBytes: host.limits.maxTotalOutputBytes,
     tempFilePrefix: "prism-proc",
-    ...(host.spillFilePath !== undefined ? { tempFilePath: () => host.spillFilePath!(owner) } : {}),
+    ...(host.spillFilePath !== undefined ? { tempFilePath: () => host.spillFilePath!(owner), tempFileReady: host.spillFileReady } : {}),
   });
 
   const record: SessionRecord = {

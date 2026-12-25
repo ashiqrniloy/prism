@@ -135,6 +135,7 @@ export function createAcpFilesystemOperations(client: TextFileClient): {
       mkdir: async (_path, options) => {
         checkAbort(options?.signal);
       },
+      statFile,
     },
     edit: {
       readFile,

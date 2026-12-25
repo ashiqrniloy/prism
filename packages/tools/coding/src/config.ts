@@ -4,6 +4,7 @@ import type { CodingArgCeilings } from "./agent/limits.js";
 import type { RepositoryLimitOptions } from "./agent/repository/types.js";
 import type { ProtectedPathsConfig } from "./protected-paths.js";
 import type { CodingSandboxKind } from "./sandbox.js";
+import type { LocalSandboxConfig } from "./security/local-sandbox.js";
 
 /** Shell tool settings. `enabled: false` registers every other tool but not `shell`. */
 export interface ToolsCodingShellConfig {
@@ -62,9 +63,13 @@ export interface ToolsCodingLanguageServerConfig {
   readonly env?: Readonly<Record<string, string>>;
 }
 
-/** Language servers behind the opt-in `diagnostics` tool. No servers means no tool. */
+/** Language servers behind the opt-in `diagnostics`, `code_nav` and `rename_symbol` tools. No servers means none of them. */
 export interface ToolsCodingLanguageConfig {
   readonly servers?: Readonly<Record<string, ToolsCodingLanguageServerConfig>>;
+  /** End `write`, `edit`, `apply_patch` and `rename_symbol` results with the diagnostics the change added and resolved. Default `true`. */
+  readonly diagnosticsOnEdit?: boolean;
+  /** Longest wait for diagnostics, per mutating call on a file a server handles. Default 500 ms, 1 to 5,000. */
+  readonly deltaSettleMs?: number;
 }
 
 /** Structured git tools. `enabled: false` registers no `git_*` tool. Default `{ enabled: true }`. */
@@ -123,7 +128,7 @@ export interface ToolsCodingSandboxLimitsConfig {
   readonly maxCommands?: number;
 }
 
-/** Shared repository limits for `grep` and `glob`, and the host `grep` engine. */
+/** Shared repository limits for `grep`, `glob` and `repo_map`, and the host `grep` engine. */
 export type ToolsCodingRepositoryConfig = RepositoryLimitOptions & {
   /**
    * `"auto"` (default): host `grep` runs `rg --json` when `rg` is on an absolute `PATH` entry at
@@ -133,24 +138,47 @@ export type ToolsCodingRepositoryConfig = RepositoryLimitOptions & {
   readonly ripgrep?: "auto" | "off";
 };
 
+/** Documents `read` returns as text. */
+export interface ToolsCodingReadConfig {
+  readonly documents?: {
+    /** Extract PDF text with the optional `pdf-parse` peer. Default `false`. */
+    readonly pdf?: boolean;
+    /** Largest document read, in bytes. Default 33,554,432 (32 MiB). */
+    readonly maxInputBytes?: number;
+  };
+}
+
 /** Validated `packageConfig` for `@arnilo/prism-tools/coding`. */
 export interface ToolsCodingConfig {
   /** The workspace root the file tools operate in. Required; checked in `setup` with a naming error. */
   readonly root: string;
   /** Extra roots that the `coding.targets` service (Task 4) reports alongside `root`. */
   readonly roots?: readonly string[];
-  /** Registers only `read`, `grep`, and `glob`. Default `false`. */
+  /** Registers only the read tools: `read`, `grep`, `glob`, `repo_map`, and the reading language tools. Default `false`. */
   readonly readOnly?: boolean;
   /**
-   * `write` and `edit` refuse a path the session has not `read` first, unless the call passes
+   * `write`, `edit`, `apply_patch` and `notebook_edit` refuse a path the session has not `read` first, unless the call passes
    * `force: true` (a new file needs it too; plan 258 Task 4). Default `false`.
    */
   readonly requireReadBeforeWrite?: boolean;
+  /**
+   * `"refuse"`: `write`, `edit`, `apply_patch` and `notebook_edit` refuse a file whose size or modification
+   * time differs from when the session last read or wrote it, unless the call passes `force: true`. Default `"off"`.
+   */
+  readonly staleWrites?: "refuse" | "off";
+  /** What `read` extracts beyond text and images. Default: nothing. */
+  readonly read?: ToolsCodingReadConfig;
+  readonly checkpoints?: {
+    readonly enabled?: boolean;
+    readonly dir?: string;
+    readonly maxBytes?: number;
+    readonly keep?: "session" | "none";
+  };
   readonly shell?: ToolsCodingShellConfig;
   readonly repository?: ToolsCodingRepositoryConfig;
   /** Structured git tools. Default `{ enabled: true }`. */
   readonly git?: ToolsCodingGitConfig;
-  /** Language servers for the opt-in `diagnostics` tool. Default: none. */
+  /** Language servers for `diagnostics`, `code_nav`, `rename_symbol` and the diagnostics on edits. Default: none. */
   readonly language?: ToolsCodingLanguageConfig;
   /** Named check commands for `coding_check`. No checks means no tool. */
   readonly checks?: Readonly<Record<string, NamedCheckDefinition>>;
@@ -160,8 +188,17 @@ export interface ToolsCodingConfig {
   readonly principal?: ToolsCodingPrincipalConfig;
   /** Forge credential ref; resolved only through `prism.credentials.resolve`. */
   readonly forge?: ToolsCodingForgeConfig;
-  /** Shell/file backend. Default `"none"` (local). `docker` fails closed without host wiring. */
+  /** Shell/file backend. Default `"none"` (local). */
   readonly sandbox?: CodingSandboxKind;
+  readonly local?: LocalSandboxConfig;
+  readonly docker?: {
+    readonly image: string;
+    readonly executable?: string;
+    readonly user?: string;
+    readonly network?: "none";
+    readonly onClose?: "discard" | "export";
+    readonly exportDir?: string;
+  };
   /** The API key ref (and template) for `sandbox: "e2b"`; without it that backend fails closed. */
   readonly e2b?: ToolsCodingE2BConfig;
   /**
@@ -190,7 +227,7 @@ export interface ToolsCodingConfig {
   /**
    * Host-only ceilings on values the model passes as tool arguments (plan 239 Task 5): `searchMatches`,
    * `searchContextLines`, `repoResults`, `repoDepth`, `shellTimeoutSeconds`, `backgroundWaitSeconds`,
-   * `recursiveDeleteEntries`. Each defaults to the shipped value; the model never raises one.
+   * `recursiveDeleteEntries`, `patchFiles`, `repoMapFiles`, `repoMapBytes`. Each defaults to the shipped value; the model never raises one.
    */
   readonly ceilings?: CodingArgCeilings;
   /**
@@ -261,7 +298,34 @@ export const toolsCodingConfigSchema: JsonSchema = {
       maxItems: 64,
     },
     readOnly: { "x-prism-authority": true, type: "boolean", default: false },
+    checkpoints: {
+      "x-prism-authority": true,
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        enabled: { type: "boolean", default: true },
+        dir: { type: "string", minLength: 1 },
+        maxBytes: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER, default: 268435456 },
+        keep: { type: "string", enum: ["session", "none"], default: "none" },
+      },
+    },
     requireReadBeforeWrite: { type: "boolean", default: false },
+    staleWrites: { type: "string", enum: ["refuse", "off"], default: "off" },
+    read: {
+      examples: [{}],
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        documents: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            pdf: { type: "boolean", default: false },
+            maxInputBytes: { type: "integer", minimum: 1, default: 33554432 },
+          },
+        },
+      },
+    },
     shell: {
       "x-prism-authority": true,
       type: "object",
@@ -295,6 +359,8 @@ export const toolsCodingConfigSchema: JsonSchema = {
             required: ["command", "languages"],
           },
         },
+        diagnosticsOnEdit: { type: "boolean", default: true },
+        deltaSettleMs: { type: "integer", minimum: 1, maximum: 5000, default: 500 },
       },
     },
     repository: { type: "object", properties: repositoryProperties },
@@ -325,6 +391,15 @@ export const toolsCodingConfigSchema: JsonSchema = {
           cwd: { type: "string", minLength: 1, maxLength: 4096 },
           env: { type: "object", additionalProperties: { type: "string", maxLength: 4096 } },
           timeoutMs: { type: "number", minimum: 1 },
+          report: {
+            type: "object",
+            additionalProperties: false,
+            required: ["format"],
+            properties: {
+              format: { type: "string", enum: ["junit", "tap", "jest-json"] },
+              path: { type: "string", minLength: 1, maxLength: 4096 },
+            },
+          },
         },
         required: ["file", "args"],
       },
@@ -352,7 +427,34 @@ export const toolsCodingConfigSchema: JsonSchema = {
         },
       },
     },
-    sandbox: { "x-prism-authority": true, type: "string", enum: ["none", "native", "docker", "e2b"], default: "none" },
+    sandbox: { "x-prism-authority": true, type: "string", enum: ["none", "local", "native", "docker", "e2b"], default: "none" },
+    local: {
+      "x-prism-authority": true,
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        engine: { type: "string", enum: ["auto", "bubblewrap", "seatbelt", "landlock"], default: "auto" },
+        network: { type: "string", enum: ["none", "host"], default: "none" },
+        executable: { type: "string", minLength: 1, maxLength: 4096 },
+        readPaths: { type: "array", maxItems: 64, items: { type: "string", minLength: 1, maxLength: 4096 } },
+        writePaths: { type: "array", maxItems: 64, items: { type: "string", minLength: 1, maxLength: 4096 } },
+      },
+    },
+    docker: {
+      examples: [{ image: `example/dev@sha256:${"a".repeat(64)}` }],
+      "x-prism-authority": true,
+      type: "object",
+      required: ["image"],
+      additionalProperties: false,
+      properties: {
+        image: { type: "string", minLength: 1, maxLength: 4096 },
+        executable: { type: "string", minLength: 1, maxLength: 4096 },
+        user: { type: "string", minLength: 1, maxLength: 21 },
+        network: { type: "string", enum: ["none"] },
+        onClose: { type: "string", enum: ["discard", "export"] },
+        exportDir: { type: "string", minLength: 1, maxLength: 4096 },
+      },
+    },
     e2b: {
       "x-prism-authority": true,
       examples: [{ apiKey: "env:E2B_API_KEY" }],
@@ -398,7 +500,10 @@ export const toolsCodingConfigSchema: JsonSchema = {
           "shellTimeoutSeconds",
           "backgroundWaitSeconds",
           "recursiveDeleteEntries",
-        ].map((key) => [key, { type: "integer", minimum: 1 }]),
+          "patchFiles",
+          "repoMapFiles",
+          "repoMapBytes",
+        ].map((key) => [key, { type: "integer", minimum: key === "repoMapBytes" ? 256 : 1 }]),
       ),
       additionalProperties: false,
     },

@@ -1,10 +1,29 @@
 import type { JsonObject, SecretRedactor, ToolExecutionContext } from "@arnilo/prism";
 import type { OpenApiLimits } from "./limits.js";
 
+/** One scheme an operation's security requirement names, as `components.securitySchemes` defines it. */
+export interface OpenApiSecurityScheme {
+  /** The key in `components.securitySchemes`. */
+  readonly name: string;
+  /** `apiKey`, `http`, `oauth2`, `openIdConnect`, any other declared type, or `undeclared`. */
+  readonly type: string;
+  /** For `apiKey`: `header`, `query` or `cookie`. */
+  readonly in?: string;
+  /** For `apiKey`: the header, query parameter or cookie name. */
+  readonly paramName?: string;
+  /** For `http`: `bearer`, `basic`, or another HTTP authentication scheme. */
+  readonly scheme?: string;
+}
+
 export interface OpenApiCredentialInput {
   readonly operationId: string;
   readonly method: string;
   readonly path: string;
+  /**
+   * What the document requires: any one alternative, with all of its schemes. An empty list means
+   * no credential; an empty alternative means anonymous calls are allowed.
+   */
+  readonly security: readonly (readonly OpenApiSecurityScheme[])[];
 }
 
 /** Host-owned credential resolver. Never inline secrets in the document or options. */
@@ -37,7 +56,7 @@ export interface OpenApiPagination {
 }
 
 export interface OpenApiToolsOptions {
-  /** OpenAPI 3.1 document as a JSON string or parsed object; byte-bounded by `maxDocumentBytes`. */
+  /** OpenAPI 3.0.x or 3.1.x document as a JSON string or parsed object; byte-bounded by `maxDocumentBytes`. */
   readonly document: string | JsonObject;
   /** Allow-listed operationIds; only these compile into tools. */
   readonly operations: readonly string[];

@@ -1,9 +1,10 @@
 /** Streaming UTF-8 output retention with bounded memory and spill storage. */
 import { randomBytes } from "node:crypto";
-import { closeSync, openSync, readSync, writeSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { writeSync } from "node:fs";
+import { type FileHandle, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { utf8ByteLength } from "@arnilo/prism/util";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, DEFAULT_MAX_TOTAL_OUTPUT_BYTES, validateCodingLimit } from "./limits.js";
 import { type TruncationResult, truncateTail } from "./truncate.js";
 
@@ -14,6 +15,8 @@ export interface OutputAccumulatorOptions {
   tempFilePrefix?: string;
   /** Path for the spill file, asked once on the first spill (default: a new file in `os.tmpdir()`). A throw is a storage error. */
   tempFilePath?: () => string;
+  /** Awaited before the spill file is created (its directory is made there); a rejection is a storage error. */
+  tempFileReady?: (path: string) => Promise<void>;
   onLimit?: () => void;
   onStorageError?: () => void;
 }
@@ -24,12 +27,15 @@ export interface OutputSnapshot {
   fullOutputPath?: string;
 }
 
+/**
+ * Spill bytes queued for the async writer before `append` writes synchronously instead.
+ * Under the bound the event loop never waits on the disk; over it (a child writing faster
+ * than the disk takes it), each chunk blocks as before, so memory stays bounded.
+ */
+export const MAX_PENDING_SPILL_BYTES = 1024 * 1024;
+
 function defaultTempFilePath(prefix: string): string {
   return join(tmpdir(), `${prefix}-${randomBytes(16).toString("hex")}.log`);
-}
-
-function byteLength(text: string): number {
-  return Buffer.byteLength(text, "utf-8");
 }
 
 export class OutputAccumulator {
@@ -39,6 +45,7 @@ export class OutputAccumulator {
   private readonly maxRollingBytes: number;
   private readonly tempFilePrefix: string;
   private readonly tempFilePathOf?: () => string;
+  private readonly tempFileReady?: (path: string) => Promise<void>;
   private readonly onLimit?: () => void;
   private readonly onStorageError?: () => void;
   private readonly decoder = new TextDecoder();
@@ -55,8 +62,12 @@ export class OutputAccumulator {
   private finished = false;
   private exceeded = false;
   private tempFilePath?: string;
-  private tempFileFd?: number;
+  private tempFileHandle?: FileHandle;
   private tempFileError?: Error;
+  /** Tail of the spill writer: open, positional writes and close run in this order. */
+  private spillTail: Promise<void> = Promise.resolve();
+  private spillOffset = 0;
+  private pendingSpillBytes = 0;
 
   constructor(options: OutputAccumulatorOptions = {}) {
     this.maxLines = validateCodingLimit("maxLines", options.maxLines ?? DEFAULT_MAX_LINES);
@@ -71,6 +82,7 @@ export class OutputAccumulator {
       throw new Error("tempFilePrefix may contain only letters, numbers, dot, underscore, and hyphen");
     }
     this.tempFilePathOf = options.tempFilePath;
+    this.tempFileReady = options.tempFileReady;
     this.onLimit = options.onLimit;
     this.onStorageError = options.onStorageError;
   }
@@ -82,7 +94,7 @@ export class OutputAccumulator {
     if (accepted.length > 0) {
       this.totalRawBytes += accepted.length;
       this.appendDecodedText(this.decoder.decode(accepted, { stream: true }));
-      if (this.tempFileFd !== undefined || this.shouldUseTempFile()) {
+      if (this.tempFilePath !== undefined || this.shouldUseTempFile()) {
         this.ensureTempFile();
         this.writeTemp(accepted);
       } else {
@@ -101,8 +113,13 @@ export class OutputAccumulator {
     this.finished = true;
     this.appendDecodedText(this.decoder.decode());
     if (this.shouldUseTempFile()) this.ensureTempFile();
-    // No write follows a finish, so the descriptor goes now; `readRaw` opens the file by path.
-    this.closeTempFd();
+    // No write follows a finish, so the descriptor goes once the queued writes land; `readRaw` opens the file by path.
+    this.scheduleClose();
+  }
+
+  /** Waits for every queued spill write (and a scheduled close). Never throws; `hasStorageError` is exact afterwards. */
+  async flush(): Promise<void> {
+    await this.spillTail;
   }
 
   snapshot(options: { persistIfTruncated?: boolean } = {}): OutputSnapshot {
@@ -133,18 +150,20 @@ export class OutputAccumulator {
   }
 
   async closeTempFile(): Promise<void> {
-    this.closeTempFd();
+    this.scheduleClose();
+    await this.spillTail;
     if (this.tempFileError) throw this.tempFileError;
   }
 
   async cleanupTempFile(): Promise<void> {
-    const path = this.tempFilePath;
     let closeError: unknown;
     try {
       await this.closeTempFile();
     } catch (error) {
       closeError = error;
     }
+    // Read after the writer settles: a failed `wx` open clears the path, so a file this accumulator did not create is never removed.
+    const path = this.tempFilePath;
     this.tempFilePath = undefined;
     this.tempFileError = undefined;
     if (path) await rm(path, { force: true });
@@ -163,7 +182,7 @@ export class OutputAccumulator {
    * Cursor-paged raw bytes for process sessions.
    * Reads from spill file when present, otherwise from in-memory chunks.
    */
-  readRaw(cursor: number, maxBytes: number): { readonly data: Buffer; readonly nextCursor: number } {
+  async readRaw(cursor: number, maxBytes: number): Promise<{ readonly data: Buffer; readonly nextCursor: number }> {
     if (!Number.isSafeInteger(cursor) || cursor < 0) {
       throw new Error("cursor must be a non-negative safe integer");
     }
@@ -174,13 +193,17 @@ export class OutputAccumulator {
     if (cursor >= total) return { data: Buffer.alloc(0), nextCursor: cursor };
     const length = Math.min(maxBytes, total - cursor);
     if (this.tempFilePath) {
-      const fd = openSync(this.tempFilePath, "r");
+      // Bytes below `total` were queued before this read, so they have landed once the writer drains to here.
+      await this.spillTail;
+    }
+    if (this.tempFilePath) {
+      const handle = await open(this.tempFilePath, "r");
       try {
         const data = Buffer.alloc(length);
-        const n = readSync(fd, data, 0, length, cursor);
+        const { bytesRead: n } = await handle.read(data, 0, length, cursor);
         return { data: n === length ? data : data.subarray(0, n), nextCursor: cursor + n };
       } finally {
-        closeSync(fd);
+        await handle.close();
       }
     }
     const data = Buffer.alloc(length);
@@ -211,7 +234,7 @@ export class OutputAccumulator {
 
   private appendDecodedText(text: string): void {
     if (text.length === 0) return;
-    const bytes = byteLength(text);
+    const bytes = utf8ByteLength(text);
     this.totalDecodedBytes += bytes;
     this.tailText += text;
     this.tailBytes += bytes;
@@ -228,7 +251,7 @@ export class OutputAccumulator {
     } else {
       this.completedLines += newlines;
       const tail = text.slice(lastNewline + 1);
-      this.currentLineBytes = byteLength(tail);
+      this.currentLineBytes = utf8ByteLength(tail);
       this.hasOpenLine = tail.length > 0;
     }
     this.totalLines = this.completedLines + (this.hasOpenLine ? 1 : 0);
@@ -244,7 +267,7 @@ export class OutputAccumulator {
     while (start < buffer.length && (buffer[start] & 0xc0) === 0x80) start++;
     this.tailStartsAtLineBoundary = start === 0 ? this.tailStartsAtLineBoundary : buffer[start - 1] === 0x0a;
     this.tailText = buffer.subarray(start).toString("utf-8");
-    this.tailBytes = byteLength(this.tailText);
+    this.tailBytes = utf8ByteLength(this.tailText);
   }
 
   private getSnapshotText(): string {
@@ -259,40 +282,76 @@ export class OutputAccumulator {
 
   private ensureTempFile(): void {
     if (this.tempFilePath || this.tempFileError) return;
+    const chunks = this.rawChunks;
+    this.rawChunks = [];
+    let path: string;
     try {
-      const path = this.tempFilePathOf?.() ?? defaultTempFilePath(this.tempFilePrefix);
-      this.tempFileFd = openSync(path, "wx", 0o600);
-      this.tempFilePath = path;
-      for (const chunk of this.rawChunks) this.writeTemp(chunk);
+      path = this.tempFilePathOf?.() ?? defaultTempFilePath(this.tempFilePrefix);
     } catch (error) {
       this.recordTempError(error);
-    } finally {
-      this.rawChunks = [];
-      // A spill made after `finish` (a truncated snapshot) has nothing more to write.
-      if (this.finished) this.closeTempFd();
+      return;
     }
+    this.tempFilePath = path;
+    this.spillTail = this.spillTail.then(async () => {
+      try {
+        await this.tempFileReady?.(path);
+        this.tempFileHandle = await open(path, "wx", 0o600);
+      } catch (error) {
+        // Nothing was created: forget the path so cleanup removes no file that is not ours.
+        if (this.tempFilePath === path) this.tempFilePath = undefined;
+        this.recordTempError(error);
+      }
+    });
+    for (const chunk of chunks) this.writeTemp(chunk);
+    // A spill made after `finish` (a truncated snapshot) has nothing more to write.
+    if (this.finished) this.scheduleClose();
   }
 
-  private closeTempFd(): void {
-    if (this.tempFileFd === undefined) return;
-    const fd = this.tempFileFd;
-    this.tempFileFd = undefined;
-    try {
-      closeSync(fd);
-    } catch (error) {
-      this.recordTempError(error);
-    }
+  private scheduleClose(): void {
+    this.spillTail = this.spillTail.then(async () => {
+      const handle = this.tempFileHandle;
+      if (handle === undefined) return;
+      this.tempFileHandle = undefined;
+      try {
+        await handle.close();
+      } catch (error) {
+        this.recordTempError(error);
+      }
+    });
   }
 
   private writeTemp(data: Buffer): void {
-    // ponytail: synchronous spill is zero-queue backpressure; use a bounded async writer only if measured throughput requires it.
-    if (this.tempFileFd === undefined || this.tempFileError) return;
-    try {
-      let offset = 0;
-      while (offset < data.length) offset += writeSync(this.tempFileFd, data, offset);
-    } catch (error) {
-      this.recordTempError(error);
+    if (this.tempFilePath === undefined || this.tempFileError) return;
+    const position = this.spillOffset;
+    this.spillOffset += data.length;
+    const handle = this.tempFileHandle;
+    if (handle !== undefined && this.pendingSpillBytes >= MAX_PENDING_SPILL_BYTES) {
+      // Over the bound: block like a synchronous spill. Positional writes may land in any order.
+      try {
+        let offset = 0;
+        while (offset < data.length) offset += writeSync(handle.fd, data, offset, data.length - offset, position + offset);
+      } catch (error) {
+        this.recordTempError(error);
+      }
+      return;
     }
+    const copy = Buffer.from(data);
+    this.pendingSpillBytes += copy.length;
+    this.spillTail = this.spillTail.then(async () => {
+      try {
+        const target = this.tempFileHandle;
+        if (target === undefined || this.tempFileError) return;
+        let offset = 0;
+        while (offset < copy.length) {
+          const { bytesWritten } = await target.write(copy, offset, copy.length - offset, position + offset);
+          offset += bytesWritten;
+        }
+      } catch (error) {
+        this.recordTempError(error);
+      } finally {
+        this.pendingSpillBytes -= copy.length;
+      }
+    });
   }
 
   private recordTempError(error: unknown): void {

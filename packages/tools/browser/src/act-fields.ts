@@ -9,6 +9,7 @@
  * shipped `openai-codex` provider sends tools to that API.
  */
 import type { JsonObject } from "@arnilo/prism";
+import { isRecord } from "@arnilo/prism/util";
 import { BrowserError } from "./errors.js";
 import type { BrowserActionName, BrowserActRequest } from "./types.js";
 
@@ -40,11 +41,20 @@ const FIELDS: Readonly<Record<FieldName, FieldSpec>> = {
   pageId: { type: STRING },
   url: { type: STRING },
   text: { type: STRING },
+  secret: { type: STRING },
   values: { type: STRINGS },
   paths: { type: STRINGS, description: "Absolute upload paths under approved roots" },
   downloadId: { type: STRING },
+  key: {
+    type: STRING,
+    description:
+      "press: one key by its Playwright name (Enter, Tab, Escape, ArrowDown, a) or a chord (Shift+Tab, Control+A); without a target it goes to the focused element. Enter in a field submits a form that has no button. No copy, cut or paste",
+  },
   fullPage: { type: BOOLEAN },
   clip: { type: { kind: "clip" } },
+  format: { type: { kind: "enum", values: ["png", "jpeg"] }, description: "screenshot: image format; jpeg is smaller" },
+  quality: { type: NUMBER, description: "screenshot: JPEG quality (1..100)" },
+  maxWidth: { type: NUMBER, description: "screenshot: the most pixels the image is wide" },
   direction: { type: { kind: "enum", values: ["up", "down"] } },
   amount: { type: NUMBER },
   timeoutMs: { type: NUMBER },
@@ -66,32 +76,45 @@ const FIELDS: Readonly<Record<FieldName, FieldSpec>> = {
 interface ActionFields {
   readonly required: readonly FieldName[];
   readonly optional: readonly FieldName[];
+  /** Exactly one of these is required. */
+  readonly oneOf?: readonly FieldName[];
 }
 
 const LOCATOR: ActionFields = { required: ["target"], optional: ["snapshotId", "pageId"] };
 const LOCATOR_TEXT: ActionFields = { required: ["target", "text"], optional: ["snapshotId", "pageId"] };
+/** `fill` once the host has a vault. Without one the model is not told that secrets exist. */
+const FILL_WITH_SECRET: ActionFields = { ...LOCATOR, oneOf: ["text", "secret"] };
 
 /** Per action: the fields it requires and the fields it may take. Any other field is refused. */
 export const ACTION_FIELDS: Readonly<Record<BrowserActionName, ActionFields>> = {
   navigate: { required: ["url"], optional: ["pageId"] },
+  back: { required: [], optional: ["pageId"] },
+  forward: { required: [], optional: ["pageId"] },
   click: LOCATOR,
   type: LOCATOR_TEXT,
   fill: LOCATOR_TEXT,
   select: { required: ["target", "values"], optional: ["snapshotId", "pageId"] },
   check: LOCATOR,
   uncheck: LOCATOR,
+  press: { required: ["key"], optional: ["target", "snapshotId", "pageId"] },
+  hover: LOCATOR,
   scroll: { required: [], optional: ["target", "snapshotId", "pageId", "direction", "amount"] },
   wait: { required: [], optional: ["url", "text", "timeoutMs", "pageId"] },
   dialog: { required: [], optional: ["dialogResponse", "promptText", "pageId"] },
   select_page: { required: ["pageId"], optional: [] },
+  close_page: { required: [], optional: ["pageId"] },
   upload: { required: ["target", "paths"], optional: ["snapshotId", "pageId"] },
-  screenshot: { required: [], optional: ["fullPage", "clip", "pageId"] },
+  screenshot: { required: [], optional: ["fullPage", "clip", "format", "quality", "maxWidth", "pageId"] },
   download_release: { required: [], optional: ["downloadId", "pageId"] },
   block_urls: { required: ["patterns"], optional: ["pageId"] },
   unblock_urls: { required: [], optional: ["pageId"] },
   throttle: { required: [], optional: ["offline", "latencyMs", "downloadKbps", "uploadKbps", "reset", "pageId"] },
   emulate: { required: [], optional: ["width", "height", "mobile", "deviceScaleFactor", "userAgent", "reset", "pageId"] },
 };
+
+function fieldsOf(action: BrowserActionName, secretNames: readonly string[]): ActionFields {
+  return action === "fill" && secretNames.length > 0 ? FILL_WITH_SECRET : ACTION_FIELDS[action];
+}
 
 export const ACTION_NAMES = Object.keys(ACTION_FIELDS) as BrowserActionName[];
 
@@ -122,26 +145,30 @@ function fieldSchema(spec: FieldSpec): JsonObject {
   }
 }
 
-/** The flat wire schema: `action` plus every field the table names. */
-export function actParametersSchema(): JsonObject {
+/** The flat wire schema: `action` plus every field the table names. `secret` is in it only when there are names to give. */
+export function actParametersSchema(secretNames: readonly string[] = []): JsonObject {
   const properties: Record<string, JsonObject> = { action: { type: "string", enum: [...ACTION_NAMES] } };
-  for (const [name, spec] of Object.entries(FIELDS)) properties[name] = fieldSchema(spec);
+  for (const [name, spec] of Object.entries(FIELDS)) if (name !== "secret") properties[name] = fieldSchema(spec);
+  if (secretNames.length > 0) {
+    properties.secret = {
+      type: "string",
+      enum: [...secretNames],
+      description: "fill: a host secret by name instead of text; it works only on the site it belongs to, and its value is never shown",
+    };
+  }
   return { type: "object", properties, required: ["action"], additionalProperties: false };
 }
 
 /** One description line per action: `navigate: url; optional pageId`. CDP actions are marked. */
-export function actionFieldLines(): string[] {
+export function actionFieldLines(secretNames: readonly string[] = []): string[] {
   return ACTION_NAMES.map((name) => {
-    const { required, optional } = ACTION_FIELDS[name];
+    const { required, optional, oneOf } = fieldsOf(name, secretNames);
     const parts: string[] = [];
-    if (required.length > 0) parts.push(required.join(", "));
+    const needed = oneOf === undefined ? required : [...required, oneOf.join(" or ")];
+    if (needed.length > 0) parts.push(needed.join(", "));
     if (optional.length > 0) parts.push(`optional ${optional.join(", ")}`);
     return `- ${name}${CDP_ACTIONS.has(name) ? " (CDP, Chromium)" : ""}: ${parts.length > 0 ? parts.join("; ") : "no fields"}`;
   });
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function matches(type: FieldKind, value: unknown): boolean {
@@ -176,18 +203,18 @@ function inputError(message: string): BrowserError {
  * request. A missing required field, a field the action does not take, or a wrongly typed field
  * is refused with an error naming the action and the field.
  */
-export function validateActRequest(args: JsonObject): BrowserActRequest {
+export function validateActRequest(args: JsonObject, secretNames: readonly string[] = []): BrowserActRequest {
   const action = args.action;
   if (typeof action !== "string" || !Object.hasOwn(ACTION_FIELDS, action)) {
     throw inputError("requires a supported action");
   }
   const name = action as BrowserActionName;
-  const { required, optional } = ACTION_FIELDS[name];
+  const { required, optional, oneOf = [] } = fieldsOf(name, secretNames);
   const request: Record<string, unknown> = { action: name };
   for (const [key, value] of Object.entries(args)) {
     if (key === "action" || value === undefined) continue;
     const field = key as FieldName;
-    if (!required.includes(field) && !optional.includes(field)) {
+    if (![...required, ...optional, ...oneOf].includes(field)) {
       throw inputError(`${name} does not take field ${JSON.stringify(key)}`);
     }
     if (!matches(FIELDS[field].type, value)) {
@@ -197,6 +224,9 @@ export function validateActRequest(args: JsonObject): BrowserActRequest {
   }
   for (const field of required) {
     if (request[field] === undefined) throw inputError(`${name} requires field ${field}`);
+  }
+  if (oneOf.length > 0 && oneOf.filter((field) => request[field] !== undefined).length !== 1) {
+    throw inputError(`${name} requires exactly one of the fields ${oneOf.join(" and ")}`);
   }
   return request as unknown as BrowserActRequest;
 }

@@ -13,26 +13,32 @@
 import { dirname, isAbsolute, posix, resolve } from "node:path";
 import type { JsonObject, Skill } from "@arnilo/prism";
 
+import { patchPaths } from "./agent/apply-patch.js";
 import { expandPath } from "./agent/path-utils.js";
 import { expandCodingPath } from "./paths.js";
 import type { WorkspaceService } from "./workspace/service.js";
 
 export interface CodingTargets {
-  /** Absolute paths the call touches. Empty for `shell`. */
+  /** Absolute paths the call touches. Empty for `shell`, and for an `apply_patch` whose patch does not parse. */
   readonly paths: readonly string[];
   /** `root` plus every extra root, resolved; read-effect tools also get each skill's directory. */
   readonly roots: readonly string[];
 }
 
-/** Argument keys holding paths, per registered tool. `shell` and `shell_output` have none. */
+/** Argument keys holding paths, per registered tool. `shell` and `shell_output` have none; `apply_patch` names its paths in the patch. */
 const PATH_ARG_KEYS: Readonly<Record<string, readonly string[]>> = {
   read: ["path"],
   write: ["path"],
   edit: ["path"],
+  apply_patch: [],
+  notebook_edit: ["path"],
   delete: ["path"],
   glob: ["path"],
   grep: ["path"],
+  repo_map: ["path"],
   diagnostics: ["path"],
+  code_nav: ["path"],
+  rename_symbol: ["path"],
   move: ["from", "to"],
   shell: [],
   shell_output: [],
@@ -41,7 +47,7 @@ const PATH_ARG_KEYS: Readonly<Record<string, readonly string[]>> = {
 /** Every tool this package registers. */
 export const CODING_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(PATH_ARG_KEYS));
 
-export type CodingTargetsFn = (name: string, args: JsonObject, context?: CodingTargetsContext) => CodingTargets | undefined;
+export type CodingTargetsFn = (name: string, args: JsonObject, context?: CodingTargetsContext) => Promise<CodingTargets | undefined>;
 
 /** The caller's identity, when it has one. Only `sessionId` can select a worktree. */
 export interface CodingTargetsContext {
@@ -64,7 +70,7 @@ export interface CodingTargetsOptions {
 }
 
 /** Read-effect tools that may read a skill's directory; a write to one stays outside the roots. */
-const SKILL_READ_TOOL_NAMES: ReadonlySet<string> = new Set(["read", "glob", "grep", "diagnostics"]);
+const SKILL_READ_TOOL_NAMES: ReadonlySet<string> = new Set(["read", "glob", "grep", "diagnostics", "code_nav"]);
 const NO_SKILL_ROOTS: readonly string[] = Object.freeze([]);
 
 /** A path inside a container: the tools' prefix handling, then POSIX resolution against `cwd`. */
@@ -92,11 +98,12 @@ export function createCodingTargets(
 ): CodingTargetsFn {
   const hostReads = options.hostReads === true;
   const pathResolve = options.containment === "sandbox" ? (path: string) => posix.resolve("/", path) : resolve;
+  const literalResolve = options.containment === "sandbox" ? posix.resolve : resolve;
   const resolvedRoot = pathResolve(root);
   const extraRoots = Object.freeze(roots.map((extra) => pathResolve(extra)));
   const rootTargets = Object.freeze([resolvedRoot, ...extraRoots]);
   const skillRoots = createSkillRoots(skills);
-  return (name, args, context) => {
+  return async (name, args, context) => {
     const keys = PATH_ARG_KEYS[name];
     if (!keys) return undefined;
     const worktree = context?.sessionId === undefined ? undefined : workspace?.worktree.bound(context.sessionId);
@@ -106,10 +113,12 @@ export function createCodingTargets(
     const allRoots = extraSkillRoots.length === 0 ? baseRoots : Object.freeze([...baseRoots, ...extraSkillRoots]);
     // The tools expand with `expandCodingPath` too (`read` on the host tries the variant fallbacks).
     const paths: string[] = [];
-    for (const key of keys) {
-      const value = args[key];
+    // Names in a patch are literal, as in `resolvePatchPath`.
+    if (name === "apply_patch") paths.push(...patchPaths(args.patch).map((path) => literalResolve(cwd, path)));
+    for (const value of keys.map((key) => args[key])) {
       if (typeof value === "string" && value.length > 0) {
-        paths.push(options.containment === "sandbox" ? resolveInSandbox(value, cwd) : expandCodingPath(name, value, cwd, hostReads));
+        const expanded = options.containment === "sandbox" ? resolveInSandbox(value, cwd) : expandCodingPath(name, value, cwd, hostReads);
+        paths.push(typeof expanded === "string" ? expanded : await expanded);
       }
     }
     return { paths, roots: allRoots };

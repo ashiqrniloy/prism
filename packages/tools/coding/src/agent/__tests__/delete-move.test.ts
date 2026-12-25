@@ -17,12 +17,12 @@ async function tmp(): Promise<string> {
   return mkdtemp(join(tmpdir(), "delmv-"));
 }
 
-test("createCodingTools includes delete and move (9 tools)", async () => {
+test("createCodingTools without a shell opt-out has no delete or move", async () => {
   const cwd = await tmp();
   try {
     assert.deepEqual(
       createCodingTools(cwd).map((t) => t.name),
-      ["shell", "read", "write", "edit", "grep", "glob"],
+      ["shell", "read", "write", "edit", "apply_patch", "notebook_edit", "grep", "glob", "repo_map"],
     );
   } finally {
     await rm(cwd, { recursive: true, force: true });

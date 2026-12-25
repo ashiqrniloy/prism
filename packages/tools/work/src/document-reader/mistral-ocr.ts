@@ -6,6 +6,7 @@
 
 import { assertSsrfAllowedUrl, type SsrfPolicy } from "@arnilo/prism";
 import { pinnedFetch } from "@arnilo/prism/net";
+import { ignore } from "@arnilo/prism/util";
 import { DocumentReaderError } from "./errors.js";
 import type { DocumentParser } from "./index.js";
 
@@ -276,7 +277,7 @@ export function createMistralOcrParser(options: CreateMistralOcrParserOptions): 
               maxResponseBytes,
             });
         if (!response.ok) {
-          await response.body?.cancel().catch(() => undefined);
+          await response.body?.cancel().catch(ignore("cancelling a failed ocr response body is best effort; the http error is thrown"));
           throw new DocumentReaderError(`mistral-ocr HTTP ${response.status}`);
         }
         const raw = Buffer.from(await response.arrayBuffer());

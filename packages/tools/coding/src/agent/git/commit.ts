@@ -2,10 +2,12 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { utf8ByteLength } from "@arnilo/prism/util";
 import type { ArtifactReference, GitOperations, PrHandoff } from "../git.js";
 import { GitError, gitRequireOk, gitText } from "../git-exec.js";
+import { runRestores, withRestoreFailure } from "../restore-failure.js";
 import { ensureCleanOrCheckpoint, restoreCheckpoint } from "./checkpoint.js";
-import { byteLength, type GitContext, truncateLines, validateCommitMessage, validatePaths, withTempFile } from "./context.js";
+import { type GitContext, truncateLines, validateCommitMessage, validatePaths, withTempFile } from "./context.js";
 
 async function commit(
   ctx: GitContext,
@@ -69,16 +71,19 @@ async function commit(
     return { sha: gitText(shaResult).trim(), checkpoint };
   } catch (error) {
     // Reset index for the attempted paths; never drop pre-existing dirty work unless checkpointed.
-    await runner
-      .exec({
-        args: ["reset", "-q", "HEAD", "--", ...paths],
-        cwd,
-        signal: request.signal,
-        maxOutputBytes: limits.maxOutputBytes,
-      })
-      .catch(() => undefined);
-    if (checkpoint) await restoreCheckpoint(ctx, checkpoint, request.signal).catch(() => undefined);
-    throw error;
+    // A failed reset or checkpoint restore rides on the thrown error's `cause` (plan 267 Task 6).
+    const restoreError = await runRestores([
+      () =>
+        gitRequireOk(
+          runner,
+          { args: ["reset", "-q", "HEAD", "--", ...paths], cwd, signal: request.signal, maxOutputBytes: limits.maxOutputBytes },
+          "git reset",
+        ),
+      async () => {
+        if (checkpoint) await restoreCheckpoint(ctx, checkpoint, request.signal);
+      },
+    ]);
+    throw withRestoreFailure(error, restoreError);
   }
 }
 
@@ -148,7 +153,7 @@ async function prHandoff(
 ): Promise<PrHandoff> {
   const { runner, cwd, limits } = ctx;
   const base = request.base;
-  if (!base || byteLength(base) > limits.maxRefBytes) {
+  if (!base || utf8ByteLength(base) > limits.maxRefBytes) {
     throw new GitError("base ref is required and must be within ref byte limits");
   }
   const headResult = await gitRequireOk(

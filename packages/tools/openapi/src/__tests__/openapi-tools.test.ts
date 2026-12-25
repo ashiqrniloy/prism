@@ -217,9 +217,9 @@ describe("createOpenApiTools compile", () => {
   it("bounds the document: bytes, JSON validity, version, operation count, limits", () => {
     throwsCode(() => makeTools({ document: JSON.stringify(DOC), limits: { maxDocumentBytes: 100 } }), "ERR_PRISM_OPENAPI_DOCUMENT_BOUNDS");
     throwsCode(() => makeTools({ document: "{not json" }), "ERR_PRISM_OPENAPI_DOCUMENT_BOUNDS");
-    const v2 = structuredClone(DOC);
-    (v2 as Record<string, unknown>).openapi = "3.0.3";
-    throwsCode(() => makeTools({ document: v2 }), "ERR_PRISM_OPENAPI_DOCUMENT_BOUNDS");
+    const unsupported = structuredClone(DOC);
+    (unsupported as Record<string, unknown>).openapi = "3.2.0";
+    throwsCode(() => makeTools({ document: unsupported }), "ERR_PRISM_OPENAPI_DOCUMENT_BOUNDS");
     throwsCode(
       () => makeTools({ operations: ["getCustomer", "createCustomer"], limits: { maxOperations: 1 } }),
       "ERR_PRISM_OPENAPI_DOCUMENT_BOUNDS",

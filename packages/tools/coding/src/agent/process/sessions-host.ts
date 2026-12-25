@@ -97,6 +97,7 @@ export interface SessionsHost {
   readonly limits: ResolvedProcessSessionLimits;
   readonly defaultOwner: string;
   readonly spillFilePath: CreateProcessSessionsOptions["spillFilePath"];
+  readonly spillFileReady: CreateProcessSessionsOptions["spillFileReady"];
   readonly policy: CreateProcessSessionsOptions["policy"];
   readonly onEvent: CreateProcessSessionsOptions["onEvent"];
   readonly sandbox: CreateProcessSessionsOptions["sandbox"];
@@ -135,6 +136,7 @@ export function createSessionsHost(options: CreateProcessSessionsOptions): Sessi
     limits: resolveProcessSessionLimits(options.limits),
     defaultOwner: ownershipKey(options.ownership, options.identity),
     spillFilePath: options.spillFilePath,
+    spillFileReady: options.spillFileReady,
     policy: options.policy,
     onEvent: options.onEvent,
     sandbox: options.sandbox,

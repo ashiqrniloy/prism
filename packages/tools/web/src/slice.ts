@@ -8,6 +8,7 @@
  */
 import type { JsonObject } from "@arnilo/prism";
 import { WebToolError } from "./transport.js";
+import type { WebDocument } from "./types.js";
 
 export const DEFAULT_FETCH_CHARS = 32_000;
 /** Default ceiling on a model's `web_fetch` `max_chars`; the host sets `fetch.maxChars`. */
@@ -31,12 +32,27 @@ export interface FetchSliceArgs {
   readonly maxChars: number;
 }
 
-/** The `web_fetch` parameters: a URL plus the slice window. Every fetch backend registers this. */
-export function fetchParameters(cached = false, prompt = false, maxChars = DEFAULT_MAX_FETCH_CHARS): JsonObject {
+/**
+ * The `web_fetch` parameters: a URL plus the slice window. Every fetch backend registers this. With `maxUrls` over 1 there is
+ * also `urls`, and neither is `required`: some providers refuse a root `anyOf`, so the tool itself checks that one is given.
+ */
+export function fetchParameters(cached = false, prompt = false, maxChars = DEFAULT_MAX_FETCH_CHARS, maxUrls = 1): JsonObject {
+  const batch = maxUrls > 1;
   return {
     type: "object",
     properties: {
-      url: { type: "string", format: "uri" },
+      url: { type: "string", format: "uri", ...(batch ? { description: "The page to read; give either url or urls" } : {}) },
+      ...(batch
+        ? {
+            urls: {
+              type: "array",
+              items: { type: "string", format: "uri" },
+              minItems: 1,
+              maxItems: maxUrls,
+              description: "Several pages to read in one call, instead of url; max_chars is split evenly between them",
+            },
+          }
+        : {}),
       max_chars: { type: "integer", minimum: 1, maximum: maxChars, default: Math.min(DEFAULT_FETCH_CHARS, maxChars) },
       offset: { type: "integer", minimum: 0, default: 0 },
       ...(cached
@@ -53,9 +69,16 @@ export function fetchParameters(cached = false, prompt = false, maxChars = DEFAU
           }
         : {}),
     },
-    required: ["url"],
+    required: batch ? [] : ["url"],
     additionalProperties: false,
   };
+}
+
+/** How a description names the `urls` argument; empty when the tool has none. */
+export function batchNote(maxUrls: number): string {
+  return maxUrls > 1
+    ? ` To read up to ${maxUrls} pages in one call, pass \`urls\` instead of \`url\`: \`max_chars\` is split evenly between them, each page starts at its beginning, and a page that fails does not fail the others.`
+    : "";
 }
 
 /** `max_chars` and `offset` as the caller gave them, validated. Bad input names the argument. */
@@ -97,18 +120,28 @@ export function sliceMarkdown(markdown: string, args: FetchSliceArgs): FetchSlic
   };
 }
 
-/** The model-visible text: which characters these are, how to continue, then the slice. */
-export function fetchSliceText(slice: FetchSlice, sourceTruncated = false, cachedAgeMs?: number, tool = "web_fetch"): string {
+/** The model-visible text: which characters these are, how to continue (`next` names the call), then the slice. */
+export function fetchSliceText(
+  slice: FetchSlice,
+  sourceTruncated = false,
+  page: Pick<WebDocument, "cachedAgeMs" | "revalidated"> = {},
+  next = "Call web_fetch again with",
+): string {
   const lines = [`Showing characters ${slice.offset}–${slice.end} of ${slice.totalChars}.`];
-  if (cachedAgeMs !== undefined) lines.push(`This page was cached ${formatAge(cachedAgeMs)} ago; pass refresh: true to fetch it again.`);
-  if (slice.nextOffset !== undefined) lines.push(`Call ${tool} again with offset=${slice.nextOffset} for more.`);
+  if (page.revalidated === true) lines.push("The site has just confirmed that this cached page has not changed.");
+  else if (page.cachedAgeMs !== undefined)
+    lines.push(`This page was cached ${formatAge(page.cachedAgeMs)} ago; pass refresh: true to fetch it again.`);
+  if (slice.nextOffset !== undefined) lines.push(`${next} offset=${slice.nextOffset} for more.`);
   if (sourceTruncated) lines.push(`The page exceeded the fetch limit and was cut at ${slice.totalChars} characters.`);
   return `${lines.join("\n")}\n\n${slice.markdown}`;
 }
 
-/** The result `value`: the document's citation fields plus this slice. */
-export function fetchSliceValue<T extends { readonly markdown: string }>(page: T, slice: FetchSlice): Omit<T, "markdown"> & FetchSlice {
-  const { markdown: _page, ...rest } = page;
+/** The result `value`: the document's citation fields plus this slice. `evidence` is for the audit entry only, `validators` for the cache, `links` for `web_crawl`. */
+export function fetchSliceValue<T extends Pick<WebDocument, "markdown" | "evidence" | "validators" | "links">>(
+  page: T,
+  slice: FetchSlice,
+): Omit<T, "markdown" | "evidence" | "validators" | "links"> & FetchSlice {
+  const { markdown: _page, evidence: _evidence, validators: _validators, links: _links, ...rest } = page;
   return { ...rest, ...slice };
 }
 
@@ -124,8 +157,8 @@ export function truncateUtf8Bytes(text: string, maxBytes: number): string {
   return bytes.subarray(0, end).toString("utf8");
 }
 
-/** One compact age for the cache header: `42s`, `3m`, `2h`. */
-function formatAge(ms: number): string {
+/** One compact age for a cache line: `42s`, `3m`, `2h`. */
+export function formatAge(ms: number): string {
   const seconds = Math.max(0, Math.round(ms / 1_000));
   if (seconds < 60) return `${seconds}s`;
   const minutes = Math.round(seconds / 60);

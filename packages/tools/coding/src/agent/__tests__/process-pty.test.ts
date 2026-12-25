@@ -6,7 +6,7 @@
  * while backend failures surface as ERR_PRISM_PROCESS_PTY_BACKEND without
  * leaking backend error text. All PTY behavior is exercised against fake
  * backends; the real host adapter is covered by the protected leg
- * (scripts/phase26-pty-protected.test.mjs).
+ * (scripts/pty-protected.test.mjs).
  */
 
 import { afterAll as after, beforeAll as before, test } from "bun:test";
@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
+import type { ExecutionPolicy } from "../execution-policy.js";
 import {
   type CodingProcessEvent,
   createProcessSessions,
@@ -24,7 +24,6 @@ import {
   ProcessSessionError,
 } from "../process/index.js";
 
-import type { ExecutionPolicy } from "../execution-policy.js";
 let root: string;
 
 before(async () => {

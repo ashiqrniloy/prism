@@ -3,7 +3,7 @@
  * CDP Runtime/Network events are recorded per page into bounded rings with
  * drain-on-read semantics. Bodies, cookies, and auth headers are NEVER captured.
  */
-import { truncateUtf8 } from "./text.js";
+import { clipWithMarker } from "./text.js";
 import type { CdpConsoleEntry, CdpNetworkEntry, PlaywrightCdpSession } from "./types.js";
 
 export interface ObservationRing {
@@ -85,22 +85,25 @@ function previewOf(object: {
   } else {
     text = object.type ?? "object";
   }
-  return truncateUtf8(text, MAX_ARG_PREVIEW_BYTES);
-}
-
-function truncateText(text: string | undefined, maxBytes: number): string | undefined {
-  if (text === undefined) return undefined;
-  return truncateUtf8(text, maxBytes);
+  return text;
 }
 
 /**
  * Install CDP Runtime/Network observation handlers on a page session.
- * Returns the unsubscribe function. Event params are treated as untrusted.
+ * Returns the unsubscribe function. Event params are treated as untrusted. `scrub` runs over each text before it is cut.
  */
-export function installCdpObservation(session: PlaywrightCdpSession, ring: ObservationRing): () => void {
+export function installCdpObservation(
+  session: PlaywrightCdpSession,
+  ring: ObservationRing,
+  scrub: (text: string) => string = (text) => text,
+): () => void {
+  const clip = (text: string, maxBytes: number) => clipWithMarker(scrub(text), maxBytes);
+  const truncateText = (text: string | undefined, maxBytes: number) => (text === undefined ? undefined : clip(text, maxBytes));
   const onConsole = (params: Record<string, unknown>) => {
     const type = consoleTypeOf(params.type);
-    const args = Array.isArray(params.args) ? (params.args as Array<Record<string, unknown>>).slice(0, MAX_ARGS).map(previewOf) : [];
+    const args = Array.isArray(params.args)
+      ? (params.args as Array<Record<string, unknown>>).slice(0, MAX_ARGS).map((arg) => clip(previewOf(arg), MAX_ARG_PREVIEW_BYTES))
+      : [];
     ring.recordConsole({ seq: 0, type, args });
   };
   const onException = (params: Record<string, unknown>) => {

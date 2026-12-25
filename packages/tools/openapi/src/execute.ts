@@ -7,9 +7,12 @@ import {
   type ToolResult,
   UNTRUSTED_EXTERNAL_TRUST,
 } from "@arnilo/prism";
+import { parseRetryAfterMs } from "@arnilo/prism/provider-kit";
+import { ignore } from "@arnilo/prism/util";
 import type { CompiledOperation, CompiledParameter } from "./compile.js";
 import { OpenApiToolError } from "./errors.js";
 import type { ResolvedOpenApiLimits } from "./limits.js";
+import { readResponseHeaders } from "./response-headers.js";
 import type { OpenApiCredentialResolver, OpenApiPagination, OpenApiPolicyCheck } from "./types.js";
 
 export interface ExecuteOpenApiOperationOptions {
@@ -159,7 +162,11 @@ function buildHeaders(
   if (operation.bodyParam && args[operation.bodyParam.name] !== undefined) headers["content-type"] = "application/json";
   if (idempotencyKey !== undefined && operation.effect.kind !== "none") headers["idempotency-key"] = idempotencyKey;
   if (credentialHeaders) {
-    for (const [key, value] of Object.entries(credentialHeaders)) headers[key] = value;
+    for (const [key, value] of Object.entries(credentialHeaders)) {
+      // Header names are case-insensitive: a differently cased duplicate would send both values.
+      for (const existing of Object.keys(headers)) if (existing.toLowerCase() === key.toLowerCase()) delete headers[existing];
+      headers[key] = value;
+    }
   }
   return headers;
 }
@@ -241,108 +248,195 @@ function openApiSource(options: ExecuteOpenApiOperationOptions): string | undefi
   }
 }
 
-export async function executeOpenApiOperation(options: ExecuteOpenApiOperationOptions): Promise<ToolResult> {
+/** One call's request, ready to send; pages differ only in their URL. */
+interface PreparedRequest {
+  readonly url: string;
+  readonly headers: Record<string, string>;
+  readonly body: string | undefined;
+  /** 0 for a request that is not safe to repeat. */
+  readonly maxRetries: number;
+  /** Lower-cased names of the headers that carry this call's credentials. */
+  readonly credentialHeaders: ReadonlySet<string>;
+}
+
+/** The longest delay a timer holds; a longer one would fire at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/** A 429 or a 5xx: the server may answer the same request later. */
+function isRetryableStatus(status: number): boolean {
+  return status === 429 || status >= 500;
+}
+
+/** The wait before the next attempt; `undefined` when the server asked for longer than the cap. */
+function retryDelay(response: Response | undefined, attempt: number, maxRetryAfterMs: number): number | undefined {
+  const hint = parseRetryAfterMs(response?.headers);
+  if (hint === undefined) return Math.min(250 * 2 ** attempt, 4_000, maxRetryAfterMs);
+  return hint <= Math.min(maxRetryAfterMs, MAX_TIMER_MS) ? hint : undefined;
+}
+
+/** A header-named idempotency key makes any method repeatable; without one only the safe methods are. */
+function isRepeatable(method: string, headers: Record<string, string>): boolean {
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") return true;
+  return Object.entries(headers).some(([name, value]) => name.toLowerCase() === "idempotency-key" && value.trim() !== "");
+}
+
+function redactText(options: ExecuteOpenApiOperationOptions, text: string): string {
+  return options.redactor ? options.redactor.redact(text) : text;
+}
+
+async function prepareRequest(options: ExecuteOpenApiOperationOptions): Promise<PreparedRequest> {
   const { operation, context, limits } = options;
-  await options.policy?.(
-    { operationId: operation.operationId, method: operation.method, path: operation.path, args: options.args },
-    context,
-  );
-  const requestUrl = buildRequestUrl(operation, options.server, options.args);
-  const credential = await options.credentials?.(
-    { operationId: operation.operationId, method: operation.method, path: operation.path },
-    context,
-  );
-  if (credential?.query) {
-    for (const [key, value] of Object.entries(credential.query)) setQueryParam(requestUrl, key, value);
-  }
-  const url = requestUrl.href;
+  const { operationId, method, path, security } = operation;
+  await options.policy?.({ operationId, method, path, security, args: options.args }, context);
+  const url = buildRequestUrl(operation, options.server, options.args);
+  const credential = await options.credentials?.({ operationId, method, path, security }, context);
+  for (const [key, value] of Object.entries(credential?.query ?? {})) setQueryParam(url, key, value);
   const headers = buildHeaders(
     operation,
     options.args,
     credential?.headers,
     options.idempotencyKeyHeader === true ? context.idempotencyKey : undefined,
   );
-  const body = buildBody(operation, options.args, limits.maxBodyBytes);
-  const canRetry =
-    operation.method === "GET" ||
-    operation.method === "HEAD" ||
-    operation.method === "OPTIONS" ||
-    Object.entries(headers).some(([name, value]) => name.toLowerCase() === "idempotency-key" && value.trim() !== "");
-  const maxRetries = canRetry ? limits.maxRetries : 0;
-
-  const fetchPage = async (pageUrl: string): Promise<Response> => {
-    for (let attempt = 0; ; attempt++) {
-      if (attempt > 0) await sleep(Math.min(250 * 2 ** (attempt - 1), 4_000), undefined, { signal: context.signal });
-      let response: Response;
-      try {
-        response = await options.fetchImpl(pageUrl, {
-          method: operation.method,
-          headers,
-          body,
-          signal: context.signal,
-          redirect: "manual",
-        });
-      } catch (error) {
-        if (context.signal?.aborted) throw error;
-        if (attempt < maxRetries) continue;
-        throw new OpenApiToolError("ERR_PRISM_OPENAPI_RETRY_EXHAUSTED", `request failed after ${attempt} retries: ${String(error)}`);
-      }
-      if (response.status < 500 || attempt >= maxRetries) return response;
-      void response.body?.cancel().catch(() => {});
-    }
+  return {
+    url: url.href,
+    headers,
+    body: buildBody(operation, options.args, limits.maxBodyBytes),
+    maxRetries: isRepeatable(method, headers) ? limits.maxRetries : 0,
+    credentialHeaders: new Set(Object.keys(credential?.headers ?? {}).map((name) => name.toLowerCase())),
   };
+}
 
-  if (options.pagination && operation.paginatable) {
-    const { pageParam, pageSizeParam, pageSize, nextPath, itemsPath } = options.pagination;
-    const items: unknown[] = [];
-    let token: string | undefined;
-    let pageCount = 0;
-    for (;;) {
-      pageCount += 1;
-      if (pageCount > limits.maxPages) {
-        throw new OpenApiToolError("ERR_PRISM_OPENAPI_RESPONSE_BOUNDS", "pagination exceeded maxPages");
-      }
-      const pageUrl = new URL(url);
-      if (token !== undefined) setQueryParam(pageUrl, pageParam, token);
-      if (pageSizeParam !== undefined && pageSize !== undefined) setQueryParam(pageUrl, pageSizeParam, String(pageSize));
-      const response = await fetchPage(pageUrl.href);
-      const text = await readBoundedText(response, limits.maxResponseBytes);
-      const safe = options.redactor ? options.redactor.redact(text) : text;
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(safe);
-      } catch {
-        throw new OpenApiToolError("ERR_PRISM_OPENAPI_RESPONSE_BOUNDS", "pagination response is not JSON");
-      }
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-        throw new OpenApiToolError("ERR_PRISM_OPENAPI_RESPONSE_BOUNDS", "pagination response must be a JSON object");
-      }
-      const record = parsed as Record<string, unknown>;
-      const pageItems = pointer(record, itemsPath ?? "items");
-      if (!Array.isArray(pageItems)) {
-        throw new OpenApiToolError("ERR_PRISM_OPENAPI_RESPONSE_BOUNDS", `pagination items path ${itemsPath ?? "items"} is not an array`);
-      }
-      items.push(...pageItems);
-      if (items.length > limits.maxPaginationItems) {
-        throw new OpenApiToolError("ERR_PRISM_OPENAPI_RESPONSE_BOUNDS", "pagination exceeded maxPaginationItems");
-      }
-      const next = nextToken(record, nextPath);
-      if (next === undefined) return result(options, { status: response.status, pageCount, items });
-      token = next;
-    }
+/** One attempt; `undefined` after a transport failure that may be retried. Any other failure throws. */
+async function sendOnce(
+  options: ExecuteOpenApiOperationOptions,
+  request: PreparedRequest,
+  url: string,
+  attempt: number,
+): Promise<Response | undefined> {
+  const { signal } = options.context;
+  try {
+    return await options.fetchImpl(url, {
+      method: options.operation.method,
+      headers: request.headers,
+      body: request.body,
+      signal,
+      redirect: "manual",
+    });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    if (attempt < request.maxRetries) return undefined;
+    const reason = redactText(options, String(error));
+    throw new OpenApiToolError("ERR_PRISM_OPENAPI_RETRY_EXHAUSTED", `request failed after ${attempt} retries: ${reason}`);
   }
+}
 
-  const response = await fetchPage(url);
-  const text = await readBoundedText(response, limits.maxResponseBytes);
-  const safe = options.redactor ? options.redactor.redact(text) : text;
-  const contentType = response.headers.get("content-type") ?? "";
-  let value: unknown = safe;
-  if (/json/i.test(contentType)) {
-    try {
-      value = JSON.parse(safe);
-    } catch {
-      value = safe;
+/**
+ * Sends one request, repeating it up to `maxRetries` times after a transport failure, a 429 or a
+ * 5xx. The last response is returned whatever its status, as is one whose `Retry-After` is over the cap.
+ */
+async function fetchWithRetries(options: ExecuteOpenApiOperationOptions, request: PreparedRequest, url: string): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    const response = await sendOnce(options, request, url, attempt);
+    if (response !== undefined && (!isRetryableStatus(response.status) || attempt >= request.maxRetries)) return response;
+    const delay = retryDelay(response, attempt, options.limits.maxRetryAfterMs);
+    if (response !== undefined) {
+      if (delay === undefined) return response;
+      void response.body?.cancel().catch(ignore("draining a retried response body is best effort"));
     }
+    await sleep(delay, undefined, { signal: options.context.signal });
   }
-  return result(options, { status: response.status, body: value });
+}
+
+/** `status`, the allowed headers, and on a 429 or 5xx the wait the server asked for. */
+function responseFields(options: ExecuteOpenApiOperationOptions, request: PreparedRequest, response: Response): Record<string, unknown> {
+  const headers = readResponseHeaders(response.headers, options.operation.responseHeaders, request.credentialHeaders, (text) =>
+    redactText(options, text),
+  );
+  const retryAfterMs = isRetryableStatus(response.status) ? parseRetryAfterMs(response.headers) : undefined;
+  return {
+    status: response.status,
+    ...(headers === undefined ? {} : { headers }),
+    ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+  };
+}
+
+/** The redacted body: parsed when the response says it is JSON and it parses, else the text. */
+async function readBody(options: ExecuteOpenApiOperationOptions, response: Response): Promise<unknown> {
+  const text = redactText(options, await readBoundedText(response, options.limits.maxResponseBytes));
+  if (!/json/i.test(response.headers.get("content-type") ?? "")) return text;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+/** One page's object and its items; anything else fails the call. */
+async function readPage(
+  options: ExecuteOpenApiOperationOptions,
+  response: Response,
+  itemsPath: string,
+): Promise<{ record: Record<string, unknown>; items: readonly unknown[] }> {
+  const text = redactText(options, await readBoundedText(response, options.limits.maxResponseBytes));
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new OpenApiToolError("ERR_PRISM_OPENAPI_RESPONSE_BOUNDS", "pagination response is not JSON");
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new OpenApiToolError("ERR_PRISM_OPENAPI_RESPONSE_BOUNDS", "pagination response must be a JSON object");
+  }
+  const record = parsed as Record<string, unknown>;
+  const items = pointer(record, itemsPath);
+  if (!Array.isArray(items)) {
+    throw new OpenApiToolError("ERR_PRISM_OPENAPI_RESPONSE_BOUNDS", `pagination items path ${itemsPath} is not an array`);
+  }
+  return { record, items };
+}
+
+function pageUrl(request: PreparedRequest, pagination: OpenApiPagination, token: string | undefined): string {
+  const { pageParam, pageSizeParam, pageSize } = pagination;
+  const url = new URL(request.url);
+  if (token !== undefined) setQueryParam(url, pageParam, token);
+  if (pageSizeParam !== undefined && pageSize !== undefined) setQueryParam(url, pageSizeParam, String(pageSize));
+  return url.href;
+}
+
+async function executePaginated(
+  options: ExecuteOpenApiOperationOptions,
+  request: PreparedRequest,
+  pagination: OpenApiPagination,
+): Promise<ToolResult> {
+  const { limits } = options;
+  const items: unknown[] = [];
+  let token: string | undefined;
+  for (let pageCount = 1; pageCount <= limits.maxPages; pageCount++) {
+    const response = await fetchWithRetries(options, request, pageUrl(request, pagination, token));
+    const fields = responseFields(options, request, response);
+    if (isRetryableStatus(response.status)) {
+      // Not a page: the model gets the refusal, and what the earlier pages held.
+      const earlier = pageCount > 1 ? { pageCount: pageCount - 1, items } : {};
+      return result(options, { ...fields, body: await readBody(options, response), ...earlier });
+    }
+    const page = await readPage(options, response, pagination.itemsPath ?? "items");
+    items.push(...page.items);
+    if (items.length > limits.maxPaginationItems) {
+      throw new OpenApiToolError("ERR_PRISM_OPENAPI_RESPONSE_BOUNDS", "pagination exceeded maxPaginationItems");
+    }
+    token = nextToken(page.record, pagination.nextPath);
+    if (token === undefined) return result(options, { ...fields, pageCount, items });
+  }
+  throw new OpenApiToolError("ERR_PRISM_OPENAPI_RESPONSE_BOUNDS", "pagination exceeded maxPages");
+}
+
+/**
+ * Runs one operation. The value is `{ status, headers?, retryAfterMs?, body }`, or with pagination
+ * `{ status, headers?, pageCount, items }` from every page and the last page's headers.
+ */
+export async function executeOpenApiOperation(options: ExecuteOpenApiOperationOptions): Promise<ToolResult> {
+  const request = await prepareRequest(options);
+  if (options.pagination && options.operation.paginatable) return executePaginated(options, request, options.pagination);
+  const response = await fetchWithRetries(options, request, request.url);
+  return result(options, { ...responseFields(options, request, response), body: await readBody(options, response) });
 }

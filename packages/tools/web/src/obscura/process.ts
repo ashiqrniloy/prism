@@ -2,6 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { statSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { ignore, utf8ByteLength } from "@arnilo/prism/util";
 import { ObscuraError } from "./errors.js";
 import { type ObscuraProcessLimits, resolveObscuraProcessLimits } from "./limits.js";
 import type { ObscuraCloseOptions, ObscuraExit, ObscuraProcessOptions, OwnedObscuraProcess } from "./types.js";
@@ -37,10 +38,6 @@ export function resolveObscuraCommand(name: string): string | undefined {
   return undefined;
 }
 
-function byteLength(value: string): number {
-  return Buffer.byteLength(value, "utf8");
-}
-
 /** Fail-closed config validation: no NUL bytes, bounded sizes, no implicit insecure flags. */
 export function validateObscuraCommand(options: ObscuraProcessOptions, limits: ObscuraProcessLimits): void {
   if (!options.command || options.command.includes("\0") || !isAbsolute(options.command) || options.command.length > 4096) {
@@ -55,7 +52,7 @@ export function validateObscuraCommand(options: ObscuraProcessOptions, limits: O
     if (typeof arg !== "string" || arg.includes("\0")) {
       throw new ObscuraError("ERR_OBSCURA_INPUT", "argv entries must be NUL-free strings");
     }
-    argvBytes += byteLength(arg);
+    argvBytes += utf8ByteLength(arg);
   }
   if (argvBytes > limits.maxArgvBytes) {
     throw new ObscuraError("ERR_OBSCURA_LIMIT", "argv exceeds byte cap");
@@ -82,7 +79,7 @@ export function validateObscuraCommand(options: ObscuraProcessOptions, limits: O
     throw new ObscuraError("ERR_OBSCURA_LIMIT", `env exceeds ${limits.maxEnvEntries} entries`);
   }
   for (const [key, value] of entries) {
-    if (!ENV_KEY_PATTERN.test(key) || key.includes("\0") || value.includes("\0") || byteLength(value) > limits.maxEnvValueBytes) {
+    if (!ENV_KEY_PATTERN.test(key) || key.includes("\0") || value.includes("\0") || utf8ByteLength(value) > limits.maxEnvValueBytes) {
       throw new ObscuraError("ERR_OBSCURA_INPUT", `invalid environment entry ${JSON.stringify(key)}`);
     }
   }
@@ -116,8 +113,8 @@ function killTree(child: ChildProcess, sig: NodeJS.Signals, groupKill: boolean):
   }
   try {
     child.kill(sig);
-  } catch {
-    // already exited
+  } catch (error) {
+    ignore("the obscura child may already have exited")(error);
   }
 }
 

@@ -1,36 +1,19 @@
 /**
  * Internal I/O helpers shared by the web adapters (not re-exported from the package entry).
  */
+
+import { ignore } from "@arnilo/prism/util";
 import { WebToolError } from "./transport.js";
 
-/** Waits `ms`, or rejects with the signal's reason as soon as it aborts. */
-export function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    try {
-      signal.throwIfAborted();
-    } catch (error) {
-      reject(error);
-      return;
-    }
-    const cleanup = () => signal.removeEventListener("abort", abort);
-    const timer = setTimeout(() => {
-      cleanup();
-      resolve();
-    }, ms);
-    const abort = () => {
-      clearTimeout(timer);
-      cleanup();
-      reject(signal.reason);
-    };
-    signal.addEventListener("abort", abort, { once: true });
-  });
-}
-
-/** Reads at most `maxBytes` from a body; a larger body is cancelled and fails instead of filling memory. */
+/**
+ * Reads at most `maxBytes` from a body; a larger body is cancelled and fails instead of filling memory. With `cut` its first
+ * `maxBytes` are returned instead.
+ */
 export async function readBoundedBytes(
   body: ReadableStream<Uint8Array> | null,
   maxBytes: number,
   signal: AbortSignal,
+  cut = false,
 ): Promise<Uint8Array> {
   if (body === null) return new Uint8Array();
   const reader = body.getReader();
@@ -43,7 +26,8 @@ export async function readBoundedBytes(
       if (done) break;
       total += value.byteLength;
       if (total > maxBytes) {
-        await reader.cancel().catch(() => undefined);
+        await reader.cancel().catch(ignore("cancelling an over-limit body is best effort; the limit decides the outcome"));
+        if (cut) return concatBytes([...chunks, value.subarray(0, value.byteLength - (total - maxBytes))], maxBytes);
         throw new WebToolError("ERR_PRISM_WEB_LIMIT", `web response exceeds ${maxBytes} bytes`);
       }
       chunks.push(value);

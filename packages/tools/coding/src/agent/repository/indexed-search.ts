@@ -9,6 +9,7 @@
  * bounded, and labeled `untrusted_index` on the result.
  */
 import { isAbsolute, join, resolve } from "node:path";
+import { clipUtf8 } from "@arnilo/prism/util";
 import {
   DEFAULT_MAX_INDEX_QUERY_TIMEOUT_MS,
   DEFAULT_MAX_INDEX_SNIPPET_BYTES,
@@ -195,19 +196,6 @@ function assertBoundedRevision(value: string): string {
   return value;
 }
 
-function truncateUtf8(value: string, maxBytes: number): string {
-  if (Buffer.byteLength(value, "utf8") <= maxBytes) return value;
-  let end = 0;
-  let bytes = 0;
-  for (const char of value) {
-    const size = Buffer.byteLength(char, "utf8");
-    if (bytes + size > maxBytes) break;
-    bytes += size;
-    end += char.length;
-  }
-  return value.slice(0, end);
-}
-
 function isFresh(status: RepositoryIndexStatus, staleMaxAgeMs: number, requireSourceRevision: boolean): IndexError | null {
   switch (status.state) {
     case "failed":
@@ -279,7 +267,7 @@ export function createIndexedRepositoryOperations(
     if (typeof hit.score !== "number" || !Number.isFinite(hit.score) || hit.score < 0 || hit.score > 1) {
       throw new IndexError("ERR_PRISM_INDEX_UNTRUSTED", "index reported an invalid score");
     }
-    const snippet = typeof hit.snippet === "string" ? truncateUtf8(hit.snippet, resolved.maxSnippetBytes) : "";
+    const snippet = typeof hit.snippet === "string" ? clipUtf8(hit.snippet, resolved.maxSnippetBytes) : "";
     return {
       path,
       line: 0,

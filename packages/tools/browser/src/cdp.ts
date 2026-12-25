@@ -2,10 +2,12 @@
  * Chrome DevTools Protocol session layer (0.1.4, plan 016 Task 4).
  * Rides playwright-core's existing CDP transport (context.newCDPSession(page)) —
  * zero new dependencies, host-installed Chromium only; Prism never
- * downloads a browser. Domain allowlist: Runtime, Network, Emulation.
+ * downloads a browser. Domain allowlist: Runtime, Network, Emulation, and Page for
+ * screenshots and the navigation history.
  * No cookies/tracing/IndexedDB/worker-attach domains in 0.1.4.
  */
 import { Buffer } from "node:buffer";
+import { ignore } from "@arnilo/prism/util";
 import { BrowserError, foreignErrorText } from "./errors.js";
 import type { RedirectHopInput } from "./network.js";
 import type { BrowserCdpOptions, PlaywrightBrowser, PlaywrightBrowserContext, PlaywrightCdpSession, PlaywrightPage } from "./types.js";
@@ -91,7 +93,7 @@ export async function installFetchHopGuard(
   }
   return () => {
     session.off?.("Fetch.requestPaused", onPaused);
-    void session.send("Fetch.disable").catch(() => undefined);
+    void session.send("Fetch.disable").catch(ignore("fetch interception teardown: the cdp session may already be detached"));
   };
 }
 
@@ -132,12 +134,13 @@ async function handlePaused(
 
 /**
  * Prepended to every worker script (dedicated, module and shared workers, and their static imports):
- * `routeWebSocket` never sees a socket a worker opens (plan 250 Task 1 (c)), so workers get no WebSocket.
+ * `routeWebSocket` never sees a socket a worker opens (plan 250 Task 1 (c)), so workers get no WebSocket,
+ * and no WebTransport either, which no route sees at all.
  * One line, so the script's own line numbers are unchanged.
  */
 export const WORKER_WEBSOCKET_SHIM =
   '(()=>{const b=function WebSocket(){throw new DOMException("WebSocket is blocked in workers by browser policy","SecurityError")};' +
-  'for(const n of["WebSocket","WebSocketStream"])try{Object.defineProperty(self,n,{value:b,writable:false,configurable:false})}catch{}})();';
+  'for(const n of["WebSocket","WebSocketStream","WebTransport"])try{Object.defineProperty(self,n,{value:b,writable:false,configurable:false})}catch{}})();';
 
 /** Largest worker script the shim rewrites; a larger candidate is refused (it is read whole over CDP). */
 const MAX_SHIMMED_SCRIPT_BYTES = 32 * 1024 * 1024;

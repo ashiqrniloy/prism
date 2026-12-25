@@ -47,12 +47,18 @@ function sendTool(spawned: string[][]) {
 }
 
 /** Free-text model arguments per op; enumerated arguments carry a valid value and are left out of the check. */
-const M365_CASES: Record<Exclude<Microsoft365Op, "version" | "file.get">, { free: string[]; fixed?: JsonObject }> = {
+const M365_CASES: Record<
+  Exclude<Microsoft365Op, "version" | "file.get" | "mail.attachment.get" | "mail.reply" | "calendar.update">,
+  { free: string[]; fixed?: JsonObject }
+> = {
   "mail.list": { free: ["folderId", "userName"] },
   "mail.get": { free: ["id", "userId"] },
   "mail.send": { free: ["to", "subject", "bodyContents", "cc", "bcc"], fixed: { bodyContentType: "HTML" } },
   "calendar.list": { free: ["calendarId", "userName", "startDateTime", "endDateTime"] },
-  "calendar.add": { free: ["subject", "start", "end", "calendarName"] },
+  "calendar.add": { free: ["subject", "calendarName"], fixed: { start: "2026-10-01T07:00:00Z", end: "2026-10-01T08:00:00Z" } },
+  "calendar.delete": { free: ["eventId"] },
+  "mail.search": { free: ["query"] },
+  "file.search": { free: ["query"] },
   "file.list": { free: ["webUrl", "folderUrl"] },
   "file.add": { free: ["folderUrl", "filePath", "siteUrl"] },
   "file.copy": { free: ["webUrl", "sourceUrl", "targetUrl"] },
@@ -65,12 +71,20 @@ const M365_CASES: Record<Exclude<Microsoft365Op, "version" | "file.get">, { free
   "planner.complete": { free: ["id"] },
 };
 
+/** Arguments the CLI names differently. */
+const M365_OPTION_NAMES: Readonly<Record<string, string>> = { eventId: "id", query: "queryText" };
+
 const GWS_CASES: Partial<Record<GoogleWorkspaceOp, { free: string[]; fixed?: JsonObject }>> = {
   "mail.list": { free: ["q", "userId"] },
   "mail.get": { free: ["id", "userId"] },
   "mail.send": { free: ["to", "subject", "body", "cc", "bcc", "from"] },
   "calendar.list": { free: ["calendarId", "timeMin", "timeMax"] },
-  "calendar.add": { free: ["summary", "start", "end", "calendarId"] },
+  "mail.search": { free: ["query"] },
+  "mail.attachment.get": { free: ["messageId"] },
+  "mail.reply": { free: ["to", "subject", "body", "threadId"] },
+  "calendar.add": { free: ["summary", "calendarId"], fixed: { start: "2026-10-01T07:00:00Z", end: "2026-10-01T08:00:00Z" } },
+  "calendar.update": { free: ["eventId", "summary", "calendarId"], fixed: { start: "2026-10-01T07:00:00Z", end: "2026-10-01T08:00:00Z" } },
+  "calendar.delete": { free: ["eventId", "calendarId"] },
   "file.list": { free: ["q"] },
   "file.add": { free: ["name", "parentId", "filePath"] },
   "file.share": { free: ["fileId", "emailAddress"], fixed: { type: "user", role: "writer" } },
@@ -83,7 +97,9 @@ const GWS_CASES: Partial<Record<GoogleWorkspaceOp, { free: string[]; fixed?: Jso
 };
 
 function dashArgs(free: readonly string[], fixed: JsonObject = {}): JsonObject {
-  return { ...Object.fromEntries(free.map((key) => [key, `--evil-${key}=/home/agent/.ssh/id_rsa`])), ...fixed };
+  // An id with a path character is refused, so an id's dangerous value names a file without one.
+  const value = (key: string) => (/(^i|I)d$/.test(key) ? `--evil-${key}=id_rsa` : `--evil-${key}=/home/agent/.ssh/id_rsa`);
+  return { ...Object.fromEntries(free.map((key) => [key, value(key)])), ...fixed };
 }
 
 describe("CLI argv carries model values as values", () => {
@@ -130,6 +146,41 @@ describe("CLI argv carries model values as values", () => {
     );
   });
 
+  it("a value the m365 CLI would replace by a file or the user's name starts no process", async () => {
+    const mail = { to: "a@example.com", subject: "s", bodyContents: "b" };
+    for (const [field, value] of [
+      ["bodyContents", "@/home/agent/.ssh/id_rsa"],
+      ["subject", "@notes.txt"],
+      ["bodyContents", " @meUserName "],
+      ["subject", "\t@meid"],
+    ] as const) {
+      const spawned: string[][] = [];
+      await assert.rejects(async () => sendTool(spawned).execute({ ...mail, [field]: value }, ctx), {
+        code: "ERR_PRISM_WORK_INPUT",
+        message: new RegExp(`^${field} must not start with "@"`),
+      });
+      assert.deepEqual(spawned, []);
+    }
+    for (const [op, { free, fixed }] of Object.entries(M365_CASES)) {
+      for (const key of free) {
+        const args = { ...dashArgs(free, fixed), [key]: "@secret" };
+        assert.throws(() => buildMicrosoft365Argv(op as Microsoft365Op, args), { code: "ERR_PRISM_WORK_INPUT" }, `${op}: ${key}`);
+      }
+    }
+  });
+
+  it("a quoted value keeps its quotes, and a quoted file reference stays text", () => {
+    // The CLI's option parser removes one pair of quotes around a whole value before it looks for "@".
+    const seen = (value: string) =>
+      buildMicrosoft365Argv("mail.send", { to: "a@example.com", subject: "s", bodyContents: value })
+        .find((token) => token.startsWith("--bodyContents="))
+        ?.slice("--bodyContents=".length)
+        .replace(/^(["'])([\s\S]*)\1$/, "$2");
+    for (const value of ['"Yes."', "'Yes.'", '"@/home/agent/.ssh/id_rsa"', '""', '"', '"a" and "b"', 'He said "yes"', "plain"]) {
+      assert.equal(seen(value), value);
+    }
+  });
+
   it("model_values_are_single_name_value_tokens", () => {
     // m365: every model value is one `--name=value` token, even when it looks like an option.
     for (const [op, { free, fixed }] of Object.entries(M365_CASES)) {
@@ -138,7 +189,8 @@ describe("CLI argv carries model values as values", () => {
       for (const key of free) {
         const value = args[key] as string;
         assert.ok(!argv.includes(value), `${op}: ${key} is not its own token`);
-        assert.ok(argv.includes(`--${key}=${value}`), `${op}: ${key} is sent as --${key}=value`);
+        const name = M365_OPTION_NAMES[key] ?? key;
+        assert.ok(argv.includes(`--${name}=${value}`), `${op}: ${key} is sent as --${name}=value`);
       }
       for (const token of argv) assert.ok(!token.startsWith("--evil-"), `${op}: no model value is an option`);
     }

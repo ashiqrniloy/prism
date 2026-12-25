@@ -7,6 +7,7 @@ import { mkdir, open, rm } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { ignore } from "@arnilo/prism/util";
 import { BrowserError, foreignErrorText } from "./errors.js";
 import type { ResolvedBrowserLimits } from "./limits.js";
 import type { PlaywrightDownload } from "./types.js";
@@ -157,8 +158,8 @@ export async function quarantineDownload(
   } catch (error) {
     try {
       await download.cancel?.();
-    } catch {
-      /* ignore */
+    } catch (error) {
+      ignore("cancelling a refused download is best effort; the reservation error is rethrown")(error);
     }
     throw error;
   }
@@ -239,11 +240,11 @@ export async function quarantineDownload(
     }
   } catch (error) {
     slot.release();
-    await rm(quarantinePath, { force: true }).catch(() => undefined);
+    await rm(quarantinePath, { force: true }).catch(ignore("quarantine file cleanup is best effort; the original error is rethrown"));
     try {
       await download.cancel?.();
-    } catch {
-      /* ignore */
+    } catch (error) {
+      ignore("cancelling a failed download is best effort; the original error is rethrown")(error);
     }
     if (error instanceof BrowserError) throw error;
     throw new BrowserError("ERR_PRISM_BROWSER_ARTIFACT", "download quarantine failed", foreignErrorText(error));
@@ -290,7 +291,9 @@ export async function releaseDownload(
 export async function cleanupDownloads(budget: DownloadBudget): Promise<void> {
   for (const item of budget.items.values()) {
     if (item.released) continue;
-    await rm(item.quarantinePath, { force: true }).catch(() => undefined);
+    await rm(item.quarantinePath, { force: true }).catch(
+      ignore("quarantine cleanup at release is best effort; a missing file is already clean"),
+    );
   }
   budget.items.clear();
   budget.count = 0;

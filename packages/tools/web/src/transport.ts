@@ -1,6 +1,7 @@
 import { type JsonValue, redactSecrets } from "@arnilo/prism";
 import { isLoopbackHostname } from "@arnilo/prism/net";
-import { abortableSleep, readBoundedBytes } from "./io.js";
+import { delay } from "@arnilo/prism/util";
+import { readBoundedBytes } from "./io.js";
 import { resolveWebLimits } from "./limits.js";
 import type { ResolvedWebLimits, WebAdapterOptions, WebProvider, WebProviderMetadata } from "./types.js";
 
@@ -106,7 +107,7 @@ export function createWebTransport(
     active--;
     waiters.shift()?.();
   };
-  const sleep = options.sleep ?? abortableSleep;
+  const sleep = options.sleep ?? delay;
   const fetcher = options.fetch ?? globalThis.fetch;
   return {
     limits,

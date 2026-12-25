@@ -25,22 +25,30 @@ prism add @arnilo/prism-tools/coding
 | --- | --- | --- | --- |
 | `root` | `string` | none (required) | The workspace root every file tool resolves against. Missing `root` fails the package load with a field-naming error. Host or user scope only. |
 | `roots` | `string[]` | `[]` | Extra roots reported by the `coding.targets` service alongside `root`. Host or user scope only. |
-| `readOnly` | `boolean` | `false` | Registers only `read`, `grep`, and `glob`. Host or user scope only. |
-| `requireReadBeforeWrite` | `boolean` | `false` | `write` and `edit` refuse a path the session has not `read` (`Refusing write to <path>: not read in this session…`) unless the call passes `force: true`; a new file needs `force` too. The schemas gain `force` only when this is set. Each session keeps its own read set, dropped on `session.closed`. |
+| `readOnly` | `boolean` | `false` | Registers only `read`, `grep`, `glob` and `repo_map`, plus `diagnostics` and `code_nav` when `language.servers` is set. Host or user scope only. |
+| `requireReadBeforeWrite` | `boolean` | `false` | `write`, `edit`, `notebook_edit` and `apply_patch` (each modified or deleted file) refuse a path the session has not `read` (`Refusing write to <path>: not read in this session…`) unless the call passes `force: true`; a new file needs `force` for `write` too. A file the session wrote itself counts as read; a deleted one no longer does. The schemas gain `force` only when this or `staleWrites` is set. Each session keeps its own record of the last 4,096 paths, dropped on `session.closed`. |
+| `staleWrites` | `"refuse"` \| `"off"` | `"off"` | With `"refuse"`, the same tools refuse a file whose size or modification time differs from when the session last read or wrote it, unless the call passes `force: true`. See [Stale writes](#stale-writes). |
+| `read.documents.pdf` | `boolean` | `false` | `read` returns the text of a PDF. Needs the optional `pdf-parse` peer; without it an info note says so and PDFs read as before. See [PDFs and notebooks](#pdfs-and-notebooks). |
+| `read.documents.maxInputBytes` | integer ≥ 1 | 33,554,432 (32 MiB) | Largest PDF read. |
 | `shell.enabled` | `boolean` | `true` | When `false`, `shell` is not registered and the effect-classified `delete`/`move` substitutes take its place. |
 | `shell.timeoutMs` | `number` | tool default (600 s) | Default wall timeout for `shell`, converted to the tool's seconds option. |
 | `shell.path` | `string` | resolved (see [Which shell runs commands](#which-shell-runs-commands)) | The shell `shell` and background processes run in. Must be an executable file, or the load fails with `prism-tools-coding: invalid shell.path`. Host-authored only; never taken from a tool argument. |
 | `shell.background.maxProcesses` | `number` | `4` | Live background processes per session. At the cap, `shell({ background: true })` fails until one is killed with `shell_output({ id, kill: true })`. |
-| `repository` | `object` | tool defaults | Shared repository limits for `grep` and `glob`: `maxDepth`, `maxEntries`, `maxFiles`, `maxResults`, `maxConcurrency`, `maxScanBytes`, `maxFileBytes`, `maxMatches`, `maxPatternBytes`, `maxLineBytes`, `maxContextLines`, `maxTimeMs`, and `exclude`, plus `ripgrep` (`"auto"` default, or `"off"`): the host `grep` engine (see [Search engines](#search-engines)). `maxConcurrency` (default 8) bounds the files the JS search reads at once. |
-| `sandbox` | `"none"` \| `"native"` \| `"docker"` \| `"e2b"` | `"none"` | Shell and file-operation backend. `native` builds the in-repo `unshare` backend; `e2b` builds with the key from `e2b.apiKey` through a dynamic `import()` of the optional peer; `docker` needs a host-provided digest-pinned image and runner. A backend that cannot be built notes a warning and withholds `shell` — it never throws and never runs an unsandboxed shell. Host or user scope only. |
+| `repository` | `object` | tool defaults | Shared repository limits for `grep`, `glob` and `repo_map`: `maxDepth`, `maxEntries`, `maxFiles`, `maxResults`, `maxConcurrency`, `maxScanBytes`, `maxFileBytes`, `maxMatches`, `maxPatternBytes`, `maxLineBytes`, `maxContextLines`, `maxTimeMs`, and `exclude`, plus `ripgrep` (`"auto"` default, or `"off"`): the host `grep` engine (see [Search engines](#search-engines)). `maxConcurrency` (default 8) bounds the files the JS search reads at once. |
+| `sandbox` | `"none"` \| `"local"` \| `"native"` \| `"docker"` \| `"e2b"` | `"none"` | Shell and file-operation backend. `local` isolates commands and shares the host file tools. `native` builds the in-repo `unshare` backend; `e2b` builds with the key from `e2b.apiKey` through a dynamic `import()` of the optional peer; `docker` uses a digest-pinned image from the [Docker configuration](#hosted-sandboxes). A backend that cannot be built notes a warning and withholds `shell`. Invalid local path grants fail configuration. Host or user scope only. |
+| `docker` | `{ image, executable?, user?, network?, onClose?, exportDir? }` | no image, discard on close | Host or user scope only. Requires a local digest-pinned image. JSON permits only `network: "none"`. |
+| `local` | `{ engine?, executable?, network?, readPaths?, writePaths? }` | auto engine, no network | [Local filesystem sandbox](#local-filesystem-sandbox). Host or user scope only. |
 | `guard` | `"auto"` \| `"off"` | `"auto"` | With `"auto"`, no filesystem isolation (`"none"` or `"native"`), and no package providing the `tool-policy` service, `shell` asks through `tool.call` before each command (a `host.ui` confirm, or a suspension when no UI answers). `@arnilo/prism-extensions/approval` and `governance` provide `tool-policy`, so loading either hands the decision to it, whatever the package order. `"off"` adds no ask; it is an explicit host decision and shows in `inspect()`. Host or user scope only. |
 | `commandRules` | `{ match, decision, reason? }[]` | `[]` | Command rules for `shell` (max 256). `decision` is `allow`, `deny`, or `requireApproval`. Rules match the raw line and each simple command's lexed words (see [Enterprise deployment](#enterprise-deployment), item 3). Every matching rule is considered and the strictest wins: `deny`, then `requireApproval` (asks, even under `approval({ mode: "auto" })`), then `allow` (removes the guard's ask only when every simple command matched one), whatever the order. `match` written as `/pattern/` or `/pattern/i` is a regular expression compiled at setup (max 512 characters, no nested quantifiers such as `(a+)+`; an invalid one fails the load naming `commandRules[i]`); any other string is a substring. The built-in denies run first and no rule overrides them. Host or user scope only. |
 | `protectedPaths` | `{ read?, write? }` | shipped lists (below) | Entries added to the shipped protected-path lists (max 128 per list). An entry is a pattern string (decision `ask`) or `{ pattern, decision?: "ask" \| "deny" }`. The defaults cannot be removed, and `guard: "off"` or a policy package does not turn them off. See [Protected paths](#protected-paths). Host or user scope only. |
 | `egress` | `{ allow?, presets? }` | none | Egress allow-list for sandboxed shells, validated with `createEgressPolicy`. Without a sandbox backend it has no effect and notes a warning. Host or user scope only. |
 | `git.enabled` | `boolean` | `true` | When `false`, no `git_*` tool is registered. |
+| `checkpoints` | object | enabled, 256 MiB per session | Host or user scope only. See [Checkpoints and rewind](#checkpoints-and-rewind). |
 | `git.commitIdentity` | `{ name, email }` | — | The author `git_commit` and workspace worktree commits use (each 1–256 characters, no newline or NUL). Without it the repository's `user.name`/`user.email` is used, else the user's global ones; with none, `git_commit` is not registered. |
-| `language.servers` | server map | none | Language servers behind the opt-in `diagnostics` tool: name → `{ command, args?, languages, env? }`, where `languages` are LSP language ids (`typescript`, `typescriptreact`, `python`, …) and the package maps file extension → language. No servers means no `diagnostics` tool and no server process. The whole `language` key is host or user scope only. |
-| `checks` | named-check map | none | Registers `coding_check` only when at least one check is configured. Each value is `{ file, args, cwd?, env?, timeoutMs? }`. Host or user scope only. |
+| `language.servers` | server map | none | Language servers behind the opt-in `diagnostics`, `code_nav` and `rename_symbol` tools: name → `{ command, args?, languages, env? }`, where `languages` are LSP language ids (`typescript`, `typescriptreact`, `python`, …) and the package maps file extension → language. No servers means none of these tools and no server process. The whole `language` key is host or user scope only. See [Language servers](#language-servers). |
+| `language.diagnosticsOnEdit` | `boolean` | `true` | `write`, `edit`, `apply_patch` and `rename_symbol` results end with the diagnostics the change added and resolved. No effect without servers. |
+| `language.deltaSettleMs` | integer 1–5,000 | `500` | The longest one call waits for those diagnostics. |
+| `checks` | named-check map | none | Registers `coding_check` only when at least one check is configured. Each value is `{ file, args, cwd?, env?, timeoutMs?, report? }`. A relative `cwd` resolves against `root`, or against the session's worktree. `report` is `{ format, path? }`; see [Check reports](#check-reports). Host or user scope only. |
 | `todo.enabled` | `boolean` | `true` | When `false`, `todo_write` is not registered. |
 | `todo.continueOnOpen` | `boolean` | `true` | When `false`, `todo_write` stays and the `run.end` continuation is not registered. |
 | `principal.id` | `string` | none | Durable-effect tools fail closed without a host principal. When set, a different `ctx.principal.id` fails closed. |
@@ -54,18 +62,72 @@ prism add @arnilo/prism-tools/coding
 | `workspace.maxWorktrees` | `number` | `4` | Maximum active worktrees the service creates. |
 | `workspace.diff.maxFiles` | `number` | `200` | Maximum files `workspace.diff` lists. |
 | `workspace.diff.maxBytes` | `number` | `1 MiB` | Maximum bytes of one file's `diff` text; a larger file is listed with no `diff`. |
-| `ceilings` | `object` | below | Host-only ceilings on values the model passes as tool arguments: `searchMatches` (10,000), `searchContextLines` (20), `repoResults` (10,000), `repoDepth` (128), `shellTimeoutSeconds` (3,600), `backgroundWaitSeconds` (60), `recursiveDeleteEntries` (100,000). A larger argument is refused; the model never raises one. Code: `createCodingTools(cwd, { ceilings })`. Host or user scope only. |
+| `ceilings` | `object` | below | Host-only ceilings on values the model passes as tool arguments: `searchMatches` (10,000), `searchContextLines` (20), `repoResults` (10,000), `repoDepth` (128), `shellTimeoutSeconds` (3,600), `backgroundWaitSeconds` (60), `recursiveDeleteEntries` (100,000), `patchFiles` (64), `repoMapFiles` (4,000), `repoMapBytes` (262,144, at least 256). A larger argument is refused; the model never raises one. Code: `createCodingTools(cwd, { ceilings })`. Host or user scope only. |
 
 An unknown key fails `createAgent` with the kernel's config error naming the key.
 
+### Local filesystem sandbox
+
+```json
+{
+  "root": "/srv/app",
+  "sandbox": "local",
+  "local": { "readPaths": ["/home/me/.bun"], "writePaths": ["/home/me/.cache/bun"] }
+}
+```
+
+This isolates commands the model runs through `shell`, including background commands. Trusted package code still runs in the host process.
+The default `engine: "auto"` selects `"bubblewrap"` on Linux (searching absolute PATH entries for `bwrap`) or `"seatbelt"` on macOS (`/usr/bin/sandbox-exec`).
+Set `executable` to an absolute path to override the binary. Linux `"landlock"` requires an explicit, trusted landrun-compatible helper.
+A missing engine or failed preflight leaves a warning and no shell. There is no fallback.
+
+Commands can read system files, skill directories and `readPaths`, and write in the coding roots, `writePaths` and temporary storage.
+`HOME` points to the primary root. Grant individual toolchain directories under your home as needed.
+Each list accepts up to 64 existing absolute paths without `..`. Prism resolves symlinks and rejects the filesystem root, your home and its ancestors.
+The default `network: "none"` requests isolation. `"host"` permits host networking.
+The automatic shell guard skips its confirmation because the backend reports filesystem isolation. Command rules and policy packages still apply.
+File tools use host containment and see shell writes immediately. See [security and engine limits](../../../docs/coding-security.md#local-filesystem-sandbox).
+
+## Hosted sandboxes
+
+For Docker, make the image available locally first. Replace the example digest with the image’s actual digest.
+
+```json
+{
+  "root": "/srv/app",
+  "sandbox": "docker",
+  "docker": {
+    "image": "ghcr.io/acme/dev@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "user": "1001:1001",
+    "onClose": "export",
+    "exportDir": "/var/lib/prism/exports"
+  }
+}
+```
+
+`executable` defaults to `docker`. Give an absolute path or a Docker-compatible binary name such as
+`podman`. Lookup searches only absolute entries on `PATH`. The default user is the process’s numeric
+`uid:gid`. If either is zero, supply an explicit non-root pair. Invalid users and unpinned images fail
+setup. Without a Docker block, setup warns about `docker.image` and withholds `shell`.
+
+Each agent imports the read-only source once into a temporary `/workspace`. By default
+(`onClose: "discard"`), setup warns that disposal loses the edits. With `"export"`, disposal writes
+a bounded `<container-id>.tar` and matching `.json` metadata to an absolute host directory outside
+`root` and all extra `roots`. Use a host-controlled directory on a filesystem supporting hard links.
+Check for both files before using the export. Prism never applies the archive to your checkout.
+See [Docker sandbox inputs](../../../docs/coding-security.md#docker-sandbox-inputs) for the library options.
+
 ## What it changes
 
-Registers thirteen tools into the agent's tool registry (plus `diagnostics` when `language.servers` is configured), each with a declared `effects` annotation:
+Registers sixteen tools into the agent's tool registry (plus `diagnostics`, `code_nav` and `rename_symbol` when `language.servers` is configured and the sandbox is not Docker or E2B), each with a declared `effects` annotation:
 
 | tool | effects | notes |
 | --- | --- | --- |
-| `read`, `grep`, `glob`, `diagnostics` | `["read"]` | observation only; never mutate the workspace |
+| `read`, `grep`, `glob`, `repo_map`, `diagnostics`, `code_nav` | `["read"]` | observation only; never mutate the workspace |
 | `write`, `edit` | `["write"]` | durable local mutation, classified for recovery |
+| `apply_patch` | `["write"]` | one unified diff over several files, all or none |
+| `notebook_edit` | `["write"]` | one cell of a Jupyter notebook |
+| `rename_symbol` | `["write"]` | only with `language.servers` |
 | `delete`, `move` | `["write"]` | only when `shell` is not registered (`shell.enabled: false`, or a sandbox backend that withheld the shell) |
 | `shell` | `["execute"]` | `exclusive: true`, so a provider turn containing it dispatches sequentially Host or user scope only. |
 | `shell_output` | `["execute"]` | registered only with `shell`, and only when the backend can start a long-running process |
@@ -81,9 +143,80 @@ The rule is one tool per job: `shell` covers what no dedicated tool does — `gi
 not extra tool schemas. `delete` and `move` exist only for a host with no shell, where their
 effect classification is what recovery clears up after.
 
-The read subset (`readOnly: true`) registers the three read tools only. Git, checks, todo, and `ask_user` stay off in that mode.
+The read subset (`readOnly: true`) registers the read tools only. Git, checks, todo, and `ask_user` stay off in that mode.
 
 The package ships no skill. A `coding-workflow` skill was measured and removed (plan 215 Task 11): on the paired items it changed nothing (the one hazard it targeted, deleting a directory that code still reads, passed in 1 of 9 runs with it and 0 of 9 without), and Qwen never loaded it unprompted. See [the evidence](../../../docs/_evidence/skill-evals/211/v3/coding-workflow.preload.md).
+
+## Editing tools
+
+### Several files at once
+
+`apply_patch { patch }` takes one unified diff: `--- a/x` and `+++ b/x` to modify, `/dev/null` as the old name to add, and as the new name to delete. Every hunk must match the current files exactly. A hunk is taken at its stated line, shifted as the hunk before it was. Otherwise it must fit at exactly one place: if it fits at several, the patch is refused and the error lists the lines. The result says which hunks moved. If one hunk of one file does not fit, nothing is written and the error names the file and the hunk. If a write fails part-way, the files already written get their bytes and mode back, and the error names any that could not be restored. Directories made for a new file stay, and a deleted file that has to be put back loses its hard links.
+
+Refused: renames (use `move`), copies, binary patches, file modes, links, absolute paths, one path used both as a file and as a directory, and more than `ceilings.patchFiles` files, 1 MiB of patch or 8 MiB per file. Names are literal: `~`, `@` and `file://` mean nothing in a patch. Line endings are kept. One call is one checkpoint. A file that could not be put back stays in the checkpoint, so it can still be rewound.
+
+### Stale writes
+
+With `staleWrites: "refuse"`, `write`, `edit`, `notebook_edit` and `apply_patch` compare the file with the session's last read or write of it. If something else changed it, the call writes nothing and answers `Refusing write to <path>: the file changed since you last read it. Read it again.` The model reads the file again, or passes `force: true`. A forced `edit`, `notebook_edit` or `apply_patch` does not count as reading the other change, so the next one is refused again until a `read`.
+
+It is off by default because a formatter or watcher that rewrites files after each edit would cause a refusal on the next edit. The check compares size and modification time, so a change that keeps both is missed. `delete`, `move` and `rename_symbol` are not checked.
+
+### PDFs and notebooks
+
+With `read.documents.pdf`, `read` returns up to 50 KB of a PDF's text, from at most 500 pages, and says so when it stops early. `offset`, `limit` and `findText` do not apply. Each PDF is parsed in a worker thread of the host, even when the file comes from a container, and is stopped on abort or after 30 seconds. **Memory is not bounded:** a PDF under 1 MiB can expand to about 2 GiB, so leave this off where PDFs may be hostile.
+
+`notebook_edit` replaces, inserts or deletes one cell of an nbformat 4 notebook, addressed by `cellId` or by 0-based `index`. The other cells keep their exact bytes. Replacing a code cell clears its outputs. It never runs a cell.
+
+### The repo map
+
+`repo_map { path?, maxFiles?, maxBytes? }` lists files with their top-level declarations (`  function price :12`), without bodies: 400 files and 32 KiB by default. TypeScript, JavaScript, Python, Go, Rust and Java are outlined with a lexical scan. Where a language server is configured, its symbols are used instead. Servers get at most 2 seconds per call, and one that runs out of time is skipped for a minute. Ignored files and paths on the protected read list are left out.
+
+## Language servers
+
+```json
+{
+  "root": ".",
+  "language": {
+    "servers": {
+      "ts": { "command": "typescript-language-server", "args": ["--stdio"], "languages": ["typescript", "typescriptreact"] }
+    }
+  }
+}
+```
+
+- `diagnostics` reports a file's problems.
+- `code_nav { operation }` answers `definition`, `references` and `hover` for a `path`, `line` and `column` (1-based), and `symbols` for a `query`. Locations outside the workspace or in read-protected files are left out and counted. **Hover text is not filtered:** it can quote types or values declared in a protected file. `symbols` takes an optional `path`, a file to open first, which some servers need before they know the project. A server that fails is named, and the others still answer.
+- `rename_symbol { path, line, column, newName }` renames in every file, all or none. Each file the server names goes through the same root and protected-path check as `write`. A file under `deny` or outside the roots refuses the whole rename. So does one that would need approval, because the host cannot be asked half-way.
+
+Servers cover the working directory, not the extra `roots`. They run on the host and cannot see a container's files, so with `sandbox: "docker"` or `"e2b"` none of the three tools is registered. A worktree's servers stop once no open session is bound to it.
+
+After a change to a file a server handles, the result ends with `Diagnostics: +2 new, -1 resolved` and up to 20 new ones. Many servers publish in stages and may still have been working when the file was changed. What cannot be told apart from an older problem is listed under `Diagnostics: N that may be older than this change`. `N no longer reported so far` means the server has not confirmed that they are resolved. Each such call can take up to `language.deltaSettleMs` longer, and with servers that do not repeat an empty result, such as typescript-language-server, a clean edit takes all of it. A slow or failed server never changes the result: the diagnostics are left out, and come with the next change to that file.
+
+## Check reports
+
+With `report`, `coding_check` reads the runner's own report and answers with counts and failures instead of only its raw output:
+
+```json
+{
+  "checks": {
+    "test": {
+      "file": "bun",
+      "args": ["test", "--reporter=junit", "--reporter-outfile=.report.xml"],
+      "report": { "format": "junit", "path": ".report.xml" }
+    }
+  }
+}
+```
+
+| `format` | Read from | Notes |
+| --- | --- | --- |
+| `junit` | `path` | needs the optional `fast-xml-parser` peer |
+| `jest-json` | `path` | Jest `--json --outputFile`, Vitest `--reporter=json --outputFile` |
+| `tap` | stdout | leaf tests only; `# TODO` counts as skipped |
+
+`path` must be relative to the check's `cwd` and inside it. The old report is deleted before the run, so an answer never comes from an earlier one. `metadata.report` holds `total`, `passed`, `failed`, `skipped` and up to 100 `failures` (`suite`, `test`, `file`, `line`, `message`), and the text lists the first 10. A report that is absent, malformed or needs a missing peer sets `metadata.reportError` (`report_missing`, `report_invalid`, `report_unavailable`). The exit code stays the verdict.
+
+A `junit` report is read up to 2 MiB (about 11,000 tests), the others up to 8 MiB; past that the answer is `report_invalid` and the text says why. Only the check's `cwd` contains the report path, not the coding roots, so a check whose `cwd` is outside them has its report deleted and read there. Long messages are cut at whitespace so that no partial token is left, but a secret with spaces or several lines may still show in part.
 
 ## Hard denies and the `coding.targets` service
 
@@ -92,15 +225,17 @@ One `tool.call` decide handler, id `@arnilo/prism-tools/coding:tool.call#hard-de
 
 - any path argument of its own tools that resolves, after realpath and symlink resolution, outside
   `root` ∪ `roots` — except a read-effect call (`read`, `glob`, `grep`, `diagnostics`) may also
-  resolve inside a skill's directory, which is a read-only extra root;
+  resolve inside a skill's directory, which is a read-only extra root. An `apply_patch` call is judged on
+  every path its diff names; one that does not parse is denied
+  (`apply_patch denied: patch could not be parsed`);
 - a `shell` command whose raw line or any simple command matches a configured deny `commandRules` entry (or a built-in deny pattern);
 - a mutating tool when `readOnly` is set — defence against a host that re-adds a tool;
-- `write`, `edit`, `delete` or `move` (either side) on a path with a `.git` segment below its root
+- `write`, `edit`, `apply_patch`, `notebook_edit`, `rename_symbol`, `delete` or `move` (either side) on a path with a `.git` segment below its root
   (`.git/config`, `sub/.git/hooks/x`, a worktree's `.git` file), reason
   `<tool> denied: path is inside a git directory`. Reads stay allowed. This is the `.git/` entry of
   the shipped write list (decision `deny`), so a host cannot remove it.
 
-With a container backend (`sandbox: "e2b"`, or `docker` built by a host) the root is `/workspace`,
+With a container backend (`sandbox: "e2b"` or `sandbox: "docker"`) the root is `/workspace`,
 which exists only inside the container. There the handler checks paths lexically: each argument is
 resolved with `posix.resolve("/workspace", path)` (after the same `~`, `@` and `file://` handling)
 and is inside when it equals the root or starts with `/workspace/`; no host `realpath` runs, and
@@ -113,8 +248,8 @@ keeps the realpath check. A sandbox the package built is closed when the agent i
 
 Inside the roots, some files are reached only after the host is asked. After the containment check,
 the handler matches each path argument's realpath, relative to its root, against two lists:
-`read`, `grep`, `glob` and `diagnostics` check the read list; `write`, `edit`, `delete` and `move`
-(both `from` and `to`) check the write list. A match returns `{ ask: "read of a protected path (.env)" }`
+`read`, `grep`, `glob`, `repo_map`, `diagnostics` and `code_nav` check the read list; `write`, `edit`,
+`apply_patch`, `notebook_edit`, `rename_symbol`, `delete` and `move` (both `from` and `to`) check the write list. A match returns `{ ask: "read of a protected path (.env)" }`
 (or `write of …`); the reason names the list and the pattern, never file content. The strictest
 match wins (`deny` over `ask`). An `ask` outranks an `allow` from `approval` (the `tool.call`
 combination is deny > rewrite > ask), so a protected path asks even under `approval({ mode: "auto" })`;
@@ -169,7 +304,8 @@ grants — loading `@arnilo/prism-extensions/approval` (any mode) or `governance
 that package.
 
 The package also provides the `coding.targets` service:
-`targets(name, args, context?) → { paths, roots } | undefined`. `paths` are absolute; `roots` is
+`targets(name, args, context?) → Promise<{ paths, roots } | undefined>` (a promise since plan 267
+Task 7: `read`'s host path fallbacks probe the filesystem asynchronously). `paths` are absolute; `roots` is
 `root` plus `roots`, and for `read`, `glob`, `grep`, and `diagnostics` also the directory of every
 effective skill that has an absolute `path` (`dirname(skill.path)` from `prism.skills.list()`).
 Unknown tool names return `undefined`. Approval (plan 154 Task 6) reads it instead of parsing tool
@@ -192,6 +328,37 @@ Task 4 — prompting is `@arnilo/prism-extensions/approval`'s job. Command rules
 (`evaluateCommandRules`) and the sandbox adapters stay as named exports. Path containment is the
 kernel's `resolveContainedPath` / `createContainedPathResolver` (`@arnilo/prism`), and `./coding`
 no longer exports `assertPathInsideRoots`, `isPathInside` or `isPathInsideReal` (plan 253 Task 4).
+
+## Checkpoints and rewind
+
+By default, `write`, `edit`, `apply_patch`, `notebook_edit`, `rename_symbol`, `delete` and `move` save each affected file's previous bytes and mode before changing it. A move includes both paths. Each tool call produces one checkpoint. **Shell edits are not captured.** Neither Git operations nor external editors create checkpoints.
+
+### Services provided
+
+A trusted host package can use the session ID from its caller to list checkpoints newest first and undo a call together with all later calls.
+
+```ts
+const history = prism.services.consume<CodingCheckpointService>("coding.checkpoints");
+const [latest] = (await history?.list(sessionId)) ?? [];
+if (history && latest) {
+  const { restored, refused } = await history.rewind(sessionId, latest.checkpointId);
+}
+```
+
+Summaries include the tool, turn, run, root-relative paths and file count. Rewind restores files or deletes files the agent created. It checks each path independently and returns refusals with reasons. If a file changed since the last recorded mutation, inspect it before passing `{ force: true }` as the third argument. Force bypasses the content check only. Root containment and protected paths still apply. Successful restores form one new checkpoint, so the host can undo a rewind.
+
+### Commands
+
+Run `coding:rewind <checkpointId>` in the owning session. The host call is
+`agent.commands.run("coding:rewind", { checkpointId }, { session })`. Only the service accepts force. The model has no rewind tool.
+
+### Storage and cost
+
+Capture costs one pre-image per file per call. Identical bytes share a private blob within a session. Set `checkpoints.enabled: false` to avoid this I/O and disable the service and command. The default directory is a private agent directory under `os.tmpdir()/prism-coding-checkpoints`. A custom `checkpoints.dir` must be absolute and outside every workspace root. Session directories use mode `0700` and files use `0600`.
+
+When stored bytes exceed `checkpoints.maxBytes` (default 256 MiB), the oldest calls expire and an info note reports the count. An expired ID raises `checkpoint_expired`. An unknown ID or one from another session raises `checkpoint_not_found`. The default `keep: "none"` removes history on session close. Use `keep: "session"` to retain it across session handles until agent disposal. History is local to the running agent.
+
+With checkpoints enabled, `git_commit` refuses unrelated dirty paths and leaves the user's stash alone. The standalone Git library still accepts `createCheckpoint`.
 
 ## Workspace service
 
@@ -290,7 +457,7 @@ names, descriptions, and schemas are unchanged, and no tool reads the binding.
   way.
 - With a container backend (`e2b`) the workspace service is not served (an `info` status note says
   why): worktrees are host checkouts and the container's `/workspace` is not on the host.
-- With `sandbox: "native"`, `worktree.create({ sessionId })` fails with
+- With `sandbox: "native"` or `"local"`, `worktree.create({ sessionId })` fails with
   `workspace_sandbox_unsupported`: a routed worktree path is outside the sandbox root. `create`
   without `sessionId` still works, for a human to inspect.
 
@@ -317,7 +484,7 @@ aggregators.
 
 ### Search engines
 
-Host `grep` (`sandbox: "none"`) picks one engine per call and says which in `metadata.engine`:
+Host `grep` (`sandbox: "none"` or `"local"`) picks one engine per call and says which in `metadata.engine`:
 
 - **`rg`.** With `repository.ripgrep: "auto"` (the default) and `rg` on an absolute `PATH` entry at setup, a search of a directory runs one `rg --json` process: argv only, never a shell, the pattern after `--`, `--no-config`, `--no-follow`, `--sort path`, `--max-filesize <maxFileBytes>`, `--max-depth`, `--hidden` only with `includeHidden`, and `--glob !<name>` for each `exclude` name. ripgrep skips files ignored by `.gitignore`, `.ignore` and `.rgignore`, so `target/`, `build/` and `vendor/` cost nothing. The `glob` argument and the protected read list are applied to `rg`'s result paths with the same matcher the JS scan uses. Regex patterns use Rust regex syntax there (no lookaround or backreferences). The match cap, the deadline and abort stop the process; `maxScanBytes` is approximated by the bytes of `rg` output read, and `maxEntries`/`maxFiles` do not apply.
 - **JS scan.** Without `rg` (or with `ripgrep: "off"`), and for a call `rg` cannot run (a pattern it rejects, a file as the start path, an `exclude` name with glob characters, a session spill directory), the JS scan runs. Inside a git work tree it enumerates through `git ls-files --cached --others --exclude-standard`, so ignored paths are excluded; outside one it walks the directory. It reads the first 8 KiB of each file before the rest, so a binary file costs 8 KiB of the scan budget, and reads up to `repository.maxConcurrency` files at once, applying results in walk order. Regex patterns use JavaScript syntax and run in a worker.
@@ -370,6 +537,12 @@ files are deleted after each new spill. The session's directory is removed on `s
 same way but the in-container `read` cannot open it. A host calling `createShellTool` without the
 package keeps a file in `os.tmpdir()` that nothing removes, unless it passes `spillDir` (for example
 `createSessionSpillStore()`).
+
+Spill work stays off the event loop (plan 267 Task 7). The directories are made asynchronously:
+`filePath` names the file at once, and the writer awaits `ready(path)` (optional on a host's own
+`ShellSpillDir`) before creating it. Writes are queued; past 1 MiB queued,
+a chunk is written synchronously, so a command that writes faster than the disk is slowed down rather
+than buffered without bound.
 
 `diagnostics` starts one language-server process per configured server, on the first call that needs
 it, and stops them when the last open session closes (so `agent.dispose()` leaves none running); a
@@ -445,6 +618,7 @@ In enterprise or multi-tenant deployments, executing uncontained shell commands 
 1. **Sandbox Backends (`sandbox`):**
    The default (`"none"`) and `"native"` both give commands access to the host filesystem. When `shell` is registered, setup warns and the default guard asks before each command unless a policy package decides. With `guard: "off"`, the warning says the guard is off.
    - `"docker"`: Runs file operations and shell commands inside a digest-pinned container runner.
+   - `"local"` applies the [local filesystem sandbox](#local-filesystem-sandbox) to shell commands.
    - `"native"`: Uses a Linux network namespace (`unshare`) to block network access. Commands retain the invoking user’s filesystem access.
    - `"e2b"`: Executes operations in isolated cloud microVMs via the optional E2B peer, with the API key from `e2b.apiKey` (a credential ref).
    If a configured backend cannot be initialized, the package fails closed by withholding `shell` and noting a warning.
@@ -472,7 +646,7 @@ In enterprise or multi-tenant deployments, executing uncontained shell commands 
    The built-in deny list (`BUILTIN_DENY_RULES`) runs before any configured rule, on the raw line and on each simple command, so an `allow` rule cannot shadow it and `\rm -rf /` or `s''udo ls` is caught: `sudo`, `doas`, `pkexec`, and `su -c`; `rm` with recursive and force flags in any order aimed at `/`, `~`, `$HOME`, or a top-level system directory (`/etc`, `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64`, `/boot`, `/var`, `/opt`, `/home`, `/root`); a `curl`/`wget` download piped into `sh`, `bash`, `zsh`, `dash`, `ksh`, `fish`, `python`, `perl`, `ruby`, `node`, or `php`, or run through `bash -c "$(curl …)"`, `bash <(curl …)`, or `eval`; `chmod 777` (any leading zeros); `mkfs`; `dd if=` and `dd … of=/dev/…`; and redirections to `/dev/sd*`, `/dev/nvme*`, `/dev/hd*`, `/dev/vd*`, `/dev/xvd*`, or `/dev/mmcblk*`. Rules are a policy for prompts and asks. Without a sandbox they are advisory: a shell command can always be spelled another way. The sandbox is the control.
 
 4. **Network Egress Rules (`egress`):**
-   When using a sandbox backend (`"docker"` or `"native"`), configure egress policies (`allow` rules and preset bundles) to restrict outbound network access from sandboxed shells:
+   For hosts that provide a networked sandbox, configure egress policies (`allow` rules and preset bundles) to restrict outbound network access from sandboxed shells:
    ```jsonc
    "egress": {
      "allow": [{ "host": "github.com", "port": 443, "protocol": "https" }],
@@ -529,7 +703,7 @@ In enterprise or multi-tenant deployments, executing uncontained shell commands 
 - A durable tool (`write`, `edit`, `delete`, `move`, and the mutating Git tools) needs an ownership
   scope; without one the kernel fails the call closed with `ERR_PRISM_TOOL_EFFECT_CONFLICT` rather
   than recording an unattributed effect.
-- Under a `sandbox` backend each file operation is a sandbox exec: a local process spawn for
+- Under `native`, Docker or E2B each file operation is a sandbox exec: a local process spawn for
   `native` (a few ms), a `docker exec` for Docker, and a network round trip for E2B. `read` costs
   one exec for a file up to 8 MiB (size and bytes in one script), `edit` that read plus one write,
   `list` one `find` plus one exec per 200 entries, and a literal `grep` one `grep -rlF` prefilter
@@ -554,6 +728,9 @@ const agent = await createAgent({
   packages: [toolsCoding({ root: process.cwd(), readOnly: true })],
 });
 ```
+
+`examples/coding-edit-loop.ts` runs the editing loop with no network: `apply_patch` over two files, a stale write refused
+under `staleWrites: "refuse"`, `coding:rewind`, and `repo_map`.
 
 `examples/coding-approval.ts` runs this package with `@arnilo/prism-extensions/approval` in `ask` mode and
 `@arnilo/prism-extensions/context-files` on one agent: the scripted host approves an `edit`, the file changes, and

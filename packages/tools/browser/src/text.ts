@@ -1,10 +1,11 @@
+import { clipUtf8 } from "@arnilo/prism/util";
+
 /**
- * The browser package's one UTF-8 truncation (plan 264 Task 14): cut `text` to at most `maxBytes`
- * UTF-8 bytes and append `marker` when it was cut. A cut inside a multi-byte character decodes to
- * U+FFFD, as every former copy did.
+ * The browser package's one marked UTF-8 cut (plan 264 Task 14; plan 267 Task 4 moved the cut onto
+ * `clipUtf8`): `text` clipped to at most `maxBytes` UTF-8 bytes on a code-point boundary, with `marker`
+ * appended when it was cut. The marker is not counted in `maxBytes`.
  */
-export function truncateUtf8(text: string, maxBytes: number, marker = "…"): string {
-  const buf = Buffer.from(text, "utf8");
-  if (buf.byteLength <= maxBytes) return text;
-  return `${buf.subarray(0, maxBytes).toString("utf8")}${marker}`;
+export function clipWithMarker(text: string, maxBytes: number, marker = "…"): string {
+  const clipped = clipUtf8(text, maxBytes);
+  return clipped === text ? text : `${clipped}${marker}`;
 }

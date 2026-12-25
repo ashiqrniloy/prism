@@ -2,27 +2,40 @@ import { type JsonObject, type ToolExecutionContext } from "@arnilo/prism";
 import { type ArtifactBodyStore } from "@arnilo/prism/artifacts";
 import type { CheckpointStore } from "@arnilo/prism-extensions/workflows";
 import type { WorkSandboxFilesystem } from "../tools/filesystem.js";
-import { optString, reqString } from "./args.js";
-import { assertMinVersion, assertSafeArgv, capCliList, createCliRunner, parseCliJson } from "./cli.js";
+import { readAttendees } from "./addresses.js";
+import { assertNotDotSegment, optInteger, optString, reqString } from "./args.js";
+import { utcEventTime } from "./calendar-body.js";
+import { assertMinVersion, assertSafeArgv, capCliList, createCliRunner, execCli, parseCliJson } from "./cli.js";
+import { readTokenEnv } from "./credentials.js";
 import { draftMethods, selectDraftStore } from "./draft-methods.js";
 import { WorkToolError } from "./errors.js";
-import { withVerifiedUploadCopy } from "./file-bytes.js";
+import { beforeSend } from "./failures.js";
+import { requestedFileName, withVerifiedUploadCopy } from "./file-bytes.js";
 import { type AgentIdentity, assertIdentityActive } from "./identity.js";
 import { resolveWorkLimits } from "./limits.js";
+import { MAX_MESSAGE_SEARCH_PAGE, searchOffset, searchPage, searchQuery } from "./search.js";
 import type { Microsoft365Adapter, Microsoft365Op, WorkCliRunner, WorkDraftStore, WorkLimits, WorkTokenProvider } from "./types.js";
+import { graphEventTarget } from "./write-target.js";
+
 /** Default ops enabled without capability gates. Teams/Planner/To Do stay opt-in. */
 export const DEFAULT_M365_OPS: readonly Microsoft365Op[] = [
   "version",
   "mail.list",
   "mail.get",
+  "mail.search",
   "mail.send",
   "calendar.list",
   "calendar.add",
+  "calendar.delete",
   "file.list",
+  "file.search",
   "file.add",
   "file.copy",
   "file.share",
 ];
+
+/** Ops only the HTTP adapter runs: the m365 CLI (12.1.0) has no command for them. The HTTP adapter allows them by default. */
+export const M365_HTTP_ONLY_OPS: readonly Microsoft365Op[] = ["file.get", "mail.attachment.get", "mail.reply", "calendar.update"];
 
 const GATED_DEFAULT_EXCLUDED: ReadonlySet<Microsoft365Op> = new Set([
   "todo.list",
@@ -41,9 +54,25 @@ export const GATED_M365_OPS = GATED_DEFAULT_EXCLUDED;
  * for values that start with `-`, so a value such as `--attachment=/etc/passwd` stays the value
  * of `name` and never becomes an option of its own. Fixed tokens (command words, `--output json`)
  * are written as literals.
+ *
+ * The CLI does not take every value as written. One that starts with `@` is replaced by the contents of
+ * the file it names, and `@meid` / `@meusername` by the signed-in user, so both are refused: what leaves
+ * must be what was approved. Its option parser also removes one pair of quotes around a whole value, so a
+ * quoted value gets a second pair.
  */
 function opt(name: string, value: string): string {
-  return `--${name}=${value}`;
+  if (/(^i|I)d$/.test(name)) assertPlainId(name, value);
+  if (/^@|^\s*@me(?:id|username)\s*$/i.test(value)) {
+    throw new WorkToolError("ERR_PRISM_WORK_INPUT", `${name} must not start with "@": the m365 CLI would replace it; put other text first`);
+  }
+  const quote = /^(["'])[\s\S]*\1$/.exec(value)?.[1] ?? "";
+  return `--${name}=${quote}${value}${quote}`;
+}
+
+/** The CLI puts an id into the request path as it is, so one with path or query characters would name another resource. */
+function assertPlainId(name: string, value: string): void {
+  if (/[\\/?#%]/.test(value)) throw new WorkToolError("ERR_PRISM_WORK_INPUT", `${name} must not contain \\, /, ?, # or %`);
+  assertNotDotSegment(value);
 }
 
 /** Enumerated model arguments of the CLI builder, checked as the HTTP adapter checks them. */
@@ -67,6 +96,41 @@ function userOpts(args: JsonObject): string[] {
   return userId ? [opt("userId", userId)] : [];
 }
 
+/** `userOpts` for the event commands that refuse to run without a user; the CLI replaces `@meusername` by the signed-in one. */
+function eventUserOpts(args: JsonObject): string[] {
+  const user = userOpts(args);
+  return user.length > 0 ? user : ["--userName=@meusername"];
+}
+
+/** `--requiredAttendees` and `--optionalAttendees`, each one comma-separated value of plain addresses. */
+function attendeeOpts(args: JsonObject): string[] {
+  const attendees = readAttendees(args) ?? [];
+  const list = (optional: boolean) =>
+    attendees
+      .filter((attendee) => (attendee.optional === true) === optional)
+      .map(({ email }) => email)
+      .join(",");
+  const required = list(false);
+  const optional = list(true);
+  return [...(required ? [opt("requiredAttendees", required)] : []), ...(optional ? [opt("optionalAttendees", optional)] : [])];
+}
+
+const SEARCH_SCOPES: Partial<Record<Microsoft365Op, "message" | "driveItem">> = { "mail.search": "message", "file.search": "driveItem" };
+
+/** One page of `m365 search`. Without `--resultsOnly` the CLI also prints whether there is more. */
+function searchArgv(op: "mail.search" | "file.search", args: JsonObject): string[] {
+  const size = optInteger(args, "maxResults") ?? MAX_MESSAGE_SEARCH_PAGE;
+  return [
+    "search",
+    "--output",
+    "json",
+    `--scopes=${SEARCH_SCOPES[op]}`,
+    opt("queryText", searchQuery(args)),
+    `--startIndex=${searchOffset(args)}`,
+    `--pageSize=${op === "mail.search" ? Math.min(size, MAX_MESSAGE_SEARCH_PAGE) : size}`,
+  ];
+}
+
 /** `--listName` / `--listId`, exactly one. */
 function todoListOpt(args: JsonObject): string {
   const listName = optString(args, "listName");
@@ -79,6 +143,7 @@ function todoListOpt(args: JsonObject): string {
  * Hard-coded argv templates for @pnp/cli-microsoft365 (verified 2026-07-23 docs):
  * - outlook message list/get, outlook mail send
  * - outlook event list; outlook event add (newer CLI; draft path still requires approval)
+ * - outlook event remove; search (12.1.0 docs)
  * - file list/add/copy; spo file sharinglink add
  * - todo task list/add/set (gated); planner task * (gated)
  * Every model value is one `--name=value` token (`opt`); no model value is a positional argument.
@@ -98,6 +163,9 @@ export function buildMicrosoft365Argv(op: Microsoft365Op, args: JsonObject): str
     }
     case "mail.get":
       return ["outlook", "message", "get", "--output", "json", opt("id", reqString(args, "id")), ...userOpts(args)];
+    case "mail.search":
+    case "file.search":
+      return searchArgv(op, args);
     case "mail.send": {
       const argv = [
         "outlook",
@@ -124,7 +192,7 @@ export function buildMicrosoft365Argv(op: Microsoft365Op, args: JsonObject): str
       if (calendarId && calendarName) throw new WorkToolError("ERR_PRISM_WORK_INPUT", "Specify calendarId or calendarName, not both");
       if (calendarId) argv.push(opt("calendarId", calendarId));
       else argv.push(opt("calendarName", calendarName ?? "Calendar"));
-      argv.push(...userOpts(args));
+      argv.push(...eventUserOpts(args));
       const start = optString(args, "startDateTime");
       const end = optString(args, "endDateTime");
       if (start) argv.push(opt("startDateTime", start));
@@ -132,6 +200,7 @@ export function buildMicrosoft365Argv(op: Microsoft365Op, args: JsonObject): str
       return argv;
     }
     case "calendar.add": {
+      for (const key of ["start", "end"]) reqString(args, key);
       // Docs: m365 outlook event add --subject --start --end (CLI ≥ issue #7123).
       const argv = [
         "outlook",
@@ -140,20 +209,27 @@ export function buildMicrosoft365Argv(op: Microsoft365Op, args: JsonObject): str
         "--output",
         "json",
         opt("subject", reqString(args, "subject")),
-        opt("start", reqString(args, "start")),
-        opt("end", reqString(args, "end")),
+        // The CLI takes a time without an offset and reads it as UTC, the default of its `--timeZone`.
+        opt("start", utcEventTime(args, "start") ?? ""),
+        opt("end", utcEventTime(args, "end") ?? ""),
       ];
       const calendarId = optString(args, "calendarId");
       const calendarName = optString(args, "calendarName");
       if (calendarId && calendarName) throw new WorkToolError("ERR_PRISM_WORK_INPUT", "Specify calendarId or calendarName, not both");
       if (calendarId) argv.push(opt("calendarId", calendarId));
       if (calendarName) argv.push(opt("calendarName", calendarName));
-      return argv;
+      return [...argv, ...attendeeOpts(args)];
     }
+    case "calendar.delete":
+      // Without --force the CLI asks on its terminal.
+      return ["outlook", "event", "remove", "--output", "json", opt("id", reqString(args, "eventId")), "--force"];
     case "file.list":
       return ["file", "list", "--output", "json", opt("webUrl", reqString(args, "webUrl")), opt("folderUrl", reqString(args, "folderUrl"))];
     case "file.get":
-      throw new WorkToolError("ERR_PRISM_WORK_CAPABILITY", "file.get requires the Microsoft 365 HTTP adapter");
+    case "mail.attachment.get":
+    case "mail.reply":
+    case "calendar.update":
+      throw httpOnly(op);
     case "file.add": {
       const siteUrl = optString(args, "siteUrl");
       return [
@@ -230,6 +306,10 @@ export function buildMicrosoft365Argv(op: Microsoft365Op, args: JsonObject): str
   }
 }
 
+function httpOnly(op: Microsoft365Op): WorkToolError {
+  return new WorkToolError("ERR_PRISM_WORK_CAPABILITY", `${op} requires the Microsoft 365 HTTP adapter`);
+}
+
 export interface Microsoft365CliAdapterOptions {
   readonly binary: string;
   readonly identity: AgentIdentity;
@@ -256,7 +336,8 @@ export interface Microsoft365CliAdapterOptions {
 export function createMicrosoft365CliAdapter(options: Microsoft365CliAdapterOptions): Microsoft365Adapter {
   assertIdentityActive(options.identity);
   const allowedOps = new Set(options.allowedOps ?? DEFAULT_M365_OPS);
-  if (allowedOps.has("file.get")) throw new WorkToolError("ERR_PRISM_WORK_CAPABILITY", "file.get requires the Microsoft 365 HTTP adapter");
+  const unsupported = M365_HTTP_ONLY_OPS.find((op) => allowedOps.has(op));
+  if (unsupported) throw httpOnly(unsupported);
   const limits = resolveWorkLimits(options.limits);
   const runner =
     options.runner ??
@@ -277,7 +358,7 @@ export function createMicrosoft365CliAdapter(options: Microsoft365CliAdapterOpti
   // credential is missing/expired/revoked, so the call fails closed before any side effect.
   const tokenEnv = async (signal?: AbortSignal, caller?: ToolExecutionContext): Promise<Readonly<Record<string, string>> | undefined> => {
     if (!options.tokenProvider) return undefined;
-    const envVars = await options.tokenProvider.tokenEnv(options.identity, signal, caller);
+    const envVars = await readTokenEnv(options.tokenProvider, options.identity, signal, caller);
     if (!envVars) throw new WorkToolError("ERR_PRISM_WORK_CREDENTIAL", "Connector credential unavailable, expired, or revoked");
     return envVars;
   };
@@ -287,9 +368,8 @@ export function createMicrosoft365CliAdapter(options: Microsoft365CliAdapterOpti
     assertAllowed("version");
     const argv = buildMicrosoft365Argv("version", {});
     assertSafeArgv(argv);
-    const result = await runner.exec(argv, { signal, env });
-    if (result.exitCode !== 0) throw new WorkToolError("ERR_PRISM_WORK_CLI", `m365 version failed (exit ${result.exitCode})`);
-    const parsed = parseCliJson(result.stdout, limits);
+    const stdout = await execCli(runner, "m365 version", argv, { signal, env });
+    const parsed = parseCliJson(stdout, limits);
     const version =
       typeof parsed === "string"
         ? parsed
@@ -301,24 +381,39 @@ export function createMicrosoft365CliAdapter(options: Microsoft365CliAdapterOpti
     return version;
   };
 
-  const runCli = async (op: Microsoft365Op, args: JsonObject, signal?: AbortSignal, caller?: ToolExecutionContext): Promise<unknown> => {
-    // The argv is built and checked first: a refused model value starts no process, not even `version`.
+  const runArgv = async (op: string, argv: readonly string[], signal?: AbortSignal, caller?: ToolExecutionContext): Promise<unknown> => {
+    const env = await beforeSend(async () => {
+      // The argv is checked first: a refused model value starts no process, not even `version`.
+      assertSafeArgv(argv);
+      const token = await tokenEnv(signal, caller);
+      await checkVersion(signal, token);
+      return token;
+    });
+    return parseCliJson(await execCli(runner, `m365 ${op}`, argv, { signal, env }), limits);
+  };
+
+  /** The argv of a call, refused before any process starts when a value or the body cannot be sent. */
+  const checkedArgv = (op: Microsoft365Op, args: JsonObject): string[] => {
     const argv = buildMicrosoft365Argv(op, args);
-    assertSafeArgv(argv);
-    const env = await tokenEnv(signal, caller);
-    await checkVersion(signal, env);
     // Body/request size check for send payloads.
     const body = typeof args.bodyContents === "string" ? args.bodyContents : "";
     if (Buffer.byteLength(body) > limits.maxRequestBytes) {
       throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "Request body exceeds byte limit");
     }
-    const result = await runner.exec(argv, { signal, env });
-    if (result.exitCode !== 0) {
-      throw new WorkToolError("ERR_PRISM_WORK_CLI", `m365 ${op} failed (exit ${result.exitCode})`);
-    }
-    const parsed = parseCliJson(result.stdout, limits);
+    return argv;
+  };
+
+  const runCli = async (op: Microsoft365Op, args: JsonObject, signal?: AbortSignal, caller?: ToolExecutionContext): Promise<unknown> => {
+    const parsed = await runArgv(op, checkedArgv(op, args), signal, caller);
     // The m365 CLI fetches every page of a list itself, so its whole list is capped as an aggregate.
     return op.endsWith(".list") ? capCliList(parsed, limits.maxAggregateItems) : parsed;
+  };
+
+  /** One search page of at most `maxItemsPerPage` results, with the offset of the next one as its page token. */
+  const runSearch = async (op: Microsoft365Op, args: JsonObject, signal?: AbortSignal, caller?: ToolExecutionContext): Promise<unknown> => {
+    const most = op === "mail.search" ? Math.min(limits.maxItemsPerPage, MAX_MESSAGE_SEARCH_PAGE) : limits.maxItemsPerPage;
+    const size = Math.min(optInteger(args, "maxResults", limits.maxItemsPerPage) ?? most, most);
+    return searchPage(await runCli(op, { ...args, maxResults: size }, signal, caller), searchOffset(args), size);
   };
 
   const adapter: Microsoft365Adapter = {
@@ -332,15 +427,28 @@ export function createMicrosoft365CliAdapter(options: Microsoft365CliAdapterOpti
     },
     async runOp(op, args, signal, caller) {
       assertAllowed(op);
-      // The m365 CLI returns whole lists and no page token, so no cursor of its own exists.
+      if (SEARCH_SCOPES[op]) return runSearch(op, args, signal, caller);
+      // The m365 CLI returns whole lists and no page token, so a list has no cursor.
       if (args.pageToken !== undefined) {
         throw new WorkToolError("ERR_PRISM_WORK_CAPABILITY", "cursor paging requires the Microsoft 365 HTTP adapter");
       }
       if (op !== "file.add") return runCli(op, args, signal, caller);
       // Read, contain and hash-check the source before any CLI call; the CLI gets the verified copy.
-      return withVerifiedUploadCopy(args, options, limits.maxFileBytes, signal, (copyPath) =>
-        runCli(op, { ...args, filePath: copyPath }, signal, caller),
-      );
+      const run = (copyPath: string) => runCli(op, { ...args, filePath: copyPath }, signal, caller);
+      // `m365 file add` stores the file under the name of the file it is given.
+      return withVerifiedUploadCopy(args, options, limits.maxFileBytes, signal, run, requestedFileName(args));
+    },
+    checkArgs(op, args) {
+      if (op !== "file.add") return void checkedArgv(op, args);
+      requestedFileName(args);
+      // An upload's real path is the verified copy, which does not exist yet.
+      checkedArgv(op, { ...args, filePath: "/upload" });
+    },
+    async readTarget(op, args, signal, caller) {
+      assertAllowed(op);
+      if (op !== "calendar.delete") throw httpOnly(op);
+      const argv = ["outlook", "event", "get", "--output", "json", opt("id", reqString(args, "eventId")), ...eventUserOpts({})];
+      return graphEventTarget(await runArgv(op, argv, signal, caller));
     },
     ...draftMethods(draftStore, options.identity, "microsoft365", assertAllowed),
   };

@@ -1,8 +1,10 @@
 /** Index and object operations: `stageAll`, `writeTree`, `readTree`, `mergeTree`, `commitTree`, `apply`. */
+
+import { utf8ByteLength } from "@arnilo/prism/util";
 import type { GitOperations } from "../git.js";
 import { GitError, type GitExecResult, gitRequireOk, gitText } from "../git-exec.js";
 import { ensureCleanOrCheckpoint, restoreCheckpoint } from "./checkpoint.js";
-import { byteLength, type GitContext, validateCommitish, validateCommitMessage, withTempFile } from "./context.js";
+import { type GitContext, validateCommitish, validateCommitMessage, withTempFile } from "./context.js";
 import { patchPaths } from "./patch-paths.js";
 import { validateBranchName } from "./refs.js";
 
@@ -167,7 +169,7 @@ async function apply(
 ): Promise<{ ok: boolean; checkpoint?: string; restored?: boolean; output: string }> {
   const { runner, cwd, limits } = ctx;
   if (typeof request.patch !== "string") throw new GitError("patch must be a string");
-  const patchBytes = byteLength(request.patch);
+  const patchBytes = utf8ByteLength(request.patch);
   if (patchBytes < 1) throw new GitError("patch must be non-empty");
   if (patchBytes > limits.maxPatchBytes) {
     throw new GitError(`patch exceeds ${limits.maxPatchBytes} byte limit`);

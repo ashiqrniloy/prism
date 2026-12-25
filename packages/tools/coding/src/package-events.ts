@@ -3,10 +3,10 @@
  * `permission_denied` events, published through `prism.events.emit` with root-relative paths. No
  * second event bus: a host observes them as `package.event` with `package: "@arnilo/prism-tools/coding"`.
  */
-import { realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { JsonObject } from "@arnilo/prism";
 import type { CodingLifecycleEvent } from "./agent/lifecycle-events.js";
+import { createRealpathCache } from "./paths.js";
 
 /** A file tool changed a file: `{ path, op, toolCallId? }`, `path` relative to its root (`"."` for the root). */
 export const CODING_FILE_CHANGED_EVENT = "coding.file_changed";
@@ -30,19 +30,7 @@ export function createCodingEventListener(
   emit: (name: string, data: JsonObject) => void,
   roots: () => readonly string[],
 ): (event: CodingLifecycleEvent) => void {
-  const real = new Map<string, string>();
-  const realOf = (root: string): string => {
-    let value = real.get(root);
-    if (value === undefined) {
-      try {
-        value = realpathSync(root);
-      } catch {
-        value = root;
-      }
-      real.set(root, value);
-    }
-    return value;
-  };
+  const realOf = createRealpathCache();
   const rootRelative = (path: string): string | undefined => {
     for (const raw of roots()) {
       const root = resolve(raw);

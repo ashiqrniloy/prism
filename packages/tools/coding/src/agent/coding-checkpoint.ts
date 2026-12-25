@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import type { JsonObject } from "@arnilo/prism";
+import { isRecord } from "@arnilo/prism/util";
 import { sha256Hex } from "./artifacts.js";
 import type { CodingLifecycleEvent } from "./lifecycle-events.js";
 import {
@@ -398,7 +399,7 @@ export function buildCodingCheckpointMetadata(input: {
 
 export function validateCodingCheckpointMetadata(value: unknown, limits?: CodingCheckpointLimitOptions): CodingCheckpointMetadata {
   const resolved = resolveCodingCheckpointLimits(limits);
-  if (!isPlainObject(value)) {
+  if (!isRecord(value)) {
     throw new CodingCheckpointError("Coding checkpoint metadata must be an object");
   }
   assertNoForbiddenKeys(value);
@@ -534,7 +535,7 @@ function assertFingerprintsMatch(actual: CodingFingerprints, expected: CodingFin
 }
 
 function validateFingerprints(value: unknown): CodingFingerprints {
-  if (!isPlainObject(value)) {
+  if (!isRecord(value)) {
     throw new CodingCheckpointError("fingerprints must be an object");
   }
   assertNoForbiddenKeys(value);
@@ -565,7 +566,7 @@ function validateArtifactRef(
   options?: { readonly requireKind?: CodingArtifactKind; readonly label?: string },
 ): CodingArtifactRef {
   const label = options?.label ?? "artifact";
-  if (!isPlainObject(value)) {
+  if (!isRecord(value)) {
     throw new CodingCheckpointError(`${label} must be an object`);
   }
   assertNoForbiddenKeys(value);
@@ -592,7 +593,7 @@ function validateArtifactRef(
 }
 
 function validateCheckSummary(value: unknown, limits: ResolvedCodingCheckpointLimits, label: string): CodingCheckSummary {
-  if (!isPlainObject(value)) {
+  if (!isRecord(value)) {
     throw new CodingCheckpointError(`${label} must be an object`);
   }
   assertNoForbiddenKeys(value);
@@ -613,7 +614,7 @@ function validateCheckSummary(value: unknown, limits: ResolvedCodingCheckpointLi
 }
 
 function validateTodo(value: unknown, limits: ResolvedCodingCheckpointLimits, label: string): CodingTodoItem {
-  if (!isPlainObject(value)) {
+  if (!isRecord(value)) {
     throw new CodingCheckpointError(`${label} must be an object`);
   }
   assertNoForbiddenKeys(value);
@@ -630,7 +631,7 @@ function validateTodo(value: unknown, limits: ResolvedCodingCheckpointLimits, la
 }
 
 function validateHandoffSummary(value: unknown, limits: ResolvedCodingCheckpointLimits): CodingHandoffSummary {
-  if (!isPlainObject(value)) {
+  if (!isRecord(value)) {
     throw new CodingCheckpointError("handoff must be an object");
   }
   assertNoForbiddenKeys(value);
@@ -736,7 +737,7 @@ function assertNoForbiddenKeys(value: Record<string, unknown>, path = ""): void 
     if (FORBIDDEN_METADATA_KEYS.has(key) || FORBIDDEN_METADATA_KEYS.has(lower)) {
       throw new CodingCheckpointError(`Forbidden coding checkpoint field: ${path}${key}`);
     }
-    if (isPlainObject(child)) {
+    if (isRecord(child)) {
       assertNoForbiddenKeys(child, `${path}${key}.`);
     }
   }
@@ -763,10 +764,6 @@ function requireArray(value: unknown, label: string): unknown[] {
   return value;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.length > 0;
 }
@@ -779,7 +776,7 @@ function sortValue(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(sortValue);
   }
-  if (isPlainObject(value)) {
+  if (isRecord(value)) {
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(value).sort()) {
       out[key] = sortValue(value[key]);

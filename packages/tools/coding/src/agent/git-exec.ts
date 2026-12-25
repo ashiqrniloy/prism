@@ -5,10 +5,12 @@
  * environment, and finite stdout/stderr retention. Hosts may inject a custom
  * runner (for example a sandbox `execFile` adapter) without changing tool code.
  */
+
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { constants as fsConstants } from "node:fs";
 import { access, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { ignore } from "@arnilo/prism/util";
 import { DEFAULT_GIT_TIMEOUT_MS, DEFAULT_MAX_GIT_OUTPUT_BYTES, validateCodingLimit } from "./limits.js";
 
 export class GitError extends Error {
@@ -321,8 +323,8 @@ export async function runGitCli(request: GitExecRequest & { gitPath: string }): 
       } catch {
         try {
           child.kill("SIGKILL");
-        } catch {
-          /* ignore */
+        } catch (error) {
+          ignore("the git child already exited; nothing is left to kill")(error);
         }
       }
     };

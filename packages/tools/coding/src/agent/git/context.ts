@@ -6,6 +6,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { utf8ByteLength } from "@arnilo/prism/util";
 import type { ArtifactWriter, ResolvedGitLimits } from "../git.js";
 import { type BoundGitRunner, GitError } from "../git-exec.js";
 
@@ -17,17 +18,13 @@ export interface GitContext {
   readonly commitIdentity?: { readonly name: string; readonly email: string };
 }
 
-export function byteLength(text: string): number {
-  return Buffer.byteLength(text, "utf8");
-}
-
 /**
  * Validate a commit-ish (`HEAD`, a ref, an oid, `HEAD~1`) for use as a git argument. A leading
  * `-` is refused so the value can never be read as an option, and NUL/newlines are refused.
  */
 export function validateCommitish(value: string, limits: ResolvedGitLimits): string {
   if (typeof value !== "string" || value.length === 0) throw new GitError("commit-ish is required");
-  if (byteLength(value) > limits.maxRefBytes) throw new GitError(`commit-ish exceeds ${limits.maxRefBytes} byte limit`);
+  if (utf8ByteLength(value) > limits.maxRefBytes) throw new GitError(`commit-ish exceeds ${limits.maxRefBytes} byte limit`);
   if (value.startsWith("-") || value.includes("\0") || value.includes("\n") || value.includes("\r")) {
     throw new GitError("commit-ish must not start with '-' or contain NUL/newlines");
   }
@@ -57,7 +54,7 @@ export function validateCommitMessage(message: string, limits: ResolvedGitLimits
   if (typeof message !== "string" || message.trim().length === 0) {
     throw new GitError("commit message is required");
   }
-  if (byteLength(message) > limits.maxMessageBytes) {
+  if (utf8ByteLength(message) > limits.maxMessageBytes) {
     throw new GitError(`commit message exceeds ${limits.maxMessageBytes} byte limit`);
   }
 }

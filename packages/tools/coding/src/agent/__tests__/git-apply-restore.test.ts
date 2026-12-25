@@ -196,3 +196,38 @@ test("patchPaths reads headers, renames and quoted paths, skips hunk bodies", ()
   assert.deepEqual(paths, ["src/a.sql", "old.txt", "new.txt", "sp aceé.txt", "*", "abs/x"]);
   assert.equal(rejected, 1);
 });
+
+// Plan 267 Task 6: a failed restore after a failed commit or switch used to vanish, leaving the
+// worktree changed with nothing saying so. It now rides on the thrown error's `cause`.
+const failingRestore: GitRunner = async (request) => {
+  if (request.args.includes("commit") || request.args[0] === "switch") return fail("fatal: operation refused");
+  if (request.args[0] === "stash" && request.args[1] === "pop") return fail("fatal: stash pop refused");
+  return await runGitCli(request);
+};
+
+test("commit_failure_with_failed_checkpoint_restore_surfaces", async () => {
+  const cwd = await initRepo();
+  await writeFile(join(cwd, "other.txt"), "dirty\n");
+  await writeFile(join(cwd, "target.txt"), "changed\n");
+  const ops = await createGitOperations({
+    cwd,
+    gitPath: "/usr/bin/git",
+    runner: failingRestore,
+    commitIdentity: { name: "Prism", email: "prism@example.com" },
+  });
+  const error = await ops.commit({ paths: ["target.txt"], message: "m", createCheckpoint: true }).catch((thrown: unknown) => thrown);
+  assert.ok(error instanceof Error);
+  assert.match(error.message, /git commit failed: fatal: operation refused/);
+  assert.match(String(error.cause), /stash pop refused/);
+});
+
+test("switch_failure_with_failed_checkpoint_restore_surfaces", async () => {
+  const cwd = await initRepo();
+  git(cwd, ["branch", "other"]);
+  await writeFile(join(cwd, "other.txt"), "dirty\n");
+  const ops = await createGitOperations({ cwd, gitPath: "/usr/bin/git", runner: failingRestore });
+  const error = await ops.branch({ action: "switch", name: "other", createCheckpoint: true }).catch((thrown: unknown) => thrown);
+  assert.ok(error instanceof Error);
+  assert.match(error.message, /git switch failed/);
+  assert.match(String(error.cause), /stash pop refused/);
+});

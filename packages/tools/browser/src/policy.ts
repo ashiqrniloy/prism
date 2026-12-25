@@ -15,7 +15,7 @@ export interface BrowserOperationClass {
   readonly requiresSideEffectHook: boolean;
 }
 
-const OBSERVATION = new Set<string>(["open", "snapshot", "wait", "close", "observe"]);
+const OBSERVATION = new Set<string>(["open", "snapshot", "wait", "close", "observe", "hover", "close_page"]);
 
 export function classifyBrowserOperation(
   operation: string,
@@ -95,6 +95,9 @@ export function classifyBrowserOperation(
   }
   if (
     operation === "navigate" ||
+    operation === "back" ||
+    operation === "forward" ||
+    operation === "press" ||
     operation === "click" ||
     operation === "type" ||
     operation === "fill" ||

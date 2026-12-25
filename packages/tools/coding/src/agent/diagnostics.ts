@@ -6,6 +6,7 @@
  */
 
 import { isAbsolute, relative, resolve } from "node:path";
+import { clipUtf8 } from "@arnilo/prism/util";
 import { DEFAULT_MAX_DIAGNOSTIC_MESSAGE_BYTES, DEFAULT_MAX_REVIEW_DIAGNOSTICS, validateCodingLimit } from "./limits.js";
 
 export interface ResolvedDiagnosticsLimits {
@@ -136,12 +137,12 @@ export function normalizeDiagnostics(raw: readonly RawDiagnostic[], options: Nor
     if (endLine < line || (endLine === line && endCharacter < character)) {
       continue;
     }
-    const message = truncateUtf8(entry.message.replace(CONTROL_PATTERN, ""), limits.maxMessageBytes);
+    const message = clipWithSuffix(entry.message.replace(CONTROL_PATTERN, ""), limits.maxMessageBytes);
     if (message.length === 0) {
       continue;
     }
     const code = validCode(entry.code) ? entry.code : undefined;
-    const source = truncateUtf8(String(entry.source ?? "check"), limits.maxMessageBytes);
+    const source = clipWithSuffix(String(entry.source ?? "check"), limits.maxMessageBytes);
     const diagnostic: NormalizedDiagnostic = {
       file,
       line,
@@ -236,13 +237,8 @@ function validCode(value: unknown): value is string | number {
   return typeof value === "string" || (typeof value === "number" && Number.isFinite(value));
 }
 
-function truncateUtf8(text: string, maxBytes: number): string {
-  let bytes = Buffer.byteLength(text, "utf8");
-  if (bytes <= maxBytes) return text;
-  let result = text;
-  while (bytes > maxBytes && result.length > 0) {
-    result = result.slice(0, result.length - 1);
-    bytes = Buffer.byteLength(result, "utf8");
-  }
-  return result + TRUNCATE_SUFFIX;
+/** `text` clipped to `maxBytes` UTF-8 bytes on a code-point boundary, with the suffix appended when cut. */
+function clipWithSuffix(text: string, maxBytes: number): string {
+  const clipped = clipUtf8(text, maxBytes);
+  return clipped === text ? text : clipped + TRUNCATE_SUFFIX;
 }

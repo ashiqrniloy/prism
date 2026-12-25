@@ -12,6 +12,7 @@
 import type { ToolDefinition } from "@arnilo/prism";
 import type { ExecutionPolicy } from "../agent/execution-policy.js";
 import {
+  type ApplyPatchToolOptions,
   createCodingTools,
   createReadOnlyTools,
   type DeleteOperations,
@@ -21,8 +22,11 @@ import {
   type GrepToolOptions,
   type MoveOperations,
   type MoveToolOptions,
+  type MultiFileOperations,
+  type NotebookEditToolOptions,
   type ReadOperations,
   type ReadToolOptions,
+  type RepoMapToolOptions,
   type RepositoryLimitOptions,
   type RepositoryOperations,
   type RepositoryPathSkip,
@@ -125,9 +129,13 @@ export interface SandboxCodingToolsOptions {
   readonly read?: ReadToolOptions;
   readonly write?: WriteToolOptions;
   readonly edit?: EditToolOptions;
+  readonly applyPatch?: ApplyPatchToolOptions;
+  readonly notebookEdit?: NotebookEditToolOptions;
   readonly delete?: DeleteToolOptions;
   readonly move?: MoveToolOptions;
   readonly search?: GrepToolOptions;
+  /** Not `documentSymbols` when the sandbox has its own tree: language servers see the host's. */
+  readonly repoMap?: RepoMapToolOptions;
 }
 
 export class SandboxCodingCompositionError extends Error {
@@ -176,16 +184,18 @@ function hasCustomOperations(options: SandboxCodingToolsOptions, kind: "full" | 
 function tryAutoWireSandboxTreeOperations(
   sandbox: DisposableSandbox,
   workspaceRoot: string,
-  repositoryLimits?: RepositoryLimitOptions,
+  repositoryLimits: RepositoryLimitOptions | undefined,
+  mtimes: boolean,
 ): {
   read: ReadOperations;
   write: WriteOperations;
   edit: EditOperations;
+  applyPatch: MultiFileOperations;
   delete: DeleteOperations;
   move: MoveOperations;
   repository: RepositoryOperations;
 } {
-  const fs = createSandboxFilesystemOperations(sandbox, { workspaceRoot });
+  const fs = createSandboxFilesystemOperations(sandbox, { workspaceRoot, mtimes });
   const repository = createSandboxRepositoryOperations(sandbox, {
     workspaceRoot,
     limits: repositoryLimits,
@@ -194,6 +204,7 @@ function tryAutoWireSandboxTreeOperations(
     read: fs.read,
     write: fs.write,
     edit: fs.edit,
+    applyPatch: fs.applyPatch,
     delete: fs.delete,
     move: fs.move,
     repository,
@@ -260,9 +271,12 @@ function resolveComposition(
       read: options.read,
       write: options.write,
       edit: options.edit,
+      applyPatch: options.applyPatch,
+      notebookEdit: options.notebookEdit,
       delete: options.delete,
       move: options.move,
       search: options.search,
+      repoMap: options.repoMap,
     };
 
     const capabilities = resolveCompositionCapabilities(sandbox, workspaceMode, false, mixedWiringAllowed, warnings, sandboxShell);
@@ -289,6 +303,7 @@ function resolveComposition(
   let readOps = options.read?.operations;
   let writeOps = options.write?.operations;
   let editOps = options.edit?.operations;
+  let applyPatchOps = options.applyPatch?.operations;
   let deleteOps = options.delete?.operations;
   let moveOps = options.move?.operations;
   let repoOps = options.repository?.operations ?? options.search?.operations;
@@ -304,10 +319,12 @@ function resolveComposition(
           "custom read/write/edit/delete/move/repository operations, or allowMixedWorkspaceWiring: true",
       );
     } else {
-      const auto = tryAutoWireSandboxTreeOperations(sandbox, workspaceRoot, options.repository);
+      const mtimes = [options.read, options.write, options.edit, options.applyPatch].some((tool) => tool?.staleWrites === "refuse");
+      const auto = tryAutoWireSandboxTreeOperations(sandbox, workspaceRoot, options.repository, mtimes);
       readOps = auto.read;
       writeOps = auto.write;
       editOps = auto.edit;
+      applyPatchOps = auto.applyPatch;
       deleteOps = auto.delete;
       moveOps = auto.move;
       repoOps = auto.repository;
@@ -328,9 +345,12 @@ function resolveComposition(
     read: { ...options.read, ...(readOps ? { operations: readOps } : {}) },
     write: { ...options.write, ...(writeOps ? { operations: writeOps } : {}) },
     edit: { ...options.edit, ...(editOps ? { operations: editOps } : {}) },
+    applyPatch: { ...options.applyPatch, ...(applyPatchOps ? { operations: applyPatchOps } : {}) },
+    notebookEdit: options.notebookEdit,
     delete: { ...options.delete, ...(deleteOps ? { operations: deleteOps } : {}) },
     move: { ...options.move, ...(moveOps ? { operations: moveOps } : {}) },
     search: options.search,
+    repoMap: options.repoMap,
   };
 
   const capabilities = resolveCompositionCapabilities(sandbox, workspaceMode, backendsBound, mixedWiringAllowed, warnings, false);

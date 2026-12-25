@@ -2,7 +2,7 @@ import type { JsonSchema } from "@arnilo/prism";
 
 import type { OpenApiLimits } from "./limits.js";
 
-/** One OpenAPI 3.1 document the package compiles into tools. */
+/** One OpenAPI 3.0.x or 3.1.x document the package compiles into tools. */
 export interface ToolsOpenapiSpecConfig {
   /** Tool-name prefix: every operation compiles as `<id>_<operationId>`. */
   readonly id: string;
@@ -10,10 +10,15 @@ export interface ToolsOpenapiSpecConfig {
   readonly source: string;
   /** Allow an `http:` `source` on a loopback host (a local dev server). Default false: `http:` is refused. */
   readonly allowHttp?: boolean;
-  /** Pinned base URL. Required with headers. Otherwise falls back to the document's first absolute server URL. */
+  /** Pinned base URL. Required with `headers` or `security`. Otherwise falls back to the document's first absolute server URL. */
   readonly baseUrl?: string;
   /** Header name → `env:NAME` or `keyring:NAME`. Resolved per request; a literal fails config validation. */
   readonly headers?: Readonly<Record<string, string>>;
+  /**
+   * `components.securitySchemes` name → `env:NAME` or `keyring:NAME`. The document says where each
+   * credential goes; an operation whose requirements are not covered fails its call before any request.
+   */
+  readonly security?: Readonly<Record<string, string>>;
   /** Send the core Idempotency-Key on mutating requests when available. Default false. */
   readonly idempotencyKeyHeader?: boolean;
   /** Allow-listed operationIds. Omit to compile every operation the document declares. */
@@ -49,12 +54,13 @@ const limitProperties: Readonly<Record<string, JsonSchema>> = {
   maxPages: { type: "number", minimum: 1 },
   maxPaginationItems: { type: "number", minimum: 1 },
   maxRetries: { type: "number", minimum: 0 },
+  maxRetryAfterMs: { type: "number", minimum: 1 },
 };
 
 /**
  * The config schema. `specs` is deliberately not declared `required`: a required field with no
  * default would fail package conformance, so `setup` checks it and names the field instead.
- * `headers` values are ref-only secret fields; a literal fails validation.
+ * `headers` and `security` values are ref-only secret fields; a literal fails validation.
  */
 export const toolsOpenapiConfigSchema: JsonSchema = {
   type: "object",
@@ -71,6 +77,7 @@ export const toolsOpenapiConfigSchema: JsonSchema = {
           allowHttp: { type: "boolean" },
           baseUrl: { type: "string", minLength: 1, maxLength: 4096 },
           headers: { type: "object", additionalProperties: secretString },
+          security: { type: "object", additionalProperties: secretString },
           idempotencyKeyHeader: { type: "boolean" },
           include: { type: "array", items: { type: "string", minLength: 1 } },
           exclude: { type: "array", items: { type: "string", minLength: 1 } },

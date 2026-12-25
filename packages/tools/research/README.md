@@ -22,11 +22,11 @@ Every config field has a default. Set `maxRepairs` or `requireCitations` only wh
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `sourceTools` | `string[]` | `web_fetch`, `web_search`, `web_extract`, `browser_observe`, `rag_search` | Tool names whose results are ledger sources. A name that is never registered is allowed and noted once. |
+| `sourceTools` | `string[]` | `web_fetch`, `web_search`, `web_crawl`, `web_extract`, `browser_observe`, `rag_search` | Tool names whose results are ledger sources. A name that is never registered is allowed and noted once. |
 | `maxRepairs` | integer `0`–`3` | `1` | Extra model turns used to repair unresolved citations. `0` spends none. |
 | `maxSources` | integer `1`–`5000` | `500` | Ledger size at which recording stops. |
 | `requireCitations` | boolean | `false` | A report with no `[[cite:<id>]]` markers counts as unresolved. |
-| `requireFetched` | boolean | `false` | Citing a source that only appeared as a `web_search` result counts as unresolved, and `cite` refuses it with `unfetched_source`. Fetching the URL later (any other source tool) makes the same id citable. |
+| `requireFetched` | boolean | `false` | Citing a source that only appeared in a `web_search` or `web_crawl` result counts as unresolved, and `cite` refuses it with `unfetched_source`. Fetching the URL later (any other source tool) makes the same id citable. |
 | `redactQuery` | `string[]` | `key`, `token`, `api_key`, `access_token`, `sig`, `signature` | Query parameter names stripped before a URL is stored. |
 
 Unknown keys are rejected. `maxRepairs` above 3 and `maxSources` above 5000 are rejected.
@@ -36,9 +36,9 @@ Unknown keys are rejected. `maxRepairs` above 3 and `maxSources` above 5000 are 
 - Tools: `cite` (`effects: []`). `cite({ id, quote? })` returns `[[cite:<id>]]` when `id` is in the ledger, or an error result `unknown_source` when it is not (`unfetched_source` for a search-only id under `requireFetched`). `quote` is accepted and not stored.
 - Skills: `research-scoping`, `source-triage`, `research-synthesis`, `research-report`, loaded from this package and progressive by default. The report skill tells the model to cite with markers from `cite`, and declares `requiresTools: cite`, so a request without that tool does not list it. Each description opens with when to use the skill (`scripts/package-skills-conformance.mjs` holds them to the package-skill contract in [Packages](../../../docs/packages.md#writing-a-package-skill)).
 - Command: `research.verify` → `{ verdict, unresolved, ledgerSize }` for the given session. `verdict` is `pending` until a run ends, then `passed` or `failed`. With no session it returns `pending` and does not throw.
-- Hooks: `tool.result` (transform, id `ledger`) and `run.end` (decide, id `citations`). A new source appends `ledger: S<n>` to the tool result; a `web_search` hit appends `ledger: S<n> (search result)`, and a later fetch of that URL appends `ledger: S<n>` again for the same id. The transcript keeps `value` and drops text content when `value` is set, so the same line is also `value.ledger`.
+- Hooks: `tool.result` (transform, id `ledger`) and `run.end` (decide, id `citations`). A new source appends `ledger: S<n>` to the tool result; a `web_search` hit or a `web_crawl` page appends `ledger: S<n> (search result)`, and a later fetch of that URL appends `ledger: S<n>` again for the same id. The transcript keeps `value` and drops text content when `value` is set, so the same line is also `value.ledger`.
 - Events: `research.citations.unresolved` with `{ unresolved: string[] }` when the check fails after the repair bound.
-- Session state: ledger entries `{ id, url | docId, title?, tool, via, toolCallId, fetchedAt }`. `via` is `search` (`web_search`), `rag` (`rag_search`) or `fetch` (any other source tool); an entry written before `via` existed reads as `fetch`. Ids are `S1`, `S2`, … and the same URL reuses its id. One package-state write per new source.
+- Session state: ledger entries `{ id, url | docId, title?, tool, via, toolCallId, fetchedAt }`. `via` is `search` (`web_search`, and `web_crawl`, which returns only an excerpt of each page), `rag` (`rag_search`) or `fetch` (any other source tool); an entry written before `via` existed reads as `fetch`. Ids are `S1`, `S2`, … and the same URL reuses its id. One package-state write per new source.
 
 The ledger reads tool results by name. It does not import `tools-web`, `tools-browser`, or `memory-rag`.
 

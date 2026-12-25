@@ -1,9 +1,13 @@
 import type { JsonObject, ToolEffectDeclaration } from "@arnilo/prism";
 import { OpenApiToolError } from "./errors.js";
 import type { ResolvedOpenApiLimits } from "./limits.js";
-import type { OpenApiPagination } from "./types.js";
+import { normalizeOpenApi30 } from "./normalize-3-0.js";
+import { declaredResponseHeaders } from "./response-headers.js";
+import { resolvePointer, SCHEMA_ARRAY_KEYWORDS, SCHEMA_MAP_KEYWORDS, SCHEMA_OBJECT_KEYWORDS } from "./schema-keywords.js";
+import { readSecurity } from "./security.js";
+import type { OpenApiPagination, OpenApiSecurityScheme } from "./types.js";
 
-/** The OpenAPI 3.1 parameter styles this package serializes; any other style fails the operation at compile time. */
+/** The OpenAPI parameter styles this package serializes; any other style fails the operation at compile time. */
 export type ParameterStyle = "form" | "spaceDelimited" | "pipeDelimited" | "deepObject" | "simple";
 
 export interface CompiledParameter {
@@ -31,31 +35,17 @@ export interface CompiledOperation {
   readonly parameters: JsonObject;
   readonly description: string;
   readonly effect: ToolEffectDeclaration;
+  /** Effective security requirements (the operation's, else the document's): alternatives of conjunctions. */
+  readonly security: readonly (readonly OpenApiSecurityScheme[])[];
   readonly paginatable: boolean;
+  /** Header names the operation's responses declare, lower-cased and bounded. */
+  readonly responseHeaders: readonly string[];
 }
 
 const HTTP_METHODS = ["get", "put", "post", "delete", "options", "head", "patch", "trace"] as const;
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS", "TRACE"]);
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const MAX_DESCRIPTION_BYTES = 16 * 1024;
-
-/** Single-schema keywords (object values). */
-const SCHEMA_OBJECT_KEYWORDS = new Set([
-  "items",
-  "additionalProperties",
-  "not",
-  "if",
-  "then",
-  "else",
-  "contains",
-  "propertyNames",
-  "unevaluatedProperties",
-  "unevaluatedItems",
-]);
-/** Schema-map keywords (object of schemas). */
-const SCHEMA_MAP_KEYWORDS = new Set(["properties", "patternProperties", "dependentSchemas"]);
-/** Schema-array keywords. */
-const SCHEMA_ARRAY_KEYWORDS = new Set(["allOf", "anyOf", "oneOf", "prefixItems"]);
 
 function isLoopbackHostname(hostname: string): boolean {
   return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
@@ -131,18 +121,18 @@ function parseDocument(document: string | JsonObject, maxDocumentBytes: number):
   return parsed as Record<string, unknown>;
 }
 
-function resolvePointer(doc: unknown, pointer: string): unknown {
-  if (!pointer.startsWith("#/")) return undefined;
-  const parts = pointer
-    .slice(2)
-    .split("/")
-    .map((part) => part.replace(/~1/g, "/").replace(/~0/g, "~"));
-  let current: unknown = doc;
-  for (const part of parts) {
-    if (typeof current !== "object" || current === null) return undefined;
-    current = (current as Record<string, unknown>)[part];
+/** The document with 2020-12 schemas, whichever supported version it declares; any other version is refused. */
+function toSupportedDialect(doc: Record<string, unknown>): Record<string, unknown> {
+  const version = doc.openapi ?? doc.swagger;
+  if (typeof doc.openapi === "string") {
+    if (/^3\.1\.\d+$/.test(doc.openapi)) return doc;
+    if (/^3\.0\.[0-4]$/.test(doc.openapi)) return normalizeOpenApi30(doc);
   }
-  return current;
+  const shown = typeof version === "string" ? version.slice(0, 32) : "no version";
+  throw new OpenApiToolError(
+    "ERR_PRISM_OPENAPI_DOCUMENT_BOUNDS",
+    `only OpenAPI 3.0.0-3.0.4 and 3.1.x documents are supported (found ${shown})`,
+  );
 }
 
 /**
@@ -359,6 +349,7 @@ function compileOperation(
   doc: Record<string, unknown>,
   pinned: URL,
   limits: ResolvedOpenApiLimits,
+  documentSecurity: CompiledOperation["security"],
   pagination: OpenApiPagination | undefined,
 ): CompiledOperation {
   const { method, path, operation, pathItem } = ref;
@@ -481,7 +472,9 @@ function compileOperation(
     parameters,
     description: full.slice(0, MAX_DESCRIPTION_BYTES),
     effect: effectForMethod(method),
+    security: operation.security === undefined ? documentSecurity : readSecurity(doc, operation.security, `security of ${operationId}`),
     paginatable,
+    responseHeaders: declaredResponseHeaders(doc, operation.responses),
   };
 }
 
@@ -495,11 +488,7 @@ export function compileOpenApiDocument(input: {
   readonly onOperationError?: (operationId: string, error: unknown) => void;
 }): readonly CompiledOperation[] {
   const { limits } = input;
-  const doc = parseDocument(input.document, limits.maxDocumentBytes);
-  const version = doc.openapi;
-  if (typeof version !== "string" || !version.startsWith("3.1")) {
-    throw new OpenApiToolError("ERR_PRISM_OPENAPI_DOCUMENT_BOUNDS", "only OpenAPI 3.1 documents are supported");
-  }
+  const doc = toSupportedDialect(parseDocument(input.document, limits.maxDocumentBytes));
   const pinned = validateServerUrl(input.server, "server");
   assertServers(doc.servers, pinned, "document servers");
   const paths = doc.paths;
@@ -509,6 +498,8 @@ export function compileOpenApiDocument(input: {
   if (input.operations.length > limits.maxOperations) {
     throw new OpenApiToolError("ERR_PRISM_OPENAPI_DOCUMENT_BOUNDS", "operations allow-list exceeds maxOperations");
   }
+
+  const documentSecurity = readSecurity(doc, doc.security, "document security");
 
   const byId = new Map<string, OperationRef>();
   for (const [path, pathItemValue] of Object.entries(paths)) {
@@ -535,7 +526,7 @@ export function compileOpenApiDocument(input: {
     if (!ref) throw new OpenApiToolError("ERR_PRISM_OPENAPI_OPERATION_UNKNOWN", `operationId not present in document: ${operationId}`);
     let operation: CompiledOperation;
     try {
-      operation = compileOperation(ref, doc, pinned, limits, input.pagination);
+      operation = compileOperation(ref, doc, pinned, limits, documentSecurity, input.pagination);
     } catch (error) {
       if (input.onOperationError === undefined) throw error;
       input.onOperationError(operationId, error);

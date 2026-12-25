@@ -38,8 +38,11 @@ const EXPECTED_EFFECTS: Readonly<Record<string, readonly string[]>> = {
   read: ["read"],
   grep: ["read"],
   glob: ["read"],
+  repo_map: ["read"],
   write: ["write"],
   edit: ["write"],
+  apply_patch: ["write"],
+  notebook_edit: ["write"],
   shell: ["execute"],
   shell_output: ["execute"],
   git_status: ["read"],
@@ -86,6 +89,7 @@ describe("@arnilo/prism-tools/coding package", () => {
     });
     try {
       assert.deepEqual(agent.tools.map((tool) => tool.name).sort(), [
+        "apply_patch",
         "ask_user_decision",
         "edit",
         "git_commit",
@@ -94,7 +98,9 @@ describe("@arnilo/prism-tools/coding package", () => {
         "git_status",
         "glob",
         "grep",
+        "notebook_edit",
         "read",
+        "repo_map",
         "shell",
         "shell_output",
         "todo_write",
@@ -237,7 +243,7 @@ describe("@arnilo/prism-tools/coding package", () => {
     const root = await tempRoot();
     const agent = await createAgent({ model: { provider: "mock", model: "m" }, packages: [toolsCoding({ root, readOnly: true })] });
     try {
-      assert.deepEqual(agent.tools.map((tool) => tool.name).sort(), ["glob", "grep", "read"]);
+      assert.deepEqual(agent.tools.map((tool) => tool.name).sort(), ["glob", "grep", "read", "repo_map"]);
     } finally {
       await agent.dispose();
     }
@@ -262,7 +268,7 @@ describe("@arnilo/prism-tools/coding package", () => {
           .sort(),
         ["delete", "move"],
       );
-      assert.equal(agent.tools.length, 13);
+      assert.equal(agent.tools.length, 16);
     } finally {
       await agent.dispose();
     }

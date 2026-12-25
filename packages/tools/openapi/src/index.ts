@@ -1,5 +1,5 @@
 /**
- * `@arnilo/prism-tools/openapi` — compile host-selected OpenAPI 3.1 operations into bounded tools.
+ * `@arnilo/prism-tools/openapi` — compile host-selected OpenAPI 3.0 and 3.1 operations into bounded tools.
  *
  * Config lists `specs`; each spec is read once at setup (a local JSON file, or an `https:` URL
  * through the kernel's pinned fetch) and compiled into `<id>_<operationId>` tools. GET/HEAD
@@ -8,7 +8,7 @@
  * spec that fails to load, or compiles no operation, notes why and is skipped, and the other specs
  * still register.
  *
- * Header values are ref-only (`env:`/`keyring:`) and resolved per request through
+ * Header and security-scheme values are ref-only (`env:`/`keyring:`) and resolved per request through
  * `prism.credentials.resolve`, so the resolved value joins the agent's secret set and is redacted
  * from events, notes, logs, errors, and tool results.
  *
@@ -23,15 +23,15 @@
  * ```
  */
 
-import { definePackage, type PackageAPI, type PackageInstance, type ToolDefinition } from "@arnilo/prism";
+import { definePackage, type PackageInstance, type ToolDefinition } from "@arnilo/prism";
+import { errorMessage } from "@arnilo/prism/util";
 import manifest from "../../package.json" with { type: "json" };
-
-import { type ToolsOpenapiConfig, type ToolsOpenapiSpecConfig, toolsOpenapiConfigSchema } from "./config.js";
+import { type ToolsOpenapiConfig, toolsOpenapiConfigSchema } from "./config.js";
 import { OpenApiToolError } from "./errors.js";
 import { resolveOpenApiLimits } from "./limits.js";
+import { createSpecCredentials, undeclaredSchemes } from "./security.js";
 import { firstServerUrl, loadSpecDocument, selectOperations } from "./specs.js";
 import { createOpenApiTools } from "./tools.js";
-import type { OpenApiCredentialResolver } from "./types.js";
 
 export type { ToolsOpenapiConfig, ToolsOpenapiSpecConfig } from "./config.js";
 export { toolsOpenapiConfigSchema } from "./config.js";
@@ -45,35 +45,15 @@ export type {
   OpenApiCredentialResolver,
   OpenApiPagination,
   OpenApiPolicyCheck,
+  OpenApiSecurityScheme,
   OpenApiToolsOptions,
 } from "./types.js";
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-/** A per-request resolver over one spec's ref-only header config. */
-function createHeaderResolver(prism: PackageAPI<ToolsOpenapiConfig>, spec: ToolsOpenapiSpecConfig): OpenApiCredentialResolver | undefined {
-  const entries = Object.entries(spec.headers ?? {});
-  if (entries.length === 0) return undefined;
-  return async (_request, context) => {
-    const headers: Record<string, string> = {};
-    for (const [name, ref] of entries) {
-      const secret = await prism.credentials.resolve(ref, context);
-      if (secret === undefined) {
-        throw new OpenApiToolError("ERR_PRISM_OPENAPI_DOCUMENT_BOUNDS", `unresolved credential ref for header ${name}`);
-      }
-      headers[name] = secret.value;
-    }
-    return { headers };
-  };
-}
 
 const definition = definePackage<ToolsOpenapiConfig>({
   name: "@arnilo/prism-tools/openapi",
   version: manifest.version,
   description:
-    "OpenAPI 3.1 operation compiler: pinned-origin, allow-listed, schema-bounded tools with per-method effects and ref-only header credentials.",
+    "OpenAPI 3.0 and 3.1 operation compiler: pinned-origin, allow-listed, schema-bounded tools with per-method effects and ref-only credentials.",
   requires: { api: 2 },
   capabilities: ["credentials"],
   config: toolsOpenapiConfigSchema,
@@ -85,8 +65,12 @@ const definition = definePackage<ToolsOpenapiConfig>({
     }
     const limits = resolveOpenApiLimits(prism.config.limits);
     for (const spec of specs) {
-      if (spec.headers !== undefined && spec.baseUrl === undefined) {
-        prism.status.note("warn", `openapi: spec ${spec.id} sets headers but no baseUrl; credentials are sent only to a host-named server`);
+      const credentialField = spec.headers !== undefined ? "headers" : spec.security !== undefined ? "security" : undefined;
+      if (credentialField !== undefined && spec.baseUrl === undefined) {
+        prism.status.note(
+          "warn",
+          `openapi: spec ${spec.id} sets ${credentialField} but no baseUrl; credentials are sent only to a host-named server`,
+        );
         continue;
       }
       let tools: readonly ToolDefinition[];
@@ -101,13 +85,18 @@ const definition = definePackage<ToolsOpenapiConfig>({
           prism.status.note("warn", `openapi: spec ${spec.id} matched no operations`);
           continue;
         }
+        const credentials = createSpecCredentials(prism, spec);
+        for (const name of undeclaredSchemes(document, spec)) {
+          prism.status.note("warn", `openapi: spec ${spec.id} security names ${name}, which the document does not declare`);
+        }
         tools = createOpenApiTools({
           document,
           operations,
           server,
           namePrefix: `${spec.id}_`,
           limits,
-          credentials: createHeaderResolver(prism, spec),
+          credentials: credentials.resolver,
+          redactor: credentials.redactor,
           idempotencyKeyHeader: spec.idempotencyKeyHeader,
           onOperationError: (operationId, error) =>
             prism.status.note("warn", `openapi: spec ${spec.id} operation ${operationId} skipped: ${errorMessage(error)}`),

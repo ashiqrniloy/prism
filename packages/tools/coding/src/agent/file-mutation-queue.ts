@@ -14,6 +14,28 @@
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 
+import type { ToolExecutionContext } from "@arnilo/prism";
+
+export const capture = Symbol("coding.capture");
+export interface Mutation {
+  path: string;
+  before?: Buffer;
+  content?: string;
+  to?: string;
+  directory?: boolean;
+}
+type Capture = (change: Mutation, apply: () => Promise<void>) => Promise<void>;
+
+/** Called under the path lock, after validation. Standalone tools have no capture hook. */
+export function mutate(
+  context: Pick<ToolExecutionContext, "signal"> & { [capture]?: Capture },
+  change: Mutation,
+  apply: () => Promise<void>,
+) {
+  const hook = context[capture];
+  return hook ? hook(change, apply) : apply();
+}
+
 const fileMutationQueues = new Map<string, Promise<void>>();
 let registrationQueue: Promise<void> = Promise.resolve();
 
@@ -44,8 +66,13 @@ async function getMutationQueueKey(filePath: string): Promise<string> {
  * in parallel. Resolves/rejects with `fn`'s result and always releases the slot.
  */
 export async function withFileMutationQueue<T>(filePath: string, fn: () => Promise<T>): Promise<T> {
+  return queueMutation(filePath, fn, true);
+}
+
+// Move locks the already-contained names, even when both symlinks point to the same file.
+export async function queueMutation<T>(filePath: string, fn: () => Promise<T>, follow = false): Promise<T> {
   const registration = registrationQueue.then(async () => {
-    const key = await getMutationQueueKey(filePath);
+    const key = follow ? await getMutationQueueKey(filePath) : resolve(filePath);
     const currentQueue: Promise<void> = fileMutationQueues.get(key) ?? Promise.resolve();
     let releaseNext!: () => void;
     const nextQueue = new Promise<void>((resolveQueue) => {
@@ -69,6 +96,14 @@ export async function withFileMutationQueue<T>(filePath: string, fn: () => Promi
       fileMutationQueues.delete(key);
     }
   }
+}
+
+/**
+ * Hold several paths' slots for `fn`. `paths` must be distinct and resolved; they are taken in the
+ * order `move` takes its two, so overlapping calls cannot deadlock.
+ */
+export function queueMutations<T>(paths: readonly string[], fn: () => Promise<T>): Promise<T> {
+  return [...paths].sort().reduceRight<() => Promise<T>>((next, path) => () => queueMutation(path, next), fn)();
 }
 
 /** Keys (realpaths) whose queue slot is held or awaited right now. Internal test seam; not exported by the package. */

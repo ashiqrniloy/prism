@@ -6,7 +6,7 @@
  * homedir/tilde expansion to an internal utils/paths.js; that logic is inlined
  * here as normalizePath/resolvePath so the package stays self-contained.
  */
-import { accessSync, constants as fsConstants } from "node:fs";
+import { constants as fsConstants } from "node:fs";
 import { access } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve as nodeResolve } from "node:path";
@@ -82,29 +82,6 @@ function tryCurlyQuoteVariant(filePath: string): string {
   // macOS uses U+2019 in screenshot names; users typically type a straight apostrophe.
   return filePath.replace(/'/g, "\u2019");
 }
-function fileExists(filePath: string): boolean {
-  try {
-    accessSync(filePath, fsConstants.F_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function resolveReadPath(filePath: string, cwd: string): string {
-  const resolved = resolveToCwd(filePath, cwd);
-  if (fileExists(resolved)) return resolved;
-  const amPmVariant = tryMacOSScreenshotPath(resolved);
-  if (amPmVariant !== resolved && fileExists(amPmVariant)) return amPmVariant;
-  const nfdVariant = tryNFDVariant(resolved);
-  if (nfdVariant !== resolved && fileExists(nfdVariant)) return nfdVariant;
-  const curlyVariant = tryCurlyQuoteVariant(resolved);
-  if (curlyVariant !== resolved && fileExists(curlyVariant)) return curlyVariant;
-  const nfdCurlyVariant = tryCurlyQuoteVariant(nfdVariant);
-  if (nfdCurlyVariant !== resolved && fileExists(nfdCurlyVariant)) return nfdCurlyVariant;
-  return resolved;
-}
-
 export async function resolveReadPathAsync(filePath: string, cwd: string): Promise<string> {
   const resolved = resolveToCwd(filePath, cwd);
   if (await pathExists(resolved)) return resolved;

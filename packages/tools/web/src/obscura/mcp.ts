@@ -1,4 +1,5 @@
 import type { ToolDefinition, ToolResult } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
 import type { ConnectMcpToolsOptions, McpToolBridge, McpTransportConfig } from "@arnilo/prism-extensions/mcp";
 import { isObscuraReadTool } from "./classify.js";
 import { resolveObscuraProcessLimits } from "./limits.js";
@@ -89,7 +90,7 @@ function wrapObscuraBridge(bridge: McpToolBridge): ObscuraMcpTools {
         exclusive: true,
         execute: (args: Parameters<typeof execute>[0], context: Parameters<typeof execute>[1]): Promise<ToolResult> => {
           const run = mutationTail.then(() => execute(args, context));
-          mutationTail = run.catch(() => undefined);
+          mutationTail = run.catch(ignore("the caller awaits run itself; this tail only keeps the mutation queue alive"));
           return run;
         },
       } satisfies ToolDefinition;

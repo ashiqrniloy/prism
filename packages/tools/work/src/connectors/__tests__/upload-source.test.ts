@@ -5,12 +5,15 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type JsonObject, type JsonSchema, validateJsonSchema } from "@arnilo/prism";
+import type { ArtifactBodyStore } from "@arnilo/prism/artifacts";
 import { createLocalWorkFilesystem } from "../../tools/local-filesystem.js";
 import { readUploadBytes } from "../file-bytes.js";
 import type { AgentIdentity } from "../identity.js";
 import {
   createGoogleWorkspaceCliAdapter,
+  createMemoryIdempotencyStore,
   createMicrosoft365CliAdapter,
+  createMicrosoft365HttpAdapter,
   createWorkTools,
   type GoogleWorkspaceAdapter,
   type Microsoft365Adapter,
@@ -77,13 +80,14 @@ function m365(spawns: Spawn[], withFilesystem = true): Microsoft365Adapter {
   });
 }
 
-function gws(spawns: Spawn[]): GoogleWorkspaceAdapter {
+function gws(spawns: Spawn[], bodies?: ArtifactBodyStore): GoogleWorkspaceAdapter {
   return createGoogleWorkspaceCliAdapter({
     binary: "gws",
     configDir: base,
     identity,
     allowedOps: ["version", "file.add"],
     runner: fakeRunner(spawns, "--upload"),
+    ...(bodies ? { bodies } : {}),
     filesystem: createLocalWorkFilesystem(root),
   });
 }
@@ -127,6 +131,43 @@ describe("upload sources (TW-S3)", () => {
     expect(spawns.length).toBe(before);
   });
 
+  test("m365_uploads_are_stored_under_the_requested_name", async () => {
+    const folderUrl = "https://graph.microsoft.com/v1.0/me/drive/items/F";
+    const filesystem = createLocalWorkFilesystem(root);
+    const spawns: Spawn[] = [];
+    const urls: string[] = [];
+    const http = createMicrosoft365HttpAdapter({
+      identity,
+      accessEnvVar: "TOKEN",
+      tokenProvider: { tokenEnv: () => ({ TOKEN: "t" }) },
+      filesystem,
+      fetch: async (url) => {
+        urls.push(String(url));
+        return Response.json({ id: "f" });
+      },
+    });
+    for (const microsoft365 of [m365(spawns), http]) {
+      const upload = createWorkTools({
+        microsoft365,
+        filesystem,
+        approval: { isApproved: () => true },
+        idempotencyStore: createMemoryIdempotencyStore(),
+      }).find((tool) => tool.name === "m365_file_draft_upload");
+      if (!upload) throw new Error("missing upload tool");
+      const call = async (id: string, args: JsonObject) =>
+        upload.execute({ sandboxPath: "q4.xlsx", folderUrl, ...args }, { sessionId: "s", runId: "r", toolCallId: id, idempotencyKey: id });
+      await call("named", { name: "notes.txt" });
+      await call("unnamed", {});
+      const before = spawns.length + urls.length;
+      for (const [i, name] of ["..", "a/b.txt", "a\\b.txt", "a\u0000.txt", "é".repeat(128)].entries()) {
+        await expect(call(`bad-${i}`, { name })).rejects.toMatchObject({ code: "ERR_PRISM_WORK_INPUT" });
+      }
+      expect(spawns.length + urls.length).toBe(before);
+    }
+    expect(spawns.flatMap(({ copy }) => (copy ? [copy.path.split("/").at(-1)] : []))).toEqual(["notes.txt", "q4.xlsx"]);
+    expect(urls.map((url) => /F:\/(.*):\/content$/.exec(url)?.[1])).toEqual(["notes.txt", "q4.xlsx"]);
+  });
+
   test("cli_upload_never_spawns_for_a_source_outside_the_root", async () => {
     const spawns: Spawn[] = [];
     await symlink(join(base, "outside"), join(root, "link"));
@@ -147,6 +188,27 @@ describe("upload sources (TW-S3)", () => {
     expect(upload?.copy?.bytes).toBe("quarterly");
     expect(upload?.copy?.mode).toBe(0o600);
     expect(existsSync(upload?.copy?.path ?? "")).toBe(false);
+  });
+
+  test("gws_cli_upload_takes_any_drive_name", async () => {
+    // Drive gets the name from `--json`: it is no file name here, so its length and slashes do not matter.
+    const artifact = {
+      tenantId: "t",
+      artifactId: "a",
+      threadId: "h",
+      version: 1,
+      mime: "application/pdf",
+      size: 9,
+      hash: sha("quarterly"),
+    };
+    const bodies = { put: async () => undefined, get: async () => new Response("quarterly").body as ReadableStream<Uint8Array> };
+    const names = [`${"n".repeat(300)}.pdf`, "Q1/Q2 plan/", "Q1/..", "notes.final draft"];
+    const spawns: Spawn[] = [];
+    const adapter = gws(spawns, bodies as unknown as ArtifactBodyStore);
+    for (const name of names) await adapter.runOp("file.add", { name, artifact });
+    const uploads = spawns.filter(({ copy }) => copy);
+    expect(uploads.map(({ argv }) => JSON.parse(argv[argv.indexOf("--json") + 1] ?? "").name)).toEqual(names);
+    expect(uploads.map(({ copy }) => copy?.path.split("/").at(-1))).toEqual(["upload.pdf", "upload", "upload", "upload"]);
   });
 
   test("cli_upload_without_filesystem_refuses_file_path", async () => {

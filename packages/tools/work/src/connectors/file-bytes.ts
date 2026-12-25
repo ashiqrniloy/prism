@@ -4,9 +4,11 @@ import { tmpdir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import type { JsonObject } from "@arnilo/prism";
 import type { ArtifactBodyRef, ArtifactBodyStore } from "@arnilo/prism/artifacts";
+import { ignore } from "@arnilo/prism/util";
 import { containSandboxPath, type WorkSandboxFilesystem } from "../tools/filesystem.js";
-import { reqString } from "./args.js";
+import { optString, reqString } from "./args.js";
 import { WorkToolError } from "./errors.js";
+import { beforeSend } from "./failures.js";
 
 export interface UploadBytes {
   readonly bytes: Buffer;
@@ -87,13 +89,26 @@ export async function readUploadBytes(
   if (isRemoteUrl(filePath)) throw new WorkToolError("ERR_PRISM_WORK_INPUT", "filePath must be a host-local path");
   if (!filesystem) throw new WorkToolError("ERR_PRISM_WORK_INPUT", "filePath requires a configured filesystem");
   const contained = await containSandboxPath(filesystem, filePath);
-  const bytes = await readContained(filesystem, contained, maxBytes, signal);
+  const bytes = await readContained(filesystem, contained, maxBytes, "filePath", signal);
   return { bytes, contentHash: sha256(bytes), name: basename(contained) };
 }
 
+/** Read the source of an upload about to be sent and check it against the draft's `contentHash`. */
+export function readApprovedUpload(
+  args: JsonObject,
+  source: { readonly bodies?: ArtifactBodyStore; readonly filesystem?: WorkSandboxFilesystem },
+  maxBytes: number,
+  signal?: AbortSignal,
+): Promise<UploadBytes> {
+  return beforeSend(async () => {
+    const upload = await readUploadBytes(args, source.bodies, maxBytes, signal, source.filesystem);
+    assertContentHash(args, upload.contentHash);
+    return upload;
+  });
+}
+
 /**
- * Read an upload's source (see {@link readUploadBytes}), check it against the draft's
- * `contentHash`, and hand `run` a private `0600` copy of the verified bytes in a fresh `0700`
+ * Read and check an upload's source (see {@link readApprovedUpload}), and hand `run` a private `0600` copy of the verified bytes in a fresh `0700`
  * temp directory. The copy is removed when `run` settles, so a vendor binary that reads the file
  * itself can never see bytes other than the ones that were checked.
  */
@@ -103,19 +118,38 @@ export async function withVerifiedUploadCopy<T>(
   maxBytes: number,
   signal: AbortSignal | undefined,
   run: (copyPath: string) => Promise<T>,
+  /** The name of the copy; default the source's own. */
+  copyName?: string,
 ): Promise<T> {
-  const upload = await readUploadBytes(args, source.bodies, maxBytes, signal, source.filesystem);
-  assertContentHash(args, upload.contentHash);
-  const name = basename(upload.name);
-  if (!name || name === "." || name === "..") throw new WorkToolError("ERR_PRISM_WORK_INPUT", "upload name must be a file name");
-  const dir = await mkdtemp(join(tmpdir(), "prism-work-upload-"));
+  const { bytes, name, dir } = await beforeSend(async () => {
+    const upload = await readApprovedUpload(args, source, maxBytes, signal);
+    const name = copyName ?? basename(upload.name);
+    if (!name || name === "." || name === "..") throw new WorkToolError("ERR_PRISM_WORK_INPUT", "upload name must be a file name");
+    return { bytes: upload.bytes, name, dir: await mkdtemp(join(tmpdir(), "prism-work-upload-")) };
+  });
   try {
     const copyPath = join(dir, name);
-    await writeFile(copyPath, upload.bytes, { mode: 0o600, flag: "wx" });
+    await beforeSend(() => writeFile(copyPath, bytes, { mode: 0o600, flag: "wx" }));
     return await run(copyPath);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+}
+
+/** Longest file name most file systems and drives take, in UTF-8 bytes. */
+const MAX_FILE_NAME_BYTES = 255;
+
+/**
+ * The `name` an upload asks for, checked as one plain file name, or undefined when it asks for none. The
+ * approver and the outbound check were shown it, so the file is stored under exactly this name.
+ */
+export function requestedFileName(args: JsonObject): string | undefined {
+  const name = optString(args, "name");
+  if (name === undefined) return undefined;
+  if (name === "." || name === ".." || /[/\\\u0000-\u001f]/.test(name) || Buffer.byteLength(name, "utf8") > MAX_FILE_NAME_BYTES) {
+    throw new WorkToolError("ERR_PRISM_WORK_INPUT", "name must be a plain file name, without a path");
+  }
+  return name;
 }
 
 export function assertContentHash(args: JsonObject, actual: string): void {
@@ -129,7 +163,14 @@ export function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-async function readContained(filesystem: WorkSandboxFilesystem, path: string, maxBytes: number, signal?: AbortSignal): Promise<Buffer> {
+/** Read a contained path under the byte cap. A failure names `field`, never the host path. */
+export async function readContained(
+  filesystem: WorkSandboxFilesystem,
+  path: string,
+  maxBytes: number,
+  field: "filePath" | "sandboxPath",
+  signal?: AbortSignal,
+): Promise<Buffer> {
   let bytes: Uint8Array;
   try {
     bytes = await filesystem.readFile(path, { maxBytes, signal });
@@ -138,7 +179,7 @@ async function readContained(filesystem: WorkSandboxFilesystem, path: string, ma
     if (error instanceof Error && /byte cap/.test(error.message)) {
       throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "File exceeds byte limit");
     }
-    throw new WorkToolError("ERR_PRISM_WORK_INPUT", "filePath could not be read from the host");
+    throw new WorkToolError("ERR_PRISM_WORK_INPUT", `${field} could not be read from the host`);
   }
   if (bytes.byteLength > maxBytes) throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "File exceeds byte limit");
   return Buffer.from(bytes);
@@ -155,7 +196,7 @@ async function readStream(stream: ReadableStream<Uint8Array>, maxBytes: number, 
       if (done) return Buffer.concat(chunks, total);
       total += value.byteLength;
       if (total > maxBytes) {
-        await reader.cancel().catch(() => undefined);
+        await reader.cancel().catch(ignore("cancelling an over-limit file stream is best effort; the limit error is thrown"));
         throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "File exceeds byte limit");
       }
       chunks.push(Buffer.from(value));

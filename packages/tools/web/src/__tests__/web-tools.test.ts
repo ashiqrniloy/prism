@@ -1,6 +1,7 @@
-import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
+import assert from "node:assert/strict";
 import type { JsonObject } from "@arnilo/prism";
+import { createEgressPolicy } from "@arnilo/prism/net";
 import {
   createBraveSearch,
   createExaSearch,
@@ -252,10 +253,10 @@ describe("Firecrawl adapters and tools", () => {
     await assert.rejects(() => fetcher.fetch("https://rebound.example"), /blocked/);
     const privateAllowed = createFirecrawlFetch({
       credentials: async () => "key",
-      ssrf: { denyPrivateHosts: false },
+      egress: createEgressPolicy({ allowPrivate: true }),
       fetch: async () => json({ success: true, data: { markdown: "host-approved", metadata: {} } }),
     });
-    assert.equal((await privateAllowed.fetch("http://127.0.0.1/doc")).markdown, "host-approved");
+    assert.equal((await privateAllowed.fetch("http://10.0.0.5/doc")).markdown, "host-approved");
   });
 
   it("polls extraction, validates host schema/value, and exposes three separate tools", async () => {

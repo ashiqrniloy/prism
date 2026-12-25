@@ -1,66 +1,87 @@
-import { type ToolDefinition, type ToolEffectDeclaration } from "@arnilo/prism";
+import type { ToolDefinition, ToolEffectDeclaration } from "@arnilo/prism";
 import { pushGwsTools } from "./gws-tools.js";
+import { GWS_WRITE_TOOLS } from "./gws-write-tools.js";
 import { pushM365Tools } from "./m365-tools.js";
+import { M365_WRITE_TOOLS } from "./m365-write-tools.js";
+import type { WorkAdapter } from "./tool-helpers.js";
 import type { WorkToolsOptions } from "./types.js";
+import { type WriteToolBinding, type WriteToolRuntime, type WriteToolSpec, writeTool } from "./write-tool.js";
 
 const WORK_OBSERVATION_EFFECT = { kind: "none", idempotency: "none" } as const satisfies ToolEffectDeclaration;
-const WORK_MUTATION_EFFECT = { kind: "external_mutation", idempotency: "tool_managed" } as const satisfies ToolEffectDeclaration;
 const NETWORK_EFFECTS = ["network"] as const;
-const NETWORK_EXTERNAL_EFFECTS = ["network", "external"] as const;
+
+const WRITE_ROWS: readonly WriteToolSpec[] = [...M365_WRITE_TOOLS, ...GWS_WRITE_TOOLS];
+
 /** Connector writes; the rest of the group only reads. Exported so the package can assert coverage. */
-export const WORK_MUTATING_TOOL_NAMES: ReadonlySet<string> = new Set([
-  "m365_mail_draft_send",
-  "m365_calendar_draft_add",
-  "m365_file_draft_upload",
-  "m365_file_draft_copy",
-  "m365_file_draft_share",
-  "m365_todo_draft_add",
-  "m365_todo_draft_complete",
-  "gws_mail_draft_send",
-  "gws_calendar_draft_add",
-  "gws_file_draft_upload",
-  "gws_file_draft_share",
-  "gws_task_draft_add",
-  "gws_task_draft_complete",
-  "gws_docs_draft_create",
-  "gws_docs_draft_update",
-  "gws_sheets_draft_create",
-  "gws_sheets_draft_update",
-  "gws_slides_draft_create",
-  "gws_slides_draft_update",
-]);
+export const WORK_MUTATING_TOOL_NAMES: ReadonlySet<string> = new Set(WRITE_ROWS.map((row) => row.name));
 
 /** A host service a connector write tool needs before the package registers it. */
-export type WorkWriteService = "work.idempotency" | "work.approval_or_drafts" | "work.recipients";
+export type WorkWriteService = "work.idempotency" | "work.approval_or_drafts" | "work.recipients" | "work.outbound";
 
-const WRITE_BASE: readonly WorkWriteService[] = ["work.idempotency", "work.approval_or_drafts"];
-const WRITE_RECIPIENTS: readonly WorkWriteService[] = [...WRITE_BASE, "work.recipients"];
-/** Write tools that send to or share with addresses: they also need the recipient policy. */
-const RECIPIENT_TOOL_NAMES: ReadonlySet<string> = new Set([
-  "m365_mail_draft_send",
-  "m365_file_draft_share",
-  "gws_mail_draft_send",
-  "gws_file_draft_share",
-]);
-const WRITE_TOOL_REQUIREMENTS: ReadonlyMap<string, readonly WorkWriteService[]> = new Map(
-  [...WORK_MUTATING_TOOL_NAMES].map((name) => [name, RECIPIENT_TOOL_NAMES.has(name) ? WRITE_RECIPIENTS : WRITE_BASE]),
-);
+/** Who approves a connector write: the host's approval services, or the kernel's `tool.call` ask. */
+export type WorkApprovalMode = "service" | "kernel";
+
+const WRITE_BASE: Readonly<Record<WorkApprovalMode, readonly WorkWriteService[]>> = {
+  service: ["work.idempotency", "work.approval_or_drafts"],
+  // The kernel asks and its effect store runs the call once.
+  kernel: [],
+};
+const ROW_BY_NAME: ReadonlyMap<string, WriteToolSpec> = new Map(WRITE_ROWS.map((row) => [row.name, row]));
 
 /**
  * The host services a connector write tool needs to complete, or undefined for a read tool.
- * `work.approval_or_drafts` is met by either `work.approval` or `work.drafts`.
+ * `work.approval_or_drafts` is met by either `work.approval` or `work.drafts`. A tool that sends to or
+ * shares with addresses needs the recipient policy in both modes: without it every address is denied.
+ * With `outbound: "required"` a tool that sends content also needs the outbound check.
  */
-export function writeToolRequirements(name: string): readonly WorkWriteService[] | undefined {
-  return WRITE_TOOL_REQUIREMENTS.get(name);
+export function writeToolRequirements(
+  name: string,
+  mode: WorkApprovalMode = "service",
+  outbound: "optional" | "required" = "optional",
+): readonly WorkWriteService[] | undefined {
+  const row = ROW_BY_NAME.get(name);
+  if (!row) return undefined;
+  return [
+    ...WRITE_BASE[mode],
+    ...(row.sendsToRecipients ? (["work.recipients"] as const) : []),
+    ...(outbound === "required" && row.outbound !== "none" ? (["work.outbound"] as const) : []),
+  ];
 }
 
+/** The write tools the configured adapters allow, by tool name. */
+export function writeToolBindings(options: WorkToolsOptions): ReadonlyMap<string, WriteToolBinding> {
+  const bindings = new Map<string, WriteToolBinding>();
+  const bind = <Op extends string>(
+    rows: readonly WriteToolSpec<Op>[],
+    adapter: (WorkAdapter & { readonly allowedOps: ReadonlySet<Op> }) | undefined,
+  ) => {
+    for (const spec of rows) {
+      if (!adapter?.allowedOps.has(spec.op) || (spec.readsTarget && !adapter.readTarget)) continue;
+      bindings.set(spec.name, { spec, adapter });
+    }
+  };
+  bind(M365_WRITE_TOOLS, options.microsoft365);
+  bind(GWS_WRITE_TOOLS, options.googleWorkspace);
+  return bindings;
+}
+
+/** The connector tools with the package entry's approval gate and audit recorder, when given. */
+export function connectorTools(
+  options: WorkToolsOptions,
+  bindings: ReadonlyMap<string, WriteToolBinding>,
+  runtime: WriteToolRuntime,
+): readonly ToolDefinition[] {
+  const reads: ToolDefinition[] = [];
+  if (options.microsoft365) pushM365Tools(reads, options, options.microsoft365);
+  if (options.googleWorkspace) pushGwsTools(reads, options, options.googleWorkspace);
+  return [
+    // A download that can write a file says so itself.
+    ...reads.map((tool) => ({ effect: WORK_OBSERVATION_EFFECT, effects: NETWORK_EFFECTS, ...tool })),
+    ...[...bindings.values()].map((binding) => writeTool(binding, options, runtime)),
+  ];
+}
+
+/** The connector tools for a host that builds its own tool list; writes wait for `approval` or an approved draft. */
 export function createWorkTools(options: WorkToolsOptions): readonly ToolDefinition[] {
-  const tools: ToolDefinition[] = [];
-  if (options.microsoft365) pushM365Tools(tools, options, options.microsoft365);
-  if (options.googleWorkspace) pushGwsTools(tools, options, options.googleWorkspace);
-  return tools.map((tool) => ({
-    ...tool,
-    effect: WORK_MUTATING_TOOL_NAMES.has(tool.name) ? WORK_MUTATION_EFFECT : WORK_OBSERVATION_EFFECT,
-    effects: WORK_MUTATING_TOOL_NAMES.has(tool.name) ? NETWORK_EXTERNAL_EFFECTS : NETWORK_EFFECTS,
-  }));
+  return connectorTools(options, writeToolBindings(options), {});
 }

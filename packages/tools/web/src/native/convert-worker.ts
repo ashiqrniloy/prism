@@ -1,10 +1,10 @@
-import { parentPort } from "node:worker_threads";
+import type { WebPageLinks } from "../types.js";
+import { pageLinks } from "./links.js";
+import { serveWorker } from "./worker-pool.js";
 
 /**
- * Worker entry for `./convert.ts` (plan 250 Task 9). The parent sends one message type,
- * `{ id, html, sourceUrl }`, and gets `{ id, ok: true, markdown, title? }` or `{ id, ok: false }`.
- * The worker posts `{ ready: true }` once linkedom, Readability and turndown are imported, so the
- * parent's conversion deadline does not count the import.
+ * Worker entry for `./convert.ts`: one page in, its Markdown and title out, or its links (`./links.ts`). It serves only once
+ * linkedom, Readability and turndown are imported, so the conversion deadline does not count the import.
  *
  * The page is parsed once: Readability runs with `serializer: (el) => el` and turndown converts the
  * element it returns; when Readability finds nothing, the whole `<body>` is converted. Relative
@@ -13,14 +13,16 @@ import { parentPort } from "node:worker_threads";
  * not execute them and turndown removes their elements.
  */
 export interface ConvertRequest {
-  readonly id: number;
+  readonly kind: "page" | "links";
   readonly html: string;
   readonly sourceUrl: string;
 }
-export type ConvertReply =
-  | { readonly ready: true }
-  | { readonly id: number; readonly ok: true; readonly markdown: string; readonly title?: string }
-  | { readonly id: number; readonly ok: false };
+export interface ConvertedPage {
+  readonly markdown: string;
+  readonly title?: string;
+}
+/** In the kind of the request. */
+export type ConvertReply = ConvertedPage | WebPageLinks;
 
 interface AttributeElement {
   getAttribute(name: string): string | null;
@@ -39,7 +41,7 @@ const [{ parseHTML }, { Readability }, { default: TurndownService }] = await Pro
 const turndown = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced", bulletListMarker: "-" });
 turndown.remove(["script", "style", "noscript", "iframe", "object", "embed", "form"]);
 
-function convert(html: string, sourceUrl: string): { markdown: string; title?: string } {
+function convert(html: string, sourceUrl: string): ConvertedPage {
   const { document } = parseHTML(html);
   const article = new Readability<HTMLElement>(document as unknown as Document, {
     charThreshold: 0,
@@ -75,17 +77,6 @@ function absolutize(root: QueryRoot, base: string): void {
   }
 }
 
-const port = parentPort;
-if (port !== null) {
-  port.on("message", (request: ConvertRequest) => {
-    let reply: ConvertReply;
-    try {
-      reply = { id: request.id, ok: true, ...convert(request.html, request.sourceUrl) };
-    } catch {
-      // Nothing from the page crosses back in an error; the parent falls back to plain text.
-      reply = { id: request.id, ok: false };
-    }
-    port.postMessage(reply);
-  });
-  port.postMessage({ ready: true } satisfies ConvertReply);
-}
+serveWorker<ConvertRequest, ConvertReply>(({ kind, html, sourceUrl }) =>
+  kind === "links" ? pageLinks(html, sourceUrl) : convert(html, sourceUrl),
+);

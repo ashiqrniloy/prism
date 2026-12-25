@@ -20,7 +20,7 @@
  */
 import { Buffer } from "node:buffer";
 import { constants } from "node:fs";
-import { access as fsAccess, stat as fsStat, open } from "node:fs/promises";
+import { access as fsAccess, open } from "node:fs/promises";
 import type { JsonObject, ToolDefinition, ToolExecutionContext, ToolResult } from "@arnilo/prism";
 import { type CodingToolRootsOptions, linksFor, type ReadRootsFn, resolveToolPath } from "../paths.js";
 import { readFileBounded } from "./bounded-file.js";
@@ -34,7 +34,7 @@ import {
   DEFAULT_MAX_TEXT_SCAN_BYTES,
   validateCodingLimit,
 } from "./limits.js";
-import { type ReadPathSetSource, readPathSetFor } from "./read-path-set.js";
+import { type FileStat, hostFileStat, type ReadPathSetSource, readPathSetFor } from "./read-path-set.js";
 import { formatSize, type TruncationResult } from "./truncate.js";
 
 // --- magic-byte image MIME detection (faithful port of pi utils/mime.js, pure JS, no deps) ---
@@ -198,6 +198,8 @@ export interface DocumentReader {
   readonly maxInputBytes: number;
   /** Hard cap on extracted literal text; the read tool refuses results beyond it. */
   readonly maxTextBytes: number;
+  /** Whether this reader may handle `path`; on `false`, `read` skips the reader without loading the file. Default: every path. */
+  accepts?(path: string): boolean;
   /** Extract literal text; return null when the buffer is not a supported document format. */
   extract(input: { readonly buffer: Buffer; readonly path: string; readonly signal?: AbortSignal }): Promise<DocumentReaderResult | null>;
 }
@@ -218,8 +220,8 @@ export interface ReadOperations {
   readText: (absolutePath: string, options: ReadTextOptions) => Promise<ReadTextResult>;
   /** Check the file is readable (throw if not). */
   access: (absolutePath: string, options?: { signal?: AbortSignal }) => Promise<void>;
-  /** Return file size in bytes for image bound checks. */
-  statFile: (absolutePath: string, options?: { signal?: AbortSignal }) => Promise<{ size: number }>;
+  /** Return file size in bytes for image bound checks (and modification time, for `staleWrites`). */
+  statFile: (absolutePath: string, options?: { signal?: AbortSignal }) => Promise<FileStat>;
   /** Detect image MIME type from the file; return null/undefined for non-images. */
   detectImageMimeType?: (absolutePath: string) => Promise<string | null | undefined>;
 }
@@ -246,6 +248,8 @@ export interface ReadToolOptions extends CodingToolRootsOptions {
   maxBytes?: number;
   /** When set, successful reads record the resolved absolute path for read-before-write guards. */
   readPathSet?: ReadPathSetSource;
+  /** `"refuse"`: also record each file's size and modification time, which the writing tools compare. Default `"off"`. */
+  staleWrites?: "refuse" | "off";
   /**
    * Optional host-selected document reader (PDF/Office literal-text extraction).
    * Additive: absent reader means exactly the 0.1.5 text/image behavior.
@@ -369,10 +373,7 @@ const defaultReadOperations: ReadOperations = {
   readFile: (path, options) => readFileBounded(path, options.maxBytes, options.signal),
   readText: readLocalTextPage,
   access: (path) => fsAccess(path, constants.R_OK),
-  statFile: async (path) => {
-    const info = await fsStat(path);
-    return { size: info.size };
-  },
+  statFile: hostFileStat,
   detectImageMimeType: detectSupportedImageMimeTypeFromFile,
 };
 
@@ -575,6 +576,10 @@ export function createReadTool(cwd: string, options?: ReadToolOptions): ToolDefi
         const allowedPath = policyCheck.action.paths?.[0] ?? absolutePath;
 
         await ops.access(allowedPath, { signal: context.signal });
+        const readPaths = readPathSetFor(options?.readPathSet, context.sessionId);
+        // Taken before the bytes, so a change during the read is seen as one after it.
+        const seen =
+          readPaths && options?.staleWrites === "refuse" ? await ops.statFile(allowedPath, { signal: context.signal }) : undefined;
 
         const mimeType = ops.detectImageMimeType ? await ops.detectImageMimeType(allowedPath) : undefined;
 
@@ -584,7 +589,7 @@ export function createReadTool(cwd: string, options?: ReadToolOptions): ToolDefi
             transformImage: options?.transformImage,
             signal: context.signal,
           });
-          readPathSetFor(options?.readPathSet, context.sessionId)?.add(allowedPath);
+          readPaths?.add(allowedPath, seen);
           return {
             toolCallId,
             name: "read",
@@ -596,7 +601,7 @@ export function createReadTool(cwd: string, options?: ReadToolOptions): ToolDefi
           };
         }
 
-        const documentReader = options?.documentReader;
+        const documentReader = options?.documentReader?.accepts?.(allowedPath) === false ? undefined : options?.documentReader;
         if (documentReader) {
           const { size } = await ops.statFile(allowedPath, { signal: context.signal });
           if (size > documentReader.maxInputBytes) {
@@ -617,7 +622,7 @@ export function createReadTool(cwd: string, options?: ReadToolOptions): ToolDefi
             if (Buffer.byteLength(extracted.text, "utf8") > documentReader.maxTextBytes) {
               throw new Error("DocumentReader.extract returned text beyond its maxTextBytes cap");
             }
-            readPathSetFor(options?.readPathSet, context.sessionId)?.add(allowedPath);
+            readPaths?.add(allowedPath, seen);
             return {
               toolCallId,
               name: "read",
@@ -702,7 +707,7 @@ export function createReadTool(cwd: string, options?: ReadToolOptions): ToolDefi
           }
         }
 
-        readPathSetFor(options?.readPathSet, context.sessionId)?.add(allowedPath);
+        readPaths?.add(allowedPath, seen);
         return {
           toolCallId,
           name: "read",

@@ -65,7 +65,7 @@ test("office tools keep OOXML bytes in a contained filesystem or host artifact s
   });
   assert.deepEqual(
     tools.map(({ name }) => name),
-    ["office_parse", "office_import", "office_generate", "office_patch", "office_diff", "office_preview"],
+    ["office_parse", "office_import", "office_generate", "office_patch", "office_diff", "office_preview", "sheet_read"],
   );
 
   const generate = tool(tools, "office_generate");

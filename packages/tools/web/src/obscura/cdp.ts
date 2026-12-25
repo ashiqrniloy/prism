@@ -10,6 +10,7 @@
  */
 import { isIP } from "node:net";
 import { isLoopbackHostname } from "@arnilo/prism/net";
+import { ignore } from "@arnilo/prism/util";
 import type { PlaywrightBrowser } from "@arnilo/prism-tools/browser";
 import { ObscuraError } from "./errors.js";
 import { spawnObscuraProcess } from "./process.js";
@@ -185,8 +186,8 @@ export async function connectObscuraCdp(options: ConnectObscuraCdpOptions): Prom
       close: async () => {
         try {
           await browser.close?.();
-        } catch {
-          // already disconnected
+        } catch (error) {
+          ignore("the obscura browser may already be disconnected")(error);
         }
         await process?.close();
       },

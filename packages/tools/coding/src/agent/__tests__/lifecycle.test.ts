@@ -2,7 +2,7 @@
  * Phase 10 Task 1 — consumer-gated coding lifecycle events.
  * Covers emitter delivery/caps, producer wiring (write/edit/move/delete),
  * process passthrough, and the frozen deferred-kind guard.
- * Frozen shapes mirror scripts/phase10-freeze-manifest.json lifecycle module.
+ * Frozen shapes mirror the Phase 10 freeze's lifecycle lists (FROZEN_LIFECYCLE_EVENTS below).
  */
 
 import { test } from "bun:test";
@@ -69,7 +69,7 @@ test("a throwing listener does not break the producer and the others still run",
 test("emitter drops unknown (deferred) kinds and oversized events without throwing", () => {
   const { events, emitter } = collect();
   // Deferred kinds must be dropped at runtime: check_started/finished, task_*,
-  // compaction_* (scripts/phase10-freeze-manifest.json deferredEvents).
+  // compaction_* (DEFERRED_LIFECYCLE_EVENTS below).
   for (const type of ["check_started", "check_finished", "task_created", "task_completed", "compaction.started", "compaction.completed"]) {
     assert.equal(emitter.emit({ type } as CodingLifecycleEvent), false, type);
   }
@@ -223,10 +223,31 @@ test("permission_denied events never carry raw tool arguments", async () => {
   }
 });
 
-test("frozen shipped event kinds match the freeze manifest lifecycle list", async () => {
-  const { readFile } = await import("node:fs/promises");
-  const manifest = JSON.parse(await readFile(new URL("../../../../../../scripts/phase10-freeze-manifest.json", import.meta.url), "utf8"));
-  const frozen = new Set(manifest.packages["@arnilo/prism-coding-agent"].modules.lifecycle.events as string[]);
+// The lifecycle lists the Phase 10 (0.1.0) freeze recorded; plan 267 Task 8 retired that manifest file.
+const FROZEN_LIFECYCLE_EVENTS = [
+  "process_started",
+  "process_exited",
+  "process_killed",
+  "file_changed",
+  "worktree_changed",
+  "permission_denied",
+  "configuration_changed",
+  "plan_changed",
+  "plan_removed",
+  "subagent_started",
+  "subagent_stopped",
+];
+const DEFERRED_LIFECYCLE_EVENTS = [
+  "check_started",
+  "check_finished",
+  "task_created",
+  "task_completed",
+  "compaction.started",
+  "compaction.completed",
+];
+
+test("frozen shipped event kinds match the frozen lifecycle list", async () => {
+  const frozen = new Set(FROZEN_LIFECYCLE_EVENTS);
   // The emitter accepts the six CodingProcessEvent kinds (reused union) plus the shipped coding lifecycle kinds.
   const accepted = [
     "process_started",
@@ -249,7 +270,7 @@ test("frozen shipped event kinds match the freeze manifest lifecycle list", asyn
     "every frozen event must be accepted by the emitter",
   );
   // Deferred kinds stay out of the shipped set.
-  for (const deferred of manifest.packages["@arnilo/prism-coding-agent"].modules.lifecycle.deferredEvents as string[]) {
+  for (const deferred of DEFERRED_LIFECYCLE_EVENTS) {
     assert.ok(!frozen.has(deferred), deferred);
   }
 });

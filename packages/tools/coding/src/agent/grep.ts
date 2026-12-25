@@ -2,8 +2,10 @@
  * `grep` tool: bounded repository text search. Regex by default, run in a terminate-able worker;
  * `literal: true` matches the pattern's characters on the main thread. Output is ripgrep-style.
  */
+
 import { join } from "node:path";
 import type { JsonObject, ToolDefinition, ToolExecutionContext, ToolResult } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
 import type { ReadRootsFn } from "../paths.js";
 import { CODING_OBSERVATION_EFFECT } from "./effects.js";
 import type { ExecutionPolicy } from "./execution-policy.js";
@@ -263,8 +265,7 @@ class RegexWorker {
         this.pending.clear();
       };
     });
-    // The worker posts "ready" or "invalid"; a rejection here is observed by `start()`.
-    this.ready.catch(() => {});
+    this.ready.catch(ignore("unhandled-rejection guard: start() observes the ready rejection"));
     this.worker.postMessage({ type: "compile", pattern, flags: caseSensitive ? "" : "i", maxLineBytes });
   }
 

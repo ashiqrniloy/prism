@@ -114,7 +114,7 @@ test("host mode uses local FS and does not claim containment", async () => {
     assert.equal(composition.workspaceRoot, cwd);
     assert.deepEqual(
       tools.map((t) => t.name),
-      ["shell", "read", "write", "edit", "grep", "glob"],
+      ["shell", "read", "write", "edit", "apply_patch", "notebook_edit", "grep", "glob", "repo_map"],
     );
     const read = tools.find((t) => t.name === "read")!;
     const result = await read.execute({ path: "note.txt" }, ctx());
@@ -446,7 +446,7 @@ test("createSandboxReadOnlyTools host mode excludes mutating tools", async () =>
     assert.equal(composition.containmentClaim, false);
     assert.deepEqual(
       tools.map((t) => t.name),
-      ["read", "grep", "glob"],
+      ["read", "grep", "glob", "repo_map"],
     );
     const search = tools.find((t) => t.name === "grep")!;
     const result = await search.execute({ pattern: "marker" }, ctx());

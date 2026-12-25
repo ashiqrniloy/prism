@@ -3,11 +3,14 @@
  */
 import { Readable } from "node:stream";
 import type {
+  BrowserStorageState,
   PlaywrightBrowser,
   PlaywrightBrowserContext,
   PlaywrightCdpSession,
   PlaywrightDialog,
   PlaywrightDownload,
+  PlaywrightElementHandle,
+  PlaywrightFrame,
   PlaywrightLocator,
   PlaywrightPage,
   PlaywrightRequest,
@@ -42,9 +45,33 @@ export interface FakeElement {
   value?: string;
   checked?: boolean;
   options?: string[];
+  /** URL of the frame that owns the element, when it is not the page itself. */
+  frameUrl?: string;
   files?: string[];
   /** In-memory payloads the last `setInputFiles` sent (empty when it sent paths). */
   payloads?: Array<{ name: string; mimeType: string; buffer: Buffer }>;
+  /** The document that owns the element has an opaque origin, whatever its URL says. */
+  sandboxed?: boolean;
+  /** What the in-page fill sees; a text input without it. */
+  dom?: Partial<Record<"localName" | "type", string> & Record<"readOnly" | "disabled" | "refusesValue", boolean>>;
+}
+
+/** A frame that has its own CDP session, which knows the real origin of the document. */
+class FakeFrame implements PlaywrightFrame {
+  constructor(
+    private readonly href: string,
+    private readonly sandboxed: boolean,
+  ) {}
+  url(): string {
+    return this.href;
+  }
+  cdpSession(): PlaywrightCdpSession {
+    const session = new FakeCdpSession();
+    session.script("Page.getFrameTree", { frameTree: { frame: { id: "main", url: this.href } } });
+    session.script("Page.createIsolatedWorld", { executionContextId: 1 });
+    session.script("Runtime.evaluate", { result: { value: this.sandboxed ? "null" : new URL(this.href).origin } });
+    return session;
+  }
 }
 
 export class FakeLocator implements PlaywrightLocator {
@@ -68,6 +95,26 @@ export class FakeLocator implements PlaywrightLocator {
       return el ? [el] : [];
     });
   }
+  async elementHandle(): Promise<PlaywrightElementHandle> {
+    const el = unique(this.resolve(), "elementHandle");
+    const loadedFrom = this.page.url();
+    return {
+      ownerFrame: async () => new FakeFrame(el.frameUrl ?? this.page.url(), el.sandboxed === true),
+      waitForElementState: async () => undefined,
+      // Like Playwright: the handle is dead once its document is gone, and the function runs from its source text.
+      evaluate: async (write, arg) => {
+        await this.page.evaluateHook?.();
+        if (this.page.url() !== loadedFrom || this.page.fillError !== undefined) {
+          throw new Error(`elementHandle.evaluate: ${this.page.fillError ?? "Execution context was destroyed"} ${JSON.stringify(arg)}`);
+        }
+        return runInFakeDocument(write as (element: never, arg: unknown) => unknown, el, arg, this.page.url(), (value) => {
+          this.page.record(`fill:${el.ref}:${value}`);
+          this.page.bumpGeneration();
+        }) as never;
+      },
+      dispose: async () => undefined,
+    };
+  }
   async click(): Promise<void> {
     const el = unique(this.resolve(), "click");
     this.page.record(`click:${el.ref}`);
@@ -75,6 +122,7 @@ export class FakeLocator implements PlaywrightLocator {
   }
   async fill(value: string): Promise<void> {
     const el = unique(this.resolve(), "fill");
+    if (this.page.fillError !== undefined) throw new Error(this.page.fillError);
     el.value = value;
     this.page.record(`fill:${el.ref}:${value}`);
     this.page.bumpGeneration();
@@ -105,6 +153,14 @@ export class FakeLocator implements PlaywrightLocator {
     this.page.record(`uncheck:${el.ref}`);
     this.page.bumpGeneration();
   }
+  async press(key: string): Promise<void> {
+    this.page.record(`press:${unique(this.resolve(), "press").ref}:${key}`);
+    await this.page.pressHook?.(key);
+    this.page.bumpGeneration();
+  }
+  async hover(): Promise<void> {
+    this.page.record(`hover:${unique(this.resolve(), "hover").ref}`);
+  }
   async scrollIntoViewIfNeeded(): Promise<void> {
     const el = unique(this.resolve(), "scroll");
     this.page.record(`scroll:${el.ref}`);
@@ -128,11 +184,70 @@ export class FakeLocator implements PlaywrightLocator {
   }
 }
 
+/** Runs a function's source text against a document that holds `el`, with the globals a secret fill uses. */
+function runInFakeDocument(
+  write: (element: never, arg: unknown) => unknown,
+  el: FakeElement,
+  arg: unknown,
+  pageUrl: string,
+  onWrite: (value: string) => void,
+): unknown {
+  const document = {};
+  const { localName = "input", type = "text", readOnly = false, disabled = false, refusesValue = false } = el.dom ?? {};
+  class Field {
+    readonly localName = localName;
+    readonly type = type;
+    readonly readOnly = readOnly;
+    readonly isConnected = true;
+    readonly ownerDocument = document;
+    get value(): string {
+      return el.value ?? "";
+    }
+    set value(value: string) {
+      if (refusesValue) return;
+      el.value = value;
+      onWrite(value);
+    }
+    focus(): void {}
+    matches(): boolean {
+      return disabled;
+    }
+    dispatchEvent(): boolean {
+      return true;
+    }
+  }
+  const { origin } = new URL(el.frameUrl ?? pageUrl);
+  const globals = {
+    location: { origin },
+    document,
+    HTMLInputElement: Field,
+    HTMLTextAreaElement: Field,
+    Event: class {},
+  };
+  return new Function(...Object.keys(globals), `return (${write});`)(...Object.values(globals))(new Field(), arg);
+}
+
 /** Minimal 1x1 PNG. */
 export const ONE_PX_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
   "base64",
 );
+
+/** A file that starts like an image of this size and is `bytes` long. */
+export function fakeImage(format: "png" | "jpeg", width: number, height: number, bytes = 64): Buffer {
+  const file = Buffer.alloc(Math.max(bytes, 24));
+  if (format === "png") {
+    file.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    file.writeUInt32BE(width, 16);
+    file.writeUInt32BE(height, 20);
+    return file;
+  }
+  // SOI, then a baseline frame header.
+  file.set([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08]);
+  file.writeUInt16BE(height, 7);
+  file.writeUInt16BE(width, 9);
+  return file;
+}
 
 export class FakePage {
   private readonly emitter = new Emitter();
@@ -148,6 +263,34 @@ export class FakePage {
   /** Runs before every `locator.count()`; a never-settling promise models a page that blocks it. */
   countHook: (() => Promise<void> | void) | undefined;
   screenshotBuffer: Buffer = ONE_PX_PNG;
+  /** Makes the picture instead of `screenshotBuffer`. */
+  screenshotHook: ((options: { type?: "png" | "jpeg"; quality?: number; scale?: string }) => Buffer) | undefined;
+  /** Runs inside a key press before it settles. */
+  pressHook: ((key: string) => Promise<void> | void) | undefined;
+  /** Runs while `waitForFunction` waits for the document. */
+  domHook: (() => Promise<void> | void) | undefined;
+  /** The session history; `goto` cuts off what lies ahead of the current entry. */
+  history: string[] = ["about:blank"];
+  historyIndex = 0;
+  /** What CDP says of the layout, in CSS pixels. */
+  layout = { width: 1280, height: 720, pageX: 0, pageY: 0, scale: 1, contentWidth: 1280, contentHeight: 3000, pixelRatio: 1 };
+  /** Size in bytes of a picture taken over CDP. */
+  cdpImageBytes: ((image: { format: string; quality?: number; width: number; height: number }) => number) | undefined;
+  readonly keyboard = {
+    press: async (key: string) => {
+      this.record(`press:${key}`);
+      await this.pressHook?.(key);
+    },
+    up: async (key: string) => {
+      this.record(`up:${key}`);
+    },
+  };
+  /** The text ariaSnapshot returns instead of the element list. */
+  ariaText: string | undefined;
+  /** When set, a fill through an element handle fails with this text. */
+  fillError: string | undefined;
+  /** Runs before the function of a handle's `evaluate`. */
+  evaluateHook: (() => Promise<void> | void) | undefined;
   elements: FakeElement[] = [
     { ref: "e1", role: "banner", name: "" },
     { ref: "e2", role: "link", name: "Home" },
@@ -174,6 +317,8 @@ export class FakePage {
     if (this.closedFlag) throw new Error("page.goto: Target page, context or browser has been closed");
     this.currentUrl = this.redirectTo ?? url;
     this.currentTitle = `Title for ${url}`;
+    this.history = [...this.history.slice(0, this.historyIndex + 1), this.currentUrl];
+    this.historyIndex += 1;
     this.bumpGeneration();
     this.record(`goto:${url}`);
     return null;
@@ -182,6 +327,7 @@ export class FakePage {
     if (options?.mode !== "ai") {
       return "- generic: page";
     }
+    if (this.ariaText !== undefined) return this.ariaText;
     const depth = options.depth ?? 30;
     const lines = [`- generic [active] [ref=e0]:`];
     let count = 0;
@@ -193,9 +339,49 @@ export class FakePage {
     }
     return lines.join("\n");
   }
-  async screenshot(): Promise<Buffer> {
+  async goBack(): Promise<unknown> {
+    return this.moveInHistory(-1);
+  }
+  async goForward(): Promise<unknown> {
+    return this.moveInHistory(1);
+  }
+  private async moveInHistory(delta: number): Promise<unknown> {
+    const url = this.history[this.historyIndex + delta];
+    if (url === undefined) return null;
+    await this.gotoHook?.(url);
+    this.historyIndex += delta;
+    this.currentUrl = this.redirectTo ?? url;
+    this.record(`history:${url}`);
+    return null;
+  }
+  /** The answers of a CDP session of this page. */
+  answerCdp(method: string, params: Record<string, unknown> = {}): Record<string, unknown> | undefined {
+    const { width, height, pageX, pageY, scale, contentWidth, contentHeight, pixelRatio } = this.layout;
+    if (method === "Page.getNavigationHistory") {
+      return { currentIndex: this.historyIndex, entries: this.history.map((url, id) => ({ id, url })) };
+    }
+    if (method === "Page.getLayoutMetrics") {
+      return {
+        cssVisualViewport: { pageX, pageY, clientWidth: width / scale, clientHeight: height / scale, scale },
+        cssContentSize: { width: contentWidth, height: contentHeight },
+      };
+    }
+    if (method !== "Page.captureScreenshot") return undefined;
+    const { clip, format, quality } = params as {
+      clip: { width: number; height: number; scale: number };
+      format: "png" | "jpeg";
+      quality?: number;
+    };
+    const image = {
+      width: Math.round(clip.width * clip.scale * pixelRatio),
+      height: Math.max(1, Math.round(clip.height * clip.scale * pixelRatio)),
+    };
+    const bytes = this.cdpImageBytes?.({ format, ...image, ...(quality === undefined ? {} : { quality }) });
+    return { data: fakeImage(format, image.width, image.height, bytes).toString("base64") };
+  }
+  async screenshot(options: { type?: "png" | "jpeg"; quality?: number; scale?: string } = {}): Promise<Buffer> {
     this.record("screenshot");
-    return this.screenshotBuffer;
+    return this.screenshotHook?.(options) ?? this.screenshotBuffer;
   }
   locator(selector: string): PlaywrightLocator {
     if (selector.startsWith("aria-ref=")) {
@@ -245,6 +431,9 @@ export class FakePage {
   }
   async waitForTimeout(timeout: number): Promise<void> {
     await new Promise((r) => setTimeout(r, Math.min(timeout, 5)));
+  }
+  async waitForFunction(): Promise<unknown> {
+    return this.domHook?.();
   }
   async waitForURL(url: string | RegExp): Promise<void> {
     const match = typeof url === "string" ? this.currentUrl === url : url.test(this.currentUrl);
@@ -339,6 +528,9 @@ export class FakeCdpSession implements PlaywrightCdpSession {
     this.responses.set(method, list);
   }
 
+  /** Answers a method that has no scripted response. */
+  answer: ((method: string, params?: Record<string, unknown>) => Record<string, unknown> | undefined) | undefined;
+
   /** Methods whose sends never settle (a promise the page never resolves). */
   readonly hang = new Set<string>();
 
@@ -357,7 +549,7 @@ export class FakeCdpSession implements PlaywrightCdpSession {
     }
     const list = this.responses.get(method);
     if (list && list.length > 0) return list.shift() as T;
-    return {} as T;
+    return (this.answer?.(method, params) ?? {}) as T;
   }
 
   on(event: string, handler: (params: Record<string, unknown>) => void): void {
@@ -401,9 +593,13 @@ export class FakeContext {
     this.pageList.push(page);
     return page as unknown as PlaywrightPage;
   }
-  async newCDPSession(page: PlaywrightPage): Promise<PlaywrightCdpSession> {
+  async newCDPSession(page: PlaywrightPage | PlaywrightFrame): Promise<PlaywrightCdpSession> {
+    if (page instanceof FakeFrame) return page.cdpSession();
     const session = new FakeCdpSession();
-    this.cdpSessions.set(page as unknown as FakePage, session);
+    const fake = page as unknown as FakePage;
+    session.answer = (method, params) => fake.answerCdp(method, params);
+    // A page's long-lived session is its first one; short-lived ones ask one question.
+    if (!this.cdpSessions.has(fake)) this.cdpSessions.set(fake, session);
     return session;
   }
   pages(): PlaywrightPage[] {
@@ -468,6 +664,42 @@ export class FakeContext {
     this.pageList.push(page);
     this.emitter.emit("page", page as never);
     return page;
+  }
+  /** What `storageState()` returns; a function can hang or fail. */
+  state: BrowserStorageState | (() => Promise<BrowserStorageState>) = { cookies: [], origins: [] };
+  async storageState(): Promise<BrowserStorageState> {
+    if (this.closed) throw new Error("browserContext.storageState: Target page, context or browser has been closed");
+    return typeof this.state === "function" ? this.state() : this.state;
+  }
+  readonly initScripts: string[] = [];
+  async addInitScript(script: { readonly content: string }): Promise<void> {
+    this.initScripts.push(script.content);
+  }
+  /** Emit the events of a navigation that went through `urls` and ended with a status, or failed with an error text. */
+  settleNavigation(urls: readonly string[], end: number | string, frame: "main" | "iframe" | "unknown" = "main"): PlaywrightRequest {
+    const requests: PlaywrightRequest[] = [];
+    for (const url of urls) {
+      const previous = requests.at(-1) ?? null;
+      const failure = typeof end === "string" && url === urls.at(-1) ? { errorText: end } : null;
+      requests.push({
+        url: () => url,
+        redirectedFrom: () => previous,
+        isNavigationRequest: () => true,
+        failure: () => failure,
+        frame: () => {
+          if (frame === "unknown") throw new Error("Frame for this navigation request is not available");
+          return { parentFrame: () => (frame === "main" ? null : {}) };
+        },
+      });
+    }
+    const last = requests.pop() as PlaywrightRequest;
+    for (const request of requests) this.emitResponse(request, 302, { location: "/next" });
+    if (typeof end === "number") this.emitResponse(last, end);
+    else this.emitter.emit("requestfailed", last as never);
+    return last;
+  }
+  emitResponse(request: PlaywrightRequest, status: number, headers: Record<string, string> = {}): void {
+    this.emitter.emit("response", { status: () => status, headers: () => headers, request: () => request } as never);
   }
   /** Emit a Playwright `request` event (the redirect-hop fallback listens for these). */
   emitRequest(request: PlaywrightRequest): void {

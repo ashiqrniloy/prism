@@ -45,10 +45,15 @@ export function createActionQueue(options: ActionQueueOptions): ActionQueue {
         reason === "abort"
           ? new BrowserError("ERR_PRISM_BROWSER", "Operation aborted")
           : new BrowserError("ERR_PRISM_BROWSER_TIMEOUT", `the dialog answer did not settle within ${budget} ms`),
+      ).then(
+        (result) => session.secrets.scrubValue(result),
+        (error: unknown) => {
+          throw scrubError(session, error);
+        },
       );
     },
     actTimeoutMs(request) {
-      if (request.action === "navigate") return limits.navigationTimeoutMs;
+      if (request.action === "navigate" || request.action === "back" || request.action === "forward") return limits.navigationTimeoutMs;
       if (request.action === "wait") return limits.waitTimeoutMs;
       return limits.actionTimeoutMs;
     },
@@ -80,18 +85,17 @@ export function createActionQueue(options: ActionQueueOptions): ActionQueue {
         return result;
       };
       try {
-        return withDialogNotice(
-          session,
-          await withDeadline(body(), remaining, signal, (reason) =>
-            reason === "abort"
-              ? new BrowserError("ERR_PRISM_BROWSER", "Operation aborted")
-              : new BrowserError("ERR_PRISM_BROWSER_TIMEOUT", `the action did not settle within ${budget} ms`),
-          ),
+        const result = await withDeadline(body(), remaining, signal, (reason) =>
+          reason === "abort"
+            ? new BrowserError("ERR_PRISM_BROWSER", "Operation aborted")
+            : new BrowserError("ERR_PRISM_BROWSER_TIMEOUT", `the action did not settle within ${budget} ms`),
         );
+        return withDialogNotice(session, session.secrets.scrubValue(result));
       } catch (error) {
         throwPolicyViolation(session);
-        const reported = dialogTimeoutError(session, error);
-        rememberPageUrl(reported, activePageUrl(session));
+        const reported = scrubError(session, dialogTimeoutError(session, error));
+        const url = activePageUrl(session);
+        rememberPageUrl(reported, url === undefined ? undefined : session.secrets.scrub(url));
         rememberDialog(reported, takeDialogNotice(session));
         throw reported;
       }
@@ -127,6 +131,26 @@ function dialogTimeoutError(session: BrowserSession, error: unknown): unknown {
   if (dialog === undefined || dialog.autoDismissed || !isTimeoutError(error)) return error;
   const detail = error instanceof BrowserError ? (error.detail ?? error.message) : foreignErrorText(error);
   return new BrowserError("ERR_PRISM_BROWSER_TIMEOUT", `a ${dialog.type} dialog is open; answer it with browser_act dialog`, detail);
+}
+
+/** Playwright quotes elements and their text, and a page can quote anything: a filled secret is taken out here. */
+function scrubError(session: BrowserSession, error: unknown): unknown {
+  const { secrets } = session;
+  if (secrets.size === 0) return error;
+  const clean = (text: string) => withoutCutLines(secrets.scrub(text));
+  if (error instanceof BrowserError) {
+    return new BrowserError(error.code, secrets.scrub(error.message), error.detail === undefined ? undefined : clean(error.detail));
+  }
+  const scrubbed = new Error(clean(foreignErrorText(error)));
+  // The name tells a timeout from other failures.
+  if (error instanceof Error) scrubbed.name = error.name;
+  return scrubbed;
+}
+
+/** Playwright cuts an element's text at 50 characters: the start of a longer secret would be left, and match nothing. */
+function withoutCutLines(text: string): string {
+  // `>\u2026` is its sign for child elements and stands for no text.
+  return text.replace(/^.*[^>\u2026]\u2026.*$/gmu, "[a line was cut and may hold a secret; left out]");
 }
 
 function throwPolicyViolation(session: BrowserSession): void {

@@ -2,8 +2,8 @@
  * Browser egress policy and Playwright context routing (defense in depth).
  * Production DNS/private egress containment remains a host firewall/proxy.
  */
-import { assertSsrfAllowedUrl, MediaContentError } from "@arnilo/prism";
-import { isLoopbackHostname, normalizeHostname } from "@arnilo/prism/net";
+import { createEgressPolicy, type EgressPolicy } from "@arnilo/prism/net";
+import { ignore } from "@arnilo/prism/util";
 import { BrowserError } from "./errors.js";
 import type { ResolvedBrowserLimits } from "./limits.js";
 import type { PlaywrightBrowserContext, PlaywrightRoute, PlaywrightWebSocketRoute } from "./types.js";
@@ -14,8 +14,8 @@ export type BrowserUrlDecision =
 
 export interface BrowserNetworkPolicy {
   /**
-   * When true, external browsing requires `containedProxyAttestation`.
-   * Without attestation every non-blank request is aborted (fail closed).
+   * When true (the default), external browsing requires `containedProxyAttestation`, or a proxy that the manager's
+   * `contextOptions` gave the session. Without either every non-blank request is aborted (fail closed).
    */
   readonly requireContainedProxy?: boolean;
   /**
@@ -26,15 +26,21 @@ export interface BrowserNetworkPolicy {
     readonly proxyEndpoint: string;
     readonly denyDirectEgress: true;
   };
+  /**
+   * The compiled host policy (`createEgressPolicy` from `@arnilo/prism/net`): hosts, address ranges and proxies, the
+   * same object `@arnilo/prism-tools/web` takes. When set, `allowLoopback` and `allowPrivateHosts` are not read. The
+   * browser resolves names itself, so the address ranges cover IP-literal URLs only.
+   */
+  readonly egress?: EgressPolicy;
   /** Allow loopback destinations: `localhost`, `*.localhost`, 127.0.0.0/8 and `::1` (default false). */
   readonly allowLoopback?: boolean;
   /**
-   * Allow every other destination the kernel SSRF classifier (`assertSsrfAllowedUrl`) denies:
-   * private, link-local (including cloud metadata), ULA, reserved and IPv4-mapped addresses, and the
-   * `.local`/`metadata` names (default false).
+   * Allow the other destinations the kernel SSRF classifier denies: private, ULA, reserved and
+   * IPv4-mapped addresses and `.local` names (default false). Cloud metadata and link-local addresses
+   * stay denied; they need `egress` with an `allowCidrs` entry inside the range.
    */
   readonly allowPrivateHosts?: boolean;
-  /** Optional host callback consulted after scheme/host checks. */
+  /** Optional host callback consulted after the scheme and egress checks. */
   readonly validateUrl?: (url: URL) => boolean | Promise<boolean>;
 }
 
@@ -96,8 +102,8 @@ export function classifyBrowserUrl(raw: string, policy: BrowserNetworkPolicy = {
     return { allowed: false, reason: "url userinfo is not allowed" };
   }
 
-  const hostDecision = classifyDestination(url, kind, policy);
-  if (hostDecision) return { allowed: false, reason: hostDecision };
+  const destination = egressOf(policy).check(url.href);
+  if (!destination.allowed) return { allowed: false, reason: `destination denied: ${destination.reason}` };
 
   if (policy.requireContainedProxy !== false) {
     const attestation = policy.containedProxyAttestation;
@@ -107,38 +113,26 @@ export function classifyBrowserUrl(raw: string, policy: BrowserNetworkPolicy = {
         reason: "contained proxy attestation required for external browser egress",
       };
     }
-    try {
-      const proxy = new URL(attestation.proxyEndpoint);
-      if (proxy.protocol !== "http:" && proxy.protocol !== "https:" && proxy.protocol !== "socks5:") {
-        return { allowed: false, reason: "proxyEndpoint must be http(s) or socks5" };
-      }
-    } catch {
-      return { allowed: false, reason: "proxyEndpoint is not a valid URL" };
+    if (!isProxyServerUrl(attestation.proxyEndpoint)) {
+      return { allowed: false, reason: "proxyEndpoint must be an http(s) or socks5 URL" };
     }
   }
 
   return { allowed: true, url, kind };
 }
 
-/**
- * Host check through the kernel's SSRF classifier (one table for kernel and browser). Returns a
- * deny reason, or undefined when the destination is allowed. Fails closed on any kernel throw.
- */
-function classifyDestination(url: URL, kind: "http" | "https" | "ws" | "wss", policy: BrowserNetworkPolicy): string | undefined {
-  const host = normalizeHostname(url.hostname);
-  if (!host) return "destination host is empty";
-  if (isLoopbackHostname(host)) {
-    return policy.allowLoopback ? undefined : "loopback destinations are denied by default";
-  }
-  if (policy.allowPrivateHosts) return undefined;
-  const httpUrl = kind === "ws" || kind === "wss" ? `http${url.href.slice(2)}` : url.href;
-  try {
-    assertSsrfAllowedUrl(httpUrl);
-    return undefined;
-  } catch (error) {
-    const detail = error instanceof MediaContentError ? error.message : "classifier failed";
-    return `destination ${host} is not allowed (${detail})`;
-  }
+/** The one destination evaluator: the host's compiled policy, or one built from the two library switches. */
+export function egressOf(policy: BrowserNetworkPolicy): EgressPolicy {
+  return (
+    policy.egress ?? createEgressPolicy({ allowLoopback: policy.allowLoopback === true, allowPrivate: policy.allowPrivateHosts === true })
+  );
+}
+
+const PROXY_SCHEMES = new Set(["http:", "https:", "socks5:"]);
+
+/** A proxy URL Chromium can use for a context. */
+export function isProxyServerUrl(value: string): boolean {
+  return URL.canParse(value) && PROXY_SCHEMES.has(new URL(value).protocol);
 }
 
 export async function assertBrowserUrlAllowed(raw: string, policy: BrowserNetworkPolicy = {}): Promise<URL> {
@@ -261,6 +255,14 @@ export async function admitEgress(
   return reason;
 }
 
+/**
+ * Runs first in every document: the page finds no WebRTC and no WebTransport. Workers get the same from the worker
+ * shim, which leaves out `blob:` workers.
+ */
+export const PAGE_TRANSPORT_SHIM =
+  'for(const n of["RTCPeerConnection","webkitRTCPeerConnection","WebTransport","WebSocketStream"])' +
+  "try{Object.defineProperty(globalThis,n,{value:undefined,writable:false,configurable:false})}catch{}";
+
 export interface InstallNetworkRoutingOptions {
   readonly context: PlaywrightBrowserContext;
   readonly policy: BrowserNetworkPolicy;
@@ -301,8 +303,8 @@ export async function installNetworkRouting(options: InstallNetworkRoutingOption
     } catch {
       try {
         await route.abort("failed");
-      } catch {
-        /* ignore */
+      } catch (error) {
+        ignore("aborting a route that failed to continue may race the page closing")(error);
       }
     }
   };
@@ -317,8 +319,8 @@ export async function installNetworkRouting(options: InstallNetworkRoutingOption
         ws.connectToServer();
         return;
       }
-    } catch {
-      /* closed below */
+    } catch (error) {
+      ignore("an egress check failure falls through to closing the websocket below")(error);
     }
     try {
       await ws.close({ code: 1008, reason: WEBSOCKET_BLOCKED_REASON });
@@ -327,6 +329,8 @@ export async function installNetworkRouting(options: InstallNetworkRoutingOption
     }
   };
 
+  // WebRTC and WebTransport open connections that no route sees, straight to any address when there is no proxy.
+  await context.addInitScript?.({ content: PAGE_TRANSPORT_SHIM });
   await context.route("**/*", handler);
   await context.routeWebSocket(/.*/u, webSocketHandler);
   return () => {

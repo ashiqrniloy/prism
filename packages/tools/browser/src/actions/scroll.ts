@@ -1,4 +1,5 @@
 import { BrowserError } from "../errors.js";
+import { keysReleased } from "../held-keys.js";
 import { normalizeTarget, requireUniqueLocator } from "../targets.js";
 import type { BrowserActRequest, BrowserActResult } from "../types.js";
 import type { ActionContext, BrowserSession } from "./types.js";
@@ -10,6 +11,7 @@ export async function scroll(
   signal: AbortSignal | undefined,
 ): Promise<BrowserActResult> {
   const page = ctx.resolvePage(session, request.pageId);
+  await keysReleased(page, ctx.limits.actionTimeoutMs, signal);
   ctx.chargeAction(session);
   await ctx.maybeSideEffect(session, "scroll", { pageId: page.pageId });
   if (request.target) {

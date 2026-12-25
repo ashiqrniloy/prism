@@ -26,7 +26,7 @@
  */
 import { Buffer } from "node:buffer";
 import { constants } from "node:fs";
-import { access as fsAccess, stat as fsStat } from "node:fs/promises";
+import { access as fsAccess } from "node:fs/promises";
 import type { JsonObject, ToolDefinition, ToolExecutionContext, ToolResult } from "@arnilo/prism";
 import { type CodingToolRootsOptions, linksFor, resolveToolPath } from "../paths.js";
 import { atomicWriteUtf8File } from "./atomic-write.js";
@@ -44,10 +44,19 @@ import {
 import { CODING_LOCAL_EFFECT } from "./effects.js";
 import type { ExecutionPolicy } from "./execution-policy.js";
 import { enforceExecutionPolicy } from "./execution-policy.js";
-import { withFileMutationQueue } from "./file-mutation-queue.js";
+import { mutate, withFileMutationQueue } from "./file-mutation-queue.js";
 import type { CodingLifecycleEvent } from "./lifecycle-events.js";
 import { DEFAULT_MAX_EDIT_FILE_BYTES, DEFAULT_MAX_EDIT_INPUT_BYTES, DEFAULT_MAX_EDITS, validateCodingLimit } from "./limits.js";
-import { type ReadBeforeWriteOptions, refuseReadBeforeWrite } from "./read-path-set.js";
+import {
+  type FileStat,
+  forceProperty,
+  guardNote,
+  hostFileStat,
+  type ReadBeforeWriteOptions,
+  recordWrite,
+  refuseReadBeforeWrite,
+  refuseStaleWrite,
+} from "./read-path-set.js";
 import { isBinaryBuffer } from "./repository/path.js";
 
 export interface Edit {
@@ -78,8 +87,8 @@ export interface EditOperations {
   writeFile: (absolutePath: string, content: string, options?: { signal?: AbortSignal }) => Promise<void>;
   /** Check the file is readable and writable (throw if not). */
   access: (absolutePath: string, options?: { signal?: AbortSignal }) => Promise<void>;
-  /** Return target size before the bounded read. */
-  statFile: (absolutePath: string, options?: { signal?: AbortSignal }) => Promise<{ size: number }>;
+  /** Return target size (and modification time, for `staleWrites`) before the bounded read. */
+  statFile: (absolutePath: string, options?: { signal?: AbortSignal }) => Promise<FileStat>;
 }
 
 export interface EditToolOptions extends ReadBeforeWriteOptions, CodingToolRootsOptions {
@@ -104,7 +113,7 @@ const defaultEditOperations: EditOperations = {
   readFile: (path, options) => readFileBounded(path, options.maxBytes, options.signal),
   writeFile: (path, content, options) => atomicWriteUtf8File(path, content, { signal: options?.signal }),
   access: (path) => fsAccess(path, constants.R_OK | constants.W_OK),
-  statFile: async (path) => ({ size: (await fsStat(path)).size }),
+  statFile: hostFileStat,
 };
 
 function errorResult(toolCallId: string, message: string): ToolResult {
@@ -165,26 +174,18 @@ export function createEditTool(cwd: string, options?: EditToolOptions): ToolDefi
   const maxFileBytes = validateCodingLimit("maxFileBytes", options?.maxFileBytes ?? DEFAULT_MAX_EDIT_FILE_BYTES);
   const maxInputBytes = validateCodingLimit("maxInputBytes", options?.maxInputBytes ?? DEFAULT_MAX_EDIT_INPUT_BYTES);
   const maxEdits = validateCodingLimit("maxEdits", options?.maxEdits ?? DEFAULT_MAX_EDITS);
-  const guard = options?.requireReadBeforeWrite === true;
 
   return {
     name: "edit",
     kind: "edit",
     effect: CODING_LOCAL_EFFECT,
     effects: ["write"],
-    description: `Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file exactly, including whitespace and newlines; copy it from \`read\` output without the line-number prefix. A miss fails with a Nearby hint and leaves the file unchanged. The result shows the changed lines with their new line numbers, so you can check the edit without another \`read\`. Duplicate or overlapping matches fail closed. If two changes affect the same block or nearby lines, merge them into one edit. Do not include large unchanged regions just to connect distant changes.${guard ? " Read the path first or pass force=true to override the host's read-before-write guard." : ""}`,
+    description: `Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file exactly, including whitespace and newlines; copy it from \`read\` output without the line-number prefix. A miss fails with a Nearby hint and leaves the file unchanged. The result shows the changed lines with their new line numbers, so you can check the edit without another \`read\`. Duplicate or overlapping matches fail closed. If two changes affect the same block or nearby lines, merge them into one edit. Do not include large unchanged regions just to connect distant changes.${guardNote(options)}`,
     parameters: {
       type: "object",
       properties: {
         path: { type: "string", description: "Path to the file to edit (relative or absolute)" },
-        ...(guard
-          ? {
-              force: {
-                type: "boolean",
-                description: "Bypass the read-before-write guard for this call.",
-              },
-            }
-          : {}),
+        ...forceProperty(options),
         edits: {
           type: "array",
           description:
@@ -268,7 +269,10 @@ export function createEditTool(cwd: string, options?: EditToolOptions): ToolDefi
 
             if (context.signal?.aborted) return errorResult(toolCallId, "Operation aborted");
 
-            const { size } = await ops.statFile(allowedPath, { signal: context.signal });
+            const current = await ops.statFile(allowedPath, { signal: context.signal });
+            const { size } = current;
+            const staleRefusal = refuseStaleWrite("edit", prepared.path, allowedPath, options, force, context.sessionId, current);
+            if (staleRefusal) return errorResult(toolCallId, staleRefusal);
             if (size > maxFileBytes) {
               return errorResult(toolCallId, `Edit target is ${size} bytes, exceeds ${maxFileBytes} byte limit.`);
             }
@@ -304,7 +308,10 @@ export function createEditTool(cwd: string, options?: EditToolOptions): ToolDefi
 
             // Only the matched spans change; every other byte (line endings, BOM) is the original.
             const finalContent = bom + spliceReplacementsIntoOriginal(content, applied.replacements);
-            await ops.writeFile(allowedPath, finalContent, { signal: context.signal });
+            await mutate(context, { path: allowedPath, before: buffer, content: finalContent }, async () => {
+              await ops.writeFile(allowedPath, finalContent, { signal: context.signal });
+              await recordWrite(options, context, allowedPath, ops.statFile, current);
+            });
             options?.onEvent?.({ type: "file_changed", path: allowedPath, op: "edit", toolCallId });
             return { baseContent: applied.baseContent, newContent: applied.newContent };
           },

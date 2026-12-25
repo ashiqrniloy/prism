@@ -3,15 +3,20 @@ import { type JsonObject, type ToolExecutionContext } from "@arnilo/prism";
 import { type ArtifactBodyStore } from "@arnilo/prism/artifacts";
 import type { CheckpointStore } from "@arnilo/prism-extensions/workflows";
 import type { WorkSandboxFilesystem } from "../tools/filesystem.js";
-import { asRecord, optInteger, optString, reqString } from "./args.js";
+import { asRecord, optInteger, optString, pathSegment, reqString } from "./args.js";
+import { googleEventBody } from "./calendar-body.js";
 import { draftMethods, selectDraftStore } from "./draft-methods.js";
 import { WorkToolError } from "./errors.js";
-import { assertContentHash, readUploadBytes } from "./file-bytes.js";
+import { readApprovedUpload } from "./file-bytes.js";
+import { base64JsonBytes, readGmailAttachment } from "./gmail-attachments.js";
 import { DEFAULT_GWS_OPS, googleWorkspaceUpdate } from "./google-workspace.js";
 import { createWorkHttpClient, type WorkHttpClient } from "./http.js";
 import { type AgentIdentity, assertIdentityActive } from "./identity.js";
-import { resolveWorkLimits } from "./limits.js";
-import type { GoogleWorkspaceAdapter, GoogleWorkspaceOp, WorkDraftStore, WorkLimits, WorkTokenProvider } from "./types.js";
+import { attachmentLimit, resolveWorkLimits } from "./limits.js";
+import { rawMessage } from "./mime.js";
+import { searchQuery } from "./search.js";
+import type { GoogleWorkspaceAdapter, GoogleWorkspaceOp, WorkDraftStore, WorkInboundFile, WorkLimits, WorkTokenProvider } from "./types.js";
+import { GOOGLE_EVENT_FIELDS, gmailReplyTarget, googleEventTarget, isOwnCalendar, REPLY_HEADERS } from "./write-target.js";
 
 const GOOGLE_API_ORIGINS = [
   "https://docs.googleapis.com",
@@ -93,35 +98,54 @@ export function createGoogleWorkspaceHttpAdapter(options: GoogleWorkspaceHttpAda
           return ensureReady(signal, caller);
         case "mail.list":
           return request({ url: gmailUrl("messages", args, limits.maxItemsPerPage), signal });
+        case "mail.search":
+          return request({ url: gmailUrl("messages", { ...args, q: searchQuery(args) }, limits.maxItemsPerPage), signal });
+        case "mail.attachment.get":
+          return getAttachment(request, args, attachmentLimit(limits), signal);
         case "mail.get":
-          return request({ url: gmailUrl(`messages/${encodeURIComponent(reqString(args, "id"))}`, args), signal });
+          return request({ url: gmailUrl(`messages/${pathSegment(reqString(args, "id"))}`, args), signal });
         case "mail.send":
           return request({
             url: new URL("https://gmail.googleapis.com/gmail/v1/users/me/messages/send"),
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ raw: rfc822(args) }),
+            body: JSON.stringify({ raw: rawMessage(args) }),
+            signal,
+          });
+        case "mail.reply":
+          return request({
+            url: gmailUrl("messages/send", {}),
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            // Gmail joins the thread only when threadId, the reply headers and the subject all match.
+            body: JSON.stringify({ raw: rawMessage(args), threadId: optString(args, "threadId") }),
             signal,
           });
         case "calendar.list":
-          return request({ url: calendarUrl("events", args, limits.maxItemsPerPage), signal });
+          return request({ url: calendarListUrl(args, limits.maxItemsPerPage), signal });
         case "calendar.add":
           return request({
-            url: calendarUrl("events", args),
+            url: args.attendees === undefined ? calendarUrl("events", args) : notifying(calendarUrl("events", args)),
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              summary: reqString(args, "summary"),
-              start: { dateTime: reqString(args, "start") },
-              end: { dateTime: reqString(args, "end") },
-            }),
+            body: JSON.stringify(newEvent(args)),
             signal,
           });
+        case "calendar.update":
+          return request({
+            url: notifying(eventUrl(args)),
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(googleEventBody(args)),
+            signal,
+          });
+        case "calendar.delete":
+          return request({ url: notifying(eventUrl(args)), method: "DELETE", signal });
         case "file.list":
           return listFiles(request, args, limits, signal);
         case "file.get":
           return request({
-            url: new URL(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(reqString(args, "id"))}?alt=media`),
+            url: new URL(`https://www.googleapis.com/drive/v3/files/${pathSegment(reqString(args, "id"))}?alt=media`),
             responseType: "bytes",
             maxResponseBytes: limits.maxFileBytes,
             signal,
@@ -142,7 +166,7 @@ export function createGoogleWorkspaceHttpAdapter(options: GoogleWorkspaceHttpAda
           });
         case "task.complete":
           return request({
-            url: tasksUrl(`tasks/${encodeURIComponent(reqString(args, "id"))}`, args),
+            url: tasksUrl(`tasks/${pathSegment(reqString(args, "id"))}`, args),
             method: "PATCH",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ status: "completed" }),
@@ -176,6 +200,19 @@ export function createGoogleWorkspaceHttpAdapter(options: GoogleWorkspaceHttpAda
         }
       }
     },
+    async readTarget(op, args, signal, caller) {
+      assertAllowed(op);
+      const request = requestsFor(caller);
+      if (op === "mail.reply") {
+        const url = gmailUrl(`messages/${pathSegment(reqString(args, "messageId"))}`, {});
+        url.searchParams.set("format", "metadata");
+        for (const header of REPLY_HEADERS) url.searchParams.append("metadataHeaders", header);
+        return gmailReplyTarget(await request({ url, signal }));
+      }
+      const url = eventUrl(args);
+      url.searchParams.set("fields", GOOGLE_EVENT_FIELDS);
+      return googleEventTarget(await request({ url, signal }), isOwnCalendar(args));
+    },
     ...draftMethods(draftStore, options.identity, "google-workspace", assertAllowed),
   };
 }
@@ -183,31 +220,62 @@ export function createGoogleWorkspaceHttpAdapter(options: GoogleWorkspaceHttpAda
 function googleWorkspaceUpdateUrl(op: "docs.update" | "sheets.update" | "slides.update", resourceId: string, args: JsonObject): URL {
   switch (op) {
     case "docs.update":
-      return new URL(`https://docs.googleapis.com/v1/documents/${encodeURIComponent(resourceId)}:batchUpdate`);
+      return new URL(`https://docs.googleapis.com/v1/documents/${pathSegment(resourceId)}:batchUpdate`);
     case "sheets.update": {
       const url = new URL(
-        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(resourceId)}/values/${encodeURIComponent(reqString(args, "range"))}`,
+        `https://sheets.googleapis.com/v4/spreadsheets/${pathSegment(resourceId)}/values/${pathSegment(reqString(args, "range"))}`,
       );
       url.searchParams.set("valueInputOption", "RAW");
       return url;
     }
     case "slides.update":
-      return new URL(`https://slides.googleapis.com/v1/presentations/${encodeURIComponent(resourceId)}:batchUpdate`);
+      return new URL(`https://slides.googleapis.com/v1/presentations/${pathSegment(resourceId)}:batchUpdate`);
   }
 }
 
 function gmailUrl(path: string, args: JsonObject, maxItems?: number): URL {
   const userId = optString(args, "userId") ?? "me";
-  const url = new URL(`https://gmail.googleapis.com/gmail/v1/users/${encodeURIComponent(userId)}/${path}`);
+  const url = new URL(`https://gmail.googleapis.com/gmail/v1/users/${pathSegment(userId)}/${path}`);
   setQuery(url, "q", optString(args, "q"));
   setQuery(url, "maxResults", boundedPageSize(args, "maxResults", maxItems));
   if (maxItems !== undefined) setQuery(url, "pageToken", optString(args, "pageToken"));
   return url;
 }
 
+async function getAttachment(request: WorkHttpClient, args: JsonObject, maxBytes: number, signal?: AbortSignal): Promise<WorkInboundFile> {
+  const messageUrl = gmailUrl(`messages/${pathSegment(reqString(args, "messageId"))}`, {});
+  const id = reqString(args, "attachmentId");
+  const message = await request({ url: messageUrl, signal });
+  return readGmailAttachment(message, id, maxBytes, (attachmentId) => {
+    const url = new URL(`${messageUrl.href}/attachments/${pathSegment(attachmentId)}`);
+    return request({ url, maxResponseBytes: base64JsonBytes(maxBytes), signal });
+  });
+}
+
+function newEvent(args: JsonObject): JsonObject {
+  for (const key of ["summary", "start", "end"]) reqString(args, key);
+  return googleEventBody(args);
+}
+
+function calendarListUrl(args: JsonObject, maxItems: number): URL {
+  const url = calendarUrl("events", args, maxItems);
+  if (args.singleEvents === true) url.searchParams.set("singleEvents", "true");
+  return url;
+}
+
+function eventUrl(args: JsonObject): URL {
+  return calendarUrl(`events/${pathSegment(reqString(args, "eventId"))}`, args);
+}
+
+/** Tell every guest: Google's default for some callers is to change the event without a word. */
+function notifying(url: URL): URL {
+  url.searchParams.set("sendUpdates", "all");
+  return url;
+}
+
 function calendarUrl(path: string, args: JsonObject, maxItems?: number): URL {
   const calendarId = optString(args, "calendarId") ?? "primary";
-  const url = new URL(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/${path}`);
+  const url = new URL(`https://www.googleapis.com/calendar/v3/calendars/${pathSegment(calendarId)}/${path}`);
   setQuery(url, "timeMin", optString(args, "timeMin"));
   setQuery(url, "timeMax", optString(args, "timeMax"));
   setQuery(url, "maxResults", boundedPageSize(args, "maxResults", maxItems));
@@ -217,7 +285,7 @@ function calendarUrl(path: string, args: JsonObject, maxItems?: number): URL {
 
 function tasksUrl(path: string, args: JsonObject, maxItems?: number): URL {
   const tasklist = optString(args, "tasklist") ?? "@default";
-  const url = new URL(`https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(tasklist)}/${path}`);
+  const url = new URL(`https://tasks.googleapis.com/tasks/v1/lists/${pathSegment(tasklist)}/${path}`);
   setQuery(url, "maxResults", boundedPageSize(args, "maxResults", maxItems));
   if (maxItems !== undefined) setQuery(url, "pageToken", optString(args, "pageToken"));
   return url;
@@ -266,8 +334,7 @@ async function uploadFile(
   filesystem: WorkSandboxFilesystem | undefined,
   signal?: AbortSignal,
 ): Promise<unknown> {
-  const source = await readUploadBytes(args, bodies, limits.maxFileBytes, signal, filesystem);
-  assertContentHash(args, source.contentHash);
+  const source = await readApprovedUpload(args, { bodies, filesystem }, limits.maxFileBytes, signal);
   const parentId = optString(args, "parentId");
   const multipart = multipartUpload(
     { name: reqString(args, "name"), ...(parentId === undefined ? {} : { parents: [parentId] }) },
@@ -293,34 +360,12 @@ async function createDrivePermission(request: WorkHttpClient, args: JsonObject, 
   const body =
     type === "domain" ? { type, role, domain: reqString(args, "domain") } : { type, role, emailAddress: reqString(args, "emailAddress") };
   return request({
-    url: new URL(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(reqString(args, "fileId"))}/permissions`),
+    url: new URL(`https://www.googleapis.com/drive/v3/files/${pathSegment(reqString(args, "fileId"))}/permissions`),
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
     signal,
   });
-}
-
-function rfc822(args: JsonObject): string {
-  const headers = [
-    ["To", reqString(args, "to")],
-    ["Subject", reqString(args, "subject")],
-    ["Cc", optString(args, "cc")],
-    ["Bcc", optString(args, "bcc")],
-    ["From", optString(args, "from")],
-  ] as const;
-  for (const [, value] of headers) {
-    if (value?.includes("\r") || value?.includes("\n"))
-      throw new WorkToolError("ERR_PRISM_WORK_INPUT", "Mail headers cannot contain newlines");
-  }
-  const message = [
-    ...headers.filter(([, value]) => value !== undefined).map(([name, value]) => `${name}: ${value}`),
-    "MIME-Version: 1.0",
-    "Content-Type: text/plain; charset=UTF-8",
-    "",
-    reqString(args, "body"),
-  ].join("\r\n");
-  return Buffer.from(message, "utf8").toString("base64url");
 }
 
 function multipartUpload(metadata: Record<string, unknown>, file: Buffer): { body: Buffer; contentType: string } {

@@ -2,7 +2,8 @@ import { withDeadline } from "./deadline.js";
 import { BrowserError } from "./errors.js";
 import type { BrowserTarget, PlaywrightLocator, PlaywrightPage, SnapshotRefInfo } from "./types.js";
 
-const REF_PATTERN = /^e\d+$/u;
+/** `f1e3`: Playwright adds the number of the frame, for child frames and after the first navigation of the page. */
+const REF_PATTERN = /^(?:f\d+)?e\d+$/u;
 
 export function assertValidRef(ref: string): string {
   if (typeof ref !== "string" || !REF_PATTERN.test(ref)) {
@@ -25,7 +26,7 @@ export function parseSnapshotRefs(
   const refs = new Map<string, SnapshotRefInfo>();
   let truncatedByRefs = false;
   for (const line of ariaSnapshot.split("\n")) {
-    const refMatch = /\[ref=(e\d+)\]/u.exec(line);
+    const refMatch = /\[ref=((?:f\d+)?e\d+)\]/u.exec(line);
     if (!refMatch) continue;
     if (refs.size >= maxRefs) {
       truncatedByRefs = true;

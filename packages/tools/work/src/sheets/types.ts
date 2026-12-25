@@ -69,6 +69,8 @@ export interface InferenceWarning {
   readonly kind: string;
   readonly message: string;
   readonly column?: string;
+  /** The worksheet the warning is about (XLSX only). */
+  readonly sheet?: string;
   readonly row?: number;
   readonly mismatchCount?: number;
   readonly samples?: readonly string[];
@@ -84,6 +86,10 @@ export interface SheetParse {
   readonly rows: readonly (readonly CellValue[])[];
   /** Inferred column schema. */
   readonly schema: readonly ColumnSchema[];
+  /** The worksheet row number (1-based) of each entry of `rows`; empty worksheet rows have no entry, so numbers can skip. */
+  readonly rowNumbers?: readonly number[];
+  /** Whether `rows[0]` is the header row that named the columns. */
+  readonly hasHeader?: boolean;
 }
 
 /**
@@ -126,6 +132,11 @@ export interface SheetsCaps {
   readonly maxRows?: number;
   /** Maximum number of columns per sheet or CSV (default 1,000, hard ceiling 16,384). */
   readonly maxColumns?: number;
+  /**
+   * Maximum cells of a workbook or CSV once every row is as wide as the widest one of its sheet, so empty cells
+   * count (default 5,000,000).
+   */
+  readonly maxCells?: number;
   /** Number of rows to sample for schema inference (default 500, hard ceiling 5,000). */
   readonly inferenceWindowRows?: number;
   /** Maximum warnings collected (default 100, hard ceiling 1,000). */
@@ -147,6 +158,7 @@ export interface ResolvedSheetsCaps {
   readonly maxSheets: number;
   readonly maxRows: number;
   readonly maxColumns: number;
+  readonly maxCells: number;
   readonly inferenceWindowRows: number;
   readonly maxWarnings: number;
 }

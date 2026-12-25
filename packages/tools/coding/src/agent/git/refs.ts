@@ -1,13 +1,16 @@
 /** Ref operations and validators: `branch`, `updateRef`, `fastForward`, `validateRef`, `validateBranchName`. */
+
+import { utf8ByteLength } from "@arnilo/prism/util";
 import type { GitOperations } from "../git.js";
 import { GitError, gitRequireOk, gitText } from "../git-exec.js";
+import { runRestores, withRestoreFailure } from "../restore-failure.js";
 import { ensureCleanOrCheckpoint, restoreCheckpoint } from "./checkpoint.js";
-import { byteLength, type GitContext } from "./context.js";
+import { type GitContext } from "./context.js";
 
 export async function validateBranchName(ctx: GitContext, name: string, signal?: AbortSignal): Promise<string> {
   const { limits } = ctx;
   if (typeof name !== "string" || name.length === 0) throw new GitError("branch name is required");
-  if (byteLength(name) > limits.maxRefBytes) throw new GitError(`branch name exceeds ${limits.maxRefBytes} byte limit`);
+  if (utf8ByteLength(name) > limits.maxRefBytes) throw new GitError(`branch name exceeds ${limits.maxRefBytes} byte limit`);
   if (name.includes("\0") || name.includes("\n") || name.includes("\r") || name.startsWith("-")) {
     throw new GitError("branch name must not start with '-' or contain NUL/newlines");
   }
@@ -26,7 +29,7 @@ export async function validateBranchName(ctx: GitContext, name: string, signal?:
 export async function validateRef(ctx: GitContext, ref: string, signal?: AbortSignal): Promise<string> {
   const { limits } = ctx;
   if (typeof ref !== "string" || !ref.startsWith("refs/")) throw new GitError("ref must be a full refs/ name");
-  if (byteLength(ref) > limits.maxRefBytes) throw new GitError(`ref exceeds ${limits.maxRefBytes} byte limit`);
+  if (utf8ByteLength(ref) > limits.maxRefBytes) throw new GitError(`ref exceeds ${limits.maxRefBytes} byte limit`);
   if (ref.includes("\0") || ref.includes("\n") || ref.includes("\r") || ref.includes("..")) {
     throw new GitError("ref must not contain NUL/newlines or '..'");
   }
@@ -101,8 +104,13 @@ async function branch(
     );
     return { name, checkpoint };
   } catch (error) {
-    if (checkpoint) await restoreCheckpoint(ctx, checkpoint, request.signal).catch(() => undefined);
-    throw error;
+    // A failed checkpoint restore rides on the thrown error's `cause` (plan 267 Task 6).
+    const restoreError = await runRestores([
+      async () => {
+        if (checkpoint) await restoreCheckpoint(ctx, checkpoint, request.signal);
+      },
+    ]);
+    throw withRestoreFailure(error, restoreError);
   }
 }
 

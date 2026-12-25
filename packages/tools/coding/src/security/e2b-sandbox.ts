@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
+import { ignore } from "@arnilo/prism/util";
 import type { ProcessRecoveryBackend } from "../agent/process/recovery.js";
 import type { ProcessSandboxHandle } from "../agent/process/types.js";
 import { createSecretRedactor } from "./docker-cli.js";
@@ -369,8 +370,8 @@ class E2BProcessHandle implements SandboxProcessHandle {
     if (this._exited) return;
     try {
       await this.commands.kill?.(this.pid);
-    } catch {
-      // best effort
+    } catch (error) {
+      ignore("the e2b process may already have exited")(error);
     }
     this.markExited(null);
   }
@@ -548,7 +549,7 @@ class E2BSandboxSession implements DisposableSandbox {
           }
           await started.closeStdin();
         } catch (error) {
-          await started.kill?.().catch(() => undefined);
+          await started.kill?.().catch(ignore("kill after a failed stdin write; the write error is rethrown"));
           throw error;
         }
         const waited = await started.wait({ signal: request.signal });
@@ -739,8 +740,11 @@ class E2BSandboxSession implements DisposableSandbox {
     try {
       if (this.instance?.kill) await this.instance.kill({ signal: options?.signal });
       else if (this.api.kill) await this.api.kill(this.id, { ...edgeOpts(this.opts.apiKey), signal: options?.signal });
-    } catch {
-      // best effort
+    } catch (error) {
+      // A sandbox E2B no longer knows is already gone. Any other failure may leave a billed remote
+      // sandbox running, so it throws and keeps the local state, and `kill` can be retried (plan 267 Task 6).
+      const status = httpStatus(error);
+      if (status !== 404) throw new E2BSandboxError(this.redact(error instanceof Error ? error.message : String(error)), status);
     }
     for (const handle of this.activeProcesses.values()) handle.markExited(null);
     this.activeProcesses.clear();
@@ -797,8 +801,8 @@ export async function createE2BSandbox(options: CreateE2BSandboxOptions): Promis
   } catch (error) {
     try {
       await instance.kill?.();
-    } catch {
-      // ignore
+    } catch (killError) {
+      ignore("sandbox kill after a failed workspace setup; the setup error is rethrown")(killError);
     }
     throw new E2BSandboxError(
       createSecretRedactor([options.apiKey ?? "", ...(options.secrets ?? [])])(error instanceof Error ? error.message : String(error)),

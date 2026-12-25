@@ -124,7 +124,7 @@ describe("native fetch", () => {
         : new Response("# Already Markdown\n", { status: 200, headers: { "content-type": "text/markdown" } }),
     );
     const json = await fetch.fetch("https://example.com/data.json");
-    assert.equal(json.markdown, '{\n  "b": 2,\n  "a": 1\n}', "JSON is pretty-printed");
+    assert.equal(json.markdown, '```json\n{\n  "b": 2,\n  "a": 1\n}\n```', "JSON is pretty-printed");
     const text = await fetch.fetch("https://example.com/readme.md");
     assert.equal(text.markdown, "# Already Markdown\n");
   });
@@ -265,5 +265,123 @@ describe("native fetch", () => {
         encoding,
       );
     }
+  });
+
+  /** One answer with this type (none when `undefined`) and body. */
+  const read = (type: string | undefined, body: string | Uint8Array, limits: { maxMarkdownBytes?: number } = {}, maxBytes?: number) =>
+    createNativeFetch({
+      userAgent: "Prism-Web-Fetch/test",
+      limits,
+      request: async () => {
+        const response = new Response(body as BodyInit, { status: 200 });
+        response.headers.delete("content-type");
+        if (type !== undefined) response.headers.set("content-type", type);
+        return response;
+      },
+    }).fetch("https://example.com/file", maxBytes === undefined ? {} : { maxBytes });
+  const refused = (pattern: RegExp) => (error: { code?: string; message: string }) =>
+    error.code === "ERR_PRISM_WEB_CONTENT_TYPE" && pattern.test(error.message);
+
+  it("text_css_and_javascript_are_read_as_fenced_code", async () => {
+    assert.equal((await read("text/css", "a { color: red }\n")).markdown, "```css\na { color: red }\n```");
+    for (const type of ["application/javascript", "text/javascript; charset=utf-8", "application/ecmascript"])
+      assert.equal((await read(type, "let a = 1;")).markdown, "```javascript\nlet a = 1;\n```", type);
+  });
+
+  it("every_listed_text_type_is_read", async () => {
+    const languages: Record<string, string> = {
+      "application/xml": "xml",
+      "text/xml": "xml",
+      "application/atom+xml": "xml",
+      "application/x-ndjson": "json",
+      "application/yaml": "yaml",
+      "application/x-yaml": "yaml",
+      "text/yaml": "yaml",
+      "application/toml": "toml",
+      "application/sql": "sql",
+      "application/graphql": "graphql",
+      "text/x-python": "python",
+      "text/x-c++": "c++",
+      "Text/X-Rust": "rust",
+    };
+    for (const [type, language] of Object.entries(languages))
+      assert.equal((await read(type, "body")).markdown, `\`\`\`${language}\nbody\n\`\`\``, type);
+    for (const type of ["text/plain", "text/markdown", "text/x-markdown", "text/csv", "text/vtt"])
+      assert.equal((await read(type, "body\n")).markdown, "body\n", `${type} is shown as it is`);
+    assert.equal((await read("text/x-a`b", "body")).markdown, "```\nbody\n```", "a strange subtype adds nothing to the fence");
+  });
+
+  it("plus_json_is_pretty_printed", async () => {
+    const page = await read("application/vnd.pkg+json; charset=utf-8", '{"b":2}');
+    assert.equal(page.markdown, '```json\n{\n  "b": 2\n}\n```');
+    assert.equal(page.evidence?.bytes, 7, "the evidence is about the body, not its presentation");
+    assert.equal((await read("application/problem+json", "{broken")).markdown, "```json\n{broken\n```");
+  });
+
+  it("missing_type_utf8_is_text_binary_is_refused", async () => {
+    assert.equal((await read(undefined, "héllo")).markdown, "héllo");
+    // "é" starts at byte 8191, so the 8 KiB edge cuts it.
+    const cut = `${"a".repeat(8191)}é tail`;
+    assert.equal((await read(undefined, cut)).markdown, cut);
+    await assert.rejects(read(undefined, new Uint8Array([0x61, 0xc3])), refused(/unstated/u), "a body that ends inside a character");
+    await assert.rejects(read(undefined, new Uint8Array([0x61, 0, 0x62])), refused(/unstated/u), "a NUL byte");
+    await assert.rejects(read(undefined, new Uint8Array([0x89, 0x50, 0x4e, 0x47])), refused(/unstated/u), "not UTF-8");
+  });
+
+  it("image_png_is_still_refused", async () => {
+    for (const type of ["image/png", "image/svg+xml", "application/octet-stream", "application/zip", "video/mp4", "multipart/form-data"]) {
+      let cancelled = false;
+      const body = new ReadableStream<Uint8Array>({
+        pull: (controller) => controller.enqueue(new Uint8Array(1024)),
+        cancel: () => {
+          cancelled = true;
+        },
+      });
+      const fetch = adapter(async () => new Response(body, { status: 200, headers: { "content-type": type } }));
+      await assert.rejects(fetch.fetch("https://example.com/x"), refused(new RegExp(type.replace("+", "\\+"), "u")));
+      assert.ok(cancelled, `the ${type} body is not downloaded`);
+    }
+  });
+
+  it("a_fence_is_longer_than_any_backtick_run_in_the_text", async () => {
+    const page = await read("application/javascript", "a\n```\n# escaped\n````\n");
+    assert.equal(page.markdown, "`````javascript\na\n```\n# escaped\n````\n`````");
+  });
+
+  it("a_cut_fence_is_closed_within_the_limit", async () => {
+    const page = await read("text/css", "é".repeat(100), { maxMarkdownBytes: 40 });
+    assert.equal(page.markdown, `\`\`\`css\n${"é".repeat(14)}\n\`\`\``);
+    assert.ok(Buffer.byteLength(page.markdown) <= 40);
+    assert.equal(page.sourceTruncated, true);
+    const lowered = await read("text/css", "abcdef", {}, 5);
+    assert.equal(lowered.markdown, "abcde", "no room for both fences");
+    assert.equal(lowered.sourceTruncated, true);
+    assert.equal((await read("text/css", "abcdef")).sourceTruncated, undefined);
+    const exact = await read("text/css", "abcdef\n", { maxMarkdownBytes: "```css\nabcdef\n```".length });
+    assert.equal(exact.sourceTruncated, undefined, "a body that just fits is not cut");
+    const hostile = await read("text/css", "`".repeat(1000), { maxMarkdownBytes: 500 });
+    assert.equal(hostile.markdown.length, 500, "a fence that cannot fit does not lift the limit");
+  });
+
+  it("text_is_decoded_with_the_declared_charset", async () => {
+    const latin1 = new Uint8Array([0x63, 0x61, 0x66, 0xe9]);
+    assert.equal((await read("text/plain; charset=iso-8859-1", latin1)).markdown, "café");
+    assert.equal((await read("text/plain; charset=no-such-charset", latin1)).markdown, "caf\ufffd", "an unknown charset is read as UTF-8");
+    const script = "const page = '<meta charset=\"iso-8859-1\">é';";
+    assert.equal(
+      (await read("text/javascript", script)).markdown,
+      `\`\`\`javascript\n${script}\n\`\`\``,
+      "only HTML declares a charset in a meta tag",
+    );
+  });
+
+  it("accept_header_lists_html_and_markdown_first", async () => {
+    let accept = "";
+    const fetch = adapter(async (_url, init) => {
+      accept = new Headers(init.headers).get("accept") ?? "";
+      return html("<p>x</p>");
+    });
+    await fetch.fetch(ARTICLE_URL);
+    assert.match(accept, /^text\/html, text\/markdown;q=0\.9, .*application\/json.*text\/\*.*application\/pdf.*, \*\/\*;q=0\.1$/u);
   });
 });

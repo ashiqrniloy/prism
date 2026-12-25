@@ -1,7 +1,7 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
+import { createEgressPolicy, type EgressPolicy } from "@arnilo/prism/net";
 import { createFetchCache, resolveFetchCache } from "../cache.js";
-import { createDomainPolicy, type DomainPolicy } from "../domains.js";
 import { packageFetchService } from "../service.js";
 import type { WebDocument } from "../types.js";
 
@@ -14,15 +14,15 @@ const page = (url: string): WebDocument => ({
   untrusted: true,
 });
 
-/** Plan 264 Task 13: the package's `web.fetch` service checks the host domain policy exactly once per call. */
+/** Plan 264 Task 13: the package's `web.fetch` service checks the host egress policy exactly once per call. */
 test("guard_service_runs_once", async () => {
-  const policy = createDomainPolicy({ allow: ["example.com"] });
+  const policy = createEgressPolicy({ allow: ["example.com"] });
   const checked: string[] = [];
-  const counting: DomainPolicy = {
+  const counting: EgressPolicy = {
     ...policy,
-    assert: (url) => {
+    check: (url) => {
       checked.push(url);
-      policy.assert(url);
+      return policy.check(url);
     },
   };
   let calls = 0;
@@ -41,6 +41,6 @@ test("guard_service_runs_once", async () => {
   await service.fetch("https://example.com/b");
   assert.deepEqual(checked, ["https://example.com/a", "https://example.com/b"], "one check per call");
   assert.equal(calls, 2);
-  await assert.rejects(service.fetch("https://blocked.test/"), /does not permit blocked\.test/u);
+  await assert.rejects(service.fetch("https://blocked.test/"), /host blocked\.test is not in the allow list/u);
   assert.equal(calls, 2, "a refused URL never reaches the backend");
 });

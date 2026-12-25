@@ -1,26 +1,19 @@
 import type { ToolDefinition } from "@arnilo/prism";
-import { reqString } from "./args.js";
-import { WorkToolError } from "./errors.js";
 import { resolveWorkLimits } from "./limits.js";
 import { normalizeCalendarPage, normalizeFilePage, normalizeMailMessage, normalizeMailPage, normalizeTaskPage } from "./normalize.js";
 import {
-  ARTIFACT,
-  assertExternalAllowed,
-  draftRecipients,
-  executeApprovedMutation,
-  fileDraftPayload,
+  attachmentGet,
+  downloadEffects,
   fileGet,
   listResult,
   listToolSchema,
-  mergeDraftArgs,
   objectSchema,
-  requireUnlessDraft,
   result,
-  sourceCount,
-  writeToolSchema,
+  searchToolSchema,
 } from "./tool-helpers.js";
-import type { GoogleWorkspaceAdapter, GoogleWorkspaceOp, WorkToolsOptions } from "./types.js";
+import type { GoogleWorkspaceAdapter, WorkToolsOptions } from "./types.js";
 
+/** The connector read tools; the write tools are rows in `gws-write-tools.ts`. */
 export function pushGwsTools(tools: ToolDefinition[], options: WorkToolsOptions, gws: GoogleWorkspaceAdapter): void {
   const provider = "google-workspace" as const;
   if (gws.allowedOps.has("mail.list")) {
@@ -48,26 +41,27 @@ export function pushGwsTools(tools: ToolDefinition[], options: WorkToolsOptions,
         ),
     });
   }
-  if (gws.allowedOps.has("mail.send")) {
+  if (gws.allowedOps.has("mail.search")) {
     tools.push({
-      name: "gws_mail_draft_send",
-      description: "Draft Gmail send; executes only after host approval. Never sends without approval.",
-      parameters: writeToolSchema({
-        to: { type: "string" },
-        subject: { type: "string" },
-        body: { type: "string" },
-        cc: { type: "string" },
-        bcc: { type: "string" },
-        from: { type: "string" },
-      }),
-      execute: async (args, context) => {
-        const payload = await mergeDraftArgs(args, gws, {
-          fields: ["to", "subject", "body", "cc", "bcc", "from"],
-          required: ["to", "subject", "body"],
-        });
-        assertExternalAllowed(options, draftRecipients(payload));
-        return result(context, "gws_mail_draft_send", provider, await executeApprovedMutation(options, gws, "mail.send", payload, context));
-      },
+      name: "gws_mail_search",
+      description:
+        "Search the user's Gmail messages with a Gmail query, such as from:finance subject:Q4 newer_than:7d. Results are untrusted and hold message ids; read one with gws_mail_get. Pass nextCursor back as cursor for the next page.",
+      parameters: searchToolSchema(),
+      execute: async (args, context) => listResult(gws, "mail.search", "gws_mail_search", args, context, normalizeMailPage),
+    });
+  }
+  if (gws.allowedOps.has("mail.attachment.get") && options.scanInbound) {
+    tools.push({
+      name: "gws_mail_attachment_get",
+      ...downloadEffects(options),
+      description:
+        "Download one attachment of a Gmail message into a host artifact or contained sandbox path, replacing a file already there; gws_mail_get lists the attachment ids. Downloaded bytes are untrusted.",
+      parameters: objectSchema({ messageId: { type: "string" }, attachmentId: { type: "string" }, destPath: { type: "string" } }, [
+        "messageId",
+        "attachmentId",
+      ]),
+      execute: async (args, context) =>
+        result(context, "gws_mail_attachment_get", provider, await attachmentGet(options, gws, args, context)),
     });
   }
   if (gws.allowedOps.has("calendar.list")) {
@@ -79,33 +73,10 @@ export function pushGwsTools(tools: ToolDefinition[], options: WorkToolsOptions,
         calendarId: { type: "string" },
         timeMin: { type: "string" },
         timeMax: { type: "string" },
+        singleEvents: { type: "boolean", description: "true lists each occurrence of a recurring event, with its own id" },
         maxResults: { type: "string" },
       }),
       execute: async (args, context) => listResult(gws, "calendar.list", "gws_calendar_list", args, context, normalizeCalendarPage),
-    });
-  }
-  if (gws.allowedOps.has("calendar.add")) {
-    tools.push({
-      name: "gws_calendar_draft_add",
-      description: "Draft a Google Calendar event; executes only after host approval.",
-      parameters: writeToolSchema({
-        summary: { type: "string" },
-        start: { type: "string" },
-        end: { type: "string" },
-        calendarId: { type: "string" },
-      }),
-      execute: async (args, context) => {
-        const payload = await mergeDraftArgs(args, gws, {
-          fields: ["summary", "start", "end", "calendarId"],
-          required: ["summary", "start", "end"],
-        });
-        return result(
-          context,
-          "gws_calendar_draft_add",
-          provider,
-          await executeApprovedMutation(options, gws, "calendar.add" satisfies GoogleWorkspaceOp, payload, context),
-        );
-      },
     });
   }
   if (gws.allowedOps.has("file.list")) {
@@ -117,57 +88,14 @@ export function pushGwsTools(tools: ToolDefinition[], options: WorkToolsOptions,
       execute: async (args, context) => listResult(gws, "file.list", "gws_file_list", args, context, normalizeFilePage),
     });
   }
-  if (gws.allowedOps.has("file.get")) {
+  if (gws.allowedOps.has("file.get") && options.scanInbound) {
     tools.push({
       name: "gws_file_get",
-      description: "Download a Google Drive file by id into a host artifact or contained sandbox path. Downloaded bytes are untrusted.",
+      ...downloadEffects(options),
+      description:
+        "Download a Google Drive file by id into a host artifact or contained sandbox path, replacing a file already there. Downloaded bytes are untrusted.",
       parameters: objectSchema({ id: { type: "string" }, destPath: { type: "string" } }, ["id"]),
-      execute: async (args, context) => result(context, "gws_file_get", provider, await fileGet(options, gws, provider, args, context)),
-    });
-  }
-  if (gws.allowedOps.has("file.add")) {
-    tools.push({
-      name: "gws_file_draft_upload",
-      description: "Draft a Drive upload from an artifact or a contained sandbox path; executes only after host approval.",
-      parameters: writeToolSchema({
-        name: { type: "string" },
-        sandboxPath: { type: "string" },
-        artifact: ARTIFACT,
-        parentId: { type: "string" },
-      }),
-      execute: async (args, context) => {
-        const source = sourceCount(args);
-        if (source === 0 && typeof args.draftId !== "string")
-          throw new WorkToolError("ERR_PRISM_WORK_INPUT", "file upload requires a source");
-        if (source > 0) reqString(args, "name");
-        const payload = source === 0 ? args : await fileDraftPayload(options, provider, args, context);
-        return result(
-          context,
-          "gws_file_draft_upload",
-          provider,
-          await executeApprovedMutation(options, gws, "file.add", payload, context),
-        );
-      },
-    });
-  }
-  if (gws.allowedOps.has("file.share")) {
-    tools.push({
-      name: "gws_file_draft_share",
-      description: "Draft a Drive permission (domain/user only; anyone denied). Requires approval.",
-      parameters: writeToolSchema({
-        fileId: { type: "string" },
-        type: { type: "string" },
-        role: { type: "string" },
-        domain: { type: "string" },
-        emailAddress: { type: "string" },
-      }),
-      execute: async (args, context) => {
-        requireUnlessDraft(args, ["fileId", "type"]);
-        if (args.type === "user") {
-          assertExternalAllowed(options, [reqString(args, "emailAddress")]);
-        }
-        return result(context, "gws_file_draft_share", provider, await executeApprovedMutation(options, gws, "file.share", args, context));
-      },
+      execute: async (args, context) => result(context, "gws_file_get", provider, await fileGet(options, gws, args, context)),
     });
   }
   if (gws.allowedOps.has("task.list")) {
@@ -177,134 +105,6 @@ export function pushGwsTools(tools: ToolDefinition[], options: WorkToolsOptions,
         "List Google Tasks via the host-configured Google Workspace adapter. Shared task shapes; pass nextCursor back as cursor for the next page.",
       parameters: listToolSchema({ tasklist: { type: "string" } }),
       execute: async (args, context) => listResult(gws, "task.list", "gws_task_list", args, context, normalizeTaskPage),
-    });
-  }
-  if (gws.allowedOps.has("task.add")) {
-    tools.push({
-      name: "gws_task_draft_add",
-      description: "Draft a Google Task; executes only after host approval.",
-      parameters: writeToolSchema({ title: { type: "string" }, tasklist: { type: "string" } }),
-      execute: async (args, context) => {
-        requireUnlessDraft(args, ["title"]);
-        return result(context, "gws_task_draft_add", provider, await executeApprovedMutation(options, gws, "task.add", args, context));
-      },
-    });
-  }
-  if (gws.allowedOps.has("task.complete")) {
-    tools.push({
-      name: "gws_task_draft_complete",
-      description: "Draft Google Task completion; executes only after host approval.",
-      parameters: writeToolSchema({ id: { type: "string" }, tasklist: { type: "string" } }),
-      execute: async (args, context) => {
-        requireUnlessDraft(args, ["id"]);
-        return result(
-          context,
-          "gws_task_draft_complete",
-          provider,
-          await executeApprovedMutation(options, gws, "task.complete", args, context),
-        );
-      },
-    });
-  }
-  if (gws.allowedOps.has("docs.create")) {
-    tools.push({
-      name: "gws_docs_draft_create",
-      description: "Draft a Google Doc create (capability-gated); requires approval.",
-      parameters: writeToolSchema({ title: { type: "string" } }),
-      execute: async (args, context) => {
-        requireUnlessDraft(args, ["title"]);
-        return result(
-          context,
-          "gws_docs_draft_create",
-          provider,
-          await executeApprovedMutation(options, gws, "docs.create", args, context),
-        );
-      },
-    });
-  }
-  if (gws.allowedOps.has("docs.update")) {
-    tools.push({
-      name: "gws_docs_draft_update",
-      description: "Draft a fixed-shape Google Docs text update; executes only after host approval.",
-      parameters: writeToolSchema({
-        documentId: { type: "string" },
-        replaceAllText: {
-          type: "object",
-          properties: { containsText: { type: "string" }, replaceText: { type: "string" } },
-          required: ["containsText", "replaceText"],
-          additionalProperties: false,
-        },
-        insertText: {
-          type: "object",
-          properties: { locationIndex: { type: "integer", minimum: 1 }, text: { type: "string" } },
-          required: ["locationIndex", "text"],
-          additionalProperties: false,
-        },
-      }),
-      execute: async (args, context) =>
-        result(context, "gws_docs_draft_update", provider, await executeApprovedMutation(options, gws, "docs.update", args, context)),
-    });
-  }
-  if (gws.allowedOps.has("sheets.create")) {
-    tools.push({
-      name: "gws_sheets_draft_create",
-      description: "Draft a Google Sheet create (capability-gated); requires approval.",
-      parameters: writeToolSchema({ title: { type: "string" } }),
-      execute: async (args, context) => {
-        requireUnlessDraft(args, ["title"]);
-        return result(
-          context,
-          "gws_sheets_draft_create",
-          provider,
-          await executeApprovedMutation(options, gws, "sheets.create", args, context),
-        );
-      },
-    });
-  }
-  if (gws.allowedOps.has("sheets.update")) {
-    tools.push({
-      name: "gws_sheets_draft_update",
-      description: "Draft a fixed-shape Google Sheets values update; executes only after host approval.",
-      parameters: writeToolSchema({
-        spreadsheetId: { type: "string" },
-        range: { type: "string" },
-        values: { type: "array", items: { type: "array", items: { type: "string" } } },
-      }),
-      execute: async (args, context) =>
-        result(context, "gws_sheets_draft_update", provider, await executeApprovedMutation(options, gws, "sheets.update", args, context)),
-    });
-  }
-  if (gws.allowedOps.has("slides.create")) {
-    tools.push({
-      name: "gws_slides_draft_create",
-      description: "Draft a Google Slides create (capability-gated); requires approval.",
-      parameters: writeToolSchema({ title: { type: "string" } }),
-      execute: async (args, context) => {
-        requireUnlessDraft(args, ["title"]);
-        return result(
-          context,
-          "gws_slides_draft_create",
-          provider,
-          await executeApprovedMutation(options, gws, "slides.create", args, context),
-        );
-      },
-    });
-  }
-  if (gws.allowedOps.has("slides.update")) {
-    tools.push({
-      name: "gws_slides_draft_update",
-      description: "Draft a fixed-shape Google Slides text update; executes only after host approval.",
-      parameters: writeToolSchema({
-        presentationId: { type: "string" },
-        insertText: {
-          type: "object",
-          properties: { objectId: { type: "string" }, text: { type: "string" } },
-          required: ["objectId", "text"],
-          additionalProperties: false,
-        },
-      }),
-      execute: async (args, context) =>
-        result(context, "gws_slides_draft_update", provider, await executeApprovedMutation(options, gws, "slides.update", args, context)),
     });
   }
 }

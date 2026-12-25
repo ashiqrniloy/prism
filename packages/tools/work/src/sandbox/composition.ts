@@ -84,7 +84,8 @@ export interface WorkCompositionOptions {
   readonly sandbox: WorkSandbox;
   readonly exec?: WorkExecOptions;
   readonly connectors?: WorkToolsOptions;
-  readonly office?: OfficeToolsOptions;
+  /** Office tool options; `false` leaves out the Office tools and `sheet_read`. */
+  readonly office?: OfficeToolsOptions | false;
   readonly reader?: DocumentReader;
   readonly filesystem?: WorkSandboxFilesystem;
   readonly env?: Readonly<Record<string, string>>;
@@ -117,7 +118,7 @@ export function createWorkComposition(options: WorkCompositionOptions): WorkComp
   };
 
   const tools: ToolDefinition[] = [
-    ...createOfficeTools({ ...options.office, ...(filesystem ? { filesystem } : {}) }),
+    ...(options.office === false ? [] : createOfficeTools({ ...options.office, ...(filesystem ? { filesystem } : {}) })),
     workExecTool(execFile, execBounds),
   ];
   if (options.connectors) {

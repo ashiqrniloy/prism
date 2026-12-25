@@ -184,7 +184,7 @@ test("background_command_hits_command_rules_deny", async () => {
   try {
     const { createHardDenyHook } = await import("../../hard-deny.js");
     const hook = createHardDenyHook({
-      targets: () => ({ paths: [], roots: [cwd] }),
+      targets: async () => ({ paths: [], roots: [cwd] }),
       readOnly: false,
       commandRules: [{ pattern: "rm -rf", action: "deny", reason: "no recursive deletes" }],
     });

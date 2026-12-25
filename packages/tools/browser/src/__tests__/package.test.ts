@@ -284,10 +284,12 @@ describe("@arnilo/prism-tools/browser package", () => {
       context = launched.at(-1)!.contexts[0]!;
       await context.emitDownload(new FakeDownload("https://example.com/old.bin", "old.bin", Buffer.from("old")));
       await waitFor(
-        () => readdirSync(quarantine).length,
-        (n) => n === 1,
+        () => readdirSync(quarantine).map((name) => statSync(join(quarantine, name)).size),
+        (sizes) => sizes.length === 1 && sizes[0] === 3,
         "older download quarantined",
       );
+      // The download is registered after its file is written; the ask needs the registration.
+      await new Promise((resolve) => setTimeout(resolve, 100));
       await session.run("release");
       assert.equal(confirms.length, 1);
       assert.match(confirms[0] ?? "", /release download old\.bin/);
@@ -339,7 +341,7 @@ describe("@arnilo/prism-tools/browser package", () => {
         approvalPackage({ mode: "auto" }),
         toolsBrowser({
           headless: true,
-          allowOrigins: ["https://allowed.example"],
+          egress: { allow: ["https://allowed.example"] },
           containedProxy: { proxyEndpoint: "http://proxy.internal:8080", denyDirectEgress: true },
         }),
       ],
@@ -489,13 +491,16 @@ describe("@arnilo/prism-tools/browser package", () => {
   });
 
   it("readme_example_denies_without_direct_egress", async () => {
-    const error = await navigateWith(toolsBrowser({ headless: true, allowOrigins: ["https://example.com"] }), "https://example.com/");
+    const error = await navigateWith(toolsBrowser({ headless: true, egress: { allow: ["https://example.com"] } }), "https://example.com/");
     assert.ok(error, "the fail-closed default denies navigation without a proxy or directEgress");
     assert.match(error.message + JSON.stringify(error), /contained proxy attestation required|denied/i);
   });
 
   it("direct_egress_allows_an_allowed_origin", async () => {
-    const error = await navigateWith(toolsBrowser({ directEgress: true, allowOrigins: ["https://example.com"] }), "https://example.com/");
+    const error = await navigateWith(
+      toolsBrowser({ directEgress: true, egress: { allow: ["https://example.com"] } }),
+      "https://example.com/",
+    );
     assert.equal(error, undefined, `directEgress navigates to an allowed origin: ${JSON.stringify(error)}`);
   });
 

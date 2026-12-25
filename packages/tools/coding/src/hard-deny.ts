@@ -13,18 +13,36 @@
  */
 import { isAbsolute, relative, sep } from "node:path";
 import type { ToolCallDecision, ToolCallHookPayload } from "@arnilo/prism";
+import { DEFAULT_CODING_ARG_CEILINGS } from "./agent/limits.js";
 import { containCodingPath } from "./paths.js";
-import { compileProtectedPaths, type ProtectedPathMatch, type ProtectedPaths } from "./protected-paths.js";
+import { compileProtectedPaths, type ProtectedPathList, type ProtectedPathMatch, type ProtectedPaths } from "./protected-paths.js";
 import { type CommandRule, evaluateCommandRules } from "./security/command-rules.js";
 import { CODING_TOOL_NAMES, type CodingTargetsFn } from "./targets.js";
 
 /** Tools that change state; denied when `readOnly` is set. */
-const MUTATING_TOOLS: ReadonlySet<string> = new Set(["write", "edit", "delete", "move", "shell"]);
+const MUTATING_TOOLS: ReadonlySet<string> = new Set([
+  "write",
+  "edit",
+  "apply_patch",
+  "notebook_edit",
+  "rename_symbol",
+  "delete",
+  "move",
+  "shell",
+]);
 
 /** Read-effect tools: checked against the protected read list. */
-const PROTECTED_READ_TOOLS: ReadonlySet<string> = new Set(["read", "grep", "glob", "diagnostics"]);
+const PROTECTED_READ_TOOLS: ReadonlySet<string> = new Set(["read", "grep", "glob", "repo_map", "diagnostics", "code_nav"]);
 /** Tools that write: checked against the protected write list (`.git/` there is a deny). */
-const PROTECTED_WRITE_TOOLS: ReadonlySet<string> = new Set(["write", "edit", "delete", "move"]);
+const PROTECTED_WRITE_TOOLS: ReadonlySet<string> = new Set([
+  "write",
+  "edit",
+  "apply_patch",
+  "notebook_edit",
+  "rename_symbol",
+  "delete",
+  "move",
+]);
 
 export interface HardDenyOptions {
   readonly targets: CodingTargetsFn;
@@ -52,6 +70,8 @@ export interface HardDenyOptions {
    * spill directory). They are not in `coding.targets` roots, so `approval` keeps treating them as outside.
    */
   readonly sessionReadRoots?: (sessionId: string | undefined) => readonly string[];
+  /** The `patchFiles` ceiling of `apply_patch` (default 64), so a patch the tool would refuse is denied before its paths are resolved. */
+  readonly maxPatchFiles?: number;
 }
 
 /** Tools that may read a session's read-only roots (its shell spill directory). */
@@ -63,15 +83,16 @@ export const UNGUARDED_SHELL_ASK = "shell has host filesystem access without a t
 /** `delete` and `move` act on a link as the link; every other tool follows it. */
 const NOFOLLOW_TOOLS: ReadonlySet<string> = new Set(["delete", "move"]);
 
-/** What a containment check found: outside (`false`), or the path's `/`-separated form below each root that holds it. */
-type Containment = false | { readonly relativePaths: readonly string[] };
+/** One path's verdict: outside every root, or its resolved form with the strictest protected entry that matches it. */
+export type PathVerdict =
+  | { readonly inside: false }
+  | { readonly inside: true; readonly path: string; readonly match?: ProtectedPathMatch };
 
 const MAX_CACHED_ROOT_SETS = 64;
 
-/** The `tool.call` decide handler. Returns `{ deny }`, `{ ask }` or `undefined`; never throws. */
-export function createHardDenyHook(options: HardDenyOptions) {
-  const protectedPaths = options.protectedPaths ?? compileProtectedPaths();
-  const links = options.containment === "sandbox" ? "lexical" : "follow";
+/** The path decision of the hook, for a tool whose target files are known only once it runs (`rename_symbol`). */
+export function createPathCheck(containment: "host" | "sandbox" = "host") {
+  const links = containment === "sandbox" ? "lexical" : "follow";
   // Nested roots each see the path, so the protected lists are matched below every root that holds
   // it. The roots' own resolved forms are computed once per roots list (keyed on the joined list:
   // targets build a new array for worktree and skill roots).
@@ -88,23 +109,42 @@ export function createHardDenyHook(options: HardDenyOptions) {
     }
     return found;
   };
-  const contained = async (name: string, path: string, roots: readonly string[]): Promise<Containment> => {
-    const result = await containCodingPath(path, roots, links, NOFOLLOW_TOOLS.has(name) ? { final: "nofollow" } : {});
-    if (!result.ok) return false;
+  return async (path: string, roots: readonly string[], list?: ProtectedPathList, final?: "nofollow"): Promise<PathVerdict> => {
+    const result = await containCodingPath(path, roots, links, final ? { final } : {});
+    if (!result.ok) return { inside: false };
     const relativePaths: string[] = [];
     for (const root of await rootsOf(roots)) {
       const rel = relative(root, result.path);
       if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))) relativePaths.push(rel.split(sep).join("/"));
     }
-    return relativePaths.length === 0 ? { relativePaths: [result.relative.split(sep).join("/")] } : { relativePaths };
+    if (relativePaths.length === 0) relativePaths.push(result.relative.split(sep).join("/"));
+    // Nested roots each see the path; the strictest match across them counts.
+    const matches = relativePaths.flatMap((relativePath) => list?.match(relativePath) ?? []);
+    const match = matches.find(({ decision }) => decision === "deny") ?? matches[0];
+    return { inside: true, path: result.path, ...(match ? { match } : {}) };
   };
+}
+
+/** The `tool.call` decide handler. Returns `{ deny }`, `{ ask }` or `undefined`; never throws. */
+export function createHardDenyHook(options: HardDenyOptions) {
+  const protectedPaths = options.protectedPaths ?? compileProtectedPaths();
+  const checkPath = createPathCheck(options.containment);
+  const maxPatchFiles = options.maxPatchFiles ?? DEFAULT_CODING_ARG_CEILINGS.patchFiles;
   return async (payload: ToolCallHookPayload): Promise<ToolCallDecision | undefined> => {
     if (!CODING_TOOL_NAMES.has(payload.name)) return undefined;
-    const targets = options.targets(payload.name, payload.args, { sessionId: payload.sessionId });
+    const targets = await options.targets(payload.name, payload.args, { sessionId: payload.sessionId });
     if (!targets) return undefined;
 
     if (options.readOnly && MUTATING_TOOLS.has(payload.name)) {
       return { deny: `${payload.name} denied: @arnilo/prism-tools/coding is read-only` };
+    }
+
+    // A parsed patch names at least one path; one that names none was never checked.
+    if (payload.name === "apply_patch" && targets.paths.length === 0) {
+      return { deny: "apply_patch denied: patch could not be parsed" };
+    }
+    if (payload.name === "apply_patch" && targets.paths.length > maxPatchFiles) {
+      return { deny: `apply_patch denied: patch names ${targets.paths.length} files, exceeds ${maxPatchFiles} limit` };
     }
 
     if (targets.paths.length > 0) {
@@ -117,22 +157,18 @@ export function createHardDenyHook(options: HardDenyOptions) {
           : undefined;
       let ask: ProtectedPathMatch | undefined;
       for (const path of targets.paths) {
-        const containment = await contained(payload.name, path, roots);
-        if (containment === false) {
+        const verdict = await checkPath(path, roots, list?.paths, NOFOLLOW_TOOLS.has(payload.name) ? "nofollow" : undefined);
+        if (!verdict.inside) {
           return { deny: `${payload.name} denied: path outside coding roots (${targets.roots.join(", ")}): ${path}` };
         }
-        if (list === undefined) continue;
-        // Nested roots each see the path; the strictest match across them counts.
-        for (const relativePath of containment.relativePaths) {
-          const match = list.paths.match(relativePath);
-          if (match?.decision === "deny") {
-            // `.git/` keeps plan 241's reason: repository config there can name programs git runs.
-            const reason =
-              match.pattern === ".git/" ? "path is inside a git directory" : `${list.name} of a protected path (${match.pattern})`;
-            return { deny: `${payload.name} denied: ${reason}` };
-          }
-          if (match !== undefined) ask ??= match;
+        const { match } = verdict;
+        if (match?.decision === "deny") {
+          // `.git/` keeps plan 241's reason: repository config there can name programs git runs.
+          const reason =
+            match.pattern === ".git/" ? "path is inside a git directory" : `${list?.name} of a protected path (${match.pattern})`;
+          return { deny: `${payload.name} denied: ${reason}` };
         }
+        ask ??= match;
       }
       // Reasons name the list and the pattern, never file content.
       if (ask !== undefined && list !== undefined) return { ask: `${list.name} of a protected path (${ask.pattern})` };

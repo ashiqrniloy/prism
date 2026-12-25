@@ -291,6 +291,8 @@ export interface CreateProcessSessionsOptions {
   readonly cwd: string;
   /** Path for a session's spill file, asked once on its first spill (default: a new file in `os.tmpdir()`). */
   readonly spillFilePath?: (owner: string) => string;
+  /** Awaited before a `spillFilePath` file is created (its directory is made there); a rejection is a storage error. */
+  readonly spillFileReady?: (path: string) => Promise<void>;
   readonly policy?: ExecutionPolicy;
   readonly limits?: ProcessSessionLimits;
   readonly onEvent?: (event: CodingProcessEvent) => void;

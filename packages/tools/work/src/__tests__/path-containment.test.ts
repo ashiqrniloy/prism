@@ -86,7 +86,7 @@ describe("work tools contain every path (TW-S2)", () => {
       fetch: async () => new Response(bytes, { headers: { "content-length": String(bytes.byteLength) } }),
     });
     const get = tool(
-      createWorkTools({ microsoft365: adapter, scanAttachment: () => undefined, filesystem: createLocalWorkFilesystem(root) }),
+      createWorkTools({ microsoft365: adapter, scanInbound: () => undefined, filesystem: createLocalWorkFilesystem(root) }),
       "m365_file_get",
     );
     await expect(get.execute({ id: "item-1", destPath: "link/stolen.bin" }, context)).rejects.toMatchObject({

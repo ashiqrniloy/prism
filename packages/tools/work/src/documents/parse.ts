@@ -196,9 +196,7 @@ export async function importDocument(bytes: Uint8Array, options: ParseDocumentOp
     validateByteCap(bytes.byteLength, caps);
     // The sheet reader runs the same bounds itself (readWorkbookRows), before its library parse.
     if (kind !== "sheet") assertOoxmlBounds(bytes, kind, caps);
-    const fidelity = reportImportFidelity(bytes, kind);
-    span?.setAttribute("documents.fidelity_issues", fidelity.issues.length);
-
+    let fidelity = reportImportFidelity(bytes, kind);
     let model: DocumentModel;
     try {
       switch (kind) {
@@ -206,7 +204,9 @@ export async function importDocument(bytes: Uint8Array, options: ParseDocumentOp
           model = parseDocxBytes(bytes);
           break;
         case "sheet":
-          model = parseXlsxBytes(bytes, caps);
+          model = parseXlsxBytes(bytes, caps, (issues) => {
+            fidelity = { ...fidelity, issues: [...fidelity.issues, ...issues] };
+          });
           break;
         case "deck":
           model = parsePptxBytes(bytes);
@@ -219,6 +219,7 @@ export async function importDocument(bytes: Uint8Array, options: ParseDocumentOp
       throw new DocumentsParseError(`failed to parse OOXML document package: ${err instanceof Error ? err.message : String(err)}`);
     }
 
+    span?.setAttribute("documents.fidelity_issues", fidelity.issues.length);
     validateModelCaps(model, caps);
 
     if (redactor) {

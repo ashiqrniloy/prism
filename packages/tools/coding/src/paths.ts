@@ -4,6 +4,8 @@
  * call the same two functions, so the tool acts on the path the hook checked, and a host that builds
  * the tools without the package hook gets the same containment.
  */
+import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   type ContainedPath,
   type ContainedPathCallOptions,
@@ -12,15 +14,16 @@ import {
   type ContainedPathResolver,
   createContainedPathResolver,
 } from "@arnilo/prism";
-import { resolveReadPath, resolveToCwd } from "./agent/path-utils.js";
+import { resolveReadPathAsync, resolveToCwd } from "./agent/path-utils.js";
 
 /**
  * Expand a path argument the way the tool named `name` reads it: `~`, `@`, `file://` and Unicode
  * spaces for every tool, plus the macOS screenshot, NFD and curly-quote fallbacks for `read` on the
  * host filesystem (`hostReads`). Relative paths resolve against `cwd`. No containment here.
  */
-export function expandCodingPath(name: string, value: string, cwd: string, hostReads: boolean): string {
-  return name === "read" && hostReads ? resolveReadPath(value, cwd) : resolveToCwd(value, cwd);
+export function expandCodingPath(name: string, value: string, cwd: string, hostReads: boolean): string | Promise<string> {
+  // Only the host `read` fallbacks touch the filesystem; every other expansion is lexical and stays synchronous.
+  return name === "read" && hostReads ? resolveReadPathAsync(value, cwd) : resolveToCwd(value, cwd);
 }
 
 /** How a tool contains its paths: `"follow"` on the host, `"lexical"` when operations run elsewhere (a container). */
@@ -101,7 +104,7 @@ export async function resolveToolPath(
   containment: ToolContainment,
   options: Pick<ContainedPathCallOptions, "final" | "mustExist"> = {},
 ): Promise<ToolPath> {
-  const expanded = expandCodingPath(name, input, cwd, containment.hostReads === true);
+  const expanded = await expandCodingPath(name, input, cwd, containment.hostReads === true);
   const result = await containCodingPath(expanded, toolRoots(cwd, containment.roots), containment.links, options);
   if (result.ok) return { ok: true, path: result.path, exists: result.exists, relative: result.relative };
   return { ok: false, reason: result.reason, message: containmentMessage(result, input, cwd) };
@@ -122,4 +125,21 @@ export interface CodingToolRootsOptions {
 /** `links` for a tool: a custom operations backend (a container, ACP) is contained lexically, the host filesystem through realpath. */
 export function linksFor(operations: unknown): CodingContainmentLinks {
   return operations === undefined ? "follow" : "lexical";
+}
+
+/** A root's real path, looked up once. One that does not exist yet is returned resolved and looked up again next time. */
+export function createRealpathCache(): (root: string) => string {
+  const real = new Map<string, string>();
+  return (root) => {
+    let value = real.get(root);
+    if (value === undefined) {
+      try {
+        value = realpathSync(root);
+      } catch {
+        return resolve(root);
+      }
+      real.set(root, value);
+    }
+    return value;
+  };
 }

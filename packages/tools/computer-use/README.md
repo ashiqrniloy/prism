@@ -40,7 +40,7 @@ bun add -g @agent-sh/computer-use-linux   # the host-owned binary; Prism never d
 | `device.requireApproval` | `boolean` | `true` | Admission requires `approved` when set. |
 | `device.sandbox` | `string` | none (required) | Host-owned sandbox identifier; admission fails closed without it. |
 | `device.network` | `string` | none | Host-owned egress policy identifier. |
-| `device.limits.maxChunkBytes` | `number` | 1,048,576 (1 MiB) | Largest screenshot/app-state payload; a bigger one becomes `dropped_oversize`. |
+| `device.limits.maxChunkBytes` | `number` | 1,048,576 (1 MiB) | Largest screenshot/app-state payload; a bigger one is reduced by the host's `downscale`, or becomes `dropped_oversize` (see [Screenshot size](#screenshot-size)). |
 | `device.limits.maxConcurrentSessions` | `number` | 1 | Sessions that may hold the desktop at once. A session that is not a holder is refused `ERR_PRISM_DEVICE_SESSIONS` at the cap. |
 | `device.limits.sessionIdleMs` | `number` | 300,000 (5 min) | A holder frees its seat after this long without a device call. Closing the session frees it at once. |
 | `runLimits` | `object` | none (required) | Shared run accounting the device session must consume. `maxToolCalls` and `maxWallTimeMs` also cap each run's device calls in the tool (see below); other axes are enforced by the agent run and noted once as `info`. |
@@ -48,7 +48,8 @@ bun add -g @agent-sh/computer-use-linux   # the host-owned binary; Prism never d
 A missing `device.sandbox`, a missing `runLimits`, or an unresolvable `command` writes a `warn`
 status note and registers nothing; it never throws. A host or test may supply its own MCP bridge by
 providing the `computer-use.mcp` service; the bundled path dynamically imports
-`@arnilo/prism-extensions/mcp`'s `connectMcpTools`.
+`@arnilo/prism-extensions/mcp`'s `connectMcpTools`. The optional `computer-use.downscale` service reduces
+oversized screenshots (see [Screenshot size](#screenshot-size)).
 
 ## What it changes
 
@@ -81,6 +82,54 @@ Registers the known upstream tools, each declaring `effects: ["external"]`:
 
 Also registers the bundled `computer-use-linux` skill (`skills/computer-use-linux/SKILL.md`). It declares `requiresTools` for the sixteen always-present tools, so a request that narrows the tool list hides it, and its description opens with when to use it. The host-only setup tools are not named in its body.
 
+## Screenshot size
+
+`device.limits.maxChunkBytes` (default 1 MiB) covers the whole serialized `screenshot` or `get_app_state`
+result, so an image counts as base64, a third larger than its file. The binary's own default is up to 2 MiB
+before base64, so a detailed screen can go over. To avoid a drop:
+
+- let the model ask for a smaller capture with the binary's own `max_bytes` or `format: "jpeg"` arguments, or
+- raise `device.limits.maxChunkBytes`, or
+- give the package a `downscale` function. It is called once for an oversized result with exactly one image,
+  and the reduced result is measured again.
+
+The function is a library option:
+
+```ts
+import { createComputerUseLinuxTools } from "@arnilo/prism-tools/computer-use";
+
+const desktop = await createComputerUseLinuxTools({
+  device: { kind: "desktop-control", enabled: true, requireApproval: true, sandbox: "linux-desktop" },
+  runLimits: { maxTurns: 32, maxToolCalls: 200 },
+  downscale: async (image, maxBytes, signal) => ({ bytes: await hostJpeg(image.bytes, maxBytes, signal), mimeType: "image/jpeg" }),
+});
+```
+
+Config cannot hold a function, so with the package form a host package provides it as the
+`computer-use.downscale` service (type `ComputerUseDownscale`), listed before this package:
+
+```ts
+const imageCodec = definePackage({
+  name: "host-image-codec",
+  version: "1.0.0",
+  requires: { api: 2 },
+  setup: (prism) => prism.services.provide("computer-use.downscale", downscale),
+});
+```
+
+- `maxBytes` is the room for the encoded image file itself, before base64, after the rest of the result.
+- Keep the width and height, and lower the JPEG quality instead. The model clicks by the width, height and
+  scale the binary reported, and those still describe the original. A text block tells the model that the
+  image was reduced; `metadata.downscaled` holds `{ fromBytes, toBytes }`, the image sizes before base64.
+- The function returns PNG, JPEG, WebP or GIF. If it throws, returns anything else, or returns an image that
+  still does not fit, the result is the `dropped_oversize` marker. Its error is not reported, so log it in
+  the function. A cancelled run ends the wait even if the function ignores its `signal`; a run that is
+  already cancelled does not call it.
+- The call keeps its device seat while the function runs. The reduced image stays untrusted and redacted like
+  any other result.
+- An image over the MCP bridge's own result limit (10,000,000 bytes) fails in the bridge and never reaches
+  the function.
+
 ## Capabilities
 
 None. The package uses no gated `PackageAPI` member; the kernel redacts tool results through its own
@@ -97,7 +146,7 @@ redactor.
   make more device calls, or spend longer, than its `runLimits.maxToolCalls` / `maxWallTimeMs`.
 - Observation results are marked `untrusted_external`, so the kernel wraps them in its envelope
   (`docs/tools.md`); screenshot/app-state payloads pass `acceptDeviceChunk` and oversize payloads
-  become `dropped_oversize`.
+  are reduced by the host's `downscale` or become `dropped_oversize`.
 - Importing the package is inert: `@arnilo/prism-extensions/mcp` is imported dynamically only during `setup`.
 
 ## Example

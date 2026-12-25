@@ -11,6 +11,8 @@ export const DEFAULT_MAX_ROWS = 100_000;
 
 export const DEFAULT_MAX_COLUMNS = 1_000;
 
+export const DEFAULT_MAX_SHEET_CELLS = 5_000_000;
+
 export const DEFAULT_INFERENCE_WINDOW_ROWS = 500;
 
 export const DEFAULT_MAX_WARNINGS = 100;
@@ -33,6 +35,7 @@ export function resolveSheetsCaps(caps?: SheetsCaps): ResolvedSheetsCaps {
     maxSheets: resolveCap("maxSheets", caps?.maxSheets, DEFAULT_MAX_SHEETS),
     maxRows: resolveCap("maxRows", caps?.maxRows, DEFAULT_MAX_ROWS),
     maxColumns: resolveCap("maxColumns", caps?.maxColumns, DEFAULT_MAX_COLUMNS),
+    maxCells: resolveCap("maxCells", caps?.maxCells, DEFAULT_MAX_SHEET_CELLS),
     inferenceWindowRows: resolveCap("inferenceWindowRows", caps?.inferenceWindowRows, DEFAULT_INFERENCE_WINDOW_ROWS),
     maxWarnings: resolveCap("maxWarnings", caps?.maxWarnings, DEFAULT_MAX_WARNINGS),
   };
@@ -44,6 +47,16 @@ export function resolveSheetsCaps(caps?: SheetsCaps): ResolvedSheetsCaps {
 export function validateByteCap(byteLength: number, caps: ResolvedSheetsCaps): void {
   if (byteLength > caps.maxBytes) {
     throw new SheetsCapError(`input size ${byteLength} bytes exceeds maxBytes cap (${caps.maxBytes})`);
+  }
+}
+
+/**
+ * Refuses a grid of more cells than the cap, before it is built. Empty cells count: a row is as wide as the widest
+ * one. Throws {@link SheetsCapError}.
+ */
+export function assertCellCap(cells: number, caps: Pick<ResolvedSheetsCaps, "maxCells">): void {
+  if (cells > caps.maxCells) {
+    throw new SheetsCapError(`the rows take ${cells} cells, counting empty ones, exceeding maxCells cap (${caps.maxCells})`);
   }
 }
 

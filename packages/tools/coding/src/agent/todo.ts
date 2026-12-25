@@ -9,7 +9,6 @@
  * Because the list lives in history, compaction must not cut it away: {@link todoPinnedEntryIds}
  * reports the session entries a compaction has to keep.
  */
-import { Buffer } from "node:buffer";
 import type {
   JsonObject,
   Message,
@@ -21,6 +20,7 @@ import type {
   ToolResult,
   ToolResultContent,
 } from "@arnilo/prism";
+import { clipUtf8, isRecord, utf8ByteLength } from "@arnilo/prism/util";
 import { CODING_OBSERVATION_EFFECT } from "./effects.js";
 import { validateCodingLimit } from "./limits.js";
 
@@ -88,19 +88,11 @@ const READ_LIMITS: ResolvedTodoWriteLimits = {
   maxIdBytes: Number.MAX_SAFE_INTEGER,
 };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function byteLength(value: string): number {
-  return Buffer.byteLength(value, "utf8");
-}
-
 function requireBoundedString(value: unknown, label: string, maxBytes: number): string {
   if (typeof value !== "string" || value.trim().length === 0) {
     throw new Error(`${label} must be a non-empty string`);
   }
-  if (byteLength(value) > maxBytes) {
+  if (utf8ByteLength(value) > maxBytes) {
     throw new Error(`${label} exceeds ${maxBytes} bytes`);
   }
   return value;
@@ -311,16 +303,11 @@ interface TodoRunState {
 
 const MAX_TRACKED_RUNS = 1_024;
 
-function truncateUtf8(value: string, maxBytes: number): string {
-  const bytes = Buffer.from(value, "utf8");
-  return bytes.length <= maxBytes ? value : bytes.subarray(0, maxBytes).toString("utf8");
-}
-
 function continueDecision(open: readonly TodoItem[], maxSteerItems: number, maxSteerBytes: number): RunEndDecision {
   const shown = open.slice(0, maxSteerItems);
   const lines = shown.map((todo) => `- [${todo.status}] ${todo.id}: ${todo.content}`);
   if (open.length > shown.length) lines.push(`- …and ${open.length - shown.length} more`);
-  const steer = truncateUtf8(
+  const steer = clipUtf8(
     `Open todo items (${open.length}):\n${lines.join("\n")}\nContinue with the remaining items, or mark them completed/cancelled with a reason.`,
     maxSteerBytes,
   );

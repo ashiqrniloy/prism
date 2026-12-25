@@ -4,6 +4,7 @@
  * session's queue forever.
  */
 
+import { ignore } from "@arnilo/prism/util";
 import { BrowserError } from "./errors.js";
 
 export type DeadlineReason = "timeout" | "abort";
@@ -54,7 +55,7 @@ export function withDeadline<T>(
       timer = setTimeout(arm, left);
     };
     if (signal?.aborted) {
-      void promise.catch(() => undefined);
+      void promise.catch(ignore("unhandled-rejection guard: the abandoned operation settles after the abort"));
       expire("abort");
       return;
     }

@@ -6,15 +6,19 @@
  * No host↔container sync loops: a read is one exec, an edit a read plus one write, and a search
  * one `grep` prefilter plus one exec per batch of up to 200 files (plan 242 Task 7).
  */
+
 import { randomBytes } from "node:crypto";
 import { posix } from "node:path";
+import { ignore } from "@arnilo/prism/util";
 import {
   compileGlob,
   type DeleteOperations,
   type EditOperations,
+  type FileStat,
   isBinaryBuffer,
   literalMatcher,
   type MoveOperations,
+  type MultiFileOperations,
   type ReadOperations,
   type ReadTextOptions,
   type ReadTextResult,
@@ -38,7 +42,8 @@ export const DEFAULT_SANDBOX_EXEC_OUTPUT_BYTES = 1024 * 1024 * 1024;
  * Rename a finished temp file (`$1`) over the target (`$2`). A symlink target is followed
  * (`readlink -f`) and must stay under the workspace root (`$3`, also resolved); an existing
  * target's mode is copied onto the temp file; a directory target is refused. Any failure
- * removes the temp file and leaves the target unchanged.
+ * removes the temp file and leaves the target unchanged. `$4` is a mode to set instead. With `$5`
+ * the written file's modification time is printed.
  */
 const SANDBOX_COMMIT = [
   't="$2"',
@@ -47,19 +52,22 @@ const SANDBOX_COMMIT = [
   '  case "$t" in "$r"|"$r"/*) ;; *) rm -f -- "$1"; exit 1 ;; esac',
   "fi",
   'if [ -d "$t" ]; then rm -f -- "$1"; exit 1; fi',
-  'if [ -e "$t" ]; then m=$(stat -c %a -- "$t") && chmod -- "$m" "$1" || { rm -f -- "$1"; exit 1; }; fi',
+  'if [ -n "$4" ]; then chmod -- "$4" "$1" || { rm -f -- "$1"; exit 1; }; elif [ -e "$t" ]; then m=$(stat -c %a -- "$t") && chmod -- "$m" "$1" || { rm -f -- "$1"; exit 1; }; fi',
   'mv -f -- "$1" "$t" || { rm -f -- "$1"; exit 1; }',
+  'if [ -n "$5" ]; then stat -L -c "%Y %y" -- "$t" 2>/dev/null || :; fi',
 ].join("\n");
 
 /**
- * One regular file in one exec: its size on the first line, then at most `$2` of its bytes.
+ * One regular file in one exec: its size on the first line, then at most `$2` of its bytes. With `$3`
+ * the size is followed by the modification time, taken before the bytes.
  * Exit 3 when `$1` does not exist; any other failure (a directory, unreadable) exits 1.
  */
 const SANDBOX_READ_SIZED = [
   'if [ ! -e "$1" ] && [ ! -L "$1" ]; then exit 3; fi',
   '[ -f "$1" ] || exit 1',
+  'm=; if [ -n "$3" ]; then m=" $(stat -L -c "%Y %y" -- "$1" 2>/dev/null)"; fi',
   's=$(wc -c < "$1") || exit 1',
-  "printf '%s\\n' $((s))",
+  `printf '%s%s\\n' $((s)) "$m"`,
   'exec head -c "$2" -- "$1"',
 ].join("\n");
 
@@ -88,10 +96,33 @@ const SANDBOX_BATCH = [
   "done",
 ].join("\n");
 
+/**
+ * One regular file with its identity in one exec: `f <link> <mode> <id> <mtime> <size>`, then at
+ * most `$2` bytes. `n <resolved path>` when nothing is at `$1`; a dangling link, a directory or an unreadable
+ * file exits 1.
+ */
+const SANDBOX_SNAPSHOT = [
+  "l=-",
+  'if [ -L "$1" ]; then l=l; [ -e "$1" ] || exit 1; fi',
+  'if [ ! -e "$1" ]; then p=$(readlink -f -- "$1") || p=$1; printf "n %s" "$p"; exit 0; fi',
+  '[ -f "$1" ] || exit 1',
+  'm=$(stat -L -c \'%a %d:%i %Y %y\' -- "$1") && s=$(wc -c < "$1") || exit 1',
+  `printf 'f %s %s %s\\n' "$l" "$m" $((s))`,
+  'exec head -c "$2" -- "$1"',
+].join("\n");
+
+/** Milliseconds from `stat`'s `%Y %y`: whole seconds, then a date whose time may carry a fraction. */
+function parseMtime([seconds, , time]: readonly string[]): number | undefined {
+  if (!seconds || !/^\d+$/.test(seconds)) return undefined;
+  return (Number(seconds) + Number(`0.${/^[\d:]+\.(\d+)$/.exec(time ?? "")?.[1] ?? 0}`)) * 1000;
+}
+
 /** Fixed scripts — tests match these exact strings. */
 export const SANDBOX_FS_SCRIPTS = Object.freeze({
   /** `$1` path, `$2` max bytes: see {@link SANDBOX_READ_SIZED}. */
   readSized: SANDBOX_READ_SIZED,
+  /** `$1` path, `$2` max bytes: see {@link SANDBOX_SNAPSHOT}. */
+  snapshot: SANDBOX_SNAPSHOT,
   /** `$1` max file bytes, `$2` scan budget, then paths: see {@link SANDBOX_BATCH}. */
   batch: SANDBOX_BATCH,
   /** The image's `grep` with argv built in JS; the query and the start path are positional arguments. */
@@ -126,6 +157,8 @@ export interface SandboxFsOperationsOptions {
   readonly workspaceRoot?: string;
   /** Cap collected exec stdout (default 1 GiB, `DEFAULT_SANDBOX_EXEC_OUTPUT_BYTES`). */
   readonly maxOutputBytes?: number;
+  /** Report modification times from `statFile`, for tools with `staleWrites: "refuse"`; without them only sizes are compared. */
+  readonly mtimes?: boolean;
 }
 
 export interface SandboxRepositoryOperationsOptions {
@@ -290,7 +323,7 @@ async function execCollect(
   return { exitCode, stdout: Buffer.concat(chunks, size) };
 }
 
-function sh(
+export function sh(
   sandbox: DisposableSandbox,
   script: string,
   positional: readonly string[],
@@ -373,7 +406,18 @@ function toRel(root: string, abs: string): string {
 export function createSandboxFilesystemOperations(
   sandbox: DisposableSandbox,
   options?: SandboxFsOperationsOptions,
-): { read: ReadOperations; write: WriteOperations; edit: EditOperations; delete: DeleteOperations; move: MoveOperations } {
+): {
+  read: ReadOperations;
+  write: WriteOperations;
+  edit: EditOperations;
+  applyPatch: MultiFileOperations;
+  delete: DeleteOperations;
+  move: MoveOperations;
+} {
+  return sandboxFiles(sandbox, options);
+}
+
+export function sandboxFiles(sandbox: DisposableSandbox, options?: SandboxFsOperationsOptions) {
   const workspaceRoot = normalizeWorkspaceRoot(options?.workspaceRoot);
   const maxOutputBytes = options?.maxOutputBytes ?? DEFAULT_SANDBOX_EXEC_OUTPUT_BYTES;
 
@@ -382,7 +426,9 @@ export function createSandboxFilesystemOperations(
    * (the `read` tool's `access` → `readText`, the `edit` tool's `access` → `statFile` → `readFile`).
    * Any I/O callback or timer between them drops it, as does any write, delete or move.
    */
-  let probe: { readonly path: string; readonly size: number; readonly bytes: Buffer } | undefined;
+  let probe:
+    | { readonly path: string; readonly size: number; readonly mtimeMs?: number; readonly bytes: Buffer; readonly once?: boolean }
+    | undefined;
   const remember = (entry: NonNullable<typeof probe>): void => {
     probe = entry;
     setImmediate(() => {
@@ -394,21 +440,31 @@ export function createSandboxFilesystemOperations(
   };
 
   const readSized = async (path: string, maxBytes: number, signal?: AbortSignal) => {
-    const { exitCode, stdout } = await sh(sandbox, SANDBOX_FS_SCRIPTS.readSized, [path, String(maxBytes)], {
-      cwd: workspaceRoot,
-      signal,
-      maxBytes: maxBytes + 32,
-    });
+    const { exitCode, stdout } = await sh(
+      sandbox,
+      SANDBOX_FS_SCRIPTS.readSized,
+      [path, String(maxBytes), ...(options?.mtimes ? ["1"] : [])],
+      {
+        cwd: workspaceRoot,
+        signal,
+        maxBytes: maxBytes + 128,
+      },
+    );
     if (exitCode === 3) throw new SandboxFsError(`ENOENT: ${path}`);
     const nl = stdout.indexOf(10);
-    const size = nl < 0 ? Number.NaN : Number.parseInt(stdout.subarray(0, nl).toString("utf8"), 10);
+    const [sizeText = "", ...mtime] = stdout.subarray(0, Math.max(nl, 0)).toString("utf8").split(" ");
+    const size = Number.parseInt(sizeText, 10);
     if (exitCode !== 0 || !Number.isSafeInteger(size) || size < 0) throw new SandboxFsError(`failed to read ${path}`);
-    return { path, size, bytes: stdout.subarray(nl + 1, nl + 1 + maxBytes) };
+    return { path, size, mtimeMs: parseMtime(mtime), bytes: stdout.subarray(nl + 1, nl + 1 + maxBytes) };
   };
 
   const probePath = async (absolutePath: string, bytes: number, signal?: AbortSignal) => {
     const path = assertSandboxPath(workspaceRoot, absolutePath);
-    if (probe?.path === path) return probe;
+    if (probe?.path === path) {
+      const hit = probe;
+      if (hit.once) forget();
+      return hit;
+    }
     const entry = await readSized(path, bytes, signal);
     remember(entry);
     return entry;
@@ -443,9 +499,9 @@ export function createSandboxFilesystemOperations(
     if (exitCode !== 0) throw new SandboxFsError(`ENOENT: ${path}`);
   };
 
-  const statFile = async (absolutePath: string, opts?: { signal?: AbortSignal }): Promise<{ size: number }> => {
-    const { size } = await probePath(absolutePath, 0, opts?.signal);
-    return { size };
+  const statFile = async (absolutePath: string, opts?: { signal?: AbortSignal }): Promise<FileStat> => {
+    const { size, mtimeMs } = await probePath(absolutePath, 0, opts?.signal);
+    return mtimeMs === undefined ? { size } : { size, mtimeMs };
   };
 
   const mkdir = async (dir: string, opts?: { signal?: AbortSignal }): Promise<void> => {
@@ -458,22 +514,35 @@ export function createSandboxFilesystemOperations(
     if (exitCode !== 0) throw new SandboxFsError(`failed to mkdir ${path}`);
   };
 
-  const writeFile = async (absolutePath: string, content: string, opts?: { maxBytes?: number; signal?: AbortSignal }): Promise<void> => {
+  const writeFile = async (
+    absolutePath: string,
+    content: string | Buffer,
+    opts?: { maxBytes?: number; signal?: AbortSignal; mode?: number },
+  ): Promise<void> => {
     forget();
     const path = assertSandboxPath(workspaceRoot, absolutePath);
     // The tool layer bounded the content by the host's limit; a caller's `maxBytes` adds its own bound.
     const maxBytes = opts?.maxBytes ?? Number.POSITIVE_INFINITY;
-    const buf = Buffer.from(content, "utf8");
+    const buf = typeof content === "string" ? Buffer.from(content, "utf8") : content;
     if (buf.byteLength > maxBytes) {
       throw new SandboxFsError(`write exceeds ${maxBytes} byte limit`);
     }
 
     const tmp = assertSandboxPath(workspaceRoot, posix.join(posix.dirname(path), `.prism-write-${randomBytes(8).toString("hex")}`));
+    const target = [tmp, path, workspaceRoot];
+    if (opts?.mode !== undefined || options?.mtimes) target.push(opts?.mode?.toString(8) ?? "");
+    if (options?.mtimes) target.push("1");
+    // The commit's own stat answers the `statFile` that records this write, and no later check.
+    const finish = ({ exitCode, stdout }: { exitCode: number | null; stdout: Buffer }) => {
+      if (exitCode !== 0) throw new SandboxFsError(`failed to write ${path}`);
+      const mtimeMs = parseMtime(stdout.toString("utf8").split(" "));
+      if (mtimeMs !== undefined) remember({ path, size: buf.byteLength, mtimeMs, bytes: Buffer.alloc(0), once: true });
+    };
     const run = (script: string, positional: readonly string[], stdin?: Uint8Array) =>
       execCollect(sandbox, "/bin/sh", ["-c", script, "prism-sandbox-fs", ...positional], {
         cwd: workspaceRoot,
         signal: opts?.signal,
-        maxBytes: 64,
+        maxBytes: 128,
         ...(stdin !== undefined ? { stdin } : {}),
       });
     // Cleanup runs without the caller's signal: an aborted write must still remove its temp file.
@@ -481,12 +550,11 @@ export function createSandboxFilesystemOperations(
       execCollect(sandbox, "/bin/sh", ["-c", SANDBOX_FS_SCRIPTS.remove, "prism-sandbox-fs", tmp], {
         cwd: workspaceRoot,
         maxBytes: 64,
-      }).catch(() => undefined);
+      }).catch(ignore("sandbox temp file removal is best effort; the write outcome stands"));
 
     try {
       if (sandbox.supportsStdin === true) {
-        const { exitCode } = await run(SANDBOX_FS_SCRIPTS.writeTemp, [tmp, path, workspaceRoot], buf);
-        if (exitCode !== 0) throw new SandboxFsError(`failed to write ${path}`);
+        finish(await run(SANDBOX_FS_SCRIPTS.writeTemp, target, buf));
         return;
       }
       if (buf.byteLength === 0) {
@@ -498,8 +566,7 @@ export function createSandboxFilesystemOperations(
         const { exitCode } = await run(SANDBOX_FS_SCRIPTS.appendTemp, [b64, tmp]);
         if (exitCode !== 0) throw new SandboxFsError(`failed to write ${path}`);
       }
-      const { exitCode } = await run(SANDBOX_FS_SCRIPTS.commit, [tmp, path, workspaceRoot]);
-      if (exitCode !== 0) throw new SandboxFsError(`failed to write ${path}`);
+      finish(await run(SANDBOX_FS_SCRIPTS.commit, target));
     } catch (error) {
       await removeTemp();
       throw error;
@@ -518,7 +585,7 @@ export function createSandboxFilesystemOperations(
     statFile,
   };
 
-  const write: WriteOperations = { writeFile, mkdir };
+  const write: WriteOperations = { writeFile, mkdir, statFile };
 
   const edit: EditOperations = {
     readFile: async (absolutePath, opts) => {
@@ -608,7 +675,33 @@ export function createSandboxFilesystemOperations(
     access,
   };
 
-  return { read, write, edit, delete: del, move };
+  const applyPatch: MultiFileOperations = {
+    snapshot: async (absolutePath, opts) => {
+      forget();
+      const path = assertSandboxPath(workspaceRoot, absolutePath);
+      const { exitCode, stdout } = await sh(sandbox, SANDBOX_FS_SCRIPTS.snapshot, [path, String(opts.maxBytes)], {
+        cwd: workspaceRoot,
+        signal: opts.signal,
+        maxBytes: opts.maxBytes + 1024,
+      });
+      if (exitCode !== 0) throw new SandboxFsError(`failed to read ${path}`);
+      if (stdout[0] === 110) return { id: stdout.subarray(2).toString("utf8") };
+      const nl = stdout.indexOf(10);
+      const [, link, mode = "", id = "", ...rest] = stdout.subarray(0, Math.max(nl, 0)).toString("utf8").split(" ");
+      const size = Number.parseInt(rest.at(-1) ?? "", 10);
+      if (!/^[0-7]{1,4}$/.test(mode) || !Number.isSafeInteger(size)) throw new SandboxFsError(`failed to read ${path}`);
+      if (size > opts.maxBytes) throw new SandboxFsError(`File exceeds ${opts.maxBytes} byte limit: ${path}`);
+      const bytes = stdout.subarray(nl + 1);
+      if (bytes.byteLength !== size) throw new SandboxFsError(`failed to read ${path}`);
+      return { id, link: link === "l", bytes, mode: Number.parseInt(mode, 8), mtimeMs: parseMtime(rest) };
+    },
+    writeFile,
+    unlink: del.unlink,
+    mkdir,
+    statFile,
+  };
+
+  return { read, write, edit, applyPatch, delete: del, move, writeBytes: writeFile };
 }
 
 export function createSandboxRepositoryOperations(

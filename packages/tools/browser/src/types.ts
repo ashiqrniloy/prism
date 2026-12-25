@@ -6,16 +6,21 @@
 
 export type BrowserActionName =
   | "navigate"
+  | "back"
+  | "forward"
   | "click"
   | "type"
   | "fill"
   | "select"
   | "check"
   | "uncheck"
+  | "press"
+  | "hover"
   | "scroll"
   | "wait"
   | "dialog"
   | "select_page"
+  | "close_page"
   | "upload"
   | "screenshot"
   | "download_release"
@@ -40,11 +45,21 @@ export interface BrowserActRequest {
   readonly pageId?: string;
   readonly url?: string;
   readonly text?: string;
+  /** `fill` only, in place of `text`: the name of a secret the host configured. The value is never in the request. */
+  readonly secret?: string;
   readonly values?: readonly string[];
   readonly paths?: readonly string[];
   readonly downloadId?: string;
+  /** `press`: a Playwright key name, one character, or a chord such as `Shift+Tab`. Clipboard chords are refused. */
+  readonly key?: string;
   readonly fullPage?: boolean;
   readonly clip?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+  /** `screenshot`: the image format; the host's default, else `"png"`. */
+  readonly format?: "png" | "jpeg";
+  /** `screenshot` as JPEG: 1 to 100. */
+  readonly quality?: number;
+  /** `screenshot`: the most pixels the image is wide. Needs CDP. */
+  readonly maxWidth?: number;
   readonly direction?: "up" | "down";
   readonly amount?: number;
   readonly timeoutMs?: number;
@@ -72,6 +87,16 @@ export interface BrowserActRequest {
   readonly deviceScaleFactor?: number;
   /** CDP: user-agent override (emulate); only applied when explicitly supplied. */
   readonly userAgent?: string;
+}
+
+/** The host's defaults for `browser_act screenshot`; a call's own fields win. */
+export interface BrowserScreenshotOptions {
+  /** Default `"png"`. */
+  readonly format?: "png" | "jpeg";
+  /** JPEG only, 1 to 100; default 80. */
+  readonly quality?: number;
+  /** The most pixels an image is wide; the browser renders wider pages smaller. Needs CDP. Default: no limit. */
+  readonly maxWidth?: number;
 }
 
 export interface SnapshotRefInfo {
@@ -143,6 +168,10 @@ export interface PlaywrightLocator {
   ): Promise<string[]>;
   check(options?: { timeout?: number }): Promise<void>;
   uncheck(options?: { timeout?: number }): Promise<void>;
+  /** Needed for the action `press` with a target. */
+  press?(key: string, options?: { timeout?: number }): Promise<void>;
+  /** Needed for the action `hover`. */
+  hover?(options?: { timeout?: number }): Promise<void>;
   scrollIntoViewIfNeeded?(options?: { timeout?: number }): Promise<void>;
   setInputFiles?(
     files:
@@ -155,6 +184,23 @@ export interface PlaywrightLocator {
   count(): Promise<number>;
   first(): PlaywrightLocator;
   nth(index: number): PlaywrightLocator;
+  /** Needed to fill a vault secret: the element itself, and through it the frame that owns it. */
+  elementHandle?(options?: { timeout?: number }): Promise<PlaywrightElementHandle | null>;
+}
+
+/** A frame of a page; the main frame has no parent. */
+export interface PlaywrightFrame {
+  url(): string;
+  parentFrame?(): PlaywrightFrame | null;
+}
+
+/** One element. Calls on it fail once its frame has navigated. */
+export interface PlaywrightElementHandle {
+  ownerFrame(): Promise<PlaywrightFrame | null>;
+  waitForElementState(state: "visible" | "editable", options?: { timeout?: number }): Promise<void>;
+  /** Runs `write`, sent as source text, in the document that owns the element. The first argument is that DOM element. */
+  evaluate<A, R>(write: (element: never, arg: A) => R, arg: A): Promise<R>;
+  dispose?(): Promise<void>;
 }
 
 export interface PlaywrightDialog {
@@ -170,7 +216,23 @@ export interface PlaywrightRequest {
   redirectedFrom?(): PlaywrightRequest | null;
   method?(): string;
   /** The issuing frame; throws for service-worker requests in real Playwright. */
-  frame?(): { page?(): PlaywrightPage } | null;
+  frame?(): { page?(): PlaywrightPage; parentFrame?(): unknown } | null;
+  isNavigationRequest?(): boolean;
+  /** Why the request failed; null while it has not. */
+  failure?(): { readonly errorText: string } | null;
+}
+
+export interface PlaywrightResponse {
+  status(): number;
+  /** Header names are lower-case. */
+  headers?(): Readonly<Record<string, string>>;
+  request(): PlaywrightRequest;
+}
+
+/** Cookies, and the localStorage of each origin, as `BrowserContext.storageState()` returns them. */
+export interface BrowserStorageState {
+  readonly cookies?: readonly unknown[];
+  readonly origins?: readonly unknown[];
 }
 
 export interface PlaywrightRoute {
@@ -207,9 +269,15 @@ export interface PlaywrightPage {
   readonly url: () => string;
   title(): Promise<string>;
   goto(url: string, options?: { timeout?: number; waitUntil?: "load" | "domcontentloaded" | "networkidle" | "commit" }): Promise<unknown>;
+  /** Null when there is no entry, and also when the page moved without a request. */
+  goBack?(options?: { timeout?: number; waitUntil?: "load" | "domcontentloaded" | "networkidle" | "commit" }): Promise<unknown>;
+  goForward?(options?: { timeout?: number; waitUntil?: "load" | "domcontentloaded" | "networkidle" | "commit" }): Promise<unknown>;
   ariaSnapshot(options?: { mode?: "ai" | "default"; depth?: number; boxes?: boolean; timeout?: number }): Promise<string>;
   screenshot?(options?: {
     type?: "png" | "jpeg";
+    quality?: number;
+    /** `"css"`: one image pixel per CSS pixel, whatever the device scale factor. */
+    scale?: "css" | "device";
     fullPage?: boolean;
     clip?: { x: number; y: number; width: number; height: number };
     timeout?: number;
@@ -220,6 +288,8 @@ export interface PlaywrightPage {
   getByTestId(testId: string | RegExp): PlaywrightLocator;
   getByText(text: string | RegExp, options?: { exact?: boolean }): PlaywrightLocator;
   waitForTimeout?(timeout: number): Promise<void>;
+  /** Needed for the actions `back` and `forward`. */
+  waitForFunction?(expression: string, arg?: unknown, options?: { timeout?: number; polling?: number }): Promise<unknown>;
   waitForURL?(url: string | RegExp, options?: { timeout?: number }): Promise<void>;
   waitForSelector?(selector: string, options?: { timeout?: number }): Promise<unknown>;
   close(): Promise<void>;
@@ -230,6 +300,11 @@ export interface PlaywrightPage {
   on(event: "websocket", handler: (webSocket: PlaywrightWebSocket) => void): void;
   off?(event: string, handler: (...args: never[]) => void): void;
   once?(event: string, handler: (...args: never[]) => void): void;
+  keyboard?: {
+    press(key: string): Promise<void>;
+    /** Needed for a chord with a modifier: releases it when the chord fails. */
+    up?(key: string): Promise<void>;
+  };
   mouse?: {
     wheel(deltaX: number, deltaY: number): Promise<void>;
   };
@@ -245,15 +320,22 @@ export interface PlaywrightBrowserContext {
   on(event: "page" | "download", handler: (pageOrDownload: PlaywrightPage | PlaywrightDownload) => void): void;
   /** Request observation: the redirect-hop fallback on browsers without a browser-level CDP session. */
   on(event: "request", handler: (request: PlaywrightRequest) => void): void;
+  /** Navigation records for the audit trail. */
+  on(event: "response", handler: (response: PlaywrightResponse) => void): void;
+  on(event: "requestfailed", handler: (request: PlaywrightRequest) => void): void;
   off?(event: string, handler: (...args: never[]) => void): void;
   route?(url: string | RegExp, handler: (route: PlaywrightRoute) => unknown): Promise<void>;
   unroute?(url: string | RegExp, handler?: (route: PlaywrightRoute) => unknown): Promise<void>;
   /** WebSocket routing: required for network policy enforcement (a context without it fails closed). */
   routeWebSocket?(url: string | RegExp, handler: (webSocket: PlaywrightWebSocketRoute) => unknown): Promise<void>;
+  /** Runs a script in every document before the document's own scripts. */
+  addInitScript?(script: { readonly content: string }): Promise<unknown>;
+  /** The context's cookies and localStorage. */
+  storageState?(): Promise<BrowserStorageState>;
   setDefaultTimeout?(timeout: number): void;
   setDefaultNavigationTimeout?(timeout: number): void;
-  /** CDP (Chromium only): page-level Chrome DevTools Protocol session. */
-  newCDPSession?(page: PlaywrightPage): Promise<PlaywrightCdpSession>;
+  /** CDP (Chromium only): Chrome DevTools Protocol session of a page, or of a frame that has its own process. */
+  newCDPSession?(target: PlaywrightPage | PlaywrightFrame): Promise<PlaywrightCdpSession>;
 }
 
 export interface PlaywrightBrowser {
@@ -263,9 +345,11 @@ export interface PlaywrightBrowser {
     javaScriptEnabled?: boolean;
     userAgent?: string;
     viewport?: { width: number; height: number } | null;
-    // Host may pass storageState; Prism never returns or persists it.
-    storageState?: string | { cookies?: unknown[]; origins?: unknown[] };
+    /** Seeds the context. It never appears in a tool result. */
+    storageState?: string | BrowserStorageState;
     proxy?: { server: string; bypass?: string; username?: string; password?: string };
+    /** Playwright writes the file when the context closes. */
+    recordHar?: { path: string; content?: "omit" | "embed" };
   }): Promise<PlaywrightBrowserContext>;
   isConnected?(): boolean;
   version?(): string;
@@ -323,6 +407,12 @@ export interface BrowserActResult {
   readonly url: string;
   readonly title: string;
   readonly dialogHandled?: boolean;
+  /** `back` or `forward` found no entry to go to; the page is as it was. */
+  readonly noHistoryEntry?: true;
+  /** The page `close_page` closed; `pageId` is the page that is active now. */
+  readonly closedPageId?: string;
+  /** The name of the vault secret a `fill` typed; never its value. */
+  readonly filledSecret?: string;
   readonly pages?: readonly BrowserPageInfo[];
   readonly download?: BrowserDownloadInfo;
   /** Downloads quarantined since the previous `browser_act` result in this session. */

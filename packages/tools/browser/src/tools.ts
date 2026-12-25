@@ -14,6 +14,7 @@ import {
 import { actionFieldLines, actParametersSchema, validateActRequest } from "./act-fields.js";
 import type { BrowserOwner } from "./actions/types.js";
 import type { BrowserDownloadOptions } from "./downloads.js";
+import type { BrowserEgressEntry } from "./egress-log.js";
 import { BrowserError, dialogLine, sanitizeBrowserError } from "./errors.js";
 import type { BrowserLimitOptions } from "./limits.js";
 import { type BrowserManager, type CreateBrowserManagerOptions, createBrowserManager } from "./manager.js";
@@ -26,6 +27,7 @@ import type {
   BrowserDialogInfo,
   BrowserEvaluateRequest,
   BrowserObserveResult,
+  BrowserScreenshotOptions,
   PlaywrightBrowser,
 } from "./types.js";
 import type { BrowserUploadOptions } from "./uploads.js";
@@ -35,18 +37,32 @@ export interface BrowserToolsOptions {
   readonly manager?: BrowserManager;
   readonly limits?: BrowserLimitOptions;
   readonly networkPolicy?: BrowserNetworkPolicy;
+  readonly contextOptions?: CreateBrowserManagerOptions["contextOptions"];
+  readonly vault?: CreateBrowserManagerOptions["vault"];
   readonly uploads?: BrowserUploadOptions;
   readonly downloads?: BrowserDownloadOptions;
+  readonly screenshot?: BrowserScreenshotOptions;
   /** CDP capability gating (default "auto": enabled on Chromium hosts). */
   readonly cdp?: BrowserCdpOptions;
   readonly beforeSideEffect?: CreateBrowserManagerOptions["beforeSideEffect"];
+  /**
+   * Leave the navigation and download entries in the manager after they are copied to a result's
+   * `metadata.browserEgress`, for a caller that takes them with `manager.takeEgress`. Default false: a result takes them.
+   */
+  readonly keepEgress?: boolean;
 }
 
 /** A failed tool call. A string is the package's own text; a caught error goes through
  *  `sanitizeBrowserError`, so page and Playwright text reaches the model only as untrusted content. */
 /** The kernel-assigned owner of the browser context; never taken from model arguments. */
 function ownerOf(context: ToolExecutionContext): BrowserOwner {
-  return { sessionId: context.sessionId, runId: context.runId };
+  const ownership = context.session?.ownership;
+  return {
+    sessionId: context.sessionId,
+    runId: context.runId,
+    ...(ownership ? { ownership } : {}),
+    ...(context.principal ? { principal: context.principal } : {}),
+  };
 }
 
 /** The model's view of downloads: new quarantined files, quarantine failures, and a release's path. */
@@ -57,6 +73,16 @@ function downloadNewsLines(result: BrowserActResult): string[] {
   }
   for (const failure of result.downloadErrors ?? []) lines.push(`download failed: ${failure.name}: ${failure.reason}`);
   if (result.download?.released) lines.push(`download released: ${result.download.downloadId} path=${result.download.path ?? ""}`);
+  return lines;
+}
+
+/** What the action did that the page URL does not show. */
+function outcomeLines(result: BrowserActResult): string[] {
+  const lines: string[] = [];
+  if (result.filledSecret !== undefined) lines.push(`filled secret ${result.filledSecret}`);
+  if (result.noHistoryEntry) lines.push("no history entry");
+  if (result.closedPageId !== undefined) lines.push(`closed page ${result.closedPageId}`);
+  if (result.image?.metadata?.downscaled === false) lines.push("maxWidth was not applied: it needs a Chromium browser with CDP");
   return lines;
 }
 
@@ -94,8 +120,11 @@ function resolveManager(options: BrowserToolsOptions = {}): BrowserManager {
     browser: options.browser,
     limits: options.limits,
     networkPolicy: options.networkPolicy,
+    contextOptions: options.contextOptions,
+    vault: options.vault,
     uploads: options.uploads,
     downloads: options.downloads,
+    screenshot: options.screenshot,
     cdp: options.cdp,
     beforeSideEffect: options.beforeSideEffect,
   };
@@ -112,6 +141,7 @@ const NONE: readonly ToolCapabilityKind[] = [];
 
 export function createBrowserTools(options: BrowserToolsOptions = {}): ToolDefinition[] {
   const manager = resolveManager(options);
+  const secretNames = manager.secretNames;
 
   const browserOpen: ToolDefinition = {
     name: "browser_open",
@@ -132,7 +162,7 @@ export function createBrowserTools(options: BrowserToolsOptions = {}): ToolDefin
       if (context.signal?.aborted) return errorResult("browser_open", toolCallId, "Operation aborted");
       const url = typeof args.url === "string" ? args.url : undefined;
       try {
-        const result = await manager.open(ownerOf(context), { url, signal: context.signal });
+        const result = await manager.open(ownerOf(context), { url, signal: context.signal, caller: context });
         return reportDialog({
           toolCallId,
           name: "browser_open",
@@ -206,15 +236,15 @@ export function createBrowserTools(options: BrowserToolsOptions = {}): ToolDefin
       classifyBrowserToolEffect(typeof args.action === "string" ? args.action : "invalid", {
         dialogResponse: args.dialogResponse === "accept" || args.dialogResponse === "dismiss" ? args.dialogResponse : undefined,
       }),
-    description: `Perform one ordered browser action. Each action takes only its own fields; any other field is refused:\n${actionFieldLines().join("\n")}\nPrefer { role, name } or { label } targets: they need no snapshotId and stay valid across actions, so one form takes one call per field. A { ref } target needs the snapshotId of the latest browser_snapshot and any action makes that snapshot stale. Also supported: testId, text, and raw { css } / { xpath }. A page dialog blocks the page: results report it until action dialog (dialogResponse accept/dismiss) answers it, which runs at once; an unanswered dialog is dismissed after a deadline. Mutations are gated by the host approval hook over the declared effects.`,
+    description: `Perform one ordered browser action. Each action takes only its own fields; any other field is refused:\n${actionFieldLines(secretNames).join("\n")}\nPrefer { role, name } or { label } targets: they need no snapshotId and stay valid across actions, so one form takes one call per field. A { ref } target needs the snapshotId of the latest browser_snapshot and any action makes that snapshot stale. Also supported: testId, text, and raw { css } / { xpath }. A page dialog blocks the page: results report it until action dialog (dialogResponse accept/dismiss) answers it, which runs at once; an unanswered dialog is dismissed after a deadline. Mutations are gated by the host approval hook over the declared effects.`,
     exclusive: true,
-    parameters: actParametersSchema(),
+    parameters: actParametersSchema(secretNames),
     async execute(args, context: ToolExecutionContext): Promise<ToolResult> {
       const toolCallId = context.toolCallId;
       if (context.signal?.aborted) return errorResult("browser_act", toolCallId, "Operation aborted");
       let request: BrowserActRequest;
       try {
-        request = validateActRequest(args);
+        request = validateActRequest(args, secretNames);
       } catch (error) {
         return errorResult("browser_act", toolCallId, error);
       }
@@ -223,13 +253,14 @@ export function createBrowserTools(options: BrowserToolsOptions = {}): ToolDefin
         hasUrl: Boolean(request.url),
       });
       try {
-        const result = await manager.act(ownerOf(context), request, { signal: context.signal });
+        const result = await manager.act(ownerOf(context), request, { signal: context.signal, caller: context });
         const content: ContentBlock[] = [
           {
             type: "text",
             text: `action=${result.action} page=${result.pageId} url=${result.url || "(blank)"}`,
           },
         ];
+        for (const text of outcomeLines(result)) content.push({ type: "text", text });
         const downloadLines = downloadNewsLines(result);
         if (downloadLines.length > 0) content.push({ type: "text", text: downloadLines.join("\n") });
         if (result.image) content.push(result.image);
@@ -399,7 +430,22 @@ export function createBrowserTools(options: BrowserToolsOptions = {}): ToolDefin
     },
   };
 
-  return [browserOpen, browserSnapshot, browserAct, browserClose, browserEvaluate, browserObserve];
+  const egressOf = (sessionId: string) => (options.keepEgress ? manager.pendingEgress(sessionId) : manager.takeEgress(sessionId));
+  return [browserOpen, browserSnapshot, browserAct, browserClose, browserEvaluate, browserObserve].map((tool) =>
+    withEgress(tool, egressOf),
+  );
+}
+
+/** Puts what the session's pages reached since the last result into `metadata.browserEgress`, which the model does not read. */
+function withEgress(tool: ToolDefinition, egressOf: (sessionId: string) => readonly BrowserEgressEntry[]): ToolDefinition {
+  return {
+    ...tool,
+    async execute(args, context) {
+      const result = await tool.execute(args, context);
+      const entries = egressOf(context.sessionId);
+      return entries.length === 0 ? result : { ...result, metadata: { ...result.metadata, browserEgress: entries } };
+    },
+  };
 }
 
 export function getBrowserManagerFromTools(options: BrowserToolsOptions): BrowserManager {

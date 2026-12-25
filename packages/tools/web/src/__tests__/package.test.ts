@@ -122,13 +122,13 @@ describe("@arnilo/prism-tools/web package", () => {
     assert.equal(result.ok, true);
   });
 
-  it("domain_policy_applies_to_web_fetch_service", async () => {
+  it("egress_policy_applies_to_web_fetch_service", async () => {
     const agent = await createAgent({
       model: { provider: "mock", model: "m" },
-      packages: [toolsWeb({ backend: "native", domains: { allow: ["allowed.test"] } }), fetchCallProbe("https://blocked.test/page")],
+      packages: [toolsWeb({ backend: "native", egress: { allow: ["allowed.test"] } }), fetchCallProbe("https://blocked.test/page")],
     });
     try {
-      await assert.rejects(agent.commands.run("probe-web-fetch-call", {}), /does not permit blocked\.test/u);
+      await assert.rejects(agent.commands.run("probe-web-fetch-call", {}), /host blocked\.test is not in the allow list/u);
     } finally {
       await agent.dispose();
     }
@@ -254,13 +254,13 @@ describe("@arnilo/prism-tools/web package", () => {
     }
   });
 
-  it("domain_policy_rejects_a_malformed_entry_at_setup", async () => {
+  it("invalid_egress_config_names_the_field", async () => {
     await assert.rejects(
       createAgent({
         model: { provider: "mock", model: "m" },
-        packages: [toolsWeb({ backend: "native", domains: { allow: ["https://example.com/x"] } })],
+        packages: [toolsWeb({ backend: "native", egress: { allow: ["example.com", "https://example.com/x"] } })],
       }),
-      /invalid domains config: .*bare hostname/u,
+      /invalid egress config: egress\.allow\[1\] must be an origin only/u,
     );
   });
 

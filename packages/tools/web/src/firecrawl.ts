@@ -1,6 +1,7 @@
 import { assertSsrfAllowedUrl, type JsonObject, type JsonValue } from "@arnilo/prism";
-import type { DomainPolicy } from "./domains.js";
-import { abortableSleep } from "./io.js";
+import type { EgressPolicy } from "@arnilo/prism/net";
+import { delay } from "@arnilo/prism/util";
+import { assertEgress } from "./egress.js";
 import { canonicalUrl, citation, object, providerFacts, text } from "./normalize.js";
 import { truncateUtf8Bytes } from "./slice.js";
 import { assertBoundedJson, boundedJson, createWebTransport, WebToolError } from "./transport.js";
@@ -43,8 +44,8 @@ export function createFirecrawlFetch(options: FirecrawlFetchOptions): WebFetchAd
         const providerMetadata = providerFacts(response.value, response.metadata),
           metadata = typeof data.metadata === "object" && data.metadata ? (data.metadata as Record<string, unknown>) : {};
         // Firecrawl follows redirects on its side: `metadata.url` is where it landed (`sourceURL` is
-        // what was asked for), so that is the URL the domain policy and the citation must cover.
-        const finalUrl = reportedUrl(text(metadata.url) ?? text(metadata.sourceURL) ?? url.toString(), options.domains);
+        // what was asked for), so that is the URL the egress policy and the citation must cover.
+        const finalUrl = reportedUrl(text(metadata.url) ?? text(metadata.sourceURL) ?? url.toString(), options.egress);
         return boundedJson<WebDocument>(
           {
             ...citation("firecrawl", finalUrl),
@@ -79,10 +80,10 @@ export function createFirecrawlExtractor(options: FirecrawlExtractOptions): WebE
           "firecrawl",
           "api_key",
           new URL("/v2/extract", ORIGIN),
-          // With a domain policy, ask for the pages the data came from so each can be checked.
+          // With an egress policy, ask for the pages the data came from so each can be checked.
           {
             method: "POST",
-            body: JSON.stringify({ urls, schema: options.schema, ...(options.domains === undefined ? {} : { showSources: true }) }),
+            body: JSON.stringify({ urls, schema: options.schema, ...(options.egress === undefined ? {} : { showSources: true }) }),
           },
           signal,
           // Creating an extract job is billed work: never submit it twice.
@@ -95,7 +96,7 @@ export function createFirecrawlExtractor(options: FirecrawlExtractOptions): WebE
           if (!id || !/^[A-Za-z0-9_-]{1,256}$/u.test(id))
             throw new WebToolError("ERR_PRISM_WEB_RESPONSE", "Firecrawl extract returned no data or job id");
           for (let poll = 0; poll < transport.limits.maxPollingAttempts; poll++) {
-            if (transport.limits.pollingDelayMs) await (options.sleep ?? abortableSleep)(transport.limits.pollingDelayMs, signal);
+            if (transport.limits.pollingDelayMs) await (options.sleep ?? delay)(transport.limits.pollingDelayMs, signal);
             // Polling a job by id is a GET: safe to retry.
             response = await transport.json("firecrawl", "api_key", new URL(`/v2/extract/${id}`, ORIGIN), { method: "GET" }, signal, {
               retry: "idempotent",
@@ -107,7 +108,7 @@ export function createFirecrawlExtractor(options: FirecrawlExtractOptions): WebE
           }
         }
         if (root.data === undefined) throw new WebToolError("ERR_PRISM_WEB_LIMIT", "Firecrawl extraction polling limit reached");
-        if (options.domains !== undefined) assertSources(root.sources, options.domains);
+        if (options.egress !== undefined) assertSources(root.sources, options.egress);
         assertBoundedJson(root.data, transport.limits.maxJsonDepth, transport.limits.maxJsonProperties, transport.limits.maxExtractBytes);
         let checked: ReturnType<typeof options.validator.validate>;
         try {
@@ -127,37 +128,37 @@ export function createFirecrawlExtractor(options: FirecrawlExtractOptions): WebE
   };
 }
 
-/** A URL Firecrawl reports back, canonical and permitted by the host's domain policy. */
-function reportedUrl(url: string, domains: DomainPolicy | undefined): string {
+/** A URL Firecrawl reports back, canonical and permitted by the host's egress policy. */
+function reportedUrl(url: string, egress: EgressPolicy | undefined): string {
   const canonical = canonicalUrl(url);
-  domains?.assert(canonical);
+  assertEgress(egress, canonical);
   return canonical;
 }
 
 /**
- * Every source URL an extract reports must pass the domain policy. The shape of `sources` is not
+ * Every source URL an extract reports must pass the egress policy. The shape of `sources` is not
  * pinned by Firecrawl (a list, or lists keyed by field), so every string in it is a URL to check;
  * no source at all fails closed, since the policy then covers nothing Firecrawl actually read.
  */
-function assertSources(sources: unknown, domains: DomainPolicy): void {
+function assertSources(sources: unknown, egress: EgressPolicy): void {
   let seen = 0;
   const stack: unknown[] = [sources];
   while (stack.length) {
     const value = stack.pop();
     if (typeof value === "string") {
-      reportedUrl(value, domains);
+      reportedUrl(value, egress);
       seen++;
     } else if (value && typeof value === "object") stack.push(...Object.values(value));
   }
   if (seen === 0)
     throw new WebToolError(
       "ERR_PRISM_WEB_DOMAIN",
-      "Firecrawl extract reported no source URLs, so the host domain policy cannot be checked",
+      "Firecrawl extract reported no source URLs, so the host egress policy cannot be checked",
     );
 }
 
 async function target(input: string, policy: FirecrawlTargetPolicy, signal: AbortSignal): Promise<URL> {
-  assertSsrfAllowedUrl(input, policy.ssrf);
+  assertSsrfAllowedUrl(input, policy.egress?.ssrf());
   const url = new URL(input);
   await policy.validateUrl?.(url, signal);
   return url;

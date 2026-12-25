@@ -2,6 +2,7 @@ import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import type { ToolExecutionContext } from "@arnilo/prism";
 import { asRecord, optInteger, optString, reqString } from "../args.js";
+import { identityKey } from "../idempotency.js";
 import type { AgentIdentity } from "../identity.js";
 import { buildMicrosoft365Argv, createMemoryIdempotencyStore, createMicrosoft365CliAdapter, createWorkTools } from "../index.js";
 import { mergeDraftArgs } from "../tool-helpers.js";
@@ -76,9 +77,10 @@ describe("connector arguments", () => {
   it("merge_draft_args_keeps_existing_fields", async () => {
     const draft = {
       draftId: "d1",
+      identityKey: identityKey(identity),
       payload: { to: "a@contoso.com", subject: "Old", bodyContents: "Body", cc: "c@contoso.com" },
     } as unknown as WorkDraft;
-    const adapter = { getDraft: async (id: string) => (id === "d1" ? draft : undefined) };
+    const adapter = { identity, getDraft: async (id: string) => (id === "d1" ? draft : undefined) };
     const spec = { fields: ["to", "subject", "bodyContents", "cc", "bcc"], required: ["to", "subject", "bodyContents"] };
     assert.deepEqual(await mergeDraftArgs({ draftId: "d1", revision: 2, subject: "New", cc: "" }, adapter, spec), {
       to: "a@contoso.com",

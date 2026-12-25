@@ -1,0 +1,65 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "petstore", "version": "1.0.0" },
+  "servers": [{ "url": "https://api.example.test/v1" }],
+  "security": [{ "ApiKeyAuth": [] }],
+  "paths": {
+    "/pets": {
+      "get": {
+        "operationId": "listPets",
+        "summary": "List pets",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "example": 10,
+            "schema": { "type": "integer", "minimum": 0, "exclusiveMinimum": true, "maximum": 100, "example": 10 }
+          }
+        ],
+        "responses": { "200": { "description": "ok" } }
+      },
+      "post": {
+        "operationId": "createPet",
+        "summary": "Create a pet",
+        "security": [{ "OAuth": ["pets:write"] }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NewPet" } } }
+        },
+        "responses": { "201": { "description": "created" } }
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "health",
+        "summary": "Health",
+        "security": [],
+        "responses": { "200": { "description": "ok" } }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ApiKeyAuth": { "type": "apiKey", "in": "header", "name": "X-Api-Key" },
+      "OAuth": {
+        "type": "oauth2",
+        "flows": { "clientCredentials": { "tokenUrl": "https://auth.example.test/token", "scopes": { "pets:write": "write" } } }
+      }
+    },
+    "schemas": {
+      "NewPet": {
+        "type": "object",
+        "x-internal": true,
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "example": "Ada" },
+          "tag": { "type": "string", "nullable": true },
+          "example": { "type": "string" },
+          "owner": { "$ref": "#/components/schemas/Owner" }
+        },
+        "additionalProperties": false
+      },
+      "Owner": { "type": "object", "nullable": true, "properties": { "email": { "type": "string" } } }
+    }
+  }
+}

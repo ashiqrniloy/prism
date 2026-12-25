@@ -196,12 +196,12 @@ test("aggregators include glob; read-only excludes mutating tools", async () => 
     const full = createCodingTools(cwd);
     assert.deepEqual(
       full.map((t) => t.name),
-      ["shell", "read", "write", "edit", "grep", "glob"],
+      ["shell", "read", "write", "edit", "apply_patch", "notebook_edit", "grep", "glob", "repo_map"],
     );
     const ro = createReadOnlyTools(cwd);
     assert.deepEqual(
       ro.map((t) => t.name),
-      ["read", "grep", "glob"],
+      ["read", "grep", "glob", "repo_map"],
     );
     assert.ok(!ro.some((t) => t.name === "shell" || t.name === "write" || t.name === "edit"));
   } finally {

@@ -185,7 +185,7 @@ describe("tools-coding one resolver (plan 253 Task 4)", () => {
         }
         const nofollow = name === "delete" || name === "move";
         const hookPaths = await Promise.all(
-          (targets(name, args)?.paths ?? []).map(async (path) => {
+          ((await targets(name, args))?.paths ?? []).map(async (path) => {
             const contained = await containCodingPath(path, [ws], "follow", nofollow ? { final: "nofollow" } : {});
             assert.ok(contained.ok, `${name} ${input}: the hook allowed what the resolver refuses`);
             return contained.path;

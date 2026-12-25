@@ -6,20 +6,15 @@
  * Shell is never used internally; all Git invocations go through typed arg arrays.
  */
 import type { JsonObject, ToolDefinition, ToolExecutionContext, ToolResult } from "@arnilo/prism";
+import { errorMessage } from "@arnilo/prism/util";
 import { type CodingCheckToolOptions, createCodingCheckTool, type NamedCheckDefinition } from "./checks.js";
 import { CODING_LOCAL_EFFECT, CODING_OBSERVATION_EFFECT, CODING_UNSUPPORTED_EFFECT } from "./effects.js";
-import { enforceExecutionPolicy } from "./execution-policy.js";
-import {
-  type ArtifactWriter,
-  type CreateGitOperationsOptions,
-  createGitOperations,
-  GitError,
-  type GitOperations,
-  type PrHandoff,
-} from "./git.js";
 import type { ExecutionPolicy } from "./execution-policy.js";
+import { enforceExecutionPolicy } from "./execution-policy.js";
+import { type ArtifactWriter, type CreateGitOperationsOptions, createGitOperations, type GitOperations, type PrHandoff } from "./git.js";
 
 export interface GitToolsOptions {
+  readonly allowStash?: boolean;
   readonly executionPolicy?: ExecutionPolicy;
   readonly gitPath?: string;
   readonly execFile?: CreateGitOperationsOptions["execFile"];
@@ -40,12 +35,6 @@ function errorResult(toolName: string, toolCallId: string, message: string): Too
     content: [{ type: "text", text: message }],
     error: { message },
   };
-}
-
-function messageOf(error: unknown): string {
-  if (error instanceof GitError) return error.message;
-  if (error instanceof Error) return error.message;
-  return String(error);
 }
 
 function opsFactory(cwd: string, options?: GitToolsOptions): () => Promise<GitOperations> {
@@ -113,7 +102,7 @@ export function createGitStatusTool(cwd: string, options?: GitToolsOptions): Too
           metadata: { ...status },
         };
       } catch (error) {
-        return errorResult("git_status", toolCallId, messageOf(error));
+        return errorResult("git_status", toolCallId, errorMessage(error));
       }
     },
   };
@@ -173,7 +162,7 @@ export function createGitDiffTool(cwd: string, options?: GitToolsOptions): ToolD
           },
         };
       } catch (error) {
-        return errorResult("git_diff", toolCallId, messageOf(error));
+        return errorResult("git_diff", toolCallId, errorMessage(error));
       }
     },
   };
@@ -186,7 +175,7 @@ export function createGitCommitTool(cwd: string, options?: GitToolsOptions): Too
     effect: CODING_LOCAL_EFFECT,
     effects: ["write"],
     description:
-      "Stage and commit explicit paths only (never `git add -A`). Refuses dirty unrelated worktrees unless createCheckpoint=true. Uses --no-verify and a temp message file; never pushes.",
+      "Stage and commit explicit paths only (never `git add -A`). Refuses unrelated dirty paths. Uses --no-verify and a temp message file; never pushes.",
     exclusive: true,
     parameters: {
       type: "object",
@@ -197,10 +186,14 @@ export function createGitCommitTool(cwd: string, options?: GitToolsOptions): Too
           description: "Exact paths to stage and commit",
         },
         message: { type: "string", description: "Commit message" },
-        createCheckpoint: {
-          type: "boolean",
-          description: "Stash checkpoint first when the tree is already dirty",
-        },
+        ...(options?.allowStash === false
+          ? {}
+          : {
+              createCheckpoint: {
+                type: "boolean",
+                description: "Stash checkpoint first when the tree is already dirty",
+              },
+            }),
       },
       required: ["paths", "message"],
       additionalProperties: false,
@@ -210,7 +203,7 @@ export function createGitCommitTool(cwd: string, options?: GitToolsOptions): Too
       if (context.signal?.aborted) return errorResult("git_commit", toolCallId, "Operation aborted");
       const paths = Array.isArray(args.paths) ? (args.paths as string[]) : [];
       const message = typeof args.message === "string" ? args.message : "";
-      const createCheckpoint = args.createCheckpoint === true;
+      const createCheckpoint = options?.allowStash !== false && args.createCheckpoint === true;
       const policy = await enforceExecutionPolicy(
         options?.executionPolicy,
         {
@@ -228,7 +221,7 @@ export function createGitCommitTool(cwd: string, options?: GitToolsOptions): Too
         const result = await (await getOps()).commit({
           paths,
           message,
-          createCheckpoint,
+          ...(createCheckpoint ? { createCheckpoint } : {}),
           signal: context.signal,
         });
         return {
@@ -238,7 +231,7 @@ export function createGitCommitTool(cwd: string, options?: GitToolsOptions): Too
           metadata: result,
         };
       } catch (error) {
-        return errorResult("git_commit", toolCallId, messageOf(error));
+        return errorResult("git_commit", toolCallId, errorMessage(error));
       }
     },
   };
@@ -330,7 +323,7 @@ export function createGitPrHandoffTool(cwd: string, options?: GitToolsOptions): 
           metadata: { ...handoff } as Readonly<Record<string, unknown>>,
         };
       } catch (error) {
-        return errorResult("git_pr_handoff", toolCallId, messageOf(error));
+        return errorResult("git_pr_handoff", toolCallId, errorMessage(error));
       }
     },
   };

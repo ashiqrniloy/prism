@@ -1,9 +1,10 @@
+import { isRecord } from "@arnilo/prism/util";
 import { redactUrl } from "./urls.js";
 
 const MAX_TITLE = 200;
 const MAX_DOC_ID = 256;
 
-/** How a source reached the ledger. `search` is a result listing the model has not read. */
+/** How a source reached the ledger. `search` is a listing (a search or a crawl) of pages the model has not read. */
 export type LedgerVia = "search" | "fetch" | "rag";
 
 export interface LedgerEntry {
@@ -45,10 +46,6 @@ export interface SourceHit {
   readonly title?: string;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function titleOf(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
@@ -77,9 +74,9 @@ function pushHit(out: SourceHit[], seen: Set<string>, hit: SourceHit | undefined
   out.push(hit);
 }
 
-/** The tool that produced a source decides its kind. */
+/** The tool that produced a source decides its kind. `web_crawl` gives a short excerpt per page, so it counts as a listing. */
 export function viaOf(tool: string): LedgerVia {
-  if (tool === "web_search") return "search";
+  if (tool === "web_search" || tool === "web_crawl") return "search";
   if (tool === "rag_search") return "rag";
   return "fetch";
 }
@@ -87,6 +84,27 @@ export function viaOf(tool: string): LedgerVia {
 /** Search-only entries are citable unless `requireFetched` is set. */
 export function isSearchOnly(entry: LedgerEntry): boolean {
   return entry.via === "search";
+}
+
+/** The pages of a `web_fetch` of several URLs, or of a `web_crawl`. */
+function pagesOf(tool: string, value: Record<string, unknown>): readonly unknown[] | undefined {
+  const pages = tool === "web_fetch" ? value.items : tool === "web_crawl" ? value.pages : undefined;
+  return Array.isArray(pages) ? pages : undefined;
+}
+
+function ragSources(value: Record<string, unknown>): readonly SourceHit[] {
+  const out: SourceHit[] = [];
+  const seen = new Set<string>();
+  for (const list of [value.hits, value.citations]) {
+    if (!Array.isArray(list)) continue;
+    for (const entry of list) {
+      if (!isRecord(entry)) continue;
+      const docId = docIdOf(entry.sourceId) ?? docIdOf(entry.docId);
+      if (docId === undefined) continue;
+      pushHit(out, seen, { key: `doc:${docId}`, docId });
+    }
+  }
+  return out;
 }
 
 /** Named fields only. Result bodies, snippets, and arguments are never read. */
@@ -105,19 +123,16 @@ export function sourcesIn(tool: string, value: unknown, redactQuery: readonly st
     for (const entry of value.urls) pushHit(out, seen, hitFromUrl(entry, undefined, redactQuery));
     return out;
   }
-  if (tool === "rag_search") {
-    const lists = [value.hits, value.citations];
-    for (const list of lists) {
-      if (!Array.isArray(list)) continue;
-      for (const entry of list) {
-        if (!isRecord(entry)) continue;
-        const docId = docIdOf(entry.sourceId) ?? docIdOf(entry.docId);
-        if (docId === undefined) continue;
-        pushHit(out, seen, { key: `doc:${docId}`, docId });
-      }
+  const pages = pagesOf(tool, value);
+  if (pages !== undefined) {
+    for (const entry of pages) {
+      // A page that failed is not a source.
+      if (isRecord(entry) && entry.error === undefined)
+        pushHit(out, seen, hitFromUrl(entry.finalUrl ?? entry.url, entry.title, redactQuery));
     }
     return out;
   }
+  if (tool === "rag_search") return ragSources(value);
   const urlHit = hitFromUrl(value.url, value.title, redactQuery);
   if (urlHit !== undefined) {
     pushHit(out, seen, urlHit);

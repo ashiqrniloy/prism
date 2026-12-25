@@ -8,6 +8,7 @@ export const DEFAULT_MAX_WRITE_BYTES = 8 * 1024 * 1024;
 export const DEFAULT_MAX_EDIT_FILE_BYTES = 8 * 1024 * 1024;
 export const DEFAULT_MAX_EDIT_INPUT_BYTES = 2 * 1024 * 1024;
 export const DEFAULT_MAX_EDITS = 100;
+export const DEFAULT_MAX_PATCH_BYTES = 1024 * 1024;
 
 export const DEFAULT_SHELL_TIMEOUT_SECONDS = 600;
 export const DEFAULT_MAX_TOTAL_OUTPUT_BYTES = 64 * 1024 * 1024;
@@ -160,6 +161,12 @@ export interface CodingArgCeilings {
   readonly backgroundWaitSeconds?: number;
   /** `delete({ recursive: true, maxEntries })`. Default 100,000. */
   readonly recursiveDeleteEntries?: number;
+  /** Files one `apply_patch({ patch })` may name. Default 64. */
+  readonly patchFiles?: number;
+  /** `repo_map({ maxFiles })`. Default 4,000. */
+  readonly repoMapFiles?: number;
+  /** `repo_map({ maxBytes })`. Default 262,144; at least 256. */
+  readonly repoMapBytes?: number;
 }
 
 export type ResolvedCodingArgCeilings = { readonly [K in keyof CodingArgCeilings]-?: number };
@@ -172,6 +179,9 @@ export const DEFAULT_CODING_ARG_CEILINGS: ResolvedCodingArgCeilings = Object.fre
   shellTimeoutSeconds: 3_600,
   backgroundWaitSeconds: 60,
   recursiveDeleteEntries: 100_000,
+  patchFiles: 64,
+  repoMapFiles: 4_000,
+  repoMapBytes: 262_144,
 });
 
 /** The host's `ceilings` over the defaults; each a positive safe integer, an unknown key rejected. */

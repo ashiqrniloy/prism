@@ -100,11 +100,13 @@ test("finish_closes_the_descriptor", async () => {
       acc.append(Buffer.alloc(4096, 0x61));
       return acc;
     });
+    for (const acc of accumulators) await acc.flush();
     assert.ok((await readdir(fdDir)).length >= before + 8, "each spilled accumulator holds a descriptor while open");
     for (const acc of accumulators) acc.finish();
+    for (const acc of accumulators) await acc.flush();
     assert.equal((await readdir(fdDir)).length, before, "finish closes every spill descriptor");
     // The file still reads by path after the descriptor is closed.
-    assert.equal(accumulators[0]?.readRaw(0, 10).data.toString(), "aaaaaaaaaa");
+    assert.equal((await accumulators[0]?.readRaw(0, 10))?.data.toString(), "aaaaaaaaaa");
     for (const acc of accumulators) await acc.cleanupTempFile();
   } finally {
     await rm(parent, { recursive: true, force: true });
@@ -155,8 +157,10 @@ test("settle_never_deletes_a_held_background_file", async () => {
   try {
     const { writeFile } = await import("node:fs/promises");
     const held = spill.filePath("s", "prism-proc", { held: true });
+    await spill.ready(held);
     await writeFile(held, Buffer.alloc(4096));
     const kept = spill.filePath("s", "prism-shell");
+    await spill.ready(kept);
     await writeFile(kept, Buffer.alloc(4096));
     await spill.settle("s", kept);
     assert.ok(existsSync(held), "a held file is charged but never deleted");

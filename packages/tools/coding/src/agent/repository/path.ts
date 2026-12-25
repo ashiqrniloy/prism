@@ -44,7 +44,7 @@ export async function resolveRepoPath(
     return { absolute: rootReal, relative: ".", rootReal };
   }
 
-  const result = await containCodingPath(expandCodingPath("glob", inputPath, rootReal, false), [rootResolved], "follow");
+  const result = await containCodingPath(await expandCodingPath("glob", inputPath, rootReal, false), [rootResolved], "follow");
   if (!result.ok) {
     if (result.reason === "root_unresolvable") throw new RepositoryError(`workspace root is missing or unreadable: ${rootResolved}`);
     throw new RepositoryError(`path escapes workspace root: ${inputPath}`);

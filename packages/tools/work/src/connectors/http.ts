@@ -1,5 +1,7 @@
 import { MediaContentError, type MediaHostnameResolver, type ToolExecutionContext } from "@arnilo/prism";
 import { boundResponse, defaultResolver, pinnedFetch, requestPinned, resolvePinnedAddress } from "@arnilo/prism/net";
+import { delay, ignore } from "@arnilo/prism/util";
+import { readTokenEnv } from "./credentials.js";
 import { WorkToolError } from "./errors.js";
 import { type AgentIdentity } from "./identity.js";
 import type { ResolvedWorkLimits, WorkTokenProvider } from "./types.js";
@@ -27,6 +29,8 @@ interface WorkHttpRequest {
   readonly responseType?: "bytes";
   readonly maxResponseBytes?: number;
   readonly signal?: AbortSignal;
+  /** The request only reads although its method is `POST` (a search), so it is retried like a `GET`. */
+  readonly readOnly?: boolean;
   /**
    * Follow one 3xx to an https URL whose hostname equals or ends with `.` + an entry of `hosts`,
    * without the `Authorization` header (Graph `/content` answers 302 to a pre-authenticated URL).
@@ -88,7 +92,7 @@ export function createWorkHttpClient(options: WorkHttpClientOptions): (caller?: 
       );
     }
     if (!response.ok) {
-      await response.body?.cancel().catch(() => undefined);
+      await response.body?.cancel().catch(ignore("cancelling a failed response body is best effort; the http error is thrown"));
       const retryAfterMs = parseRetryAfter(response.headers.get("retry-after"));
       throw new WorkToolError("ERR_PRISM_WORK_HTTP", `Connector request failed (${response.status})`, {
         status: response.status,
@@ -108,21 +112,20 @@ export function createWorkHttpClient(options: WorkHttpClientOptions): (caller?: 
       throw new WorkToolError("ERR_PRISM_WORK_HTTP", "Connector response was not valid JSON");
     }
   };
-  const sleep = options.sleep ?? abortableSleep;
+  const sleep = options.sleep ?? delay;
   const random = options.random ?? Math.random;
   return (caller) => {
     // Page requests within one operation share its credential. The next operation resolves again.
     let token: Promise<string | undefined> | undefined;
     const resolveToken = (signal?: AbortSignal) => {
-      token ??= Promise.resolve(options.tokenProvider.tokenEnv(options.identity, signal, caller)).then(
-        (env) => env?.[options.accessEnvVar],
-      );
+      token ??= readTokenEnv(options.tokenProvider, options.identity, signal, caller).then((env) => env?.[options.accessEnvVar]);
       return token;
     };
     return async (request) => {
       // A read retries on 429/503 up to `maxRetries`; a write never does (its retry is the next tool
       // call, through the idempotency claim).
-      const retries = (request.method ?? "GET").toUpperCase() === "GET" ? options.limits.maxRetries : 0;
+      const reads = request.readOnly === true || (request.method ?? "GET").toUpperCase() === "GET";
+      const retries = reads ? options.limits.maxRetries : 0;
       for (let attempt = 0; ; attempt += 1) {
         try {
           return await send(request, resolveToken);
@@ -146,21 +149,6 @@ function retryDelayMs(retryAfterMs: number | undefined, attempt: number, timeout
   const backoff = RETRY_BASE_MS * 2 ** attempt;
   const delay = retryAfterMs ?? Math.round(backoff / 2 + random() * (backoff / 2));
   return Math.max(0, Math.min(delay, timeoutMs));
-}
-
-function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(signal.reason);
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(signal?.reason);
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
 }
 
 /** `Retry-After` as milliseconds from now: delay-seconds or an HTTP date; undefined when absent or unreadable. */
@@ -204,19 +192,19 @@ async function fetchFollowingOneRedirect(
   const first = await send(url, init, false);
   if (!REDIRECT_STATUSES.has(first.status)) {
     if (first.status >= 300 && first.status < 400) {
-      await first.body?.cancel().catch(() => undefined);
+      await first.body?.cancel().catch(ignore("cancelling a refused redirect body is best effort; the redirect error is thrown"));
       throw redirectRefused(`status ${first.status}`);
     }
     return first;
   }
   const location = first.headers.get("location");
-  await first.body?.cancel().catch(() => undefined);
+  await first.body?.cancel().catch(ignore("draining the redirect response body is best effort before following it"));
   const target = downloadTarget(location, url, hosts);
   const headers = new Headers(init.headers);
   headers.delete("authorization");
   const second = await send(target, { method: "GET", headers, signal: init.signal }, true);
   if (second.status >= 300 && second.status < 400) {
-    await second.body?.cancel().catch(() => undefined);
+    await second.body?.cancel().catch(ignore("cancelling a second-redirect body is best effort; the redirect error is thrown"));
     throw redirectRefused("a second redirect");
   }
   return second;
@@ -249,7 +237,7 @@ function redirectRefused(reason: string): WorkToolError {
 async function readBytes(response: Response, maxBytes: number, signal?: AbortSignal): Promise<Uint8Array> {
   const length = Number(response.headers.get("content-length"));
   if (Number.isFinite(length) && length > maxBytes) {
-    await response.body?.cancel().catch(() => undefined);
+    await response.body?.cancel().catch(ignore("cancelling an over-limit body is best effort; the limit error is thrown"));
     throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "Response body exceeds byte limit");
   }
   const reader = response.body?.getReader();
@@ -263,7 +251,7 @@ async function readBytes(response: Response, maxBytes: number, signal?: AbortSig
       if (done) break;
       total += value.byteLength;
       if (total > maxBytes) {
-        await reader.cancel().catch(() => undefined);
+        await reader.cancel().catch(ignore("cancelling an over-limit stream is best effort; the limit error is thrown"));
         throw new WorkToolError("ERR_PRISM_WORK_LIMIT", "Response body exceeds byte limit");
       }
       chunks.push(value);

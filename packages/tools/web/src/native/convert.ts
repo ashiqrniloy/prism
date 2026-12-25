@@ -9,16 +9,14 @@
  * conversion past `convertTimeoutMs`, or a worker that fails, also gets the text fallback; the
  * fallback reads the original HTML, never a document Readability has mutated.
  *
- * Each converter keeps at most two workers, created on first use, `unref`'d, and terminated after
- * 30 s idle; a timed-out or aborted conversion terminates its worker and the next call starts a
- * new one. The deadline starts when the page is sent to a ready worker, so worker start and the
- * library import (a few hundred ms, once per worker) are not counted against it. Workers get an
- * empty env, and nothing from the page crosses back in an error.
+ * Each converter keeps at most two workers, run by `./worker-pool.ts`: started on first use, stopped
+ * when idle, and terminated when a conversion passes its deadline or is aborted.
  */
-import { Worker } from "node:worker_threads";
+import { ignore } from "@arnilo/prism/util";
 import { DEFAULT_WEB_LIMITS } from "../limits.js";
-import type { WebLimits } from "../types.js";
-import type { ConvertReply, ConvertRequest } from "./convert-worker.js";
+import type { WebLimits, WebPageLinks } from "../types.js";
+import type { ConvertedPage, ConvertReply, ConvertRequest } from "./convert-worker.js";
+import { createWorkerPool } from "./worker-pool.js";
 
 const CHARSET_IN_TYPE = /charset\s*=\s*["']?([\w.:-]+)/iu;
 const CHARSET_IN_META = /<meta[^>]+charset\s*=\s*["']?([\w.:-]+)/iu;
@@ -26,9 +24,6 @@ const CHARSET_IN_META = /<meta[^>]+charset\s*=\s*["']?([\w.:-]+)/iu;
 const META_SCAN_BYTES = 1024;
 const WORKER_ENTRY = new URL("./convert-worker.js", import.meta.url);
 const MAX_WORKERS = 2;
-const WORKER_IDLE_MS = 30_000;
-/** Worker start plus the first library import measured 196–333 ms (plan 250 Task 1 (e)); this only catches a hung start. */
-const WORKER_START_TIMEOUT_MS = 30_000;
 
 export type ConversionReason = "depth" | "elements" | "timeout" | "worker_error";
 export interface HtmlConversion {
@@ -44,15 +39,37 @@ export interface HtmlConverter {
   /** Terminates every worker and rejects queued and in-flight conversions; a later call starts fresh workers. */
   close(): Promise<void>;
 }
+/** The links of a page for `web_crawl`, read by `./links.ts` in a worker. Rejects only when `signal` aborts. */
+export type PageLinkReader = (html: string, sourceUrl: string, signal?: AbortSignal) => Promise<WebPageLinks>;
+/** What the package itself uses: a converter whose workers also read links. */
+export interface PageConverter extends HtmlConverter {
+  readonly links: PageLinkReader;
+}
 
-/** The header charset, else `<meta charset>` from the first 1 KiB, else UTF-8. Invalid bytes are replaced. */
+/** An HTML body: the header charset, else `<meta charset>` from the first 1 KiB, else UTF-8. Invalid bytes are replaced. */
 export function decodeBody(bytes: Uint8Array, contentType: string | null): string {
-  const declared = CHARSET_IN_TYPE.exec(contentType ?? "")?.[1] ?? metaCharset(bytes) ?? "utf-8";
+  return decodeAs(bytes, headerCharset(contentType) ?? metaCharset(bytes));
+}
+
+/** Any other text body: the header charset, else UTF-8. A `<meta>` tag quoted in a script or a README declares nothing. */
+export function decodeText(bytes: Uint8Array, contentType: string | null): string {
+  return decodeAs(bytes, headerCharset(contentType));
+}
+
+function headerCharset(contentType: string | null): string | undefined {
+  return CHARSET_IN_TYPE.exec(contentType ?? "")?.[1];
+}
+
+/** An unknown charset name is read as UTF-8 instead of failing the fetch. */
+function decodeAs(bytes: Uint8Array, charset = "utf-8"): string {
+  let decoder: TextDecoder;
   try {
-    return new TextDecoder(declared, { fatal: false }).decode(bytes);
-  } catch {
-    return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+    decoder = new TextDecoder(charset);
+  } catch (error) {
+    ignore("an unknown charset label is read as UTF-8")(error);
+    decoder = new TextDecoder("utf-8");
   }
+  return decoder.decode(bytes);
 }
 
 function metaCharset(bytes: Uint8Array): string | undefined {
@@ -61,13 +78,13 @@ function metaCharset(bytes: Uint8Array): string | undefined {
 }
 
 // ---------------------------------------------------------------------------------------------
-// A linear tag scanner shared by the pre-scan and the text fallback. Each character is visited a
+// A linear tag scanner shared by the pre-scan, the text fallback and `./links.ts`. Each character is visited a
 // bounded number of times: quoted attribute values are skipped in one pass, and raw-text bodies
 // (`<script>`, `<style>`, ...) are found with one sticky search for their end tag.
 
 const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
 /** Bodies the HTML parser does not tokenize; the scanner jumps to their end tag. */
-const RAW_TEXT = new Set(["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript", "plaintext"]);
+export const RAW_TEXT = new Set(["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript", "plaintext"]);
 /** Bodies the text fallback drops (everything raw-text except the title, which is read separately, and textarea). */
 const DROPPED = new Set(["script", "style", "xmp", "iframe", "noembed", "noframes", "noscript", "plaintext", "template", "svg", "math"]);
 /** Start tags that implicitly close an open element of the same name (optional end tags). */
@@ -134,7 +151,7 @@ interface Tag {
 type Token = { readonly kind: "text"; readonly start: number; readonly end: number } | Tag;
 
 /** One token from `index`; `undefined` at the end of input. */
-function nextToken(html: string, index: number): Token | undefined {
+export function nextToken(html: string, index: number): Token | undefined {
   if (index >= html.length) return undefined;
   if (html.charCodeAt(index) !== 60 /* < */) {
     const next = html.indexOf("<", index + 1);
@@ -196,7 +213,7 @@ function skip(end: number): Token {
 }
 
 /** Index of the raw-text element's end tag (`</name`), or the end of input. */
-function rawTextEnd(html: string, name: string, from: number): number {
+export function rawTextEnd(html: string, name: string, from: number): number {
   const pattern = new RegExp(`</${name}[\\s/>]`, "giu");
   pattern.lastIndex = from;
   return pattern.exec(html)?.index ?? html.length;
@@ -254,7 +271,7 @@ function scopeAbove(stack: readonly string[], at: number): boolean {
 const NAMED_ENTITIES: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 const ENTITY = /&(?:#(\d{1,7})|#[xX]([0-9A-Fa-f]{1,6})|([A-Za-z]{2,8}));/gu;
 
-function decodeEntities(text: string): string {
+export function decodeEntities(text: string): string {
   return text.replace(ENTITY, (whole, decimal: string | undefined, hex: string | undefined, name: string | undefined) => {
     if (name !== undefined) return NAMED_ENTITIES[name.toLowerCase()] ?? whole;
     const code = decimal !== undefined ? Number.parseInt(decimal, 10) : Number.parseInt(hex!, 16);
@@ -311,149 +328,36 @@ function collapse(text: string): string {
   return text.replace(/[\s ]+/gu, " ").trim();
 }
 
-// ---------------------------------------------------------------------------------------------
-// The worker client.
-
-interface Job {
-  readonly id: number;
-  readonly html: string;
-  readonly sourceUrl: string;
-  readonly signal?: AbortSignal;
-  readonly settle: (result: HtmlConversion | { readonly fallback: ConversionReason } | { readonly error: unknown }) => void;
-}
-interface Slot {
-  readonly worker: Worker;
-  ready: boolean;
-  job?: Job;
-  timer?: ReturnType<typeof setTimeout>;
-}
-
-/** A converter with its own workers. The package keeps one and closes it on dispose. */
+/** A converter with its own workers. */
 export function createHtmlConverter(input: HtmlConversionLimits = {}): HtmlConverter {
+  const { convert, close } = createPageConverter(input);
+  return { convert, close };
+}
+
+/** The same, and links too. The package keeps one and closes it on dispose. */
+export function createPageConverter(input: HtmlConversionLimits = {}): PageConverter {
   const maxHtmlDepth = input.maxHtmlDepth ?? DEFAULT_WEB_LIMITS.maxHtmlDepth;
   const maxHtmlElements = input.maxHtmlElements ?? DEFAULT_WEB_LIMITS.maxHtmlElements;
-  const convertTimeoutMs = input.convertTimeoutMs ?? DEFAULT_WEB_LIMITS.convertTimeoutMs;
-  const slots = new Set<Slot>();
-  const queue: Job[] = [];
-  let nextId = 0;
-
-  const clearTimer = (slot: Slot): void => {
-    if (slot.timer !== undefined) clearTimeout(slot.timer);
-    slot.timer = undefined;
-  };
-  const drop = (slot: Slot): void => {
-    if (!slots.delete(slot)) return;
-    clearTimer(slot);
-    void slot.worker.terminate();
-  };
-  const finish = (slot: Slot, result: Parameters<Job["settle"]>[0], keep: boolean): void => {
-    const job = slot.job;
-    slot.job = undefined;
-    clearTimer(slot);
-    if (!keep) drop(slot);
-    job?.settle(result);
-    pump();
-  };
-  const start = (slot: Slot, job: Job): void => {
-    slot.job = job;
-    clearTimer(slot);
-    if (!slot.ready) {
-      slot.timer = setTimeout(() => finish(slot, { fallback: "worker_error" }, false), WORKER_START_TIMEOUT_MS);
-      slot.timer.unref?.();
-      return;
-    }
-    slot.timer = setTimeout(() => finish(slot, { fallback: "timeout" }, false), convertTimeoutMs);
-    slot.timer.unref?.();
-    slot.worker.postMessage({ id: job.id, html: job.html, sourceUrl: job.sourceUrl } satisfies ConvertRequest);
-  };
-  const idle = (slot: Slot): void => {
-    clearTimer(slot);
-    slot.timer = setTimeout(() => drop(slot), WORKER_IDLE_MS);
-    slot.timer.unref?.();
-  };
-  const spawn = (): Slot => {
-    const worker = new Worker(WORKER_ENTRY, { env: {} });
-    const slot: Slot = { worker, ready: false };
-    worker.on("message", (reply: ConvertReply) => {
-      if (!slots.has(slot)) return;
-      if ("ready" in reply) {
-        slot.ready = true;
-        if (slot.job !== undefined) start(slot, slot.job);
-        else idle(slot);
-        return;
-      }
-      if (slot.job === undefined || reply.id !== slot.job.id) return;
-      if (reply.ok) {
-        const { markdown, title } = reply;
-        finish(slot, { markdown, ...(title === undefined ? {} : { title }), conversion: "markdown" }, true);
-      } else finish(slot, { fallback: "worker_error" }, true);
-    });
-    const failed = (): void => {
-      if (!slots.has(slot)) return; // terminated on purpose
-      if (slot.job === undefined) drop(slot);
-      else finish(slot, { fallback: "worker_error" }, false);
-    };
-    worker.on("error", failed);
-    worker.on("exit", failed);
-    worker.unref();
-    slots.add(slot);
-    return slot;
-  };
-  const pump = (): void => {
-    while (queue.length > 0) {
-      let slot = [...slots].find((candidate) => candidate.job === undefined);
-      if (slot === undefined) {
-        if (slots.size >= MAX_WORKERS) return;
-        slot = spawn();
-      }
-      start(slot, queue.shift()!);
-    }
-    for (const slot of slots) if (slot.job === undefined && slot.ready && slot.timer === undefined) idle(slot);
-  };
-
+  const pool = createWorkerPool<ConvertRequest, ConvertReply>({
+    name: "HTML converter",
+    entry: WORKER_ENTRY,
+    maxWorkers: MAX_WORKERS,
+    timeoutMs: input.convertTimeoutMs ?? DEFAULT_WEB_LIMITS.convertTimeoutMs,
+  });
   return {
     async convert(html, sourceUrl, signal) {
       signal?.throwIfAborted();
       const shape = scanHtml(html, { maxHtmlDepth, maxHtmlElements });
       if (shape.over !== undefined) return { ...htmlToText(html), conversion: "text", conversionReason: shape.over };
-      const outcome = await new Promise<Parameters<Job["settle"]>[0]>((resolve) => {
-        const onAbort = (): void => {
-          const queued = queue.indexOf(job);
-          if (queued !== -1) {
-            queue.splice(queued, 1);
-            job.settle({ error: signal!.reason });
-            return;
-          }
-          const slot = [...slots].find((candidate) => candidate.job === job);
-          if (slot !== undefined) finish(slot, { error: signal!.reason }, false);
-        };
-        const job: Job = {
-          id: ++nextId,
-          html,
-          sourceUrl,
-          ...(signal === undefined ? {} : { signal }),
-          settle: (result) => {
-            signal?.removeEventListener("abort", onAbort);
-            resolve(result);
-          },
-        };
-        signal?.addEventListener("abort", onAbort, { once: true });
-        queue.push(job);
-        pump();
-      });
-      if ("error" in outcome) throw outcome.error;
-      if ("fallback" in outcome) return { ...htmlToText(html), conversion: "text", conversionReason: outcome.fallback };
-      return outcome;
+      const outcome = await pool.run({ kind: "page", html, sourceUrl }, signal);
+      if ("failure" in outcome) return { ...htmlToText(html), conversion: "text", conversionReason: outcome.failure };
+      return { ...(outcome.reply as ConvertedPage), conversion: "markdown" };
     },
-    async close() {
-      const error = new Error("HTML converter closed");
-      for (const job of queue.splice(0)) job.settle({ error });
-      for (const slot of [...slots]) {
-        const job = slot.job;
-        slot.job = undefined;
-        drop(slot);
-        job?.settle({ error });
-      }
+    async links(html, sourceUrl, signal) {
+      const outcome = await pool.run({ kind: "links", html, sourceUrl }, signal);
+      // None that are known, and the crawl says that the site can have more pages.
+      return "failure" in outcome ? { urls: [], truncated: true } : (outcome.reply as WebPageLinks);
     },
+    close: () => pool.close(),
   };
 }

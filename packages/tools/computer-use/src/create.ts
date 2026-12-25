@@ -1,5 +1,4 @@
 import {
-  UNTRUSTED_EXTERNAL_TRUST,
   type JsonObject,
   type RunLimits,
   type SecretRedactor,
@@ -7,10 +6,12 @@ import {
   type ToolDefinition,
   type ToolExecutionContext,
   type ToolResult,
+  UNTRUSTED_EXTERNAL_TRUST,
 } from "@arnilo/prism";
-import { acceptDeviceChunk, assertDeviceAdmit, type DeviceAdapter, DevicePolicyError, resolveDevicePolicy } from "./devices.js";
 import type { ConnectMcpToolsOptions, McpStdioTransport, McpToolBridge } from "@arnilo/prism-extensions/mcp";
 import { classifyComputerUseLinuxTool, isComputerUseLinuxTool } from "./classify.js";
+import { acceptDeviceChunk, assertDeviceAdmit, type DeviceAdapter, DevicePolicyError, resolveDevicePolicy } from "./devices.js";
+import { type ComputerUseDownscale, downscaleResult, resultBytes } from "./downscale.js";
 import { buildChildEnv, DEFAULT_CHILD_ENV_INHERIT } from "./env.js";
 
 const DEFAULT_COMMAND = "computer-use-linux";
@@ -41,6 +42,13 @@ export interface ComputerUseLinuxToolsOptions {
   readonly approved?: boolean;
   readonly includeSetupTools?: boolean;
   readonly redactor?: SecretRedactor;
+  /**
+   * Reduces a `screenshot` or `get_app_state` image whose result is over `device.limits.maxChunkBytes`,
+   * instead of dropping the result. Called once per oversized result; the reduced result is measured
+   * again. Without it, or when it fails or returns an image that is still too big, the
+   * `dropped_oversize` marker is returned.
+   */
+  readonly downscale?: ComputerUseDownscale;
   /** Test/host platform seam; defaults to `process.platform`. */
   readonly platform?: NodeJS.Platform;
   /** Test/host seam; production dynamically imports `connectMcpTools` from `@arnilo/prism-extensions/mcp`. */
@@ -197,6 +205,8 @@ async function executeRemote(
   if (!raw.error && SCREENSHOT_TOOLS.has(remote.name)) {
     const chunk = acceptDeviceChunk(policy, resultBytes(raw));
     if (!chunk.accepted) {
+      const reduced = options.downscale && (await downscaleResult(raw, policy, options.downscale, context.signal));
+      if (reduced) return withTrust({ ...reduced, toolCallId: context.toolCallId, name: remote.name }, options.redactor);
       return withTrust(
         {
           toolCallId: context.toolCallId,
@@ -210,15 +220,6 @@ async function executeRemote(
     }
   }
   return withTrust({ ...raw, toolCallId: context.toolCallId, name: remote.name }, options.redactor);
-}
-
-function resultBytes(result: ToolResult): number {
-  try {
-    const json = JSON.stringify({ content: result.content, value: result.value });
-    return Buffer.byteLength(json ?? "", "utf8");
-  } catch {
-    return Number.MAX_SAFE_INTEGER;
-  }
 }
 
 function withTrust(result: ToolResult, redactor: SecretRedactor | undefined): ToolResult {

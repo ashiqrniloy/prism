@@ -313,9 +313,9 @@ describe("tools-coding hard denies", () => {
     try {
       const targets = consume?.() as ReturnType<typeof createCodingTargets>;
       assert.ok(targets);
-      assert.deepEqual(targets("read", { path: reference })?.roots, [root, skillDir]);
-      assert.deepEqual(targets("write", { path: reference })?.roots, [root]);
-      assert.deepEqual(targets("shell", { command: "ls" })?.roots, [root]);
+      assert.deepEqual((await targets("read", { path: reference }))?.roots, [root, skillDir]);
+      assert.deepEqual((await targets("write", { path: reference }))?.roots, [root]);
+      assert.deepEqual((await targets("shell", { command: "ls" }))?.roots, [root]);
 
       const deny = createHardDenyHook({ targets, readOnly: false });
       assert.equal(
@@ -374,29 +374,29 @@ describe("tools-coding hard denies", () => {
     const second = await tempRoot();
     let skills: readonly { name: string; path: string }[] = [];
     const targets = createCodingTargets(root, [], undefined, () => skills);
-    assert.deepEqual(targets("read", { path: "a" })?.roots, [root]);
+    assert.deepEqual((await targets("read", { path: "a" }))?.roots, [root]);
     skills = [{ name: "one", path: join(first, "SKILL.md") }];
-    assert.deepEqual(targets("read", { path: "a" })?.roots, [root, first]);
+    assert.deepEqual((await targets("read", { path: "a" }))?.roots, [root, first]);
     skills = [...skills, { name: "two", path: join(second, "SKILL.md") }];
     for (const name of ["read", "glob", "grep", "diagnostics"]) {
-      assert.deepEqual(targets(name, { pattern: "x", path: "a" })?.roots, [root, first, second], name);
+      assert.deepEqual((await targets(name, { pattern: "x", path: "a" }))?.roots, [root, first, second], name);
     }
     for (const name of ["write", "edit", "delete", "move", "shell", "shell_output"]) {
-      assert.deepEqual(targets(name, { path: "a", from: "a", to: "b", command: "ls" })?.roots, [root], name);
+      assert.deepEqual((await targets(name, { path: "a", from: "a", to: "b", command: "ls" }))?.roots, [root], name);
     }
     skills = [];
-    assert.deepEqual(targets("read", { path: "a" })?.roots, [root]);
+    assert.deepEqual((await targets("read", { path: "a" }))?.roots, [root]);
   });
 
   it("coding_targets_service_reports_paths", async () => {
     const root = await tempRoot();
     const targets = createCodingTargets(root, [join(root, "shared")]);
-    const edit = targets("edit", { path: "a.txt" });
+    const edit = await targets("edit", { path: "a.txt" });
     assert.deepEqual(edit?.paths, [join(root, "a.txt")]);
     assert.deepEqual(edit?.roots, [root, join(root, "shared")]);
-    assert.deepEqual(targets("move", { from: "a", to: "b" })?.paths, [join(root, "a"), join(root, "b")]);
-    assert.deepEqual(targets("shell", { command: "ls" }), { paths: [], roots: [root, join(root, "shared")] });
-    assert.equal(targets("unknown_tool", {}), undefined);
+    assert.deepEqual((await targets("move", { from: "a", to: "b" }))?.paths, [join(root, "a"), join(root, "b")]);
+    assert.deepEqual(await targets("shell", { command: "ls" }), { paths: [], roots: [root, join(root, "shared")] });
+    assert.equal(await targets("unknown_tool", {}), undefined);
 
     let consume: (() => unknown) | undefined;
     const probe = definePackage({
@@ -411,7 +411,7 @@ describe("tools-coding hard denies", () => {
     try {
       const service = consume?.() as typeof targets;
       assert.ok(service);
-      assert.deepEqual(service("edit", { path: "b.txt" })?.paths, [join(root, "b.txt")]);
+      assert.deepEqual((await service("edit", { path: "b.txt" }))?.paths, [join(root, "b.txt")]);
     } finally {
       await agent.dispose();
     }
@@ -502,5 +502,128 @@ describe("tools-coding hard denies", () => {
       const decision = await deny({ name: "read", args: { path: "link.txt" }, effects: ["read"], callId: "c", sessionId: "s", runId: "r" });
       assert.match(denyReason(decision), /outside coding roots/);
     });
+  });
+});
+
+describe("tools-coding notebook_edit and repo_map hard denies", () => {
+  const decide = (root: string, name: string, path: string, readOnly = false) =>
+    createHardDenyHook({ targets: createCodingTargets(root, []), readOnly })({
+      name,
+      args: { path },
+      effects: [name === "repo_map" ? "read" : "write"],
+      callId: "c",
+      sessionId: "s",
+      runId: "r",
+    });
+
+  it("notebook_edit_outside_root_is_denied_by_the_hook", async () => {
+    const root = await tempRoot();
+    assert.match(denyReason(await decide(root, "notebook_edit", "../outside.ipynb")), /outside coding roots/);
+    assert.match(denyReason(await decide(root, "notebook_edit", "n.ipynb", true)), /read-only/);
+    assert.match(denyReason(await decide(root, "notebook_edit", ".git/n.ipynb")), /git directory/);
+    assert.deepEqual(await decide(root, "notebook_edit", ".env"), { ask: "write of a protected path (.env)" });
+    assert.equal(await decide(root, "notebook_edit", "n.ipynb"), undefined);
+  });
+
+  it("repo_map is checked as a read", async () => {
+    const root = await tempRoot();
+    assert.match(denyReason(await decide(root, "repo_map", "..")), /outside coding roots/);
+    assert.deepEqual(await decide(root, "repo_map", ".env"), { ask: "read of a protected path (.env)" });
+    assert.equal(await decide(root, "repo_map", ".", true), undefined);
+  });
+});
+
+describe("tools-coding apply_patch hard denies", () => {
+  const change = (from: string, to = from) => `--- ${from}\n+++ ${to}\n@@ -1 +1 @@\n-SECRET-BODY\n+two\n`;
+  const hook =
+    (root: string, options: Partial<Parameters<typeof createHardDenyHook>[0]> = {}) =>
+    (patch: unknown) =>
+      createHardDenyHook({ targets: createCodingTargets(root, []), readOnly: false, ...options })({
+        name: "apply_patch",
+        args: { patch } as { patch: string },
+        effects: ["write"],
+        callId: "c",
+        sessionId: "s",
+        runId: "r",
+      });
+
+  it("patch_path_outside_root_is_denied_by_the_hook", async () => {
+    const parent = await tempRoot();
+    const root = join(parent, "ws");
+    await mkdir(root);
+    await writeFile(join(parent, "outside"), "x");
+    await symlink("../outside", join(root, "ln"));
+    const call = hook(root);
+    assert.equal(await call(change("a/x", "b/x")), undefined);
+    for (const patch of [
+      change("a/../outside", "b/../outside"),
+      change("a/ln", "b/ln"),
+      change("a/x", "b/x") + change("a/../y", "b/../y"),
+      change("/etc/passwd"),
+      change("a//etc/passwd", "b//etc/passwd"),
+      change('"a/\\056\\056/outside"', '"b/\\056\\056/outside"'),
+      change("a/../outside\t2020-01-01", "b/../outside\t2020-01-01"),
+      `--- /dev/null\n+++ b/../new\n@@ -0,0 +1 @@\n+x\n`,
+      `--- a/../outside\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n`,
+      "diff --git a/x b/../y\nrename from x\nrename to ../y\n",
+      "diff --git a/../y b/../y\nnew file mode 100644\n",
+    ]) {
+      const reason = denyReason(await call(patch));
+      assert.match(reason, /apply_patch denied: path outside coding roots/, patch);
+      assert.equal(reason.includes("SECRET-BODY"), false);
+    }
+  });
+
+  it("patch_touching_dotenv_asks, and one under .git is denied", async () => {
+    const root = await tempRoot();
+    await writeFile(join(root, ".env"), "x");
+    await symlink(".env", join(root, "cfg"));
+    const call = hook(root);
+    for (const patch of [change("a/.env", "b/.env"), change("a/ok", "b/ok") + change("a/cfg", "b/cfg"), change("a/ok", "b/.env")]) {
+      assert.deepEqual(await call(patch), { ask: "write of a protected path (.env)" }, patch);
+    }
+    assert.match(denyReason(await call(change("a/.git/config", "b/.git/config"))), /inside a git directory/);
+  });
+
+  it("a patch over the file ceiling is denied before its paths are resolved", async () => {
+    const root = await tempRoot();
+    const outside = change("a/../x", "b/../x");
+    assert.deepEqual(await hook(root)(outside.repeat(65)), { deny: "apply_patch denied: patch names 65 files, exceeds 64 limit" });
+    assert.match(denyReason(await hook(root)(outside.repeat(64))), /outside coding roots/);
+    assert.deepEqual(await hook(root, { maxPatchFiles: 1 })(outside.repeat(2)), {
+      deny: "apply_patch denied: patch names 2 files, exceeds 1 limit",
+    });
+  });
+
+  it("a Unicode space in a patch name is kept", async () => {
+    const root = await tempRoot();
+    const args = { patch: change("a/a\u00a0b", "b/a\u00a0b") };
+    assert.deepEqual((await createCodingTargets(root, [])("apply_patch", args))?.paths, [join(root, "a\u00a0b")]);
+    const sandbox = createCodingTargets("/workspace", [], undefined, undefined, { containment: "sandbox" });
+    assert.deepEqual((await sandbox("apply_patch", args))?.paths, ["/workspace/a\u00a0b"]);
+  });
+
+  it("unparseable_patch_is_denied without quoting it", async () => {
+    const root = await tempRoot();
+    for (const patch of [
+      "SECRET-BODY",
+      "",
+      undefined,
+      `${change("a/x", "b/x")}\n+SECRET-BODY\n`,
+      "@@ -1 +1 @@\n-a\n+b\n",
+      change("a/x".repeat(400_000)),
+    ]) {
+      assert.deepEqual(await hook(root)(patch), { deny: "apply_patch denied: patch could not be parsed" });
+    }
+    assert.match(denyReason(await hook(root, { readOnly: true })(change("a/x", "b/x"))), /read-only/);
+  });
+
+  it("the paths resolve inside a container the same way", async () => {
+    const call = hook("/workspace", {
+      containment: "sandbox",
+      targets: createCodingTargets("/workspace", [], undefined, undefined, { containment: "sandbox" }),
+    });
+    assert.equal(await call(change("a/@x/~/f", "b/@x/~/f")), undefined);
+    assert.match(denyReason(await call(change("a/../etc/x", "b/../etc/x"))), /outside coding roots/);
   });
 });

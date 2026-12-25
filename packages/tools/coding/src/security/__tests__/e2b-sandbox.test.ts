@@ -247,6 +247,31 @@ describe("e2b sandbox hermetic", () => {
     assert.equal((await sandbox.status()).state, "removed");
   });
 
+  it("e2b_kill_failure_surfaces_and_keeps_the_sandbox", async () => {
+    // Plan 267 Task 6: a failed remote kill used to be dropped and the sandbox reported removed,
+    // while a billed remote sandbox could still be running.
+    let refuse = true;
+    const { client } = fakeClient({
+      kill: async () => {
+        if (refuse) throw Object.assign(new Error("upstream unavailable"), { statusCode: 503 });
+        return true;
+      },
+    });
+    const sandbox = await createE2BSandbox({ client });
+    await assert.rejects(() => sandbox.kill(), /upstream unavailable/);
+    assert.notEqual((await sandbox.status()).state, "removed");
+    refuse = false;
+    await sandbox.kill();
+    assert.equal((await sandbox.status()).state, "removed");
+  });
+
+  it("e2b_kill_of_a_sandbox_e2b_no_longer_knows_is_removed", async () => {
+    const { client } = fakeClient({ kill: async () => Promise.reject(Object.assign(new Error("not found"), { statusCode: 404 })) });
+    const sandbox = await createE2BSandbox({ client });
+    await sandbox.kill();
+    assert.equal((await sandbox.status()).state, "removed");
+  });
+
   it("e2b_exec_with_stdin_sends_and_closes_stdin", async () => {
     const events: string[] = [];
     const received: Uint8Array[] = [];

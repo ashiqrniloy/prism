@@ -4,9 +4,9 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ToolExecutionContext, ToolResult } from "@arnilo/prism";
+import { createGrepTool } from "../grep.js";
 import { createCodingTools, createReadOnlyTools } from "../index.js";
 import { compileSearchPattern, createLocalRepositoryOperations, isBinaryBuffer, resolveRepositoryLimits } from "../repository.js";
-import { createGrepTool } from "../grep.js";
 
 let counter = 0;
 function ctx(signal?: AbortSignal): ToolExecutionContext {
@@ -332,12 +332,12 @@ test("aggregators include list/search/glob; read-only excludes mutating tools", 
     const full = createCodingTools(cwd);
     assert.deepEqual(
       full.map((t) => t.name),
-      ["shell", "read", "write", "edit", "grep", "glob"],
+      ["shell", "read", "write", "edit", "apply_patch", "notebook_edit", "grep", "glob", "repo_map"],
     );
     const ro = createReadOnlyTools(cwd);
     assert.deepEqual(
       ro.map((t) => t.name),
-      ["read", "grep", "glob"],
+      ["read", "grep", "glob", "repo_map"],
     );
     assert.ok(!ro.some((t) => t.name === "shell" || t.name === "write" || t.name === "edit"));
 

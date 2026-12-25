@@ -13,7 +13,7 @@ export function effectsForMethod(method: string): readonly ToolCapabilityKind[] 
 }
 
 /**
- * Compile host-selected OpenAPI 3.1 operations into bounded Prism `ToolDefinition`s.
+ * Compile host-selected OpenAPI 3.0.x and 3.1.x operations into bounded Prism `ToolDefinition`s.
  *
  * Only the explicitly listed `operationIds` compile; the pinned `server` origin must
  * match every document/path/operation `servers` entry; schemas are resolved with

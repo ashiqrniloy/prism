@@ -1,6 +1,5 @@
 import type { JsonObject, JsonSchema, ModelRef } from "@arnilo/prism";
-
-import type { ToolsWebDomainsConfig } from "./domains.js";
+import { type EgressPolicyConfig, egressPolicyConfigSchema } from "@arnilo/prism/net";
 
 import type { ObscuraWebLimits } from "./obscura/limits.js";
 import type { WebLimits } from "./types.js";
@@ -20,6 +19,30 @@ export interface ToolsWebFetchConfig {
   readonly prompt?: ToolsWebPromptConfig;
   /** Ceiling on the model's `web_fetch` `max_chars`. Default 100,000. */
   readonly maxChars?: number;
+  /** URLs one `web_fetch` call may name in `urls`. Default 5; 1 leaves the argument out. */
+  readonly maxBatchUrls?: number;
+  /** Fetches that one `urls` call runs at a time. Default 3. */
+  readonly batchConcurrency?: number;
+  /** `"respect"`: the native backend obeys robots.txt and `Crawl-delay`. Default `"ignore"`: it does not read the file. */
+  readonly robots?: "ignore" | "respect";
+  /** How long a robots.txt is used before it is read again. Default 3,600. */
+  readonly robotsTtlSeconds?: number;
+  /** The longest `Crawl-delay` that is honoured; a longer one is cut to this. Default 10,000. */
+  readonly maxCrawlDelayMs?: number;
+  /** Registers `web_crawl`; `{}` takes every default. Needs the native fetch backend. */
+  readonly crawl?: ToolsWebCrawlConfig;
+  /** How long one `web_crawl` may take; it then returns the pages it has. Default 120,000. */
+  readonly crawlTimeoutMs?: number;
+}
+
+/** Bounds of `web_crawl`. The model may ask for fewer pages, never for more. */
+export interface ToolsWebCrawlConfig {
+  /** Pages one call may request. Default 20. */
+  readonly maxPages?: number;
+  /** Links followed from the start page, when no sitemap is used. Default 2; 0 reads the start page only. */
+  readonly maxDepth?: number;
+  /** Pages one call requests at a time. Default 2. */
+  readonly concurrency?: number;
 }
 
 /** Opt-in `web_fetch` question answering: the host picks the model, the model only asks the question. */
@@ -50,15 +73,15 @@ export interface ToolsWebSearxngConfig {
   readonly allowLoopback?: boolean;
 }
 
-export type { ToolsWebDomainsConfig } from "./domains.js";
-
-/** Per-session page cache. Off unless configured; `ttlSeconds` is required when the object is present. */
+/** Per-session page cache, and optionally a search cache in the same store. Off unless configured; `ttlSeconds` is required when the object is present. */
 export interface ToolsWebCacheConfig {
   /** How long a page stays fresh, 1–86 400 seconds. */
   readonly ttlSeconds: number;
-  /** Maximum pages kept across sessions. Default 64. */
+  /** How long a `web_search` answer is reused within its session, at least 1 second. Absent: searches are not cached. */
+  readonly searchTtlSeconds?: number;
+  /** Maximum pages and search answers kept across sessions. Default 64. */
   readonly maxEntries?: number;
-  /** Maximum Markdown bytes kept across sessions. Default 16 MiB. */
+  /** Maximum bytes of Markdown and search answers kept across sessions. Default 16 MiB. */
   readonly maxBytes?: number;
 }
 
@@ -81,8 +104,8 @@ export interface ToolsWebConfig {
   readonly searxng?: ToolsWebSearxngConfig;
   /** Register `web_extract` over this schema (needs a Firecrawl key: `apiKey`, or `fetch.apiKey`). */
   readonly extract?: ToolsWebExtractConfig;
-  /** Host-owned allow/block lists enforced on every search result and fetch target. */
-  readonly domains?: ToolsWebDomainsConfig;
+  /** Host-owned egress policy: which hosts and addresses search results and fetches may reach, and through which proxy. */
+  readonly egress?: EgressPolicyConfig;
   /** Per-session page cache for `web_fetch` and `web.fetch`; absent means the short paging memo. */
   readonly cache?: ToolsWebCacheConfig;
   /** Byte, retry, concurrency, and timeout bounds for the HTTP adapters. */
@@ -111,6 +134,8 @@ const limitProperties: Readonly<Record<string, JsonSchema>> = {
   maxHtmlDepth: { type: "number", minimum: 1 },
   maxHtmlElements: { type: "number", minimum: 1 },
   convertTimeoutMs: { type: "number", minimum: 1 },
+  maxPdfPages: { type: "number", minimum: 1 },
+  pdfTimeoutMs: { type: "number", minimum: 1 },
 };
 
 const obscuraLimitProperties: Readonly<Record<string, JsonSchema>> = {
@@ -122,12 +147,6 @@ const obscuraLimitProperties: Readonly<Record<string, JsonSchema>> = {
   maxStderrBytes: { type: "number", minimum: 1 },
   timeoutMs: { type: "number", minimum: 1 },
   maxEvalBytes: { type: "number", minimum: 1 },
-};
-
-const domainList: JsonSchema = {
-  type: "array",
-  items: { type: "string", minLength: 1, maxLength: 253 },
-  maxItems: 256,
 };
 
 const secretString: JsonSchema = {
@@ -156,6 +175,21 @@ export const toolsWebConfigSchema: JsonSchema = {
         apiKey: secretString,
         userAgent: { type: "string", minLength: 1, maxLength: 512 },
         maxChars: { type: "integer", minimum: 1 },
+        maxBatchUrls: { type: "integer", minimum: 1 },
+        batchConcurrency: { type: "integer", minimum: 1 },
+        robots: { type: "string", enum: ["ignore", "respect"] },
+        robotsTtlSeconds: { type: "integer", minimum: 1 },
+        maxCrawlDelayMs: { type: "integer", minimum: 0 },
+        // No `default` in here either: it would register `web_crawl` in every config that has `fetch`.
+        crawl: {
+          type: "object",
+          properties: {
+            maxPages: { type: "integer", minimum: 1 },
+            maxDepth: { type: "integer", minimum: 0 },
+            concurrency: { type: "integer", minimum: 1 },
+          },
+        },
+        crawlTimeoutMs: { type: "integer", minimum: 1 },
         prompt: {
           type: "object",
           properties: {
@@ -196,16 +230,12 @@ export const toolsWebConfigSchema: JsonSchema = {
       },
       required: ["origin"],
     },
-    domains: {
-      "x-prism-authority": true,
-      examples: [{}],
-      type: "object",
-      properties: { allow: domainList, block: domainList },
-    },
+    egress: { ...egressPolicyConfigSchema, "x-prism-authority": true, examples: [{}] },
     cache: {
       type: "object",
       properties: {
         ttlSeconds: { type: "integer", minimum: 1 },
+        searchTtlSeconds: { type: "integer", minimum: 1 },
         maxEntries: { type: "integer", minimum: 1 },
         maxBytes: { type: "integer", minimum: 1 },
       },

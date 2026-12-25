@@ -8,6 +8,8 @@
 
 export type { TextFileClient } from "./acp-operations.js";
 export { createAcpFilesystemOperations } from "./acp-operations.js";
+export type { ApplyPatchToolOptions } from "./apply-patch.js";
+export { createApplyPatchTool } from "./apply-patch.js";
 export { createDirectoryArtifactWriter, createTempArtifactWriter, sha256Hex } from "./artifacts.js";
 export type {
   AskUserDecisionAnswer,
@@ -38,6 +40,7 @@ export {
   resolveAskUserDecisionLimits,
   toAskUserDecisionSuspendData,
 } from "./ask-user-decision.js";
+export type { CheckFailure, CheckReport, CheckReportDefinition, CheckReportErrorCode } from "./check-reports/index.js";
 export type { CodingCheckToolOptions, NamedCheckDefinition } from "./checks.js";
 export { createCodingCheckTool } from "./checks.js";
 export type {
@@ -85,6 +88,7 @@ export type {
 export { diagnosticDelta, diagnosticIdentity, normalizeDiagnostics, resolveDiagnosticsLimits } from "./diagnostics.js";
 export type { DiagnosticsToolHandle, DiagnosticsToolOptions } from "./diagnostics-tool.js";
 export { createDiagnosticsTool } from "./diagnostics-tool.js";
+export { createPdfDocumentReader, type PdfDocumentReader, type PdfDocumentReaderOptions } from "./document-readers/pdf.js";
 export type { Edit, EditOperations, EditToolDetails, EditToolOptions } from "./edit.js";
 export { createEditTool } from "./edit.js";
 export type { CodingEffectReconciliation, CodingEffectReconciliationInput } from "./effects.js";
@@ -211,6 +215,9 @@ export {
 } from "./lifecycle.js";
 export type { MoveOperations, MoveToolOptions } from "./move.js";
 export { createMoveTool } from "./move.js";
+export type { FileSnapshot, MultiFileOperations } from "./multi-file-write.js";
+export type { NotebookEditToolDetails, NotebookEditToolOptions, NotebookOperation } from "./notebook-edit.js";
+export { createNotebookEditTool } from "./notebook-edit.js";
 export type {
   CodingProcessEvent,
   CreateProcessSessionsOptions,
@@ -273,7 +280,7 @@ export {
   detectSupportedImageMimeType,
   detectSupportedImageMimeTypeFromFile,
 } from "./read.js";
-export type { ReadPathSet, ReadPathSetSource } from "./read-path-set.js";
+export type { FileStat, ReadPathSet, ReadPathSetSource } from "./read-path-set.js";
 export {
   createReadPathSet,
   createReadPathSetPersistence,
@@ -281,6 +288,9 @@ export {
   DEFAULT_MAX_PERSISTED_READ_PATHS,
   READ_PATH_SET_NAMESPACE,
 } from "./read-path-set.js";
+export type { RepoMapDocumentSymbols, RepoMapToolOptions } from "./repo-map-tool.js";
+export { createRepoMapTool } from "./repo-map-tool.js";
+export type { OutlineEntry } from "./repository/outline.js";
 export { findRipgrep } from "./repository/ripgrep.js";
 export type {
   IndexedRepositoryOptions,
@@ -452,6 +462,7 @@ export {
   DEFAULT_MAX_LSP_RESULTS_PER_QUERY,
   DEFAULT_MAX_LSP_SERVERS,
   DEFAULT_MAX_LSP_TIMEOUT_MS,
+  DEFAULT_MAX_PATCH_BYTES,
   DEFAULT_MAX_PLAN_BYTES,
   DEFAULT_MAX_PR_COMMITS,
   DEFAULT_MAX_PR_HANDOFF_BYTES,
@@ -494,6 +505,8 @@ export {
 
 import type { ToolDefinition } from "@arnilo/prism";
 import type { ReadRootsFn } from "../paths.js";
+import type { ApplyPatchToolOptions } from "./apply-patch.js";
+import { createApplyPatchTool } from "./apply-patch.js";
 import type { DeleteToolOptions } from "./delete.js";
 import { createDeleteTool } from "./delete.js";
 import type { EditToolOptions } from "./edit.js";
@@ -506,8 +519,12 @@ import { createGrepTool } from "./grep.js";
 import type { CodingArgCeilings } from "./limits.js";
 import type { MoveToolOptions } from "./move.js";
 import { createMoveTool } from "./move.js";
+import type { NotebookEditToolOptions } from "./notebook-edit.js";
+import { createNotebookEditTool } from "./notebook-edit.js";
 import type { ReadToolOptions } from "./read.js";
 import { createReadTool } from "./read.js";
+import type { RepoMapToolOptions } from "./repo-map-tool.js";
+import { createRepoMapTool } from "./repo-map-tool.js";
 import type { RepositoryLimitOptions, RepositoryOperations, RepositoryPathSkip } from "./repository.js";
 import type { ShellToolOptions } from "./shell.js";
 import { createShellTool } from "./shell.js";
@@ -523,6 +540,10 @@ export interface ToolsOptions {
   read?: ReadToolOptions;
   write?: WriteToolOptions;
   edit?: EditToolOptions;
+  /** Without `applyPatch.operations`, `apply_patch` is left out when `write` or `edit` runs on custom operations. */
+  applyPatch?: ApplyPatchToolOptions;
+  /** `notebook_edit` runs on `edit.operations` unless it has its own. */
+  notebookEdit?: NotebookEditToolOptions;
   delete?: DeleteToolOptions;
   move?: MoveToolOptions;
   /**
@@ -534,23 +555,24 @@ export interface ToolsOptions {
   /** @deprecated use `grep` */
   search?: GrepToolOptions;
   glob?: GlobToolOptions;
+  repoMap?: RepoMapToolOptions;
   /**
-   * Shared repository limits/backends for `grep` / `glob`.
-   * Per-tool `search` / `glob` options override these when both are set.
+   * Shared repository limits/backends for `grep` / `glob` / `repo_map`.
+   * Per-tool `search` / `glob` / `repoMap` options override these when both are set.
    */
   repository?: RepositoryLimitOptions & {
     operations?: RepositoryOperations;
-    /** Files a directory walk in `grep`/`glob` skips (the package passes its protected read list). */
+    /** Files a directory walk in `grep`/`glob`/`repo_map` skips (the package passes its protected read list). */
     skipPath?: RepositoryPathSkip;
   };
   /**
    * Ceilings on values the model passes as tool arguments (plan 239 Task 5): grep matches and context, glob
-   * results and depth, shell timeout, delete fan-out. A per-tool `ceilings` wins.
+   * results and depth, shell timeout, delete fan-out, files per patch, repo map files and bytes. A per-tool `ceilings` wins.
    */
   ceilings?: CodingArgCeilings;
   /**
-   * Absolute roots beside `cwd` that `read`, `write`, `edit`, `delete` and `move` may act in (plan
-   * 253 Task 4). Default: `cwd` only. Each tool contains its own paths, hook or no hook. A per-tool
+   * Absolute roots beside `cwd` that `read`, `write`, `edit`, `apply_patch`, `notebook_edit`, `repo_map`, `delete` and
+   * `move` may act in (plan 253 Task 4). Default: `cwd` only. Each tool contains its own paths, hook or no hook. A per-tool
    * `roots` wins.
    */
   roots?: readonly string[];
@@ -602,9 +624,24 @@ function withRepositoryDefaults(
   };
 }
 
+function repoMapOptions(options: ToolsOptions | undefined): RepoMapToolOptions {
+  const shared = options?.repository;
+  const own = options?.repoMap;
+  // Both backends or neither: a sandbox read with a host listing would name files it cannot read.
+  const readOperations = own?.readOperations ?? (shared?.operations !== undefined ? options?.read?.operations : undefined);
+  const merged: RepoMapToolOptions = {
+    ...own,
+    repository: own?.repository ?? shared,
+    operations: own?.operations ?? shared?.operations,
+    skipPath: own?.skipPath ?? shared?.skipPath,
+    ...(readOperations !== undefined ? { readOperations } : {}),
+  };
+  return withRoots(withCeilings(withSharedExecutionPolicy(merged, options?.executionPolicy), options?.ceilings), options);
+}
+
 /**
- * Full coding tool set: `shell`, `read`, `write`, `edit`, `grep`, `glob` — plus `delete` and `move`
- * when `shellAvailable` is false. `delete`/`move` exist so a shell-less host still has
+ * Full coding tool set: `shell`, `read`, `write`, `edit`, `apply_patch`, `notebook_edit`, `grep`, `glob`,
+ * `repo_map` — plus `delete` and `move` when `shellAvailable` is false. `delete`/`move` exist so a shell-less host still has
  * effect-classified deletes and moves; with a shell, `rm`/`mv` are one call and the extra
  * schemas are pure cost (plan 189 Task 8).
  * Opt-in tools (`createGitTools`, `createAskUserDecisionTool`, `createCodingCheckTool`)
@@ -621,8 +658,22 @@ export function createCodingTools(cwd: string, options?: ToolsOptions): readonly
     createReadTool(cwd, readOptions(options)),
     createWriteTool(cwd, withRoots(withSharedExecutionPolicy(options?.write, policy), options)),
     createEditTool(cwd, withRoots(withSharedExecutionPolicy(options?.edit, policy), options)),
+    // Never the host filesystem beside a `write` that runs somewhere else.
+    ...(options?.applyPatch?.operations !== undefined || !(options?.write?.operations || options?.edit?.operations)
+      ? [
+          createApplyPatchTool(
+            cwd,
+            withRoots(withCeilings(withSharedExecutionPolicy(options?.applyPatch, policy), options?.ceilings), options),
+          ),
+        ]
+      : []),
+    createNotebookEditTool(
+      cwd,
+      withRoots(withSharedExecutionPolicy({ operations: options?.edit?.operations, ...options?.notebookEdit }, policy), options),
+    ),
     createGrepTool(cwd, withCeilings(withSharedExecutionPolicy(searchOpts, policy), options?.ceilings)),
     createGlobTool(cwd, withCeilings(withSharedExecutionPolicy(globOpts, policy), options?.ceilings)),
+    createRepoMapTool(cwd, repoMapOptions(options)),
   ];
   if (options?.shellAvailable === false) {
     return [
@@ -643,7 +694,7 @@ export function createCodingTools(cwd: string, options?: ToolsOptions): readonly
   ];
 }
 
-/** Read-only subset: `read`, `grep`, `glob`. Never mutating, never a shell. */
+/** Read-only subset: `read`, `grep`, `glob`, `repo_map`. Never mutating, never a shell. */
 export function createReadOnlyTools(cwd: string, options?: ToolsOptions): readonly ToolDefinition[] {
   const policy = options?.executionPolicy;
   const searchOpts = withReadRoots(
@@ -655,5 +706,6 @@ export function createReadOnlyTools(cwd: string, options?: ToolsOptions): readon
     createReadTool(cwd, readOptions(options)),
     createGrepTool(cwd, withCeilings(withSharedExecutionPolicy(searchOpts, policy), options?.ceilings)),
     createGlobTool(cwd, withCeilings(withSharedExecutionPolicy(globOpts, policy), options?.ceilings)),
+    createRepoMapTool(cwd, repoMapOptions(options)),
   ];
 }

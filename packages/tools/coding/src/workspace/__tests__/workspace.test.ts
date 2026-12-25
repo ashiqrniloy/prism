@@ -360,6 +360,36 @@ describe("workspace service", () => {
     assert.equal(await code(error), "workspace_git_unsupported");
     await wt.dispose({ force: true });
   });
+
+  it("merge_conflict_with_failed_index_restore_surfaces", async () => {
+    // Plan 267 Task 6: a failed `read-tree` restore used to vanish, and the merge still returned
+    // `conflict` with the worktree's index left changed.
+    const fx = await fixture();
+    const restoreFailure = "fatal: index restore refused";
+    const stubbed: GitRunner = async (request) => {
+      if (request.args[0] === "read-tree") {
+        return {
+          exitCode: 128,
+          stdout: Buffer.alloc(0),
+          stderr: Buffer.from(restoreFailure),
+          timedOut: false,
+          aborted: false,
+          outputBytes: 0,
+        };
+      }
+      return await runGitCli(request);
+    };
+    const workspace = await service(fx, { runner: stubbed });
+    const wt = await workspace.worktree.create();
+    await writeFile(join(wt.path, "a.txt"), "worktree\n");
+    await writeFile(join(fx.repo, "a.txt"), "main\n");
+    await git(fx.repo, ["commit", "-qam", "main change"]);
+
+    const error = await workspace.merge(wt.path, { into: "main", commit: { message: "delegated" } }).catch((thrown: unknown) => thrown);
+    assert.equal(await code(error), "workspace_merge_failed");
+    assert.match(String((error as Error).cause), /index restore refused/);
+    await wt.dispose({ force: true });
+  });
 });
 
 describe("workspace service config", () => {

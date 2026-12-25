@@ -9,9 +9,11 @@ import {
 } from "@office-open/xlsx";
 import type { Element } from "@office-open/xml";
 import type { ResolvedDocumentCaps } from "../caps.js";
-import { DocumentsParseError } from "../errors.js";
+import { DocumentsCapError, DocumentsParseError } from "../errors.js";
+import type { ImportFidelityIssue } from "../fidelity.js";
 import type { CellValue, SheetData, SheetModel } from "../types.js";
 import { assertOoxmlBounds } from "../zip-bounds.js";
+import { SharedFormulas } from "./shared-formula.js";
 
 /** Draft-07 DecimalCellValue pattern; requires a fractional part so years/ids stay strings. */
 const CANONICAL_DECIMAL = /^-?(?:0|[1-9]\d*)\.\d+$/;
@@ -90,7 +92,10 @@ export interface RawXlsxCell {
   readonly type?: string;
   /** The `s` attribute (style index), if present. */
   readonly style?: number;
-  /** `<f>` text, trimmed, without a leading `=` added. Absent when the cell has no formula. */
+  /**
+   * `<f>` text, trimmed, without a leading `=` added; a shared formula is written out for its cell. Absent when the
+   * cell has no formula, or one the file does not hold as text (then `value` is what it last computed).
+   */
   readonly formula?: string;
   /** `<v>` text, untrimmed. Absent when the cell has no `<v>`. */
   readonly value?: string;
@@ -104,10 +109,14 @@ export interface WorkbookRowsSheet {
   readonly found: boolean;
   /** Rows in file order; a row is indexed by column (from the `r` reference), with `null` in gaps. */
   readonly rows: readonly (readonly (RawXlsxCell | null)[])[];
+  /** The worksheet row number (1-based) of each entry of `rows`; an empty worksheet row has no entry, so numbers can skip. */
+  readonly rowNumbers: readonly number[];
   /** `<cols><col>` entries, when the sheet has any. */
   readonly columns?: readonly { readonly min: number; readonly width?: number }[];
   /** The first sheet view's `<pane>` split, when it has one. */
   readonly freezePanes?: { readonly rows?: number; readonly columns?: number };
+  /** What the worksheet holds that its cells, column widths and freeze panes do not. */
+  readonly lost: ReadonlyMap<string, ImportFidelityIssue["lost"]>;
 }
 
 export interface WorkbookRows {
@@ -115,6 +124,9 @@ export interface WorkbookRows {
   readonly sharedStrings: readonly string[];
   /** Style (`<xf>`) indices whose number format is a date or time. */
   readonly dateStyles: ReadonlySet<number>;
+  /** Date numbers count from 1904 (files from older Excel for Mac) instead of 1900. */
+  readonly date1904: boolean;
+  readonly definedNames: boolean;
 }
 
 /** Structural limits checked while reading; `fail` builds the error the caller throws. */
@@ -189,15 +201,81 @@ function extractDateStyleIndices(styles: Element | undefined): Set<number> {
   return dateStyles;
 }
 
-function readCell(cell: Element): RawXlsxCell {
+/** Parts of a worksheet the document model has no place for. */
+const LOST_ELEMENTS: Readonly<Record<string, string>> = {
+  mergeCells: "merged-cells",
+  conditionalFormatting: "conditional-formats",
+  dataValidations: "data-validations",
+  autoFilter: "filters",
+  hyperlinks: "hyperlinks",
+  tableParts: "tables",
+};
+
+/** What the rows of all worksheets may take together, counted while they are built. */
+class ReadBudget {
+  #cells = 0;
+  #formulaChars = 0;
+
+  constructor(
+    private readonly caps: ResolvedDocumentCaps,
+    readonly fail: (message: string) => Error,
+  ) {}
+
+  /** Count a row of `width` cells before it is filled: the empty cells before a far one take memory too. */
+  row(name: string, width: number): void {
+    this.#cells += Math.max(1, width);
+    if (this.#cells > this.caps.maxCells) {
+      throw this.fail(
+        `worksheet "${name}" takes the workbook past ${this.caps.maxCells} cells, counting empty ones, exceeding maxCells cap (${this.caps.maxCells})`,
+      );
+    }
+  }
+
+  /** Count the text of a formula the file holds only as an index. */
+  formula(text: string): string {
+    this.#formulaChars += text.length;
+    if (this.#formulaChars > this.caps.maxUncompressedBytes) {
+      throw this.fail(`shared formulas expand past ${this.caps.maxUncompressedBytes} bytes, exceeding maxUncompressedBytes`);
+    }
+    return text;
+  }
+}
+
+/** One worksheet being read. */
+interface SheetReader {
+  readonly name: string;
+  readonly budget: ReadBudget;
+  readonly shared: SharedFormulas;
+  readonly lost: Map<string, ImportFidelityIssue["lost"]>;
+}
+
+function readFormula(f: Element, { shared, budget, lost }: SheetReader, at: { column: number; row: number }): string | undefined {
+  const text = extractText(f).trim();
+  const type = f.attributes?.t;
+  const index = type === "shared" ? String(f.attributes?.si ?? "") : undefined;
+  if (text) {
+    if (index !== undefined) shared.define(index, text, at);
+    if (type === "array") lost.set("array-formulas", "approximated");
+    return text;
+  }
+  const formula = index === undefined ? undefined : shared.at(index, at);
+  if (formula !== undefined) return budget.formula(formula);
+  // A data table, or a shared formula that cannot be written out: only the computed value is left.
+  lost.set("formulas", "dropped");
+  return undefined;
+}
+
+function readCell(cell: Element, reader: SheetReader, at: { column: number; row: number }): RawXlsxCell {
   const attributes = cell.attributes ?? {};
   const f = child(cell, "f");
+  const formula = f && readFormula(f, reader, at);
+  if (Number(attributes.s ?? 0) !== 0) reader.lost.set("cell-formats", "dropped");
   const v = child(cell, "v");
   const is = child(cell, "is");
   return {
     ...(attributes.t !== undefined ? { type: String(attributes.t) } : {}),
     ...(attributes.s !== undefined ? { style: Number(attributes.s) } : {}),
-    ...(f ? { formula: extractText(f).trim() } : {}),
+    ...(formula === undefined ? {} : { formula }),
     ...(v ? { value: extractText(v) } : {}),
     ...(is ? { inline: extractText(is) } : {}),
   };
@@ -226,33 +304,71 @@ function readFreezePanes(worksheet: Element): WorkbookRowsSheet["freezePanes"] {
   return present ? { rows, columns } : undefined;
 }
 
-function readSheetRows(name: string, worksheet: Element, limits: WorkbookRowLimits | undefined): (RawXlsxCell | null)[][] {
+/** A row's own `r`, else the row of its first cell reference, else the row after `previous` (the ECMA-376 default). */
+function rowNumber(row: Element, previous: number): number {
+  const own = numAttr(row, "r");
+  if (own !== undefined && Number.isSafeInteger(own) && own > 0) return own;
+  const reference = row.elements?.find((e) => e.name === "c")?.attributes?.r;
+  // An unreadable reference has no row, and "A0" has row 0: neither names a row.
+  return (reference ? parseA1Cell(String(reference))?.row : undefined) || previous + 1;
+}
+
+/** The column (0-based) each cell of a row is in: its own reference's, else the one after the cell before it. */
+function cellColumns(cells: readonly Element[]): number[] {
+  const columns: number[] = [];
+  let next = 0;
+  for (const cell of cells) {
+    const reference = cell.attributes?.r ? parseA1Cell(String(cell.attributes.r)) : undefined;
+    const column = reference ? reference.col - 1 : next;
+    columns.push(column);
+    next = Math.max(next, column + 1);
+  }
+  return columns;
+}
+
+function readSheetRows(
+  worksheet: Element,
+  limits: WorkbookRowLimits | undefined,
+  reader: SheetReader,
+): Pick<WorkbookRowsSheet, "rows" | "rowNumbers"> {
+  const { name, budget } = reader;
   const rowElements = child(worksheet, "sheetData")?.elements?.filter((e) => e.name === "row") ?? [];
   if (limits && rowElements.length > limits.maxRows) {
     throw limits.fail(`worksheet "${name}" contains ${rowElements.length} rows, exceeding maxRows cap (${limits.maxRows})`);
   }
   const rows: (RawXlsxCell | null)[][] = [];
+  const rowNumbers: number[] = [];
   for (const rowElement of rowElements) {
-    const row: (RawXlsxCell | null)[] = [];
-    for (const cell of rowElement.elements ?? []) {
-      if (cell.name !== "c") continue;
-      const reference = cell.attributes?.r ? parseA1Cell(String(cell.attributes.r)) : undefined;
-      const column = reference ? reference.col - 1 : row.length;
-      if (limits && column + 1 > limits.maxColumns) {
-        throw limits.fail(`worksheet "${name}" column index ${column + 1} exceeds maxColumns cap (${limits.maxColumns})`);
-      }
-      while (row.length < column) row.push(null);
-      row[column] = readCell(cell);
+    const cells = rowElement.elements?.filter((e) => e.name === "c") ?? [];
+    const columns = cellColumns(cells);
+    const width = columns.reduce((widest, column) => Math.max(widest, column + 1), 0);
+    if (limits && width > limits.maxColumns) {
+      throw limits.fail(`worksheet "${name}" column index ${width} exceeds maxColumns cap (${limits.maxColumns})`);
     }
+    budget.row(name, width);
+    const number = rowNumber(rowElement, rowNumbers.at(-1) ?? 0);
+    const row = new Array<RawXlsxCell | null>(width).fill(null);
+    cells.forEach((cell, index) => {
+      const column = columns[index] ?? 0;
+      row[column] = readCell(cell, reader, { column: column + 1, row: number });
+    });
     rows.push(row);
+    rowNumbers.push(number);
   }
-  return rows;
+  return { rows, rowNumbers };
+}
+
+/** The `<workbookPr date1904>` flag, an XML boolean. */
+function usesDate1904(workbook: Element | undefined): boolean {
+  const flag = String(child(workbook, "workbookPr")?.attributes?.date1904 ?? "");
+  return flag === "1" || flag === "true";
 }
 
 /**
  * The one XLSX row reader. Bounds the package with {@link assertOoxmlBounds} (plan 251 Task 5)
  * before any inflate or library parse, then reads each worksheet's cells untyped, sheet names
- * from the workbook relationships, shared strings, date styles, column widths and freeze panes.
+ * from the workbook relationships, shared strings, date styles, column widths and freeze panes. `maxCells` counts the
+ * rows as they are built, with the empty cells before a far one.
  *
  * Throws `DocumentsCapError` from the bounds check or `limits`, and `DocumentsParseError` when
  * the archive does not parse.
@@ -287,21 +403,34 @@ export function readWorkbookRows(bytes: Uint8Array, caps: ResolvedDocumentCaps, 
     });
   }
 
+  const budget = new ReadBudget(caps, limits?.fail ?? ((message) => new DocumentsCapError(message)));
   const sheets: WorkbookRowsSheet[] = defs.map(({ name, path }) => {
     const worksheet = ctx.getPart(path);
-    if (!worksheet) return { name, found: false, rows: [] };
+    const lost: SheetReader["lost"] = new Map();
+    if (!worksheet) return { name, found: false, rows: [], rowNumbers: [], lost };
+    for (const element of worksheet.elements ?? []) {
+      const code = element.name === undefined ? undefined : LOST_ELEMENTS[element.name];
+      if (code) lost.set(code, "dropped");
+    }
     const columns = readColumns(worksheet);
     const freezePanes = readFreezePanes(worksheet);
     return {
       name,
       found: true,
-      rows: readSheetRows(name, worksheet, limits),
+      ...readSheetRows(worksheet, limits, { name, budget, shared: new SharedFormulas(), lost }),
       ...(columns ? { columns } : {}),
       ...(freezePanes ? { freezePanes } : {}),
+      lost,
     };
   });
 
-  return { sheets, sharedStrings: extractSharedStrings(doc.sharedStrings), dateStyles: extractDateStyleIndices(doc.styles) };
+  return {
+    sheets,
+    sharedStrings: extractSharedStrings(doc.sharedStrings),
+    dateStyles: extractDateStyleIndices(doc.styles),
+    date1904: usesDate1904(doc.workbook),
+    definedNames: child(doc.workbook, "definedNames") !== undefined,
+  };
 }
 
 /** A `<v>` value typed as the document model reads it: number when numeric, else text; empty is absent. */
@@ -326,9 +455,27 @@ function modelCell(cell: RawXlsxCell | null, sharedStrings: readonly string[]): 
   return value ?? null;
 }
 
-/** Reads an XLSX package into the document model through {@link readWorkbookRows}. */
-export function parseXlsxBytes(bytes: Uint8Array, caps: ResolvedDocumentCaps): SheetModel {
+/** What a file built from the model does not have, one issue per kind of loss. */
+function sheetLosses({ sheets, definedNames, date1904 }: WorkbookRows): ImportFidelityIssue[] {
+  const lost = new Map(sheets.flatMap((sheet) => [...sheet.lost]));
+  if (definedNames) lost.set("defined-names", "dropped");
+  if (date1904) lost.set("date-1904", "dropped");
+  // The model has no row numbers, so the rows after a skipped one move up.
+  if (sheets.some((sheet) => sheet.rowNumbers.some((row, index) => row !== index + 1))) lost.set("skipped-rows", "approximated");
+  return [...lost].map(([code, how]) => ({ code, lost: how }));
+}
+
+/**
+ * Reads an XLSX package into the document model through {@link readWorkbookRows}. `onLost` gets what the workbook
+ * holds and the model does not, so a written copy loses it.
+ */
+export function parseXlsxBytes(
+  bytes: Uint8Array,
+  caps: ResolvedDocumentCaps,
+  onLost?: (issues: readonly ImportFidelityIssue[]) => void,
+): SheetModel {
   const workbook = readWorkbookRows(bytes, caps);
+  onLost?.(sheetLosses(workbook));
   const sheets: SheetData[] = [];
   for (const sheet of workbook.sheets) {
     if (!sheet.found) continue;

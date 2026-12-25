@@ -29,6 +29,13 @@ export {
   DEFAULT_MAX_HOST_DATA_REF_BYTES,
   resolveBrowserCheckpointLimits,
 } from "./checkpoint.js";
+export type {
+  BrowserContextCall,
+  BrowserContextClosing,
+  BrowserContextOptions,
+  BrowserContextOptionsProvider,
+  BrowserContextRequest,
+} from "./context-options.js";
 export {
   type BrowserDownloadOptions,
   cleanupDownloads,
@@ -39,6 +46,7 @@ export {
   releaseDownload,
   sanitizeDownloadName,
 } from "./downloads.js";
+export type { BrowserDownloadEntry, BrowserEgressDropped, BrowserEgressEntry, BrowserNavigationEntry } from "./egress-log.js";
 export { BrowserError, type BrowserErrorCode } from "./errors.js";
 export { boundedJson, type EvaluateBounds, type EvaluateOutcome, evaluateInPage } from "./evaluate.js";
 export {
@@ -115,6 +123,7 @@ export {
   type SharedSandboxBrowserOptions,
 } from "./shared-sandbox.js";
 export { captureAriaSnapshot, createSnapshotId, type LiveSnapshot, toSnapshotResult } from "./snapshot.js";
+export { BROWSER_STORAGE_STATE_SERVICE, type BrowserStorageScope, type BrowserStorageStateService } from "./storage-state.js";
 export {
   assertValidRef,
   normalizeTarget,
@@ -137,7 +146,9 @@ export type {
   BrowserObserveResult,
   BrowserOpenResult,
   BrowserPageInfo,
+  BrowserScreenshotOptions,
   BrowserSnapshotResult,
+  BrowserStorageState,
   BrowserTarget,
   CdpConsoleEntry,
   CdpNetworkEntry,
@@ -146,9 +157,12 @@ export type {
   PlaywrightCdpSession,
   PlaywrightDialog,
   PlaywrightDownload,
+  PlaywrightElementHandle,
+  PlaywrightFrame,
   PlaywrightLocator,
   PlaywrightPage,
   PlaywrightRequest,
+  PlaywrightResponse,
   PlaywrightRoute,
   PlaywrightWebSocket,
   PlaywrightWebSocketRoute,
@@ -162,5 +176,7 @@ export {
   resolveUploadCandidate,
   type UploadBudget,
 } from "./uploads.js";
+
+export type { BrowserVaultEntry, BrowserVaultOptions, BrowserVaultRequest } from "./vault.js";
 
 export const packageName = "@arnilo/prism-tools/browser";

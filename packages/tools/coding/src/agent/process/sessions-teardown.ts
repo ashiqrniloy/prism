@@ -1,6 +1,7 @@
 /**
  * Terminate / cancel / dispose phases for managed process sessions.
  */
+import { ignore } from "@arnilo/prism/util";
 import { killProcessTree } from "../shell.js";
 import { acquireRecordLease, loadProcessRecoveryRecords, releaseRecordLease } from "./recovery.js";
 import {
@@ -73,32 +74,32 @@ export function terminateRecord(host: SessionsHost, record: SessionRecord, state
       child?.stderr.destroy();
       child?.stdin.destroy();
       child?.unref();
-    } catch {
-      // best effort
+    } catch (error) {
+      ignore("a released child whose streams are already closed needs no detach")(error);
     }
-    void backend?.release().catch(() => undefined);
-    void pty?.release().catch(() => undefined);
+    void backend?.release().catch(ignore("backend release on terminate runs detached; the record is already released"));
+    void pty?.release().catch(ignore("pty release on terminate runs detached; the record is already released"));
   } else if (state === "killed" || state === "expired" || state === "unknown") {
     if (child?.pid) {
       try {
         killProcessTree(child.pid);
-      } catch {
-        // best effort
+      } catch (error) {
+        ignore("the process tree may already have exited before terminate")(error);
       }
     }
     if (backend) {
-      void backend.kill().catch(() => undefined);
+      void backend.kill().catch(ignore("backend kill on terminate runs detached; the record is already terminal"));
     }
     if (pty) {
-      void pty.kill().catch(() => undefined);
+      void pty.kill().catch(ignore("pty kill on terminate runs detached; the record is already terminal"));
     }
   } else if (state === "exited" && child) {
     try {
       child.stdout.destroy();
       child.stderr.destroy();
       child.stdin.destroy();
-    } catch {
-      // best effort
+    } catch (error) {
+      ignore("streams of an exited child may already be destroyed")(error);
     }
   }
   record.state = state;
@@ -107,8 +108,8 @@ export function terminateRecord(host: SessionsHost, record: SessionRecord, state
   record.stdinClosed = true;
   try {
     record.accumulator.finish();
-  } catch {
-    // ignore
+  } catch (error) {
+    ignore("a failed output flush must not block the terminal transition")(error);
   }
   persistTransition(host, record);
   settleWaiters(record);
@@ -159,14 +160,14 @@ export async function cancelOwned(host: SessionsHost, owner: string, cancelOptio
         if (cancelPty) {
           try {
             await cancelPty.release();
-          } catch {
-            // continue
+          } catch (error) {
+            ignore("a failed pty release must not stop cancelling the other sessions")(error);
           }
         } else if (cancelBackend) {
           try {
             await cancelBackend.release();
-          } catch {
-            // continue
+          } catch (error) {
+            ignore("a failed backend release must not stop cancelling the other sessions")(error);
           }
         }
       } else {
@@ -178,14 +179,14 @@ export async function cancelOwned(host: SessionsHost, owner: string, cancelOptio
         if (cancelPty) {
           try {
             await cancelPty.kill();
-          } catch {
-            // continue
+          } catch (error) {
+            ignore("a failed pty kill must not stop cancelling the other sessions")(error);
           }
         } else if (cancelBackend) {
           try {
             await cancelBackend.kill();
-          } catch {
-            // continue
+          } catch (error) {
+            ignore("a failed backend kill must not stop cancelling the other sessions")(error);
           }
         }
       } else {
@@ -258,30 +259,30 @@ export async function disposeSessions(host: SessionsHost): Promise<void> {
       if (record.pty) {
         try {
           await record.pty.kill();
-        } catch {
-          // best effort
+        } catch (error) {
+          ignore("a failed pty kill must not stop disposing the other sessions")(error);
         }
       }
       if (record.backend) {
         try {
           await record.backend.kill();
-        } catch {
-          // best effort
+        } catch (error) {
+          ignore("a failed backend kill must not stop disposing the other sessions")(error);
         }
       }
       terminateRecord(host, record, "killed", null);
     } else if (record.state === "released" && record.pid) {
       try {
         killProcessTree(record.pid);
-      } catch {
-        // best effort
+      } catch (error) {
+        ignore("the released process tree may already have exited before dispose")(error);
       }
       record.pid = undefined;
     }
     try {
       await record.accumulator.cleanupTempFile();
-    } catch {
-      // best effort
+    } catch (error) {
+      ignore("spill file cleanup on dispose is best effort; the spill directory goes with the host")(error);
     }
     if (record.recoveryLeaseToken) {
       // A lease token only exists on durable hosts (createSessionsHost validates the seams).
