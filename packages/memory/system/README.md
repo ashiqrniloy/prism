@@ -862,13 +862,18 @@ commit hash, branch or bare date, unless a user said it), `derivable` (the repos
 ordinary write path runs: write-time consolidation, the never-demote rule, the episode rules, cue limits and the store's
 redaction. Refusals are counted by reason in the report.
 
+**End of a pass.** The prompt closes by saying the episode's task is not Rehearsal's to carry out, and, at an episode end
+with `rehearsal.episodes` on, to begin with `write_episode`. The pass ends on the first turn without a write once `judge`
+was called, when the model makes no call, or at the worker's turn limit. A turn of refused calls or skips leaves it open.
+
 **Grounding.** A non-episode write, including a replacement from `correct`, needs at least one content term and
 100% coverage by the combined descriptions of its cited STM records. The check uses the shared lexical analyzer
 (case folding, stopwords and stemming, which folds "generate", "generated" and "generating" into one term) and also
 keeps single-digit numbers. One difference from recall's terms: the note may add connectives that state no claim
 (`until`, `after`, `before`, `once`, `also`, `each`, `often` and the like). A
 negation, a number, a modal or any other word must still be covered. Cite every record a generalisation
-draws on and preserve its wording and qualifiers. Missing coverage returns `ungrounded` and increments
+draws on and preserve its wording and qualifiers. Missing coverage returns `ungrounded`, names up to 12 of the note's
+words the evidence lacks, and increments
 `rejected.ungrounded`. The check compares vocabulary, so it can reject synonyms and cannot infer the relationships
 between covered terms. It makes zero model calls. Episodes use the existing verbatim-excerpt check.
 
@@ -1266,7 +1271,10 @@ Startup schedules one background reconcile through the file jail, bounded by
 re-indexes each changed or new file once, and forgets notes whose file is missing.
 Unchanged files cost nothing; no model calls are made. The first context build waits for this
 bounded pass. The markdown store's own tree (`notes/**`), the SQLite store file and sidecars,
-symlinks, empty files, and files over `maxFileBytes` are skipped. Large directories/indexes can
+dot-prefixed files and directories (such as `.wiki-state.json` and `.team-index/`), wiki store
+directories (containing `.wiki-state.json` or `<scope>/.wiki-state.json`, which emit a one-time
+warning when overlapping `tools.root`), symlinks, empty files, and files over `maxFileBytes` are
+skipped. Large directories/indexes can
 require an explicit rebuild: the pass
 reads at most one index page and visits at most `rebuildBatchSize` entries (directory listings cap
 at 200). An incomplete listing is never treated as evidence of deletion.
@@ -1365,7 +1373,7 @@ always-present tier stays small:
 | Tier | Block | Where | Changes when | Cost per turn |
 | --- | --- | --- | --- | --- |
 | Standing rules | `fabric-rules` | prompt prefix | session start, compaction, retraction, refresh | zero after the first cached turn |
-| Path cues | `fabric-semantic` tail | tail | a file tool touches a path for the first time in the session | tokens only on the turn a new path matches; none otherwise |
+| Path cues | `fabric-cues` | tail | a file tool touches a path for the first time in the session | tokens only on the turn a new path matches; none otherwise |
 | Directory | `fabric-directory` | prompt prefix | the same as the rules | one aggregate query per rebuild |
 | Scope pre-activation | `memory-priming` | prompt prefix | a scope change, compaction, retraction, refresh | one recall query per epoch; at most `scope.maxTokens` (400) prefix tokens |
 | Probation | `fabric-probation` | tail | the session's first turn only | up to 3 recall queries per session (one per cue group); at most `delivery.probation.budgetTokens` (200) tail tokens |
@@ -2450,8 +2458,10 @@ counts distinct sessions (`session.id`).
 
 The package declares the `background` capability for citation touches; without injection, it schedules no citation work.
 
-The semantic block sits in the tail after the complete transcript, with `fabric-semantic` source and item-id accounting metadata. It leaves the
-prefix stable. Opt-in injection adds one lexical query per
+The semantic block sits right after the latest user message, with `fabric-semantic` source and item-id accounting metadata. It leaves the
+prefix stable, and it stays there while the turn's tool rounds are appended after it, so a provider can cache it and the
+newest tool result stays last. Blocks that react to the turn (`fabric-cues`, `fabric-procedures`, `fabric-triggers`, the
+lesson nudge) are placed after the messages present when their text first appears, and keep that place until it changes. Opt-in injection adds one lexical query per
 user turn, plus at most one link lookup, with no added model call.
 
 ### Retrieval
@@ -2880,7 +2890,7 @@ listed in `refused`; when it holds every requested scope, the run fails with `sl
 long-term memory: Rehearsal and `memory.insert` keep writing, and the markdown store takes its file lock per write batch.
 
 **Budgets.** `sleep.maxModelCalls` (default 40) and `sleep.maxMillis` (default 600,000) bound one run; a run's own
-`maxModelCalls` and `maxMillis` only narrow them. A run that reaches either stops with `stoppedBy` and leaves every
+`maxModelCalls` and `maxMillis` only narrow them. A run that reaches either, or whose model call fails (`model_failed`), stops with `stoppedBy` and leaves every
 cursor at what completed. Outside a turn no run limit or ledger applies to a model call, so the report counts Sleep's
 calls and usage itself.
 

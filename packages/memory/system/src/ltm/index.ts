@@ -480,6 +480,7 @@ export async function setupLongTermMemory(
   let reconcile: Promise<void> | undefined;
   if (config.tools.root && config.semantic) {
     const controller = new AbortController();
+    let warnedWikiOverlap = false;
     reconcile = (async () => {
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
       if (controller.signal.aborted) return;
@@ -496,6 +497,14 @@ export async function setupLongTermMemory(
             ...(team === undefined ? [] : [team.index]),
           ],
           ...(notesRel === undefined ? {} : { notesDir: notesRel }),
+          onSkipWikiRoot: (skippedPath) => {
+            if (warnedWikiOverlap) return;
+            warnedWikiOverlap = true;
+            prism.status.note(
+              "warn",
+              `memory-fabric: skipped wiki store directory under ltm.tools.root (${JSON.stringify(skippedPath.slice(0, 80))}); configure wiki.root outside ltm.tools.root`,
+            );
+          },
           signal: controller.signal,
         });
       } catch {

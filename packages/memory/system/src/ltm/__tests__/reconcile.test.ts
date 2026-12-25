@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createAgent } from "@arnilo/prism";
 import { createHashEmbedder, createMemoryVectorStore } from "@arnilo/prism-memory-system/core";
-import { createMemory } from "../../index.js";
+import memorySystem, { createMemory } from "../../index.js";
 import { reconcileFabricFiles } from "../reconcile.js";
 import { parseMemoryNoteMetadata } from "../types.js";
 
@@ -103,6 +104,78 @@ it("fabric_reconcile_indexes_a_staged_extract_and_skips_its_original", async () 
     await reconcileFabricFiles({ root, memory, vectorStore });
     const paths = (await vectorStore.getByThread!(scope)).map((row) => parseMemoryNoteMetadata(row.metadata)?.path);
     assert.deepEqual(paths, ["sources/2026-11-03T00-00-00Z-runbook/extract.md"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("fabric_reconcile_skips_dotfiles_and_wiki_store_trees", async () => {
+  const root = await mkdtemp(join(tmpdir(), "fabric-reconcile-hygiene-"));
+  const vectorStore = createMemoryVectorStore();
+  const memory = createMemory({
+    tenantId: "t",
+    resourceId: "r",
+    threadId: "s",
+    embedder: createHashEmbedder({ dimensions: 8 }),
+    vectorStore,
+  });
+  const scope = memory.scope as { tenantId: string; resourceId: string; threadId: string };
+  const skippedWikiRoots: string[] = [];
+  try {
+    // Legitimate file that should still be indexed.
+    await writeFile(join(root, "notes.md"), "Legitimate workspace note.");
+    // Dotfiles and dot-prefixed internal directories must be skipped.
+    await writeFile(join(root, ".wiki-state.json"), JSON.stringify({ owner: "p1" }));
+    await mkdir(join(root, ".team-index"), { recursive: true });
+    await writeFile(join(root, ".team-index", "meta.md"), "Internal team index state.");
+    // A nested wiki store root (<dir>/<scope>/.wiki-state.json) must be skipped wholesale.
+    await mkdir(join(root, "wiki", "project", "concepts"), { recursive: true });
+    await writeFile(join(root, "wiki", "project", ".wiki-state.json"), JSON.stringify({ owner: "p1" }));
+    await writeFile(join(root, "wiki", "project", "bindings.json"), JSON.stringify({ aaaaaaaaaaaa: "payments" }));
+    await writeFile(join(root, "wiki", "project", "concepts", "payments.md"), "# Payments\n\n- [c1] Retries back off.");
+    await writeFile(join(root, "wiki", "log.md"), "- 2026-12-22 log entry");
+    // A direct scope wiki directory (<dir>/.wiki-state.json) must also be skipped wholesale.
+    await mkdir(join(root, "project", "concepts"), { recursive: true });
+    await writeFile(join(root, "project", ".wiki-state.json"), JSON.stringify({ owner: "p1" }));
+    await writeFile(join(root, "project", "bindings.json"), JSON.stringify({ bbbbbbbbbbbb: "billing" }));
+    await writeFile(join(root, "project", "concepts", "billing.md"), "# Billing\n\n- [c1] Invoices are monthly.");
+    // Symlink still refused.
+    await symlink(tmpdir(), join(root, "outside"));
+
+    await reconcileFabricFiles({
+      root,
+      memory,
+      vectorStore,
+      onSkipWikiRoot: (path) => skippedWikiRoots.push(path),
+    });
+
+    const paths = (await vectorStore.getByThread!(scope)).map((row) => parseMemoryNoteMetadata(row.metadata)?.path);
+    assert.deepEqual(paths, ["notes.md"]);
+    assert.deepEqual(skippedWikiRoots.sort(), ["project", "wiki"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("setup_long_term_memory_warns_when_wiki_root_overlaps_tools_root", async () => {
+  const root = await mkdtemp(join(tmpdir(), "fabric-reconcile-warn-"));
+  try {
+    await mkdir(join(root, "wiki", "project"), { recursive: true });
+    await writeFile(join(root, "wiki", "project", ".wiki-state.json"), JSON.stringify({ owner: "p1" }));
+    await mkdir(join(root, "wiki2", "user"), { recursive: true });
+    await writeFile(join(root, "wiki2", "user", ".wiki-state.json"), JSON.stringify({ owner: "u1" }));
+    const agent = await createAgent({
+      model: { provider: "mock", model: "test" },
+      packages: [memorySystem({ stm: false, ltm: { tools: { root }, store: "memory" } })],
+    });
+    try {
+      // Wait for deferred startup reconcile (`setTimeout(..., 0)`).
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const warns = agent.inspect().statusNotes.filter((note) => note.level === "warn" && /wiki/i.test(note.message));
+      assert.equal(warns.length, 1, `expected one-time wiki overlap warning, got: ${JSON.stringify(warns)}`);
+    } finally {
+      await agent.dispose();
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

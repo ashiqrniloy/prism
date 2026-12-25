@@ -96,5 +96,9 @@ function formatContentBlock(block: ContentBlock): string {
   if (block.type === "audio") return "[audio]";
   if (block.type === "file") return block.name ? `[file ${block.name}]` : "[file]";
   if (block.type === "document") return "[document]";
+  if (block.type === "server_tool")
+    return `[server_tool ${block.name} ${block.status} ${JSON.stringify(block.result ?? block.input ?? null)}]`;
+  if (block.type === "video") return "[content]";
+  block satisfies never;
   return "[content]";
 }

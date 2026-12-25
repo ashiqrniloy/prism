@@ -253,4 +253,37 @@ describe("Sleep semanticize job (plan 221 Task 4)", () => {
     assert.doesNotMatch(String(model.prompts[1]), /blue green/);
     assert.equal((await fabric.sleep({ jobs: ["semanticize"] })).calls, 0);
   });
+
+  it("sleep_calls_carry_a_session_id_and_a_failed_model_is_named", async () => {
+    // A provider that requires session correlation (OpenCode Go) refuses a call without it.
+    const seen: unknown[] = [];
+    let fail = false;
+    const client: ModelClient = {
+      model: { provider: "fake", model: "sleep" } as unknown as ModelClient["model"],
+      async *generate(request) {
+        seen.push(request.options?.sessionId);
+        if (fail) throw new Error("provider down");
+        yield { type: "content_delta", content: { type: "text", text: '{"notes":[]}' } };
+        yield { type: "done", usage: { inputTokens: 1, outputTokens: 1 } };
+      },
+    };
+    const store = createMemoryVectorStore();
+    const fabric = createLongTermMemory({
+      memory: memoryFor("projects/demo", store),
+      vectorStore: store,
+      consolidate: false,
+      clock: () => 0,
+      sleep: { client: () => client },
+    });
+    for (const session of ["s1", "s2", "s3"]) await episode(fabric, session, "Billing queue", "The billing queue worker retries invoices.");
+    fail = true;
+    const failed = await fabric.sleep({ jobs: ["semanticize"] });
+    assert.equal(failed.stoppedBy, "model_failed");
+    fail = false;
+    const slept = await fabric.sleep({ jobs: ["semanticize"] });
+    assert.equal(slept.stoppedBy, undefined);
+    assert.equal(slept.calls, 1);
+    assert.equal(seen.length, 2);
+    for (const id of seen) assert.match(String(id), /^memory\.sleep:/);
+  });
 });

@@ -333,6 +333,9 @@ export async function resetFabricDeliveryState(store: FabricDeliveryStateStore, 
   });
 }
 
+/** Blocks recalled for the request itself: they always sit right after it. The rest react to what the turn does. */
+const REQUEST_SOURCES: ReadonlySet<string> = new Set(["fabric-semantic", "fabric-probation", "fabric-user-notes"]);
+
 /** One session's tail: the topic-injected lines for the current user turn, plus the cues added to it. */
 interface SessionTail {
   readonly key: string;
@@ -406,11 +409,46 @@ export function createFabricContext(
     procedures?.delivery.invalidate();
     triggers?.delivery.invalidate();
   };
-  // Fabric tails follow all transcript messages, including the first user, so they cannot be hoisted into the prefix.
-  const withTail = (draft: ContextDraft, blocks: readonly ContextBlock[]) => {
+  /** Per session, for the current user turn: where each delivered block sits, counted in messages after the request. */
+  const anchors = new Map<
+    string,
+    { readonly turn: string; readonly at: Map<string, { readonly text: string; readonly offset: number }> }
+  >();
+  /**
+   * Places the blocks after the latest user message. A block keeps the place where its text first appeared in the turn,
+   * so later tool rounds are appended after it. Re-adding it last on every request put recalled transcripts after the
+   * newest tool result, and models started the task again (plan 223 Task 0.6); it also left the block uncacheable. A
+   * block never precedes the user message, so it cannot be hoisted into the prefix.
+   */
+  const withTail = (draft: ContextDraft, blocks: readonly ContextBlock[], sessionId: string, turn: string | undefined) => {
     if (blocks.length === 0) return draft;
-    const rendered = withTailContext({ ...draft, messages: [] }, blocks).messages;
-    return { ...draft, messages: [...draft.messages, ...rendered] };
+    const { messages } = draft;
+    const request = messages.map((message) => message.role).lastIndexOf("user");
+    let placed = anchors.get(sessionId);
+    if (turn !== undefined && placed?.turn !== turn) {
+      placed = { turn, at: new Map() };
+      anchors.set(sessionId, placed);
+    }
+    const groups = new Map<number, ContextBlock[]>();
+    for (const block of blocks) {
+      const source = String(block.metadata?.source);
+      const opening = REQUEST_SOURCES.has(source);
+      const text = JSON.stringify([block.title, block.content]);
+      const known = turn === undefined ? undefined : placed?.at.get(source);
+      const offset = opening ? 0 : known?.text === text ? known.offset : messages.length - request - 1;
+      if (!opening && turn !== undefined) placed?.at.set(source, { text, offset });
+      let index = request < 0 ? messages.length : Math.min(messages.length, request + 1 + offset);
+      // Never between a tool call and its results.
+      while (index < messages.length && messages[index]!.role === "tool") index += 1;
+      groups.set(index, [...(groups.get(index) ?? []), block]);
+    }
+    const output: Message[] = [];
+    for (let index = 0; index <= messages.length; index += 1) {
+      const group = groups.get(index);
+      if (group !== undefined) output.push(...withTailContext({ messages: [] }, group).messages);
+      if (index < messages.length) output.push(messages[index]!);
+    }
+    return { ...draft, messages: output };
   };
   return {
     /**
@@ -432,6 +470,7 @@ export function createFabricContext(
     forget(sessionId: string): void {
       snapshots.delete(sessionId);
       cache.delete(sessionId);
+      anchors.delete(sessionId);
       lessonNudges?.forget(sessionId);
       probation?.channel.forget(sessionId);
       procedures?.delivery.forget(sessionId);
@@ -585,11 +624,11 @@ export function createFabricContext(
         }
       }
       // Path cues are a delivery tier on their own: they run whether or not topic injection is on.
-      if (!inject && cues === undefined) return withTail(prefix, tailBlocks);
       const entries = (await context.session?.entries()) ?? [];
       const user = [...entries].reverse().find((entry) => entry.kind === "message" && entry.message?.role === "user");
+      if (!inject && cues === undefined) return withTail(prefix, tailBlocks, sessionId, user?.id);
       // No stable persisted turn identity means no passive recall and no per-turn cue budget.
-      if (!user) return withTail(prefix, tailBlocks);
+      if (!user) return withTail(prefix, tailBlocks, sessionId, undefined);
       let turnText: string | undefined = latestUserText(draft.messages) ?? contentToText(user.message!.content);
       let tail = cache.get(sessionId);
       if (tail === undefined || tail.key !== user.id) {
@@ -666,7 +705,7 @@ export function createFabricContext(
         tail = { key: user.id, lines, ids, coverageById, cueLines: [], cueIds: [] };
         cache.set(sessionId, tail);
       }
-      // Path cues arrive after the topic block and join the same tail block; they show once per session.
+      // Path cues arrive after the topic block and get a block of their own; they show once per session.
       const cue =
         cues === undefined || touchedPaths === undefined
           ? undefined
@@ -682,23 +721,20 @@ export function createFabricContext(
         tail.cueIds.push(...cue.itemIds);
         tracker.show(sessionId, cue.itemIds);
       }
-      const lines = [...tail.lines, ...tail.cueLines];
-      if (lines.length === 0) return withTail(prefix, tailBlocks);
-      const content = lines.join("\n");
-      return withTail(prefix, [
-        ...tailBlocks,
-        {
+      // The topic block belongs to the request; cues arrive with the file that raised them, so they are their own block.
+      for (const [source, lines, itemIds, coverageById] of [
+        ["fabric-semantic", tail.lines, tail.ids, tail.coverageById],
+        ["fabric-cues", tail.cueLines, tail.cueIds, {}],
+      ] as const) {
+        if (lines.length === 0) continue;
+        const content = lines.join("\n");
+        tailBlocks.push({
           title: "Semantic memory",
           content,
-          metadata: {
-            source: "fabric-semantic",
-            itemIds: [...tail.ids, ...tail.cueIds],
-            coverageById: tail.coverageById,
-            tokens: Math.ceil(content.length / 4),
-            ...UNTRUSTED_ENVELOPE,
-          },
-        },
-      ]);
+          metadata: { source, itemIds: [...itemIds], coverageById, tokens: Math.ceil(content.length / 4), ...UNTRUSTED_ENVELOPE },
+        });
+      }
+      return withTail(prefix, tailBlocks, sessionId, user.id);
     },
     observe(content: ContentBlock, context: HookContext): void {
       if (!context.session || content.type !== "text") return;

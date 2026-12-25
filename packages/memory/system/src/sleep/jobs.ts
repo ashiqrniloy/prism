@@ -70,6 +70,8 @@ export interface SleepUsage {
  * counts its own calls and usage and stops itself at `maxModelCalls` or `maxMillis`.
  */
 export interface SleepBudget {
+  /** This run's own id, sent with every model call: some providers refuse a call without session correlation. */
+  readonly sessionId: string;
   readonly maxModelCalls: number;
   readonly deadline: number;
   readonly signal?: AbortSignal;
@@ -114,6 +116,7 @@ export function createSleepBudget(input: {
   let inputTokens = 0;
   let outputTokens = 0;
   return {
+    sessionId: `memory.sleep:${crypto.randomUUID()}`,
     maxModelCalls: input.maxModelCalls,
     deadline,
     ...(input.signal === undefined ? {} : { signal: input.signal }),

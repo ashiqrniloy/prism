@@ -566,12 +566,11 @@ describe("retired memory family workspace", () => {
       "scripts/retired-names.json", // the canonical retirement ledger
       "scripts/deprecations-0.13.json", // the deliberate 0.13 registry deprecation ledger names every retired line
       "scripts/budgets.json", // frozen 0.12 family export budget and historical rationale
-      "scripts/phase12-freeze-manifest.json", // frozen 0.12 record: "pgvector (required by … path only)"
+      "scripts/capacity-manifest.json", // frozen 0.12 record: "pgvector (required by … path only)"
       "scripts/independent-packages.json", // the lockstep note names the retired family it replaced
-      "scripts/phase24-truth.test.mjs", // the unreachable 0.11-era peer-map branch
-      "scripts/phase29-freeze-manifest.json", // 0.2.9 supersession map: family -> @arnilo/prism-memory-system/core
-      "scripts/phase54-package-map.mjs", // frozen 0.4 consolidation spec plus retired migration rows
-      "scripts/phase54-package-map.test.mjs", // pins the frozen spec's prism-wiki bin target
+      "scripts/package-truth.test.mjs", // the unreachable 0.11-era peer-map branch
+      "scripts/package-map.mjs", // frozen 0.4 consolidation spec plus retired migration rows
+      "scripts/package-map.test.mjs", // pins the frozen spec's prism-wiki bin target
       "scripts/postgres-evidence.test.mjs", // negative-control filter that drops the memory leg
       "src/__tests__/docs.test.ts", // the frozen phase 9/10 evidence token lists
       "src/__tests__/host-composition-compat.test.ts", // asserts the packed consumer names no family

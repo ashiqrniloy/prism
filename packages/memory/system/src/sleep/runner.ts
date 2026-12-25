@@ -45,7 +45,7 @@ export interface SleepJobReport {
   readonly detail?: JsonObject;
 }
 
-export type SleepStop = "maxModelCalls" | "maxMillis" | "aborted" | "lease_lost";
+export type SleepStop = "maxModelCalls" | "maxMillis" | "model_failed" | "aborted" | "lease_lost";
 
 export interface SleepReport {
   /** Scopes this run held and slept. */
@@ -153,7 +153,16 @@ export function createSleepRunner(runner: SleepRunnerOptions): SleepRunner {
             if (result.detail !== undefined) total.detail = mergeDetail(total.detail, result.detail);
             totals.set(job.name, total);
             if (!result.complete) {
-              stoppedBy ??= budget.expired() ? "maxMillis" : job.usesModel ? "maxModelCalls" : "aborted";
+              // Calls left and time left: the model itself failed, which must not read as a spent budget.
+              stoppedBy ??= options.signal?.aborted
+                ? "aborted"
+                : budget.expired()
+                  ? "maxMillis"
+                  : !job.usesModel
+                    ? "aborted"
+                    : budget.remainingCalls() === 0
+                      ? "maxModelCalls"
+                      : "model_failed";
               // The job reports how far it got: keep that, so the next sleep does not repeat the work done.
               if (result.resume !== undefined && !options.signal?.aborted) {
                 cursor = { ...cursor, [job.name]: result.resume };

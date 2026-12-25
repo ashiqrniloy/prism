@@ -167,6 +167,28 @@ function tail(built: ContextDraft): { text: string; ids: readonly string[]; bloc
 }
 
 describe("path cues (plan 188.5 Task 2)", () => {
+  it("delivered_blocks_keep_their_place_while_the_turn_grows", async () => {
+    // Plan 223 Task 0.6: a block re-added last on every request put old transcripts after the newest tool result, and
+    // models repeated their last tool call until the run limit.
+    const h = harness();
+    await h.rememberPath("cue note about this file");
+    const call = (id: string) => [
+      { role: "assistant" as const, content: [{ type: "tool_call" as const, id, name: "read_file", arguments: {} }] },
+      { role: "tool" as const, content: [{ type: "tool_result" as const, toolCallId: id, name: "read_file", result: "ok" }] },
+    ];
+    const request = { role: "user" as const, content: [{ type: "text" as const, text: "fix it" }] };
+    const at = async (messages: ContextDraft["messages"]) =>
+      (await h.projection.build({ messages }, h.context)).messages.map((message) =>
+        message.metadata?.contextBlocks ? "block" : message.role,
+      );
+    assert.deepEqual(await at([request]), ["user"]);
+    h.touched.push("packages/memory/a.ts");
+    assert.deepEqual(await at([request, ...call("a")]), ["user", "assistant", "tool", "block"]);
+    assert.deepEqual(await at([request, ...call("a"), ...call("b")]), ["user", "assistant", "tool", "block", "assistant", "tool"]);
+    // A shorter transcript (a compaction inside the turn) never splits a call from its result.
+    assert.deepEqual(await at([request, ...call("b"), ...call("c")].slice(0, 3)), ["user", "assistant", "tool", "block"]);
+  });
+
   it("reading_matching_path_injects_path_note_once_per_session", async () => {
     const h = harness();
     const note = await h.rememberPath("run memory suites with --timeout=0");

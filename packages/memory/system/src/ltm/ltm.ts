@@ -56,6 +56,11 @@ export interface LtmNoteMeta {
   /** `file` notes only. */
   readonly path?: string;
   readonly generatedBy?: string;
+  /**
+   * On a note Sleep or capacity merging archived into another: the survivor's id (the survivor lists this note in its
+   * `mergedFrom`). A consumer that cites the archived note repoints the citation to the survivor.
+   */
+  readonly mergedInto?: string;
 }
 
 /** One LTM note with its text, capped to the scope's entry limit. */
@@ -178,6 +183,7 @@ export function createMemoryLtmPort(deps: { readonly scopes: () => readonly LtmS
       ...(note.uses === undefined || note.uses.length === 0 ? {} : { uses: note.uses.length }),
       ...(note.kind === "file" && note.path !== undefined ? { path: note.path } : {}),
       ...(note.generated === undefined ? {} : { generatedBy: note.generated.by }),
+      ...(note.mergedInto === undefined ? {} : { mergedInto: note.mergedInto }),
     };
   };
 

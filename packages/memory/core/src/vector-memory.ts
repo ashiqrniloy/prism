@@ -1,4 +1,5 @@
 import type { JsonValue } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
 import { assertAccessConstraint, assertAccessGrants, assertAuthorizationTenant, grantAllows, sourceIdFromRecord } from "./acl.js";
 import { type AssociationEdge, associationNeighbours, associationNodes, associationNoteId } from "./association.js";
 import { rankDirectoryTags, resolveDirectoryAsOf, resolveDirectoryLimit, scanDirectory } from "./directory.js";
@@ -653,6 +654,8 @@ export function createMemoryVectorStore(options: MemoryVectorStoreOptions = {}):
   const store = createStore(records, generationPointers, accessGrants, invalidations, shareGrants, counters, forgotten);
   // Marks are not transactional: a mark is Sleep's cursor, set after the writes it records have committed.
   const marks = new Map<string, string>();
+  /** Transactions run one at a time: each works on a copy, so two at once would each miss what the other wrote. */
+  let tail: Promise<unknown> = Promise.resolve();
   return {
     ...store,
     scopeMarks: {
@@ -666,43 +669,70 @@ export function createMemoryVectorStore(options: MemoryVectorStoreOptions = {}):
         marks.set(scopeMarkArgs(key).join("\u0000"), encodeScopeMark(value));
       },
     },
-    async transaction(operation, transactionOptions = {}) {
-      assertNotAborted(transactionOptions.signal);
-      const staged = new Map(records);
-      const stagedPointers = new Map(generationPointers);
-      const stagedGrants = new Map<string, StoredGrant>();
-      for (const [key, grant] of accessGrants) {
-        stagedGrants.set(key, {
-          principalIds: [...grant.principalIds],
-          groupIds: [...grant.groupIds],
-          accessVersion: grant.accessVersion,
-        });
-      }
-      const stagedInv = new Map(invalidations);
-      const stagedShares = new Map(shareGrants);
-      const stagedCounters = new Map(counters);
-      const stagedForgotten = new Set(forgotten);
-      const result = await operation(
-        createStore(staged, stagedPointers, stagedGrants, stagedInv, stagedShares, stagedCounters, stagedForgotten),
-      );
-      assertNotAborted(transactionOptions.signal);
-      records.clear();
-      for (const [key, record] of staged) records.set(key, record);
-      generationPointers.clear();
-      for (const [key, value] of stagedPointers) generationPointers.set(key, value);
-      accessGrants.clear();
-      for (const [key, grant] of stagedGrants) accessGrants.set(key, grant);
-      invalidations.clear();
-      for (const [key, value] of stagedInv) invalidations.set(key, value);
-      shareGrants.clear();
-      for (const [key, value] of stagedShares) shareGrants.set(key, value);
-      counters.clear();
-      for (const [key, value] of stagedCounters) counters.set(key, value);
-      forgotten.clear();
-      for (const key of stagedForgotten) forgotten.add(key);
-      return result;
+    transaction(operation, transactionOptions = {}) {
+      const run = tail.then(async () => {
+        assertNotAborted(transactionOptions.signal);
+        const live: StoreTables = { records, generationPointers, accessGrants, invalidations, shareGrants };
+        const before = copyTables(live);
+        const staged = copyTables(live);
+        const countersBefore = new Map(counters);
+        const stagedCounters = new Map(counters);
+        const forgottenBefore = new Set(forgotten);
+        const stagedForgotten = new Set(forgotten);
+        const result = await operation(
+          createStore(
+            staged.records,
+            staged.generationPointers,
+            staged.accessGrants,
+            staged.invalidations,
+            staged.shareGrants,
+            stagedCounters,
+            stagedForgotten,
+          ),
+        );
+        assertNotAborted(transactionOptions.signal);
+        commitChanges(records, before.records, staged.records);
+        commitChanges(generationPointers, before.generationPointers, staged.generationPointers);
+        commitChanges(accessGrants, before.accessGrants, staged.accessGrants);
+        commitChanges(invalidations, before.invalidations, staged.invalidations);
+        commitChanges(shareGrants, before.shareGrants, staged.shareGrants);
+        for (const [key, count] of stagedCounters) {
+          const added = count - (countersBefore.get(key) ?? 0);
+          if (added !== 0) counters.set(key, (counters.get(key) ?? 0) + added);
+        }
+        for (const key of forgottenBefore) if (!stagedForgotten.has(key)) forgotten.delete(key);
+        for (const key of stagedForgotten) if (!forgottenBefore.has(key)) forgotten.add(key);
+        return result;
+      });
+      tail = run.catch(ignore("the caller awaits run itself; the queue only needs it settled"));
+      return run;
     },
   };
+}
+
+interface StoreTables {
+  readonly records: Map<string, MemoryVectorRecord>;
+  readonly generationPointers: Map<string, bigint | number>;
+  readonly accessGrants: Map<string, StoredGrant>;
+  readonly invalidations: Map<string, MemoryInvalidationRecord>;
+  readonly shareGrants: Map<string, MemoryShareGrant>;
+}
+
+/** The values are never changed in place, so copying the maps is enough. */
+function copyTables(tables: StoreTables): StoreTables {
+  return {
+    records: new Map(tables.records),
+    generationPointers: new Map(tables.generationPointers),
+    accessGrants: new Map(tables.accessGrants),
+    invalidations: new Map(tables.invalidations),
+    shareGrants: new Map(tables.shareGrants),
+  };
+}
+
+/** Applies what a transaction changed, so a write made to `live` while it ran is kept. */
+function commitChanges<V>(live: Map<string, V>, before: ReadonlyMap<string, V>, staged: ReadonlyMap<string, V>): void {
+  for (const key of before.keys()) if (!staged.has(key)) live.delete(key);
+  for (const [key, value] of staged) if (!before.has(key) || before.get(key) !== value) live.set(key, value);
 }
 
 function requireScanScope(query: VectorScanMetadataQuery): { readonly tenantId: string; readonly resourceId: string } {

@@ -250,7 +250,10 @@ describe("Rehearsal's write gate (plan 219 Task 3)", () => {
       id: "bbbbbbbbbbbb",
     });
     // A content word, a negation or a number the records do not hold is still refused.
-    expect(await write("npm test fails until npm run prep-83dd deletes the fixtures.")).toMatchObject({ ok: false, reason: "ungrounded" });
+    const refused = await write("npm test fails until npm run prep-83dd deletes the fixtures.");
+    expect(refused).toMatchObject({ ok: false, reason: "ungrounded" });
+    // The refusal names the word at fault, and only that one.
+    expect((refused as { text: string }).text).toContain("these do not: deletes.");
     expect(await write("npm test passes without npm run prep-83dd.")).toMatchObject({ ok: false, reason: "ungrounded" });
     expect(await write("npm test passes after 2 runs of npm run prep-83dd.")).toMatchObject({ ok: false, reason: "ungrounded" });
     expect(written).toHaveLength(1);

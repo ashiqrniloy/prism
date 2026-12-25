@@ -27,6 +27,8 @@ import { activeObservations, foldObservationalMemoryLedger } from "../ledger.js"
 import { DEFAULT_RECALL_PAGE_BYTES } from "../limits.js";
 import { originalEntryText } from "../original.js";
 import { recallObservationalMemory } from "../recall.js";
+import { renderRecentMessageWindow } from "../recent-messages.js";
+import { serializeSessionEntry } from "../serialize.js";
 import { ledgerOf, SESSION_LEDGER_KEY } from "../state.js";
 import { type MemoryObservation, OBSERVATIONS_RECORDED } from "../types.js";
 import { sessionRecallTool } from "./helpers.js";
@@ -449,5 +451,30 @@ describe("recall returns the original content from the session store (plan 218.3
     } finally {
       await live.agent.dispose();
     }
+  });
+
+  it("no_memory_text_carries_the_raw_data_of_a_server_tool_or_a_citation", () => {
+    const citation = { url: "https://example.com", start: 0, end: 6, wire: { encrypted_index: "RAW-1" } };
+    const entry: SessionEntry = {
+      id: "e1",
+      sessionId: "s",
+      kind: "message",
+      timestamp: "2026-11-09T10:00:00.000Z",
+      message: {
+        role: "assistant",
+        content: [
+          { type: "server_tool", id: "s1", name: "web_search", input: { query: "q" }, status: "running", wire: { id: "RAW-2" } },
+          { type: "server_tool", id: "s1", name: "web_search", result: "FOUND", status: "completed", wire: { id: "RAW-3" } },
+          { type: "text", text: "answer", citations: [citation] },
+        ],
+      },
+    };
+    const texts = [originalEntryText(entry), serializeSessionEntry(entry), renderRecentMessageWindow([entry], []) ?? ""];
+    for (const text of texts) {
+      assert.match(text, /FOUND/);
+      assert.match(text, /answer/);
+      assert.doesNotMatch(text, /RAW/);
+    }
+    assert.equal(texts[0], '[server tool web_search s1 running] {"query":"q"}\n[server tool web_search s1 completed] FOUND\nanswer');
   });
 });

@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
+import { lstat } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import type { Memory, VectorStore } from "@arnilo/prism-memory-system/core";
-import { createFabricFileJail } from "./files.js";
 import { scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
+import { createFabricFileJail } from "./files.js";
 import { encodeMemoryNoteMetadata, MEMORY_NOTE_METADATA_KEY, parseMemoryNoteMetadata, stampProvenance } from "./types.js";
 
 /** A SQLite file with its `-wal`/`-shm` siblings, in any of the excluded locations. */
@@ -16,6 +17,36 @@ function excludedSqlite(absolute: string, paths: string | readonly string[]): bo
  * original may be binary, and a text original would duplicate its extract as evidence (plan 207 Task 8).
  */
 const STAGED_ORIGINAL = /^sources\/[^/]+\/source\.[A-Za-z0-9]+$/;
+const WIKI_STATE_FILE = ".wiki-state.json";
+const WIKI_SCOPES = ["project", "agent", "user", "team"] as const;
+
+async function isRegularFile(path: string): Promise<boolean> {
+  try {
+    return (await lstat(path)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+async function isNonSymlinkDirectory(path: string): Promise<boolean> {
+  try {
+    return (await lstat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** True when `directoryAbs` contains `.wiki-state.json` or `<scope>/.wiki-state.json` (never following symlinks). */
+async function isWikiStoreRoot(directoryAbs: string): Promise<boolean> {
+  if (await isRegularFile(join(directoryAbs, WIKI_STATE_FILE))) return true;
+  for (const scope of WIKI_SCOPES) {
+    const scopeDir = join(directoryAbs, scope);
+    if ((await isNonSymlinkDirectory(scopeDir)) && (await isRegularFile(join(scopeDir, WIKI_STATE_FILE)))) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /** One bounded startup pass; incomplete listings never imply that a file was deleted. */
 export async function reconcileFabricFiles(options: {
@@ -26,6 +57,8 @@ export async function reconcileFabricFiles(options: {
   sqlitePath?: string | readonly string[];
   /** Relative path of the markdown store's own tree; never walked (its files are not `file` notes). */
   notesDir?: string;
+  /** Called when a subdirectory looks like a wiki store root overlapping `root` and is skipped. */
+  onSkipWikiRoot?: (relativePath: string) => void;
   signal?: AbortSignal;
 }): Promise<void> {
   const { memory, vectorStore, signal } = options;
@@ -63,14 +96,20 @@ export async function reconcileFabricFiles(options: {
     const listing = await files.view(directory);
     for (const entry of listing.entries) {
       check();
+      if (entry.name.startsWith(".")) continue;
       if (++visited > budget) return;
       const path = join(directory, entry.name);
       const absolute = await files.resolve(path);
       const key = relative(files.root, absolute);
-      if (options.notesDir !== undefined && (key === options.notesDir || key.startsWith(`${options.notesDir}/`))) continue;
+      const posixKey = key.split(sep).join("/");
+      if (options.notesDir !== undefined && (posixKey === options.notesDir || posixKey.startsWith(`${options.notesDir}/`))) continue;
       if (options.sqlitePath && excludedSqlite(absolute, options.sqlitePath)) continue;
-      if (STAGED_ORIGINAL.test(key.split(sep).join("/"))) continue;
+      if (STAGED_ORIGINAL.test(posixKey)) continue;
       if (entry.kind === "directory") {
+        if (await isWikiStoreRoot(absolute)) {
+          options.onSkipWikiRoot?.(posixKey);
+          continue;
+        }
         await walk(path);
         continue;
       }

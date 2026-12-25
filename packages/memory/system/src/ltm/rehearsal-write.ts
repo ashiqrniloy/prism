@@ -67,6 +67,20 @@ function groundingTerms(text: string, { note = false }: { readonly note?: boolea
   return terms;
 }
 
+/** Words a grounding refusal names. */
+const MAX_UNCOVERED_WORDS = 12;
+
+/**
+ * The note's own words its evidence does not hold, so the writer can replace them: a refusal that named none had a small
+ * model shorten one note word by word until the pass ran out of turns (plan 223 Task 0.6).
+ */
+function uncoveredWords(text: string, evidence: ReadonlySet<string>): string[] {
+  const words = new Set<string>();
+  for (const word of text.match(/[\p{L}\p{N}_]+/gu) ?? [])
+    if ([...groundingTerms(word, { note: true })].some((term) => !evidence.has(term))) words.add(word);
+  return [...words].slice(0, MAX_UNCOVERED_WORDS);
+}
+
 /**
  * Determine whether a note is only true for a moment: a line reference, a temp path, a commit hash,
  * a branch name, or a date it would outlive. A date is not ephemeral when the note states its own
@@ -548,14 +562,16 @@ export function createLtmRehearsalPort(options: CreateLtmRehearsalPortOptions): 
           return refuse("exception", "a note from a refused source cannot override a wider rule");
         const overridden = input.overrides === undefined ? undefined : await wider(input.overrides, input.scope);
         if (typeof overridden === "string") return refuse("exception", overridden);
-        if (
-          input.kind !== "episode" &&
-          lexicalCoverage(groundingTerms(grounded, { note: true }), groundingTerms(context.sourceTexts.join("\n"))) !== 1
-        )
-          return refuse(
-            "ungrounded",
-            "every content term must appear in the cited STM records or notes; narrow the claim or cite its evidence",
-          );
+        if (input.kind !== "episode") {
+          const evidence = groundingTerms(context.sourceTexts.join("\n"));
+          if (lexicalCoverage(groundingTerms(grounded, { note: true }), evidence) !== 1) {
+            const missing = uncoveredWords(grounded, evidence);
+            return refuse(
+              "ungrounded",
+              `every content term must appear in the cited STM records or notes; ${missing.length ? `these do not: ${missing.join(", ")}. Use the records' words, ` : ""}narrow the claim or cite its evidence`,
+            );
+          }
+        }
         const target = memories.get(level);
         const now = Date.now();
         invalidCause = "applies_to";

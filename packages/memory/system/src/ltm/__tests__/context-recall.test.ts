@@ -82,7 +82,9 @@ it("semantic tail is computed once including empty results, and resets for new p
     h.context,
   );
   assert.equal(calls, 1);
-  assert.deepEqual(first.messages.at(-1), second.messages.at(-1));
+  // Tool rounds are appended after the block: it stays right after the request, byte for byte (plan 223 Task 0.6).
+  assert.deepEqual(second.messages.slice(0, first.messages.length), first.messages);
+  assert.equal(second.messages.at(-1)?.role, "assistant");
   assert.match(JSON.stringify(first.messages.at(-1)), /Cite the memory ids you use/);
   assert.equal(first.context, undefined);
   assert.equal(first.messages[0]?.role, "user");

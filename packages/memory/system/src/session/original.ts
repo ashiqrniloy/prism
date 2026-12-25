@@ -37,8 +37,20 @@ function blockText(block: ContentBlock): string {
             : JSON.stringify(block.result);
       return `[tool result ${block.name} ${block.toolCallId}${block.error ? " error" : ""}] ${payload}`;
     }
-    default:
+    case "server_tool": {
+      const body = block.result ?? block.input;
+      return `[server tool ${block.name} ${block.id} ${block.status}]${body === undefined ? "" : ` ${typeof body === "string" ? body : JSON.stringify(body)}`}`;
+    }
+    case "tool_call_delta":
+    case "image":
+    case "audio":
+    case "file":
+    case "document":
+    case "video":
       return `[${block.type}]`;
+    default:
+      block satisfies never;
+      return "[content]";
   }
 }
 

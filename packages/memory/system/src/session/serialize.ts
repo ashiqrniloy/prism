@@ -1,11 +1,12 @@
 import type { SessionEntry } from "@arnilo/prism";
 import { redactSecrets } from "@arnilo/prism";
+import { messageWithoutWire } from "@arnilo/prism/provider-kit";
 import { measureWorkerJson, truncateWorkerText } from "@arnilo/prism-memory-system/core";
 
 export function serializeSessionEntry(entry: SessionEntry, secrets: readonly (string | undefined)[] = [], maxBytes?: number): string {
   if (maxBytes !== undefined && (!Number.isSafeInteger(maxBytes) || maxBytes < 1))
     throw new RangeError("maxBytes must be a positive safe integer");
-  const value = entry.message ?? entry.summary ?? entry.data ?? entry.event ?? entry.metadata ?? {};
+  const value = (entry.message && messageWithoutWire(entry.message)) ?? entry.summary ?? entry.data ?? entry.event ?? entry.metadata ?? {};
   if (maxBytes !== undefined) {
     if (typeof value === "string") {
       if (Buffer.byteLength(value, "utf8") > maxBytes) throw new Error(`Observational memory source entry exceeds ${maxBytes} bytes`);

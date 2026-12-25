@@ -27,6 +27,7 @@ export async function askSleepModel(
         { role: "system", content: [{ type: "text", text: system }] },
         { role: "user", content: [{ type: "text", text: prompt }] },
       ],
+      options: { sessionId: budget.sessionId },
       ...(budget.signal === undefined ? {} : { signal: budget.signal }),
     })) {
       if (event.type === "content_delta" && event.content.type === "text") text += event.content.text;

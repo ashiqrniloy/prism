@@ -48,7 +48,7 @@ import {
   REHEARSAL_RECORDED,
   type RehearsalReport,
 } from "../types.js";
-import { REHEARSAL_SYSTEM, type RunRehearsalOptions, runRehearsal } from "../workers/rehearsal.js";
+import { REHEARSAL_CLOSING_RULE, REHEARSAL_SYSTEM, type RunRehearsalOptions, runRehearsal } from "../workers/rehearsal.js";
 import { clientFor } from "./helpers.js";
 
 const dirs: string[] = [];
@@ -158,6 +158,28 @@ function fakeLog(data: JsonValue[]): SessionLog<JsonValue> {
 const typeOf = (value: JsonValue) => (value as { type?: string }).type;
 
 describe("Rehearsal worker", () => {
+  it("pass_goes_on_until_judge_when_the_model_starts_on_the_session_task", async () => {
+    const turns = [
+      call("write_file", { path: "src/a.ts", content: "x" }),
+      call("skip", { n: 1, reason: "one_off" }),
+      call("judge", { release: [{ n: 1, reason: "done" }] }),
+      call("judge", { retain: [1] }),
+    ];
+    const prompts: string[] = [];
+    const provider: ModelProvider = {
+      id: "mock",
+      async *generate(request) {
+        prompts.push(promptOf(request));
+        yield providerToolCall(turns[prompts.length - 1] as ToolCallContent);
+        yield providerDone();
+      },
+    };
+    const { report } = await runRehearsal(options([rec("The build passed.")], { client: clientFor(provider) }));
+    // The unknown tool and the skip each leave the pass open; the first `judge` ends it.
+    expect(report).toMatchObject({ modelCalls: 3, judged: 1, released: 1 });
+    expect(prompts[0]?.endsWith(REHEARSAL_CLOSING_RULE)).toBe(true);
+  });
+
   it("worker_loop_ends_on_a_no_op_round", async () => {
     const records = [rec("routine"), rec("keep"), rec("also keep")];
     let modelCalls = 0;
