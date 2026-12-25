@@ -55,6 +55,35 @@ describe("JS search reads", () => {
     assert.equal(result.scannedBytes, 2500);
   });
 
+  it("scan_budget_is_charged_in_walk_order", async () => {
+    // Concurrent reads used to race for the budget: a later file could take it, or a file already paid for was dropped.
+    const root = await tempDir();
+    for (let index = 0; index < 12; index++) {
+      await writeFile(join(root, `f${String(index).padStart(2, "0")}.txt`), `hit ${"y".repeat(index % 2 === 0 ? 5000 : 40)}\n`);
+    }
+    const serial = await createLocalRepositoryOperations({ maxScanBytes: 21_000, maxConcurrency: 1 }).search({ root, query: "hit" });
+    assert.equal(serial.truncatedBy, "scan");
+    assert.equal(serial.matches.length, 8);
+    for (let run = 0; run < 50; run++) {
+      const concurrent = await createLocalRepositoryOperations({ maxScanBytes: 21_000, maxConcurrency: 8 }).search({ root, query: "hit" });
+      assert.deepEqual(concurrent.matches, serial.matches);
+      assert.equal(concurrent.scannedBytes, serial.scannedBytes);
+    }
+  });
+
+  it("an_unreadable_file_does_not_hold_up_the_budget_queue", async () => {
+    const root = await tempDir();
+    await writeFile(join(root, "a.txt"), "hit".padEnd(2000, "x"));
+    await writeFile(join(root, "b.txt"), "hit\n");
+    const operations = createLocalRepositoryOperations({ maxFileBytes: 100 });
+    const result = await operations.search({ root, query: "hit" });
+    assert.equal(result.filesSkippedOversize, 1);
+    assert.deepEqual(
+      result.matches.map((match) => match.path),
+      ["b.txt"],
+    );
+  });
+
   it("search_reads_with_max_concurrency", async () => {
     const root = await tempDir();
     for (let index = 0; index < 12; index++) await writeFile(join(root, `f${String(index).padStart(2, "0")}.txt`), "hit\n");
