@@ -20,14 +20,21 @@ pipeline fails, named by probe. The tool-dispatch helpers
 matrix of one `ToolRegistry`.
 
 `storeConformance(factory, { reopen?, capabilities? })` drives a `SessionStore` through the adapter
-contract as named legs: `append-and-read`, `branch-and-fork`, `package-state`, `suspended-run`,
-`search`, `title`, `list-and-delete`, `owner-scope`, `principal-isolation` and `restart` (`STORE_CONFORMANCE_STEPS`). A failure
-names its leg. `owner-scope` writes kernel-stamped sessions (two tenants and one whose entries disagree)
+contract as named legs, among them `append-and-read`, `append-signal`, `branch-and-fork`, `package-state`,
+`suspended-run`, `search`, `title`, `list-and-delete`, `owner-scope`, `principal-isolation`, `tool-results` and `restart`
+(`STORE_CONFORMANCE_STEPS` is the full list). A failure names its leg. `owner-scope` writes kernel-stamped sessions (two tenants and one whose entries disagree)
 and checks that a tenant-scoped `searchSessions`, `listSessions`, `deleteSession` and, when the store has
 `lifecycle.applyRetention`, tenant retention see exactly the scope's sessions and never the mixed one.
+`append-signal` checks that an append with an aborted `SessionAppendOptions.signal` rejects with the signal's
+reason and writes nothing, and that an abort in flight never rejects an entry the store wrote.
 `principal-isolation` runs `principalIsolationConformance` over the full `Agent`/`Session` API with two
 ownership scopes (`create`, `list`, `read`, `resume`, `search`, `fork`, `delete`), omitting only capabilities
 the store does not claim.
+`tool-results` checks `putToolResult` and `readToolResult`: the body comes back unchanged; an unknown ref, another
+session and another owner all read `undefined`; a put to an absent or foreign session, or a second put of one ref,
+rejects; and deleting a session removes only its own results. The owner checks cover another tenant, another account
+or user of the same tenant, and a session whose entries have two owners, which neither owner can use. The leg is skipped for a store without the
+[`toolResults` capability](slots.md); a store with only one of the two methods fails the run.
 
 ```ts
 import { createMemorySessionStore } from "@arnilo/prism";
@@ -38,7 +45,7 @@ await storeConformance(createMemorySessionStore);
 
 `reopen` is a second factory over the same backing data: the `restart` leg re-reads every earlier leg's
 writes through one fresh instance. `capabilities` defaults to the optional methods the store implements
-(`listSessions`, `deleteSession`, `searchSessions`); a store that lacks one answers `agent.sessions` with
+(`listSessions`, `deleteSession`, `searchSessions`, ...); a store that lacks one of these three answers `agent.sessions` with
 `UnsupportedStoreCapabilityError`, which the leg asserts instead of skipping.
 
 `mockProvider(script, { id? })` is a package that registers a scripted provider (default id `mock`). Each
@@ -119,7 +126,7 @@ in-repo harness drove.
 | --- | --- | --- | --- |
 | `factory` | `() => SessionStore \| Promise<SessionStore>` | — | Builds the store under test. |
 | `options.reopen` | the same factory shape | none | A second instance over the same backing data; the `restart` leg re-reads every earlier write through it. |
-| `options.capabilities` | `readonly SessionStoreCapability[]` | the methods the store implements | Which optional `agent.sessions` legs the store claims. A claimed capability the store does not implement fails; an unclaimed one must answer `UnsupportedStoreCapabilityError`. |
+| `options.capabilities` | `readonly SessionStoreCapability[]` | the methods and declared flags the store implements | Which optional `agent.sessions` legs the store claims (including `tipCheck` and `listSuspended`), and whether the `tool-results` leg runs (`toolResults`). A claimed capability the store does not implement fails; an unclaimed `agent.sessions` one must answer `UnsupportedStoreCapabilityError`. |
 | `options.sessionId`, `options.otherSessionId` | `string` | `"conformance"`, `"<sessionId>-other"` | Fixture session ids. |
 | `options.exerciseConcurrentParentAppend` | `boolean` | `false` | Appends concurrent children of one parent (fork allowed rather than a tip CAS). |
 
@@ -180,6 +187,27 @@ const cli = createScriptedCli({
 ### `driverConformance`
 
 `driverConformance(driver, { dialect, fixtures })` runs a driver package through the conformance legs listed in [drivers](drivers.md#conformance). It throws `DriverConformanceError` on the first failing leg, and returns `{ legs }` otherwise, with each leg marked `passed` or `skipped`.
+
+### `bindManifestInstance`
+
+`bindManifestInstance(definition, config, { optional, source })` binds a package definition to config and
+manifest provenance, the same way the manifest loader does for each listed entry. Use it in a test or
+example to load a package as if a user- or project-scoped manifest had listed it: the package sees
+`source.scope` and `source.scopes` as `prism.configSources`, and rules that depend on provenance run,
+for example the MCP package's project-scope trust rule.
+
+```ts
+import { bindManifestInstance } from "@arnilo/prism/testing";
+
+const projectMcp = bindManifestInstance(mcpPackageDefinition, { servers }, {
+  optional: false,
+  source: { kind: "manifest", scope: "project", scopes: { servers: "project" } },
+});
+```
+
+It grants no capability: the definition and the host's grants still decide what the package may do.
+Only the host builds instances. A package cannot claim a provenance, because calling a definition takes
+`PackageInstanceOptions`, which has no `source`.
 
 ### `principalIsolationConformance`
 

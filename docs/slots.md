@@ -13,16 +13,16 @@ are four:
 | `credentials` | `CredentialResolver { resolve(ref, ctx); store?; delete? }` | `env:NAME` only |
 
 A `store` implements the baseline `append` and `list`, plus optional capabilities the kernel asks for by name:
-`readBranchPath`, `appendMany`, `searchSessions`, and, behind `agent.sessions`, `listSessions` and `deleteSession` (see
-[agent.md](agent.md#agentsessions)). A store that omits one is still a valid `store`; the call that needs it
-fails with `UnsupportedStoreCapabilityError`.
+`readBranchPath`, `appendMany`, `searchSessions`, `toolResults`, and, behind `agent.sessions`, `listSessions` and
+`deleteSession` (see [agent.md](agent.md#agentsessions)). A store that omits one is still a valid `store`; an
+`agent.sessions` call that needs it fails with `UnsupportedStoreCapabilityError`.
 
 The kernel derives the capability list from method presence: `sessionStoreCapabilities(store)` returns the
 implemented names in contract order, `inspect().store` reports them together with the slot owner
 (`{ owner, capabilities }`), and `agent.sessions` lights up exactly those calls. A declared capability the
 store does not implement is an error, not a skip: `storeConformance` fails the run.
 
-`tipCheck` is the one capability that is declared, not derived: a store sets `tipCheck: true` when its
+`tipCheck` is declared, not derived: a store sets `tipCheck: true` when its
 `append` enforces `SessionAppendOptions.tip`. The session passes `tip: true` on every append it makes at its
 own tip. The store marks that row linear and rejects the append with `SessionAppendConflictError` (with
 `expectedParentId` and the session's current leaf) when the parent already has a linear child: another
@@ -61,6 +61,19 @@ package that stored parent entry ids (session memory's records) resolves them to
 metadata, so every store keeps it without a schema change. The memory, SQLite, and
 Postgres stores write the batch in one transaction or statement (a 5,000-entry fork on Postgres is 2
 statements instead of one per entry). JSONL writes the session's new file beside it and renames it into place.
+
+`toolResults` is one capability made of two methods; a store has both or neither:
+
+- `putToolResult({ ref, sessionId, toolCallId, body, ownership? })` keeps the full result of one tool call. `body`
+  is an opaque string: store it and return it unchanged. The call rejects and writes nothing when the session is
+  absent, any of its entries is outside `ownership`, or the session already has that `ref`. The same `ref` may exist
+  in two sessions.
+- `readToolResult({ ref, sessionId, ownership? })` returns the whole body. An unknown or malformed ref, another
+  session's ref, and a session outside `ownership` all return `undefined`, so the answer does not tell which it was.
+
+The caller makes the ref: `prism-result:` and 32 lowercase hex digits. On a read it can come from the model, so a
+store that uses it in a file name or a key must check that shape first. `deleteSession` removes the session's results
+with it. The memory store keeps results in process memory until the session is deleted.
 
 A direct assignment in `AgentConfig.slots` is either an implementation or the **name of the package**
 that owns the slot, which resolves a conflict between two package providers (`slots: { compaction: "@a/x" }`).
@@ -137,9 +150,9 @@ Three packages fill the `store` slot with a durable implementation: each default
 
 | Package | Config | Implements |
 | --- | --- | --- |
-| `@arnilo/prism-extensions/store-jsonl` | `{ dir }` — one JSONL file per session | `append`, `appendMany`, `list`, `get`, `readBranchPath`, `searchSessions`, `listSessions`, `deleteSession` |
-| `@arnilo/prism-extensions/store-sqlite` | `{ path, busyTimeoutMs? }` — `bun:sqlite`, migrations applied at load | the same eight, over one database file |
-| `@arnilo/prism-extensions/store-postgres` | `{ url, schema?, pool? }` — `url` is an `env:` / `keyring:` ref | the same eight, over a shared server |
+| `@arnilo/prism-extensions/store-jsonl` | `{ dir }` — one JSONL file per session | `append`, `appendMany`, `list`, `get`, `readBranchPath`, `searchSessions`, `listSessions`, `deleteSession`, `toolResults` |
+| `@arnilo/prism-extensions/store-sqlite` | `{ path, busyTimeoutMs? }` — `bun:sqlite`, migrations applied at load | the same nine, over one database file |
+| `@arnilo/prism-extensions/store-postgres` | `{ url, schema?, pool? }` — `url` is an `env:` / `keyring:` ref | the same nine, over a shared server |
 
 ```ts
 import { createAgent } from "@arnilo/prism";
@@ -158,6 +171,9 @@ agent that does not list `@arnilo/prism-extensions/store-postgres` never loads `
 `@arnilo/prism-extensions/store-sqlite` never loads `bun:sqlite`. `@arnilo/prism-extensions/store-codecs` is the plain
 library the two SQL stores share for row, cursor, and ownership encoding — it claims no slot and no
 host lists it.
+
+The three packages and the in-memory store have the `toolResults` capability. The packages keep the results until the
+session is deleted, so a new process can read them.
 
 `agent.sessions` reacts to what the store implements, not to which package provided it:
 `get`/`readBranchPath` back `agent.session({ id })`, `searchSessions` backs `agent.sessions.search`,

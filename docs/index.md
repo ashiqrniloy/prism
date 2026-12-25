@@ -27,6 +27,7 @@ The kernel pages and package READMEs below describe the 0.15.0 contract. The cur
 - [Slots](slots.md): The four slots (loop, compaction, store, credentials), their contracts, and the kernel defaults.
 - [Testing](testing.md): `@arnilo/prism/testing`: the mock provider, scripted host, and package and loop conformance helpers.
 - [Tools](tools.md): Tool registration, effects annotations, allow/deny filtering, per-run narrowing, and bounded results.
+- [Util](util.md): `@arnilo/prism/util`: `errorMessage`, `isRecord`, `asRecord`, `utf8ByteLength`, `clipUtf8`, and `delay`, with their edge cases.
 
 ## Packages
 
@@ -94,6 +95,7 @@ Each native package documents itself in its README; the kernel pages above cover
 - [`@arnilo/prism-extensions/mcp`](../packages/extensions/mcp/README.md): Bounded MCP tools, resources, prompts, client callbacks, and authorized Streamable HTTP sessions.
 - [`@arnilo/prism-extensions/observability`](../packages/extensions/observability/README.md): OpenTelemetry spans and metrics over the Prism agent event catalog.
 - [`@arnilo/prism-extensions/workflows`](../packages/extensions/workflows/README.md): Typed graph workflows (DAG and cyclic) that orchestrate any set of agents from outside their sessions.
+- [`@arnilo/prism-extensions/schedules`](../packages/extensions/schedules/README.md): Cron schedules and package-event triggers that start registered workflows and jobs from inside an agent.
 
 ### Drivers
 
@@ -105,18 +107,22 @@ Host libraries serve or drive an agent from outside; they are not loaded as pack
 
 - [`@arnilo/prism-hosts/a2a`](../packages/hosts/a2a/README.md): Host library serving one Prism agent to A2A 1.0 peers over JSON-RPC, and connecting to an A2A agent as a local `Agent`.
 - [`@arnilo/prism-hosts/acp`](../packages/hosts/acp/README.md): Host library serving one Prism agent over the Agent Client Protocol.
-- [`@arnilo/prism-hosts/ag-ui`](../packages/hosts/ag-ui/README.md): Host library serving a Prism Agent over AG-UI SSE, with protocol adapters and a reference renderer.
-- [`@arnilo/prism-hosts/channels`](../packages/hosts/channels/README.md): Host library serving one Prism agent over Telegram, Signal, Slack, and Discord messaging channels.
+- [`@arnilo/prism-hosts/ag-ui`](../packages/hosts/ag-ui/README.md): Host library serving a Prism Agent over AG-UI SSE, with protocol adapters, a reference renderer, and a chat widget for a web page.
+- [`@arnilo/prism-hosts/channels`](../packages/hosts/channels/README.md): Host library serving one Prism agent over Telegram, Signal, Slack, Discord, Microsoft Teams, Google Chat, WhatsApp and SMS (through Twilio), and email.
+- [`@arnilo/prism-hosts/cli`](../packages/hosts/cli/README.md): Host library providing backpressured JSONL output, standard exit codes, a signal-aware command runner with LIFO cleanup, event streaming, and `--decision` parsing.
 - [`@arnilo/prism-hosts/devtools`](../packages/hosts/devtools/README.md): Host library serving a loopback developer inspector over a Prism agent.
 - [`@arnilo/prism-hosts/evals`](../packages/hosts/evals/README.md): Host library providing evaluations, datasets, scorers, judges, and multi-turn scenarios for Prism agents.
 - [`@arnilo/prism-hosts/headless`](../packages/hosts/headless/README.md): Host library for routed Prism HostUi requests and durable agent/workflow scheduling.
 - [`@arnilo/prism-hosts/host-builder`](../packages/hosts/host-builder/README.md): Skill, MCP server, and installer that help coding agents build and change Prism hosts against the installed version.
 - [`@arnilo/prism-hosts/kit`](../packages/hosts/kit/README.md): Shared parts of a protocol host (Host/Origin gate, bearer tokens, bounded body reader, SSE writer and parser, caller-safe error bodies, principal key) that the first-party hosts and custom hosts build on.
 - [`@arnilo/prism-hosts/mcp-server`](../packages/hosts/mcp-server/README.md): Host library serving a Prism agent over MCP stdio and Streamable HTTP transports.
+- [`@arnilo/prism-hosts/openai`](../packages/hosts/openai/README.md): Host library serving one Prism agent to OpenAI API clients through Chat Completions, Responses (with optional stored conversations) and the models list.
+- [`@arnilo/prism-hosts/reducer`](../packages/hosts/reducer/README.md): a browser-safe reducer from agent events to messages, tool calls, pending decisions, usage and sequence gaps.
 - [`@arnilo/prism-hosts/remote`](../packages/hosts/remote/README.md): Host library serving a Prism agent to remote clients and connecting to remote agents over prism.remote/1.
 
 ## Guides
 
+- [Deploy a Prism host](deploy.md) with a container image, Compose with PostgreSQL, or a systemd worker.
 - [Prism Agent walkthrough](../apps/prism-agent/README.md): the reference host, built only on `@arnilo/prism` and the manifest.
 - [Examples gallery](../examples/README.md): runnable examples of hosts, packages, and workflows.
 - [Migrations](migration.md): the era index of migration notes with replacement tables and rollback notes.

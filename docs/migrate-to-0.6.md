@@ -20,7 +20,7 @@ What a 0.5.x host must check before upgrading:
 - **Host and container images.** Move the host process to Node 22.6+ — the docs/test harness strips TypeScript natively from 22.6 — or to Node 24. `docs/release-and-install.md` carries the support matrix.
 - **CI legs.** The release workflow's compatibility leg is renamed `node20-compat` → `node22-compat` and runs `node-version: "22"`; branch-protection required-check lists that name the old job id must be updated.
 - **Development types.** `@types/node` (dev) moves `^20.19.0` → `^22.20.0` in the root and `@arnilo/prism-coding-tools`, tracking the declared floor. Hosts building Prism from source should not pin their own `@types/node` below 22 while the floor is `>=22`.
-- **No code migration.** No import path, store schema, event shape, or public signature changed for this; the floor is the whole delta (`scripts/phase12-freeze-manifest.json` deviation `dev-006`).
+- **No code migration.** No import path, store schema, event shape, or public signature changed for this; the floor is the whole delta (`scripts/capacity-manifest.json` deviation `dev-006`).
 
 ## 2. Third-party floors (folded 0.5.7 content)
 

@@ -20,10 +20,18 @@ One row per declaration. `Unlocks` names the subpath whose import reaches the pe
 | Peer | Declared range | Optional | Declared by | Unlocks | Install | Network |
 | --- | --- | --- | --- | --- | --- | --- |
 | `@napi-rs/keyring` | `^2.0.0` | yes | `@arnilo/prism-extensions` | `./keyring` OS backend | `bun add @napi-rs/keyring` | no |
+| `@aws-sdk/client-secrets-manager` | `^3.714.0` | yes | `@arnilo/prism-extensions` | `./keyring` AWS Secrets Manager backend | `bun add @aws-sdk/client-secrets-manager` | yes |
+| `google-auth-library` | `>=10.0.0 <12.0.0` | yes | `@arnilo/prism-extensions` | `./keyring` Google Secret Manager backend | `bun add google-auth-library` | yes |
 | `@modelcontextprotocol/client` | `^2.3.0` | yes | `@arnilo/prism-extensions` | `./mcp` | `bun add @modelcontextprotocol/client zod` | no |
 | `zod` | `^4.6.6` | yes | `@arnilo/prism-extensions` | `./mcp` validation | `bun add zod` | no |
 | `@opentelemetry/api` | `^1.9.0` | yes | `@arnilo/prism-extensions` | `./observability` | `bun add @opentelemetry/api` | no |
+| `@opentelemetry/sdk-trace` | `^3.2.0` | yes | `@arnilo/prism-extensions` | `./observability` with export | `bun add @opentelemetry/sdk-trace` | no |
+| `@opentelemetry/sdk-metrics` | `^3.2.0` | yes | `@arnilo/prism-extensions` | `./observability` with export | `bun add @opentelemetry/sdk-metrics` | no |
+| `@opentelemetry/resources` | `^3.2.0` | yes | `@arnilo/prism-extensions` | `./observability` with export | `bun add @opentelemetry/resources` | no |
+| `@opentelemetry/otlp-exporter-base` | `0.303.0` | yes | `@arnilo/prism-extensions` | `./observability` with export: HTTP requests | `bun add @opentelemetry/otlp-exporter-base@0.303.0` | yes |
+| `@opentelemetry/otlp-transformer` | `0.303.0` | yes | `@arnilo/prism-extensions` | `./observability` with export: encoding | `bun add @opentelemetry/otlp-transformer@0.303.0` | no |
 | `pg` | `^8.23.0` | yes | `@arnilo/prism-extensions` | `./store-postgres` | `bun add pg` | yes |
+| `@cedar-policy/cedar-wasm` | `^4.16.0` | yes | `@arnilo/prism-extensions` | `./governance` Cedar policies | `bun add @cedar-policy/cedar-wasm` | no |
 | `@agentclientprotocol/sdk` | `1.4.0` | yes | `@arnilo/prism-hosts` | `./acp` | `bun add @agentclientprotocol/sdk@1.4.0` | no |
 | `@ag-ui/core` | `1.0.4` | yes | `@arnilo/prism-hosts` | `./ag-ui`, `./ag-ui/renderer` | `bun add @ag-ui/core@1.0.4` | no |
 | `@modelcontextprotocol/server` | `^2.3.0` | yes | `@arnilo/prism-hosts` | `./mcp-server`, `./host-builder` MCP command | `bun add @modelcontextprotocol/server zod` | no |
@@ -36,7 +44,7 @@ One row per declaration. `Unlocks` names the subpath whose import reaches the pe
 | `fast-xml-parser` | `5.12.1` | yes | `@arnilo/prism-tools` | `./work`, `./work/diagrams` | `bun add fast-xml-parser@5.12.1` | no |
 | `@firecrawl/anydoc` | `0.2.4` | yes | `@arnilo/prism-tools` | `./work/document-extraction` | `bun add @firecrawl/anydoc@0.2.4` | no |
 | `mammoth` | `^1.8.0` | yes | `@arnilo/prism-tools` | `./work/document-reader` | `bun add mammoth` | no |
-| `pdf-parse` | `^2.4.5` | yes | `@arnilo/prism-tools` | `./work/document-reader` | `bun add pdf-parse` | no |
+| `pdf-parse` | `^2.4.5` | yes | `@arnilo/prism-tools` | `./work/document-reader`, `./coding` PDF reading, `./web` native fetch of PDF | `bun add pdf-parse` | no |
 | `e2b` | `2.49.1` | yes | `@arnilo/prism-tools` | `./coding` | `bun add e2b@2.49.1` | yes |
 | `playwright-core` | `1.63.0` | yes | `@arnilo/prism-tools` | `./browser`, `./web` | `bun add playwright-core@1.63.0` | yes |
 | `pg` | `^8.23.0` | yes | `@arnilo/prism-memory-system` | `.`, `./core/postgres` | `bun add pg` | yes |
@@ -46,19 +54,20 @@ One row per declaration. `Unlocks` names the subpath whose import reaches the pe
 
 Exact pins preserve the integration versions verified for this release:
 
-- **`playwright-core@1.63.0`** (`@arnilo/prism-tools/browser`, `@arnilo/prism-tools/web`). Browser automation rides Playwright's CDP transport and accessibility snapshot shapes, which move between minors. Prism never downloads or bundles a browser: the browser package launches the host-installed Chromium, the host supplies the binary, the image, and the cache, and the binary must match the pinned client. See [Browser automation](../packages/tools/browser/README.md).
+- **`playwright-core@1.63.0`** (`@arnilo/prism-tools/browser`, `@arnilo/prism-tools/web`). Browser automation rides Playwright's CDP transport and accessibility snapshot shapes, which move between minors. Prism never downloads or bundles a browser: the browser package connects to the browser of its `remote` config or launches the host-installed Chromium, the host supplies the binary, the image, and the cache, and the binary must match the pinned client. See [Browser automation](../packages/tools/browser/README.md).
 - **`e2b@2.49.1`** (`@arnilo/prism-tools/coding`). Pause `keepMemory`, `Sandbox.connect` auto-resume, and `ServiceBusyError` 503 semantics are version-specific. Hosts may inject `{ client }` instead of installing the peer. See [Hosted sandboxes](../packages/tools/coding/README.md).
+- **`@opentelemetry/otlp-exporter-base@0.303.0` and `@opentelemetry/otlp-transformer@0.303.0`** (`@arnilo/prism-extensions/observability` with `export`). OpenTelemetry marks both as experimental, and a minor version can change them. Prism builds its exporters from these parts because the ready-made OTLP exporters add the headers in `OTEL_EXPORTER_OTLP_HEADERS` to every request, even when the host sets its own. `export` also needs `@opentelemetry/api` 1.10 or later; without `export`, 1.9 works.
 - **`@firecrawl/anydoc@0.2.4`** (`@arnilo/prism-tools/work/document-extraction`). Error codes and the wrapper's optional third argument were checked against this release. The wrapper can upload a PDF when `ocr` is `'hosted'`; the Prism subpath never passes that argument and does not read an API key.
 - **Office peers and XML parser** stay on the versions measured and tested for the bundle: `@office-open/{docx,pptx,xlsx,xml}@0.14.5` and `fast-xml-parser@5.12.1`. See the [tools dependency table](../packages/tools/README.md#dependencies-and-footprint).
 - **Protocol peers** `@agentclientprotocol/sdk@1.4.0` and `@ag-ui/core@1.0.4` match the host protocol implementations checked for this release. AG-UI handler validation also needs `zod@^4.6.6`. See the [hosts dependency table](../packages/hosts/README.md).
 
 ## Peers that touch the network
 
-`pg`, `playwright-core`, and `e2b` open sockets. For a supply-chain review of those three:
+`pg`, `playwright-core`, `e2b`, `@aws-sdk/client-secrets-manager`, `google-auth-library`, and `@opentelemetry/otlp-exporter-base` open sockets. For a supply-chain review of those six:
 
-- **Connection targets are host-owned.** Every one of them is passed a host-supplied connection string, endpoint list, browser instance, API key, or service URL. Prism holds no default endpoint, and no peer is reachable from the root import.
-- **Bytes stay local otherwise.** `mammoth`, `pdf-parse`, and `@firecrawl/anydoc` (as called by Prism) are filesystem/process peers; Office peers, schema validators and `@opentelemetry/api` do not open connections themselves. Protocol SDK imports also do not connect: MCP transports and the HTTP/stdio servers connect only when explicitly configured by the host. SQLite is the runtime's `bun:sqlite`, not a peer. The anydoc package also ships a hosted-OCR option; `@arnilo/prism-tools/work/document-extraction` does not call it.
-- **No secrets are read by the peers.** Prism resolves credentials through host providers and redacts them at the boundary; peers only ever receive a resolved connection string or model object. See [Credentials and redaction](credentials-and-redaction.md) and [Host security guide](host-security.md).
+- **Connection targets are host-owned.** `pg`, `playwright-core`, and `e2b` are passed a host-supplied connection string, endpoint list, browser instance, API key, or service URL. The two cloud libraries choose their own endpoints: AWS from the configured `region`, and both from their default credential chain (for example an STS or OAuth token endpoint, or the instance metadata address). `@opentelemetry/otlp-exporter-base` sends to the `export.otlp.endpoint` the host configures, and only when `export` is set. The cloud and OTLP traffic does not go through Prism's SSRF guard. No peer is reachable from the root import.
+- **Bytes stay local otherwise.** `mammoth`, `pdf-parse`, and `@firecrawl/anydoc` (as called by Prism) are filesystem/process peers; Office peers, schema validators, the other `@opentelemetry/*` packages and `@cedar-policy/cedar-wasm` (policies evaluated in WebAssembly) do not open connections themselves. Protocol SDK imports also do not connect: MCP transports and the HTTP/stdio servers connect only when explicitly configured by the host. SQLite is the runtime's `bun:sqlite`, not a peer. The anydoc package also ships a hosted-OCR option; `@arnilo/prism-tools/work/document-extraction` does not call it.
+- **Two peers read credentials themselves.** `@aws-sdk/client-secrets-manager` and `google-auth-library` find cloud credentials with their default chain (environment, config files, workload identity, instance metadata), and Prism passes them none. For every other peer, Prism resolves credentials through host providers and redacts them at the boundary, so the peer only receives a resolved connection string or model object. See [Credentials and redaction](credentials-and-redaction.md) and [Host security guide](host-security.md).
 - **Nothing is installed implicitly.** Optional peers are never auto-installed by npm; missing peers fail closed through a package status note, an import error, or a typed call error, as described below.
 
 Test-only uses do not add another peer declaration: the tools bundle declares `playwright-core` once for browser and web. The work diagrams embed takes a host-supplied iframe; its gated live draw.io test reuses the same development dependency.
@@ -105,7 +114,7 @@ const tools = await createBrowserTools({ browser });
 
 The matrix above records the extension peers once under their bundle name.
 
-Missing peers produce package status notes. Keyring retains its fail-closed resolver and can use the encrypted-file backend without the native peer. MCP registers no tools or commands, Postgres registers no store, and observability registers no hooks without their peers. A supplied Postgres pool does not require `pg`.
+Missing peers produce package status notes, with one exception: governance configured with `cedar` fails `createAgent` when `@cedar-policy/cedar-wasm` is missing, because an agent without its policy would allow every call. Keyring retains its fail-closed resolver and can use the encrypted-file backend without the native peer. Its AWS and Google peers load on the first read of a remote name on that backend, not at setup; a missing one gives one status note, and the names on that backend answer `undefined`. MCP registers no tools or commands, Postgres registers no store, and observability registers no hooks without their peers (for observability, `@opentelemetry/api`, and the five SDK packages when `export` is set). A supplied Postgres pool does not require `pg`.
 
 ## Tools bundle Office peers
 

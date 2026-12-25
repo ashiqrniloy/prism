@@ -46,16 +46,41 @@ A routed provider is configured with `createRoutedProvider(options)`:
 - An abort of `request.signal` ends both awaits at once with the abort reason, even if the key or header lookup never answers. The lookup itself is not cancelled, so a shared refresh other turns wait on keeps running. `resolveProviderApiKey(source, resolveCustom, request)` honors `request.signal` the same way, so a custom provider that resolves its key through it gets the same bound.
 - `routes`: Record of route definitions keyed by route name (`RoutedProviderRoute`). Each route declares `path`, `format` (`"openai-chat" | "anthropic-messages" | "openai-responses"`), `auth`, optional `codec` options, `affinity`, and optional `require`.
 - `fetch`: Optional custom or replay `fetch` implementation.
-- `streamLimits`: Optional wire ceilings, `{ maxEventBytes?, maxBufferBytes?, maxResponseBodyBytes? }` (defaults 256 KiB, 512 KiB, 64 KiB). They reach the SSE reader of every codec and the error-body read. The host sets them: a provider package exposes them as a `transport` config key (`transportProperty()` builds its schema, `ProviderTransportConfig` its type), and a provider response never raises them. Every limit and its host path is listed in [limits.md](limits.md).
+- `onResponse({ status, headers }, request)`: Optional. Reads metadata from the response headers; see [Response metadata](#response-metadata).
+- `streamLimits`: Optional wire ceilings, `{ maxEventBytes?, maxBufferBytes?, maxResponseBodyBytes? }` (defaults 256 KiB, 512 KiB, 64 KiB; on the Messages and Responses wires 4 MiB, 8 MiB, 64 KiB, because the result of a vendor-run tool is one event). They reach the SSE reader of every codec and the error-body read. The host sets them: a provider package exposes them as a `transport` config key (`transportProperty()` builds its schema, `ProviderTransportConfig` its type), and a provider response never raises them. Every limit and its host path is listed in [limits.md](limits.md).
 
 ## Outputs / response / events
 
 A provider's `generate(request)` returns an `AsyncIterable<ProviderEvent>` yielding standard provider events:
-- `content_delta`: Incremental text and thinking deltas (`TextContentDelta`, `ThinkingContentDelta`).
+- `content_delta`: Incremental text and thinking deltas (`TextContentDelta`, `ThinkingContentDelta`), citations on a text delta, and whole `server_tool` blocks.
 - `tool_call_delta` / `tool_call`: Streaming and complete tool call descriptions.
 - `usage`: Normalized inclusive usage tokens (`inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheWriteTokens`, `totalTokens`).
-- `done`: Terminal event with `stopReason` taxonomy and optional final usage.
-- `error`: Terminal event with sanitized error code and message.
+- `done`: Terminal event with `stopReason` taxonomy and optional final usage. `responseModel` is the model id the response body names; the three codecs fill it, and it is absent when the body names none. `response` is the `onResponse` result.
+- `error`: Terminal event with sanitized error code and message. `error.details.response` is the `onResponse` result.
+
+### Response metadata
+
+`onResponse` runs once per HTTP response, error responses too, before the body is read. A retry is a new response, so it
+runs again. `standardResponseMetadata(headers)` reads the common headers:
+
+```ts
+createRoutedProvider({ id: "gw", baseUrl, routes, onResponse: ({ headers }) => standardResponseMetadata(headers) });
+// { requestId: "req_123", rateLimit: { remainingRequests: 59, remainingTokens: 14000, resetRequests: "1s", resetTokens: "6m0s" } }
+```
+
+It reads `x-request-id` or `request-id`, and the `x-ratelimit-*` or `anthropic-ratelimit-*` counts and resets. A reset
+stays as the provider wrote it: a duration or a timestamp. It returns `undefined` when no header is present.
+
+- `turn.completed` carries the result as `metadata.response`. On a failed call `error.details.response` has it too.
+  `run.failed` and `RunResult.error` do not. A turn that a steer or an abort ends early has no `metadata.response`.
+- `metadata.response.requestId` is the provider's id for the HTTP request. `metadata.requestId` is Prism's own id.
+- `mapUsage` gets the result as its third argument, so a provider can put a cost or an id from the headers on `usage`.
+- The callback gets a copy of the headers without `Authorization`, cookie, API-key and other credential headers. It cannot
+  read the body.
+- The result is redacted with the provider's secrets. It must be a JSON object of at most 4 KiB and 64 keys, or it is
+  dropped whole. A callback that throws is ignored: the turn goes on without metadata. Return only the headers you need,
+  since the result reaches event subscribers.
+- No built-in provider sets it. `createOpenAICompatibleProvider` takes the same option; `litellm` uses it for its telemetry.
 
 `providerConformance` and `assertRecordedStreamConforms` verify that streams strictly produce terminal events without secret leaks or out-of-order events.
 
@@ -101,6 +126,20 @@ URL blocks that miss the cache are fetched four at a time, after the request's d
 ### Tool-call ids on the wire
 
 The kernel gives a call whose provider id repeats a new session-unique `id` and keeps the provider's in `providerId` ([Tool-call ids](tools.md#tool-call-ids)). The provider must see only the ids it issued, so `openAIChatBody`, `openAIResponsesBody` and `anthropicMessagesBody` first pass the messages through `toWireToolCallIds(messages)`: each call is sent with `providerId ?? id`, and each tool result (and the Chat `Images returned by` label) with the wire id of the call it answers. A result whose call is not in the request keeps its `toolCallId`. When no call carries a `providerId` the helper returns the same array, so request bytes are unchanged for a session whose provider ids never repeat. `mapMessages`, `serializeMessage` and `applyCacheControl` hooks see the wire ids. A custom codec that does not call these body functions calls `toWireToolCallIds` itself.
+
+### Server tools and citations on the wire
+
+A `server_tool` block and a citation carry the raw vendor data in `wire`. The codec fills it, the kernel adds
+`provider`, and only the session entry keeps both.
+
+- `toWireServerTools(messages, provider, format?)`: keeps the blocks this wire can take back and turns every other one
+  into a short text note. `format` is `"messages"` or `"responses"`; leave it out for a wire without such blocks. A
+  block stays only when `provider` made it, on the same wire, and both halves of a Messages call are there: a vendor
+  refuses half a pair. A raw web search citation stays only while a search result in the same request holds its page. The three codec body functions call it. A custom codec calls it itself.
+- `messageWithoutWire(message)`: the message without `wire`. Use it before you show or send a stored message.
+
+Both return their input unchanged when there is nothing to do. Citations go back only on the Messages wire, and only for
+web search: other citations name a document's position in the request, which changes.
 
 ## Request/response example
 
@@ -204,8 +243,15 @@ const configSchema: JsonSchema = {
 - Resolves credentials exactly once per request via `resolveApiKey` / `apiKey` (a `SecretSource` or a per-request resolver). The await is raced against `request.signal`, so `abort()` ends a stalled key read at once.
 - Enforces header precedence, lowest to highest: caller headers (`request.options.headers`) < `extraHeaders` < `resolveExtraHeaders` < route `headers` < route affinity headers < the provider's `content-type` and auth headers. Each layer replaces any casing of a name it sets. Caller headers named `content-type`, `authorization`, `x-api-key`, `api-key` or `anthropic-version` are dropped before the other layers apply, so an extra, route or affinity header may set them (a route can pin its own `anthropic-version`). The provider's `content-type` and auth headers (`authorization`, `x-api-key`, `api-key`, and `anthropic-version` on `x-api-key` routes) still win last, so a caller header can never shadow them (`assertProviderOwnedHeadersWin`).
 - Enforces bounded error extraction with secret redaction (`assertNoSecretLeak`).
-- `routes[x].mapUsage(usage, chunk)`: per-route usage mapping; the second argument is the decoded SSE chunk, so a
-  route can read usage fields that only exist on the chunk (cost telemetry, request ids).
+- `routes[x].mapUsage(usage, chunk, response)`: per-route usage mapping. `chunk` is the decoded SSE chunk, so a
+  route can read usage fields that only exist on the chunk (cost telemetry, request ids). `response` is the
+  [`onResponse`](#response-metadata) result.
+- `routes[x].countTokens: { path, body, tokens }`: the vendor's token-count endpoint for a route. Any route that sets it
+  gives the provider `countTokens(request)`, which agents with [`models.countTokens: "native"`](models.md#counting-input-before-a-send)
+  call. It posts `body(turnBody)` to `baseUrl` + `path` with the key and headers of a turn, and `tokens(json)` reads the total.
+  `body` should keep only fields the endpoint accepts. Do not leave out a field that adds input tokens: a refused count
+  falls back to the estimate, but a count that is too low misleads. A rejected count throws a redacted error. `onResponse`
+  is not called. A provider without `createRoutedProvider` adds `countTokens` itself and must honor `request.signal`.
 
 ```ts
 import type { ModelProvider } from "@arnilo/prism";
@@ -301,7 +347,7 @@ A keyed package registers through `registerKeyedProvider(prism, spec)`. It reads
 `models()` answers, in order:
 
 1. the configured `prism.config.models`, as is;
-2. else `list({ provider, apiKey, baseUrl, maxBodyBytes, fetch })`: live discovery, with `maxBodyBytes` set from `transport.maxCatalogBytes` when the host sets it. `models()` has no request, so discovery resolves the ref without one;
+2. else `list({ provider, apiKey, baseUrl, maxBodyBytes, fetch })`: live discovery, with `maxBodyBytes` set from `transport.maxCatalogBytes` when the host sets it. `models()` has no request, so discovery resolves the ref without one. A listed model without a `cost` takes the whole `cost` of the `offline` entry with the same model id; a live `cost` is used as is, and the two are never mixed;
 3. else the package's `offline` catalog, re-stamped with the provider id, when `list` throws (no key, an HTTP error, an oversize body) or there is no `list`.
 
 Without `offline`, a failed `list` rethrows. The kernel does not cache a rejected `models()`: the model is described from the bare ref for that call, and the catalog is asked again after 60 s (see [Packages](packages.md)).
@@ -484,6 +530,12 @@ all get the idle timer, and it races the fetch so a timeout wins even over a tra
 `init.signal` (the run's abort) still wins and surfaces as an abort. Defaults are 60,000 ms connect and 300,000 ms
 idle; `timeouts` is `request.options?.timeouts`, `null` disables one, and a non-positive value fails before the fetch.
 
+A run does not depend on any of this to stop. When the run is aborted or reaches `limits.maxWallTimeMs`, the kernel
+stops reading the stream at once, calls the iterator's `return()` without waiting for it, and drops what arrives
+later, so a custom provider or `model.call` wrapper that ignores `request.signal` cannot hold it. Such a provider
+keeps its socket open until it notices, so honor the signal anyway. A provider also finds `request.signal` aborted
+after its own turn failed, and a credential it resolves with an aborted request carries no session or principal.
+
 `createRoutedProvider`, the SystemOne client (`postSystemOne`) and the Ollama Cloud native route call it. **A
 provider that sends its own turn request must call it too, passing `request.options?.timeouts`**; there is no
 per-provider timeout code. `providerConformance` (recorded mode) and `systemOneConformance` check this with a stalled
@@ -494,9 +546,9 @@ connect and a stalled body. Catalog, quota, OAuth and spend-log fetches are not 
 | Group | Exports |
 | --- | --- |
 | Transport | `fetchWithStreamTimeouts`, `readSseEvents`, `readSseData`, `readBoundedResponseText`, `readBoundedResponseJson`, `httpStatusError`, `ProviderTransportError`, `classifyProviderFailure`, `parseRetryAfterMs`, `parseJsonObjectArguments` |
-| Routed provider | `createRoutedProvider`, `assertNotAborted`, `resolveProviderApiKey`, `createOpenAICompatibleProvider` |
+| Routed provider | `createRoutedProvider`, `assertNotAborted`, `resolveProviderApiKey`, `createOpenAICompatibleProvider`, `standardResponseMetadata` |
 | Codecs | `openAIChatBody`, `buildOpenAIChatBody`, `openAIChatEvents`, `serializeOpenAIChatMessage`, `serializeOpenAITool`, `mapOpenAIChatUsage`, `anthropicMessagesBody`, `anthropicMessagesEvents`, `toWireToolCallIds` |
-| JSON helpers | `cleanObject(value, { dropEmptyArrays? })` (drops `undefined` fields, and empty arrays when asked), `isRecord`, `nonEmptyString` |
+| JSON helpers | `cleanObject(value, { dropEmptyArrays? })` (drops `undefined` fields, and empty arrays when asked), `isRecord` (the [`@arnilo/prism/util`](util.md#isrecord-and-asrecord) function), `nonEmptyString` |
 | Wire replay | `replayFetch`, `assertRecordedStreamConforms` |
 | System One | `createSystemOneDecisionProvider`, `systemOneProviderPackage`, `systemOneConformance`, `warnIfPlaintextRemote`, `askSystemOneDecisions`, `normalizeSystemOnePath`, `DEFAULT_SYSTEMONE_PATH`, `createSystemOneClient`, System One schema and options |
 | Usage | `normalizeUsage`, `mapOpenAIChatUsage` (a positive `completion_tokens_details.reasoning_tokens` becomes `metadata.reasoningTokens`, as on Responses), `mapSystemOneUsage` |
@@ -562,6 +614,7 @@ handles request serialization and SSE event parsing for providers implementing t
 
 - `anthropicMessagesBody(request, hooks)`: builds the JSON payload for Anthropic `/v1/messages` (or vendor routes).
   - Handles message and content block transformation, tool definitions, and system prompts.
+  - Adds an `extra.tools` array after the request's tools; every other `extra` key replaces the body field.
   - Injects `output_config.effort` and generation-aware `thinking` options.
   - Thinking replay: a redacted thinking block replays verbatim as `type: "redacted_thinking"`; a signed thinking
     block replays as `type: "thinking"` with its signature when `preserveThinking` is on — both only when the block's
@@ -575,6 +628,7 @@ handles request serialization and SSE event parsing for providers implementing t
   - Handles `message_start`, `content_block_start`, `content_block_delta` (`text_delta`, `input_json_delta`, `thinking_delta`, `signature_delta`), `content_block_stop`, `message_delta`, and `message_stop`.
   - Merges wire usage across `message_start` and `message_delta` field-by-field and normalizes inclusive usage via `normalizeUsage`.
   - Maps `message_delta.stop_reason` through `mapProviderStopReason` and yields `providerUsage` with stop reason.
+  - Parses `server_tool_use`, `mcp_tool_use` and `*_tool_result` blocks into `server_tool` content, and `citations_delta` into `citations`.
   - Ignores `event: ping` keep-alive frames.
   - Captures `signature_delta` and associates it with thinking content blocks.
   - Parses `redacted_thinking` content blocks into `ThinkingContent` with `redacted: true` and `data`.
@@ -684,6 +738,9 @@ request serialization and SSE event parsing for the `/responses` protocol (OpenA
   yields usage (`input_tokens` is already inclusive, `input_tokens_details.cached_tokens` becomes `cacheReadTokens`,
   reasoning tokens ride in `metadata.reasoningTokens`) and then `done` with the mapped stop reason;
   `response.incomplete` maps `incomplete_details.reason` (`max_output_tokens`, `content_filter`).
+- `response.refusal.delta` streams as text and the turn ends with `refusal`. `output_text.annotation.added` becomes a
+  citation, and a finished `web_search_call`, `file_search_call` or `code_interpreter_call` item becomes `server_tool`
+  content.
 - A `response.failed` or `error` frame is terminal and classified: its `code` and `param` stay in the message, and an
   overflow payload (`context_length_exceeded` or the shared overflow strings) is reported with status 400 so
   `classifyProviderFailure` marks it `context_overflow` — which is what drives the one compact-and-retry before output

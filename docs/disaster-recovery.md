@@ -69,6 +69,29 @@ To find those sessions at startup, read the ledger: `findInterruptedRuns` and `c
 `running` rows in one ownership scope and continue each session. The reference host's `prism-agent recover`
 command is a worked example.
 
+### Sessions that retention deleted
+
+A database backup brings back every session, also ones that retention deleted later. After a restore, run
+`lifecycle.sweep()` again before you open the store to users. Legal holds and retention policies are in the same
+database, so they come back with the state of the backup: place holds that are newer than the backup again first.
+
+A policy with `archiveStore` leaves one `prism-session-archive-v2` file for each deleted session in the host's archive
+(`v1` for files written before schema 25; both can be read).
+To bring back one session, compare the file's SHA-256 with the one your archive kept, then:
+
+```ts
+import { importSession } from "@arnilo/prism";
+import { readSessionArchive } from "@arnilo/prism-extensions/store-codecs";
+
+const archive = await readSessionArchive(bytes);
+await importSession(store, archive.entries, { onExisting: "fail" });
+```
+
+This restores the entries only. Runs, events, tool calls, stored tool results, usage, evaluations and feedback are in
+`archive.ledger` for audit, and nothing imports them. A `read_tool_result` ref in a restored message therefore answers
+`tool_result_not_found`. A session without entries cannot be imported. An archive is not a backup: it has only
+the sessions that a policy deleted, and no checkpoints.
+
 ## Security and performance notes
 
 - Credentials are explicit and redacted: the manifest stores URLs with passwords masked, and the drill asserts the source/target/PITR passwords and the seeded secret canary never appear in the evidence, logs, or console. Connection strings are passed to the tools via the container environment, never printed.

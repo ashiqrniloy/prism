@@ -82,6 +82,97 @@ tenant's reads, writes, and lease takeover all fail closed.
   fence counter jumps (a jump means a takeover happened), and outbox pending
   depth.
 
+## Rolling restart
+
+Hosts take a shared kit lifecycle (`createHostLifecycle({ drainTimeoutMs, ready })`). HTTP hosts mount its
+`respond` before their own routing so load balancers and orchestrators can probe `GET /healthz` and
+`GET /readyz`; ACP, the scheduler, channels and the CLI kit drain the same object without an HTTP route.
+
+1. Start the replacement replica and wait for its `GET /readyz` to answer `200` (the host's `ready()` probe,
+   when supplied, reports store connectivity; health/readiness do no store I/O themselves).
+2. Send `SIGTERM` to the old replica. Its lifecycle starts draining: `/readyz` answers `503` with
+   `detail: "draining"` so the load balancer removes it, `/healthz` stays `200` while the process is alive,
+   and new runs/resumes are refused with `503` and `Retry-After: 5` (or the protocol's busy error).
+3. In-flight runs finish within `drainTimeoutMs` (default 30,000 ms). Anything still running is aborted with
+   error code `host_draining` and awaited for one more `drainTimeoutMs`; in-flight SSE/WebSocket streams stay
+   open until their run settles or the drain aborts them. `close()` calls `drain()` before closing
+   listeners/connections when the host has a lifecycle.
+4. Set the supervisor's stop timeout above twice the drain bound (for example systemd `TimeoutStopSec` above
+   `2 * drainTimeoutMs`, or 65 s for the default) so the process can complete the second wait before `SIGKILL`.
+   For a zero-downtime deploy, keep the old replica serving existing connections during step 3 and let the
+   replacement take new traffic.
+
+## Retention sweep
+
+Stored retention policies and session expiries delete nothing by themselves. Run the sweep from a host timer or a
+job, on one store object that your host opened:
+
+```ts
+let running = false;
+const timer = setInterval(async () => {
+  if (running) return;
+  running = true;
+  try {
+    const result = await persistence.lifecycle.sweep({ limit: 500, signal: shutdown.signal });
+    log.info("retention sweep", { ...result });
+  } catch (error) {
+    log.error("retention sweep failed", { code: (error as { code?: string }).code });
+  } finally {
+    running = false;
+  }
+}, 3_600_000);
+```
+
+- Start with a small `limit`. When `deleted` equals `limit`, call it again sooner. Each deleted session is one
+  transaction, and deletes get slower as `prism_session_entries` grows.
+- Several replicas can sweep at the same time without harm, but each archive write is then done more than once. Take a
+  lease first when you use archives.
+- Alert on `failed > 0`. `failures` has the session id, the policy id and a code. `ERR_PRISM_LIFECYCLE_ARCHIVE_FAILED`,
+  `ERR_PRISM_LIFECYCLE_ARCHIVE_DIGEST` and `ERR_PRISM_LIFECYCLE_ARCHIVE_UNKNOWN` mean that the session was kept because
+  its archive was not written. The store does not pass on the archive's own error, so log it in the archive.
+- Pass the shutdown signal, stop the timer and wait for the sweep before you close the store.
+- The policies, the archive and the costs are in the
+  [SQLite](../packages/extensions/store-sqlite/README.md#retention-policies) and
+  [Postgres](../packages/extensions/store-postgres/README.md#retention-policies) store READMEs.
+
+## Store timeouts and metrics
+
+The Postgres store takes `statementTimeoutMs`, `lockTimeoutMs`, `queryTimeoutMs` and `readUrl` in its config. None has a
+default: without them, the settings of the server and of the database role apply. The SQLite store has `busyTimeoutMs`
+(5,000 ms). What each one does and does not stop is in the
+[Postgres](../packages/extensions/store-postgres/README.md#timeouts) and
+[SQLite](../packages/extensions/store-sqlite/README.md#busy-timeout) store READMEs.
+
+- Order them: `lockTimeoutMs` < `statementTimeoutMs` < `queryTimeoutMs`. The store refuses a `queryTimeoutMs` that is not
+  above `statementTimeoutMs`.
+- Migrations, retention and the scans of data keys ignore these timeouts. A blocked migration waits until the lock is
+  free, so watch the start of a new version.
+- Behind PgBouncer in transaction mode, set the timeouts on the database role, not in the store.
+- Use `readUrl` only when lists and searches may be a little old. Alert on the lag of the replica.
+
+Both stores answer `persistence.metrics()`: counters since the store was opened. Read it from your own timer and send
+the numbers to your metrics system:
+
+```ts
+const timer = setInterval(() => {
+  const { pool, queries } = persistence.metrics();
+  if (pool) gauge("prism.store.pool.waiting", pool.waiting);
+  for (const [operation, { count, errors, totalMs, maxMs }] of Object.entries(queries)) {
+    counter("prism.store.calls", count, { operation });
+    counter("prism.store.errors", errors, { operation });
+    counter("prism.store.ms", totalMs, { operation });
+    gauge("prism.store.max_ms", maxMs, { operation });
+  }
+}, 15_000);
+```
+
+- The counters only grow and start at 0 with each process. `maxMs` is the slowest call since the start, not in the last
+  interval. The average of an interval is the change of `totalMs` divided by the change of `count`.
+- Alert on `pool.waiting` above 0 for several reads: the pool is too small, or a slow statement holds connections.
+- Alert on the error rate of `append` and `policyDecisions.append`. A conflict of two writers counts as an error too, so
+  a few on `append` are normal when several replicas run one session.
+- `operation` is a method name, so the number of series is small and fixed.
+
 ## Security and performance notes
 
 - Fencing is enforced at the store: a stale owner's write fails with

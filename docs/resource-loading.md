@@ -111,7 +111,12 @@ Fields Prism reads:
 
 ## MCP resources
 
-`@arnilo/prism-extensions/mcp` keeps remote MCP resources outside `ToolDefinition`. `connectMcpCapabilities().listResources()/readResource()` apply finite item/page/JSON bounds and return untrusted protocol output. Server `resources` are explicit fixed URIs with per-read host authorization. MCP roots are host-consented client callbacks; Prism neither discovers filesystem roots nor widens `ResourceLoader` access.
+MCP resources never enter a run by themselves, and never through a `ResourceLoader`. There are two ways to read them:
+
+- **By the host.** `connectMcpCapabilities()` from `@arnilo/prism-extensions/mcp` returns a bridge with `listResources()`, `listResourceTemplates()` and `readResource()`. They apply page, item, byte and time bounds and return untrusted protocol output.
+- **By the model, when the host opts in.** `servers[].resources` in the package config registers `mcp_resources_list` and `mcp_resource_read`. The model can read only what the server lists, within the host's URI prefixes, and both results are marked `untrusted_external`. See the [package README](../packages/extensions/mcp/README.md#resources).
+
+A Prism MCP server exposes explicit fixed URIs and authorizes each read. MCP roots are host-consented client callbacks; Prism neither discovers filesystem roots nor widens `ResourceLoader` access.
 
 ## Related APIs
 

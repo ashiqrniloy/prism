@@ -12,7 +12,7 @@ This page states Prism runtime limits that keep slow consumers and long sessions
 (0.0.23–0.0.28) into one 0.1.0 capacity envelope; the merged evidence is
 checked in as `scripts/benchmark-0.1.0.json` and re-gated on every `bun run test`
 by `scripts/benchmark-0.1.0.test.mjs` against the Task 0 freeze-manifest
-capacity contract (`scripts/phase12-freeze-manifest.json`): a row that drifts
+capacity contract (`scripts/capacity-manifest.json`): a row that drifts
 above its frozen p95 ceiling, a startup import above 250 ms, or a root pack
 row beyond its ±5% diet tolerance fails the gate.
 
@@ -256,9 +256,9 @@ Recorded 2026-09-11, Node v24.19.0 / Linux x64: 1 MiB transcript × 16 needles *
 ## 0.1.4 tree-shake measurement (static-reachability proxy)
 
 The 0.1.4 god-module split (agents/contracts → per-concern modules behind barrels) is
-measured by `scripts/phase16-tree-shake.mjs`: `dist/agents.js`/`dist/contracts.js` byte
+measured by a one-off script (`scripts/phase16-tree-shake.mjs`, deleted in plan 267 Task 8): `dist/agents.js`/`dist/contracts.js` byte
 sizes, `dist/*.js` module count, and a static-import reachability count from the minimal
-entry proxy, recorded in `scripts/phase16-baseline.json` (task 3 of plan 016). Static
+entry proxy, recorded in the 0.1.4 baseline (task 3 of plan 016; the file was deleted in plan 267 Task 8, see git history). Static
 graph reachability is an upper-bound proxy, not a real bundle — a byte-accurate
 tree-shake budget needs a bundler and actual consumer code, deferred behind a 0.1.7 DX
 demand gate.
@@ -342,7 +342,7 @@ Live root pack is the current-line diet in `scripts/budgets.json#root` (see belo
 Storage-growth rows and query plans from the protected legs are in the
 recorded JSON (`storageBeforeCleanup` / `storageAfterCleanup` per leg).
 
-Conformance companions: `scripts/phase8–11-conformance.test.mjs` plus the
+Conformance companions: `scripts/durable-run-conformance.test.mjs`, `scripts/coding-tools-conformance.test.mjs` and `scripts/identity-policy-conformance.test.mjs` plus the
 Task 3 packed-install journeys and Task 4 restart-recovery evidence (see
 [`docs/0.1.0-readiness.md`](history/./0.1.0-readiness.md)).
 
@@ -361,7 +361,7 @@ Task 3 packed-install journeys and Task 4 restart-recovery evidence (see
 | Artifact 1 MiB body put (fake object store) | 11.810 | 2,000 |
 | Artifact presign | 0.630 | 100 |
 
-Conformance: `scripts/phase11-conformance.test.mjs` (5 network-free cases: composed OIDC → OPA ledger → MCP OAuth tool → OpenAPI side effect → artifact body + signed delivery, adapter-absent baseline, hostile origins and limit ladder, redaction sweep). Values are environment evidence, not universal SLOs.
+Conformance: `scripts/identity-policy-conformance.test.mjs` (5 network-free cases: composed OIDC → OPA ledger → MCP OAuth tool → OpenAPI side effect → artifact body + signed delivery, adapter-absent baseline, hostile origins and limit ladder, redaction sweep). Values are environment evidence, not universal SLOs.
 
 ## Release 0.0.25 durable loops and human-in-the-loop
 
@@ -374,7 +374,7 @@ Conformance: `scripts/phase11-conformance.test.mjs` (5 network-free cases: compo
 | Snapshot capture/restore | 6.742 | 20 |
 | A2UI paint | 0.348 | 10 |
 
-Conformance: `scripts/phase8-conformance.test.mjs` (8 network-free cases). Values are environment evidence, not universal SLOs.
+Conformance: `scripts/durable-run-conformance.test.mjs` (8 network-free cases). Values are environment evidence, not universal SLOs.
 
 ## Release 0.0.26 coding intelligence, processes, forge, and egress
 
@@ -390,7 +390,7 @@ Conformance: `scripts/phase8-conformance.test.mjs` (8 network-free cases). Value
 | Renderer stream (1,000-op A2UI surface as 16×64-op batches + full tree render) | 2.000 | 100 |
 | AG-UI mapper sync path (4,000 events through the async pipeline, sync hooks only) | 30.924 | 100 |
 
-Conformance: `scripts/phase9-conformance.test.mjs` (8 network-free cases: composed enumeration → LSP rename → process → forge → egress, symlink/ignore escape, LSP URI escape, process ownership, forge cross-tenant + token hygiene, egress private/metadata bypass, limit ladder, packed example). Values are environment evidence, not universal SLOs.
+Conformance: `scripts/coding-tools-conformance.test.mjs` (8 network-free cases: composed enumeration → LSP rename → process → forge → egress, symlink/ignore escape, LSP URI escape, process ownership, forge cross-tenant + token hygiene, egress private/metadata bypass, limit ladder, packed example). Values are environment evidence, not universal SLOs.
 
 ## Release 0.0.24 distributed events and tool effects
 
@@ -402,7 +402,7 @@ Conformance: `scripts/phase9-conformance.test.mjs` (8 network-free cases: compos
 | Effect claim+transition / cleanup | 3.084 / 3.242 | 50 / 100 |
 | Event cleanup / reconnect catch-up | 1.370 / 7.883 | 100 / 2000 |
 
-Sustained replay delivered 160,000 subscriber-events at 101.34 events/s. Five `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` plans used named indexes with no sequential scans. Process conformance (`scripts/phase7-conformance.test.mjs`) covers 16-process producers, `LISTEN` backend kill + poll catch-up, and pending/dispatched effect crash windows. Values are environment evidence, not universal SLOs.
+Sustained replay delivered 160,000 subscriber-events at 101.34 events/s. Five `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` plans used named indexes with no sequential scans. Process conformance (`scripts/postgres-process-conformance.test.mjs`) covers 16-process producers, `LISTEN` backend kill + poll catch-up, and pending/dispatched effect crash windows. Values are environment evidence, not universal SLOs.
 
 ## Release 0.0.23 enterprise PostgreSQL evidence
 
@@ -678,7 +678,7 @@ const store = {
 - `SessionStore.list(sessionId)` is a full-session read. It is fine for memory/JSONL development stores, but production adapters should use `readBranchPath` for provider context and branch views.
 - The JSONL store rereads/parses the file for validation/list/get and serializes appends only within one process. It has no cross-process lock, pagination, migrations, tenant isolation, or retention.
 - Recommended database indexes: session id, run id, parent id, branch leaf id, timestamps, tenant/account/user, event type, entry kind, `(run_id, sequence)` for event timelines, and `(run_id, recorded_at, id)` for usage. Allocate event `sequence` per run for stable timeline pagination.
-- Provider SSE parsing defaults: 256 KiB per completed event, 512 KiB incomplete buffer, 64 KiB error response bodies. Override per call via `BoundedStreamLimits` from `@arnilo/prism/provider-kit`.
+- Provider SSE parsing defaults: 256 KiB per completed event and 512 KiB incomplete buffer (4 MiB and 8 MiB on the Messages and Responses wires), 64 KiB error response bodies. Override per call via `BoundedStreamLimits` from `@arnilo/prism/provider-kit`.
 
 ### Provider-phase benchmark snapshot (2026-07-14)
 

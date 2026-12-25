@@ -120,6 +120,27 @@ background workers that have no principal. Shared names default to `kilo` and `o
 Without a principal, reads of private refs return `undefined` and writes and deletes fail. See
 [Per-principal secrets](../packages/extensions/keyring/README.md#per-principal-secrets).
 
+### Remote secrets: Vault, AWS, Google Cloud
+
+The keyring package can read a `keyring:` name from HashiCorp Vault, AWS Secrets Manager or Google Secret
+Manager instead of its local store. There is no new ref scheme: a package still asks for `keyring:openai`,
+and host or user configuration maps that name.
+
+```jsonc
+{ "backend": "none",
+  "remote": { "openai": { "backend": "vault", "path": "kv/data/prism/openai", "field": "key" } },
+  "backends": { "vault": { "address": "https://vault.example.com:8200", "auth": { "token": "env:VAULT_TOKEN" } } } }
+```
+
+- A remote name is read-only (`credential_ref_readonly`) and shared by every principal.
+- A failed read answers `undefined` and adds a `warn` status note with the backend, the name and the HTTP
+  status or a fixed reason. It never shows a value, a token or the backend's answer.
+- A value stays in memory for `remoteCacheMs` (default 5 minutes), so a rotated secret is used after that time.
+- Vault login credentials are refs, never literals. AWS and Google credentials come from the cloud
+  library's own default chain.
+
+See [Remote secrets](../packages/extensions/keyring/README.md#remote-secrets).
+
 ### Subscription OAuth eligibility
 
 A package that refreshes tokens at request time persists the rotated record through

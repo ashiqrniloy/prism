@@ -39,7 +39,7 @@ Every limit Prism applies is one of three classes. [limits.md](limits.md) lists 
 
 | Key | Type | Bounds |
 | --- | --- | --- |
-| `maxCost` | `{ amount, currency } \| null` | spend across every run of the session |
+| `maxCost` | `{ amount, currency, unpriced? } \| null` | spend across every run of the session. A model without a price breaches it unless `unpriced: "warn"` ([Agent](agent.md)) |
 | `maxTotalTokens` | `number \| null` | tokens across every run |
 | `maxRuns` | `number \| null` | the number of runs |
 | `deadline` | ISO 8601 instant \| `null` | wall-clock time; each run's wall timer is armed at `min(maxWallTimeMs, deadline − now)` |

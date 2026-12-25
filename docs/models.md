@@ -33,6 +33,7 @@ export interface ModelProvider {
   readonly id: string;
   readonly auth?: readonly AuthMethod[];
   generate(request: ProviderRequest): AsyncIterable<ProviderEvent>;
+  countTokens?(request: ProviderRequest): Promise<{ readonly inputTokens: number }>;
   models?(): Promise<readonly ModelConfig[]>;
 }
 
@@ -41,7 +42,7 @@ export type AuthMethod =
   | { readonly kind: "oauth"; readonly id: string; login(ctx: AuthContext): Promise<void> };
 ```
 
-`auth` is data for a host's login UI. The kernel never calls `login`. `embeddings?()` and `decisions?()` are the optional capabilities on `ModelProvider`; see [Decisions](decisions.md) for typed decision calls. Speech, transcription, image generation, video, moderation, batch jobs, and realtime sessions are not kernel contracts; providers or host packages implement them directly.
+`auth` is data for a host's login UI. The kernel never calls `login`. `countTokens?()`, `embeddings?()` and `decisions?()` are the optional capabilities on `ModelProvider`; see [Counting input before a send](#counting-input-before-a-send) and [Decisions](decisions.md). Speech, transcription, image generation, video, moderation, batch jobs, and realtime sessions are not kernel contracts; providers or host packages implement them directly.
 
 ### `parseModelRef(ref: ModelRef): ModelSpec`
 
@@ -308,8 +309,135 @@ Prism enforces a single, inclusive `Usage` contract across all model providers a
 - **Derived `totalTokens`**: `Usage.totalTokens` reflects total turn tokens. When an upstream provider omits `total_tokens` (e.g. Anthropic), codecs derive `totalTokens = inputTokens + outputTokens`.
 - **Codecs normalize upfront**: Upstream protocols with exclusive token definitions (such as Anthropic Messages, where wire `input_tokens` excludes cached tokens) are normalized via `normalizeUsage` from `@arnilo/prism/provider-kit` so that `inputTokens = input_tokens + cache_read_input_tokens + cache_creation_input_tokens`. OpenAI Chat Completions already reports inclusive `prompt_tokens`.
 - **Cache metrics**: Cache hit rate is `cacheReadTokens / inputTokens` (bounded in `[0, 1]`).
-- **Cost catalog pricing**: When a host configures `CostCatalog`, pricing separates uncached input from cached input:
+- **Cost**: usage is priced by default. See [Pricing](#pricing). Uncached input is priced apart from cached input:
   `cost = (max(0, inputTokens - cacheReadTokens - cacheWriteTokens) * quote.input + cacheReadTokens * quote.cacheRead + cacheWriteTokens * quote.cacheWrite + outputTokens * quote.output) / 1_000_000`.
+
+### Tools the provider runs, citations and refusals
+
+Some providers run tools themselves, such as web search. Pass the vendor's own tool objects in `extra.tools`. The
+Anthropic Messages and OpenAI Responses codecs add them after the agent's own tools:
+
+```ts
+await session.run("When was Claude Shannon born?", {
+  providerOptions: { extra: { tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 5 }] } },
+});
+```
+
+Each step comes back as a `server_tool` block in the assistant message:
+`{ type, id, name, input?, result?, status, provider?, wire? }`. On the Messages wire a call (`status: "running"`) and
+its result are two blocks with the same `id`. On the Responses wire one block holds both; `web_search_call`,
+`file_search_call` and `code_interpreter_call` are read, other vendor items are ignored. `result` is the readable part,
+at most about 16 KiB. The answer's sources are `citations` on its `text` blocks:
+`{ url?, title?, source?, quote?, start?, end? }`, where `start` and `end` are positions in that block's `text`.
+
+- **Prism does not control these tools.** The vendor runs them inside the request. No `tool.call` hook, approval,
+  guardrail, governance rule or egress limit of the agent sees them. Set the limits the vendor offers (`max_uses`,
+  allowed domains). Treat `result` and `citations` as untrusted text.
+- **They cost extra.** A vendor's fee per search is in no `usage`, so `maxCost` and tenant budgets do not see it.
+- **`wire` is for the next request.** It is the raw vendor block. Only the session entry keeps it, so
+  `session.messages()` shows it; events and `RunResult` do not. Remove it with
+  [`messageWithoutWire`](provider-kit.md#server-tools-and-citations-on-the-wire) before you send a message to a client.
+- **Another provider.** A block goes back only to the provider that made it. For any other model it becomes one line,
+  `[web_search result omitted: it cannot be sent to this provider]`, and that message's citations are left out. On the
+  Messages wire a search citation is also left out when its search result is no longer in the request, for example
+  after compaction.
+- **Large results.** A raw block over 1 MiB is not kept, so later requests carry only the note above. One stream event
+  over 4 MiB fails the turn; raise the provider package's `transport.maxEventBytes` when a tool returns more.
+- **Changed text.** When redaction or a `model.response` handler changes the text of a block, its citations are removed,
+  because their positions no longer fit.
+- **Paused turns.** Anthropic can end a long turn with `pause_turn`. Prism reports `end_turn` and does not continue it,
+  so the answer may be unfinished. Run again to go on.
+- **Token counts.** With `countTokens: "native"`, a request the count endpoint does not accept uses the estimate.
+- **Names.** Do not give an agent tool the name of a provider tool, such as `web_search`; the vendor refuses the request.
+- **Structured output.** Anthropic refuses document citations together with an output schema.
+
+When the provider refuses to answer, the turn ends with the stop reason `refusal`. The run is still `completed`. Tool
+calls of that turn never run, and a structured answer is not asked for again. A refusal without any text adds no
+message, and `RunResult.text` is empty. Prism does not send the turn to another model. After a refusal, most models refuse again while the refused question is in the
+conversation: start a new session, or fork from before it.
+
+### Counting input before a send
+
+By default Prism estimates a request's input tokens from its text. It ships no tokenizer. With
+`models.countTokens: "native"` the agent asks the provider instead:
+
+```ts
+createAgent({ model: "anthropic/claude-opus-5-5", models: { countTokens: "native" }, packages: [anthropic] });
+```
+
+| `AgentConfig.models` | Default | Meaning |
+| --- | --- | --- |
+| `countTokens` | `"estimate"` | `"native"` calls `ModelProvider.countTokens` before each provider request. |
+| `countTimeoutMs` | 2,000 | The longest wait for one count. After it the request goes out with the estimate. |
+
+- **Cost.** One extra request per provider request, retries included, and the request body is uploaded twice. The vendor
+  may bill or rate-limit it; see the provider's README. Today only `@arnilo/prism-ai/anthropic` has a count endpoint.
+- **What is counted.** The final request: after `model.request`, redaction and every `model.call` handler, and with the
+  model that will answer. A count uses the same key and caller as the turn. Package calls (`models.client`) and decisions
+  are not counted.
+- **Over the input cap.** The cap is `contextWindow - maxOutputTokens - 1,024`. When the first request of a turn is over
+  it, Prism does not send it. It compacts once, as it does after a provider overflow, and sends the smaller request. If
+  that compaction fails, it sends the original request. A count never fails a run: only the provider's own answer can.
+  The stopped request is visible as a `turn.completed` with no usage and an error whose `code` is `request_not_sent`. It
+  does not count against `maxProviderAttempts`.
+- **Still over the cap after compaction.** Prism then sends the session's requests without compacting again, until a
+  count is above the last one by a quarter of the cap. A branch that was compacted just before the request is not
+  compacted a second time either.
+- **`model.call` handlers.** A handler sees the stopped request as that `request_not_sent` error event, and the next send
+  as a second call. Pass the error on: it is not a provider failure. `@arnilo/prism-extensions/model-router` does this and
+  charges its rate limit, budget and circuit once for both calls.
+- **Only the meter.** With `compaction: false`, or when the model has no known context window, a count stops nothing.
+- **The meter.** `session.contextMeter()` holds the count, with `source: "reported"`, until the turn's own usage replaces
+  it. Without a count it holds the estimate, with `source: "estimated"`.
+- **A turn without usage.** With `usageEstimation: "fallback"` the count becomes that turn's estimated usage, with
+  `confidence: "high"`. It is never priced.
+- **When a count fails.** An error, a timeout, or a provider without `countTokens` falls back to the estimate. The agent
+  posts one `info` note about it, not one per turn. The compaction vote (`compaction.when`, `compaction.trigger`) always
+  uses the estimate.
+
+`AgentConfig.models` holds these options only. `agent.models` is the agent's model index, `models` in a provider
+package's config is its catalog, and `prism.models` is the package API.
+
+### Pricing
+
+Prism ships no price table in the kernel. Each usage report is priced once, from the first of these that has an answer:
+
+1. The cost the provider itself reported (`Usage.cost`).
+2. The host's `AgentConfig.costCatalog`: `get(modelId, { provider, signal })`. `signal` ends the read after 5 seconds; it
+   is not the run's signal, because an aborted run still owes its usage. Whatever the catalog returns is final. If it
+   throws, or its quote cannot be used, the usage stays unpriced: a list price never silently replaces your own price.
+   Only `undefined` moves on to the next step.
+3. `cost` on the `ModelSpec` you passed.
+4. The cost in the model's provider catalog (`ModelProvider.models()`).
+
+Step 4 can send one model-list request per agent and provider, the first time a usage needs it (compaction often made
+the same read already). The wait is at most 5 seconds. A slow or failing catalog leaves that usage unpriced and never
+fails the turn. To avoid the request, set `cost` on the model or a `costCatalog`.
+
+- Rates are per million tokens. A quote with another `unit` is not used.
+- A rate of 0 is a price: a free model costs 0. A rate that is not a number, such as `null`, is a missing rate.
+- One rate per model: prices that change with the prompt's size are not modelled. See the provider's README.
+- Input or output tokens without a rate leave the usage unpriced. A missing cache rate counts as 0.
+- When a `model.call` handler (a router or a fallback) answers from another model, the turn is priced as the model that
+  answered. A `cost` that a `model.call` or `model.request` handler copied along from the first model
+  (`{ ...request.model, model }`) is ignored.
+- A child run with `chargeTo` is priced once, in the child. If no host catalog priced it and the parent's agent has its own
+  `costCatalog`, the parent counts that catalog's price instead of the list price.
+- Estimated usage is never priced. Usage that an external-agent driver reports keeps only the cost the vendor gave.
+- Per-request fees, such as a vendor's web search, are not in token usage, so no cost includes them.
+- A catalog price is a list price. It is not your bill on a subscription, a free tier, or a negotiated contract.
+
+To use your own prices, build a catalog from a model list. A later entry for the same provider and model wins:
+
+```ts
+import { createModelCostCatalog } from "@arnilo/prism";
+
+const costCatalog = createModelCostCatalog([
+  { provider: "acme", model: "large", cost: { input: 2, output: 8, currency: "USD", unit: "per_million_tokens" } },
+]);
+```
+
+`maxCost.unpriced` decides what a cost cap does with usage that has no price; see [Agent](agent.md).
 
 ## Prompt caching and breakpoint defaults
 

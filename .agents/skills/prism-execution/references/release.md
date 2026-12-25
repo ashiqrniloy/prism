@@ -27,6 +27,12 @@ Export-surface gates, compat baselines, package-truth generation, packaging and 
 ## Today
 
 - **The gate.** `bun run release:gate` runs, in order: the release-evidence manifest, the client-neutrality check, the reference host suite, the process-driver suite, the reference adapters (`examples/adapters/conformance.ts`), the vendor-neutrality and kernel-constraint tests, the clean-install idempotence suite, and `bun scripts/release.mjs gate` (version-range drift, the per-package API surface against `scripts/compat-baseline/`, the kernel size budget, the tarball deny list). [release.md](../../../../docs/release.md) "What the gate runs" is the authoritative list; the durable Postgres leg needs `PRISM_TEST_POSTGRES_URL` or the gate stops at `checkReleaseEvidence`.
+- **Budgets.** `scripts/budgets.json`, gated by `scripts/budget-gate.test.mjs` (in `bun run test`). Each number only goes down, and raising one needs a dated reason in its `$comment`:
+  - `kernel.*`: packed and unpacked bytes, files, exports, source lines.
+  - `exportCounts`: exports per bundle.
+  - `nonNullAssertions`: `!` sites per `biome.json` allow-listed directory.
+  - `cognitiveComplexity`: `ceiling` and `memoryCeiling` (must equal `biome.json`'s `maxAllowedComplexity` for the root and for the `packages/memory/**` + `scripts/memory-bench/**` override, and stay ≤ 254), and `over40`: functions scoring over 40, per `src` / `scripts` / `examples` / `apps/<name>` / `packages/<group>/<name>`. A directory with no row must stay at zero, and a row that reaches zero is dropped. A function that breaks a ceiling is split, never allow-listed.
+  - `syncCalls`: synchronous `fs` / `child_process` calls (`scripts/sync-calls.mjs`; outside tests, `scripts/` and `packages/memory/**`), per `src` / `apps/<name>` / `packages/<group>/<name>`, with the same row rules. None may sit on a per-run, per-tool-call or per-request path: use the async form there; a new start-time or CLI read gets a dated reason.
 - **Full local check.** `bun run sdk:ready` = typecheck, lint, format check, all tests, coverage, `pack:dry-run`, and `release:gate`.
 - **`scripts/release.mjs` modes:** `check`, `publish`, `gate`, `bump`, `changed`, `pack` (plus `--update-baseline`, `--resume`, `--dry-run`, `--lockstep --version <v>` / `--independent`).
 - **Versions.** Every first-party package reads its version from its own `package.json` (`manifest.version`); `scripts/version-literal-gate.test.mjs` fails on a version literal.

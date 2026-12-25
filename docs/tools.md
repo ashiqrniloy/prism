@@ -16,6 +16,8 @@ so a `tool.call` hook can decide from capabilities instead of the tool's name.
 | `kind` | `ToolKind` | Optional neutral kind for ACP-style consumers. |
 | `description` | `string` | Model-facing description. |
 | `parameters` | `JsonObject` | JSON schema for arguments. |
+| `timeoutMs` | `number` | Optional bound on one call ([Interruption and timeouts](#interruption-and-timeouts)). |
+| `maxCallsPerRun` | `number` | Optional calls per run ([Call budgets](#call-budgets)). |
 | `exclusive` | `boolean` | Force any turn containing this tool to dispatch sequentially. |
 | `effect` | `ToolEffectDeclaration \| ToolEffectClassifier` | Optional recovery declaration (side-effect class and idempotency). |
 | `effects` | `readonly ToolCapabilityKind[]` | Optional capability annotation. |
@@ -79,6 +81,83 @@ of the branch, so a cached prefix stays valid. The run emits one `package.event`
 (`{ count, callIds }`, ids only) after `run.started`. A resume leaves the calls its suspension owns alone;
 a fresh `run()` on a suspended session repairs them too, because starting it abandons the suspension.
 Provider-hosted calls are never settled or repaired.
+
+### Result size
+
+`limits.maxToolResultBytes` bounds one tool result (default 524,288 bytes; at least 4,096; `null` disables it; a
+run can only lower the agent's value). The size is the UTF-8 bytes of the text blocks and of `error.message`,
+plus the JSON bytes of `value`, `error.cause`, `metadata` and other error fields. Images, audio, video, files
+and documents have their own media limits and are not counted.
+
+A result within the cap is unchanged. An oversized one is cut before the effect store, `tool.completed`, the
+ledger, the branch and the next request see it:
+
+- The first 60% and the last 20% of the cap stay from the text, around the line
+  `[tool result truncated: <N> of <M> bytes shown]`. Less stays when metadata or error fields need the room.
+  Cuts fall between characters.
+- `value` stays only when it is at most 10% of the cap. A dropped value is shown as text when the text does not
+  already stand for it. An error with no text has its `message` cut the same way; `error.cause` is dropped.
+- `metadata.truncated` is `{ originalBytes, shownBytes }`. Large metadata is dropped except `trust` and a short
+  `source`, so an untrusted result keeps its envelope.
+
+```ts
+const agent = await createAgent({ model, limits: { maxToolResultBytes: 256 * 1024 } });
+```
+
+The call is a success all the same: the tool did its work. The cap also applies after `tool.execute` and
+`tool.result` handlers, to `{ respond }` decisions, thrown errors, replayed durable results, results of a child
+run, and results an external agent reports. The redactor runs before a cut, so a cut never leaves part of a
+secret. A `tool.result` handler sees the capped result: one that reads `result.value` finds none on a cut result.
+
+Not covered:
+
+- `context.progress` chunks. They go to events and the ledger only; the tool's author bounds them.
+- A direct `dispatchToolCall` with no `limitTracker`.
+
+By default the cap cuts MCP results and extracted documents above 512 KiB. Raise it for an agent that needs more.
+
+### Reading the rest of a cut result
+
+When the session store has the `toolResults` capability (the in-memory, JSONL, SQLite and Postgres stores do; see
+[slots](slots.md)), the store keeps the full redacted result of a cut call. The marker line then ends with
+`; read the rest with read_tool_result, ref prism-result:<32 hex digits>`, and the result carries the same ref in
+`metadata.resultRef`. The branch, events, ledger, effect store and snapshot cache hold the cut result only.
+
+`read_tool_result` is a kernel tool (`effects: ["read"]`):
+
+| Argument | Meaning |
+| --- | --- |
+| `ref` | the ref from the marker line |
+| `offset` | first byte, default 0 |
+| `length` | bytes to read, default 32,768, at most 65,536 |
+
+```json
+{ "name": "read_tool_result", "arguments": { "ref": "prism-result:7f3c…", "offset": 32768 } }
+```
+
+A page starts with `[tool result bytes 32768 to 65536 of 700000; next offset 65536]`, or `; end of result]` on the
+last one. It falls on character boundaries and always fits under `maxToolResultBytes`, so a page can be shorter than
+asked. It shows the result as the model would have read it: the text, `value` as JSON, and the error message.
+A part that another one already holds is not repeated.
+
+- **When it is there.** The provider is sent the tool only once the session names a stored result, so an agent that
+  never cuts one sends no extra declaration. The first cut changes the tool list and costs one prompt-cache miss.
+  After a compaction that dropped every ref, a new run sends it again at the next cut. Hosts and packages cannot
+  register a tool of this name: a package fails to load, and a host tool fails the run.
+- **Who can read.** Only the session that made the result, under its own owner. Any other ref answers
+  `tool_result_not_found`. A page keeps `metadata.trust`, so untrusted text is wrapped again.
+- **Hooks.** The stored result is the redacted tool output, before `tool.result` handlers. A handler that removes
+  content must also check `read_tool_result`, whose pages go through the same hooks under that name. A handler that
+  returns a new object without the metadata keeps `metadata.resultRef` as long as its text still names the ref.
+- **Who writes the ref.** Only the kernel. A `metadata.resultRef` of this form that a tool returns is dropped.
+- **Lifetime.** Stored results are deleted with the session. `session.fork()` copies the ones its messages name, and
+  `copySessions` does when both stores have the capability. `exportSession` and `importSession` carry entries only.
+- **When it cannot be kept.** The result is cut without a ref and the run emits one kernel `package.event`
+  `tool.result_offload_failed` with `{ toolCallId, name, code }`. The code is `store_failed`, `not_serializable`, or
+  `result_too_large` (over `ceilings.storedToolResultBytes`, 32 MiB by default). The call stays a success. After an
+  abort the run waits at most half a second for the store.
+- **Resumed child runs.** The result of a child run that settles after a suspension is cut without a ref.
+- **External agents.** A loop with `usesModel: false` gets a plain cut, because its vendor does not have the reader.
 
 ### Tool-call ids
 
@@ -234,6 +313,38 @@ is swallowed, and its later `context.progress` calls emit nothing, but code that
 keeps running. Pass the signal to every `fetch`, child process and sleep so an interrupted call stops its
 work.
 
+## Call budgets
+
+A budget is how many calls of one tool may run in one run. The tool's author sets
+`ToolDefinition.maxCallsPerRun`; a host sets `tools.budgets`, on the agent and on a run:
+
+```ts
+const agent = await createAgent({ model, tools: { add: tools, budgets: { web_search: { maxCallsPerRun: 5 } } } });
+await session.run(task, { tools: { budgets: { web_search: { maxCallsPerRun: 2 } } } });
+```
+
+The smallest value applies, so no layer can raise another's. A call over the budget does not run: it settles as
+`tool.completed { status: "blocked", reason: "tool_budget_exhausted" }`, the model gets the error
+`web_search may run at most 2 times per run` with that code, and the run goes on. To end the run instead, use
+`limits.maxToolCalls`; blocked calls count toward it.
+
+- **What is charged.** A call that passed every check (known tool, `tool.call`, filter, arguments, trust,
+  `validate`), just before it runs. A refused call spends nothing. A replayed durable effect counts as a call.
+  An approval can still be asked for a call the budget then blocks, because the gate runs first.
+- **Counts belong to the run.** They are saved with a suspension and with a turn checkpoint, together with the
+  cap, so `session.resume` keeps a run's budget without naming it again and can only lower it.
+  `session.continue()` keeps them with `durability: "turn"`; without it a continuation is a new run with new
+  counts. A `chargeTo` ancestor is not charged. A process older than this feature that resumes the run ignores
+  the saved budgets.
+- **Reading them.** `RunResult.toolBudgets` lists `{ name, used, max }` per budgeted tool, and
+  `session.limits()` has the same list while a run is live. A budget from config is listed from the start, a
+  tool's own `maxCallsPerRun` after its first charged call.
+- **Names.** An unknown name in `RunOptions.tools.budgets` rejects the run with a `TypeError` before any event;
+  a tool the kernel registers per run, such as `load_skill`, is unknown there. An unknown name in
+  `AgentConfig.tools.budgets` is ignored, because a tool source can add the tool later, and each run reports it
+  with one `package.event` `tool_budget.unknown` (`{ names }`, at most 8).
+- **External agents.** A Prism tool the vendor calls is budgeted. The vendor's own built-in tools are not.
+
 ## Large durable results
 
 A durable-effect tool (one whose `effect` uses an effect store) that succeeds hands its result to the
@@ -243,17 +354,21 @@ returns another id is not refused, and the model, events and ledger get the same
 When the store refuses the result for size, or because it is not JSON serializable, the tool still
 succeeded:
 
-- The kernel calls `complete` again on the same claim without a result. The record is `completed` with no
-  stored result.
+- The session store keeps the result when it can (see [Reading the rest of a cut
+  result](#reading-the-rest-of-a-cut-result)), and the kernel calls `complete` again on the same claim with
+  `resultRef` in place of the result. Otherwise it calls `complete` without either.
 - The model receives the tool's real result, with one `tool.completed { status: "finished" }` and a
   `finished` ledger row.
-- A later replay of the same effect (same session, run, call id and arguments) does not run the tool again
-  and answers `ERR_PRISM_TOOL_EFFECT_COMPLETED` ("tool effect already completed without replayable result").
+- A later replay of the same effect (same session, run, call id and arguments) does not run the tool again.
+  It answers with the stored result, or with `ERR_PRISM_TOOL_EFFECT_COMPLETED` ("tool effect already completed
+  without replayable result") when there is none. `session.continue()` settles an interrupted call the same way,
+  and answers `tool_call_outcome_unknown` when there is none.
 
 Any other `complete` failure, or a failure of the second `complete`, settles through the unknown-effect path
 (`ERR_PRISM_TOOL_EFFECT_UNKNOWN`), because the store may or may not have written. The memory effect store
 caps results at 64 KiB by default (`createMemoryToolEffectStore({ limits: { maxResultBytes } })`); an
-oversize result is never stored.
+oversize result is never stored there. `limits.maxToolResultBytes` is applied first: a cut result completes with
+`resultRef` when the session store kept it, else the effect store is offered the cut result.
 
 **Store authors:** a `ToolEffectStore` that refuses a result for size throws
 `ToolEffectError("ERR_PRISM_TOOL_EFFECT_LIMIT")` before writing anything and leaves the claim valid.
@@ -319,7 +434,8 @@ const delegate: ToolDefinition = {
   message }` to settle the call (one `tool.completed`, one transcript row), or `{ status: "suspended",
   pendingDecisions }` to suspend the parent again. `context` is the hosting call's tool context.
 - `resumeNested` is also called without a host round trip when the parent run already holds an
-  `allow_for_run` / `reject_for_run` for every new ask of that child.
+  `allow_for_run` / `reject_for_run` for every new ask of that child. An `allow_for_run` never covers a call
+  that a package [holds](hooks.md#holding-a-call); the parent's pending decision names the child's `heldBy`.
 - A tool that throws the error without `resumeNested` gets an `ERR_PRISM_DECISION_INVALID` tool result:
   the call fails closed and the parent run continues. The child stays suspended.
 
@@ -365,12 +481,12 @@ const agent = await createAgent({
 
 ## Host tools and per-run narrowing
 
-`AgentConfig.tools` is `{ add?: readonly ToolDefinition[] }`. The kernel merges it with package
+`AgentConfig.tools.add` lists the host's tools. The kernel merges it with package
 tools and what package tool sources (`PackageAPI.tools.source`) supply, minus `disable.tools`. A duplicate name fails closed, including a host tool named
 `load_skill` or `search_tools` (the kernel registers those when progressive skills disclosure or
 tool search is active).
 
-`RunOptions.tools` is `{ only?: readonly string[] }`. Omitted sends every registered tool; an empty
+`RunOptions.tools.only` narrows them for one run. Omitted sends every registered tool; an empty
 array sends none; an unknown name fails the run closed. A durable resume intersects the list with
 the checkpointed grant, so a resumed run can never widen tool authority.
 
@@ -422,7 +538,7 @@ tool is not active. `requiresTools` is all-of; "either of two tools" is not expr
 
 ## Extension and configuration notes
 
-- Kernel tools are annotated: `load_skill` and `search_tools` are `["read"]`.
+- Kernel tools are annotated: `load_skill`, `read_tool_result` and `search_tools` are `["read"]`.
 - Family-package tools gain their annotations in its native package; a tool without an annotation reports all kinds.
 - `effects` is validated once, at registration. Dispatch reads the resolved annotation with no
   per-call validation cost.

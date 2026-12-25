@@ -230,7 +230,7 @@ and records one line per name, keyed `<entry> <name>`:
 - **Updating.** `bun scripts/release.mjs gate --update-baseline` rewrites every live package's baseline.
   Review the diff of `scripts/compat-baseline/` like an API change. Baselines of the retired 0.3-era
   packages are left alone: they are frozen literals for the legacy registry
-  (`scripts/phase54-package-map.mjs`).
+  (`scripts/package-map.mjs`).
 
 ## The kernel size budget
 

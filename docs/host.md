@@ -167,10 +167,28 @@ const agent = await createAgent({
 await (await agent.session()).run("Clean up tmp/scratch.txt"); // one confirm request, then the tool runs
 ```
 
+## Start a host
+
+| Command | Host |
+| --- | --- |
+| `prism new host cli support-bot` | JSONL command with `run` and `resume` |
+| `prism new host worker daily-report` | Scheduled job that drains on SIGTERM |
+| `prism new host server my-api` | AG-UI over HTTP on loopback, with bearer authentication and per-token session ownership |
+| `prism new host slack my-bot` | Slack Socket Mode bot with an allowlisted workspace member and in-thread approvals |
+
+Each scaffold includes an approval policy, a SQLite session store, and a typed `host.json`.
+Set the environment variable referenced by `apiKey` before starting the host. The server
+also needs `PRISM_HOST_TOKEN`, and the Slack bot needs `SLACK_BOT_TOKEN` and
+`SLACK_APP_TOKEN`. The generated README describes configuration and startup for that shape.
+
+Use `--dir <path>` to choose the destination and `--no-install` to write files without installing
+dependencies. From the generated directory, run `bun test` and `bunx tsc --noEmit` after installing.
+
 ## Build a host
 
-A protocol host is a request handler in front of an agent. The first-party hosts (remote, devtools, MCP
-server, AG-UI, A2A) are built from [`@arnilo/prism-hosts/kit`](../packages/hosts/kit/README.md), and a custom
+A protocol host is a request handler in front of an agent. To serve clients that already speak the OpenAI API, use
+[`@arnilo/prism-hosts/openai`](../packages/hosts/openai/README.md) instead of writing one. The first-party hosts
+(remote, devtools, MCP server, AG-UI, A2A, OpenAI) are built from [`@arnilo/prism-hosts/kit`](../packages/hosts/kit/README.md), and a custom
 one should be too. `examples/host-kit-http.ts` serves one agent over HTTP with server-sent events, in this
 order: the Host/Origin gate, the bearer, a bounded body, the session registry, the SSE writer.
 
@@ -214,7 +232,54 @@ async function fetch(request: Request): Promise<Response> {
 
 The example also maps a `BodyReadError` to 413 or 400 and a `RegistryError` to 429 or 409. Serve `fetch` with
 `Bun.serve({ fetch })` or any fetch-style server; the demo calls it in-process. Before it listens beyond
-loopback, give each caller its own principal and `ownership` ([host security](host-security.md)).
+loopback, give each caller its own principal and `ownership` ([host security](host-security.md)). For CLI hosts,
+use [`@arnilo/prism-hosts/cli`](../packages/hosts/cli/README.md) (`createJsonlWriter`, `runHostCommand`,
+`HOST_EXIT_CODES`, `exitCodeFor`, `streamRun`, and `parseDecisionArgs`).
+
+To expose a self-check in your host, call `doctor({ agent })` from `@arnilo/prism/manifest` with your
+constructed `Agent` (plus an optional `credentials` resolver if you want `keyring:` refs checked). It
+validates the Bun floor, installed `@arnilo/*` peer ranges, manifest integrity, configured secret refs,
+store open/delete health, and `agent.inspect()` warnings without making a model call or exposing secret
+values. See [Doctor](manifest.md#doctor).
+
+### Graceful drain and health/readiness
+
+Every host accepts an optional `lifecycle` from `@arnilo/prism-hosts/kit`: the HTTP hosts (AG-UI, the remote
+network transport, A2A, the MCP web handler and devtools), plus ACP (`serveAcp`), the headless scheduler, the
+channel adapters and the CLI kit (`runHostCommand`). One shared `createHostLifecycle({ drainTimeoutMs, ready, healthPath, readyPath })`
+answers probes, refuses new work while draining, tracks in-flight runs and aborts the rest after the bound:
+
+```ts
+import { createHostLifecycle } from "@arnilo/prism-hosts/kit";
+import { createAgUiHandler } from "@arnilo/prism-hosts/ag-ui";
+
+const lifecycle = createHostLifecycle({
+  drainTimeoutMs: 20_000,
+  ready: async () => ({ ok: await store.ping(), detail: "session store" }),
+});
+const handler = createAgUiHandler(agent, { authorize, lifecycle });
+Bun.serve({ fetch: (request) => lifecycle.respond(request) ?? handler(request) });
+process.on("SIGTERM", async () => {
+  await lifecycle.drain();
+  process.exitCode = 0;
+});
+```
+
+- `GET /healthz` (`healthPath`) answers `200 {"status":"ok"}` while the process runs; `GET /readyz` (`readyPath`)
+  answers `200` when not draining and `ready()` is ok, otherwise `503` with `{ status, detail }` (`detail` is
+  the host probe's string, or fixed `"draining"` / `"not ready"` / `"ready check failed"` text — never an
+  internal error message). Pass `respond` before the host's own routing and gates; only these two paths
+  bypass auth, and only when a lifecycle is passed.
+- New work is refused once `drain()` starts: HTTP hosts answer `503` with `Retry-After: 5`; ACP refuses
+  `session/prompt` with JSON-RPC `-32001`; channels deny with `reason: "stopped"` and pause their receivers;
+  the scheduler claims no new firing; `runHostCommand` drains before disposing the agent. Each host tracks its runs with an abort callback that ends the run with error code
+  `host_draining`; `drain()` waits `drainTimeoutMs` (default 30,000 ms) for tracked work, aborts what remains,
+  then waits the same bound again. In-flight SSE/WebSocket streams stay open until their run settles or is
+  aborted. Remote, A2A, the MCP web host and devtools call `lifecycle.drain()` before closing connections in
+  `close()`; without a lifecycle they behave as before and serve no probe routes. The reference host's
+  `serve` and the `prism new host server` scaffold mount the probes and drain on `SIGTERM`; `prism-agent`'s
+  `schedule` and `acp` commands drain through the CLI kit. The scheduler records a firing aborted by the drain
+  as `{ status: "failed", reason: "host_draining" }`.
 
 ## Extension and configuration notes
 
@@ -222,7 +287,9 @@ loopback, give each caller its own principal and `ownership` ([host security](ho
   [`@arnilo/prism-hosts/kit`](../packages/hosts/kit/README.md): the Host/Origin gate, `env:`/`keyring:`
   token refs and constant-time bearer checks, the bounded body reader, the SSE writer (keep-alives,
   backpressure) and parser, and `hostErrorBody` for caller-safe errors are the parts every first-party
-  host uses. [Build a host](#build-a-host) composes them.
+  host uses. [Build a host](#build-a-host) composes them. For CLI hosts, start from
+  [`@arnilo/prism-hosts/cli`](../packages/hosts/cli/README.md) for backpressured JSONL output, exit codes,
+  signal handling with LIFO cleanup, event streaming, and `--decision` flag parsing.
 
 - The `host-ui` capability gates `host.ui.request`. A package without it gets
   `PackageLoadError` code `capability_missing`.

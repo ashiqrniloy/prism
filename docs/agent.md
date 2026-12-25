@@ -16,7 +16,7 @@ Create one agent per configured model/tool/package composition, then create sess
 | --- | --- |
 | `model?: ModelRef` | `"provider/model"` (split on the first `/`) or a `ModelSpec`. Parsed once by `createAgent`; `agent.config.model` is the parsed `ModelSpec`. Required unless the `loop` slot's strategy declares `usesModel: false`; otherwise `createAgent` rejects with `model_required`. There is no default model or provider. See [models.md](models.md). |
 | `principal?: Principal` | Optional opaque host principal (`kind`, `id`, `displayName?`). No default identity is created. |
-| `tools?: { add?: readonly ToolDefinition[] }` | Host tools. A duplicate name (including the kernel's `load_skill`/`search_tools`) fails the run closed. |
+| `tools?: { add?; validation?; concurrency?; budgets? }` | Host tools (`add: readonly ToolDefinition[]`) and how their calls run; see [Tools and skills](#tools-and-skills). A duplicate name (including the kernel's `load_skill`/`search_tools`/`read_tool_result`) fails the run closed. |
 | `skills?: { dirs?; add?; disclosure?; catalog? }` | Host skills. `dirs` reads through the same reader as `PackageAPI.skills.addDir`; `disclosure` defaults to `progressive`. `catalog: { maxEntries?, maxDescriptionBytes? }` bounds the progressive catalog (defaults 64 skills, 512 bytes per description). A name already taken by a skill with the same `path` and the same `instructions` is a no-op; a different path or body is `skill_conflict`. |
 | `packages` | Explicit package instances; installed packages are not automatically loaded. |
 | `hooks` | Host registrations on the agent's hook bus. |
@@ -26,6 +26,7 @@ Create one agent per configured model/tool/package composition, then create sess
 | `sessionLimits?: SessionLimits` | Default session-wide budget across runs (`maxCost`, `maxTotalTokens`, `maxRuns`, `deadline`); `SessionOptions.limits` narrows each axis by `min`. |
 | `ceilings?: AgentCeilings` | Host-only process-safety ceilings: request/response bytes, durable run state, pending and sticky decisions, steers, the snapshot-cache TTL bound, skill bytes, package and external state, branch-read pages, tool concurrency. Each is a positive integer; omitted keys keep the shipped value. No run option, package, manifest, tool or model can set one (see [Ceilings](#ceilings)). |
 | `compaction?: false \| CompactionOptions` | Sizes and times compaction (the implementation is the `compaction` slot). Omitted, the kernel compacts at 80% of the model's input cap (`DEFAULT_COMPACTION_TRIGGER`) when every `compaction.when` handler abstains. A model with no `limits.contextWindow` (none from the host and none from the provider catalog) has no input cap, so the default sets no trigger. The agent posts one `info` kernel note, and the branch grows until a provider overflow makes recovery compact it. Set `trigger` or `thresholdEntries` for such a model; `trigger` or `thresholdEntries` replaces that; `false` turns the kernel trigger off but not overflow recovery. The deterministic compactor is replaced by installing one compaction system: session memory (`@arnilo/prism-memory-system`, `enabled: true`) or LLM compaction (`@arnilo/prism-extensions/compaction`); an agent runs one. See [slots.md](slots.md#when-the-compaction-slot-runs). |
+| `models?: { countTokens?: "estimate" \| "native"; countTimeoutMs? }` | How input is counted before a send. Default `"estimate"`. `"native"` asks the provider first, one extra request per model request, waited for at most `countTimeoutMs` (2,000). See [Counting input before a send](models.md#counting-input-before-a-send). |
 | `retry?: false \| RetryOptions` | Provider-turn retry. Omitted means the default policy (4 attempts, 500 ms base doubling to a 30 s cap, ±25% jitter, `Retry-After` honored up to `maxRetryAfterMs`, default 60 s); `false` turns it off; `RunOptions.retry` overrides it per run. Only failures classified transient are retried. See [models.md](models.md#retry). |
 | `ownership` | Persistence scope. Independent of principal; never inferred from it. Narrow-only at agent → session → run (see [Ownership scope](#ownership-scope)). |
 
@@ -44,6 +45,13 @@ without `effects`, or an unknown tool stays serial. See [tools.md](tools.md) "Pa
 `timeoutMs` applies too: the smaller wins. An expired call settles with `error.code: "tool_timeout"`; the
 run continues. Abort and the wall limit also end a running call (`tool_aborted`). See [tools.md](tools.md)
 "Interruption and timeouts".
+
+`tools.budgets` limits the calls of one tool in one run, for example
+`tools: { budgets: { web_search: { maxCallsPerRun: 5 } } }`. A run can only lower the agent's value or the
+tool's own `maxCallsPerRun`. A call over the budget is blocked with `tool_budget_exhausted` and the run goes
+on. An unknown name rejects the run in `RunOptions`; in `AgentConfig` it is ignored and reported by the event
+`tool_budget.unknown`. One `budgets` object holds at most 1,024 names of 1 to 256 characters. See
+[Call budgets](tools.md#call-budgets).
 
 Every configured skill is active (roadmap §2.3 has no per-run skill narrowing). Progressive
 disclosure renders a name+description catalog and registers `load_skill`; `eager` renders every
@@ -104,6 +112,21 @@ child run too. The ancestor's own `chargeTo` applies in turn, so a tree is charg
   sessions must leave `child_run` out, or child turns count twice; a per-session total that should include its
   children adds it.
 
+### Tracing a run
+
+`RunOptions.traceId` is an optional host-supplied trace id: 1–128 printable ASCII characters. Anything else fails the
+run before any event with `AgentConfigError` (`code: "invalid_trace_id"`). Absent, the kernel generates a W3C-shaped
+32 lowercase hex id (not all zeros). A child run started with `chargeTo` and no `traceId` inherits its active
+ancestor run's trace id; a suspended or checkpointed run keeps its stored trace id on `resume`/`continue` unless the
+caller passes a new one.
+
+The trace id rides `run.started.traceId`, `RunResult.traceId`, the public run state, and every `RunRecord`,
+`AgentEventRecord`, `ToolCallRecord` and `UsageRecord` the run writes. SQLite and PostgreSQL store it in a nullable
+`trace_id` column on all four ledger tables (with a `(tenant_id, trace_id)` index on `prism_runs`), so
+`store.queryRuns({ traceId })` filters runs. With observability, a W3C-shaped trace id is the OpenTelemetry run
+span's trace id; any other trace id is exported as the `prism.trace_id` attribute instead. The delegate package
+passes nothing new: its child's `chargeTo` inherits the trace id.
+
 ### Limits
 
 `AgentConfig.limits` sets each policy axis and `RunOptions.limits` narrows it (`min`); a run may also set
@@ -122,16 +145,28 @@ An axis neither layer sets takes its default (`DEFAULT_RUN_LIMITS`). `null` disa
 | `maxRepeatedToolRounds` | 5 | breach: a stalled run (see below) |
 | `maxWallTimeMs` | 900,000 (15 min) | breach; the run is aborted |
 | `maxInputTokens`, `maxOutputTokens`, `maxTotalTokens` | none (`null`) | breach |
-| `maxCost` | none | breach |
+| `maxCost` | none | breach; usage without a price also breaches unless `unpriced: "warn"` (see below) |
 | `maxRequestBytes`, `maxResponseBytes` | 8 MiB (at most `ceilings.maxRequestBytes` / `maxResponseBytes`, 64 MiB; cannot be `null`) | breach |
 | `maxRunStateBytes` | 256 KiB (at most `ceilings.runStateBytes`, 1 MiB; cannot be `null`) | the suspension or `run_checkpoint` save fails |
 | `maxContinuations` | 3 | clean stop: `hook_limit` |
 | `maxToolTimeMs` | none | the call settles with `tool_timeout` |
+| `maxHookTimeMs` | none | the handler counts as a throw with `ERR_PRISM_HOOK_TIMEOUT`; `tool.call` denies (see [hooks](hooks.md#time-limits-and-aborts)) |
+| `maxToolResultBytes` | 524,288 (512 KiB), at least 4,096 | the result is cut and the call stays a success (see [Result size](tools.md#result-size)) |
 
 `maxToolRounds` sits one below `maxTurns`, so a model that never stops calling tools ends with the clean
-stop rather than a breach. The token axes are off by default: `inputTokens` includes cache reads, so a
+stop rather than a breach. An abort and `maxWallTimeMs` also end a run that waits on a provider, a hook or a
+compactor that ignores its signal; hooks that record a call that already ran share one more second.
+
+The token axes are off by default: `inputTokens` includes cache reads, so a
 cumulative input cap grows with the number of turns rather than with spend. Bound spend with `maxCost`
 or a token axis.
+
+`maxCost` is `{ amount, currency, unpriced? }`. Usage is priced by default ([Models](models.md#pricing)). When a model has
+no price, the cap cannot count its spend. `unpriced: "fail"` (default) then breaches the cap. `unpriced: "warn"` counts
+the tokens, adds no cost, lets the run go on, and emits one `usage.unpriced` `package.event` per model per run. The cost
+in `RunResult.usage` is then only the priced part. `"warn"` covers only usage the provider reported: estimated usage,
+missing usage, and a cost in another currency still breach. When the agent and the run both set `maxCost`, the run can
+change `"warn"` to `"fail"`, but not the reverse.
 
 `maxRepeatedToolRounds` is the stall axis. A tool round repeats when its set of `(name, argHash, resultHash)`
 equals one of the run's previous 8 rounds. The run fails when that many repeated rounds come in a row, so a
@@ -144,7 +179,7 @@ keeps the count. Cost: one canonical serialization and one SHA-256 per tool resu
 
 The defaults bound one run, not a session. To bound spend, tokens, runs, or wall-clock time across all runs of a session, set `AgentConfig.sessionLimits` or `SessionOptions.limits`:
 
-- `maxCost`: `{ amount, currency } | null`
+- `maxCost`: `{ amount, currency, unpriced? } | null`. `unpriced` works as in run limits, and the two rules are independent: a run's `"warn"` does not relax a session's `"fail"`
 - `maxTotalTokens`: `number | null`
 - `maxRuns`: `number | null`
 - `deadline`: ISO 8601 instant string | `null`
@@ -176,6 +211,12 @@ fails closed, and the error names the ceiling, never the value.
 | `branchReadPages` | 64 | pages a paged branch read follows; past it the read throws `SessionBranchReadLimitError` (`code: "branch_read_limit"`) instead of returning a short branch |
 | `toolConcurrency` | 16 | `tools.concurrency` at either layer |
 | `askPreviewChars` | 32,768 | characters of the redacted argument preview in a kernel `host.ui` confirm; a longer call is not prompted and suspends (or is denied under `approvals: "deny"`) |
+| `storedToolResultBytes` | 32 MiB | JSON bytes of one tool result the session store keeps whole when `limits.maxToolResultBytes` cuts it; a larger one is only cut |
+
+Each cut tool result writes one stored result, a row or a file, when the store has the `toolResults` capability. So
+does a durable result that fits the cap but not the effect store (64 KiB by default). The default memory store keeps
+them in process memory until their session is deleted, and every page of `read_tool_result` reads the whole stored
+result. In a long-lived process that produces large results, use a durable store or delete sessions.
 
 ```ts
 createAgent({ model, ceilings: { maxResponseBytes: 128 * 1024 * 1024, runStateBytes: 4 * 1024 * 1024 }, limits: { maxResponseBytes: 100 * 1024 * 1024 } });
@@ -190,7 +231,10 @@ class and where to set it is listed in [limits.md](limits.md).
 cap, so a turn that breaches `maxOutputTokens`, `maxTotalTokens` or `maxCost` has already shown its deltas
 when `turn.completed {error}` and `run.failed` arrive. Set `bufferOutput: true` when no output of a
 breaching turn may reach a subscriber; the trade is no streaming. See [events.md](events.md) "Delivery
-under caps".
+under caps". `bufferOutput` is a cap on spending, not a content check: it releases the deltas before
+`model.response` runs. To check streamed text before a subscriber sees it, set
+`streaming: { mode: "holdback" }` in `@arnilo/prism-extensions/guardrail-packs`, or render from
+`message.completed`.
 
 The kernel owns no context-engineering stage. Input budgeting, tool-result folding, tool search, and
 the attention compiler are one package, `@arnilo/prism-extensions/context-engineering`, which registers a single
@@ -293,6 +337,15 @@ the run fails, and no tip conflict is recorded. Appends at different parents wit
 run's linear appends never collide. The ledger correlates run records by the key. The memory and JSONL stores
 remember the newest 4,096 keys.
 
+`SessionAppendOptions.signal` lets a caller stop an append that has not been written yet. The store checks the
+signal before the write and rejects with its reason. Once the write is sent, it finishes and the signal is
+ignored, so a rejection with that reason means nothing was written. No bundled store retries an append.
+`storeConformance` checks this in its `append-signal` leg. A session passes a signal for four entries only:
+the model change of a run with its own `model`, steered input, the compaction entry, and the claim `resume()`
+makes. An abort before the claim leaves the suspension resumable. All other entries are written even after an
+abort, because losing them would lose work: the run's own input, tool results, answers to calls that never
+ran, suspensions, turn checkpoints, package state and session limits.
+
 ### Ownership scope
 
 `AgentConfig.ownership` (`tenantId`, `accountId`, `userId`) scopes the sessions an agent may read and
@@ -308,7 +361,7 @@ write. It is narrow-only at three levels, one field at a time:
 The effective scope stamps every entry the session writes, so a resume by id fails closed across scopes.
 Opening an existing session checks the whole branch against the session's effective scope, and every run and
 resume re-checks the branch against the run's effective scope before the first write — a branch with any
-entry outside it is `SessionNotFoundError` and writes nothing. `agent.sessions.list/get/delete/search`
+entry outside it is `SessionNotFoundError` and writes nothing. `agent.sessions.list/get/delete/search/pending`
 apply the agent's scope to a query the same way, except a conflicting query field keeps the agent's value
 instead of throwing: a filter is not an identity claim.
 
@@ -516,10 +569,17 @@ ownership scope and never widens it. SQL stores answer a filtered list with an i
 and JSONL stores use the same capped linear scan as before. A session opened without links lists with the
 fields absent.
 
+`SessionListQuery.suspended: true` filters the list to sessions whose branch tip is a pending
+suspension (skipping trailing `package_state` entries); such summaries carry `SessionSummary.suspended: true`.
+A store serves that filter only when it declares `SessionStore.listSuspended`; a store without it fails
+closed with `UnsupportedStoreCapabilityError("listSuspended")` (no scan fallback). The memory, SQLite and
+Postgres stores declare it and maintain the tip marker; JSONL has no persisted session index and does not.
+
 `createSessionIndex(store, { ownership? })` returns the same `SessionIndex` over a bare store, with no
-`Agent`, so a host can list and search sessions across agents. Ownership is enforced exactly as
+`Agent`, so a host can list, search and read pending decisions across agents. Ownership is enforced exactly as
 `agent.sessions` enforces it, and a store without a capability rejects with
-`UnsupportedStoreCapabilityError`. `storeConformance` runs a `session-links` leg against every store. Entry kinds are `message`, `event`, `summary`, `metadata`, `model_change`, `label`, `custom`, `compaction`, `suspended_run`, `run_checkpoint` (a turn checkpoint, see [Turn checkpoints](#turn-checkpoints-durability)), `session_limits` (persisted session-budget counters), `package_state`, and `external_state` (a driver loop's archive, see [loop.md](loop.md)); `storeConformance` runs an `external-state`, a `run-checkpoint`, and a `session-limits` leg. A store keeps an entry of a kind it does not know and returns it unchanged (the `unknown-entry-kind` leg); the session ignores it when it rebuilds messages ([compatibility.md](compatibility.md)).
+`UnsupportedStoreCapabilityError`. `storeConformance` runs a `session-links` leg and a `list-suspended` leg
+against the capabilities the store declares. Entry kinds are `message`, `event`, `summary`, `metadata`, `model_change`, `label`, `custom`, `compaction`, `suspended_run`, `run_checkpoint` (a turn checkpoint, see [Turn checkpoints](#turn-checkpoints-durability)), `session_limits` (persisted session-budget counters), `package_state`, and `external_state` (a driver loop's archive, see [loop.md](loop.md)); `storeConformance` runs an `external-state`, a `run-checkpoint`, and a `session-limits` leg. A store keeps an entry of a kind it does not know and returns it unchanged (the `unknown-entry-kind` leg); the session ignores it when it rebuilds messages ([compatibility.md](compatibility.md)).
 
 ### `agent.sessions`
 
@@ -528,17 +588,58 @@ scope. A caller-supplied scope on a query can narrow it, never widen it.
 
 | Call | Store capability | Notes |
 | --- | --- | --- |
-| `list({ limit?, cursor?, order? })` | `listSessions` | A page of `SessionSummary` (`sessionId`, `leafId`, `createdAt`, `updatedAt`, `messageCount`, `title?`). It never loads entries or a transcript. |
+| `list({ limit?, cursor?, order?, suspended? })` | `listSessions`; `listSuspended` when `suspended: true` | A page of `SessionSummary` (`sessionId`, `leafId`, `createdAt`, `updatedAt`, `messageCount`, `title?`, `suspended?`). It never loads entries or a transcript. With `suspended: true`, only sessions whose tip is a pending suspension. |
 | `get(id)` | none (the baseline `list`) | The summary, or `undefined` when absent or outside the scope. |
 | `delete(id)` | `deleteSession` | Rejects with `SessionNotFoundError` when absent **or outside the scope**, the same answer for both. The SQLite and Postgres stores reject a session under a legal hold with `PersistenceLifecycleError` `ERR_PRISM_SESSION_HELD` and delete nothing. |
 | `search(query)` | `searchSessions` | The store's search; the memory and JSONL stores implement it as a capped linear scan. |
+| `pending(id)` | none (baseline `list` or `readBranchPath`) | The branch tip's `PendingDecision[]` through the kernel's `pendingSuspensionOf` rule, or `[]` when not suspended. Rejects with `SessionNotFoundError` when absent or outside the scope; reads one branch, never a scan. |
 
 A store that lacks a capability fails the call with `UnsupportedStoreCapabilityError`
-(`code: "unsupported_store_capability"`, `capability` names the method). There is no fallback that scans every
-session: on a database store that would be a hidden cost. The kernel memory store implements all of
-`listSessions`, `deleteSession` and `searchSessions`. The JSONL, SQLite, Postgres and NATS stores and Prism
-Code's store do not yet. The type formerly named
+(`code: "unsupported_store_capability"`, `capability` names the method or declared capability). There is no
+fallback that scans every session: on a database store that would be a hidden cost. The memory, JSONL, SQLite
+and Postgres stores implement `listSessions`, `deleteSession` and `searchSessions`; the memory, SQLite and
+Postgres stores declare `listSuspended`. The type formerly named
 `SessionIndex` (the adapter search seam) is now `SessionSearchIndex`, since `SessionIndex` names this surface.
+
+### Moving sessions between stores
+
+Three store-generic kernel functions move sessions without re-stamping them:
+
+```ts
+import { copySessions, exportSession, importSession } from "@arnilo/prism";
+
+const entries = exportSession(source, sessionId, { ownership });
+await importSession(target, entries, { ownership, onExisting: "fail" });
+const report = await copySessions({ from: source, to: target, ownership, onExisting: "skip" });
+```
+
+- `exportSession(store, id, { ownership? })` returns an `AsyncIterable<SessionEntry>` in append order. A missing
+  session, or one whose entries are not wholly inside `ownership`, is `SessionNotFoundError` (nothing is yielded).
+- `importSession(store, entries, { ownership?, onExisting: "fail" | "skip" })` validates that the stream is one
+  session, has no duplicate ids, and every `parentId` is an earlier entry of the batch; every entry must carry
+  `ownership` (entries are never restamped). The target must hold no entry of that session: `"fail"` throws
+  `SessionImportError` with `code: "session_exists"`; `"skip"` returns `"skipped"`; a successful import returns
+  `"imported"`. With `SessionStore.appendMany` the whole batch is validated and written atomically (all or nothing).
+  Without it, entries stream through `append` in order; a failure after the first write throws `SessionImportError`
+  with `code: "partial_write"` and `lastWrittenId` set to the last entry persisted. The target-absence check is
+  performed before the first write and is not an atomic session-create reservation (a concurrent writer can still
+  race a store without a create guard).
+- `copySessions({ from, to, ids?, ownership?, onExisting, onProgress? })` copies the given ids, or pages through
+  every id `from.listSessions` returns (requiring that capability; an ownership query filters the source). It
+  returns `{ copied, skipped, failed: [{ id, error }] }` (counts plus per-session failures), calls `onProgress`
+  with `{ id, status: "copied" | "skipped" | "failed", error? }`, and continues after one session fails.
+  Ownership is checked on export and import; ids, parent ids, timestamps, entry kinds, data and metadata are kept
+  as stored, so a copied session resumes (including a pending `suspended_run`).
+- `copySessions` also copies the stored tool results that the copied messages name, when both stores have the
+  `toolResults` capability. If that fails, the session is removed from the target when it has `deleteSession`, and is
+  listed in `failed`.
+- `exportSession` and `importSession` move session entries only. A stored tool result (`metadata.resultRef`) does not
+  travel with them, so its ref answers `tool_result_not_found` in the target.
+- Run-ledger rows (`prism_runs`, `prism_agent_events`, `prism_tool_calls`, `prism_usage`) are not part
+  of a session export; tenant ledger export is a separate ledger contract.
+  Store-private idempotency keys and linear-tip flags are not exported. `examples/migrate-sessions.ts` copies a
+  JSONL directory into SQLite, skips `.jsonl.torn`/`.idempotency.json` sidecars, reports per-line parse errors,
+  and resumes a migrated session on the mock provider.
 
 ### `agent.models`
 
@@ -578,11 +679,11 @@ it from `inspect().statusNotes`.
 | `steer(input, options?)` | Queues user text into the active run. Fails closed with no active run, or when the queue passes `DEFAULT_MAX_PENDING_STEERS` messages or `DEFAULT_MAX_PENDING_STEER_BYTES` bytes. `{ softInterrupt: true }` aborts the in-flight provider stream, then continues the same run. |
 | `abort(reason?)` | Aborts the active run. |
 | `messages()` | The stored messages of the current branch, after `message.append`. It is never the `context.build` draft a provider saw. It reads the branch snapshot cache, so a warm session adds no store read, and it returns a copy. |
-| `fork({ at? })` | Copies the branch that ends at entry `at` (default: the current leaf) into a **new** session and resolves that session opened. Package state comes with it, because it is entries on the branch; a pending `suspended_run` entry does not, since that run belongs to the original. The original is untouched. `at` outside the session's own tree rejects. |
+| `fork({ at? })` | Copies the branch that ends at entry `at` (default: the current leaf) into a **new** session and resolves that session opened. Package state comes with it, because it is entries on the branch; a pending `suspended_run` entry does not, since that run belongs to the original. Stored tool results that the copied messages name are copied too. The original is untouched. `at` outside the session's own tree rejects. |
 | `compact(options?)` | Compacts the branch now. |
 | `resume(decisions, options?)` | Continues this session's suspended run and yields its events. See [RunResult and session.resume](#runresult-and-sessionresume). |
 | `continue(options?)` / `continueStream(options?)` | Starts a run with no new input on a branch that stopped partway (a crash, a provider failure, a limit, an abort). See [Continuing a run](#continuing-a-run). |
-| `limits()` | Returns `{ limits, counters, remaining, exhausted, breach? }` for the session's cross-run budget. |
+| `limits()` | Returns `{ limits, counters, remaining, exhausted, breach?, toolBudgets? }` for the session's cross-run budget; `toolBudgets` is present only while a run with tool budgets is live. |
 | `close()` | Aborts and awaits a live run (`session_closed`), settles background tasks, closes children and subscribers; after it starts, new work throws `SessionClosedError`. A second call awaits the first. See [A closed handle](#a-closed-handle). |
 | `[Symbol.asyncDispose]()` | Calls `close()`, so `await using session = await agent.session()` closes the handle at scope end. See [Session lifetime](#session-lifetime). |
 
@@ -625,7 +726,8 @@ session, an invalid option).
 | `messages` | The messages this run appended to the branch, as stored (after `message.append`). |
 | `usage?`, `error?` | Aggregate usage; the redacted error of a failed run. `error.owner` and `error.hook` name the handler when a hook threw. |
 | `limit?`, `attribution?`, `abortReason?` | Kernel extras kept for hosts: the breached ceiling and its attribution; the abort reason. |
-| `sessionId`, `runId`, `leafId?`, `text`, `content`, `message?` | Kernel extras kept for hosts: ids, and the final assistant message. |
+| `toolBudgets?` | `{ name, used, max }` per tool with a [call budget](tools.md#call-budgets); absent when the run had none. |
+| `sessionId`, `runId`, `traceId?`, `leafId?`, `text`, `content`, `message?` | Kernel extras kept for hosts: ids (including the run's trace id), and the final assistant message. |
 | `output?`, `outputError?` | Only when the run asked for `providerOptions.structuredOutput` and succeeded (`completed` or `stopped`). The final reply's text, with one surrounding fenced code block tolerated, is parsed as JSON and checked against the schema in the tolerant mode that tool arguments use (keywords outside the kernel subset are ignored). A passing reply sets `output`. Otherwise `outputError` is `{ code: "invalid_json" \| "schema_mismatch", errors: [{ path, message }] }`, at most 8 entries, naming JSON pointer paths and expected shapes, never reply content. `status` and `text` are unchanged either way. |
 
 The statuses replace the 0.12 `succeeded | failed | aborted | suspended | denied`: a bare `succeeded` is
@@ -655,7 +757,7 @@ as `bounds` when the agent raises its ceilings. The protocol hosts read it throu
 `@arnilo/prism-hosts/kit`'s `pendingFromSuspension`, so a suspension survives a restart.
 
 `session.resume(decisions, options?)` returns the event stream. It first yields `decision.resolved` (one
-event listing every decision, keyed by tool call id), then the resumed run from
+event listing every decision, keyed by tool call id, without the allows that only checked a held call again), then the resumed run from
 `run.started { resumed: true }`. It fails closed, before any event or tool call, with:
 
 - no pending suspension on the branch. A suspension is pending only while its entry is the branch tip, so
@@ -673,8 +775,9 @@ event listing every decision, keyed by tool call id), then the resumed run from
   `deadlineAt` that does not parse, is `AgentRunStateError`. Opening the session already parses its pending
   suspension, so the open fails the same way. No claim is written, and a handle refused this way still takes new runs.
 
-A resumed run's `wallTimeMs` counter continues from the stored value; the stored `deadlineAt` still decides
-when the wall limit breaches.
+A resumed run's `wallTimeMs` counter continues from the stored value. The time a run is suspended does not count
+for `maxWallTimeMs`: the resume moves the stored `deadlineAt` by it, so the run has the time that was left when it
+suspended. `sessionLimits.deadline` is a fixed moment and is not moved.
 
 Every resumed call is re-gated: `tool.call` runs again on the arguments that will execute (including a
 `modifiedArguments` rewrite), then `tool.execute` and `tool.result`, then the transcript append — the same
@@ -682,6 +785,11 @@ pipeline a fresh turn uses, so a `deny` on the final arguments holds and the too
 that answered an `ask` satisfies it again only for exactly the call it approved (tool name and arguments);
 a gate that rewrites the call to different arguments is staged as a new pending decision and the run
 suspends rather than prompting a host that already answered.
+
+A pending decision with `heldBy` belongs to the packages it names. `resume` still needs a decision for it: an
+allow checks again and never releases it, a reject denies the call. Show who holds it and offer "check again",
+not "approve", and do not resume in a loop: a call that is still held suspends the run again. See
+[Holding a call](hooks.md#holding-a-call).
 
 An `allow_once` (or `reject_once`) answers its pending call once. It matches the replayed call, and the
 gate's rewrite of it, until that call is dispatched; an external-agent driver spends it when the vendor's
@@ -766,7 +874,8 @@ Before the first turn, each tool call at the tip with no result gets one, append
 | Effect record of the call (from `AgentConfig.effectStore`, by the run that issued it) | Result |
 | --- | --- |
 | none, no effect store, or no ownership scope | `tool_call_interrupted` |
-| `completed` with a stored result | that result |
+| `completed` with a result in the effect store or the session store | that result, cut to `limits.maxToolResultBytes` |
+| `completed` without one | `tool_call_outcome_unknown` |
 | `dispatched` (moved to `unknown`) or `unknown` | `tool_call_outcome_unknown`: the tool ran but its outcome was never recorded; verify before repeating |
 | `failed_retryable` / `failed_terminal` | the stored failure code |
 
@@ -790,8 +899,8 @@ Cost: one branch read, plus one append per unanswered call.
 const agent = await createAgent({ model, durability: "turn" });
 ```
 
-A checkpoint is a running `StoredAgentRunState` that holds the run id, the counters, `deadlineAt`, the
-run's tool grant, and the loop's name, revision and snapshot. It holds no messages, input, pending calls,
+A checkpoint is a running `StoredAgentRunState` that holds the run id, the counters, the tool budgets, `deadlineAt`,
+the run's tool grant, and the loop's name, revision and snapshot. It holds no messages, input, pending calls,
 decisions or skill bodies. It is redacted and capped at 256 KiB like a suspension; a larger one (in
 practice a large loop snapshot) fails the run before its next turn, as does a failed checkpoint append.
 A round that staged an approval writes the `suspended_run` entry instead.
@@ -822,7 +931,7 @@ edits, the nearest known key (`AgentConfig has unknown key "tool"; did you mean 
 key of the wrong shape throws a `TypeError` naming the key and the expected shape
 (`AgentConfig.tools must be an object ({ add?: ToolDefinition[], … }); received an array`). Every
 `tools.add` entry needs a string `name` and a function `execute`, and every `skills.add` entry a string
-`name`. `limits`, `usageEstimation`, `tools.concurrency`, `retry`, and `compaction.trigger` are checked
+`name`. `limits`, `models`, `usageEstimation`, `tools.concurrency`, `retry`, and `compaction.trigger` are checked
 here too, not first at a run or a close. The nested `tools`, `skills`, `disable`, and `limits` objects
 reject unknown keys as well. A key whose value is `undefined` is ignored.
 
@@ -888,8 +997,8 @@ Pinned member names:
 | `Agent` | `id`, `config`, `commands`, `tools`, `skills`, `sessions`, `models`, `session`, `reload`, `subscribe`, `dispose`, `inspect` |
 | `AgentInspection` | `packages`, `tools`, `skills`, `commands`, `hooks`, `slots`, `store`, `disabled`, `statusNotes`, `sessions` |
 | `Session` | `id`, `run`, `stream`, `steer`, `abort`, `resume`, `continue`, `continueStream`, `messages`, `fork`, `compact`, `limits`, `close`, plus the kernel members `leafId`, `entries`, `checkout`, `contextMeter`, `subscribe`, `getLoadedSkillNames`, `restoreLoadedSkills`, and `[Symbol.asyncDispose]` |
-| `RunResult` | `sessionId`, `runId`, `status`, `leafId`, `text`, `content`, `message`, `messages`, `usage`, `limit`, `attribution`, `error`, `abortReason`, `stopReason`, `stopDetail`, `pending`, `runState`, `output`, `outputError` |
-| `RunOptions` | the per-run overrides (`signal`, `model`, `limits`, `metadata`, `tools`, `principal`, `skills`, `chargeTo`, …); the test lists all 25 |
+| `RunResult` | `sessionId`, `runId`, `traceId`, `status`, `leafId`, `text`, `content`, `message`, `messages`, `usage`, `limit`, `attribution`, `toolBudgets`, `error`, `abortReason`, `stopReason`, `stopDetail`, `pending`, `runState`, `output`, `outputError` |
+| `RunOptions` | the per-run overrides (`signal`, `model`, `limits`, `metadata`, `traceId`, `tools`, `principal`, `skills`, `chargeTo`, …); the test lists all 26 |
 | `HostUi` | `request` |
 | `HostPort` | `ui`, `log` |
 

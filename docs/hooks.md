@@ -30,10 +30,12 @@ Register with `AgentConfig.hooks` (host hooks) or through the package API. Each 
 | `priority` | `number` | `0` | Higher runs first. Ties run in registration (load) order. |
 | `id` | `string` | none | Optional suffix; the full id is `<owner>:<hook>[#<id>]`. |
 | `onError` | `"ignore"` | none | Transform hooks only: a throw emits `hook.error` and keeps the current value. |
+| `timeoutMs` | `number` | none | Longest one call of the handler may take inside a run, in ms. The smaller of this and `limits.maxHookTimeMs` applies. See [Time limits and aborts](#time-limits-and-aborts). |
 
 The owner is set by the kernel (host or package name); a handler cannot choose it. Registering an
 unknown hook name, a duplicate id (same owner, hook, and `id`), a non-function handler, a
-non-finite priority, or `onError` on a non-transform hook fails closed.
+non-finite priority, a `timeoutMs` that is not a positive safe integer, or `onError` on a non-transform hook
+fails closed.
 
 ### `context.session`
 
@@ -63,7 +65,7 @@ owner's name.
 
 - Two owners may use the same `id` suffix. Under one owner and hook, an explicit `id` is unique.
   Registrations without an `id` may repeat and share one id.
-- `HookError.owner`, the `tool.call` deny text (`<owner>:<hook>: <message>`), and `hook.error` events
+- `HookError.owner`, the `tool.call` deny text (`<owner>:tool.call failed` or `<owner>:tool.call timed out`), and `hook.error` events
   name the registering owner.
 - `registrations()` lists `{ id, owner, name, kind, priority }` in execution order per hook: priority
   descending, then registration order.
@@ -86,7 +88,7 @@ Catalog (roadmap §2.4). `payload → result` is the handler's value; the error 
 | `model.request` | transform | request → request | ordered; throw fails closed. Also fires for a package's `models.client(...).generate` call, where `request.origin` is `{ kind: "package", package }` |
 | `model.call` | around | request, `next` → event stream | nested by priority; throw fails the operation. Also fires for package calls (`request.origin` names the package). `context.sessionId` and `context.runId` are set. `context.call(request)` is present on this hook only: it streams a request to ANY model's provider with no hooks and no metering, so a handler that picks another model (a router) does not re-enter itself; the enclosing call accounts for it |
 | `model.response` | transform | assistant message → message | ordered; throw fails closed |
-| `tool.call` | decide | call → allow / deny / ask / rewrite / respond | deny wins; a rewrite is applied and the gate runs again on the final arguments (see below); throw is a deny with the fixed reason `<owner>:tool.call failed`, and the error goes to a `hook.error` event, never to the model or the transcript |
+| `tool.call` | decide | call → allow / deny / hold / ask / rewrite / respond | deny wins; a rewrite is applied and the gate runs again on the final arguments (see below); then `hold`, `ask`, `respond`; throw is a deny with the fixed reason `<owner>:tool.call failed` (a timeout: `<owner>:tool.call timed out`), and the error goes to a `hook.error` event, never to the model or the transcript |
 | `tool.execute` | around | call, `next` → tool result | nested by priority; throw fails the operation |
 | `tool.result` | transform | result → result | ordered; throw fails closed |
 | `message.append` | transform | message → message | ordered; throw fails closed |
@@ -108,10 +110,47 @@ A `tool.call` `{ ask }` ends one of two ways. With a `HostUi` present and an int
 written through the `store` slot, and the host continues it with `session.resume(decisions)`, in the same
 process or a new one. See [agent.md](agent.md#runresult-and-sessionresume).
 
+### Holding a call
+
+`{ hold: reason }` keeps a call pending until the package that holds it stops. Use it when the decision is made
+somewhere else, such as an approval by two people. An `ask` is not enough there: one host answer releases it.
+
+```ts
+prism.hooks.on("tool.call", (call) => (quorumMet(call) ? undefined : { hold: "waiting for 2 approvals from lead" }));
+```
+
+- The host is never prompted inline for a held call. The run suspends, also with an interactive `HostUi`.
+- The pending decision carries `heldBy`: the names of every package that holds the call (`"host"` for a host
+  hook). The kernel sets it from the hook's registration; a handler cannot set it.
+- **No host answer releases a hold.** `session.resume` with `allow_once` or `allow_for_run` only checks again:
+  `tool.call` fires for the call, and a call that is still held suspends the run again under a new
+  `approvalId`. An allow on a held call is not remembered for the run, and an earlier `allow_for_run` does not
+  apply to it. `reject_once` and `reject_for_run` deny the call.
+- When nothing holds the call any more, the resumed call follows the normal rules. If another handler asks, the
+  resumed allow does not answer it: the host is asked, or the run suspends again with that ask. While a call is
+  held, the pending decision shows only the hold.
+- With `RunOptions.approvals: "deny"` the call is denied. An external agent whose loop cannot resume gets
+  `non_interactive`.
+- An allow that was only a check is not announced in `decision.resolved`.
+- A check of a held call that leaves every waiting call pending does not count as a tool round (`limits.maxToolRounds`), and the
+  time a run is suspended does not count for `limits.maxWallTimeMs`. A session deadline (`sessionLimits.deadline`)
+  is a fixed moment and keeps running.
+- Resume with an allow only for the calls you mean to check or approve: the same batch may hold a plain ask of
+  another handler (a decision without `heldBy`), and an allow approves that one.
+
+The handler runs again on every check, and more than once for one call. Decide there, and record "this
+approval is used" in `tool.execute`. A held tool with an elicitation is shown as a plain `tool_approval`; its
+question is asked after the hold ends.
+
+To bind an approval to the exact arguments, compare `toolEffectArgumentsHash(payload.args)` (from
+`@arnilo/prism`) with the digest the approvers saw. It is the value of `PendingDecision.scope.argumentsHash`. A
+suspended call is stored redacted, so a call whose arguments contain a known secret has another digest after
+the resume and needs a new approval.
+
 A `tool.call` decision is evaluated in at most two rounds per call. Round 1 collects every handler's
 decision: any `deny` wins, and if one or more handlers returned `rewrite`, the merged rewrite becomes the
-call's arguments and round 1's `ask`/`respond` is discarded. Round 2 runs the gate again on those arguments,
-and its `deny`, `ask`, or `respond` applies to the call that executes. A round-2 `rewrite` that changes the
+call's arguments and round 1's `hold`/`ask`/`respond` is discarded. Round 2 runs the gate again on those arguments,
+and its `deny`, `hold`, `ask`, or `respond` applies to the call that executes. A round-2 `rewrite` that changes the
 arguments again denies with `rewrite_unstable`; two round-1 rewrites that set one key to different values
 deny with `rewrite_conflict`. A rewrite equal to the round's input is dropped, so an `ask` on
 already-rewritten arguments is not hidden. The payload `args` is a deep-frozen copy per round, so an
@@ -135,6 +174,47 @@ cannot feed itself `hook.error` forever.
 The catalog is the 23 names in [events.md](./events.md) — nothing else is legal, and
 `src/hooks/catalog.ts` is keyed by the event union so a new event type fails to compile until it
 is listed there too.
+
+### Time limits and aborts
+
+A handler cannot hold a run. An abort (`session.abort()`, `RunOptions.signal`, `limits.maxWallTimeMs` or another run
+limit, `session.close()`, `agent.dispose()`) ends the dispatch the run waits on, also when the handler ignores
+`context.signal`. This needs no configuration, and no `onError` or deny rule applies to it: the run ends with the
+abort's own reason. Tool calls that were waiting at a `tool.call` gate are answered and never run.
+
+A time limit is off by default. Set `limits.maxHookTimeMs` for every handler, or `timeoutMs` on one registration;
+the smaller applies. A run's `limits` can only lower the agent's value. A handler that takes longer counts as a throw
+with `HookError` code `ERR_PRISM_HOOK_TIMEOUT`:
+
+| Hook | On timeout |
+| --- | --- |
+| observe | a `hook.error` event; the run continues (a `hook.error` observer's own timeout is dropped) |
+| transform with `onError: "ignore"` | a `hook.error` event; the current value is kept |
+| other transforms, `around`, and decide hooks other than `tool.call` | the run fails with the `HookError`, which names the owner and the hook |
+| `tool.call` | deny with `<owner>:tool.call timed out`, and a `hook.error` event |
+
+```ts
+prism.hooks.on("tool.call", checkPolicy, { id: "policy", timeoutMs: 2_000 });
+const agent = await createAgent({ model, limits: { maxHookTimeMs: 10_000 } });
+```
+
+- For an `around` hook the clock stops while `next()` runs, so a slow tool or an inner handler is not charged to the
+  handler that wraps it. Other work the handler does while its `next()` is pending is not charged either.
+- For `model.call` the limit covers the time until the handler returns its stream. The time between stream events is
+  bounded by the abort and the wall limit.
+- `run.input` at the start of a run, `message.append`, `tool.execute`, and `tool.result` record what already happened,
+  so an abort does not cut them at once. They share one second after the abort, once per run, and their
+  `context.signal` aborts when it is over. One that starts later still runs: such calls share one more second, and
+  after that each has about 10 ms, enough for a handler that does not wait for anything. A result that a tool already returned therefore still passes
+  `tool.result` and reaches the transcript.
+- A package's own model call (`models.client(...).generate`) is not part of the run's wait. Its `model.request` and
+  `model.call` handlers end with the signal the package passed in the request, not with the run; without one, no abort
+  ends them. The time limit still applies when the call names a session with a live run.
+- A handler that lost its race keeps running; the kernel cannot stop it. Its late result is dropped, and a late
+  `next()` throws, so an abandoned handler never starts the tool or the model call. A timeout alone does not abort
+  `context.signal`.
+- A handler that blocks the thread cannot be interrupted by a timer or an abort.
+- Outside a run (package setup, `session.opened`, `agent.inspect()`) there is no time limit.
 
 ### Session, status, and background events
 
@@ -192,9 +272,12 @@ const agent = await createAgent({
 - `RunController.emit(name, data)` and `HookContext.emit(name, data)` emit a `package.event` and nothing else. The
   loop's emit is owned by the loop slot's owner; a hook's emit is owned by its registering package. A catalog event
   name throws `emit_reserved_name`. The bus emits `hook.error`. Both are observe hooks.
-- `HookContext.signal` is the run's abort signal on the hooks dispatched inside a run: `run.input`, `tool.call`,
-  `tool.result`, and `run.end`. A hook that does slow work (a subprocess, a network call) stops when it aborts.
-  It is absent on `session.opened` and other hooks dispatched outside a run.
+- `HookContext.signal` is an abort signal on every transform, decide, and around hook dispatched inside a run. A hook
+  that does slow work (a subprocess, a network call) stops when it aborts. It aborts with the run, except on the four
+  hooks that get a second after an abort (see [Time limits and aborts](#time-limits-and-aborts)); on `model.call` it
+  also aborts when a soft-interrupt steer or a failure ends the turn. For a package's own model call it is the signal of
+  that call. It is absent on observe hooks and on hooks
+  dispatched outside a run.
 - The catalog and slot contracts are frozen; new hooks are added to the catalog table,
   not to control flow.
 
@@ -204,6 +287,8 @@ const agent = await createAgent({
   message is replaced with `[REDACTED]` before it reaches an event or an error.
 - A throwing `transform` or `decide` handler fails closed. For `tool.call`, a throw is returned as a
   deny whose reason names the owner and hook.
+- A slow or stuck handler cannot hold a run past its abort or its wall limit, and a `tool.call` handler that times
+  out denies. One timer is armed per handler call, and only when a time limit is set.
 - Registering hooks is O(1). Handler lists sort once at first dispatch, and dispatching with zero
   handlers allocates nothing.
 
