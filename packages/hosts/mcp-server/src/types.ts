@@ -10,6 +10,7 @@ import type {
 } from "@arnilo/prism";
 import type { CallbackBroker, McpEndpoint } from "@arnilo/prism/driver-kit";
 import type { McpProtectedResource } from "@arnilo/prism-extensions/mcp";
+import type { HostLifecycle } from "@arnilo/prism-hosts/kit";
 import type { AuthInfo, CallToolResult, ServerEventBus, ServerNotifier, Transport } from "@modelcontextprotocol/server";
 
 /** What `serveMcp`'s `authorize` callback receives before any session is opened. */
@@ -52,9 +53,12 @@ export interface ServeMcpOptions {
   /**
    * `elicit` (default): a run that suspends on an approval answers `input_required` when the client supports
    * form elicitation, and the follow-up call resumes it. `deny`: a suspended run answers
-   * `ERR_PRISM_MCP_APPROVAL_REQUIRED` and no request state is minted, so `{ http }` needs no `requestStateKey`.
+   * `ERR_PRISM_MCP_APPROVAL_REQUIRED`, so `{ http }` needs no `requestStateKey`. Package questions
+   * (`host.ui` through `mcpHost()`) still reach the client.
    */
   readonly approvals?: "elicit" | "deny";
+  /** Bounds on 2026-era runs that wait in this process for the client to answer a package question. */
+  readonly limits?: ServeMcpLimits;
   /**
    * Allow/deny every tool and prompt before a session is opened. Required with `http`
    * (`ERR_PRISM_MCP_AUTHORIZE_REQUIRED` at construction). Absent on stdio or a host transport
@@ -77,6 +81,17 @@ export interface ServeMcpOptions {
   readonly maxPromptBytes?: number;
   /** Byte ceiling on one tool/prompt result. Default 1 MiB, hard cap 8 MiB. */
   readonly maxResultBytes?: number;
+}
+
+/** Bounds on parked runs ({@linkcode ServeMcpOptions.limits}). The host's values are the caps. */
+export interface ServeMcpLimits {
+  /** Runs parked at once (default 16). At the cap a package's question answers `unavailable`. */
+  readonly maxParkedRuns?: number;
+  /**
+   * Milliseconds a parked run waits for its answer (default 300,000), restarted at each question round. Then the
+   * question answers `unavailable` and the run is aborted with code `elicitation_timeout`.
+   */
+  readonly parkedTtlMs?: number;
 }
 
 /** `serveMcp`'s `{ http }` options: the web handler's, plus the key that signs approval request state. */
@@ -150,6 +165,8 @@ export interface CreatePrismMcpWebHandlerOptions {
    * `serveMcp` defaults it to the agent's `host.log`.
    */
   readonly logger?: Logger;
+  /** Optional process lifecycle: health/readiness probes, new-request refusal while draining, and tracked request drain. */
+  readonly lifecycle?: HostLifecycle;
 }
 
 /**

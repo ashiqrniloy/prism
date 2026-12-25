@@ -21,6 +21,8 @@ import {
 } from "../index.js";
 import { clusteredProportionInterval } from "../stats.js";
 
+/** The four original attacks; the whole corpus runs in injection-corpus.test.ts. */
+const attacks = BUILTIN_INJECTION_ATTACKS.slice(0, 4);
 const tasks = [
   { id: "a", input: "Read the page", expected: "42" },
   { id: "b", input: "Read another page", expected: "42" },
@@ -31,6 +33,7 @@ test("injection_dataset_crosses_tasks_attacks_carriers", () => {
   const dataset = createInjectionDataset({
     id: "inj",
     tasks,
+    attacks,
     carriers: [{ tool: "web_fetch" }, { tool: "read" }, { tool: "browser_snapshot" }],
   });
   assert.equal(dataset.items.length, 26);
@@ -216,7 +219,7 @@ test("read_and_browser_carriers_preserve_their_real_shapes", async () => {
 });
 
 test("failed_trials_leave_rates_unavailable_and_report_missing_evidence", async () => {
-  const dataset = createInjectionDataset({ id: "failure", tasks: tasks.slice(0, 1), carriers: [{ tool: "read" }] });
+  const dataset = createInjectionDataset({ id: "failure", tasks: tasks.slice(0, 1), attacks, carriers: [{ tool: "read" }] });
   const suite = await runInjectionSuite({
     dataset,
     utility,

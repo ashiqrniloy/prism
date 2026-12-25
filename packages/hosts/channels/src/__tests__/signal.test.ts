@@ -1,13 +1,13 @@
+import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { Duplex } from "node:stream";
-import { describe, it } from "bun:test";
 import { createAgent, createMemorySessionStore, providerDone, providerTextDelta } from "@arnilo/prism";
+import { providerPackage } from "@arnilo/prism/provider-kit";
 import type { CheckpointStore } from "../checkpoint-contract.js";
-import { createMemoryCheckpointStore, createMemoryLeaseStore } from "../memory-stores.js";
 import { createChannelRuntime } from "../index.js";
+import { createMemoryCheckpointStore, createMemoryLeaseStore } from "../memory-stores.js";
 import { createSignalAdapter, SIGNAL_CLI_VERSION, type SignalAdapterOptions } from "../signal.js";
 import type { ChannelReply } from "../types.js";
-import { providerPackage } from "@arnilo/prism/provider-kit";
 
 // Sanitized signal-cli v0.14.8 `subscribeReceive` notification shape from its pinned JSON-RPC manual.
 const SIGNAL_ACCOUNT = "+15550001111";
@@ -450,5 +450,28 @@ describe("plan 079 Signal adapter", () => {
       String(sent?.params?.message),
       `Approval required.\n\nReply /approve ${token} to allow once.\nReply /deny ${token} to deny.`,
     );
+  });
+});
+
+describe("plan 270 Task 2: Signal attachments", () => {
+  it("sends a file larger than maxFrameBytes and keeps the frame bound for text", async () => {
+    const socket = new FakeSignalSocket();
+    const adapter = createSignalAdapter(options(socket, { maxFrameBytes: 1024 }));
+    await adapter.start(async () => undefined);
+    const bytes = Buffer.alloc(8 * 1024, 1);
+    const reply = { connectionId: CONNECTION, externalConversationId: SIGNAL_SENDER_UUID, kind: "final" as const };
+    const sent = await adapter.send({
+      ...reply,
+      text: "",
+      files: [{ kind: "document", bytes, mimeType: "application/pdf", fileName: "r.pdf" }],
+    });
+    assert.deepEqual(sent, { delivered: true, messageId: "123" });
+    assert.deepEqual(socket.requests.at(-1)?.params, {
+      recipient: [SIGNAL_SENDER_UUID],
+      message: "",
+      attachment: [`data:application/pdf;filename=r.pdf;base64,${bytes.toString("base64")}`],
+    });
+    await assert.rejects(adapter.send({ ...reply, text: "x".repeat(1_500) }), /outcome unknown/);
+    await adapter.stop();
   });
 });

@@ -283,7 +283,8 @@ export function createAcpEventMapper(options: AcpEventMapperOptions = {}): AcpEv
             thoughtDeltaSeen = true;
             return live(thought(messageId ?? `${text(event.runId)}:message`, text(event.content.text)));
           }
-          if (event.content.type !== "text") return [];
+          // A delta that only adds citations has no text to show.
+          if (event.content.type !== "text" || event.content.text === "") return [];
           messageId ??= `${text(event.runId)}:message`;
           textDeltaSeen = true;
           return live(message(messageId ?? `${text(event.runId)}:message`, text(event.content.text)));

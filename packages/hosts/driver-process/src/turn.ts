@@ -1,5 +1,6 @@
 import type { JsonValue, Message, RunEndResult } from "@arnilo/prism";
 import type { DriverRunContext, PolicyGuard } from "@arnilo/prism/driver-kit";
+import { ignore } from "@arnilo/prism/util";
 import type { AgentAdapter, OutboundFrame, ProcessDriverConfig } from "./adapter.js";
 import { ProcessDriverError } from "./errors.js";
 import type { TransportItem } from "./transports/types.js";
@@ -20,7 +21,7 @@ export function createTurn(
   let queue: Promise<unknown> = Promise.resolve();
   const enqueue = <T>(work: () => Promise<T>): Promise<T> => {
     const result = queue.then(work);
-    queue = result.catch(() => undefined);
+    queue = result.catch(ignore("the caller awaits work itself; this tail only keeps the queue alive"));
     return result;
   };
   const end = async (): Promise<RunEndResult> => {

@@ -1,7 +1,11 @@
 import type { OwnershipScope } from "@arnilo/prism";
+import { asRecord } from "@arnilo/prism/util";
+import type { HostLifecycle } from "@arnilo/prism-hosts/kit";
 import { assertConnectionId, chunkText, draftTail, platformLimit, RetryAfterCapError, safeReport, sendWithRetry } from "../adapter-kit.js";
 import type { CheckpointStore, LeaseStore } from "../checkpoint-contract.js";
 import { DEFAULT_CHANNEL_LIMITS } from "../limits.js";
+import { deliverFiles } from "../outbound-files.js";
+import { assertTextFormat, type ChannelTextFormat, type RenderedPiece, renderCard, renderPieces } from "../render.js";
 import type { ChannelSecretSource } from "../secret-ref.js";
 import type {
   ChannelAdapter,
@@ -11,8 +15,10 @@ import type {
   ChannelReceiverReport,
   ChannelReply,
   ChannelReplyControl,
+  ChannelReplyFile,
+  ChannelSendResult,
 } from "../types.js";
-import { asId, asRecord, DEFAULT_MAX_REQUEST_BYTES, TELEGRAM_TEXT_CODE_UNITS, TelegramApiError, telegramApi } from "./api.js";
+import { asId, DEFAULT_MAX_REQUEST_BYTES, TELEGRAM_TEXT_CODE_UNITS, TelegramApiError, telegramApi } from "./api.js";
 import { createInboundMedia, type TelegramInboundMedia } from "./media.js";
 import { createTelegramPoller } from "./poller.js";
 
@@ -26,6 +32,9 @@ const TELEGRAM_MAX_POLL_LIMIT = 100;
 const MAX_SEND_ATTEMPTS = 5;
 /** One preview slot per chat: repeated updates with the same id replace that draft; a new id would create a second one. */
 const DRAFT_ID = 1;
+/** `sendPhoto` limits; any other image goes as a document. */
+const PHOTO_MIME = /^image\/(?:jpeg|png|webp)$/;
+const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 /** Bot API `sendVoice` accepts OGG/OPUS, MP3 and M4A; anything else stays text-only. */
 const VOICE_FORMATS: ReadonlyMap<string, string> = new Map([
   ["ogg", "audio/ogg"],
@@ -96,9 +105,16 @@ export interface TelegramAdapterOptions {
    * flood-control wait settles the reply `delivery_failed` (`telegram_rate_limited:retry_after_<s>s`) at once.
    */
   readonly maxRetryAfterMs?: number;
+  /**
+   * How a final reply's Markdown is sent (default `"markdown"`): rendered for Telegram HTML, or with `"plain"` as
+   * written. Notices and previews are always plain; an approval card formats only its code blocks.
+   */
+  readonly format?: ChannelTextFormat;
   readonly leaseTtlMs?: number;
   /** Bounds webhook/admin response bodies read by the adapter. */
   readonly maxResponseBytes?: number;
+  /** Shared host lifecycle: polling pauses and new updates are refused while draining. */
+  readonly lifecycle?: HostLifecycle;
   /**
    * Receiver state reports: `degraded` while a failed lease renewal is retried, `running` when it
    * recovers, `stopped` on a refused token (`ERR_PRISM_CHANNEL_AUTH`) or a failed loop. `connectTelegram`
@@ -162,6 +178,17 @@ function knownSendFailure(error: unknown): string {
   return "telegram_api_error";
 }
 
+/** The outcome of a failed text send; throws when the text may have landed. */
+function textFailure(error: unknown, sent: boolean): ChannelSendResult {
+  // Telegram refused this chunk before accepting it: nothing of the reply was sent.
+  if (!sent && error instanceof RetryAfterCapError) {
+    return { delivered: false, reason: `telegram_rate_limited:retry_after_${error.seconds}s` };
+  }
+  // A network error after any chunk (or before its response) cannot prove non-delivery.
+  if (sent || !(error instanceof TelegramApiError) || error.kind === "network") throw new TelegramDeliveryUnknownError();
+  return { delivered: false, reason: knownSendFailure(error) };
+}
+
 /**
  * Creates an explicit long-polling adapter. It refuses to start when Telegram reports an active
  * webhook and holds a service-owned lease for its full receive loop.
@@ -172,6 +199,7 @@ export function createTelegramAdapter(options: TelegramAdapterOptions): Telegram
 
 export function buildTelegramAdapter(options: TelegramAdapterOptions, shared: TelegramInboundMedia | undefined): TelegramAdapter {
   assertConnectionId(options.connectionId, "Telegram");
+  assertTextFormat(options.format, "Telegram");
   const pollTimeoutSeconds = limit(options.pollTimeoutSeconds, DEFAULT_POLL_TIMEOUT_SECONDS, 1, "pollTimeoutSeconds");
   const pollLimit = limit(options.pollLimit, DEFAULT_POLL_LIMIT, 1, "pollLimit");
   // Telegram's own getUpdates ranges (wire format, not work limits).
@@ -216,6 +244,7 @@ export function buildTelegramAdapter(options: TelegramAdapterOptions, shared: Te
     maxConcurrentAdmissions,
     reportState,
     ...(options.random === undefined ? {} : { random: options.random }),
+    ...(options.lifecycle === undefined ? {} : { lifecycle: options.lifecycle }),
   });
   let controller: AbortController | undefined;
   let polling: Promise<void> | undefined;
@@ -256,13 +285,60 @@ export function buildTelegramAdapter(options: TelegramAdapterOptions, shared: Te
   }
 
   /** A wait past the cap would hold the route for minutes: it settles `delivery_failed` instead (plan 263 Task 3). */
-  function sendCall(body: Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown>> {
-    return sendWithRetry(() => api.call<Record<string, unknown>>("sendMessage", body, signal), {
+  function withRetry<T>(send: () => Promise<T>, signal: AbortSignal): Promise<T> {
+    return sendWithRetry(send, {
       maxAttempts: MAX_SEND_ATTEMPTS,
       maxRetryAfterMs,
       signal,
       retryAfterMs: (error) => (error instanceof TelegramApiError && error.retryAfter !== undefined ? error.retryAfter * 1000 : undefined),
     });
+  }
+
+  function sendCall(body: Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown>> {
+    return withRetry(() => api.call<Record<string, unknown>>("sendMessage", body, signal), signal);
+  }
+
+  /** One HTML message, or `undefined` when Telegram could not parse it: the caller then sends the plain text once. */
+  async function sendHtml(body: Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown> | undefined> {
+    try {
+      return await sendCall({ ...body, parse_mode: "HTML" }, signal);
+    } catch (error) {
+      if (error instanceof TelegramApiError && error.reason === "parse_entities") return undefined;
+      throw error;
+    }
+  }
+
+  function cardChunk(text: string): { readonly plain: string; readonly html: string } {
+    return { plain: text, html: renderCard("telegram", text).text };
+  }
+
+  /** A final reply rendered as HTML; `html` is absent when there is nothing to parse: a notice, `format: "plain"`, or unformatted text. */
+  function textChunks(reply: ChannelReply): ReadonlyArray<{ readonly plain: string; readonly html?: string }> {
+    if (reply.card === true) return [options.format === "plain" ? { plain: reply.text } : cardChunk(reply.text)];
+    const pieces: readonly RenderedPiece[] =
+      options.format === "plain" || reply.kind !== "final" ? [] : renderPieces("telegram", reply.text, TELEGRAM_TEXT_CODE_UNITS);
+    if (pieces.length > 0) return pieces.map(({ plain, text }) => (text === plain ? { plain } : { plain, html: text }));
+    return chunkText(reply.text, { maxChars: TELEGRAM_TEXT_CODE_UNITS }).map((plain) => ({ plain }));
+  }
+
+  async function sendFile(target: Record<string, string>, file: ChannelReplyFile, signal: AbortSignal): Promise<string | undefined> {
+    const upload = async (method: "sendPhoto" | "sendDocument", field: "photo" | "document"): Promise<string | undefined> => {
+      const form = new FormData();
+      for (const [name, value] of Object.entries(target)) form.append(name, value);
+      form.append(field, new Blob([new Uint8Array(file.bytes)], { type: file.mimeType }), file.fileName);
+      const result = await withRetry(() => api.upload<Record<string, unknown>>(method, form, signal), signal);
+      return asId(asRecord(result)?.message_id);
+    };
+    if (file.kind !== "image" || !PHOTO_MIME.test(file.mimeType) || file.bytes.byteLength > MAX_PHOTO_BYTES)
+      return await upload("sendDocument", "document");
+    try {
+      return await upload("sendPhoto", "photo");
+    } catch (error) {
+      // Telegram refuses photos over its dimension limits; as a document the same image is accepted.
+      if (error instanceof TelegramApiError && error.kind === "api" && error.status === 400)
+        return await upload("sendDocument", "document");
+      throw error;
+    }
   }
 
   /**
@@ -300,7 +376,12 @@ export function buildTelegramAdapter(options: TelegramAdapterOptions, shared: Te
 
   return {
     connectionId: options.connectionId,
-    capabilities: { acknowledgement: "telegram_offset", controls: "callback", maxTextCodeUnits: TELEGRAM_TEXT_CODE_UNITS },
+    capabilities: {
+      acknowledgement: "telegram_offset",
+      controls: "callback",
+      maxTextCodeUnits: TELEGRAM_TEXT_CODE_UNITS,
+      maxCardCodeUnits: TELEGRAM_TEXT_CODE_UNITS,
+    },
     async start(receive) {
       if (stopped) throw new Error("Telegram adapter is stopped");
       if (polling !== undefined) throw new Error("Telegram adapter is already started");
@@ -320,38 +401,37 @@ export function buildTelegramAdapter(options: TelegramAdapterOptions, shared: Te
       ) {
         return { delivered: false, reason: "invalid_destination" };
       }
-      const chunks = chunkText(reply.text, { maxChars: TELEGRAM_TEXT_CODE_UNITS });
-      if (chunks.length === 0) return { delivered: false, reason: "empty_reply" };
+      const chunks = textChunks(reply);
+      if (chunks.length === 0 && !reply.files?.length) return { delivered: false, reason: "empty_reply" };
       const keyboard = inlineKeyboard(reply.controls);
       if (keyboard === null) return { delivered: false, reason: "invalid_controls" };
       const signal = controller?.signal ?? new AbortController().signal;
       let messageId: string | undefined;
       let sent = false;
+      let renderFallbacks = 0;
+      const target = {
+        chat_id: reply.externalConversationId,
+        ...(typeof reply.threadId === "string" && reply.threadId.length > 0 ? { message_thread_id: reply.threadId } : {}),
+      };
       try {
-        for (const [index, text] of chunks.entries()) {
-          const result = await sendCall(
-            {
-              chat_id: reply.externalConversationId,
-              text,
-              ...(typeof reply.threadId === "string" && reply.threadId.length > 0 ? { message_thread_id: reply.threadId } : {}),
-              ...(index + 1 === chunks.length && keyboard !== undefined ? { reply_markup: keyboard } : {}),
-            },
-            signal,
-          );
+        for (const [index, { plain, html }] of chunks.entries()) {
+          const markup = index + 1 === chunks.length && keyboard !== undefined ? { reply_markup: keyboard } : {};
+          let result = html === undefined ? undefined : await sendHtml({ ...target, text: html, ...markup }, signal);
+          if (html !== undefined && result === undefined) renderFallbacks += 1;
+          result ??= await sendCall({ ...target, text: plain, ...markup }, signal);
           const id = asId(asRecord(result)?.message_id);
           if (id !== undefined) messageId = id;
           sent = true;
         }
         await sendVoice(reply, signal);
-        return { delivered: true, ...(messageId === undefined ? {} : { messageId }) };
+        return await deliverFiles(
+          reply.files,
+          sent ? { messageId, renderFallbacks } : undefined,
+          (file) => sendFile(target, file, signal),
+          (text) => sendCall({ ...target, text }, signal),
+        );
       } catch (error) {
-        // Telegram refused this chunk before accepting it: nothing of the reply was sent.
-        if (!sent && error instanceof RetryAfterCapError) {
-          return { delivered: false, reason: `telegram_rate_limited:retry_after_${error.seconds}s` };
-        }
-        // A network error after any chunk (or before its response) cannot prove non-delivery.
-        if (sent || !(error instanceof TelegramApiError) || error.kind === "network") throw new TelegramDeliveryUnknownError();
-        return { delivered: false, reason: knownSendFailure(error) };
+        return textFailure(error, sent);
       }
     },
     async stop() {

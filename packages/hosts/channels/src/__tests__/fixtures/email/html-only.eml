@@ -1,0 +1,15 @@
+From: alice@example.com
+To: agent@agent.test
+Subject: Order
+Message-ID: <html-1@example.com>
+MIME-Version: 1.0
+Content-Type: text/html; charset=iso-8859-1
+Content-Transfer-Encoding: quoted-printable
+
+<html><head><title>no</title><style>p { color: red }</style></head><body>
+<p>Two caf=E9s &amp; one <b>tea</b>, see <a href=3D"https://shop.example.com/a?b=3D1&amp;c=3D2">the
+list</a>.</p><img src=3D"https://tracker.example.com/pixel.png">
+<ul><li>big</li><li>small</li></ul><script>alert(1)</script>
+<div>On Wed, 23 Dec 2026 Agent wrote:</div>
+<blockquote><p>old text</p><p>more old text</p></blockquote>
+<div>--<br>Alice</div></body></html>

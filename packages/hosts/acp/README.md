@@ -16,10 +16,12 @@ A process that already has an `Agent` and needs an ACP client (an editor, a test
 
 ```ts
 serveAcp(agent, { stdio: true });
-serveAcp(agent, { stream, authorize? });
+serveAcp(agent, { stream, authorize?, lifecycle? });
 ```
 
 `authorize` returning false is a JSON-RPC error. No session is created. The default allows the peer.
+
+`lifecycle` is the shared `HostLifecycle` from `@arnilo/prism-hosts/kit`. While it drains, a new `session/prompt` is refused with JSON-RPC `-32001` ("Agent is busy: host is draining"); running prompts are tracked and aborted with `host_draining` after the drain bound. `close()` drains the lifecycle before closing the connection.
 
 Each `session/new` or `session/load` holds one handle per session id. A `session/load` of an id that is already open aborts and closes the old handle. `session/close` aborts and closes one session's handle; a later prompt on that id is an `unknown session` error until it is loaded again. When the connection ends, from either side or through `close()`, every handle is aborted and closed.
 
@@ -53,6 +55,8 @@ Approval kinds:
 | `reject_always` | `reject_for_run` |
 | cancelled, unknown option | `reject_once` |
 
+A call that a package holds (see [Holding a call](../../../docs/hooks.md#holding-a-call)) names its holder in the title and offers "Check again", "Reject once" and "Reject always". Checking again never releases it. After `limits.maxHeldChecks` checks in one prompt (default 5) the client gets a message that says who holds the call, and the turn ends. The call has not run and stays pending in the stored session. ACP cannot resume it: the client's next prompt starts a new run and drops the call. A host that keeps the session can use `session.resume`.
+
 HostUi kind:
 
 | Kind | ACP |
@@ -83,7 +87,7 @@ await server.closed;
 
 Unknown session, rejected or cancelled permission, a client without elicitation, and `authorize: false` fail closed. Nothing is allowed by default. Package titles and elicitation text are sent as plain text. Events pass through the agent's redactor.
 
-No work per connection beyond the agent's own runs. Notification text is capped at 64 KiB (`maxTextBytes`), cut at a UTF-8 byte boundary that never splits a character. A prompt forwards at most 10,000 updates (`maxStreamEvents`); past that it sends one `agent_message_chunk` "output truncated at <n> events" and drops the rest of the prompt's updates, so the client can tell its output is incomplete. The prompt still ends with its own stop reason. Load replays at most 100 message chunks (`maxReplayEvents`). Diffs are capped at 64 KiB, images at 256 KiB, and command lists at 32. These are the `ACP_LIMITS` defaults; `serveAcp(agent, { limits })` sets each, and the host's value is the cap.
+No work per connection beyond the agent's own runs and one lifecycle set entry per active prompt. Notification text is capped at 64 KiB (`maxTextBytes`), cut at a UTF-8 byte boundary that never splits a character. A prompt forwards at most 10,000 updates (`maxStreamEvents`); past that it sends one `agent_message_chunk` "output truncated at <n> events" and drops the rest of the prompt's updates, so the client can tell its output is incomplete. The prompt still ends with its own stop reason. Load replays at most 100 message chunks (`maxReplayEvents`). Diffs are capped at 64 KiB, images at 256 KiB, and command lists at 32. These are the `ACP_LIMITS` defaults; `serveAcp(agent, { limits })` sets each, and the host's value is the cap.
 
 ## Related APIs
 

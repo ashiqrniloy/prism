@@ -247,7 +247,6 @@ describe("serveA2A principal-derived ownership", () => {
             return contextId ? await store.list(contextId) : [];
           },
           skipReasons: {
-            list: "A2A wire does not support ListTasks (-32004)",
             search: "A2A wire exposes no session search method",
             fork: "A2A wire exposes no session fork method",
             delete: "A2A wire exposes no session delete method",
@@ -273,6 +272,11 @@ describe("serveA2A principal-derived ownership", () => {
               approvalByTaskId.set(task.id, approvalId);
               contextByTaskId.set(task.id, contextId);
               return task.id;
+            },
+            async list() {
+              const reply = await body(await handle(rpc("ListTasks", {}, principal.id)));
+              if (reply.error) throw rpcError(reply.error);
+              return reply.result.tasks.map((task: { id: string }) => task.id);
             },
             async read(id) {
               const reply = await body(await handle(rpc("GetTask", { id, historyLength: 10 }, principal.id)));
@@ -314,7 +318,7 @@ describe("serveA2A principal-derived ownership", () => {
       assert.equal(result.ok, true, JSON.stringify(result.failures));
       assert.deepEqual(result.failures, []);
       assert.equal(executed.length, 2);
-      assert.deepEqual([...new Set(result.skipped.map((c) => c.operation))].sort(), ["delete", "fork", "list", "search"]);
+      assert.deepEqual([...new Set(result.skipped.map((c) => c.operation))].sort(), ["delete", "fork", "search"]);
     } finally {
       await handle.close();
       await agent.dispose();

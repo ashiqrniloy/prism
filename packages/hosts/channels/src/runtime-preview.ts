@@ -90,7 +90,7 @@ export function createTurnPreview(input: TurnPreviewInput): TurnPreview {
         else if (event.error) text = attemptStart;
         return;
       }
-      if (event.type !== "message.delta" || event.content.type !== "text") return;
+      if (event.type !== "message.delta" || event.content.type !== "text" || event.content.text === "") return;
       if (runId !== undefined && event.runId !== runId) return;
       text += event.content.text;
       if (!isLive()) return;

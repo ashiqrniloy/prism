@@ -1,0 +1,12 @@
+Return-Path: <alice@example.com>
+Received: from mail.example.com by mx.agent.test with ESMTPS; Wed, 23 Dec 2026 06:00:00 +0000
+From: "Alice Example" <Alice@Example.com>
+To: agent@agent.test
+Subject: =?utf-8?Q?Caf=C3=A9_menu?=
+Date: Wed, 23 Dec 2026 05:59:58 +0000
+Message-ID: <first@example.com>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+What is on the caf=C3=A9 menu today?

@@ -233,8 +233,9 @@ describe("serveMcp ownership and metadata", () => {
 
     assert.equal(seenSessionIds.length, 2);
     assert.notEqual(seenSessionIds[0], seenSessionIds[1]);
-    const entriesA = await allEntries(store, seenSessionIds[0]!);
-    const entriesB = await allEntries(store, seenSessionIds[1]!);
+    const [sessionA = "", sessionB = ""] = seenSessionIds;
+    const entriesA = await allEntries(store, sessionA);
+    const entriesB = await allEntries(store, sessionB);
     assert.ok(entriesA.length > 0 && entriesA.every((e) => e.metadata?.tenantId === "t-a" && e.metadata?.userId === "u-a"));
     assert.ok(entriesB.length > 0 && entriesB.every((e) => e.metadata?.tenantId === "t-b" && e.metadata?.userId === "u-b"));
     assert.equal(seenMetadata[0]?.clientId, "c-a");
@@ -571,7 +572,7 @@ describe("serveMcp ownership and metadata", () => {
       params: {
         name: "prompt",
         arguments: { prompt: "publish it" },
-        inputResponses: { [approvalIds[0]!]: { action: "accept", content: { outcome: "allow_once" } } },
+        inputResponses: { [approvalIds[0] ?? ""]: { action: "accept", content: { outcome: "allow_once" } } },
       },
     } as never)) as { isError?: boolean; content?: unknown };
     assert.notEqual(ownerRetry.isError, true);

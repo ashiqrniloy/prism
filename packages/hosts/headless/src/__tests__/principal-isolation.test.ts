@@ -138,9 +138,11 @@ describe("headless two-principal isolation conformance", () => {
     assert.equal(executed.length, 2);
     const wireSkip = result.skipped.find((c) => c.operation === "wire");
     assert.equal(wireSkip?.reason, "single-principal wire");
-    assert.deepEqual(
-      [...new Set(result.skipped.filter((c) => c.operation !== "wire").map((c) => c.operation))].sort(),
-      ["delete", "fork", "list", "search"],
-    );
+    assert.deepEqual([...new Set(result.skipped.filter((c) => c.operation !== "wire").map((c) => c.operation))].sort(), [
+      "delete",
+      "fork",
+      "list",
+      "search",
+    ]);
   });
 });

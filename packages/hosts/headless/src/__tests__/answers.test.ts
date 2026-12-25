@@ -79,6 +79,30 @@ test("answered_offer_checkpoint_is_deleted", async () => {
   expect(await storedCount(store, "ours")).toBe(1);
 });
 
+test("answer_log_keeps_a_held_row_and_goes_on", async () => {
+  const store = createMemoryCheckpointStore();
+  let refusal = "ERR_PRISM_LIFECYCLE_HELD";
+  const holding: CheckpointStore = {
+    ...store,
+    async deleteCheckpoint(input) {
+      const row = await store.loadCheckpoint(input);
+      if ((row?.value as { sessionId?: string } | undefined)?.sessionId === "a") throw Object.assign(new Error("held"), { code: refusal });
+      return store.deleteCheckpoint(input);
+    },
+  };
+  const open = () => routeHostUi([policyDefault()], { answerLog: holding, ownership: { tenantId: "ours" }, limits: { maxAnswers: 2 } });
+  const router = open();
+  for (const sessionId of ["a", "b", "c", "d"]) await router.request({ kind: "confirm", title: "?", sessionId });
+  // The held row stays next to the newest two, and the rows after it are still pruned.
+  expect(await storedCount(store, "ours")).toBe(3);
+  expect((await router.answers()).map((row) => row.sessionId)).toEqual(["c", "d"]);
+  await open().request({ kind: "confirm", title: "?", sessionId: "e" });
+  expect(await storedCount(store, "ours")).toBe(3);
+  // Any other refusal is still a failure.
+  refusal = "EIO";
+  await expect(open().request({ kind: "confirm", title: "?", sessionId: "f" })).rejects.toThrow("held");
+});
+
 async function storedCount(store: CheckpointStore, tenantId: string): Promise<number> {
   let count = 0;
   let cursor: string | undefined;

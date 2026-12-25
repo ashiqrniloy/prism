@@ -1,5 +1,5 @@
-import { setTimeout as sleep } from "node:timers/promises";
 import { expect, test } from "bun:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { createAgent, type HostUi, type HostUiResponse } from "@arnilo/prism";
 import { mockProvider } from "@arnilo/prism/testing";
 import approval from "@arnilo/prism-extensions/approval";

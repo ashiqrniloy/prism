@@ -7,6 +7,7 @@ import {
   type Session,
   SessionContinueError,
 } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
 import { type AttributionSource, attribute } from "./attribution.js";
 import { type Channel, createChannel } from "./channel.js";
 import type { Dispatcher } from "./dispatcher.js";
@@ -167,10 +168,13 @@ export function createSessionProxy(
       settled: deferred(),
       messages: [],
     };
-    run.settled.promise.catch(() => {});
+    run.settled.promise.catch(ignore("unhandled-rejection guard: the run result awaits settled"));
     active = run;
     const signal = options?.signal;
-    const abortRemote = () => void dispatcher.request("abort", { sessionId, reason: "aborted" }).catch(() => {});
+    const abortRemote = () =>
+      void dispatcher
+        .request("abort", { sessionId, reason: "aborted" })
+        .catch(ignore("remote abort is advisory; the run settles on its own"));
     if (signal?.aborted) abortRemote();
     else signal?.addEventListener("abort", abortRemote, { once: true });
     const wire = wireOptions(options);
@@ -192,7 +196,7 @@ export function createSessionProxy(
     try {
       yield* run.events as Channel<AgentEvent>;
     } finally {
-      if (active === run) void dispatcher.request("abort", { sessionId }).catch(() => {});
+      if (active === run) void dispatcher.request("abort", { sessionId }).catch(ignore("remote abort of an abandoned stream is advisory"));
     }
   }
 
@@ -212,10 +216,12 @@ export function createSessionProxy(
     continueStream: (options) => streamOf(start("sessions.continue", {}, options, true)),
     steer(input: Input, options) {
       if (!active) throw new RemoteError("invalid_params", "no active run to steer");
-      void dispatcher.request("steer", { sessionId, input, ...(options ? { options } : {}) } as never).catch(() => {});
+      void dispatcher
+        .request("steer", { sessionId, input, ...(options ? { options } : {}) } as never)
+        .catch(ignore("steer is fire-and-forget; a lost steer surfaces in the run"));
     },
     abort() {
-      if (active) void dispatcher.request("abort", { sessionId }).catch(() => {});
+      if (active) void dispatcher.request("abort", { sessionId }).catch(ignore("remote abort is advisory; the run settles on its own"));
     },
     subscribe(options?: SubscribeArgs) {
       const subscriber: Subscriber = {

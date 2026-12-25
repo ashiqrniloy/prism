@@ -1,6 +1,6 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { type Agent, createAgent, createSecretRedactor, providerDone, providerTextDelta } from "@arnilo/prism";
+import { type Agent, createAgent, createSecretRedactor, type ProviderEvent, providerDone, providerTextDelta } from "@arnilo/prism";
 import { mockProvider } from "@arnilo/prism/testing";
 import { DevtoolsError, replayPage, serveDevtools } from "../index.js";
 import { resolveDevtoolsToken } from "../security.js";
@@ -97,6 +97,28 @@ describe("serveDevtools routes", () => {
       for (const body of bodies) assert.equal(body.includes(SECRET), false);
       const entries = JSON.parse(bodies[3]!) as { entries: unknown[] };
       assert.ok(entries.entries.length > 0, "the session has entries to redact");
+    } finally {
+      await devtools.close();
+      await agent.dispose();
+    }
+  });
+
+  it("entries_and_replay_carry_no_raw_vendor_data", async () => {
+    const block = { type: "server_tool", id: "s1", name: "web_search", status: "completed", result: ["shown"], wire: { index: "ENC==" } };
+    const agent = await createAgent({
+      model: { provider: "mock", model: "offline" },
+      packages: [mockProvider([[{ type: "content_delta", content: block } as ProviderEvent, providerTextDelta("hi"), providerDone()]])],
+    });
+    const session = await agent.session({ id: "wire-1", create: true });
+    await session.run("go");
+    assert.match(JSON.stringify(await session.entries()), /ENC==/);
+    const devtools = serveDevtools(agent, { port: 0 });
+    try {
+      for (const path of ["sessions/wire-1/entries", "replay?session=wire-1"]) {
+        const body = await (await fetch(`${devtools.url}/api/${path}`)).text();
+        assert.match(body, /shown/, path);
+        assert.doesNotMatch(body, /ENC==/, path);
+      }
     } finally {
       await devtools.close();
       await agent.dispose();

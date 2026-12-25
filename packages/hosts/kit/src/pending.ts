@@ -56,6 +56,14 @@ export function pendingFromRunSuspended(event: Extract<AgentEvent, { readonly ty
   ];
 }
 
+/**
+ * Who holds a call, for a host to show (`"@acme/quorum, host"`), or `undefined` for a call nobody holds. No
+ * decision releases a held call: word its allow as "check again", never as an approval.
+ */
+export function heldByLabel(pending: Pick<PendingDecision, "heldBy">): string | undefined {
+  return pending.heldBy === undefined ? undefined : pending.heldBy.join(", ") || "another package";
+}
+
 export interface PendingRequestOptions {
   /** Ask an elicitation whose schema is one required string-enum property as a `select` (default `false`). */
   readonly selectEnum?: boolean;
@@ -69,10 +77,21 @@ export interface PendingRequest {
 
 /**
  * The host-UI request a pending decision becomes. An approval is a `confirm` titled after its tool, with the
- * reason as detail; an elicitation is an `input` whose detail is the JSON schema, or a `select` with
+ * reason as detail, or titled "Check ... again" when a package holds the call; an elicitation is an `input` whose detail is the JSON schema, or a `select` with
  * `selectEnum`.
  */
 export function requestForPending(sessionId: string, pending: PendingDecision, options: PendingRequestOptions = {}): PendingRequest {
+  const heldBy = heldByLabel(pending);
+  if (heldBy !== undefined) {
+    return {
+      request: {
+        kind: "confirm",
+        sessionId,
+        title: `Check ${pending.scope.toolName ?? "tool call"} again`,
+        detail: `Held by ${heldBy}. Yes checks again and cannot release the call; no rejects it.\n${pending.reason}`,
+      },
+    };
+  }
   if (pending.kind !== "elicitation") {
     return { request: { kind: "confirm", sessionId, title: `Approve ${pending.scope.toolName ?? "tool call"}`, detail: pending.reason } };
   }

@@ -18,6 +18,7 @@ import {
   BodyReadError,
   createSessionRegistry,
   createSseWriter,
+  type HostLifecycle,
   type PendingSuspension,
   pendingFromRunSuspended,
   pendingFromSuspension,
@@ -27,7 +28,9 @@ import {
 import type { AgUiA2UiOptions } from "./a2ui.js";
 import { type AgUiEventMapperOptions, createAgUiEventMapper } from "./ag-ui-mapper.js";
 import { AgUiError } from "./errors.js";
-import { assertBoundedJson, defaultAgUiInput, type ParsedAgUiInput, parseAgUiInput } from "./input.js";
+import { defaultAgUiInput, type ParsedAgUiInput, parseAgUiInput } from "./input.js";
+import { interruptArguments } from "./interrupt-arguments.js";
+import { assertBoundedJson, utf8Bytes } from "./json-bounds.js";
 import { type AgUiLimitOptions, type ResolvedAgUiLimits, resolveAgUiLimits } from "./limits.js";
 import type { AgUiProjection } from "./projection.js";
 import type { CoWorkReplay } from "./replay.js";
@@ -41,6 +44,8 @@ const SSE_HEADERS = {
 
 /** Bytes of one resume payload (`{ outcome }`), a wire field; the decision count is bounded by the kernel's pending decisions. */
 const MAX_RESUME_PAYLOAD_BYTES = 64 * 1024;
+/** Room for the interrupt event's own fields next to its interrupts. */
+const INTERRUPT_ENVELOPE_BYTES = 1_024;
 const APPROVAL_OUTCOMES: ReadonlySet<string> = new Set(["allow_once", "allow_for_run", "reject_once", "reject_for_run"]);
 
 export interface AgUiAuthorizationInput {
@@ -126,6 +131,13 @@ export interface CreateAgUiHandlerOptions<Authorization extends AgUiAuthorizatio
   /** Optional durable co-work source; one bounded page is projected after the run stream. */
   readonly coWork?: CoWorkReplay<Authorization>;
   readonly limits?: AgUiLimitOptions;
+  /**
+   * Whether an approval interrupt carries the redacted arguments of the waiting call (`metadata.arguments`), so the
+   * person deciding sees them. Default `true`; `false` sends `metadata.argumentsOmitted: "withheld"`.
+   */
+  readonly approvalArguments?: boolean;
+  /** Optional process lifecycle: health/readiness probes, new-run refusal while draining, and tracked run drain. */
+  readonly lifecycle?: HostLifecycle;
 }
 
 /**
@@ -141,7 +153,10 @@ export function createAgUiHandler<Authorization extends AgUiAuthorization = AgUi
   const capabilities = resolveAgUiCapabilities(options);
   const bounds = runStateBounds(resolveCeilings(agent.config?.ceilings));
   const threads = createThreadRegistry(agent, limits);
+  const lifecycle = options.lifecycle;
   const handler = async (request: Request): Promise<Response> => {
+    const probe = await lifecycle?.respond(request);
+    if (probe) return probe;
     const owned = requestSignal(request, limits.requestTimeoutMs);
     let lease: ThreadLease | undefined;
     try {
@@ -157,25 +172,61 @@ export function createAgUiHandler<Authorization extends AgUiAuthorization = AgUi
         signal: owned.signal,
       });
       if (!authorization) return complete(owned, failure(403, "ERR_PRISM_AG_UI_FORBIDDEN", "Forbidden"));
+      if (lifecycle && !lifecycle.admit()) return complete(owned, drainingResponse());
       if (parsed.resume.length > 0) {
         // The interrupts come from the thread's durable suspension (HP-06), so a resume works after a restart or on
         // another replica. The batch is resolved before the stream opens, so a stale or malformed interrupt is a 400.
         lease = await threads.acquire(parsed.threadId, authorization.ownership, false);
-        const decisions = readResumeDecisions(parsed, pendingFromSuspension(await lease.session.entries(), bounds));
-        const context = { session: lease.session, input: parsed, authorization, options, limits, signal: owned.signal };
-        return sse(withCoWork(context, mapped(context, lease.session.resume(decisions, runOptionsFor(context)))), owned, limits, lease);
+        const suspension = pendingFromSuspension(await lease.session.entries(), bounds);
+        const decisions = readResumeDecisions(parsed, suspension);
+        const resumedFrom = suspension?.version;
+        const context = { agent, session: lease.session, input: parsed, authorization, options, limits, signal: owned.signal, resumedFrom };
+        const done = trackRun(lifecycle, lease.session);
+        return sse(
+          withCoWork(context, mapped(context, lease.session.resume(decisions, runOptionsFor(context)))),
+          owned,
+          limits,
+          lease,
+          done,
+        );
       }
-      const prompt = defaultAgUiInput(parsed, limits);
+      const { state, stateSnapshot, stateDelta } = options.projection ?? {};
+      const prompt = defaultAgUiInput(parsed, limits, Boolean(state ?? stateSnapshot ?? stateDelta));
       lease = await threads.acquire(parsed.threadId, authorization.ownership, true);
-      const context = { session: lease.session, input: parsed, authorization, options, limits, signal: owned.signal };
-      return sse(withCoWork(context, mapped(context, lease.session.stream(prompt, runOptionsFor(context)))), owned, limits, lease);
+      const context = { agent, session: lease.session, input: parsed, authorization, options, limits, signal: owned.signal };
+      const done = trackRun(lifecycle, lease.session);
+      return sse(withCoWork(context, mapped(context, lease.session.stream(prompt, runOptionsFor(context)))), owned, limits, lease, done);
     } catch (error) {
       lease?.release();
       owned.dispose();
       return errorResponse(error);
     }
   };
-  return Object.assign(handler, { capabilities, close: threads.close });
+  const close = async (): Promise<void> => {
+    await lifecycle?.drain();
+    await threads.close();
+  };
+  return Object.assign(handler, { capabilities, close });
+}
+
+/** Tracks one run until its SSE source ends; the drain aborts it with the `host_draining` code. */
+function trackRun(lifecycle: HostLifecycle | undefined, session: Session): (() => void) | undefined {
+  if (!lifecycle) return undefined;
+  let resolve!: () => void;
+  const work = new Promise<void>((done) => {
+    resolve = done;
+  });
+  lifecycle.track(work, () => session.abort(hostDrainingError()));
+  let settled = false;
+  return () => {
+    if (settled) return;
+    settled = true;
+    resolve();
+  };
+}
+
+function hostDrainingError(): Error & { code: string } {
+  return Object.assign(new Error("host draining"), { code: "host_draining", name: "HostDrainingError" });
 }
 
 interface ThreadLease {
@@ -278,12 +329,15 @@ export function resolveAgUiCapabilities<Authorization extends AgUiAuthorization 
 
 /** One request's state, threaded through the run, resume, mapping and co-work steps. */
 interface RequestContext<Authorization extends AgUiAuthorization> {
+  readonly agent: Agent;
   readonly session: Session;
   readonly input: ParsedAgUiInput;
   readonly authorization: Authorization;
   readonly options: CreateAgUiHandlerOptions<Authorization>;
   readonly limits: ResolvedAgUiLimits;
   readonly signal: AbortSignal;
+  /** On a resume, the version of the suspension it continues. */
+  readonly resumedFrom?: number;
 }
 
 /**
@@ -303,27 +357,24 @@ function runOptionsFor<Authorization extends AgUiAuthorization>(
   };
 }
 
-/** The interrupt id of a suspension's decision: stable across processes, so the stored suspension re-derives it. */
-function interruptIdOf(runId: string, version: number, index: number): string {
-  return `${runId}:${version}:${index}`;
-}
-
-/** One `ResumeEntry` per interrupt of the stored suspension; an unknown, stale or repeated id fails before any session resume. */
+/**
+ * One `ResumeEntry` per interrupt of the stored suspension; an unknown, stale or repeated id fails before any session
+ * resume. An interrupt's id is its decision's `approvalId`: the store keeps it, and a run that suspends again gets new
+ * ones, so an answer that arrives twice never settles a later request.
+ */
 function readResumeDecisions(input: ParsedAgUiInput, suspension: PendingSuspension | undefined): readonly Decision[] {
-  const approvals = new Map(
-    suspension?.pending.map((decision, index) => [interruptIdOf(suspension.runId, suspension.version, index), decision.approvalId]),
-  );
+  const pending = new Set(suspension?.pending.map((decision) => decision.approvalId));
   const decisions: Decision[] = [];
   const seen = new Set<string>();
   for (const entry of input.resume) {
     if (entry.status !== "resolved" && entry.status !== "cancelled") {
       throw new AgUiError("ERR_PRISM_AG_UI_INPUT", "Resume status is invalid");
     }
-    const approvalId = approvals.get(entry.interruptId);
-    if (approvalId === undefined || seen.has(entry.interruptId)) {
+    const approvalId = entry.interruptId;
+    if (!pending.has(approvalId) || seen.has(approvalId)) {
       throw new AgUiError("ERR_PRISM_AG_UI_INPUT", "Resume does not match the pending interrupt");
     }
-    seen.add(entry.interruptId);
+    seen.add(approvalId);
     if (entry.status === "cancelled") {
       decisions.push({ approvalId, outcome: "reject_once" });
       continue;
@@ -358,18 +409,27 @@ async function* mapped<Authorization extends AgUiAuthorization>(
   context: RequestContext<Authorization>,
   source: AsyncIterable<AgentEvent>,
 ): AsyncGenerator<AGUIEvent> {
-  const { session, input, options, limits, signal } = context;
+  const { session, input, signal } = context;
   const mapper = mapperFor(context);
   const onAbort = () => session.abort(signal.reason);
   if (signal.aborted) onAbort();
   else signal.addEventListener("abort", onAbort, { once: true });
   // A consumer that stops early (client disconnect) aborts the run; a suspension is a clean end.
   let settled = false;
+  let started = false;
   try {
     for await (const prismEvent of source) {
-      yield* await mapper.map(prismEvent);
+      for (const item of await mapper.map(prismEvent)) {
+        // A resume reports its decisions before the run starts, and AG-UI clients refuse a stream whose first event
+        // is not RUN_STARTED, or that has two.
+        if (!started && item.type !== EventType.RUN_STARTED) {
+          yield event({ type: EventType.RUN_STARTED, threadId: input.threadId, runId: input.runId });
+        }
+        if (!started || item.type !== EventType.RUN_STARTED) yield item;
+        started = true;
+      }
       if (prismEvent.type === "run.suspended") {
-        yield interruptEvent(input, prismEvent, options, limits);
+        yield await interruptEvent(context, prismEvent);
         settled = true;
         return;
       }
@@ -381,7 +441,7 @@ async function* mapped<Authorization extends AgUiAuthorization>(
   }
 }
 
-function mapperFor<Authorization extends AgUiAuthorization>({ input, options, limits }: RequestContext<Authorization>) {
+function mapperFor<Authorization extends AgUiAuthorization>({ input, options, limits, resumedFrom }: RequestContext<Authorization>) {
   const mapperOptions: AgUiEventMapperOptions = {
     redactor: options.redactor,
     projection: options.projection,
@@ -389,6 +449,7 @@ function mapperFor<Authorization extends AgUiAuthorization>({ input, options, li
     a2ui: options.a2ui,
     threadId: () => input.threadId,
     runId: () => input.runId,
+    ...(resumedFrom === undefined ? {} : { idSegment: `r${resumedFrom}` }),
   };
   return createAgUiEventMapper(mapperOptions);
 }
@@ -407,23 +468,21 @@ async function* withCoWork<Authorization extends AgUiAuthorization>(
   for (const event of page.events) yield* await mapper.mapCoWork(event);
 }
 
-/** One interrupt per pending decision; each carries the approval id, tool call, and redacted reason. */
-function interruptEvent<Authorization extends AgUiAuthorization>(
-  input: ParsedAgUiInput,
+/** One interrupt per pending decision; each carries the approval id, tool call, redacted reason and arguments. */
+async function interruptEvent<Authorization extends AgUiAuthorization>(
+  context: RequestContext<Authorization>,
   eventValue: Extract<AgentEvent, { readonly type: "run.suspended" }>,
-  options: CreateAgUiHandlerOptions<Authorization>,
-  limits: ResolvedAgUiLimits,
-): AGUIEvent {
+): Promise<AGUIEvent> {
+  const { input, options, limits } = context;
   const interruption = options.redactor?.redact(eventValue.interruption) ?? eventValue.interruption;
   const decisions = pendingFromRunSuspended({ ...eventValue, interruption });
   if (decisions.length === 0 || decisions.length > limits.maxInputInterrupts) {
     throw new AgUiError("ERR_PRISM_AG_UI_EVENT", "Suspension carried no usable pending decisions");
   }
-  const interrupts: readonly Interrupt[] = decisions.map((decision, index) => {
-    const id = interruptIdOf(eventValue.runId, eventValue.version, index);
+  const bare: readonly Interrupt[] = decisions.map((decision) => {
     const reason = boundedText(decision.reason || interruption.reason, limits.maxErrorBytes);
     return {
-      id,
+      id: decision.approvalId,
       reason,
       message: reason,
       ...(decision.toolCallId ? { toolCallId: decision.toolCallId } : {}),
@@ -431,15 +490,29 @@ function interruptEvent<Authorization extends AgUiAuthorization>(
         approvalId: decision.approvalId,
         kind: decision.kind,
         ...(decision.scope.toolName ? { toolName: decision.scope.toolName } : {}),
+        ...(decision.heldBy ? { heldBy: decision.heldBy } : {}),
       },
       responseSchema: {
         type: "object",
         additionalProperties: false,
         required: ["outcome"],
-        properties: { outcome: { enum: ["allow_once", "allow_for_run", "reject_once", "reject_for_run"] } },
+        properties: {
+          // No decision releases a held call: its `allow_once` only checks again.
+          outcome: { enum: [...APPROVAL_OUTCOMES].filter((outcome) => !decision.heldBy || outcome !== "allow_for_run") },
+        },
       },
     };
   });
+  const shown = await interruptArguments({
+    agent: context.agent,
+    session: context.session,
+    runId: eventValue.runId,
+    decisions,
+    redactor: options.redactor,
+    withheld: options.approvalArguments === false,
+    maxBytes: Math.min(limits.maxStateBytes, limits.maxEventBytes) - utf8Bytes(JSON.stringify(bare)) - INTERRUPT_ENVELOPE_BYTES,
+  });
+  const interrupts = bare.map((interrupt, index) => ({ ...interrupt, metadata: { ...interrupt.metadata, ...shown[index] } }));
   assertBoundedJson(interrupts, limits.maxStateBytes, limits, "interrupts");
   return event({
     type: EventType.RUN_FINISHED,
@@ -460,6 +533,7 @@ function sse(
   owned: ReturnType<typeof requestSignal>,
   limits: ResolvedAgUiLimits,
   lease: ThreadLease,
+  done?: () => void,
 ): Response {
   async function* frames(): AsyncGenerator<string> {
     let count = 0;
@@ -489,6 +563,7 @@ function sse(
       try {
         await sourceEnded;
       } finally {
+        done?.();
         lease.release();
       }
     },
@@ -561,10 +636,14 @@ function errorResponse(error: unknown): Response {
   });
 }
 
-function failure(status: number, code: string, message: string): Response {
+function drainingResponse(): Response {
+  return failure(503, "ERR_PRISM_AG_UI_CLOSED", "AG-UI handler is draining", { "retry-after": "5" });
+}
+
+function failure(status: number, code: string, message: string, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify({ error: { code, message } }), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8" },
+    headers: { "content-type": "application/json; charset=utf-8", ...headers },
   });
 }
 

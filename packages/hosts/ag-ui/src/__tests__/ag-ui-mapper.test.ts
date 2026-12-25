@@ -2,10 +2,50 @@ import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { EventType } from "@ag-ui/core";
 import { EventSchemas } from "@ag-ui/core/schemas";
-import { type AgentEvent, createSecretRedactor } from "@arnilo/prism";
+import { type AgentEvent, createAgent, createSecretRedactor, providerDone, providerTextDelta } from "@arnilo/prism";
+import { providerPackage } from "@arnilo/prism/provider-kit";
 import { createAgUiEventMapper, packageName, resolveAgUiLimits } from "../index.js";
 
 describe("@arnilo/prism-hosts/ag-ui", () => {
+  it("a_refused_turn_opens_no_tool_call_and_a_citation_adds_no_text", async () => {
+    const agent = await createAgent({
+      model: { provider: "mock", model: "m" },
+      packages: [
+        providerPackage("mock-provider", [
+          {
+            id: "mock",
+            async *generate() {
+              yield providerTextDelta("Sure, ");
+              yield {
+                type: "content_delta",
+                content: { type: "text", text: "", citations: [{ url: "https://example.com", start: -4, end: 0 }] },
+              };
+              yield { type: "content_delta", content: { type: "server_tool", id: "s1", name: "web_search", status: "completed" } };
+              yield { type: "tool_call_delta", index: 0, id: "c1", name: "echo", argumentsText: '{"a"' };
+              yield providerDone(undefined, "refusal");
+            },
+          },
+        ]),
+      ],
+    });
+    const session = await agent.session();
+    const mapper = createAgUiEventMapper();
+    const mapped: unknown[] = [];
+    for await (const event of session.stream("hi")) mapped.push(...(await mapper.map(event)));
+    await agent.dispose();
+    assert.deepEqual(
+      (mapped as { type: string }[]).map((event) => event.type).filter((type) => !type.startsWith("STEP_") && type !== EventType.CUSTOM),
+      [
+        EventType.RUN_STARTED,
+        EventType.TEXT_MESSAGE_START,
+        EventType.TEXT_MESSAGE_CONTENT,
+        EventType.TEXT_MESSAGE_END,
+        EventType.RUN_FINISHED,
+      ],
+    );
+    for (const event of mapped) EventSchemas.parse(event);
+  });
+
   it("maps a redacted message, safe tool lifecycle, usage, and finish through official schemas", async () => {
     const mapper = createAgUiEventMapper({
       redactor: createSecretRedactor(["secret", "/host/workspace"]),
@@ -177,6 +217,17 @@ describe("@arnilo/prism-hosts/ag-ui", () => {
       ],
     );
 
+    // Without lifecycle events a client still learns which messages to drop, and nothing more.
+    const plain = createAgUiEventMapper();
+    await plain.map({ type: "message.delta", ...base, content: { type: "text", text: "partial" } });
+    const failure = { message: "socket reset", code: "ECONNRESET" };
+    await plain.map({ type: "turn.completed", ...base, turn: 1, metadata, error: failure });
+    const again = await plain.map({ type: "turn.started", ...base, turn: 1, attempt: 2, metadata, retry: { delayMs: 0, error: failure } });
+    assert.deepEqual(
+      again.filter((event) => event.type === EventType.CUSTOM).map((event) => (event as { value: unknown }).value),
+      [{ discardMessageIds: ["r1:message-1"] }],
+    );
+
     // A final failure still ends the run with one RUN_ERROR, from `run.failed`.
     const failed = createAgUiEventMapper();
     await failed.map({ type: "run.started", ...base });
@@ -185,6 +236,27 @@ describe("@arnilo/prism-hosts/ag-ui", () => {
       ...(await failed.map({ type: "run.failed", ...base, error: { message: "bad", code: 400 } })),
     ];
     assert.deepEqual(settled.filter((event) => event.type === EventType.RUN_ERROR).length, 1);
+  });
+
+  it("a_failure_after_a_denial_is_still_a_run_error", async () => {
+    const base = { sessionId: "s1", runId: "r1" } as const;
+    const mapper = createAgUiEventMapper();
+    const denied = await mapper.map({
+      type: "decision.resolved",
+      ...base,
+      via: "resume",
+      decisions: [{ toolCallId: "call-1", outcome: "deny" }],
+    });
+    assert.deepEqual(
+      denied.map((event) => event.type),
+      [EventType.STATE_SNAPSHOT],
+    );
+    const failed = await mapper.map({ type: "run.failed", ...base, error: { message: "provider down", code: "E_DOWN" } });
+    assert.deepEqual(
+      failed.map((event) => [event.type, (event as { message?: string }).message]),
+      [[EventType.RUN_ERROR, "provider down"]],
+    );
+    assert.deepEqual(await mapper.map({ type: "run.completed", ...base, status: "completed" }), []);
   });
 
   it("maps every current standard event family through explicit host projections", async () => {
@@ -297,6 +369,31 @@ describe("@arnilo/prism-hosts/ag-ui", () => {
     assert.equal(JSON.stringify(mapped).includes("result"), false);
     assert.equal(EventSchemas.safeParse(mapped[0]).success, true);
     assert.equal(EventSchemas.safeParse(mapped[1]).success, true);
+  });
+
+  it("maps live sequence metadata into rawEvent only", async () => {
+    const mapper = createAgUiEventMapper();
+    const started = await mapper.map({ type: "run.started", sessionId: "s1", runId: "r1", seq: 4 });
+    assert.equal(started.length, 1);
+    assert.equal(EventSchemas.safeParse(started[0]).success, true);
+    assert.deepEqual((started[0] as { rawEvent?: unknown }).rawEvent, { seq: 4 });
+    assert.equal(Object.hasOwn(started[0]!, "seq"), false);
+
+    const delta = await mapper.map({
+      type: "message.delta",
+      sessionId: "s1",
+      runId: "r1",
+      seq: 7,
+      seqFrom: 5,
+      content: { type: "text", text: "x" },
+    });
+    assert.ok(delta.length > 0);
+    for (const mapped of delta) {
+      assert.equal(EventSchemas.safeParse(mapped).success, true);
+      assert.deepEqual((mapped as { rawEvent?: unknown }).rawEvent, { seq: 7, seqFrom: 5 });
+      assert.equal(Object.hasOwn(mapped, "seq"), false);
+      assert.equal(Object.hasOwn(mapped, "seqFrom"), false);
+    }
   });
 
   it("enforces finite limits and truncates oversized text before schema output", async () => {

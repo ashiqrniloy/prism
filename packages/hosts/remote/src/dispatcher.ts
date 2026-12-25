@@ -1,4 +1,5 @@
 import type { JsonObject, JsonValue, Logger } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
 import { hostErrorBody } from "@arnilo/prism-hosts/kit";
 import { isRemoteErrorCode, jsonRpcCodeOf, RemoteError, type RemoteErrorCode } from "./errors.js";
 import { MIN_FRAME_BYTES, type RemoteLimitOptions, resolveRemoteLimits } from "./limits.js";
@@ -108,7 +109,9 @@ export function createDispatcher(options: DispatcherOptions): Dispatcher {
 
   async function handleRequest(id: JsonValue, method: string, params: JsonObject): Promise<void> {
     if (inFlight >= limits.maxConcurrentRequests) {
-      await sendError(id, "busy", `more than ${limits.maxConcurrentRequests} concurrent requests`).catch(() => {});
+      await sendError(id, "busy", `more than ${limits.maxConcurrentRequests} concurrent requests`).catch(
+        ignore("a busy reply on a closed transport has no reader"),
+      );
       return;
     }
     inFlight++;
@@ -209,7 +212,7 @@ export function createDispatcher(options: DispatcherOptions): Dispatcher {
   }
 
   const reject = (id: JsonValue, code: RemoteErrorCode, message: string, data?: JsonObject) =>
-    sendError(id, code, message, data).catch(() => {});
+    sendError(id, code, message, data).catch(ignore("an error reply on a closed transport has no reader"));
 
   async function onFrame(text: string): Promise<void> {
     const bytes = new TextEncoder().encode(text).length;
@@ -225,7 +228,7 @@ export function createDispatcher(options: DispatcherOptions): Dispatcher {
         jsonrpc: "2.0",
         id: null,
         error: { code: -32700, message: "parse error", data: { code: "invalid_frame", bytes } },
-      }).catch(() => {});
+      }).catch(ignore("a parse-error reply on a closed transport has no reader"));
       return;
     }
     if (value === null || typeof value !== "object" || Array.isArray(value) || (value as JsonObject).jsonrpc !== "2.0") {
@@ -271,7 +274,7 @@ export function createDispatcher(options: DispatcherOptions): Dispatcher {
     } finally {
       ended = true;
       failPending(new RemoteError("disconnected", "connection closed"));
-      await transport.close().catch(() => {});
+      await transport.close().catch(ignore("the ended transport may already be closed"));
     }
   }
   void loop();

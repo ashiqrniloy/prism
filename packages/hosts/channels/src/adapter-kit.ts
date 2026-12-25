@@ -4,7 +4,7 @@
 // and fence-aware chunker, the draft tail, the capped send retry, preview messages and the connect handle.
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { OwnershipScope, SecretRedactor } from "@arnilo/prism";
-import { readBoundedBody } from "@arnilo/prism-hosts/kit";
+import { type HostLifecycle, readBoundedBody } from "@arnilo/prism-hosts/kit";
 import type { CheckpointStore, LeaseStore } from "./checkpoint-contract.js";
 import { bindChannelHostUi } from "./host-ui.js";
 import { createMemoryCheckpointStore, createMemoryLeaseStore } from "./memory-stores.js";
@@ -13,6 +13,7 @@ import type {
   ChannelConnectionHealth,
   ChannelConnectionRuntime,
   ChannelInboundEvent,
+  ChannelReceive,
   ChannelReceiverReport,
   ChannelRuntime,
 } from "./types.js";
@@ -287,7 +288,11 @@ function onCodePoint(text: string, index: number): boolean {
  * fence edge), then a line break, then whitespace, in the second half of the window when one exists;
  * never a position inside a fenced block. `undefined` when no such break exists.
  */
-function preferredBreak(rest: string, limit: number, fences: readonly Fence[]): number | undefined {
+export function preferredBreak(
+  rest: string,
+  limit: number,
+  fences: readonly { readonly start: number; readonly end: number }[],
+): number | undefined {
   const inside = (index: number) => fences.some((fence) => index > fence.start && index < fence.end);
   const best: Array<number | undefined> = [undefined, undefined, undefined, undefined];
   const lateBest: Array<number | undefined> = [undefined, undefined, undefined, undefined];
@@ -540,10 +545,14 @@ export function createConnectionHandle(input: {
   readonly health: ConnectionHealthTracker;
   readonly adapter: { stop(): Promise<void> };
   readonly handleRequest: (request: Request) => Promise<Response>;
+  /** Admits an event `handleVerified` was given already built (default `runtime.admit`). */
+  readonly admit?: ChannelReceive;
   readonly parseVerified: (update: object) => Promise<unknown>;
   readonly start: () => Promise<void>;
   /** Runs first in `close`, before the runtime and adapter stop. */
   readonly onClose?: () => void;
+  /** Shared host lifecycle: `close()` drains it before stopping the runtime and adapter. */
+  readonly lifecycle?: HostLifecycle;
 }): ChannelConnectionHandle {
   const { runtime, health } = input;
   const handle: ChannelConnectionHandle = {
@@ -554,7 +563,7 @@ export function createConnectionHandle(input: {
     async handleVerified(update: unknown): Promise<unknown> {
       refuseUnverifiedRequest(update);
       if (typeof update !== "object" || update === null) return undefined;
-      if (isInboundEvent(update)) return await runtime.admit(update);
+      if (isInboundEvent(update)) return await (input.admit ?? runtime.admit)(update);
       return await input.parseVerified(update);
     },
     async start() {
@@ -562,6 +571,7 @@ export function createConnectionHandle(input: {
     },
     async close() {
       input.onClose?.();
+      if (input.lifecycle !== undefined) await input.lifecycle.drain();
       const stopping = runtime.stop();
       try {
         await input.adapter.stop();

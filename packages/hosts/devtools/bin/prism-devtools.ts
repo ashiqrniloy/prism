@@ -3,13 +3,14 @@
  * `prism-devtools`: serves the developer inspector over a manifest-built agent, on loopback.
  *
  * `--model provider/model` picks the provider the manifest packages registered. `--root` defaults to the
- * current directory, and the project scope loads only with `--trust-project` (roadmap §2.7). The bin is
+ * current directory, and the project scope loads only with `--trust-project` (roadmap §2.7). The user's package
+ * policy (`$PRISM_HOME/policy.json`) applies to both scopes. The bin is
  * loopback-only: a remote bind belongs to a programmatic `serveDevtools(agent, { hostname, token })` call.
  * `--token env:NAME` guards the loopback server too and prints a one-time login URL (valid 60 s, single use).
  */
 import type { Agent } from "@arnilo/prism";
 import { createAgent } from "@arnilo/prism";
-import { loadManifest, ManifestError } from "@arnilo/prism/manifest";
+import { loadManifest, ManifestError, readPackagePolicy } from "@arnilo/prism/manifest";
 import { type DevtoolsArgs, DevtoolsArgsError, parseDevtoolsArgs, serveDevtools } from "../src/index.js";
 
 /** Assemble the served agent from the manifest. The only `createAgent` call in this package. */
@@ -17,6 +18,7 @@ export async function buildAgent(args: DevtoolsArgs): Promise<Agent> {
   const packages = await loadManifest({
     ...(args.root === undefined ? {} : { root: args.root }),
     scopes: ["user", "project"],
+    policy: await readPackagePolicy(),
     ...(args.trustProject ? { trustProject: () => true } : {}),
   });
   return createAgent({ id: "prism-devtools", model: args.model, packages });

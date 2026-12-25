@@ -3,22 +3,29 @@
 import { randomUUID } from "node:crypto";
 import { createConnection, type Socket } from "node:net";
 import type { Agent, OwnershipScope } from "@arnilo/prism";
+import { asRecord } from "@arnilo/prism/util";
 import { connectionStores, createConnectionHandle, createConnectionHealth, platformLimit, safeReport } from "./adapter-kit.js";
 import { retryableAdmission } from "./admission.js";
-import type { CheckpointStore, LeaseRecord, LeaseStore } from "./checkpoint-contract.js";
+import type { LeaseRecord } from "./checkpoint-contract.js";
+import { type ChannelConnectOptions, sharedRuntimeOptions } from "./connect-options.js";
+import { deliverFiles } from "./outbound-files.js";
+import { assertTextFormat } from "./render.js";
 import { createChannelRuntime } from "./runtime.js";
 import { ChannelAuthorizeRequiredError, createChannelRedactor, resolveChannelSecretRef } from "./secret-ref.js";
 import {
-  asRecord,
   assertSignalPolicy,
+  attachmentUri,
   integer,
   notificationEvent,
   receiverKey,
-  replyChunks,
+  replyMessages,
   rpcFailureReason,
   rpcId,
   SIGNAL_CLI_VERSION,
+  SIGNAL_COMMANDS_CODE_UNITS,
   SIGNAL_TEXT_CODE_UNITS,
+  type SignalAdapterHealth,
+  type SignalAdapterOptions,
   SignalDeliveryUnknownError,
   SignalLineReader,
   type SignalPolicyGate,
@@ -28,19 +35,10 @@ import {
   validateSignalOptions,
 } from "./signal-wire.js";
 import { scopeOf } from "./state.js";
-import type {
-  ChannelAdapter,
-  ChannelAuthorization,
-  ChannelAuthorizeInput,
-  ChannelConnectionHandle,
-  ChannelConnectionHealth,
-  ChannelReceive,
-  ChannelReceiverReport,
-  ChannelSendResult,
-} from "./types.js";
+import type { ChannelAdapter, ChannelConnectionHandle, ChannelReceive, ChannelSendResult } from "./types.js";
 
 export { CHANNEL_POLICY_REQUIRED_CODE, ChannelPolicyRequiredError } from "./secret-ref.js";
-export { SIGNAL_CLI_VERSION, type SignalPolicyGate } from "./signal-wire.js";
+export { SIGNAL_CLI_VERSION, type SignalAdapterHealth, type SignalAdapterOptions, type SignalPolicyGate } from "./signal-wire.js";
 export type { ChannelConnectionHandle };
 
 const limit = platformLimit("Signal");
@@ -49,51 +47,13 @@ const DEFAULT_FRAME_BYTES = 128 * 1024;
 const DEFAULT_PENDING_REQUESTS = 16;
 const DEFAULT_PENDING_EVENTS = 32;
 const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
+/** signal-cli answers a `send` only after it has uploaded the attachment. */
+const FILE_REQUEST_TIMEOUT_MS = 60_000;
 const DEFAULT_RECONNECT_DELAY_MS = 1_000;
 const DEFAULT_MAX_RECONNECT_DELAY_MS = 30_000;
 const DEFAULT_LEASE_TTL_MS = 90_000;
 const RECEIVER_LEASE_NAMESPACE = "prism.channels.v1.signal.receiver";
 const RECEIVER_READY_NAMESPACE = "prism.channels.v1.signal.receiver";
-
-export interface SignalAdapterOptions {
-  /** Stable host-selected connection id; never read from Signal input. */
-  readonly connectionId: string;
-  /** Absolute, host-selected private Unix socket path; TCP and HTTP bridges are unsupported. */
-  readonly socketPath: string;
-  /** Account selected by the externally supervised signal-cli daemon. */
-  readonly account: string;
-  /** Must be the adapter's fixed compatibility target, `SIGNAL_CLI_VERSION`. */
-  readonly signalCliVersion: typeof SIGNAL_CLI_VERSION;
-  /** Explicit operator policy/license gate; construction rejects a missing or malformed attestation. */
-  readonly policy: SignalPolicyGate;
-  /** Probed before subscription so unavailable durable storage prevents receipt. */
-  readonly checkpoints: CheckpointStore;
-  /** Service-owned receiver lease; one subscriber per connection. */
-  readonly leases: LeaseStore;
-  readonly cursorOwnership: OwnershipScope;
-  /** Set only for a signal-cli daemon started without `-a`; RPCs then include the configured account. */
-  readonly multiAccount?: boolean;
-  /** Test seam. Defaults to Node's `createConnection(socketPath)`. */
-  readonly connect?: (socketPath: string) => Socket;
-  readonly maxFrameBytes?: number;
-  readonly maxPendingRequests?: number;
-  readonly maxPendingEvents?: number;
-  readonly requestTimeoutMs?: number;
-  readonly reconnectDelayMs?: number;
-  readonly maxReconnectDelayMs?: number;
-  readonly leaseTtlMs?: number;
-  /**
-   * Receiver state reports: `degraded` while a dropped daemon connection reconnects, `running` when it
-   * is back, `stopped` when the receiver lease is lost. `connectSignal` turns them into `health()`.
-   */
-  readonly onReceiverState?: ChannelReceiverReport;
-}
-
-export interface SignalAdapterHealth {
-  readonly bridge: "unavailable" | "connected";
-  readonly subscription: "inactive" | "active" | "paused";
-  readonly account: "unverified" | "ready" | "mismatch" | "identity_changed";
-}
 
 /** Channel adapter plus bounded, payload-free bridge/subscription/account status. */
 export type SignalAdapter = ChannelAdapter & { health(): SignalAdapterHealth };
@@ -111,6 +71,7 @@ type Pending = {
  */
 export function createSignalAdapter(options: SignalAdapterOptions): SignalAdapter {
   validateSignalOptions(options);
+  assertTextFormat(options.format, "Signal");
   const maxFrameBytes = limit(options.maxFrameBytes, DEFAULT_FRAME_BYTES, 1024, "maxFrameBytes");
   const maxPendingRequests = limit(options.maxPendingRequests, DEFAULT_PENDING_REQUESTS, 1, "maxPendingRequests");
   const maxPendingEvents = limit(options.maxPendingEvents, DEFAULT_PENDING_EVENTS, 1, "maxPendingEvents");
@@ -152,11 +113,11 @@ export function createSignalAdapter(options: SignalAdapterOptions): SignalAdapte
     return options.multiAccount ? { account: options.account, ...params } : params;
   }
 
-  function write(payload: Record<string, unknown>): void {
+  function write(payload: Record<string, unknown>, fileChars = 0): void {
     const current = socket;
     const frame = Buffer.from(`${JSON.stringify(payload)}\n`, "utf8");
     if (current === undefined || current.destroyed || !current.writable) throw new SignalTransportError();
-    if (frame.byteLength > maxFrameBytes) throw new RangeError("Signal JSON-RPC request exceeds maxFrameBytes");
+    if (frame.byteLength > maxFrameBytes + fileChars) throw new RangeError("Signal JSON-RPC request exceeds maxFrameBytes");
     try {
       current.write(frame);
     } catch {
@@ -168,18 +129,26 @@ export function createSignalAdapter(options: SignalAdapterOptions): SignalAdapte
     write({ jsonrpc: "2.0", method, params: rpcParams(params) });
   }
 
-  function request(method: "subscribeReceive" | "unsubscribeReceive" | "send", params: Record<string, unknown>): Promise<unknown> {
+  /** `fileChars`: the size of an attachment in `params`, already bounded by the channel limits, on top of `maxFrameBytes`. */
+  function request(
+    method: "subscribeReceive" | "unsubscribeReceive" | "send",
+    params: Record<string, unknown>,
+    fileChars = 0,
+  ): Promise<unknown> {
     if (pending.size >= maxPendingRequests)
       return Promise.reject(new RangeError("Signal pending JSON-RPC requests exceed maxPendingRequests"));
     const id = `p${++nextRequestId}`;
     return new Promise<unknown>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        pending.delete(id);
-        reject(new SignalTransportError());
-      }, requestTimeoutMs);
+      const timer = setTimeout(
+        () => {
+          pending.delete(id);
+          reject(new SignalTransportError());
+        },
+        fileChars > 0 ? Math.max(requestTimeoutMs, FILE_REQUEST_TIMEOUT_MS) : requestTimeoutMs,
+      );
       pending.set(id, { resolve, reject, timer });
       try {
-        write({ jsonrpc: "2.0", id, method, params: rpcParams(params) });
+        write({ jsonrpc: "2.0", id, method, params: rpcParams(params) }, fileChars);
       } catch (error) {
         pending.delete(id);
         clearTimeout(timer);
@@ -264,6 +233,7 @@ export function createSignalAdapter(options: SignalAdapterOptions): SignalAdapte
   }
 
   function enqueueNotification(message: unknown): void {
+    if (options.lifecycle !== undefined && !options.lifecycle.admit()) return;
     const event = notificationEvent(message, options.connectionId, options.account, subscription);
     if (event === "account_mismatch") {
       pause(true);
@@ -309,7 +279,13 @@ export function createSignalAdapter(options: SignalAdapterOptions): SignalAdapte
   }
 
   function startReconnect(): void {
-    if (reconnecting !== undefined || stopped || controller?.signal.aborted) return;
+    if (
+      reconnecting !== undefined ||
+      stopped ||
+      controller?.signal.aborted ||
+      (options.lifecycle !== undefined && !options.lifecycle.admit())
+    )
+      return;
     reconnecting = (async () => {
       let delayMs = reconnectDelayMs;
       while (!stopped && !controller?.signal.aborted) {
@@ -412,7 +388,14 @@ export function createSignalAdapter(options: SignalAdapterOptions): SignalAdapte
 
   return {
     connectionId: options.connectionId,
-    capabilities: { acknowledgement: "none", controls: "command", maxTextCodeUnits: SIGNAL_TEXT_CODE_UNITS },
+    capabilities: {
+      acknowledgement: "none",
+      controls: "command",
+      maxTextCodeUnits: SIGNAL_TEXT_CODE_UNITS,
+      maxCardCodeUnits: SIGNAL_TEXT_CODE_UNITS,
+      // The reply commands are part of the message.
+      cardCodeUnits: (text) => text.length + SIGNAL_COMMANDS_CODE_UNITS,
+    },
     health: () => ({ ...health }),
     async start(receiver) {
       if (stopped) throw new Error("Signal adapter is stopped");
@@ -450,20 +433,31 @@ export function createSignalAdapter(options: SignalAdapterOptions): SignalAdapte
       }
       if (health.account === "mismatch") return { delivered: false, reason: "signal_account_mismatch" };
       if (health.account === "identity_changed") return { delivered: false, reason: "signal_identity_changed" };
-      const chunks = replyChunks(reply);
+      const chunks = replyMessages(reply, options.format);
       if (chunks === undefined) return { delivered: false, reason: "invalid_controls" };
-      if (chunks.length === 0) return { delivered: false, reason: "empty_reply" };
+      if (chunks.length === 0 && !reply.files?.length) return { delivered: false, reason: "empty_reply" };
       if (socket === undefined) return { delivered: false, reason: "signal_unavailable" };
+      const send = async (params: Record<string, unknown>, fileChars = 0): Promise<string | undefined> => {
+        const result = asRecord(await request("send", { recipient: [reply.externalConversationId], ...params }, fileChars));
+        const timestamp = integer(result?.timestamp);
+        return timestamp === undefined ? undefined : String(timestamp);
+      };
       let messageId: string | undefined;
       let sent = false;
       try {
-        for (const message of chunks) {
-          const result = asRecord(await request("send", { recipient: [reply.externalConversationId], message }));
-          const timestamp = integer(result?.timestamp);
-          if (timestamp !== undefined) messageId = String(timestamp);
+        for (const params of chunks) {
+          messageId = (await send(params)) ?? messageId;
           sent = true;
         }
-        return { delivered: true, ...(messageId === undefined ? {} : { messageId }) };
+        return await deliverFiles(
+          reply.files,
+          sent ? { messageId } : undefined,
+          (file) => {
+            const attachment = attachmentUri(file);
+            return send({ message: "", attachment: [attachment] }, attachment.length);
+          },
+          (message) => send({ message }),
+        );
       } catch (error) {
         if (error instanceof SignalRpcError && !sent) {
           const reason = rpcFailureReason(error);
@@ -500,29 +494,19 @@ export function createSignalAdapter(options: SignalAdapterOptions): SignalAdapte
   };
 }
 
-export interface SignalConnectOptions {
-  readonly limits?: import("./types.js").ChannelLimits;
+export interface SignalConnectOptions extends ChannelConnectOptions {
   /** Signal account credential reference (env: or keyring:). Literal string throws ChannelTokenLiteralError. */
   readonly account: string;
   readonly socketPath: string;
-  readonly connectionId?: string;
   readonly signalCliVersion?: typeof SIGNAL_CLI_VERSION;
   /**
    * Required: the operator's acceptable-use and GPL attestation. Missing or not `operator_approved` →
    * {@link ChannelPolicyRequiredError} (`ERR_PRISM_CHANNEL_POLICY_REQUIRED`); there is no default.
    */
   readonly policy: SignalPolicyGate;
-  readonly checkpoints?: CheckpointStore;
-  readonly leases?: LeaseStore;
   readonly cursorOwnership?: OwnershipScope;
   readonly connect?: (socketPath: string) => Socket;
-  /** Required: maps a sender to a verified grant, or `false`. Missing → {@link ChannelAuthorizeRequiredError}. */
-  readonly authorize: (
-    input: ChannelAuthorizeInput,
-  ) => ChannelAuthorization | false | undefined | Promise<ChannelAuthorization | false | undefined>;
   readonly multiAccount?: boolean;
-  /** Every receiver state change (see `ChannelConnectionHandle.health()`); a throwing listener is ignored. */
-  readonly onStateChange?: (health: ChannelConnectionHealth) => void;
 }
 
 export async function connectSignal(agent: Agent, options: SignalConnectOptions): Promise<ChannelConnectionHandle> {
@@ -545,16 +529,19 @@ export async function connectSignal(agent: Agent, options: SignalConnectOptions)
     cursorOwnership,
     multiAccount: options.multiAccount,
     connect: options.connect,
+    format: options.format,
     onReceiverState: health.report,
+    ...(options.lifecycle === undefined ? {} : { lifecycle: options.lifecycle }),
   });
 
   const runtime = createChannelRuntime(agent, {
     deliver: (reply) => adapter.send(reply),
+    capabilities: adapter.capabilities,
     checkpoints,
     leases,
     redactor: secretRedactor,
     authorize: options.authorize,
-    limits: options.limits,
+    ...(await sharedRuntimeOptions(agent, options)),
   });
 
   return createConnectionHandle({
@@ -562,6 +549,7 @@ export async function connectSignal(agent: Agent, options: SignalConnectOptions)
     runtime,
     health,
     adapter,
+    ...(options.lifecycle === undefined ? {} : { lifecycle: options.lifecycle }),
     // signal-cli speaks over a local socket; there is no HTTP entry to verify.
     handleRequest: async () => new Response(null, { status: 404 }),
     async parseVerified(update) {

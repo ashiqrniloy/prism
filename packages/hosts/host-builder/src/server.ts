@@ -1,3 +1,4 @@
+import { utf8ByteLength } from "@arnilo/prism/util";
 import type { CallToolResult, GetPromptResult, ReadResourceResult } from "@modelcontextprotocol/server";
 import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
@@ -5,15 +6,18 @@ import manifest from "../../package.json" with { type: "json" };
 import { checkPackage } from "./check/conformance.js";
 import { inspectHost } from "./check/inspect.js";
 import { checkManifest } from "./check/manifest.js";
+import { runHost } from "./check/run.js";
 import { DEFAULT_CHECK_TIMEOUT_MS } from "./check/runner.js";
+import { type RunHostInput, validateRunHostInput } from "./check/script.js";
 import { type CheckTargets, findTarget, resolveCheckTargets } from "./check/targets.js";
 import { HostBuilderError } from "./errors.js";
 import { hostBuilderIndexVersion, type LoadHostBuilderIndexOptions, loadHostBuilderIndex } from "./indexes.js";
 import { lookupApi } from "./lookup/api.js";
-import { boundedJson, byteLength, MAX_RESULT_BYTES, truncateBytes, truncationMarker } from "./lookup/bound.js";
+import { boundedJson, MAX_RESULT_BYTES, truncateBytes, truncationMarker } from "./lookup/bound.js";
 import { DocsIndex } from "./lookup/docs.js";
 import { lookupError } from "./lookup/errors.js";
 import { lookupExamples } from "./lookup/examples.js";
+import { scanRetired } from "./scan.js";
 import { checkVersion } from "./version.js";
 
 export interface HostBuilderMcpOptions extends LoadHostBuilderIndexOptions {
@@ -28,6 +32,8 @@ export interface HostBuilderMcpOptions extends LoadHostBuilderIndexOptions {
   readonly entries?: readonly string[];
   /** `file#export` of package definitions or factories, for `prism_check_package`. Resolved under `root` at creation. */
   readonly packages?: readonly string[];
+  /** `<name>=<file>#<export>` (or `file#export`) of `({ model }) => Agent` factories, for `prism_run_host`. Resolved under `root` at creation. */
+  readonly runEntries?: readonly string[];
   /** Let `prism_check_manifest` import project-scope packages (what `prism verify --trust-project` does). */
   readonly trustProject?: boolean;
   /** Seconds a check may run before its child is killed (default 30, at most 120). */
@@ -56,29 +62,39 @@ function prompt(body: string): GetPromptResult {
 }
 
 /**
- * The host-builder MCP server: four read-only lookup tools, the installed docs as resources, and three prompts.
+ * The host-builder MCP server: five read-only lookup tools, the installed docs as resources, and three prompts.
  *
  * Tools check the project's installed `@arnilo/prism` version against the indexes (all three must describe the
  * same version) before answering; a mismatch is a tool error unless `allowVersionMismatch` is set. Resources are
  * the `@arnilo/` pages in the `node_modules` the project resolves the kernel from; a page whose real path leaves
  * that `node_modules` is refused. Nothing here writes,
- * runs host code, calls a model or opens the network. The exception is the three check tools
- * (`prism_inspect_host`, `prism_check_manifest`, `prism_check_package`): each runs the host's own code in a
- * bounded child process, only for targets the server was started with, never for a path a tool call supplies.
+ * runs host code, calls a model or opens the network. The exception is the four check tools
+ * (`prism_inspect_host`, `prism_run_host`, `prism_check_manifest`, `prism_check_package`): each runs the host's
+ * own code in a bounded child process, only for targets the server was started with, never for a path a tool
+ * call supplies. `prism_run_host` drives one scripted mock turn; no paid model call is possible and outbound
+ * fetch is refused.
  */
 export function createHostBuilderMcpServer(options: HostBuilderMcpOptions): McpServer {
   const { root } = options;
   const allowMismatch = options.allowVersionMismatch === true;
   const indexOptions: LoadHostBuilderIndexOptions = options.dataDir === undefined ? {} : { dataDir: options.dataDir };
   const docs = new DocsIndex(root);
-  const targets: CheckTargets = resolveCheckTargets(root, options.entries, options.packages);
+  const targets: CheckTargets = resolveCheckTargets(root, options.entries, options.packages, options.runEntries);
   const checkSettings = {
     root,
     timeoutMs: (options.checkTimeoutSeconds ?? DEFAULT_CHECK_TIMEOUT_MS / 1000) * 1000,
     passEnv: options.passEnv ?? [],
   };
-  const flagHelp = (flag: string) =>
-    `No ${flag} target is configured. Restart the server with ${flag} <file>#<export> (for example: prism-host-builder mcp ${flag} src/agent.ts#createInspectionAgent); a check runs only code the user named at start.`;
+  const flagHelp = (flag: "--entry" | "--package" | "--run-entry") => {
+    const syntax = flag === "--run-entry" ? "<name>=<file>#<export>" : "<file>#<export>";
+    const example =
+      flag === "--run-entry"
+        ? "src/agent.ts#createRunAgent"
+        : flag === "--package"
+          ? "src/package.ts#default"
+          : "src/agent.ts#createInspectionAgent";
+    return `No ${flag} target is configured. Restart the server with ${flag} ${syntax} (for example: prism-host-builder mcp ${flag} ${example}); a check runs only code the user named at start.`;
+  };
   const server = new McpServer(
     { name: "prism-host-builder", version: manifest.version },
     { capabilities: { tools: {}, resources: {}, prompts: {} } },
@@ -87,7 +103,7 @@ export function createHostBuilderMcpServer(options: HostBuilderMcpOptions): McpS
   /** Runs a lookup after the version check; adds the mismatch warning when one was allowed. */
   async function answer(run: () => Promise<object> | object): Promise<CallToolResult> {
     try {
-      const { warning } = checkVersion(root, await hostBuilderIndexVersion(indexOptions), allowMismatch);
+      const { warning } = await checkVersion(root, await hostBuilderIndexVersion(indexOptions), allowMismatch);
       const result = await run();
       return text(boundedJson(warning === undefined ? result : { warning, ...result }));
     } catch (error) {
@@ -170,6 +186,28 @@ export function createHostBuilderMcpServer(options: HostBuilderMcpOptions): McpS
   );
 
   server.registerTool(
+    "prism_scan_retired",
+    {
+      title: "Scan a project for retired Prism names",
+      description:
+        "Read-only scan of `.ts`, `.tsx`, `.js`, `.mjs` and `.json` files under the project root (skipping `node_modules`, `dist` and `.prism/packages`) for retired package names, subpaths, imported exports and error codes. Every path is contained in the project root. Returns `hits` (`{ file, line, name, kind, useInstead? }`), `files` read and `truncated`; bounded to 10,000 files and 1,000 hits. Pass `paths` to scan only those files or directories.",
+      inputSchema: z.object({
+        paths: z.union([z.string().min(1).max(500), z.array(z.string().min(1).max(500)).max(100)]).optional(),
+      }),
+      annotations: READ_ONLY,
+    },
+    (args) =>
+      answer(async () => {
+        const paths = typeof args.paths === "string" ? [args.paths] : args.paths;
+        return scanRetired({
+          root,
+          ...(paths === undefined ? {} : { paths }),
+          index: await loadHostBuilderIndex("retired-names", indexOptions),
+        });
+      }),
+  );
+
+  server.registerTool(
     "prism_inspect_host",
     {
       title: "Inspect the host's agent",
@@ -189,6 +227,52 @@ export function createHostBuilderMcpServer(options: HostBuilderMcpOptions): McpS
             configured: targets.entries.map((entry) => entry.name),
           };
         return { ...(await inspectHost(checkSettings, target)) };
+      }),
+  );
+
+  server.registerTool(
+    "prism_run_host",
+    {
+      title: "Run the host's agent on a scripted mock turn",
+      description:
+        "Runs the configured run factory (`--run-entry`, `({ model, store? }) => Agent | Promise<Agent>`) in a child process, opens one session, runs `prompt` with a mock model playing `script` (assistant text and/or tool calls, at most 8 turns and 32 tool calls), and disposes the agent. Returns the run status, settled tool results (`ok`, `denied`, `reason`), pending ids when suspended, event count and whether the supplied in-memory store was used. EXECUTES the host's own code, on the mock model only; outbound fetch is refused. Pass `entry` as one of the configured run entries.",
+      inputSchema: z.object({
+        entry: z.string().min(1).max(500),
+        prompt: z.string().min(1).max(100_000),
+        script: z.array(
+          z.object({
+            text: z.string().max(100_000).optional(),
+            toolCalls: z
+              .array(
+                z.object({
+                  name: z.string().min(1).max(200),
+                  arguments: z.record(z.string(), z.unknown()).optional(),
+                }),
+              )
+              .optional(),
+          }),
+        ),
+      }),
+      annotations: CHECK,
+    },
+    (args) =>
+      answer(async () => {
+        if (targets.runEntries.length === 0) return { configured: [], guidance: flagHelp("--run-entry") };
+        const target = findTarget(root, targets.runEntries, args.entry);
+        if (target === undefined)
+          return {
+            ok: false,
+            error: { message: `"${args.entry}" is not a configured run entry.` },
+            configured: targets.runEntries.map((entry) => entry.name),
+          };
+        let input: RunHostInput;
+        try {
+          input = validateRunHostInput(args);
+        } catch (error) {
+          if (error instanceof HostBuilderError) return { ok: false, error: { code: error.code, message: error.message } };
+          throw error;
+        }
+        return { ...(await runHost(checkSettings, target, input)) };
       }),
   );
 
@@ -233,14 +317,14 @@ export function createHostBuilderMcpServer(options: HostBuilderMcpOptions): McpS
       page.uri,
       { title: page.display, mimeType: "text/markdown" },
       async (uri): Promise<ReadResourceResult> => {
-        const read = docs.read(page.uri);
+        const read = await docs.read(page.uri);
         if (read === undefined)
           throw new HostBuilderError(
             "ERR_PRISM_HOST_BUILDER_INDEX",
             `${page.display} is not readable inside the node_modules ${root} resolves @arnilo/prism from.`,
           );
         const cut = truncateBytes(read.text, MAX_RESULT_BYTES - 128);
-        const body = cut.truncated ? `${cut.text}${truncationMarker(byteLength(read.text) - byteLength(cut.text))}` : cut.text;
+        const body = cut.truncated ? `${cut.text}${truncationMarker(utf8ByteLength(read.text) - utf8ByteLength(cut.text))}` : cut.text;
         return { contents: [{ uri: uri.href, mimeType: "text/markdown", text: body }] };
       },
     );
@@ -296,7 +380,7 @@ export function createHostBuilderMcpServer(options: HostBuilderMcpOptions): McpS
           "Upgrade the Prism host in this project to the installed @arnilo/prism version.",
           `1. Read the installed version in node_modules/@arnilo/prism/package.json, then the host-builder skill at ${SKILL_PATH} and references/upgrading.md.`,
           '2. Read the installed migration page (prism_docs with query "migrate") and apply each retired-name row to the host\'s code.',
-          "3. Search the host's code for every retired name in the table. A hit is a change to make, not a name to alias.",
+          "3. Scan with prism_scan_retired (or `prism-host-builder scan .`) and fix every hit. A hit is a change to make, not a name to alias.",
           "4. Typecheck, load the agent on the mock provider and read agent.inspect() (references/verification.md). Report what you changed and what you could not check.",
         ].join("\n"),
       ),

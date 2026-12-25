@@ -11,10 +11,17 @@ import {
   SESSION_CONFLICT_CODE,
   type Session,
 } from "@arnilo/prism";
-import { assertIdentityMatchesOwnership, ownershipFromIdentity } from "./identity.js";
+import { ignore } from "@arnilo/prism/util";
+import { UNDECIDABLE_NOTICE } from "./approval-card.js";
+import type { ChannelApprovalRecord } from "./approvals.js";
+import { assertIdentityMatchesOwnership } from "./identity.js";
+import { collectReplyFiles, NO_REPLY_FILES, omittedFilesNotice, type ReplyFiles } from "./outbound-files.js";
+import { createRuntimeApprovals, type IssuedApproval } from "./runtime-approvals.js";
 import type { RuntimeCore } from "./runtime-core.js";
 import { createTurnPreview, type TurnPreview } from "./runtime-preview.js";
 import {
+  APPROVAL_SENT_NOTICE,
+  APPROVAL_UNSENT_NOTICE,
   FAILURE_NOTICE,
   MAX_ERROR_BYTES,
   type RouteState,
@@ -24,16 +31,42 @@ import {
 } from "./runtime-types.js";
 import type {
   ChannelAction,
-  ChannelApprovalControl,
-  ChannelInboundEvent,
+  ChannelAuthorization,
   ChannelOperationState,
   ChannelReply,
   ChannelReplyControl,
   ChannelSendResult,
 } from "./types.js";
 
+/** How a reply is shown, and where when not in its turn's conversation. */
+interface ReplyPresentation {
+  readonly controls?: readonly ChannelReplyControl[];
+  readonly card?: boolean;
+  readonly outbound?: ReplyFiles;
+  readonly to?: IssuedApproval["to"];
+}
+
+export interface ResumeRequest {
+  readonly decisions: readonly Decision[];
+  /** `command` drops the suspended run instead of resuming it. */
+  readonly action: ChannelAction;
+  readonly approval?: ChannelApprovalRecord;
+  /** The turn's sender was authorized for this answer already. */
+  readonly authorized?: boolean;
+  /** Sent before the run goes on, or instead of the denial notice when it is dropped. */
+  readonly notice?: string;
+}
+
+/** Whether the grant names the person and revision the card was made for. */
+export function sameGrant(record: ChannelApprovalRecord, authorization: ChannelAuthorization): boolean {
+  const { principal } = authorization.identity;
+  return (
+    record.grantRevision === authorization.grantRevision && record.principalKind === principal.kind && record.principalId === principal.id
+  );
+}
+
 export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
-  const { approvals, counters, journal, limits, options, replies } = ctx;
+  const { counters, journal, limits, options, replies, threads } = ctx;
   const {
     acquireSlot,
     authorizeEvent,
@@ -50,20 +83,40 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
     settleOperation,
     track,
   } = core;
-  async function sendReply(turn: Turn, text: string, kind: "final" | "notice", controls?: readonly ChannelReplyControl[]): Promise<void> {
+  const { issue } = createRuntimeApprovals(ctx, core);
+
+  /** A settled run's answer: its text, and its files when `sendFiles` is on. */
+  async function sendAnswer(turn: Turn, text: string, content: readonly ContentBlock[]): Promise<void> {
+    const outbound = options.sendFiles === true ? collectReplyFiles(content, limits, redact) : NO_REPLY_FILES;
+    if (text.trim().length === 0 && outbound.files.length === 0 && outbound.omitted === 0) {
+      await notify(turn, "The request completed without a text answer.");
+    } else await sendReply(turn, redact(text), "final", { outbound });
+  }
+
+  /** Stages one reply, sends it, and records the outcome. `true` only when the platform confirmed it. */
+  async function sendReply(turn: Turn, text: string, kind: "final" | "notice", presentation: ReplyPresentation = {}): Promise<boolean> {
     if (!identityActive(turn.authorization.identity)) {
       counters.failed += 1;
-      return;
+      return false;
     }
-    const bounded = boundText(text, limits.maxResponseBytes);
+    const { controls, outbound = NO_REPLY_FILES } = presentation;
+    const card = presentation.card === true ? { card: true } : {};
+    const { externalConversationId, threadId } = presentation.to ?? turn.event;
+    const omitted = omittedFilesNotice(outbound.omitted);
+    const body = boundText(text.trim().length === 0 ? "" : text, limits.maxResponseBytes - (omitted.length === 0 ? 0 : omitted.length + 2));
+    const bounded = body.length === 0 || omitted.length === 0 ? `${body}${omitted}` : `${body}\n\n${omitted}`;
+    const files = outbound.files.length === 0 ? {} : { files: outbound.files };
+    const fileCount = outbound.files.length === 0 ? {} : { fileCount: outbound.files.length };
     const reply: ChannelReply = {
       connectionId: turn.event.connectionId,
-      externalConversationId: turn.event.externalConversationId,
+      externalConversationId,
       text: bounded,
       kind,
       ...(controls === undefined ? {} : { controls }),
-      ...(turn.event.threadId === undefined ? {} : { threadId: turn.event.threadId }),
-      inReplyTo: turn.event.eventId,
+      ...card,
+      ...files,
+      ...(threadId === undefined ? {} : { threadId }),
+      ...(presentation.to === undefined ? { inReplyTo: turn.event.eventId } : {}),
     };
     const store = replies;
     let stagedVersion: number | undefined;
@@ -72,18 +125,20 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
       try {
         const existing = await store.load(keyInput);
         // A settled or ambiguous reply is never resent automatically; only an authorized reconcile does.
-        if (existing !== null && existing.record.state !== "pending") return;
+        if (existing !== null && existing.record.state !== "pending") return existing.record.state === "delivered";
         if (existing === null) {
           const staged = await store.mark(
             keyInput,
             {
               operationId: turn.operationId,
               connectionId: turn.event.connectionId,
-              externalConversationId: turn.event.externalConversationId,
-              ...(turn.event.threadId === undefined ? {} : { threadId: turn.event.threadId }),
+              externalConversationId,
+              ...(threadId === undefined ? {} : { threadId }),
               kind,
               text: bounded,
               ...(controls === undefined ? {} : { controls }),
+              ...card,
+              ...fileCount,
               state: "pending",
               attempts: 0,
               createdAt: nowIso(),
@@ -93,7 +148,7 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
           );
           if (staged === null) {
             counters.storageFailures += 1;
-            return; // invariant: a reply is persisted before it is sent
+            return false; // invariant: a reply is persisted before it is sent
           }
           stagedVersion = staged.version;
         } else {
@@ -101,7 +156,7 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
         }
       } catch {
         counters.storageFailures += 1;
-        return;
+        return false;
       }
     }
 
@@ -112,10 +167,12 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
     } catch {
       ambiguous = true;
     }
+    counters.renderFallbacks += result?.renderFallbacks ?? 0;
     if (result?.delivered) counters.deliveries += 1;
     else if (!ambiguous) counters.deliveryFailures += 1;
 
-    if (store === undefined || stagedVersion === undefined) return;
+    const delivered = result?.delivered === true;
+    if (store === undefined || stagedVersion === undefined) return delivered;
     const state = ambiguous ? "delivery_unknown" : result?.delivered ? "delivered" : "delivery_failed";
     try {
       const current = await store.load(replyKeyFor(turn));
@@ -125,11 +182,13 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
           ...(current?.record ?? {
             operationId: turn.operationId,
             connectionId: turn.event.connectionId,
-            externalConversationId: turn.event.externalConversationId,
-            ...(turn.event.threadId === undefined ? {} : { threadId: turn.event.threadId }),
+            externalConversationId,
+            ...(threadId === undefined ? {} : { threadId }),
             kind,
             text: bounded,
             ...(controls === undefined ? {} : { controls }),
+            ...card,
+            ...fileCount,
             state: "pending" as const,
             attempts: 0,
             createdAt: nowIso(),
@@ -149,10 +208,11 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
     } catch {
       counters.storageFailures += 1;
     }
+    return delivered;
   }
 
-  async function notify(turn: Turn, text: string, controls?: readonly ChannelReplyControl[]): Promise<void> {
-    await sendReply(turn, text, "notice", controls);
+  async function notify(turn: Turn, text: string): Promise<void> {
+    await sendReply(turn, text, "notice");
   }
 
   /** Fixed chat text with a reference; the redacted error reaches only the host logger, under the same id. */
@@ -183,87 +243,17 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
     return left.tenantId === right.tenantId && left.accountId === right.accountId && left.userId === right.userId;
   }
 
-  function approvalFromEvent(event: ChannelInboundEvent): ChannelApprovalControl | undefined {
-    if (event.approval !== undefined) {
-      const control = event.approval;
-      if (
-        typeof control?.token === "string" &&
-        /^[A-Za-z0-9_-]{32,64}$/.test(control.token) &&
-        (control.outcome === "allow_once" || control.outcome === "reject_once")
-      ) {
-        return control;
-      }
-      return undefined;
-    }
-    const match = /^\/(approve|deny)\s+([A-Za-z0-9_-]{32,64})$/i.exec(event.text.trim());
-    if (match === null || match[1] === undefined || match[2] === undefined) return undefined;
-    return { token: match[2], outcome: match[1].toLowerCase() === "approve" ? "allow_once" : "reject_once" };
+  /** A second reply of one turn: the reply journal keeps one record per operation, so it gets its own. */
+  function sideTurn(turn: Turn, name: string): Turn {
+    return { ...turn, operationId: `${turn.operationId}-${name}`, opRecord: undefined, opVersion: undefined };
   }
 
-  function approvalText(reason: string, toolName: string | undefined): string {
-    const detail = boundText(redact(reason), MAX_ERROR_BYTES).trim();
-    const target = toolName === undefined ? "a tool action" : `tool ${toolName}`;
-    return detail.length === 0 ? `Approval required for ${target}.` : `Approval required for ${target}: ${detail}`;
-  }
-
-  /** Fresh one-use controls for one pending decision, bound to the turn's actor, conversation, thread, principal and grant. */
-  async function createApprovalControls(turn: Turn, route: RouteState, approvalId: string): Promise<ChannelReplyControl[]> {
-    const suspended = route.suspendedRun;
-    if (approvals === undefined || suspended === undefined) throw new Error("No suspended run to approve");
-    const controls: ChannelReplyControl[] = [];
-    for (const outcome of ["allow_once", "reject_once"] as const) {
-      const created = await approvals.create({
-        ownership: turn.ownership,
-        identity: turn.authorization.identity,
-        connectionId: turn.event.connectionId,
-        externalConversationId: turn.event.externalConversationId,
-        externalActorId: turn.event.externalActorId,
-        ...(turn.event.threadId === undefined ? {} : { threadId: turn.event.threadId }),
-        grantRevision: turn.authorization.grantRevision,
-        agentAlias: route.alias,
-        sessionId: suspended.sessionId,
-        runId: suspended.runId,
-        approvalId,
-        outcome,
-        ttlMs: limits.approvalTtlMs,
-      });
-      controls.push({
-        label: outcome === "allow_once" ? "Allow once" : "Deny",
-        value: `p:${outcome === "allow_once" ? "a" : "d"}:${created.token}`,
-      });
-    }
-    return controls;
-  }
-
-  /** Expired-approval re-issue (plan 263 Task 1): new controls for the same pending decision, or `undefined` on a storage failure. */
-  async function reissueApprovalControls(turn: Turn, route: RouteState, approvalId: string): Promise<ChannelReplyControl[] | undefined> {
-    try {
-      return await createApprovalControls(turn, route, approvalId);
-    } catch {
-      counters.storageFailures += 1;
-      return undefined;
-    }
-  }
-
-  async function stageApprovalControls(
-    turn: Turn,
-    route: RouteState,
-    pendingDecisions?: readonly PendingDecision[],
-  ): Promise<{
-    readonly text: string;
-    readonly controls?: readonly ChannelReplyControl[];
-  }> {
-    const suspended = route.suspendedRun;
-    if (approvals === undefined || suspended === undefined) return { text: "This request requires an authenticated host decision." };
-    try {
-      const pending = pendingDecisions?.find((entry) => entry.kind === "tool_approval") ?? pendingDecisions?.[0];
-      if (pending === undefined) return { text: "This request requires an authenticated host decision." };
-      const controls = await createApprovalControls(turn, route, pending.approvalId);
-      return { text: approvalText(pending.reason, pending.scope?.toolName), controls };
-    } catch {
-      counters.storageFailures += 1;
-      return { text: "This request requires an authenticated host decision." };
-    }
+  /** Sends the approval card. When it goes to approvers in another conversation, the requester is told, once. */
+  async function sendApproval(turn: Turn, issued: IssuedApproval | undefined, again = false): Promise<void> {
+    if (issued === undefined) return await notify(turn, UNDECIDABLE_NOTICE);
+    const { text, to, ...presentation } = issued;
+    const delivered = await sendReply(turn, text, "notice", { ...presentation, ...(to === undefined ? {} : { to }) });
+    if (to !== undefined && !again) await notify(sideTurn(turn, "asked"), delivered ? APPROVAL_SENT_NOTICE : APPROVAL_UNSENT_NOTICE);
   }
 
   async function settleSuspendedOperation(
@@ -294,45 +284,34 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
     }
   }
 
-  async function resumeSuspended(
-    route: RouteState,
-    turn: Turn,
-    decisions: readonly Decision[],
-    action: ChannelAction,
-    approval?: {
-      readonly grantRevision: string;
-      readonly approvalId: string;
-      readonly principalKind: string;
-      readonly principalId: string;
-      readonly sessionId: string;
-      readonly runId: string;
-    },
-  ): Promise<void> {
+  /** The turn as its sender is authorized now; `undefined` when the grant, person or scope changed since the card. */
+  async function reauthorized(turn: Turn, action: ChannelAction, approval: ChannelApprovalRecord | undefined): Promise<Turn | undefined> {
+    const authorization = await authorizeEvent(turn.event, action);
+    if ("status" in authorization) return undefined;
+    const ownership = await threads.ownershipFor(turn.event, authorization.identity);
+    if (typeof ownership === "string" || !sameOwnership(ownership, turn.ownership)) return undefined;
+    if (approval !== undefined && !sameGrant(approval, authorization)) return undefined;
+    return { ...turn, authorization, ownership };
+  }
+
+  async function resumeSuspended(route: RouteState, turn: Turn, resume: ResumeRequest): Promise<void> {
     try {
-      const authorized = await authorizeEvent(turn.event, action);
-      if ("status" in authorized) return;
-      const ownership = ownershipFromIdentity(authorized.identity);
-      if (!sameOwnership(ownership, turn.ownership)) return;
-      if (
-        approval !== undefined &&
-        (authorized.grantRevision !== approval.grantRevision ||
-          authorized.identity.principal.kind !== approval.principalKind ||
-          authorized.identity.principal.id !== approval.principalId)
-      ) {
-        return;
-      }
-      const resumedTurn: Turn = { ...turn, authorization: authorized, ownership };
-      if (action === "command") {
+      const resumedTurn = resume.authorized === true ? turn : await reauthorized(turn, resume.action, resume.approval);
+      if (resumedTurn === undefined) return;
+      const { ownership } = resumedTurn;
+      if (resume.action === "command") {
         await settleSuspendedOperation(route, ownership, "failed", "denied");
         route.suspended = false;
         route.suspendedRun = undefined;
         await persistBinding(route, ownership);
-        await notify(resumedTurn, "Approval denied. The request will not continue.");
+        await notify(resumedTurn, resume.notice ?? "Approval denied. The request will not continue.");
         return;
       }
-      const sessionId = approval?.sessionId ?? route.sessionId ?? route.suspendedRun?.sessionId;
+      const sessionId = resume.approval?.sessionId ?? route.sessionId ?? route.suspendedRun?.sessionId;
       if (!sessionId) return;
+      if (resume.notice !== undefined) await notify(sideTurn(resumedTurn, "decided"), resume.notice);
       let finalText = "";
+      let finalContent: readonly ContentBlock[] = [];
       // Assigned inside the session callback: the cast keeps TypeScript from narrowing it to the initial value.
       let status = "succeeded" as "succeeded" | "failed" | "cancelled" | "suspended" | "denied";
       let errorMsg: string | undefined;
@@ -345,15 +324,17 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
       try {
         await withTurnSession({ sessionId }, false, async (session) => {
           try {
-            const stream = session.resume(decisions, {
+            const stream = session.resume(resume.decisions, {
               signal: turn.controller?.signal,
-              principal: authorized.identity.principal,
+              // Always the requester, also when someone else approved: the run and its credentials stay theirs.
+              principal: resumedTurn.authorization.identity.principal,
               ownership,
             });
             for await (const event of stream) {
               preview.push(event);
               if (event.type === "message.completed" && event.message.role === "assistant") {
-                finalText = event.message.content
+                finalContent = event.message.content;
+                finalText = finalContent
                   .filter((c) => c.type === "text")
                   .map((c) => (c as { text: string }).text)
                   .join("");
@@ -394,8 +375,7 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
           };
         }
         await persistBinding(route, ownership);
-        const next = await stageApprovalControls(resumedTurn, route, newPending);
-        await notify(resumedTurn, next.text, next.controls);
+        await sendApproval(resumedTurn, await issue(resumedTurn, route));
         return;
       }
 
@@ -407,8 +387,7 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
 
       if (status === "succeeded") {
         counters.completed += 1;
-        if (finalText.trim().length === 0) await notify(resumedTurn, "The request completed without a text answer.");
-        else await sendReply(resumedTurn, redact(finalText), "final");
+        await sendAnswer(resumedTurn, finalText, finalContent);
       } else if (status === "denied") {
         if (finalText.trim().length > 0) await sendReply(resumedTurn, redact(finalText), "final");
         else await notify(resumedTurn, "Approval denied. The request will not continue.");
@@ -421,12 +400,12 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
       }
     } catch {
       counters.failed += 1;
-      const retry = await stageApprovalControls(turn, route);
-      await notify(turn, retry.text, retry.controls);
+      await sendApproval(turn, await issue(turn, route));
     } finally {
       turn.controller = undefined;
       route.resuming = false;
       if (route.active === turn) route.active = undefined;
+      if (route.queue.length > 0) scheduleRoute(route);
     }
   }
 
@@ -442,15 +421,16 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
    */
   async function mediaTurnInput(agent: Agent, turn: Turn): Promise<string | Message | "unsupported"> {
     const attachments = turn.event.attachments ?? [];
-    if (attachments.length === 0) return turn.event.text;
+    const text = threads.speakerText(turn.event, turn.authorization.identity);
+    if (attachments.length === 0) return text;
     const images = attachments.filter((ref) => ref.kind === "image");
-    if (images.length === 0) return turn.event.text.trim().length === 0 ? "unsupported" : turn.event.text;
+    if (images.length === 0) return turn.event.text.trim().length === 0 ? "unsupported" : text;
     const declaresImage = agent.config?.model?.capabilities?.input?.includes("image") === true;
     const fetchAttachment = options.fetchAttachment;
     if (!declaresImage || fetchAttachment === undefined) return "unsupported";
-    const content: ContentBlock[] = turn.event.text.length === 0 ? [] : [{ type: "text", text: turn.event.text }];
+    const content: ContentBlock[] = text.length === 0 ? [] : [{ type: "text", text }];
     for (const ref of images) {
-      const fetched = await fetchAttachment(ref).catch(() => undefined);
+      const fetched = await fetchAttachment(ref).catch(ignore("a failed attachment fetch answers unsupported"));
       if (fetched === undefined || fetched === null || !(fetched.bytes instanceof Uint8Array) || fetched.bytes.byteLength === 0) {
         return "unsupported";
       }
@@ -489,7 +469,7 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
     try {
       return await fn(session);
     } finally {
-      await session.close().catch(() => undefined);
+      await session.close().catch(ignore("closing the turn session must not mask the turn result"));
     }
   }
 
@@ -517,7 +497,7 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
     const runPromise = session.run(input, {
       interactive: false,
       principal: turn.authorization.identity.principal,
-      ownership: ownershipFromIdentity(turn.authorization.identity),
+      ownership: turn.ownership,
       signal: controller.signal,
       idempotencyKey: turn.operationId,
     });
@@ -603,7 +583,7 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
             ? opened.run(input, {
                 interactive: false,
                 principal: turn.authorization.identity.principal,
-                ownership: ownershipFromIdentity(turn.authorization.identity),
+                ownership: turn.ownership,
                 signal: controller.signal,
                 idempotencyKey: turn.operationId,
               })
@@ -641,8 +621,7 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
       await persistBinding(route, turn.ownership);
       if (result.status === "completed" || result.status === "stopped") {
         counters.completed += 1;
-        if (result.text.trim().length === 0) await notify(turn, "The request completed without a text answer.");
-        else await sendReply(turn, redact(result.text), "final");
+        await sendAnswer(turn, result.text, result.content);
         return;
       }
       if (result.status === "aborted") {
@@ -652,8 +631,7 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
       }
       if (result.status === "suspended") {
         counters.suspended += 1;
-        const approval = await stageApprovalControls(turn, route, result.pending);
-        await notify(turn, approval.text, approval.controls);
+        await sendApproval(turn, await issue(turn, route));
         return;
       }
       counters.failed += 1;
@@ -674,8 +652,13 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
     }
   }
 
+  /** A queued turn waits while a decision is pending: running it would replace the suspended run and lose the approval. */
+  function held(route: RouteState): boolean {
+    return route.suspended || route.resuming;
+  }
+
   async function pumpRoute(route: RouteState): Promise<void> {
-    for (;;) {
+    while (!held(route)) {
       const turn = route.queue.shift();
       if (turn === undefined) return;
       route.active = turn;
@@ -685,15 +668,15 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
   }
 
   function scheduleRoute(route: RouteState): void {
-    if (route.pumping) return;
+    if (route.pumping || held(route)) return;
     route.pumping = true;
     const task = pumpRoute(route).then(async () => {
       route.pumping = false;
-      if (route.queue.length > 0) {
+      if (route.queue.length > 0 && !held(route)) {
         scheduleRoute(route);
         return;
       }
-      // Route is idle: an idle route no longer forces a lease to be held.
+      // Route is idle (or waits for a decision): an idle route no longer forces a lease to be held.
       if (route.ownershipHint !== undefined) await releaseLease(route, route.ownershipHint);
     });
     track(task);
@@ -709,27 +692,14 @@ export function createRuntimeTurn(ctx: RuntimeContext, core: RuntimeCore) {
     track(notify(turn, text));
   }
 
-  function startResume(
-    route: RouteState,
-    turn: Turn,
-    decisions: readonly Decision[],
-    action: ChannelAction,
-    approval?: {
-      readonly grantRevision: string;
-      readonly approvalId: string;
-      readonly principalKind: string;
-      readonly principalId: string;
-      readonly sessionId: string;
-      readonly runId: string;
-    },
-  ): void {
+  function startResume(route: RouteState, turn: Turn, resume: ResumeRequest): void {
     route.resuming = true;
     route.active = turn;
     turn.controller = new AbortController();
-    track(resumeSuspended(route, turn, decisions, action, approval));
+    track(resumeSuspended(route, turn, resume));
   }
 
-  return { approvalFromEvent, commandNotice, enqueue, notify, reissueApprovalControls, sameOwnership, startResume, stageApprovalControls };
+  return { commandNotice, enqueue, issueApproval: issue, notify, sameOwnership, sendApproval, sideTurn, startResume };
 }
 
 export type RuntimeTurn = ReturnType<typeof createRuntimeTurn>;

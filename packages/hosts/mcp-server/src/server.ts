@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { ignore } from "@arnilo/prism/util";
 import {
   McpBridgeError,
   normalizeProtectedResource,
@@ -86,17 +87,18 @@ export async function createPrismMcpWebHandler(
         idleMs: idleSessionMs,
         maxOpen: maxSessions,
         close: async (session) => {
-          await session.transport.close().catch(() => undefined);
-          await session.server.close().catch(() => undefined);
+          await session.transport.close().catch(ignore("an evicted session transport may already be closed"));
+          await session.server.close().catch(ignore("an evicted session server may already be closed"));
           await Promise.resolve()
             .then(() => options.onSessionEnd?.(session.id))
-            .catch(() => undefined);
+            .catch(ignore("a throwing onSessionEnd hook must not stop session eviction"));
         },
       })
     : undefined;
   let activeRequests = 0;
 
   async function close(): Promise<void> {
+    if (options.lifecycle) await options.lifecycle.drain();
     await modern.close();
     await sessions?.closeAll();
   }
@@ -126,8 +128,8 @@ export async function createPrismMcpWebHandler(
     const mcpServer = (await createServer({ era: "legacy" })) as McpServer;
     await mcpServer.connect(transport);
     const discard = async () => {
-      await transport.close().catch(() => undefined);
-      await mcpServer.close().catch(() => undefined);
+      await transport.close().catch(ignore("a discarded legacy transport may already be closed"));
+      await mcpServer.close().catch(ignore("a discarded legacy server may already be closed"));
     };
     let response: Response;
     try {
@@ -155,10 +157,20 @@ export async function createPrismMcpWebHandler(
   // A request holds its slot, timeout, client-abort listener and session hold until its response body ends or
   // is cancelled, so an open event stream counts against `maxConcurrentRequests` and ends at `requestTimeoutMs`.
   const handler = async (request: Request): Promise<Response> => {
+    const probe = await options.lifecycle?.respond(request);
+    if (probe) return probe;
     if (activeRequests >= maxConcurrentRequests) return httpError(503, "MCP server is busy");
     activeRequests += 1;
     const controller = linkedController(request.signal);
     const timeout = setTimeout(() => controller.controller.abort(new Error("MCP HTTP request timed out")), requestTimeoutMs);
+    let resolveWork: (() => void) | undefined;
+    const startTracking = () => {
+      if (!options.lifecycle) return;
+      const work = new Promise<void>((resolve) => {
+        resolveWork = resolve;
+      });
+      options.lifecycle.track(work, () => controller.controller.abort(hostDrainingError()));
+    };
     let held: { readonly id: string; readonly session: LegacySession } | undefined;
     let finished = false;
     const finish = () => {
@@ -168,6 +180,7 @@ export async function createPrismMcpWebHandler(
       controller.dispose();
       if (held) sessions?.release(held.id, held.session);
       activeRequests -= 1;
+      resolveWork?.();
     };
     let streaming = false;
     try {
@@ -194,6 +207,8 @@ export async function createPrismMcpWebHandler(
         return unauthorizedResponse(protectedResource, request);
       const requestedSession = request.headers.get("mcp-session-id") ?? undefined;
       if (requestedSession && sessions?.principalOf(requestedSession) !== identityId) return httpError(404, "MCP session not found");
+      if (options.lifecycle && !options.lifecycle.admit()) return drainingResponse();
+      startTracking();
       // Bounded body parsing; the raw bytes feed the rebuilt request and the
       // parsed value is handed to the era classifier and serving legs so
       // nothing re-reads the stream.
@@ -237,7 +252,11 @@ export async function createPrismMcpWebHandler(
       return await boundResponse(response, maxResponseBytes);
     } catch (error) {
       if (error instanceof McpHttpError) return httpError(error.status, error.message);
-      if (controller.signal.aborted) return httpError(408, "MCP request timed out");
+      if (controller.signal.aborted) {
+        const code = (controller.signal.reason as { code?: unknown } | undefined)?.code;
+        if (code === "host_draining") return drainingResponse();
+        return httpError(408, "MCP request timed out");
+      }
       // The cause stays in the host's log; the caller gets fixed text and the id to find it (HP-S6).
       const body = hostErrorBody(error, { ...(options.logger ? { logger: options.logger } : {}), context: "mcp.http" });
       return Response.json({ error: { message: "MCP request failed", correlationId: body.correlationId } }, { status: 500 });
@@ -350,7 +369,7 @@ function relayUntilEnd(
     start(controller) {
       stop = () => {
         if (!end()) return;
-        void reader.cancel(signal.reason).catch(() => undefined);
+        void reader.cancel(signal.reason).catch(ignore("the aborted response stream may already be closed"));
         controller.close();
       };
       if (signal.aborted) stop();
@@ -374,7 +393,7 @@ function relayUntilEnd(
     },
     cancel(reason) {
       end();
-      return reader.cancel(reason).catch(() => undefined);
+      return reader.cancel(reason).catch(ignore("the cancelled response stream may already be closed"));
     },
   });
   return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
@@ -392,8 +411,16 @@ async function boundResponse(response: Response, maxBytes: number): Promise<Resp
   return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
 }
 
-function httpError(status: number, message: string): Response {
-  return Response.json({ error: { message } }, { status });
+function drainingResponse(): Response {
+  return Response.json({ error: { message: "MCP server is draining" } }, { status: 503, headers: { "retry-after": "5" } });
+}
+
+function hostDrainingError(): Error & { code: string } {
+  return Object.assign(new Error("host draining"), { code: "host_draining", name: "HostDrainingError" });
+}
+
+function httpError(status: number, message: string, headers: Record<string, string> = {}): Response {
+  return Response.json({ error: { message } }, { status, headers });
 }
 
 /** One legacy (2025-era) MCP session: its own transport and server. */

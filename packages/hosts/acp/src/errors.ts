@@ -1,5 +1,5 @@
 /**
- * ACP adapter error codes (Phase 10 freeze, scripts/phase10-freeze-manifest.json
+ * ACP adapter error codes (Phase 10 freeze, retired manifest
  * errorCodes): INPUT (malformed protocol input), LIMIT (frozen cap exceeded),
  * POLICY (host policy denial), CAPABILITY (client method called without the
  * matching initialize advertisement), MCP (MCP seam failures), RUN (run-level

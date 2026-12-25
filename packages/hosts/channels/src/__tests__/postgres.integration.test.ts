@@ -11,6 +11,7 @@ import { afterAll as after, describe, it } from "bun:test";
 import type { OwnershipScope } from "@arnilo/prism";
 import type { CheckpointStore, LeaseStore } from "../checkpoint-contract.js";
 import { createChannelDeliveryJournal } from "../delivery.js";
+import { createMemorySlackInstallationStore, createSlackInstaller } from "../slack.js";
 import { createChannelStateStore, UNRESOLVED_OPERATION_STATES } from "../state.js";
 import type { ChannelOperationRecord, ChannelReplyRecord } from "../types.js";
 
@@ -59,6 +60,39 @@ function replyValue(state: ChannelReplyRecord["state"]): ChannelReplyRecord {
     createdAt: now,
     updatedAt: now,
   };
+}
+
+/** Plan 270 Task 6: two processes that share a store accept one OAuth `state` once, even at the same moment. */
+async function assertInstallStateWorksOnce(label: string, stores: readonly CheckpointStore[]): Promise<void> {
+  process.env.TEST_DURABLE_INSTALL_KEY = "durable-install-key-0123456789-0123456789";
+  const installers = stores.map((checkpoints) =>
+    createSlackInstaller({
+      clientId: "1.2",
+      clientSecret: "env:TEST_DURABLE_INSTALL_KEY",
+      stateSecret: "env:TEST_DURABLE_INSTALL_KEY",
+      redirectUrl: "https://bot.example.test/slack/oauth_redirect",
+      scopes: ["chat:write"],
+      installations: createMemorySlackInstallationStore(),
+      credentials: { resolve: () => ({ type: "api_key", value: process.env.TEST_DURABLE_INSTALL_KEY ?? "" }), store: () => undefined },
+      checkpoints,
+      fetch: (async () =>
+        Response.json({
+          ok: true,
+          access_token: "xoxb-durable",
+          token_type: "bot",
+          scope: "chat:write",
+          bot_user_id: "UBOT",
+          app_id: "A1",
+          team: { id: "T1" },
+          authed_user: { id: "U1" },
+        })) as unknown as typeof globalThis.fetch,
+    }),
+  );
+  const link = await installers[0]?.handleRequest(new Request("https://bot.example.test/slack/install"));
+  const state = new URL(link?.headers.get("location") ?? "").searchParams.get("state") ?? "";
+  const redirect = `https://bot.example.test/slack/oauth_redirect?${new URLSearchParams({ code: "c", state })}`;
+  const answers = await Promise.all(installers.map((installer) => installer.handleRequest(new Request(redirect))));
+  assert.deepEqual(answers.map((answer) => answer.status).sort(), [200, 400], `${label}: one OAuth state works once across processes`);
 }
 
 /** Shared conformance body: the same journal transactions must behave identically per store. */
@@ -126,6 +160,7 @@ async function assertJournalConforms(leg: DurableLeg): Promise<void> {
 
   // Reopen: a new instance over the same durable state sees the same records and versions.
   const restarted = await leg.reopen();
+  await assertInstallStateWorksOnce(leg.label, [leg.checkpoints, restarted.checkpoints]);
   const restartedState = createChannelStateStore({ checkpoints: restarted.checkpoints, maxJournalRecordBytes: 64 * 1024 });
   const restartedReplies = createChannelDeliveryJournal({
     checkpoints: restarted.checkpoints,

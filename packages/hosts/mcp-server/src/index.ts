@@ -17,6 +17,7 @@ export type {
   PrismMcpWebHandler,
   ServeMcpHandle,
   ServeMcpHttpOptions,
+  ServeMcpLimits,
   ServeMcpOptions,
   ServePrismMcpStdioOptions,
   ServeToolsHandle,

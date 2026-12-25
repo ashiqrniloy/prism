@@ -1,5 +1,7 @@
 // Plan 263 Task 10: the Telegram Bot API client, its errors and the payload readers every Telegram
 // module shares. The bot token is resolved per request and never leaves this module.
+
+import { asRecord } from "@arnilo/prism/util";
 import { readBoundedBody } from "@arnilo/prism-hosts/kit";
 import { apiOrigin, readBody } from "../adapter-kit.js";
 import type { ChannelSecretSource } from "../secret-ref.js";
@@ -13,12 +15,15 @@ interface TelegramApiErrorShape {
   readonly status?: number;
   readonly retryAfter?: number;
   readonly kind: "api" | "credential" | "network" | "response";
+  /** Telegram refused the message's formatting; its own description never leaves this module. */
+  readonly reason?: "parse_entities";
 }
 
 export class TelegramApiError extends Error {
   readonly status?: number;
   readonly retryAfter?: number;
   readonly kind: TelegramApiErrorShape["kind"];
+  readonly reason?: TelegramApiErrorShape["reason"];
 
   constructor(shape: TelegramApiErrorShape) {
     super("Telegram API request failed");
@@ -26,11 +31,8 @@ export class TelegramApiError extends Error {
     this.status = shape.status;
     this.retryAfter = shape.retryAfter;
     this.kind = shape.kind;
+    this.reason = shape.reason;
   }
-}
-
-export function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 }
 
 export function asId(value: unknown): string | undefined {
@@ -97,6 +99,9 @@ export function telegramApi(options: {
         kind: "api",
         status: typeof payload?.error_code === "number" ? payload.error_code : response.status,
         ...(payload === undefined ? {} : { retryAfter: retryAfter(payload) }),
+        ...(typeof payload?.description === "string" && /can't parse entities/i.test(payload.description)
+          ? { reason: "parse_entities" as const }
+          : {}),
       });
     }
     return payload.result;

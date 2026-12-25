@@ -1,5 +1,8 @@
+export type { ChannelAdmissionRecord } from "./admission-audit.js";
 export type { ChannelApprovalStore } from "./approvals.js";
 export { createChannelApprovalStore } from "./approvals.js";
+export { type AllowListAuthorizerOptions, type AllowListGrant, allowListAuthorizer } from "./authorizers.js";
+export type { ChannelConnectOptions } from "./connect-options.js";
 export type { ChannelDeliveryJournal, ChannelDeliveryJournalOptions, ChannelReplyKeyInput } from "./delivery.js";
 export { createChannelDeliveryJournal, emptyPruneResult, isSettledReply } from "./delivery.js";
 export { connectDiscord, type DiscordConnectOptions } from "./discord.js";
@@ -16,18 +19,24 @@ export type {
   CreateChannelPairingInput,
 } from "./pairing.js";
 export { createChannelPairingStore, DEFAULT_PAIRING_TTL_MS } from "./pairing.js";
+export type { ChannelTextFormat } from "./render.js";
 export { createChannelRuntime } from "./runtime.js";
 export {
+  CHANNEL_AUDIT_KEY_REQUIRED_CODE,
   CHANNEL_AUTHORIZE_REQUIRED_CODE,
   CHANNEL_POLICY_REQUIRED_CODE,
+  CHANNEL_SHARED_OWNERSHIP_CODE,
   CHANNEL_TOKEN_LITERAL_CODE,
+  ChannelAuditKeyRequiredError,
   ChannelAuthorizeRequiredError,
   ChannelPolicyRequiredError,
   type ChannelSecretSource,
+  ChannelSharedOwnershipRequiredError,
   ChannelTokenLiteralError,
   createChannelRedactor,
   resolveChannelSecretRef,
 } from "./secret-ref.js";
+export { type ChannelSharedOwnershipInput, type ChannelThreadSessions, SHARED_THREAD_ACTOR } from "./shared-thread.js";
 export { connectSignal, type SignalConnectOptions } from "./signal.js";
 export { connectSlack, type SlackConnectOptions } from "./slack.js";
 export type {
@@ -52,6 +61,8 @@ export type {
   ChannelAdmitOptions,
   ChannelApprovalControl,
   ChannelApprovalOutcome,
+  ChannelApprovalRequest,
+  ChannelApproverTarget,
   ChannelAssistantDelta,
   ChannelAttachmentBytes,
   ChannelAttachmentKind,
@@ -82,6 +93,7 @@ export type {
   ChannelReconcileResult,
   ChannelReply,
   ChannelReplyControl,
+  ChannelReplyFile,
   ChannelReplyRecord,
   ChannelReplyState,
   ChannelRuntime,

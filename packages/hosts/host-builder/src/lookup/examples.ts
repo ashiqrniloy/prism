@@ -1,7 +1,8 @@
+import { utf8ByteLength } from "@arnilo/prism/util";
 import { HostBuilderError } from "../errors.js";
 import type { ExampleRecord, ExamplesIndex, LoadHostBuilderIndexOptions } from "../indexes.js";
 import { readExampleSource } from "../indexes.js";
-import { byteLength, MAX_RESULT_BYTES, truncateBytes, truncationMarker } from "./bound.js";
+import { MAX_RESULT_BYTES, truncateBytes, truncationMarker } from "./bound.js";
 import { nearest, tokens } from "./text.js";
 
 export interface ExamplesQuery {
@@ -56,7 +57,7 @@ export async function lookupExamples(
     try {
       const raw = await readExampleSource(path, options);
       const cut = truncateBytes(raw, SOURCE_BUDGET);
-      const source = cut.truncated ? `${cut.text}${truncationMarker(byteLength(raw) - byteLength(cut.text))}` : cut.text;
+      const source = cut.truncated ? `${cut.text}${truncationMarker(utf8ByteLength(raw) - utf8ByteLength(cut.text))}` : cut.text;
       return {
         found: true,
         matches: record !== undefined ? [toMatch(record)] : [],

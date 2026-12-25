@@ -1,9 +1,42 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { createSecretRedactor, toolCallContent } from "@arnilo/prism";
+import { createAgent, createSecretRedactor, providerDone, providerTextDelta, toolCallContent } from "@arnilo/prism";
+import { providerPackage } from "@arnilo/prism/provider-kit";
 import { createAcpEventMapper } from "../index.js";
 
 describe("createAcpEventMapper", () => {
+  it("a_refused_turn_opens_no_tool_call_and_a_citation_adds_no_text", async () => {
+    const agent = await createAgent({
+      model: { provider: "mock", model: "m" },
+      packages: [
+        providerPackage("mock-provider", [
+          {
+            id: "mock",
+            async *generate() {
+              yield providerTextDelta("Sure, ");
+              yield {
+                type: "content_delta",
+                content: { type: "text", text: "", citations: [{ url: "https://example.com", start: -4, end: 0 }] },
+              };
+              yield { type: "content_delta", content: { type: "server_tool", id: "s1", name: "web_search", status: "completed" } };
+              yield { type: "tool_call_delta", index: 0, id: "c1", name: "echo", argumentsText: '{"a"' };
+              yield providerDone(undefined, "refusal");
+            },
+          },
+        ]),
+      ],
+    });
+    const session = await agent.session();
+    const mapper = createAcpEventMapper();
+    const mapped: unknown[] = [];
+    for await (const event of session.stream("hi")) mapped.push(...(await mapper.map(event)));
+    await agent.dispose();
+    assert.deepEqual(
+      (mapped as { sessionUpdate: string; content?: { text?: string } }[]).map((update) => [update.sessionUpdate, update.content?.text]),
+      [["agent_message_chunk", "Sure, "]],
+    );
+  });
+
   it("maps stable text, tool, usage, and error updates without raw paths or payloads", async () => {
     const mapper = createAcpEventMapper({ redactor: createSecretRedactor(["SECRET"]) });
     const call = toolCallContent("tool-1", "write_file", { path: "/private/SECRET.txt", contents: "SECRET" });

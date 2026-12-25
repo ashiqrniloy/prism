@@ -1,7 +1,7 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
-import { createSecretRedactor, definePackage, type PackageDefinition, type RunController } from "@arnilo/prism";
+import { createSecretRedactor, definePackage, type ExternalActivity, type PackageDefinition, type RunController } from "@arnilo/prism";
 import {
   ALL_TOOL_EFFECTS,
   assertIsolation,
@@ -20,7 +20,9 @@ import {
   probeBinary,
   redactedStderr,
   relayCommand,
+  sweepDriverRuns,
 } from "@arnilo/prism/driver-kit";
+import { errorMessage, ignore } from "@arnilo/prism/util";
 import { PROCESS_GROUPS, processShutdown } from "./abort.js";
 import { type AgentAdapter, assertAdapter, type ProcessDriverConfig, quoteCommand } from "./adapter.js";
 import { ProcessDriverError } from "./errors.js";
@@ -137,6 +139,36 @@ const noHooks: HookCodec = {
   },
 };
 
+/** One sweep per profile home in this process; it never rejects. */
+const swept = new Map<string, Promise<unknown>>();
+
+async function sweepNotice(profileHome: string): Promise<ExternalActivity | undefined> {
+  try {
+    const { stopped, removed, skipped } = await sweepDriverRuns({ profileHome });
+    if (stopped + removed === 0) return undefined;
+    const message = `stopped ${stopped}, removed ${removed}, skipped ${skipped}`;
+    return { kind: "notice", level: "info", code: "driver_runs_swept", message };
+  } catch (error) {
+    return { kind: "notice", level: "warn", code: "driver_sweep_failed", message: errorMessage(error) };
+  }
+}
+
+/**
+ * Cleans up after hosts that died with this profile, before a run here writes anything: a stale overlay would
+ * fail the run with `overlay_conflict`. Later runs wait for the same sweep; only the first one reports it.
+ */
+async function sweepOnce(profileHome: string, run: RunController): Promise<void> {
+  const earlier = swept.get(profileHome);
+  if (earlier !== undefined) {
+    await earlier;
+    return;
+  }
+  const sweep = sweepNotice(profileHome);
+  swept.set(profileHome, sweep);
+  const notice = await sweep;
+  if (notice !== undefined) await run.observe(notice);
+}
+
 async function runAdapter(adapter: AgentAdapter, outer: DriverRunContext<ProcessDriverConfig>): Promise<void> {
   const ending = endRunSignal();
   const ctx: DriverRunContext<ProcessDriverConfig> = { ...outer, run: watchEndRun(outer.run, ending) };
@@ -149,6 +181,7 @@ async function runAdapter(adapter: AgentAdapter, outer: DriverRunContext<Process
   const cwd = resolve(bound?.path ?? config.cwd ?? process.cwd());
   let redact = <T>(value: T): T => value;
   const hooks = adapter.hooks;
+  await sweepOnce(lease.home, run);
   const dir = await createRunDirectory(lease.home, randomUUID().slice(0, 8));
   try {
     const session = await processSession(adapter, ctx, { runDir: dir, home: lease.home, cwd }, (value) => redact(value));
@@ -239,6 +272,7 @@ async function runAdapter(adapter: AgentAdapter, outer: DriverRunContext<Process
             turn,
             session.resume,
             ending,
+            (pid) => dir.trackVendor(pid),
           );
           if (completed && !run.signal.aborted) await session.archive(turn.encoding);
           // An abort that arrived before turnEnd ends the run aborted, not completed: the kernel records
@@ -273,6 +307,7 @@ async function converse(
   turn: ReturnType<typeof createTurn>,
   resume: import("./adapter.js").ResumeContext,
   ending: ReturnType<typeof endRunSignal>,
+  track: (pid: number) => Promise<void>,
 ): Promise<boolean> {
   const { run, binary, config, tools, spec } = ctx;
   if (run.signal.aborted) return false;
@@ -299,6 +334,7 @@ async function converse(
   let steeringError: unknown;
   let finished = false;
   const shutdown = processShutdown(child, exited, adapter, transport, encoding, config.graceMs ?? 5000);
+  if (child.pid !== undefined) void track(child.pid).catch(ignore("an unrecorded vendor is only missed by a later sweep"));
   let aborted = false;
   const abort = () => {
     aborted = true;

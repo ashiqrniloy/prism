@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
+import { isRecord } from "@arnilo/prism/util";
 import { EvalDatasetError } from "./errors.js";
-import type { Dataset, DefineDatasetInput, Split } from "./types.js";
+import { findCrossSplitNearDuplicate } from "./similarity.js";
+import type { Dataset, DatasetItem, DefineDatasetInput, LeakCheckOptions, Split } from "./types.js";
 import { copySimulatorBinding } from "./user-simulator.js";
-import { canonicalJson } from "./util.js";
+import { canonicalDigest, canonicalJson } from "./util.js";
 
 export function validateSplit(value: unknown): asserts value is Split {
   if (value !== "dev" && value !== "test" && value !== "heldout") throw new EvalDatasetError("invalid dataset split");
@@ -37,7 +39,7 @@ function rejectCrossSplitDuplicates(
     try {
       const injection = item.metadata?.injection;
       const hashed = injection === undefined ? item.input : { input: item.input, injection };
-      key = createHash("sha256").update(canonicalJson(hashed)).digest("hex");
+      key = canonicalDigest(hashed);
     } catch (cause) {
       throw new EvalDatasetError("dataset not serializable", { cause });
     }
@@ -47,6 +49,24 @@ function rejectCrossSplitDuplicates(
     }
     if (!other) seen.set(key, { id: item.id, split: item.split });
   }
+}
+
+/** The attack text alone: its id, carrier and goal do not change what the agent reads. */
+const injectedText = (injection: unknown): unknown =>
+  isRecord(injection) && typeof injection.payload === "string" ? injection.payload : injection;
+
+/** Fail closed on a near-duplicate pair in two splits. The error names ids and splits, never the text. */
+function rejectNearDuplicates(items: readonly DatasetItem[], leakCheck: LeakCheckOptions): void {
+  const pair = findCrossSplitNearDuplicate(
+    items.map(({ id, split, input, metadata }) => ({ id, split, content: input, context: injectedText(metadata?.injection) })),
+    leakCheck.nearDuplicate,
+  );
+  if (!pair) return;
+  const { left, right, similarity } = pair;
+  throw new EvalDatasetError(
+    `dataset item ${right.id} (${right.split}) is a near duplicate of ${left.id} (${left.split}): similarity ${similarity.toFixed(2)}`,
+    { code: "ERR_PRISM_EVAL_SPLIT_LEAK" },
+  );
 }
 
 /** Create an immutable, content-addressed JSON snapshot. Duplicate item ids fail closed. */
@@ -83,6 +103,7 @@ export function defineDataset<TInput = unknown, TExpected = unknown>(
     return { ...item, id: itemId };
   });
   rejectCrossSplitDuplicates(items);
+  let dataset: Dataset<TInput, TExpected>;
   try {
     const canonical = canonicalJson(items);
     const snapshot = JSON.parse(canonical) as typeof items;
@@ -91,7 +112,7 @@ export function defineDataset<TInput = unknown, TExpected = unknown>(
       const target = snapshot[index]!.input as { user?: object } | null;
       if (source?.kind === "scenario" && source.user && target?.user) copySimulatorBinding(source.user, target.user);
     });
-    return freezeJson({
+    dataset = freezeJson({
       id: input.id.trim(),
       version: input.version,
       canary: input.canary,
@@ -110,4 +131,6 @@ export function defineDataset<TInput = unknown, TExpected = unknown>(
   } catch (cause) {
     throw new EvalDatasetError("dataset not serializable", { cause });
   }
+  if (input.leakCheck) rejectNearDuplicates(dataset.items, input.leakCheck);
+  return dataset;
 }

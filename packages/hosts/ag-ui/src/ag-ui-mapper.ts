@@ -24,12 +24,17 @@ export interface AgUiEventMapperOptions {
   /** Opt-in A2UI painting middleware. Absent = inert (0.0.24 behavior). */
   readonly a2ui?: AgUiA2UiOptions;
   readonly limits?: AgUiLimitOptions;
-  /** Emits safe named CUSTOM lifecycle metadata; default false. */
+  /**
+   * Emits safe named CUSTOM lifecycle metadata; default false. `prism.retry` is sent without it when a failed attempt
+   * left messages, with their `discardMessageIds` only.
+   */
   readonly includeCustomEvents?: boolean;
   /** Maps Prism session IDs to host AG-UI thread IDs. Defaults to the session ID. */
   readonly threadId?: (sessionId: string) => string | undefined;
   /** Maps Prism run IDs to host AG-UI run IDs. Defaults to the Prism run ID. */
   readonly runId?: (runId: string, sessionId: string) => string | undefined;
+  /** Added to message and reasoning ids. A resumed run keeps its run id, so its stream needs ids of its own. */
+  readonly idSegment?: string;
 }
 
 export interface AgUiEventMapper {
@@ -65,6 +70,8 @@ export function createAgUiEventMapper(options: AgUiEventMapperOptions = {}): AgU
     return truncateUtf8(redacted, Math.min(maxBytes, limits.maxEventBytes - 512));
   };
   const id = (value: string | undefined, fallback: string): string => text(value ?? fallback, limits.maxTextBytes);
+  const partId = (runId: string | undefined, part: string) =>
+    id(undefined, `${runId}:${options.idSegment === undefined ? "" : `${options.idSegment}:`}${part}`);
   const thread = (sessionId: string) => id(options.threadId?.(sessionId), sessionId);
   const run = (runId: string, sessionId: string) => id(options.runId?.(runId, sessionId), runId);
   const emit = (events: AGUIEvent[], value: unknown): void => {
@@ -163,8 +170,8 @@ export function createAgUiEventMapper(options: AgUiEventMapperOptions = {}): AgU
       },
     };
   };
-  const custom = async (events: AGUIEvent[], name: string, value: unknown): Promise<void> => {
-    if (!options.includeCustomEvents) return;
+  const custom = async (events: AGUIEvent[], name: string, value: unknown, always = false): Promise<void> => {
+    if (!always && !options.includeCustomEvents) return;
     const safe = await projectedJson(() => value, limits.maxTextBytes, "custom");
     if (safe !== undefined) emit(events, { type: EventType.CUSTOM, name, value: safe });
   };
@@ -205,7 +212,7 @@ export function createAgUiEventMapper(options: AgUiEventMapperOptions = {}): AgU
     const encryptedValue =
       typeof projected.encryptedValue === "string" ? text(projected.encryptedValue, limits.maxReasoningBytes) : undefined;
     if (!visible && !encryptedValue) return;
-    const messageId = activeReasoning ?? id(undefined, `${event.runId}:reasoning-${++reasoningSequence}`);
+    const messageId = activeReasoning ?? partId(event.runId, `reasoning-${++reasoningSequence}`);
     if (!activeReasoning && visible) {
       activeReasoning = messageId;
       emit(events, { type: EventType.REASONING_START, messageId });
@@ -337,20 +344,17 @@ export function createAgUiEventMapper(options: AgUiEventMapperOptions = {}): AgU
           await statusState(events, event, "suspended", event.version);
           break;
         case "decision.resolved":
-          // A denied batch ends the run the host asked to stop; an allowed one just resumes it.
-          if (event.decisions.some((decision) => decision.outcome === "deny")) {
-            await statusState(events, event, "denied");
-            error(events, { message: "Run denied", code: "AGENT_DENIED" }, "AGENT_DENIED");
-          } else {
-            await statusState(events, event, "running");
-          }
+          // A denial does not end the run: the model gets it as a tool result and answers, and allowed calls still run.
+          await statusState(events, event, event.decisions.some((decision) => decision.outcome === "deny") ? "denied" : "running");
           break;
         case "turn.started": {
           const stepName = `turn:${event.turn}`;
           activeSteps.add(stepName);
           emit(events, { type: EventType.STEP_STARTED, stepName });
-          if (event.retry) {
-            // AG-UI cannot retract: the failed attempt's messages are already ended, and this names them.
+          // AG-UI cannot retract: the failed attempt's messages are already ended, and this names them.
+          if (event.retry && !options.includeCustomEvents) {
+            if (discarded.length > 0) await custom(events, "prism.retry", { discardMessageIds: discarded }, true);
+          } else if (event.retry) {
             await custom(events, "prism.retry", {
               turn: event.turn,
               attempt: event.attempt ?? event.metadata.attempt ?? 2,
@@ -377,9 +381,10 @@ export function createAgUiEventMapper(options: AgUiEventMapperOptions = {}): AgU
             }
             break;
           }
-          if (event.content.type !== "text") break;
+          // A delta that only adds citations has no text, and AG-UI refuses an empty one.
+          if (event.content.type !== "text" || event.content.text === "") break;
           if (!activeMessage) {
-            activeMessage = id(undefined, `${event.runId}:message-${++messageSequence}`);
+            activeMessage = partId(event.runId, `message-${++messageSequence}`);
             emit(events, { type: EventType.TEXT_MESSAGE_START, messageId: activeMessage, role: "assistant" });
           }
           messageHasDelta = true;
@@ -388,7 +393,8 @@ export function createAgUiEventMapper(options: AgUiEventMapperOptions = {}): AgU
         case "message.completed":
           if (event.message.role !== "assistant") break;
           if (!activeMessage) {
-            activeMessage = id(event.message.id, `${event.runId}:message-${++messageSequence}`);
+            activeMessage =
+              event.message.id === undefined ? partId(event.runId, `message-${++messageSequence}`) : id(event.message.id, "message");
             emit(events, { type: EventType.TEXT_MESSAGE_START, messageId: activeMessage, role: "assistant" });
           }
           if (!messageHasDelta) {
@@ -469,7 +475,9 @@ export function createAgUiEventMapper(options: AgUiEventMapperOptions = {}): AgU
           break;
       }
       if (!terminal) await extras(events, event);
-      return events;
+      if (event.seq === undefined) return events;
+      const rawEvent = { seq: event.seq, ...(event.seqFrom === undefined ? {} : { seqFrom: event.seqFrom }) };
+      return events.map((item) => ({ ...item, rawEvent }) as AGUIEvent);
     },
   };
 }

@@ -668,7 +668,10 @@ describe("plan 236 Slack channel", () => {
     await short.drain();
     // Plan 263 Task 1: the bound actor's expired click re-issues fresh controls instead.
     assert.equal(expired.status, "accepted");
-    assert.equal(slack2.posts().at(-1)?.body.text, "That approval expired; here it is again.");
+    assert.match(
+      String(slack2.posts().at(-1)?.body.text),
+      /^That approval expired; here it is again\.\n\nApproval required for tool write/,
+    );
     assert.equal(expiring.tool, 0, "an expired control never resumes the run");
     await short.close();
   });
@@ -855,7 +858,14 @@ describe("plan 236 Slack channel", () => {
 
   it("import_is_inert_and_capabilities_declare_a_deadline_ack", () => {
     const adapter = createSlackAdapter({ connectionId: "slack-inert", botToken: async () => BOT });
-    assert.deepEqual(adapter.capabilities, { acknowledgement: "deadline", controls: "callback", maxTextCodeUnits: 40_000 });
+    const { cardCodeUnits, ...capabilities } = adapter.capabilities;
+    assert.deepEqual(capabilities, {
+      acknowledgement: "deadline",
+      controls: "callback",
+      maxTextCodeUnits: 40_000,
+      maxCardCodeUnits: 3_000,
+    });
+    assert.equal(cardCodeUnits?.("a < b"), "a &lt; b".length);
     assert.throws(() => createSlackAdapter({ connectionId: "x", botToken: BOT as never }), /secret source/);
     assert.throws(
       () => createSlackAdapter({ connectionId: "x", botToken: async () => BOT, apiOrigin: "http://slack.com" }),

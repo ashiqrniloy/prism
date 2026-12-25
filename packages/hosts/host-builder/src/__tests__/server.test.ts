@@ -47,10 +47,18 @@ describe("host-builder MCP server", () => {
         "prism_errors",
         "prism_examples",
         "prism_inspect_host",
+        "prism_run_host",
+        "prism_scan_retired",
       ]);
-      // The four lookups are read-only; the three checks run the host's own code and say so.
+      // The five lookups are read-only; the four checks run the host's own code and say so.
       const readOnly = (await client.listTools()).tools.filter((tool) => tool.annotations?.readOnlyHint === true);
-      assert.deepEqual(readOnly.map((tool) => tool.name).sort(), ["prism_api", "prism_docs", "prism_errors", "prism_examples"]);
+      assert.deepEqual(readOnly.map((tool) => tool.name).sort(), [
+        "prism_api",
+        "prism_docs",
+        "prism_errors",
+        "prism_examples",
+        "prism_scan_retired",
+      ]);
       assert.deepEqual((await client.listResources()).resources.map((resource) => resource.uri).sort(), [
         "prism-docs://prism-extensions/approval/README.md",
         "prism-docs://prism/README.md",
@@ -95,6 +103,7 @@ describe("host-builder MCP server", () => {
         ["prism_errors", { code: "model_required" }],
         ["prism_examples", { query: "agent" }],
         ["prism_docs", { query: "agent" }],
+        ["prism_scan_retired", { paths: [] }],
       ] as const) {
         const result = await client.callTool({ name, arguments: args });
         assert.equal(result.isError, true, name);
@@ -181,7 +190,7 @@ describe("prism-host-builder mcp (stdio)", () => {
     const client = new Client({ name: "stdio-test", version: "1" });
     await client.connect(transport);
     try {
-      assert.equal((await client.listTools()).tools.length, 7);
+      assert.equal((await client.listTools()).tools.length, 9);
       const result = await client.callTool({ name: "prism_errors", arguments: { code: "ERR_PRISM_SLOT_CONFLICT" } });
       assert.equal(JSON.parse(resultText(result)).found, true);
     } finally {

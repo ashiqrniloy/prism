@@ -2,6 +2,7 @@ import { afterEach, describe, it, setSystemTime } from "bun:test";
 import assert from "node:assert/strict";
 import {
   type Agent,
+  type AgentConfig,
   askEveryTool,
   createAgent,
   createMemorySessionStore,
@@ -29,7 +30,7 @@ afterEach(async () => {
  * An approval-gated agent over `store`: a turn after a tool result answers `published`, any other turn asks
  * for `publish_draft`. Stateless across instances, so a second agent on the same store can resume the run.
  */
-async function approvalAgent(store: SessionStore, executed: string[]): Promise<Agent> {
+async function approvalAgent(store: SessionStore, executed: string[], hooks: AgentConfig["hooks"] = askEveryTool()): Promise<Agent> {
   const agent = await createAgent({
     id: "mcp-resume-agent",
     model: { provider: "mock", model: "mock" },
@@ -50,7 +51,7 @@ async function approvalAgent(store: SessionStore, executed: string[]): Promise<A
         },
       ]),
     ],
-    hooks: askEveryTool(),
+    hooks,
     tools: {
       add: [
         {
@@ -102,7 +103,7 @@ interface Sent {
  */
 async function modernClient(options: {
   readonly route: (attempt: number) => { handler: (request: Request) => Promise<Response>; headers?: Record<string, string> };
-  readonly onElicit?: () => void;
+  readonly onElicit?: (params: unknown) => void;
 }) {
   const sent: Sent[] = [];
   let attempt = 0;
@@ -110,8 +111,8 @@ async function modernClient(options: {
     { name: "resume-client", version: "1.0.0" },
     { capabilities: { elicitation: { form: {} } }, versionNegotiation: { mode: { pin: "2026-07-28" } } },
   );
-  client.setRequestHandler("elicitation/create", async () => {
-    options.onElicit?.();
+  client.setRequestHandler("elicitation/create", async (request) => {
+    options.onElicit?.(request.params);
     return { action: "accept", content: { outcome: "allow_once" } };
   });
   const transport = new StreamableHTTPClientTransport(new URL("http://127.0.0.1/mcp"), {
@@ -158,6 +159,28 @@ describe("serveMcp approvals over stateless HTTP", () => {
     const replayed = await (await replay(second, sent[1] as Sent)).text();
     assert.match(replayed, /ERR_PRISM_MCP_APPROVAL_REQUIRED/);
     assert.deepEqual(executed, ["call-1"]);
+  });
+
+  it("held_call_is_offered_as_a_recheck_until_its_holder_lets_go", async () => {
+    const store = createMemorySessionStore();
+    const executed: string[] = [];
+    const asked: { message?: string; requestedSchema?: { properties?: { outcome?: { enum?: string[] } } } }[] = [];
+    let looks = 0;
+    const hold: AgentConfig["hooks"] = (hooks) => hooks.on("tool.call", () => (++looks > 2 ? undefined : { hold: "needs two leads" }));
+    const handler = httpServer(await approvalAgent(store, executed, hold));
+    const { call } = await modernClient({
+      route: () => ({ handler }),
+      onElicit: (params) => {
+        asked.push(params as (typeof asked)[number]);
+        assert.deepEqual(executed, [], "allow_once released nothing");
+      },
+    });
+    const result = await call();
+    assert.match(JSON.stringify(result.content), /published/);
+    assert.deepEqual(executed, ["call-1"], "it ran only after the holder let go");
+    assert.equal(asked.length, 2);
+    assert.equal(asked[0]?.message, "Check publish_draft (held by host) again? allow_once checks again and does not release the call.");
+    assert.deepEqual(asked[0]?.requestedSchema?.properties?.outcome?.enum, ["allow_once", "reject_once", "reject_for_run"]);
   });
 
   it("request_state_from_another_principal_is_refused", async () => {

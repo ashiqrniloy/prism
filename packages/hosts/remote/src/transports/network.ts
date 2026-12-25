@@ -1,9 +1,11 @@
 import { type JsonObject, type Principal } from "@arnilo/prism";
 import { isLoopbackHostname } from "@arnilo/prism/net";
+import { ignore } from "@arnilo/prism/util";
 import {
   BodyReadError,
   bearerMatches,
   createSseWriter,
+  type HostLifecycle,
   type HostOriginGate,
   hostOriginGate,
   readBoundedBody,
@@ -23,10 +25,62 @@ export interface NetworkTransport {
   readonly allowedOrigins?: readonly string[];
   readonly maxRequestBytes?: number;
   readonly token?: string;
+  /** Optional process lifecycle: health/readiness probes, new-run refusal while draining, and tracked run drain. */
+  readonly lifecycle?: HostLifecycle;
 }
-const rejection = (status: number, code: string) => Response.json({ error: code }, { status });
+const rejection = (status: number, code: string, headers: Record<string, string> = {}) =>
+  Response.json({ error: code }, { status, headers });
 
-export type Authenticate = (request: Request) => { principal: Principal } | undefined | Promise<{ principal: Principal } | undefined>;
+/**
+ * Authenticates one request. `expiresAt` (ISO time) is when the credential stops being valid: the connection gets
+ * `reauth_required` shortly before, then closes. An unreadable or past `expiresAt` refuses the request.
+ */
+export type Authenticate = (
+  request: Request,
+) => { principal: Principal; expiresAt?: string } | undefined | Promise<{ principal: Principal; expiresAt?: string } | undefined>;
+
+/** An accepted credential: its principal and, in epoch ms, when it expires. */
+interface Identity {
+  readonly principal: Principal;
+  readonly expiresAt?: number;
+}
+
+/** What a connection keeps of its credential, so `auth.refresh` can run `authenticate` again. */
+export interface ConnectionCredential {
+  readonly expiresAt?: number;
+  /** `authenticate` on the connection's opening request with `token` as its bearer value; `undefined` when refused. */
+  refresh(token: string): Promise<Identity | undefined>;
+}
+
+/** `authenticate`, failing closed: no usable principal or an unreadable or past expiry is `undefined`. A throw propagates. */
+async function identify(authenticate: Authenticate, request: Request): Promise<Identity | undefined> {
+  const identity = await authenticate(request);
+  const principal = identity?.principal;
+  if (!principal || typeof principal.id !== "string" || !principal.id || typeof principal.kind !== "string" || !principal.kind)
+    return undefined;
+  if (identity.expiresAt === undefined) return { principal };
+  const expiresAt = typeof identity.expiresAt === "string" ? Date.parse(identity.expiresAt) : Number.NaN;
+  return expiresAt > Date.now() ? { principal, expiresAt } : undefined;
+}
+
+/** The opening request with another bearer value. Its cookies are dropped, so the old session cannot answer for the new token. */
+function credentialOf(authenticate: Authenticate, request: Request, identity: Identity): ConnectionCredential {
+  const { url } = request;
+  const opening = new Headers(request.headers);
+  return {
+    ...(identity.expiresAt !== undefined ? { expiresAt: identity.expiresAt } : {}),
+    async refresh(token) {
+      const headers = new Headers(opening);
+      headers.delete("cookie");
+      try {
+        headers.set("authorization", `Bearer ${token}`);
+        return await identify(authenticate, new Request(url, { headers }));
+      } catch {
+        return undefined;
+      }
+    },
+  };
+}
 
 export function serveNetwork(state: ServerState, options: NetworkTransport, authenticate?: Authenticate): ServedAgent {
   const hostname = options.hostname ?? "127.0.0.1";
@@ -40,12 +94,12 @@ export function serveNetwork(state: ServerState, options: NetworkTransport, auth
     token = value;
     if (!server && !stopped) server = start();
   });
-  // Keyring resolution finishes before the listener is created.
-  void ready.catch(() => {});
+  void ready.catch(ignore("unhandled-rejection guard: keyring resolution finishes before the listener is created"));
   type Connection = {
     transport: RemoteTransport;
     push(text: string): void;
     principal?: Principal;
+    credential?: ConnectionCredential;
     pending: Map<string | number, (response: Response) => void>;
     /** WebSocket: Bun wrote out the buffered data. */
     drain?: () => void;
@@ -56,7 +110,12 @@ export function serveNetwork(state: ServerState, options: NetworkTransport, auth
     finish = resolve;
   });
   let stopped = false;
-  const make = (send: (frame: JsonObject) => void | Promise<void>, shutdown: () => void, principal?: Principal): Connection => {
+  const make = (
+    send: (frame: JsonObject) => void | Promise<void>,
+    shutdown: () => void,
+    principal?: Principal,
+    credential?: ConnectionCredential,
+  ): Connection => {
     let end!: () => void;
     const gone = new Promise<void>((resolve) => {
       end = resolve;
@@ -93,6 +152,7 @@ export function serveNetwork(state: ServerState, options: NetworkTransport, auth
       transport,
       pending,
       ...(principal ? { principal } : {}),
+      ...(credential ? { credential } : {}),
       push(text) {
         queue.push(text);
         if (queue.ended) void transport.close();
@@ -101,7 +161,11 @@ export function serveNetwork(state: ServerState, options: NetworkTransport, auth
   };
   const attach = (id: string, connection: Connection) => {
     connections.set(id, connection);
-    serveConnection(state, connection.transport, { ...(connection.principal ? { principal: connection.principal } : {}) });
+    serveConnection(state, connection.transport, {
+      ...(connection.principal ? { principal: connection.principal } : {}),
+      ...(options.lifecycle ? { lifecycle: options.lifecycle } : {}),
+      ...(connection.credential ? { credential: connection.credential } : {}),
+    });
     void connection.transport.closed.then(() => connections.delete(id));
   };
   let upgrades = 0;
@@ -113,6 +177,8 @@ export function serveNetwork(state: ServerState, options: NetworkTransport, auth
       port: options.port ?? 0,
       maxRequestBodySize: 16 * 1024 * 1024,
       async fetch(request, server) {
+        const probe = await options.lifecycle?.respond(request);
+        if (probe) return probe;
         gate ??= hostOriginGate({
           ...(options.allowedHosts !== undefined ? { allowedHosts: options.allowedHosts } : {}),
           ...(options.allowedOrigins !== undefined ? { allowedOrigins: options.allowedOrigins } : {}),
@@ -120,30 +186,25 @@ export function serveNetwork(state: ServerState, options: NetworkTransport, auth
         });
         const refused = gate(request);
         if (refused) return rejection(403, refused);
-        let identity: { principal: Principal } | undefined;
+        let identity: Identity | undefined;
         try {
           await ready;
           if (authenticate) {
-            identity = await authenticate(request);
-            if (
-              !identity?.principal ||
-              typeof identity.principal.id !== "string" ||
-              !identity.principal.id ||
-              typeof identity.principal.kind !== "string" ||
-              !identity.principal.kind
-            )
-              return rejection(401, "unauthorized");
+            identity = await identify(authenticate, request);
+            if (!identity) return rejection(401, "unauthorized");
           } else if (!token || !bearerMatches(request.headers.get("authorization"), token)) return rejection(401, "unauthorized");
         } catch {
           return rejection(401, "unauthorized");
         }
+        if (options.lifecycle && !options.lifecycle.admit()) return rejection(503, "busy", { "retry-after": "5" });
         if (stopped) return rejection(503, "disconnected");
         const url = new URL(request.url);
+        const credential = authenticate && identity ? credentialOf(authenticate, request, identity) : undefined;
         if (options.kind === "websocket") {
           if (connections.size + upgrades >= state.limits.maxConnections) return rejection(503, "busy");
           const id = crypto.randomUUID();
           upgrades++;
-          if (server.upgrade(request, { data: { id, principal: identity?.principal } })) return;
+          if (server.upgrade(request, { data: { id, principal: identity?.principal, credential } })) return;
           upgrades--;
           return rejection(400, "invalid_frame");
         }
@@ -166,6 +227,7 @@ export function serveNetwork(state: ServerState, options: NetworkTransport, auth
             },
             () => void writer.close(),
             identity?.principal,
+            credential,
           );
           attach(id, connection);
           const body = writer.stream;
@@ -222,7 +284,7 @@ export function serveNetwork(state: ServerState, options: NetworkTransport, auth
         return rejection(404, "not_found");
       },
       websocket: {
-        data: {} as { id: string; principal: Principal | undefined },
+        data: {} as { id: string; principal: Principal | undefined; credential: ConnectionCredential | undefined },
         maxPayloadLength: state.limits.maxFrameBytes,
         backpressureLimit: state.limits.maxFrameBytes,
         closeOnBackpressureLimit: true,
@@ -256,6 +318,7 @@ export function serveNetwork(state: ServerState, options: NetworkTransport, auth
               ws.close();
             },
             ws.data.principal,
+            ws.data.credential,
           );
           connection.drain = drain;
           attach(ws.data.id, connection);
@@ -286,6 +349,7 @@ export function serveNetwork(state: ServerState, options: NetworkTransport, auth
     },
     async close() {
       stopped = true;
+      if (options.lifecycle) await options.lifecycle.drain();
       await Promise.all([...connections.values()].map((c) => c.transport.close()));
       await server?.stop(true);
       await closeServerSessions(state);

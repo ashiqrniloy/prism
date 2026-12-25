@@ -9,6 +9,8 @@ Prism is a small kernel plus native packages. A host is code that calls `await c
 and serves the agent. The installed version is `version` in `node_modules/@arnilo/prism/package.json`. Your memory of
 Prism 0.12 or earlier is wrong for it: read the installed docs, never recall.
 
+For a new project, start with `prism new host cli <name>` or `prism new host worker <name>`.
+
 ## Where the facts are
 
 All paths are relative to the project root and describe the installed version.
@@ -16,7 +18,8 @@ All paths are relative to the project root and describe the installed version.
 - Docs index: `node_modules/@arnilo/prism/docs/index.md`. Kernel pages sit beside it. Each package has
   `node_modules/@arnilo/<package>/README.md`.
 - Version-exact indexes: `node_modules/@arnilo/prism-hosts/host-builder/data/api.json` (every public name, its signature,
-  the docs that mention it), `errors.json` (every error code and what it means) and `examples.json`.
+  the docs that mention it), `errors.json` (every error code and what it means), `examples.json` and
+  `retired-names.json` (retired packages, exports, error codes and their replacements).
 - Tested example sources: `node_modules/@arnilo/prism-hosts/host-builder/data/examples/<name>.ts`. Copy one; do not retype it.
 - If an MCP server named `prism-host-builder` is connected, its lookup tools read the same indexes. They are an
   accelerator. Every step below also works with a file read.

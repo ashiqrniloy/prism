@@ -12,15 +12,19 @@ import {
 } from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
 import {
+  type Authenticate,
   type ConnectAgentOptions,
   connectAgent,
   createDispatcher,
   createMemoryTransportPair,
   type Dispatcher,
+  type NetworkEndpoint,
+  RemoteError,
   remoteHostUi,
   serveAgent,
 } from "../index.js";
 import type { HostUiRequestParams } from "../protocol.js";
+import { connectNetwork } from "../transports/client.js";
 
 export const MODEL = { provider: "mock", model: "demo" } as const;
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -148,3 +152,101 @@ export async function connectProxy(agent: Agent, ui: HostUi | undefined, options
   const proxy = await connectAgent({ kind: "memory", transport: b }, options);
   return { proxy, served, server: b };
 }
+
+/** An agent whose model says "working" and then waits for `release()` or the run's abort. With `gate`, its first turn asks to run `write`. */
+export async function holdingAgent(options: { gate?: boolean } = {}) {
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let turn = 0;
+  const agent = await createAgent({
+    id: "held",
+    model: MODEL,
+    slots: { store: createMemorySessionStore() },
+    ...(options.gate ? { hooks: askEveryTool() } : {}),
+    packages: [
+      providerPackage("test-provider", [
+        {
+          id: "mock",
+          async *generate(request) {
+            turn += 1;
+            if (options.gate && turn === 1) {
+              yield { type: "tool_call" as const, call: toolCallContent("call-1", "write", {}) };
+              yield providerDone();
+              return;
+            }
+            yield providerTextDelta("working");
+            await new Promise<void>((resolve, reject) => {
+              const signal = request.signal;
+              signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+              if (signal?.aborted) reject(signal.reason);
+              void hold.then(resolve);
+            });
+            yield providerDone();
+          },
+        },
+      ]),
+    ],
+    tools: {
+      add: [
+        {
+          name: "write",
+          parameters: { type: "object" },
+          execute: (_args, context) => ({ toolCallId: context.toolCallId, name: "write", value: "done" }),
+        },
+      ],
+    },
+  });
+  return { agent, release };
+}
+
+/** Bearer values the test's `authenticate` accepts: each names a principal and, optionally, when it expires (epoch ms). */
+export type Tokens = Record<string, { id: string; expiresAt?: number }>;
+
+export const tokenAuth =
+  (tokens: Tokens): Authenticate =>
+  (request) => {
+    const found = tokens[request.headers.get("authorization")?.slice("Bearer ".length) ?? ""];
+    if (!found) return undefined;
+    return {
+      principal: { kind: "user", id: found.id },
+      ...(found.expiresAt !== undefined ? { expiresAt: new Date(found.expiresAt).toISOString() } : {}),
+    };
+  };
+
+/** A raw `prism.remote/1` client over a network transport, recording what the server pushes. */
+export async function networkClient(url: string, kind: NetworkEndpoint["kind"], token: string) {
+  const transport = await connectNetwork({ kind, url, token });
+  const notices: Array<{ expiresAt: string; at: number }> = [];
+  const settled: Array<{ runId: string; result: JsonObject }> = [];
+  const dispatcher = createDispatcher({
+    transport,
+    role: "client",
+    capabilities: { "auth.refresh": true, admin: true },
+    notifications: {
+      reauth_required: (params) => notices.push({ expiresAt: String(params.expiresAt), at: Date.now() }),
+      "run.settled": (params) => settled.push(params as never),
+    },
+  });
+  const initialized = await dispatcher.initialize();
+  let closed = false;
+  void dispatcher.closed.then(() => {
+    closed = true;
+  });
+  const call = (method: string, params?: JsonObject) => dispatcher.request(method, params);
+  /** Opens a new session and starts one run in it. */
+  const run = async () => {
+    const { sessionId } = (await call("sessions.open")) as { sessionId: string };
+    const { runId } = (await call("run", { sessionId, input: "go" })) as { runId: string };
+    return { sessionId, runId };
+  };
+  return { dispatcher, initialized, call, run, notices, settled, isClosed: () => closed, close: () => dispatcher.close() };
+}
+
+/** The `code` a call is refused with, or `undefined` when it succeeds. */
+export const refusalOf = (call: Promise<unknown>): Promise<string | undefined> =>
+  call.then(
+    () => undefined,
+    (error: unknown) => (error instanceof RemoteError ? error.code : String(error)),
+  );

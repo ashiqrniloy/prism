@@ -1,5 +1,5 @@
-import { createPrivateKey, sign } from "node:crypto";
-import { A2A_PROTOCOL_VERSION, canonicalJson, PRISM_DECISIONS_EXTENSION } from "./codec.js";
+import { type PinnedKey, verifyAgentCard } from "./card-signature.js";
+import { A2A_PROTOCOL_VERSION, PRISM_DECISIONS_EXTENSION } from "./codec.js";
 import { A2AClientError, A2AConfigError } from "./errors.js";
 
 export interface A2AAgentInterface {
@@ -62,10 +62,10 @@ const MAX_CARD_BYTES = 1024 * 1024;
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /**
- * Validates the host's card and states what this server implements: streaming on, push notifications and
- * the extended card off, and the Prism decisions extension declared. A card that claims otherwise is refused.
+ * Validates the host's card and states what this server implements: streaming on, push notifications as the host
+ * set them, the extended card off, and the Prism decisions extension declared. A card that claims more is refused.
  */
-export function buildServedCard(card: A2AAgentCard): A2AAgentCard {
+export function buildServedCard(card: A2AAgentCard, pushNotifications = false): A2AAgentCard {
   let serialized: string;
   try {
     serialized = JSON.stringify(card);
@@ -102,7 +102,8 @@ export function buildServedCard(card: A2AAgentCard): A2AAgentCard {
     ids.add(skill.id);
   }
   const requested = card.capabilities ?? {};
-  if (requested.pushNotifications) throw new A2AConfigError("serveA2A does not support push notifications");
+  if (requested.pushNotifications && !pushNotifications)
+    throw new A2AConfigError("card declares push notifications but push is not enabled");
   if (requested.extendedAgentCard) throw new A2AConfigError("serveA2A does not serve an extended Agent Card");
   const extensions = (requested.extensions ?? []).filter((entry) => entry.uri !== PRISM_DECISIONS_EXTENSION);
   return structuredClone({
@@ -110,7 +111,7 @@ export function buildServedCard(card: A2AAgentCard): A2AAgentCard {
     capabilities: {
       ...requested,
       streaming: true,
-      pushNotifications: false,
+      pushNotifications,
       extendedAgentCard: false,
       extensions: [
         ...extensions,
@@ -142,40 +143,34 @@ function assertServableUrl(value: string): void {
   throw new A2AConfigError("card interface url must be https (http only on a loopback host)");
 }
 
-/**
- * Appends one detached JWS (ES256, `typ: JOSE`) over the RFC 8785 canonical card without `signatures`.
- * `privateKeyPem` is a PKCS#8 P-256 key resolved from a ref; it never leaves this function.
- */
-export function signAgentCard(card: A2AAgentCard, privateKeyPem: string, keyId: string): A2AAgentCard {
-  const { signatures: _drop, ...unsigned } = card;
-  const header = Buffer.from(canonicalJson({ alg: "ES256", kid: keyId, typ: "JOSE" })).toString("base64url");
-  const payload = Buffer.from(canonicalJson(unsigned)).toString("base64url");
-  let signature: Buffer;
-  try {
-    const key = createPrivateKey(privateKeyPem);
-    if (key.asymmetricKeyType !== "ec" || key.asymmetricKeyDetails?.namedCurve !== "prime256v1") throw new Error("not P-256");
-    signature = sign("sha256", Buffer.from(`${header}.${payload}`), { key, dsaEncoding: "ieee-p1363" });
-  } catch {
-    throw new A2AConfigError("card signing key must be a PKCS#8 P-256 private key");
-  }
-  return { ...unsigned, signatures: [{ protected: header, signature: signature.toString("base64url") }] };
-}
-
 /** What `connectA2A` reads from a peer's card: the card itself and the JSON-RPC endpoint it will call. */
 export interface PeerCard {
   readonly card: A2AAgentCard;
   readonly endpoint: URL;
   readonly streaming: boolean;
+  /** Whether a signature from a pinned key covers the card. */
+  readonly verified: boolean;
+}
+
+/** The host's pinned card-signing keys, and whether a card without a valid signature from one is refused. */
+export interface CardTrust {
+  readonly keys: readonly PinnedKey[];
+  readonly required: boolean;
 }
 
 /**
  * Client-side card validation, separate from {@link buildServedCard}: any declared capabilities are accepted,
  * but the card must name a JSONRPC `1.0` interface whose origin is the card's own origin or one the host
  * listed in `allowedOrigins`. A card on another origin cannot redirect the proxy (and its token) elsewhere.
+ * With `trust`, the signature is checked before any field is read.
  */
-export function readPeerCard(value: unknown, cardUrl: URL, allowedOrigins: ReadonlySet<string>): PeerCard {
+export function readPeerCard(value: unknown, cardUrl: URL, allowedOrigins: ReadonlySet<string>, trust?: CardTrust): PeerCard {
   const invalid = (message: string) => new A2AClientError("a2a_invalid_card", `Agent Card ${message}`);
   if (value === null || typeof value !== "object" || Array.isArray(value)) throw invalid("is not an object");
+  const verified = trust !== undefined && verifyAgentCard(value as A2AAgentCard, trust.keys);
+  if (trust?.required && !verified) {
+    throw new A2AClientError("a2a_card_signature", "Agent Card has no valid signature from a trusted key");
+  }
   const card = value as Record<string, unknown>;
   for (const field of ["name", "description", "version"] as const) {
     const text = card[field];
@@ -204,5 +199,5 @@ export function readPeerCard(value: unknown, cardUrl: URL, allowedOrigins: Reado
   }
   const capabilities = card.capabilities;
   const streaming = capabilities !== null && typeof capabilities === "object" && (capabilities as A2AAgentCapabilities).streaming === true;
-  return { card: structuredClone(value) as A2AAgentCard, endpoint, streaming };
+  return { card: structuredClone(value) as A2AAgentCard, endpoint, streaming, verified };
 }

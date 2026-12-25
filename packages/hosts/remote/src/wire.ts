@@ -69,6 +69,7 @@ export function parseInput(value: unknown): string | Message | readonly Message[
   throw invalid("input must be a string, a message, or a message list");
 }
 
+// `maxHookTimeMs` is left out: a client that set it to 1 ms would make every `onError: "ignore"` transform a no-op.
 const NUMERIC_LIMIT_KEYS = [
   "maxTurns",
   "maxProviderAttempts",
@@ -83,6 +84,7 @@ const NUMERIC_LIMIT_KEYS = [
   "maxTotalTokens",
   "maxContinuations",
   "maxToolTimeMs",
+  "maxToolResultBytes",
   "maxRunStateBytes",
 ] as const satisfies readonly (keyof RunLimits & keyof ResolvedRunLimits)[];
 const WIRE_LIMIT_KEYS = new Set<string>([...NUMERIC_LIMIT_KEYS, "maxCost", "bufferOutput"]);
@@ -112,7 +114,13 @@ export function narrowWireLimits(value: unknown, agentLimits: Readonly<ResolvedR
       if (agentCost && (raw.currency !== agentCost.currency || raw.amount > agentCost.amount)) {
         throw invalid("limits.maxCost may only narrow the agent's limit");
       }
-      out[key] = { amount: raw.amount, currency: raw.currency };
+      if (raw.unpriced !== undefined && raw.unpriced !== "fail" && raw.unpriced !== "warn") {
+        throw invalid('limits.maxCost.unpriced must be "fail" or "warn"');
+      }
+      if (agentCost && raw.unpriced === "warn" && agentCost.unpriced !== "warn") {
+        throw invalid("limits.maxCost.unpriced may only narrow the agent's limit");
+      }
+      out[key] = { amount: raw.amount, currency: raw.currency, ...(raw.unpriced === undefined ? {} : { unpriced: raw.unpriced }) };
       continue;
     }
     if (typeof raw !== "number" || !Number.isSafeInteger(raw) || raw < 0) {

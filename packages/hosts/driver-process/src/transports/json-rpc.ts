@@ -1,6 +1,7 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { JsonValue } from "@arnilo/prism";
 import { bridgeTools, createJsonRpcPeer, type DriverRunContext, JsonRpcError } from "@arnilo/prism/driver-kit";
+import { ignore } from "@arnilo/prism/util";
 import type { AgentAdapter, EncodeContext, OutboundFrame, ProcessDriverConfig, RpcFrame } from "../adapter.js";
 import { ProcessDriverError } from "../errors.js";
 import { DEFAULT_MAX_LINE_BYTES, type Transport, type TransportItem } from "./types.js";
@@ -36,7 +37,7 @@ export function jsonRpc(
   const failed = new Promise<never>((_, reject) => {
     rejectFailure = reject;
   });
-  void failed.catch(() => undefined);
+  void failed.catch(ignore("unhandled-rejection guard: readers await the failure promise"));
   const release = () => {
     const next = resume;
     resume = undefined;

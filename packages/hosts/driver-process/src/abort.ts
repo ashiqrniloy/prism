@@ -1,5 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { signalProcessGroup, signalProcessGroupLadder } from "@arnilo/prism/driver-kit";
+import { ignore } from "@arnilo/prism/util";
 import type { AgentAdapter, EncodeContext } from "./adapter.js";
 import type { Transport } from "./transports/types.js";
 
@@ -127,8 +128,7 @@ export function processShutdown(
             else signalProcessGroup(child, step.signal);
           };
           const pause = wait(exited, Math.min(slice, Math.max(0, deadline - Date.now())));
-          // A broken interrupt channel must not prevent later signals or the hard kill.
-          await Promise.race([action().catch(() => undefined), pause]);
+          await Promise.race([action().catch(ignore("a broken interrupt channel must not prevent later signals or the hard kill")), pause]);
           await pause;
         }
         if (!stopped && Date.now() < deadline) await ladder(Math.max(1, Math.floor((deadline - Date.now()) / 2)));
@@ -164,6 +164,6 @@ export function processShutdown(
       if ("rpc" in step) await transport.send({ method: step.rpc, params: step.params?.(encoding), notify: true });
       else if ("closeStdin" in step) child.stdin.end();
       else child.kill(step.signal);
-    })().catch(() => undefined));
+    })().catch(ignore("a failed interrupt leaves abort and the hard kill to end the turn")));
   return { abort, interrupt, graceful: () => shutdown(true), failure: () => shutdown(false) };
 }

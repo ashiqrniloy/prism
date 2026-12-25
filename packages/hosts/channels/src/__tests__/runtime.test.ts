@@ -585,7 +585,6 @@ describe("plan 079 channel runtime", () => {
   it("failure_notice_has_no_kernel_text", async () => {
     const provider: ModelProvider = {
       id: "mock",
-      // biome-ignore lint/correctness/useYield: the provider fails before its first chunk.
       async *generate() {
         throw new Error("ECONNREFUSED 10.0.0.7:5432 at pool.connect with secret-token");
       },
@@ -1183,6 +1182,7 @@ describe("plan 079 channel runtime", () => {
       leaseLosses: 0,
       deliveries: 0,
       deliveryFailures: 0,
+      renderFallbacks: 0,
       truncated: 0,
     });
     assert.deepEqual(await runtime.admit(event({ eventId: "" })), { status: "denied", reason: "malformed" });
@@ -1205,6 +1205,7 @@ describe("plan 079 channel runtime", () => {
       leaseLosses: 0,
       deliveries: 0,
       deliveryFailures: 0,
+      renderFallbacks: 0,
       truncated: 0,
     });
   });

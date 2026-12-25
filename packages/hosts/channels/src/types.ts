@@ -2,9 +2,13 @@
 // Task 1 review (docs/history/079-messaging-primitive-review.md); option fields may grow in
 // later tasks without renaming. Nothing here resolves credentials, reads the environment,
 // opens sockets or starts a listener — hosts compose adapters and call `admit`.
-import { OwnershipScope, SecretRedactor } from "@arnilo/prism";
+import { OwnershipScope, PendingDecision, SecretRedactor } from "@arnilo/prism";
+import type { HostLifecycle } from "@arnilo/prism-hosts/kit";
+import type { ChannelAdmissionRecord } from "./admission-audit.js";
 import type { CheckpointStore, LeaseStore } from "./checkpoint-contract.js";
 import type { AgentIdentity } from "./identity.js";
+import type { ChannelSecretSource } from "./secret-ref.js";
+import type { ChannelSharedOwnershipInput, ChannelThreadSessions } from "./shared-thread.js";
 /** What the host is being asked to authorize for one inbound event. */
 export type ChannelAction = "message" | "command" | "approval" | "notify";
 
@@ -20,13 +24,25 @@ export type ChannelDenialReason =
   | "capacity"
   | "stopped"
   | "awaiting_decision"
+  /** The event's Slack workspace has no installation (`connectSlack({ installations })`). */
+  | "unknown_installation"
+  /** The mail server's verdict does not prove the `From` address of a mail (`connectEmail`). */
+  | "unauthenticated_sender"
+  /** A WhatsApp notice more than 24 hours after the person's last message, without a template (`connectTwilio`). */
+  | "outside_session_window"
   /** `notify` found more than one bound route for the pair (several actors or aliases): it never guesses. */
   | "ambiguous_route"
   /** The durable journal is configured but unavailable; admission fails closed instead of running unclaimed. */
   | "unavailable";
 
 /** Bounded unsupported reasons for authorized humans (no model call). */
-export type ChannelUnsupportedReason = "unknown_command" | "invalid_argument" | "unknown_alias" | "unsupported_media";
+export type ChannelUnsupportedReason =
+  | "unknown_command"
+  | "invalid_argument"
+  | "unknown_alias"
+  | "unsupported_media"
+  /** A `followUp` event in a thread that has no conversation yet: ignored without a reply. */
+  | "unbound_thread";
 
 export type ChannelAdmissionStatus = "accepted" | "denied" | "unsupported";
 
@@ -49,6 +65,13 @@ export interface ChannelCapabilities {
   readonly controls: "callback" | "command";
   /** Platform text ceiling for one outbound message, in UTF-16 code units. */
   readonly maxTextCodeUnits: number;
+  /**
+   * Largest approval card, which is always one message. Absent: 2,000. A card that does not fit is sent without its
+   * arguments and without an Allow control.
+   */
+  readonly maxCardCodeUnits?: number;
+  /** A card's length as this platform counts it, markup and escapes included (default: its UTF-16 length). */
+  readonly cardCodeUnits?: (text: string) => number;
 }
 
 /** One parsed inbound transport event. Transport fields are never authority. */
@@ -79,6 +102,11 @@ export interface ChannelInboundEvent {
   readonly approval?: ChannelApprovalControl;
   /** Transport thread id (Telegram forum topic / group reply thread). It is part of the session and reply-binding key. */
   readonly threadId?: string;
+  /**
+   * Set by an adapter on a thread message that did not address the bot. The runtime admits it only when the
+   * thread already has a conversation (the sender's own, or the shared one), else ignores it.
+   */
+  readonly followUp?: boolean;
   /**
    * The receiving bot's username, when the adapter knows it (Telegram `getMe`). A `/command@<name>`
    * addressed to any other name is ignored; without it, one `@<name>` suffix is stripped.
@@ -155,6 +183,7 @@ export interface ChannelNotifyInput {
 export interface ChannelBindingInput {
   readonly connectionId: string;
   readonly externalConversationId: string;
+  /** The sender, or `SHARED_THREAD_ACTOR` for a shared thread. */
   readonly externalActorId: string;
   readonly threadId?: string;
   readonly identity: AgentIdentity;
@@ -176,13 +205,29 @@ export interface ChannelReplyControl {
   readonly value: string;
 }
 
-/** Outbound message addressed to the bound destination. */
+/** One file of a final reply: bytes from the final assistant message, never a URL. They are not journaled. */
+export interface ChannelReplyFile {
+  readonly kind: "image" | "document";
+  readonly bytes: Uint8Array;
+  readonly mimeType: string;
+  readonly fileName: string;
+}
+
+/** Outbound message addressed to the bound destination, or an approval card to the approvers' destination. */
 export interface ChannelReply {
   readonly connectionId: string;
   readonly externalConversationId: string;
+  /** May be empty only when the reply has `files`. */
   readonly text: string;
   readonly kind: "final" | "notice";
   readonly controls?: readonly ChannelReplyControl[];
+  /**
+   * An approval card: one message, never split. Its only markup is code blocks between lines of three backticks;
+   * the rest is plain text.
+   */
+  readonly card?: boolean;
+  /** Files sent after the text (`ChannelRuntimeOptions.sendFiles`). */
+  readonly files?: readonly ChannelReplyFile[];
   /** Destination thread (Telegram `message_thread_id`); replies go to the topic the event came from. */
   readonly threadId?: string;
   /** Transport event/message id being answered, when known. */
@@ -192,8 +237,13 @@ export interface ChannelReply {
 export interface ChannelSendResult {
   readonly delivered: boolean;
   readonly messageId?: string;
-  /** Bounded reason when `delivered` is false (transport error class, not payload). */
+  /**
+   * Bounded reason when `delivered` is false (transport error class, not payload), or `files_failed:<n>` when
+   * the reply landed but `n` of its files did not.
+   */
   readonly reason?: string;
+  /** Messages sent again as plain text because the platform refused their formatting. */
+  readonly renderFallbacks?: number;
 }
 
 /** Channel-imposed caps; store/platform ceilings stay below the hard caps recorded in Task 1. */
@@ -233,6 +283,10 @@ export interface ChannelLimits {
    * delta). Deltas in between are buffered; the cumulative text is redacted once per preview.
    */
   readonly previewIntervalMs?: number;
+  /** Largest file a reply sends when `sendFiles` is on (default 10 MiB). */
+  readonly maxOutboundFileBytes?: number;
+  /** Most files one reply sends when `sendFiles` is on (default 4). */
+  readonly maxOutboundFiles?: number;
 }
 
 export interface ResolvedChannelLimits {
@@ -252,6 +306,8 @@ export interface ResolvedChannelLimits {
   readonly maxAttachmentBytes: number;
   readonly maxRetryAfterMs: number;
   readonly previewIntervalMs: number;
+  readonly maxOutboundFileBytes: number;
+  readonly maxOutboundFiles: number;
   /** Absent: no timer; the host calls `sweep()` itself. */
   readonly retentionSweepMs?: number;
 }
@@ -303,6 +359,9 @@ export interface ChannelReplyRecord {
   readonly kind: "final" | "notice";
   readonly text: string;
   readonly controls?: readonly ChannelReplyControl[];
+  readonly card?: boolean;
+  /** How many files the reply carried; their bytes are not journaled, so a resend goes without them. */
+  readonly fileCount?: number;
   readonly state: ChannelReplyState;
   readonly attempts: number;
   readonly messageId?: string;
@@ -397,6 +456,8 @@ export interface ChannelDiagnostics {
   readonly suspended: number;
   readonly deliveries: number;
   readonly deliveryFailures: number;
+  /** Messages sent again as plain text because the platform refused their formatting. */
+  readonly renderFallbacks: number;
   readonly truncated: number;
   /** Journal writes/reads that failed; admission fails closed and is counted here. */
   readonly storageFailures: number;
@@ -412,6 +473,8 @@ export interface ChannelDiagnostics {
  */
 export interface ChannelAdmitOptions {
   readonly prepare?: (event: ChannelInboundEvent) => Promise<ChannelInboundEvent | undefined>;
+  /** The adapter already knows the event cannot be served: it is denied for this reason, counted and audited. */
+  readonly refuse?: ChannelDenialReason;
 }
 
 /**
@@ -453,6 +516,33 @@ export interface ChannelDrainResult {
   readonly cancelled: number;
 }
 
+/** The suspended run an approval is about, and where it was asked for. */
+export interface ChannelApprovalRequest {
+  /** Every decision the run waits on. One card and one click decide all of them. */
+  readonly pending: readonly PendingDecision[];
+  /** Who sent the message whose run waits. */
+  readonly requester: AgentIdentity;
+  readonly route: {
+    readonly connectionId: string;
+    readonly externalConversationId: string;
+    readonly externalActorId: string;
+    readonly threadId?: string;
+    readonly sessionId: string;
+    readonly runId: string;
+  };
+}
+
+/** Who may decide, and where the card goes. */
+export interface ChannelApproverTarget {
+  /**
+   * Matched against the identity `authorize` returns for the click: same tenant, principal kind and principal id
+   * (and account, when named here). An empty list means nobody can decide in chat.
+   */
+  readonly identities: readonly AgentIdentity[];
+  /** `"thread"`: the conversation that asked. Otherwise another conversation of the same connection. */
+  readonly destination: "thread" | { readonly externalConversationId: string; readonly threadId?: string };
+}
+
 export interface ChannelRuntimeOptions {
   /** Maps an observed sender + action to a verified grant, or `false` when unknown/denied. */
   readonly authorize?: (
@@ -479,6 +569,50 @@ export interface ChannelRuntimeOptions {
    * being run, only for models that declare image input.
    */
   readonly fetchAttachment?: (ref: ChannelAttachmentRef) => Promise<ChannelAttachmentBytes | undefined | null>;
+  /**
+   * Send the final message's `image` and `document` blocks as files (default false). Only blocks that carry
+   * bytes are sent, within `limits.maxOutboundFileBytes` and `limits.maxOutboundFiles`; the reply text says how
+   * many were left out.
+   */
+  readonly sendFiles?: boolean;
+  /**
+   * `"shared"` gives each thread one session, one turn at a time, for all its authorized senders (default
+   * `"per_actor"`). Events without a `threadId` stay per sender.
+   */
+  readonly threadSessions?: ChannelThreadSessions;
+  /**
+   * Required with `threadSessions: "shared"` (`ERR_PRISM_CHANNEL_SHARED_OWNERSHIP`): the scope that owns the
+   * thread's session, journal records and memory. Return the same scope for every sender of a thread, without one
+   * sender's `userId`. A sender it does not cover (another tenant, say) is refused.
+   */
+  readonly sharedOwnership?: (input: ChannelSharedOwnershipInput) => OwnershipScope | Promise<OwnershipScope>;
+  /**
+   * The name the model reads before each message of a shared thread, `[label] text` (default: the principal id;
+   * one line, at most 128 characters). Derive it from the identity, never from a platform display name.
+   */
+  readonly speakerLabel?: (identity: AgentIdentity) => string;
+  /**
+   * Receives one record per `admit` and `notify` outcome: who, where, and why it was refused, never the text.
+   * Needs `auditKey` or `auditRawIds: true` (`ERR_PRISM_CHANNEL_AUDIT_KEY_REQUIRED`). It runs beside the
+   * admission and cannot change it: a throw or rejection goes to the host logger. `drain` and `stop` wait for it.
+   */
+  readonly onAdmission?: (record: ChannelAdmissionRecord) => void | Promise<void>;
+  /** The key that hashes platform ids in admission records; read once, at the first record. */
+  readonly auditKey?: ChannelSecretSource;
+  /** Put the platform's own event, conversation, thread and sender ids in admission records (default false). */
+  readonly auditRawIds?: boolean;
+  /**
+   * Names who decides approvals instead of the requester, who then decides only when listed. Called once per card.
+   * The approver's click still has to pass `authorize` (action `approval`); the run goes on as the requester, who is
+   * authorized again first. A throw, or no active identity, leaves the request without controls.
+   */
+  readonly approvers?: (input: ChannelApprovalRequest) => ChannelApproverTarget | Promise<ChannelApproverTarget>;
+  /** Link to the host's own approval page, for a card that cannot show its arguments and so has no Allow control. */
+  readonly decisionUrl?: (input: ChannelApprovalRequest) => string | undefined | Promise<string | undefined>;
+  /** The adapter's `capabilities`; the runtime reads the card limit from them. The `connect*` functions pass it. */
+  readonly capabilities?: ChannelCapabilities;
+  /** Shared host lifecycle: while draining new admissions are denied and in-flight turns are tracked. */
+  readonly lifecycle?: HostLifecycle;
 }
 
 export interface ChannelRuntime {
@@ -558,16 +692,16 @@ export type ChannelReceiverReport = (
 
 export interface ChannelConnectionHandle {
   /**
-   * The signed HTTP entry: the Slack Events API (`signingSecret`), Discord Interactions (`publicKey`) and the
-   * Telegram webhook (`webhookSecret`). The signature or secret is checked before the body is parsed; without
-   * one configured every request answers `401`. Signal has no HTTP entry and answers `404`. Mount this, never
+   * The signed HTTP entry: the Slack Events API (`signingSecret`), Discord Interactions (`publicKey`), the
+   * Telegram webhook (`webhookSecret`) and the Teams messaging endpoint. The signature, token or secret is checked
+   * before the body is parsed; without one configured every request answers `401`. Signal has no HTTP entry and answers `404`; email has none and throws. Mount this, never
    * `handleVerified`, for requests from the network.
    */
   handleRequest(request: Request): Promise<Response>;
   /**
    * Admits input the host has already verified: a pre-parsed `ChannelInboundEvent`, or a raw platform payload
-   * (a Slack event or `block_actions` body, a Discord Gateway dispatch `{ t, d }`, a Telegram update, a
-   * signal-cli notification). No signature check runs here, so the caller asserts the input's origin: never
+   * (a Slack event or `block_actions` body, a Discord Gateway dispatch `{ t, d }`, a Teams activity, a Telegram update, a
+   * signal-cli notification, a mail as `{ raw, authenticated }`). No signature check runs here, so the caller asserts the input's origin: never
    * pass webhook JSON that did not pass the platform's verification. A `Request` throws `TypeError`.
    */
   handleVerified(update: unknown): Promise<unknown>;

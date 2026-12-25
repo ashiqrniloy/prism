@@ -1,12 +1,17 @@
 import type {
   Agent,
   AgentEventRecord,
+  CredentialResolver,
   ErrorInfo,
   EvaluationRecord,
   EvaluationStore,
   ExperimentReportStore,
   ModelConfig,
   OwnershipScope,
+  PersistencePage,
+  Principal,
+  RunFeedbackRecord,
+  RunFeedbackStore,
   RunRecord,
   RunResult,
   SecretRedactor,
@@ -15,6 +20,7 @@ import type {
   UsageRecord,
 } from "@arnilo/prism";
 import type { EvaluationTelemetry } from "@arnilo/prism-extensions/observability";
+import type { CheckpointStore } from "@arnilo/prism-extensions/workflows";
 
 /** JSON configuration; bind an agent with createUserSimulator before execution. */
 export interface UserSimulatorSpec {
@@ -175,11 +181,27 @@ export interface DefineScorerInput<TInput = unknown, TExpected = unknown> {
   readonly score: Scorer<TInput, TExpected>["score"];
 }
 
+/** Opt-in dataset leak checks. Exact cross-split duplicates are always refused, with or without this. */
+export interface LeakCheckOptions {
+  /**
+   * Refuse two items in different splits (`dev`, `test`, `heldout`) whose input text is nearly the same.
+   * Case, punctuation and whitespace are ignored; math and currency signs count as words. The error carries the two ids and never the text.
+   */
+  readonly nearDuplicate: {
+    /** Jaccard similarity in (0, 1] at or above which a pair is a leak. Default 0.7. */
+    readonly threshold?: number;
+    /** Words per shingle, an integer >= 1. Default 3. Larger values miss small edits in short texts. */
+    readonly shingleSize?: number;
+  };
+}
+
 export interface DefineDatasetInput<TInput = unknown, TExpected = unknown> {
   readonly id: string;
   readonly version?: string;
   readonly canary?: string;
   readonly items: readonly DatasetItem<TInput, TExpected>[];
+  /** Near-duplicate check across splits. Off when absent. A leak throws `ERR_PRISM_EVAL_SPLIT_LEAK`. */
+  readonly leakCheck?: LeakCheckOptions;
   readonly metadata?: Readonly<Record<string, unknown>>;
 }
 
@@ -307,6 +329,8 @@ export interface ScorerStats {
   readonly records: number;
   readonly mean: number;
   readonly passRate: number;
+  /** The scorer's pass threshold in [0, 1] that `passRate` was counted with. Absent on external or older reports. */
+  readonly passThreshold?: number;
   /** Item-averaged reliability estimates; present only with multiple configured trials. */
   readonly passAtK?: Readonly<Record<number, number>>;
   readonly passHatK?: Readonly<Record<number, number>>;
@@ -578,6 +602,18 @@ export interface RunComparisonOptions<TInput = unknown, TExpected = unknown> {
   readonly signal?: AbortSignal;
 }
 
+/** A cost limit. The report's currency must be exactly `currency`; there is no conversion. */
+export interface EvaluationCostLimit {
+  /** Finite and >= 0. */
+  readonly amount: number;
+  readonly currency: string;
+}
+
+/**
+ * Release gates. A gate without the evidence it needs fails, except that `minimumScoredItems` does not apply to a
+ * comparison report and a `calibrations` entry applies only to a scorer with records. The cost and latency gates read
+ * `aggregate.cost`, so they also fail on a comparison report.
+ */
 export interface EvaluationThresholds {
   readonly calibrations?: Readonly<
     Record<
@@ -611,6 +647,21 @@ export interface EvaluationThresholds {
     readonly alpha?: number;
     readonly scorers?: readonly string[];
   };
+  /** Most mean cost per item, over all of its trials. Fails when the cost is incomplete or in another currency. */
+  readonly maximumCostPerItem?: EvaluationCostLimit;
+  /** Most cost of the whole experiment. Fails when the cost is incomplete or in another currency. */
+  readonly maximumTotalCost?: EvaluationCostLimit;
+  /** Most p95 run time of one trial in ms, scoring excluded. Fails when no trial was measured. */
+  readonly maximumP95DurationMs?: number;
+  /**
+   * Most mean cost per item relative to a baseline: `1.1` allows 10% more. Fails when either cost is
+   * incomplete, or when the baseline has another dataset hash, item set, trial count or currency.
+   */
+  readonly maximumCostRegression?: {
+    readonly baseline: ExperimentReport;
+    /** Finite and > 0. */
+    readonly ratio: number;
+  };
   readonly minimumPassHatK?: Readonly<Record<string, { readonly k: number; readonly minimum: number }>>;
   readonly minimumCandidateWins?: Readonly<Record<string, number>>;
   /**
@@ -618,6 +669,199 @@ export interface EvaluationThresholds {
    * present-but-failing invariant still fails; an absent one only fails when this is set.
    */
   readonly requireInvariants?: boolean;
+}
+
+/** One checked gate. */
+export interface EvaluationGateResult {
+  /** The `EvaluationThresholds` field, or the name of a check that always runs. */
+  readonly gate: string;
+  readonly passed: boolean;
+  /** Why the gate failed: gate, value and limit. Present only on a failed gate. */
+  readonly message?: string;
+}
+
+/** Gate results as data: the same checks `assertEvaluationThreshold` throws on, in the same order. */
+export interface EvaluationThresholdResult {
+  readonly passed: boolean;
+  readonly gates: readonly EvaluationGateResult[];
+}
+
+/** Bounds and redaction for a report that leaves the process. Redaction runs before formatting. */
+export interface EvaluationReportOutputOptions {
+  /** Default 4 MiB. A larger output throws `ERR_PRISM_EVAL_REPORT_BOUNDS`; nothing is cut. */
+  readonly maxBytes?: number;
+  readonly redactor?: SecretRedactor;
+  readonly secrets?: readonly (string | undefined)[];
+}
+
+export type EvaluationReportFormat = "junit" | "markdown" | "csv";
+
+export interface FormatEvaluationReportOptions extends EvaluationReportOutputOptions {
+  /** Pass threshold by scorer id, for a report without `ScorerStats.passThreshold`. Default 1. */
+  readonly passThresholds?: Readonly<Record<string, number>>;
+  /** `thresholdResult(...).gates`. The Markdown report lists the failed ones. */
+  readonly gates?: readonly EvaluationGateResult[];
+  /** Failed items listed in the Markdown report. Default 50; the rest are counted. */
+  readonly maxFailedItems?: number;
+}
+
+export interface ReadBaselineOptions {
+  /** Hash of the dataset under test. A baseline of another dataset version, or `undefined`, is refused. */
+  readonly datasetContentHash: string | undefined;
+  /** Largest file read. Default 4 MiB. */
+  readonly maxBytes?: number;
+}
+
+export interface CreateReviewQueueOptions {
+  readonly evaluations: EvaluationStore;
+  readonly feedback: RunFeedbackStore;
+  /** Keeps the sampled items across processes. Without it the queue lives in memory. */
+  readonly checkpoints?: CheckpointStore;
+  /** Applied to reasons the queue returns and to reviewer notes before they are stored. */
+  readonly redactor?: SecretRedactor;
+  readonly secrets?: readonly (string | undefined)[];
+}
+
+/**
+ * `low_score`: the lowest scores. `judge_disagreement`: panel records whose judges gave two or more
+ * different labels, or different scores when no judge gave a label. `random`: a seeded uniform sample.
+ */
+export type ReviewStrategy = "low_score" | "judge_disagreement" | "random";
+
+export interface ReviewSampleInput {
+  readonly scorerId: string;
+  readonly strategy: ReviewStrategy;
+  /** Items wanted, a positive integer. There is no other maximum. Fewer come back when fewer match. */
+  readonly size: number;
+  /** The same seed over the same records picks the same items. */
+  readonly seed: number;
+  /** Only records of exactly this owner are read. */
+  readonly ownership: OwnershipScope;
+  /** With `low_score`: skip records that score above this value in [0, 1]. Default: none. */
+  readonly maxScore?: number;
+  /**
+   * Pages of evaluation records to read, and pages of existing review labels, 100 rows each. Default 100.
+   * More rows fail the call: a part is never sampled.
+   */
+  readonly maxPages?: number;
+  readonly signal?: AbortSignal;
+}
+
+/** One evaluation record waiting for a human label. */
+export interface ReviewItem {
+  readonly reviewId: string;
+  readonly evaluationId: string;
+  readonly runId: string;
+  readonly itemId?: string;
+  readonly score: number;
+  /** The scorer's reason, redacted. Never written to the queue state. */
+  readonly reason?: string;
+}
+
+export interface ReviewLabelInput {
+  readonly reviewId: string;
+  /** Human rating in [-1, 1]; calibration reads it as `(rating + 1) / 2`. */
+  readonly rating: number;
+  /** Stored as the feedback comment, redacted and bounded by the feedback store. */
+  readonly note?: string;
+  /** The person who labels, as the host verified them. The same reviewer cannot label a review twice. */
+  readonly reviewer: Principal;
+  /** The owner the item was sampled for. */
+  readonly ownership: OwnershipScope;
+  readonly signal?: AbortSignal;
+}
+
+export interface ReviewPendingQuery {
+  readonly cursor?: string;
+  readonly limit?: number;
+  readonly signal?: AbortSignal;
+}
+
+/** A human review queue over the evaluation and feedback stores. The host draws the UI. */
+export interface ReviewQueue {
+  /** Pick records that have no review label yet and add them to the queue. */
+  sample(input: ReviewSampleInput): Promise<readonly ReviewItem[]>;
+  /** Store a label as run feedback tagged `review`, which `labeledItemsFromFeedback` reads. */
+  label(input: ReviewLabelInput): Promise<RunFeedbackRecord>;
+  /** Sampled items without a label, in pages. */
+  pending(ownership: OwnershipScope, query?: ReviewPendingQuery): Promise<PersistencePage<ReviewItem>>;
+}
+
+/** One arm of an online experiment. The first arm is the control. */
+export interface ExperimentArm {
+  readonly id: string;
+  /** Share of units, > 0. The weights of all arms sum to 1 within 1e-9. */
+  readonly weight: number;
+}
+
+export interface AssignArmOptions {
+  readonly experimentId: string;
+  /** What is assigned, such as a user id. It never leaves this call: records carry its salted hash. */
+  readonly unitId: string;
+  /** Changing the order, the weights or the set of arms moves units to other arms. */
+  readonly arms: readonly ExperimentArm[];
+  /** Secret ref such as `env:AB_SALT`. A literal is refused. */
+  readonly salt: string;
+  /** Resolves `salt`. Default: `env:` refs only. */
+  readonly credentials?: CredentialResolver;
+  readonly signal?: AbortSignal;
+}
+
+/** Spread this into the `metadata` of the unit's evaluation records; `analyzeOnlineExperiment` reads both keys. */
+export interface ArmAssignment {
+  /** Arm id. */
+  readonly arm: string;
+  /** Salted hash of the unit id. */
+  readonly unit: string;
+}
+
+export interface AnalyzeOnlineExperimentOptions {
+  /** Only records with this `experimentId` are read. Pass all of them, the `skipped` ones of `sampling` included. */
+  readonly experimentId: string;
+  readonly scorerId: string;
+  /** The arms units were assigned with. The first arm is the control. */
+  readonly arms: readonly ExperimentArm[];
+  /** Units that have records in every arm are compared with themselves. Without it, a unit in two arms is an error. */
+  readonly paired?: boolean;
+  readonly seed?: number;
+  /** Bootstrap default 2,000; permutation default 10,000. */
+  readonly resamples?: number;
+}
+
+export interface OnlineArmResult {
+  readonly id: string;
+  /** Distinct units with a scored record. */
+  readonly units: number;
+  /** Computed over one value per unit, so many records of one unit do not narrow the interval. */
+  readonly estimate: OnlineEstimate;
+}
+
+export interface OnlineArmComparison {
+  readonly arm: string;
+  readonly control: string;
+  /** Mean over units, arm minus control; with `paired`, over the units that have records in every arm. */
+  readonly difference: number;
+  readonly pValue: number;
+  /** Benjamini-Hochberg adjusted over all compared arms; equal to `pValue` with two arms. */
+  readonly qValue: number;
+  readonly test: "unpaired_permutation" | "paired_permutation";
+}
+
+export interface OnlineExperimentReport {
+  readonly experimentId: string;
+  readonly scorerId: string;
+  readonly arms: readonly OnlineArmResult[];
+  /** Every arm after the first against the first. */
+  readonly comparisons: readonly OnlineArmComparison[];
+  /**
+   * Records of this experiment and scorer that enter no mean: no known arm, no unit, or not scored. Sampled-out
+   * records still count toward the unit's sampling probability and, like failed ones, toward `srmPValue`.
+   */
+  readonly excluded: number;
+  /** Chi-square p-value of the distinct units per arm, with any record, against the weights. 1 with `paired`. */
+  readonly srmPValue: number;
+  /** `sample_ratio_mismatch`: `srmPValue` is below 0.001, so the comparison is not trustworthy. */
+  readonly warnings: readonly "sample_ratio_mismatch"[];
 }
 
 export interface CalibrationItem<TInput = unknown, TExpected = unknown> {
@@ -684,10 +928,21 @@ export interface RunExperimentOptions<TInput = unknown, TExpected = unknown> {
   readonly store?: EvaluationStore;
   readonly telemetry?: EvaluationTelemetrySink;
   readonly experimentStore?: ExperimentReportStore;
+  /**
+   * Save every finished trial, one write each, and skip saved trials when the same `experimentId` runs again.
+   * Requires an explicit `experimentId`. A saved trial of another dataset hash, scorer set, sampling, trial
+   * plan, seed or manifest fails the run with `ERR_PRISM_EVAL_RESUME_MISMATCH` before any model call. Failed and
+   * timed-out trials count as finished; one that `signal` aborted runs again. Checkpoints hold accounting and evaluation records, no
+   * transcript, so a loaded item's `result` has no text. Only the final report is appended to `experimentStore`:
+   * not an aborted run, nor one with an item that failed as a whole. `onItem` is called at most once per item: not
+   * for an item loaded whole, so a delivery that failed is not repeated. A custom `random` stream is not replayed; use `seed`.
+   */
+  readonly checkpoints?: CheckpointStore;
   readonly ownership?: OwnershipScope;
   readonly redactor?: SecretRedactor;
   readonly secrets?: readonly (string | undefined)[];
   readonly signal?: AbortSignal;
+  /** Default: a random id. Required with `checkpoints`. */
   readonly experimentId?: string;
   readonly traceId?: string;
   readonly traceResolver?: TraceResolver;

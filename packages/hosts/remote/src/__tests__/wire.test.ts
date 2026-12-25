@@ -416,8 +416,34 @@ describe("client run limits (plan 239 Task 5)", () => {
       "maxCost",
     );
     expectInvalid(() => parseRunOptions({ limits: { backgroundSettleMs: 1 } }, undefined, undefined, agentLimits), "backgroundSettleMs");
+    // The tool result cap narrows like the byte caps; hook time belongs to the host.
+    expect(parseRunOptions({ limits: { maxToolResultBytes: 8192 } }, undefined, undefined, agentLimits).limits).toEqual({
+      maxToolResultBytes: 8192,
+    });
+    expectInvalid(
+      () => parseRunOptions({ limits: { maxToolResultBytes: 524_289 } }, undefined, undefined, agentLimits),
+      "maxToolResultBytes",
+    );
+    expectInvalid(() => parseRunOptions({ limits: { maxHookTimeMs: 1 } }, undefined, undefined, agentLimits), "maxHookTimeMs");
     // No agent limits given: the kernel defaults are the bound.
     expectInvalid(() => parseRunOptions({ limits: { maxTurns: 10_000 } }, undefined, undefined), "maxTurns");
+  });
+
+  test("remote_client_cannot_weaken_unpriced", () => {
+    const cost = { amount: 0.5, currency: "USD" };
+    const parse = (unpriced: unknown, agent?: "fail" | "warn" | "none") =>
+      parseRunOptions(
+        { limits: { maxCost: { ...cost, unpriced } } },
+        undefined,
+        undefined,
+        resolveRunLimits(agent === "none" ? {} : { maxCost: { amount: 1, currency: "USD", ...(agent ? { unpriced: agent } : {}) } }),
+      ).limits;
+    expectInvalid(() => parse("warn"), "maxCost.unpriced");
+    expectInvalid(() => parse("warn", "fail"), "maxCost.unpriced");
+    expectInvalid(() => parse("ignore", "warn"), "maxCost.unpriced");
+    expect(parse("warn", "warn")).toEqual({ maxCost: { ...cost, unpriced: "warn" } });
+    expect(parse("fail", "warn")).toEqual({ maxCost: { ...cost, unpriced: "fail" } });
+    expect(parse("warn", "none")).toEqual({ maxCost: { ...cost, unpriced: "warn" } });
   });
 
   test("decision count follows the agent's pendingDecisions ceiling", () => {

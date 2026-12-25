@@ -47,6 +47,11 @@ The returned handle carries `closed`, `close()`, and — for `{ http }` — a we
   ends or the client cancels it, so an open event stream (a 2025-era `GET` stream, a `subscriptions/listen`
   stream) counts against the cap, and a request over the cap answers 503 `MCP server is busy`. A stream is
   ended at `requestTimeoutMs` (default 60,000) like any other request; the client reconnects.
+- **Lifecycle and probes.** `http.lifecycle` (kit `createHostLifecycle`) adds `GET /healthz` and `GET /readyz`
+  before the Host/Origin gate and auth on both `serveMcp({ http })` and `createPrismMcpWebHandler`, refuses new
+  requests with `503` and `Retry-After: 5` while draining, tracks each agent run/request, and aborts remaining
+  work with `host_draining` after `drainTimeoutMs`. `close()` drains first. Without a lifecycle, the handler
+  serves no health route and behaves as before; any other path still checks the gate and auth.
 
 ```ts
 serveMcp(agent, {
@@ -226,7 +231,7 @@ The library closes every handle it opens:
   first. An open `GET` event stream counts as use until it ends, so a listening session is not idle; it
   ends at `requestTimeoutMs`, and the session idles out `idleSessionMs` after its last request or stream.
 - **stdio / in-process:** the handle closes when the connection closes.
-- `close()` closes every handle still open.
+- `close()` closes every handle still open; with `http.lifecycle` it calls `lifecycle.drain()` first.
 `session.run` always runs with `interactive: false`, so a kernel ask suspends instead of prompting.
 
 A suspended run answers the tool call with the SDK's multi-round-trip `input_required` result when
@@ -238,7 +243,9 @@ or process with the same key, the follow-up reopens the session by id, reads its
 (`pendingFromSuspension` from the [kit](../kit/README.md)), and maps the answers to
 `session.resume(decisions)`. Nothing is kept in memory between the two calls. The `requestedSchema` is
 `{ outcome: "allow_once" | "allow_for_run" | "reject_once" | "reject_for_run" }`; anything missing or
-unrecognized resumes as `reject_once`.
+unrecognized resumes as `reject_once`. For a call that a package
+[holds](../../../docs/hooks.md#holding-a-call), the message names the holder and `allow_for_run` is not
+offered: `allow_once` only checks again, and the client is asked again while the call is held.
 
 A follow-up never runs the prompt again. It fails closed in these cases:
 
@@ -254,12 +261,42 @@ stdio and a host `transport` sign with a per-process random key, since one proce
 Without elicitation, or with `approvals: "deny"`, the tool result is `isError: true` naming the pending
 approval, and **no gated tool runs**.
 
-`mcpHost()` is the `HostPort` passed to `createAgent`. It answers `unavailable` for `terminal` requests and for kernel asks
-(`package` absent), `secret` requests, unbound sessions, and every notification; package
-`confirm`/`select`/`input` reach the client only through the 2025-era `elicitInput` channel bound
-while a run is in flight (the kit's `elicitWith`, which redacts and clips the title and detail as ACP does). On
-the 2026 era `elicitInput` throws, so mid-run package elicitation answers `unavailable`; approvals are not
-affected, since they suspend and use `input_required`.
+### Package questions during a run
+
+`mcpHost()` is the `HostPort` passed to `createAgent`. A package's `confirm`, `select` or `input` reaches the client
+that made the call when it advertised `elicitation.form`: the port finds the client from the run the request is made
+in (or the session id of a command's request). The title and detail are redacted and clipped (the kit's `elicitWith`,
+as in ACP). It answers `unavailable` for `terminal` and `secret` requests, kernel asks (`package` absent), requests
+made outside a run, and every notification.
+
+- **2025 era:** the question is a server-to-client `elicitation/create` while the call is in flight.
+- **2026 era:** the server cannot call the client, so the run is **parked**. The call answers `input_required` with one
+  form per waiting question and a `requestState` naming the parked request; the run stays alive in memory. The
+  client's follow-up answers the questions and gets the run's outcome, or its next questions.
+
+| Limit | Default | Behavior |
+| --- | --- | --- |
+| `limits.maxParkedRuns` | 16 | Runs waiting at once. At the cap a new question answers `unavailable`; a waiting run is never evicted. |
+| `limits.parkedTtlMs` | 300,000 | Wait per question round. Then the question answers `unavailable`, the run is aborted with code `elicitation_timeout`, and its session closes. |
+
+```ts
+serveMcp(agent, { http: { requestStateKey: "env:PRISM_MCP_STATE_KEY" }, authorize, limits: { maxParkedRuns: 8, parkedTtlMs: 120_000 } });
+```
+
+- **One process.** A parked run lives only in the process that started it. With several replicas, route a client's
+  follow-up to the same one. Anywhere else, and for a request already answered or expired, the follow-up answers
+  `ERR_PRISM_MCP_PARKED_UNAVAILABLE`; the parked run then ends at `parkedTtlMs`. Approvals do not have this limit:
+  they suspend into the store.
+- **Same caller.** The state is signed like an approval's and bound to `authInfo.clientId` and the ownership scope. Another
+  client gets `-32602`, another scope `ERR_PRISM_MCP_SESSION_NOT_FOUND`, and neither consumes the question. Each state
+  is single-use. A declined, cancelled or missing answer is `dismissed`.
+- **The run keeps its own clock.** Its time limits and any timeout of the asking package keep counting while it is parked.
+  The caller's cancel and `requestTimeoutMs` apply only while a call is waiting.
+- **Shutdown.** `close()` ends parked runs at once with `host_draining`, since their follow-ups would be refused. A host
+  that calls `lifecycle.drain()` itself waits for them up to `drainTimeoutMs`. While draining, a new question answers `unavailable`.
+- **`approvals: "deny"`** does not turn questions off. Over HTTP without a `requestStateKey` their state is signed with a
+  per-process random key, so a follow-up on another instance gets `-32602`.
+- **State lifetime.** A `parkedTtlMs` over 600,000 also extends how long an approval's `requestState` stays valid.
 
 ## Security
 

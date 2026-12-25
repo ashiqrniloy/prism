@@ -1,8 +1,15 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { ClientSideConnection, ndJsonStream, PROTOCOL_VERSION, type SessionNotification } from "@agentclientprotocol/sdk";
-import { type Agent, createAgent, definePackage } from "@arnilo/prism";
+import {
+  ClientSideConnection,
+  ndJsonStream,
+  PROTOCOL_VERSION,
+  type RequestPermissionRequest,
+  type SessionNotification,
+} from "@agentclientprotocol/sdk";
+import { type Agent, createAgent, createMemorySessionStore, definePackage } from "@arnilo/prism";
 import { mockProvider, providerDone, providerTextDelta, providerToolCall, toolCallContent } from "@arnilo/prism/testing";
+import { pendingFromSuspension } from "@arnilo/prism-hosts/kit";
 import { type AcpLimitOptions, acpHost, resolveAcpAgentCapabilities, serveAcp } from "../index.js";
 
 const MODEL = { provider: "mock", model: "demo" } as const;
@@ -62,6 +69,19 @@ describe("serveAcp", () => {
     const prompt = await client.prompt({ sessionId: created.sessionId, prompt: [{ type: "text", text: "hi" }] });
     assert.equal(prompt.stopReason, "end_turn");
     assert.ok(updates.some((update) => update.update.sessionUpdate === "agent_message_chunk"));
+    await server.close();
+  });
+
+  it("a_refused_reply_ends_the_prompt_with_refusal", async () => {
+    const agent = await createAgent({
+      model: MODEL,
+      packages: [mockProvider([[providerTextDelta("No."), providerDone(undefined, "refusal")]])],
+    });
+    const { client, server } = connect(agent);
+    await client.initialize({ protocolVersion: PROTOCOL_VERSION });
+    const created = await client.newSession({ cwd: "/tmp", mcpServers: [] });
+    const prompt = await client.prompt({ sessionId: created.sessionId, prompt: [{ type: "text", text: "hi" }] });
+    assert.equal(prompt.stopReason, "refusal");
     await server.close();
   });
 
@@ -311,5 +331,76 @@ describe("serveAcp", () => {
     await assert.rejects(client.prompt({ sessionId: created.sessionId, prompt: [{ type: "text", text: "hi" }] }));
     await assert.rejects(client.closeSession({ sessionId: created.sessionId }));
     await server.close();
+  });
+
+  it("serve_acp_held_call_is_checked_a_bounded_number_of_times", async () => {
+    for (const release of [false, true]) {
+      const executed: string[] = [];
+      let gated = 0;
+      const store = createMemorySessionStore();
+      const agent = await createAgent({
+        model: MODEL,
+        slots: { store },
+        // With `release`, the holder is satisfied on the third look, and another handler's ask is then due.
+        hooks: (hooks) => hooks.on("tool.call", () => (release && ++gated > 2 ? { ask: "delete prod?" } : { hold: "needs two leads" })),
+        packages: [
+          mockProvider([
+            [providerToolCall(toolCallContent("call-1", "delete_file", { path: "a.txt" })), providerDone()],
+            [providerTextDelta("done"), providerDone()],
+          ]),
+        ],
+        tools: {
+          add: [
+            {
+              name: "delete_file",
+              description: "Deletes",
+              parameters: { type: "object" },
+              effects: ["write"],
+              execute: (_args, context) => {
+                executed.push(context.toolCallId);
+                return { toolCallId: context.toolCallId, name: "delete_file", value: "deleted" };
+              },
+            },
+          ],
+        },
+      });
+      const requests: RequestPermissionRequest[] = [];
+      const updates: SessionNotification[] = [];
+      const pair = streams();
+      const server = serveAcp(agent, { stream: pair.agent, limits: { maxHeldChecks: 3 } });
+      const client = new ClientSideConnection(
+        () => ({
+          sessionUpdate: (params) => {
+            updates.push(params);
+          },
+          // A client that answers every request by itself, as an auto-approving editor does.
+          requestPermission: async (params) => {
+            requests.push(params);
+            return { outcome: { outcome: "selected" as const, optionId: "allow_once" } };
+          },
+        }),
+        pair.client,
+      );
+      await client.initialize({ protocolVersion: PROTOCOL_VERSION });
+      const { sessionId } = await client.newSession({ cwd: "/tmp", mcpServers: [] });
+      const done = await client.prompt({ sessionId, prompt: [{ type: "text", text: "delete" }] });
+      assert.equal(done.stopReason, "end_turn");
+      const [first] = requests;
+      assert.equal(first?.toolCall.title, "delete_file (held by host)");
+      assert.deepEqual(
+        first?.options.map((option) => option.name),
+        ["Check again", "Reject once", "Reject always"],
+      );
+      assert.equal(requests.length, 3);
+      assert.equal(requests[2]?.toolCall.title, release ? "delete_file" : "delete_file (held by host)", "a check never answers the ask");
+      assert.equal(requests[2]?.options[0]?.name, release ? "Allow once" : "Check again");
+      assert.deepEqual(executed, release ? ["call-1"] : []);
+      const said = JSON.stringify(updates);
+      assert.equal(/Still waiting: delete_file \(held by host\)\. The call has not run\./.test(said), !release);
+      await server.close();
+      const stored = pendingFromSuspension(await (await agent.session({ id: sessionId })).entries());
+      assert.deepEqual(stored?.pending[0]?.heldBy, release ? undefined : ["host"], "a held call stays pending in the session");
+      await agent.dispose();
+    }
   });
 });

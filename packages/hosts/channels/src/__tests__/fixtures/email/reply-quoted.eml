@@ -1,0 +1,30 @@
+From: Alice Example <alice@example.com>
+To: agent@agent.test
+Subject: =?utf-8?Q?Re:_Caf=C3=A9_menu?=
+Message-ID: <third@example.com>
+In-Reply-To: <second@agent.test>
+References: <first@example.com>
+ <second@agent.test>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="b1"
+
+--b1
+Content-Type: text/plain; charset=utf-8
+
+And tomorrow?
+
+On Wed, 23 Dec 2026 at 12:00, The Agent With A Rather Long Name
+<agent@agent.test> wrote:
+
+> Soup.
+>
+> > What is on the menu today?
+
+-- 
+Alice Example
+Example Ltd.
+--b1
+Content-Type: text/html; charset=utf-8
+
+<p>And tomorrow?</p><blockquote>Soup.</blockquote>
+--b1--

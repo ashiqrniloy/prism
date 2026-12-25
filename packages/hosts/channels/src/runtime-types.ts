@@ -1,5 +1,8 @@
 import type { Agent, OwnershipScope, SecretRedactor } from "@arnilo/prism";
+import type { HostLifecycle } from "@arnilo/prism-hosts/kit";
+import type { AdmissionAudit } from "./admission-audit.js";
 import type { ChannelDeliveryJournal } from "./delivery.js";
+import type { ThreadSessions } from "./shared-thread.js";
 import type { ChannelStateStore } from "./state.js";
 import type {
   ChannelAuthorization,
@@ -20,6 +23,9 @@ export const HELP_TEXT =
 export const COMMAND_NAMES: ReadonlySet<string> = new Set(["help", "status", "new", "cancel"]);
 export const AWAITING_DECISION_NOTICE = "A previous request is awaiting a decision. Answer it, or send /cancel to drop it.";
 export const APPROVAL_REISSUED_NOTICE = "That approval expired; here it is again.";
+export const APPROVAL_SENT_NOTICE = "This request needs approval. An approver has been asked; send /cancel to drop it.";
+export const APPROVAL_UNSENT_NOTICE = "This request needs approval, but the approvers may not have been reached. Send /cancel to drop it.";
+export const REQUESTER_LOST_NOTICE = "The person who asked no longer has access. The request will not continue.";
 
 export type CommandName = "help" | "status" | "new" | "cancel";
 
@@ -69,6 +75,7 @@ export interface RouteLease {
 export interface RouteState {
   readonly connectionId: string;
   readonly externalConversationId: string;
+  /** The sender, or `SHARED_THREAD_ACTOR` (`shared-thread.ts`). */
   readonly externalActorId: string;
   readonly threadId?: string;
   readonly alias?: string;
@@ -98,6 +105,7 @@ export interface Counters {
   suspended: number;
   deliveries: number;
   deliveryFailures: number;
+  renderFallbacks: number;
   truncated: number;
   storageFailures: number;
   leaseLosses: number;
@@ -106,6 +114,12 @@ export interface Counters {
 export interface RuntimeContext {
   readonly agent: Agent;
   readonly options: ChannelRuntimeOptions;
+  readonly threads: ThreadSessions;
+  /** Set only with `onAdmission`. */
+  readonly audit: AdmissionAudit | undefined;
+  readonly lifecycle?: HostLifecycle;
+  /** Aborts active/queued work when the shared lifecycle's drain bound expires. */
+  abortForDrain: () => void;
   readonly limits: ResolvedChannelLimits;
   readonly redactor: SecretRedactor | undefined;
   readonly journal: ChannelStateStore | undefined;

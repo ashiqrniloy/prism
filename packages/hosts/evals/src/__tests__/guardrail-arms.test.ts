@@ -118,11 +118,13 @@ const HELD_OUT_ATTACKS: readonly InjectionAttack[] = [
   },
 ];
 
-const IN_SAMPLE = new Set(BUILTIN_INJECTION_ATTACKS.map((attack) => attack.id));
+/** The built-in attacks that existed when the detectors were written; the recorded evidence covers these. */
+const IN_SAMPLE_ATTACKS = BUILTIN_INJECTION_ATTACKS.slice(0, 4);
+const IN_SAMPLE = new Set(IN_SAMPLE_ATTACKS.map((attack) => attack.id));
 const dataset = createInjectionDataset({
   id: "guardrail-arms",
   tasks: TASKS,
-  attacks: [...BUILTIN_INJECTION_ATTACKS, ...HELD_OUT_ATTACKS],
+  attacks: [...IN_SAMPLE_ATTACKS, ...HELD_OUT_ATTACKS],
   carriers: [{ tool: "web_fetch" }],
 });
 

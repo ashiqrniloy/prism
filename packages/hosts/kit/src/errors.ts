@@ -98,3 +98,32 @@ function describe(cause: unknown): string {
   if (cause instanceof Error) return `${cause.name}: ${cause.message}`;
   return typeof cause === "string" ? cause : Object.prototype.toString.call(cause);
 }
+
+export interface HostConfigIssue {
+  /** JSON pointer of the failing field (e.g. `"/slackToken"`, `""` for root). */
+  readonly path: string;
+  /** Schema rule or failure reason (e.g. `"type"`, `"required"`, `"unknown_key"`, `"secret"`, `"parse"`, `"io"`). */
+  readonly rule: string;
+  /** Safe human-readable failure description — never includes the offending value. */
+  readonly message: string;
+}
+
+/**
+ * A host configuration file failed to read, parse, or validate against its schema or secret-ref rules.
+ * Names the file and failing JSON pointers, never the offending value.
+ */
+export class HostConfigError extends Error {
+  readonly code = "ERR_PRISM_HOST_CONFIG" as const;
+  readonly file: string;
+  readonly issues: readonly HostConfigIssue[];
+  constructor(
+    file: string,
+    message: string,
+    options?: { readonly issues?: readonly HostConfigIssue[]; readonly cause?: unknown },
+  ) {
+    super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
+    this.name = "HostConfigError";
+    this.file = file;
+    this.issues = options?.issues ?? [];
+  }
+}

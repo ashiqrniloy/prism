@@ -7,6 +7,7 @@ import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { createAgent, createMemorySessionStore, type OwnershipScope, providerDone, providerTextDelta } from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
+import { checkpointResourceId } from "@arnilo/prism-extensions/store-codecs";
 import { createSqlitePersistence } from "@arnilo/prism-extensions/store-sqlite";
 import type { CheckpointStore } from "../checkpoint-contract.js";
 import { createChannelDeliveryJournal } from "../delivery.js";
@@ -151,6 +152,29 @@ describe("channel journal retention", () => {
       assert.equal(result.deleted, 1_200);
       assert.equal(result.complete, true);
       assert.equal(await countAll(persistence.checkpoints), 1, "only the unresolved operation is left");
+      await runtime.stop();
+    } finally {
+      persistence.close();
+    }
+  });
+
+  it("sweep_keeps_a_record_under_a_legal_hold_and_goes_on", async () => {
+    const persistence = createSqlitePersistence({ filename: ":memory:" });
+    try {
+      const { checkpoints, lifecycle } = persistence;
+      const ownership = ownershipFromIdentity(identity("a"));
+      for (const id of ["op-1", "op-2", "op-3"]) await seedOperation(checkpoints, ownership, id, "succeeded");
+      const rows = (await checkpoints.listCheckpoints({ limit: 10 })).items;
+      const held = rows[0] as (typeof rows)[number];
+      await lifecycle.putLegalHold({ tenantId: "legal", resourceKind: "checkpoint", resourceId: checkpointResourceId(held), reason: "r" });
+      const runtime = await runtimeOn(checkpoints);
+      const result = await runtime.sweep();
+      assert.deepEqual([result.deleted, result.retained, result.complete], [2, 1, true]);
+      assert.equal(runtime.diagnostics().storageFailures, 0, "a hold is not a storage failure");
+      assert.deepEqual(
+        (await checkpoints.listCheckpoints({ limit: 10 })).items.map((row) => row.key),
+        [held.key],
+      );
       await runtime.stop();
     } finally {
       persistence.close();

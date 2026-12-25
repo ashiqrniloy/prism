@@ -1,7 +1,7 @@
 import { describe, test } from "bun:test";
 import assert from "node:assert/strict";
-import type { AgentEvent, EventOrigin, JsonObject, PendingDecision } from "@arnilo/prism";
-import type { A2AStreamResponse, A2ATask } from "../codec.js";
+import type { AgentEvent, EventOrigin, HostUi, JsonObject, PendingDecision } from "@arnilo/prism";
+import { type A2AStreamResponse, type A2ATask, pendingParts, readPendingParts } from "../codec.js";
 import type { A2ATransport } from "../connect.js";
 import { resolveA2ALimits } from "../limits.js";
 import { type A2AContextState, createA2ASession } from "../proxy.js";
@@ -148,5 +148,57 @@ describe("connectA2A proxy (plan 262 Task 9)", () => {
     const events = await collect(session(transport, state).resume([{ approvalId: "ap-1", outcome: "allow_once" }]));
     const completed = events.find((event) => event.type === "message.completed");
     assert.deepEqual(completed?.type === "message.completed" ? completed.message.content : [], [{ type: "text", text: "after" }]);
+  });
+
+  test("held_call_is_checked_once_per_run_and_stays_pending", async () => {
+    const held = { ...pending, heldBy: ["@acme/quorum", "x".repeat(400)] };
+    const waiting: A2AStreamResponse = {
+      statusUpdate: {
+        taskId: "task-1",
+        contextId: "ctx",
+        status: {
+          state: "TASK_STATE_INPUT_REQUIRED",
+          timestamp: "2026-12-17T00:00:00.000Z",
+          message: { messageId: "m", role: "ROLE_AGENT", parts: pendingParts([held]) },
+        },
+      },
+    };
+    const wait = async function* () {
+      yield { task: task("TASK_STATE_WORKING") };
+      yield waiting;
+    };
+    const transport = fakeTransport({ streams: [wait, wait] });
+    const asked: string[] = [];
+    // A UI that says yes to everything.
+    const ui = {
+      request: async (request: { readonly title?: string }) => {
+        asked.push(request.title ?? "");
+        return { status: "answered", value: true };
+      },
+    } as unknown as HostUi;
+    const state: A2AContextState = { contextId: "ctx", messages: [] };
+    const { session: proxy } = createA2ASession(
+      { transport, origin, streaming: true, limits: resolveA2ALimits(), scrub: (text) => text, ui },
+      state,
+      () => {},
+    );
+    const result = await proxy.run("go");
+    assert.equal(result.status, "suspended");
+    assert.deepEqual(asked, ["Check publish again"]);
+    assert.equal(transport.methods.length, 2, "one message and one recheck");
+    assert.deepEqual(result.pending?.[0]?.heldBy, ["@acme/quorum", "x".repeat(256)], "holders cross the wire, bounded");
+    assert.equal(state.task?.id, "task-1", "the task can still be resumed");
+  });
+
+  test("a_malformed_holder_list_still_marks_the_call_as_held", () => {
+    const [part] = pendingParts([pending]);
+    const data = (heldBy: unknown) => ({
+      messageId: "m",
+      role: "ROLE_AGENT" as const,
+      parts: [{ data: { ...(part?.data as object), heldBy } }],
+    });
+    assert.deepEqual(readPendingParts(data("quorum") as never)[0]?.heldBy, []);
+    assert.deepEqual(readPendingParts(data(Array(50).fill("p")) as never)[0]?.heldBy?.length, 16);
+    assert.equal(readPendingParts(data(undefined) as never)[0]?.heldBy, undefined);
   });
 });

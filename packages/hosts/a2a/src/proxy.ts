@@ -14,6 +14,7 @@ import type {
   RunResult,
   Session,
 } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
 import { decisionForAnswer, requestForPending } from "@arnilo/prism-hosts/kit";
 import {
   type A2AArtifact,
@@ -166,7 +167,9 @@ export function createA2ASession(env: A2AProxyEnv, state: A2AContextState, onClo
   const tag = (event: Record<string, unknown>): AgentEvent => ({ ...event, origin: env.origin }) as unknown as AgentEvent;
 
   async function cancelRemote(taskId: string): Promise<void> {
-    await transport.call("CancelTask", { id: taskId }, AbortSignal.timeout(CANCEL_TIMEOUT_MS)).catch(() => undefined);
+    await transport
+      .call("CancelTask", { id: taskId }, AbortSignal.timeout(CANCEL_TIMEOUT_MS))
+      .catch(ignore("remote cancel is advisory; the local run ends either way"));
   }
 
   /** Re-reads a task whose stream ended before a final state: `GetTask`, then `SubscribeToTask` (or a poll). */
@@ -241,6 +244,7 @@ export function createA2ASession(env: A2AProxyEnv, state: A2AContextState, onClo
     let baseline: ReadonlySet<string> | undefined;
     let cut = false;
     let finalFromSnapshot = false;
+    let checkedHeld = false;
 
     try {
       let frames: AsyncIterable<A2AStreamResponse> = send(kickoff.message, signal);
@@ -282,7 +286,12 @@ export function createA2ASession(env: A2AProxyEnv, state: A2AContextState, onClo
           if (run.final) break;
         }
         if (run.final?.state === "TASK_STATE_INPUT_REQUIRED" && env.ui && run.taskId) {
-          const decisions = await askHost(env.ui, sessionId, readPendingParts(run.final.message));
+          const pending = readPendingParts(run.final.message);
+          const held = pending.some((decision) => decision.heldBy !== undefined);
+          // A held call is checked again once per run; then the task stays pending for a later `resume`, so a
+          // UI that always says yes cannot loop.
+          const decisions = held && checkedHeld ? undefined : await askHost(env.ui, sessionId, pending);
+          checkedHeld ||= held;
           if (decisions) {
             run.final = undefined;
             finalFromSnapshot = false;
@@ -302,7 +311,7 @@ export function createA2ASession(env: A2AProxyEnv, state: A2AContextState, onClo
         const task = await transport
           .call("GetTask", { id: run.taskId }, signal)
           .then((value) => parseA2ATask(value, limits.maxParts))
-          .catch(() => undefined);
+          .catch(ignore("the final task snapshot after a cut stream is optional"));
         if (task) reply.snapshot(task.artifacts ?? [], baseline ?? new Set());
       }
     } catch (error) {

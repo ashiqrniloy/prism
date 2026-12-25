@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Agent, AgentEvent, HostUi } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
 import { connectAgent, remoteHostUi, type ServedAgent, serveAgent } from "./index.js";
 
 const DEFAULT_TIMEOUT_MS = 2000;
@@ -180,7 +181,9 @@ export async function remoteConformance(
               if (leg === "steer") assert.ok(JSON.stringify(await session.messages()).includes(factory.prompts.run), "steering input lost");
             } else {
               mode = "hold";
-              const running = session.run(factory.prompts.approve).catch(() => undefined);
+              const running = session
+                .run(factory.prompts.approve)
+                .catch(ignore("the held run is disposed mid-flight; its outcome is not asserted"));
               await waitFor(() => asked > 0);
               const id = session.id;
               await proxy.dispose();

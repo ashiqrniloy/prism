@@ -1,9 +1,10 @@
 import type { JsonObject } from "@arnilo/prism";
+import { isRecord } from "@arnilo/prism/util";
 import type { McpAppResource, McpAppsBridge } from "@arnilo/prism-extensions/mcp";
 import { BodyReadError, hostOriginGate, readBoundedBody } from "@arnilo/prism-hosts/kit";
 import manifest from "../../package.json" with { type: "json" };
 import { AgUiError } from "./errors.js";
-import { assertBoundedJson } from "./input.js";
+import { assertBoundedJson } from "./json-bounds.js";
 import { DEFAULT_AG_UI_LIMITS } from "./limits.js";
 import type { AgUiAuthorization } from "./types.js";
 
@@ -238,9 +239,6 @@ function exactOrigin(value: string): boolean {
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
 function isJsonObject(value: unknown): value is JsonObject {
   return isRecord(value) && Object.keys(value).every((key) => !["__proto__", "prototype", "constructor"].includes(key));
 }

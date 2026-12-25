@@ -1,5 +1,7 @@
 // Plan 236 Task 5 (split by plan 263 Task 10): the Discord wire. Message and interaction parsing, and the
 // REST client that honors Discord's per-route rate-limit buckets.
+
+import { asRecord } from "@arnilo/prism/util";
 import { apiOrigin, delay, readBody } from "./adapter-kit.js";
 import type { ChannelSecretSource } from "./secret-ref.js";
 import type { ChannelInboundEvent } from "./types.js";
@@ -28,10 +30,6 @@ export class DiscordApiError extends Error {
   }
 }
 
-export function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
-}
-
 export function asSnowflake(value: unknown): string | undefined {
   return typeof value === "string" && SNOWFLAKE.test(value) ? value : undefined;
 }
@@ -58,13 +56,14 @@ function mentions(data: Record<string, unknown>, botUserId: string): boolean {
 }
 
 /**
- * Parse one `MESSAGE_CREATE`. Guild messages are admitted only when they mention the bot; DMs always.
+ * Parse one `MESSAGE_CREATE`. Guild messages are admitted only when they mention the bot; DMs always. With
+ * `followUps`, an unmentioned guild message is returned as `followUp`; the adapter drops it outside a thread.
  * The bot's own messages are always ignored, and other bots and webhooks unless `allowBots`.
  */
 export function parseDiscordMessage(
   connectionId: string,
   data: unknown,
-  options: { readonly botUserId: string; readonly allowBots?: boolean },
+  options: { readonly botUserId: string; readonly allowBots?: boolean; readonly followUps?: boolean },
 ): ChannelInboundEvent | undefined {
   const message = asRecord(data);
   const author = asRecord(message?.author);
@@ -78,7 +77,8 @@ export function parseDiscordMessage(
   if (typeof message.type === "number" && !MESSAGE_TYPES.has(message.type)) return undefined;
   const guildId = message.guild_id === undefined ? undefined : asSnowflake(message.guild_id);
   if (message.guild_id !== undefined && guildId === undefined) return undefined;
-  if (guildId !== undefined && !mentions(message, options.botUserId)) return undefined;
+  const followUp = guildId !== undefined && !mentions(message, options.botUserId);
+  if (followUp && options.followUps !== true) return undefined;
   const text = commandText(message.content);
   if (text.length === 0) return undefined;
   return {
@@ -87,6 +87,7 @@ export function parseDiscordMessage(
     externalActorId: authorId,
     eventId: `m:${id}`,
     text,
+    ...(followUp ? { followUp } : {}),
     receivedAt: new Date().toISOString(),
     claims: {
       platform: "discord",
@@ -161,7 +162,7 @@ export interface DiscordApi {
   call(
     method: "GET" | "POST" | "PATCH" | "DELETE",
     path: string,
-    body: Record<string, unknown> | undefined,
+    body: Record<string, unknown> | FormData | undefined,
     signal: AbortSignal,
     options?: { readonly auth?: boolean },
   ): Promise<Record<string, unknown>>;
@@ -216,13 +217,14 @@ export function discordApi(options: {
         if (!secret || Buffer.byteLength(secret, "utf8") > 1024) throw new DiscordApiError({ kind: "credential" });
         headers.authorization = `Bot ${secret}`;
       }
-      if (body !== undefined) headers["content-type"] = "application/json";
+      // `fetch` writes a form's own multipart header, with its boundary.
+      if (body !== undefined && !(body instanceof FormData)) headers["content-type"] = "application/json";
       let response: Response;
       try {
         response = await fetcher(`${origin}${API_PATH}${path}`, {
           method,
           headers,
-          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          ...(body === undefined ? {} : { body: body instanceof FormData ? body : JSON.stringify(body) }),
           redirect: "error",
           signal,
         });

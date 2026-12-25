@@ -1,11 +1,13 @@
 // Plan 079 Task 5 (split by plan 263 Task 10): the host-mounted Telegram webhook handler.
+
+import { asRecord } from "@arnilo/prism/util";
 import { BodyReadError } from "@arnilo/prism-hosts/kit";
 import { assertConnectionId, constantTimeEqual, platformLimit } from "../adapter-kit.js";
 import { retryableAdmission } from "../admission.js";
 import { DEFAULT_CHANNEL_LIMITS } from "../limits.js";
 import type { ChannelSecretSource } from "../secret-ref.js";
 import type { ChannelReceive } from "../types.js";
-import { asRecord, callbackId, DEFAULT_MAX_REQUEST_BYTES, readRequestJson, telegramApi, updateId } from "./api.js";
+import { callbackId, DEFAULT_MAX_REQUEST_BYTES, readRequestJson, telegramApi, updateId } from "./api.js";
 import { createInboundMedia, type TelegramInboundMedia } from "./media.js";
 
 const limit = platformLimit("Telegram");

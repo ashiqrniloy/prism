@@ -2,7 +2,7 @@ import { type ActivityDeltaEvent, type AGUIEvent, EventType } from "@ag-ui/core"
 import type { SecretRedactor, ToolCallDeltaContent, ToolResult } from "@arnilo/prism";
 import { AgUiError } from "./errors.js";
 import type { ParsedAgUiInput } from "./input.js";
-import { assertBoundedJson } from "./input.js";
+import { assertBoundedJson, utf8Bytes } from "./json-bounds.js";
 import type { ResolvedAgUiLimits } from "./limits.js";
 import { projectAgUiJson, projectAgUiPatch } from "./projection.js";
 
@@ -534,11 +534,11 @@ function clamp(value: number, min: number, name: string): number {
 }
 
 export function truncateA2UiText(value: string, maxBytes: number): string {
-  if (Buffer.byteLength(value) <= maxBytes) return value;
+  if (utf8Bytes(value) <= maxBytes) return value;
   let bytes = 0;
   let end = 0;
   for (const char of value) {
-    const size = Buffer.byteLength(char);
+    const size = utf8Bytes(char);
     if (bytes + size > maxBytes - 1) break;
     bytes += size;
     end += char.length;

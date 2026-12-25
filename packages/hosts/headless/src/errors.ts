@@ -1,4 +1,6 @@
 export type HeadlessErrorCode =
+  | "scheduler_config"
+  | "firing_interrupted"
   | "invalid_missed_policy"
   | "unknown_target"
   | "duplicate_schedule"
@@ -31,8 +33,22 @@ export type HeadlessErrorCode =
   | "invalid_ownership";
 
 export class HeadlessError extends Error {
-  constructor(readonly code: HeadlessErrorCode) {
-    super(code);
+  constructor(
+    readonly code: HeadlessErrorCode,
+    message: string = code,
+  ) {
+    super(message);
     this.name = "HeadlessError";
+  }
+}
+
+/** A `createScheduler` option the host must decide on is missing; `option` names it and the message says why. */
+export class SchedulerConfigError extends HeadlessError {
+  constructor(
+    readonly option: string,
+    reason: string,
+  ) {
+    super("scheduler_config", `createScheduler option "${option}": ${reason}`);
+    this.name = "SchedulerConfigError";
   }
 }

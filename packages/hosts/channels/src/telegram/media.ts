@@ -1,7 +1,9 @@
 // Plan 263 Task 10 (split from telegram.ts): Telegram update parsing and the one inbound media pipeline
 // shared by the poller, the mounted webhook and `handleVerified(update)`.
+
+import { asRecord } from "@arnilo/prism/util";
 import type { ChannelAdmitOptions, ChannelAttachmentRef, ChannelInboundEvent } from "../types.js";
-import { asId, asPositiveInteger, asRecord, type TelegramApi, updateId } from "./api.js";
+import { asId, asPositiveInteger, type TelegramApi, updateId } from "./api.js";
 
 /** One event references at most this many attachments (a photo album collapses to its largest size). */
 const MAX_ATTACHMENT_REFS = 8;

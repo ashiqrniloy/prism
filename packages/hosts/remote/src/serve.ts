@@ -21,9 +21,12 @@ import {
   SESSION_NOTHING_TO_CONTINUE_CODE,
   type Session,
 } from "@arnilo/prism";
+import { messageWithoutWire } from "@arnilo/prism/provider-kit";
+import { ignore } from "@arnilo/prism/util";
 import {
   createSessionRegistry,
   decisionForAnswer,
+  type HostLifecycle,
   pendingFromSuspension,
   principalKeyOf,
   RegistryError,
@@ -35,10 +38,10 @@ import { createDispatcher, type Dispatcher, FrameTooLargeError, type RemoteHandl
 import { RemoteError } from "./errors.js";
 import { bindRemoteHostUi, bindRemoteHostUiOwner } from "./host-ui.js";
 import { type RemoteLimitOptions, type ResolvedRemoteLimits, resolveRemoteLimits } from "./limits.js";
-import type { HostUiRequestParams, InitializeResult, RemoteCapabilities, RemoteClientMethod } from "./protocol.js";
+import type { HostUiRequestParams, InitializeResult, RemoteCapabilities, RemoteClientMethod, RemoteRunSummary } from "./protocol.js";
 import { type RemoteTransport, stdioTransport } from "./transport.js";
 
-import { type Authenticate, type NetworkTransport, serveNetwork } from "./transports/network.js";
+import { type Authenticate, type ConnectionCredential, type NetworkTransport, serveNetwork } from "./transports/network.js";
 import {
   invalid,
   isObject,
@@ -76,6 +79,9 @@ export interface RemoteAuthorizeInput {
 /** Per-method authorizer for `serveAgent`. Returning `false` or throwing fails closed. */
 export type RemoteAuthorize = (input: RemoteAuthorizeInput) => boolean | Promise<boolean>;
 
+/** Decides whether an authenticated principal may make an admin call. Only `true` allows; returning `false` or throwing refuses. */
+export type RemoteAuthorizeAdmin = (principal: Principal, method: "admin.runs.list" | "admin.runs.abort") => boolean | Promise<boolean>;
+
 export interface ServeAgentOptions {
   readonly resumeAuthority?: RemoteResumeAuthority;
   readonly transport: ServeTransport;
@@ -88,6 +94,11 @@ export interface ServeAgentOptions {
    * auto-resume leaves pending decisions unresumed. Session visibility boundaries stay `session_not_found`.
    */
   readonly authorize?: RemoteAuthorize;
+  /**
+   * Turns on `admin.runs.list` and `admin.runs.abort`, which see and abort every principal's runs. Asked on each
+   * admin call, after `authorize`. Without it, and on a connection without `authenticate`, they answer `method_not_found`.
+   */
+  readonly authorizeAdmin?: RemoteAuthorizeAdmin;
   /**
    * Derives the kernel `OwnershipScope` for an authenticated connection. Default: `{ userId: principalKeyOf(principal) }`
    * (no `userId` when the agent's own `ownership` sets one), so each principal sees only its own stored sessions.
@@ -137,6 +148,11 @@ export interface ServerState {
   /** The host's `ownershipFor`, else the principal-derived scope. Applied only to authenticated connections. */
   readonly ownershipFor: (principal: Principal) => OwnershipScope;
   readonly authorize?: RemoteAuthorize;
+  readonly authorizeAdmin?: RemoteAuthorizeAdmin;
+  /** Runs admitted and not yet ended, across every connection. */
+  readonly runs: Set<ActiveRun>;
+  /** How many of `runs` each principal key has, bounded by `limits.maxActiveRunsPerPrincipal`. */
+  readonly runsByPrincipal: Map<string, number>;
   readonly operator?: (principal: Principal) => boolean;
   readonly allowModifiedArguments?: boolean;
   readonly resumeAuthority?: RemoteResumeAuthority;
@@ -148,6 +164,23 @@ export interface ServerState {
   /** The agent's run-state bounds, so a raised `ceilings.runStateBytes` still lists its pending decisions. */
   readonly runStateBounds: RunStateBounds;
   readonly hostUi?: HostUi;
+}
+
+/** One run, resume or continue from admission until its event stream ends. */
+export interface ActiveRun {
+  readonly sessionId: string;
+  readonly principal?: Principal;
+  /** ISO time of admission. */
+  readonly startedAt: string;
+  /** Passed to the run as `RunOptions.signal`, so it also reaches a `resumeAuthority` that runs its own session handle. */
+  readonly signal: AbortSignal;
+  /** From the run's first event; a run without one is not listed yet. */
+  runId?: string;
+  traceId?: string;
+  aborting: boolean;
+  abort(reason: Error): void;
+  /** Releases the session hold and the principal's slot. Safe to call twice. */
+  end(): void;
 }
 
 interface EventRouter {
@@ -178,7 +211,15 @@ export function createServerState(
   agent: Agent,
   options: Pick<
     ServeAgentOptions,
-    "hostUi" | "limits" | "endpointId" | "resumeAuthority" | "authorize" | "ownershipFor" | "operator" | "allowModifiedArguments"
+    | "hostUi"
+    | "limits"
+    | "endpointId"
+    | "resumeAuthority"
+    | "authorize"
+    | "authorizeAdmin"
+    | "ownershipFor"
+    | "operator"
+    | "allowModifiedArguments"
   >,
 ): ServerState {
   const full = options as Partial<ServeAgentOptions>;
@@ -197,6 +238,9 @@ export function createServerState(
     }),
     ownershipFor: full.ownershipFor ?? ((principal) => principalOwnership(agent, principal)),
     ...(full.authorize ? { authorize: full.authorize } : {}),
+    ...(full.authorizeAdmin ? { authorizeAdmin: full.authorizeAdmin } : {}),
+    runs: new Set(),
+    runsByPrincipal: new Map(),
     ...(full.operator ? { operator: full.operator } : {}),
     ...(full.allowModifiedArguments !== undefined ? { allowModifiedArguments: full.allowModifiedArguments } : {}),
     limits,
@@ -247,7 +291,13 @@ const textOf = (message: Message | undefined): string =>
 /** `run.settled` result, projected from the events of one run or resume. */
 function projectResult(session: Session, runId: string, events: readonly AgentEvent[]): RunResult {
   const messages = events.flatMap((event) => (event.type === "message.completed" ? [event.message] : []));
-  const final = [...messages].reverse().find((message) => message.role === "assistant");
+  // A refusal without text adds no message, and an earlier one is not the answer (as in the local `RunResult`).
+  let refused = false;
+  for (const event of events) {
+    if (event.type === "turn.completed") refused = event.metadata.stopReason === "refusal";
+    else if (event.type === "message.completed" && event.message.role === "assistant") refused = false;
+  }
+  const final = refused ? undefined : [...messages].reverse().find((message) => message.role === "assistant");
   let status: RunResult["status"] = "failed";
   let extra: Partial<Mutable<RunResult>> = {};
   for (const event of events) {
@@ -281,10 +331,28 @@ function projectResult(session: Session, runId: string, events: readonly AgentEv
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
+function trackRun(lifecycle: HostLifecycle | undefined, run: ActiveRun): (() => void) | undefined {
+  if (!lifecycle) return undefined;
+  let resolve!: () => void;
+  const work = new Promise<void>((done) => {
+    resolve = done;
+  });
+  lifecycle.track(work, () => run.abort(abortReason("host draining", "host_draining", "HostDrainingError")));
+  let settled = false;
+  return () => {
+    if (settled) return;
+    settled = true;
+    resolve();
+  };
+}
+
+const abortReason = (message: string, code: string, name: string): Error => Object.assign(new Error(message), { code, name });
+
 const TERMINAL = new Set(["run.completed", "run.failed", "run.suspended"]);
 
 /** True for the events `projectResult` reads; `forward` keeps only these, so run memory does not grow with deltas and tool events. */
-export const retainedForProjection = (event: AgentEvent): boolean => event.type === "message.completed" || TERMINAL.has(event.type);
+export const retainedForProjection = (event: AgentEvent): boolean =>
+  event.type === "message.completed" || event.type === "turn.completed" || TERMINAL.has(event.type);
 const SESSION_PARAM_METHODS: ReadonlySet<RemoteClientMethod> = new Set([
   "sessions.close",
   "sessions.messages",
@@ -306,7 +374,14 @@ function sessionIdFromParams(method: RemoteClientMethod, params: JsonObject): st
 export interface ConnectionOptions {
   /** The principal `authenticate` returned for this connection (Task 5). Carried on every run and resume. */
   readonly principal?: Principal;
+  /** Network host lifecycle: refuses new runs while draining and tracks each run for drain. */
+  readonly lifecycle?: HostLifecycle;
+  /** The network credential's expiry and how `auth.refresh` renews it. Absent: it never expires and cannot be refreshed. */
+  readonly credential?: ConnectionCredential;
 }
+
+/** `setTimeout`'s largest delay; a later deadline is reached in steps. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 function mapOwnershipError(error: unknown): unknown {
   if (isSessionNotFound(error) || error instanceof OwnershipScopeError) {
@@ -357,8 +432,8 @@ function subscribeAgentEvents(
             for (const fn of router.operators) await fn(event);
           }
         }
-      } catch {
-        // Subscription ended.
+      } catch (error) {
+        ignore("the event pump ends when the agent subscription ends")(error);
       }
     })();
   }
@@ -384,13 +459,27 @@ function subscribeAgentEvents(
 /** One client connection to a served agent. */
 export function serveConnection(state: ServerState, transport: RemoteTransport, options: ConnectionOptions): Dispatcher {
   const { agent, limits } = state;
-  const principal = options.principal;
+  const { lifecycle, credential } = options;
+  // `auth.refresh` replaces these, never with another principal: `principalKey` is the connection's for life.
+  let principal = options.principal;
   const principalKey = principalKeyOf(principal);
-  const isOperator = principal === undefined ? true : state.operator?.(principal) === true;
-  const ownership = principal ? state.ownershipFor(principal) : undefined;
+  const operatorOf = (who: Principal | undefined) => (who === undefined ? true : state.operator?.(who) === true);
+  let isOperator = operatorOf(principal);
+  let ownership = principal ? state.ownershipFor(principal) : undefined;
   let detach: (() => void) | undefined;
   let canHostUi = false;
+  let canSecret = false;
+  let canAgentEvents = false;
   let closed = false;
+  let expiresAt = credential?.expiresAt;
+  let expired = false;
+  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Runs this connection is delivering: an expired connection closes when the last one settles. */
+  let delivered = 0;
+  let onExpired!: () => void;
+  const expiry = new Promise<void>((resolve) => {
+    onExpired = resolve;
+  });
   const delivering = new Set<string>();
   let dispatcher!: Dispatcher;
   let stopAgentEvents: (() => void) | undefined;
@@ -416,14 +505,55 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
     return found;
   };
 
-  /** Holds `target` for one run or resume; a second one is refused `busy` with `message`. */
-  const holdRun = (target: Session, message: string): void => {
+  /** True from the credential's expiry on, whether or not its timer has fired yet. */
+  const isExpired = (): boolean => expired || (expiresAt !== undefined && Date.now() >= expiresAt);
+
+  // After the frames already queued (the last `run.settled`, a refused refresh's error reply) have been sent.
+  const closeSoon = (reason: string) => {
+    setTimeout(() => void dispatcher.close(reason).catch(ignore("closing a connection that is already gone")), 0);
+  };
+
+  /** Holds `target` and one of the principal's run slots for a run, resume or continue; refused `busy`, with `message` for the session. */
+  const admitRun = (target: Session, message: string): ActiveRun => {
+    if (lifecycle && !lifecycle.admit()) throw new RemoteError("busy", "Server is draining");
+    const active = state.runsByPrincipal.get(principalKey) ?? 0;
+    if (active >= limits.maxActiveRunsPerPrincipal)
+      throw new RemoteError("busy", `maxActiveRunsPerPrincipal (${limits.maxActiveRunsPerPrincipal}) reached`);
     try {
       if (state.sessions.hold(target.id, principalKey) === undefined) throw new RemoteError("session_not_found", "session is not open");
     } catch (error) {
       if (error instanceof RegistryError) throw new RemoteError("busy", message);
       throw error;
     }
+    const controller = new AbortController();
+    let ended = false;
+    const run: ActiveRun = {
+      sessionId: target.id,
+      ...(principal ? { principal } : {}),
+      startedAt: new Date().toISOString(),
+      signal: controller.signal,
+      aborting: false,
+      abort(reason) {
+        run.aborting = true;
+        controller.abort(reason);
+        target.abort(reason);
+      },
+      end() {
+        if (ended) return;
+        ended = true;
+        state.sessions.release(target.id, target);
+        state.runs.delete(run);
+        const left = (state.runsByPrincipal.get(principalKey) ?? 1) - 1;
+        if (left > 0) state.runsByPrincipal.set(principalKey, left);
+        else state.runsByPrincipal.delete(principalKey);
+        delivered -= 1;
+        if (expired && delivered === 0) closeSoon("credential_expired");
+      },
+    };
+    state.runs.add(run);
+    state.runsByPrincipal.set(principalKey, active + 1);
+    delivered += 1;
+    return run;
   };
 
   /** Sends one `run.event`; one over the frame bound becomes a `run.event.omitted` notice. False once the client is gone. */
@@ -472,6 +602,7 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
 
   const forward = async (
     target: Session,
+    run: ActiveRun,
     events: AsyncIterable<AgentEvent>,
     started: (runId: string) => void,
     failed: (error: unknown) => void,
@@ -482,8 +613,10 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
     let gone = false;
     try {
       for await (const event of events) {
+        if (event.type === "run.started") run.traceId = event.traceId;
         if ("runId" in event && typeof event.runId === "string" && runId === "") {
           runId = event.runId;
+          run.runId = runId;
           started(runId);
         }
         if (TERMINAL.has(event.type)) terminal = true;
@@ -502,31 +635,48 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
     } catch (error) {
       if (runId === "") failed(mapOwnershipError(error));
     } finally {
-      state.sessions.release(target.id, target);
+      run.end();
     }
   };
 
   /** Starts `events`, resolves with the run id once the run announced itself. Events keep streaming afterwards. */
-  const startRun = (target: Session, events: AsyncIterable<AgentEvent>): Promise<JsonObject> =>
-    new Promise((resolve, reject) => {
-      void forward(target, events, (runId) => resolve({ runId }), reject);
+  const startRun = (target: Session, run: ActiveRun, events: AsyncIterable<AgentEvent>): Promise<JsonObject> => {
+    const done = trackRun(lifecycle, run);
+    return new Promise((resolve, reject) => {
+      void forward(target, run, events, (runId) => resolve({ runId }), reject).then(
+        () => done?.(),
+        () => done?.(),
+      );
     });
+  };
 
   const resume = async (target: Session, decisions: readonly Decision[], runOptions: RunOptions): Promise<JsonObject> => {
-    holdRun(target, "session already has a run or resume in progress");
+    const run = admitRun(target, "session already has a run or resume in progress");
     try {
-      const options = { ...runOptions, maxQueuedEvents: limits.maxQueuedEvents };
+      const options = { ...runOptions, signal: run.signal, maxQueuedEvents: limits.maxQueuedEvents };
       const events = state.resumeAuthority
         ? state.resumeAuthority.resume(target.id, decisions, options)
         : target.resume(decisions, options);
-      return await startRun(target, events);
+      return await startRun(target, run, events);
     } catch (error) {
-      state.sessions.release(target.id, target);
+      run.end();
       throw mapOwnershipError(error);
     }
   };
 
+  /** A `hostUi.request` to this client, `unavailable` from the credential's expiry on: an expired client decides nothing. */
+  const askClient = async (params: HostUiRequestParams): Promise<unknown> => {
+    const unavailable = { status: "unavailable" } as const;
+    if (isExpired()) return unavailable;
+    const answer = await Promise.race([
+      dispatcher.request("hostUi.request", params as unknown as JsonObject),
+      expiry.then(() => unavailable),
+    ]);
+    return isExpired() ? unavailable : answer;
+  };
+
   async function deliverPending(target: Session): Promise<void> {
+    if (isExpired() || (lifecycle && !lifecycle.admit())) return;
     if (!canHostUi || delivering.has(target.id)) return;
     if (state.sessions.isHeld(target.id)) return;
     delivering.add(target.id);
@@ -541,7 +691,7 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
           approvalId: item.approvalId,
           request: requestForPending(target.id, item).request,
         };
-        const answer: unknown = await dispatcher.request("hostUi.request", params as unknown as JsonObject);
+        const answer = await askClient(params);
         const decision = validDecisionAnswer(params.request, answer) ? decisionForAnswer(item, answer) : undefined;
         if (!decision) return;
         decisions.push(decision);
@@ -560,7 +710,64 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
     }
   }
 
-  const rawRequests: Record<Exclude<RemoteClientMethod, "initialize">, RemoteHandler> = {
+  /** Subscribes this connection to host-UI requests and agent events, replacing what it had. */
+  const bindChannels = () => {
+    detach?.();
+    detach = undefined;
+    stopAgentEvents?.();
+    stopAgentEvents = undefined;
+    if (canHostUi && state.hostUi) {
+      bindRemoteHostUiOwner(state.hostUi, (sessionId) => state.sessions.principalOf(sessionId));
+      detach = bindRemoteHostUi(state.hostUi, {
+        canSecret,
+        principalKey,
+        operator: isOperator,
+        ask: async (params) => (await askClient(params)) as HostUiResponse,
+      });
+    }
+    if (canAgentEvents) {
+      stopAgentEvents = subscribeAgentEvents(state, principalKey, isOperator, async (event) => {
+        if (isExpired()) return;
+        await dispatcher
+          .notify("agent.event", { event: event as unknown as JsonValue })
+          .catch(ignore("agent events to a closed connection have no reader"));
+      });
+    }
+  };
+
+  const expire = () => {
+    expired = true;
+    detach?.();
+    detach = undefined;
+    stopAgentEvents?.();
+    stopAgentEvents = undefined;
+    onExpired();
+    if (delivered === 0) closeSoon("credential_expired");
+  };
+
+  const at = (deadline: number, then: () => void) => {
+    const wait = deadline - Date.now();
+    expiryTimer = setTimeout(() => (wait > MAX_TIMER_MS ? at(deadline, then) : then()), Math.min(wait, MAX_TIMER_MS));
+  };
+
+  /** One timer: `reauth_required` shortly before the expiry, then the expiry itself. */
+  const arm = () => {
+    clearTimeout(expiryTimer);
+    const deadline = expiresAt;
+    if (deadline === undefined || closed) return;
+    const lead = Math.min(limits.reauthNoticeMs, Math.max(0, (deadline - Date.now()) / 2));
+    at(deadline - lead, () => {
+      void dispatcher
+        .notify("reauth_required", { expiresAt: new Date(deadline).toISOString() })
+        .catch(ignore("a closed connection has nobody to re-authenticate"));
+      at(deadline, expire);
+    });
+  };
+
+  const rawRequests: Record<
+    Exclude<RemoteClientMethod, "initialize" | "auth.refresh" | "admin.runs.list" | "admin.runs.abort">,
+    RemoteHandler
+  > = {
     async "sessions.open"(params) {
       if (params.id !== undefined && typeof params.id !== "string") throw invalid("id must be a string");
       if (params.create !== undefined && typeof params.create !== "boolean") throw invalid("create must be a boolean");
@@ -602,13 +809,13 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
           // A concurrent open of the same id that won keeps its handle; this one is closed below.
           current = await state.sessions.acquire(opened.id, principalKey, () => opened, { hold: false });
         } catch (error) {
-          await opened.close().catch(() => undefined);
+          await opened.close().catch(ignore("the refused open handle close failure is secondary to the registry error"));
           if (!(error instanceof RegistryError)) throw error;
           if (error.reason === "closed") throw new RemoteError("disconnected", "server is closed");
           if (error.reason === "full") throw new RemoteError("overloaded", "too many open sessions for this principal");
           throw new RemoteError("session_not_found", "session not found");
         }
-        if (current !== opened) await opened.close().catch(() => undefined);
+        if (current !== opened) await opened.close().catch(ignore("the losing duplicate open handle close failure has no caller"));
       } finally {
         router.pendingOpens.delete(openGate);
         finishOpen();
@@ -633,7 +840,9 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
       }
     },
     async "sessions.messages"(params) {
-      return { messages: (await session(str(params, "sessionId")).messages()) as unknown as JsonValue[] };
+      // The raw vendor blocks are for the next model request only; they would also fill the frame.
+      const messages = await session(str(params, "sessionId")).messages();
+      return { messages: messages.map(messageWithoutWire) as unknown as JsonValue[] };
     },
     async "sessions.resume"(params) {
       const target = session(str(params, "sessionId"));
@@ -652,11 +861,12 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
     async "sessions.continue"(params) {
       const target = session(str(params, "sessionId"));
       const runOptions = parseRunOptions(params.options, principal, ownership, state.agentLimits);
-      holdRun(target, "session already has a run in progress");
+      const run = admitRun(target, "session already has a run in progress");
       try {
-        return await startRun(target, target.continueStream({ ...runOptions, maxQueuedEvents: limits.maxQueuedEvents }));
+        const events = target.continueStream({ ...runOptions, signal: run.signal, maxQueuedEvents: limits.maxQueuedEvents });
+        return await startRun(target, run, events);
       } catch (error) {
-        state.sessions.release(target.id, target);
+        run.end();
         throw mapOwnershipError(error);
       }
     },
@@ -664,11 +874,12 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
       const target = session(str(params, "sessionId"));
       const input = parseInput(params.input);
       const runOptions = parseRunOptions(params.options, principal, ownership, state.agentLimits);
-      holdRun(target, "session already has a run in progress");
+      const run = admitRun(target, "session already has a run in progress");
       try {
-        return await startRun(target, target.stream(input, { ...runOptions, maxQueuedEvents: limits.maxQueuedEvents }));
+        const events = target.stream(input, { ...runOptions, signal: run.signal, maxQueuedEvents: limits.maxQueuedEvents });
+        return await startRun(target, run, events);
       } catch (error) {
-        state.sessions.release(target.id, target);
+        run.end();
         throw mapOwnershipError(error);
       }
     },
@@ -697,17 +908,101 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
     },
   };
 
+  const optional: Partial<Record<RemoteClientMethod, RemoteHandler>> = {};
+
+  if (credential) {
+    optional["auth.refresh"] = async (params) => {
+      const next = await credential.refresh(str(params, "token"));
+      if (!next || next.principal.id !== principal?.id || next.principal.kind !== principal.kind) {
+        closeSoon("unauthorized");
+        throw new RemoteError("unauthorized", "refresh refused");
+      }
+      // Expired while `authenticate` ran: too late, the connection is already closing.
+      if (isExpired()) throw new RemoteError("unauthorized", "credential expired");
+      principal = next.principal;
+      ownership = state.ownershipFor(principal);
+      const operator = operatorOf(principal);
+      if (operator !== isOperator) {
+        isOperator = operator;
+        bindChannels();
+      }
+      expiresAt = next.expiresAt;
+      arm();
+      const renewed: JsonObject = expiresAt === undefined ? {} : { expiresAt: new Date(expiresAt).toISOString() };
+      return renewed;
+    };
+  }
+
+  const authorizeAdmin = principal ? state.authorizeAdmin : undefined;
+  if (authorizeAdmin) {
+    const requireAdmin = async (method: "admin.runs.list" | "admin.runs.abort") => {
+      let allowed = false;
+      try {
+        allowed = principal !== undefined && (await authorizeAdmin(principal, method)) === true;
+      } catch {
+        allowed = false;
+      }
+      if (!allowed) throw new RemoteError("forbidden", "forbidden");
+    };
+    optional["admin.runs.list"] = async (params) => {
+      await requireAdmin("admin.runs.list");
+      const wanted = {
+        principal: params.principal === undefined ? undefined : str(params, "principal"),
+        sessionId: params.sessionId === undefined ? undefined : str(params, "sessionId"),
+        status: params.status,
+      };
+      if (wanted.status !== undefined && wanted.status !== "running" && wanted.status !== "aborting")
+        throw invalid('status must be "running" or "aborting"');
+      const runs: RemoteRunSummary[] = [];
+      for (const run of state.runs) {
+        const status = run.aborting ? "aborting" : "running";
+        if (run.runId === undefined) continue;
+        if (wanted.principal !== undefined && run.principal?.id !== wanted.principal) continue;
+        if (wanted.sessionId !== undefined && run.sessionId !== wanted.sessionId) continue;
+        if (wanted.status !== undefined && status !== wanted.status) continue;
+        runs.push({
+          runId: run.runId,
+          sessionId: run.sessionId,
+          ...(run.principal ? { principalId: run.principal.id, principalKind: run.principal.kind } : {}),
+          status,
+          startedAt: run.startedAt,
+          ...(run.traceId !== undefined ? { traceId: run.traceId } : {}),
+        });
+      }
+      return { runs: runs as unknown as JsonValue[] };
+    };
+    optional["admin.runs.abort"] = async (params) => {
+      await requireAdmin("admin.runs.abort");
+      const runId = str(params, "runId");
+      const run = [...state.runs].find((candidate) => candidate.runId === runId);
+      if (!run) throw new RemoteError("not_found", "run is not active");
+      run.abort(abortReason("run aborted by an administrator", "admin_abort", "AdminAbortError"));
+      return null;
+    };
+  }
+
   const requests: Record<string, RemoteHandler> = {};
-  for (const [method, handler] of Object.entries(rawRequests) as [Exclude<RemoteClientMethod, "initialize">, RemoteHandler][]) {
+  for (const [method, handler] of Object.entries({ ...rawRequests, ...optional }) as [RemoteClientMethod, RemoteHandler][]) {
     requests[method] = async (params, context) => {
-      if (!(await authorizeMethod(method, params, sessionIdFromParams(method, params)))) {
+      // An expired credential authorises nothing, `auth.refresh` included.
+      if (isExpired()) throw new RemoteError("unauthorized", "credential expired");
+      // The new bearer token is for `authenticate` only: `authorize` never sees it.
+      const seen = method === "auth.refresh" ? {} : params;
+      if (!(await authorizeMethod(method, seen, sessionIdFromParams(method, seen)))) {
         throw new RemoteError("forbidden", "forbidden");
       }
       return await handler(params, context);
     };
   }
 
-  const offered: RemoteCapabilities = { hostUi: true, "hostUi.secret": true, agentEvents: true, "settled.compact": true };
+  const offered: RemoteCapabilities = {
+    hostUi: true,
+    "hostUi.secret": true,
+    agentEvents: true,
+    "settled.compact": true,
+    ...(credential ? { "auth.refresh": true } : {}),
+    ...(authorizeAdmin ? { admin: true } : {}),
+  };
   const logger = state.agent.config?.host?.log;
   dispatcher = createDispatcher({
     transport,
@@ -718,24 +1013,12 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
     requests,
     onInitialize: async (_params, negotiated): Promise<Omit<InitializeResult, "protocol" | "capabilities">> => {
       const canInspect = await authorizeMethod("inspect", {});
-      if (!closed) {
+      if (!closed && !isExpired()) {
         canHostUi = negotiated.hostUi === true;
-        if (negotiated.hostUi && state.hostUi) {
-          bindRemoteHostUiOwner(state.hostUi, (sessionId) => state.sessions.principalOf(sessionId));
-          detach = bindRemoteHostUi(state.hostUi, {
-            canSecret: negotiated["hostUi.secret"] === true,
-            principalKey,
-            operator: isOperator,
-            ask: async (params) =>
-              (await dispatcher.request("hostUi.request", params as unknown as JsonObject)) as unknown as HostUiResponse,
-          });
-          for (const open of state.sessions.valuesOf(principalKey)) void deliverPending(open);
-        }
-        if (negotiated.agentEvents) {
-          stopAgentEvents = subscribeAgentEvents(state, principalKey, isOperator, async (event) => {
-            await dispatcher.notify("agent.event", { event: event as unknown as JsonValue }).catch(() => undefined);
-          });
-        }
+        canSecret = negotiated["hostUi.secret"] === true;
+        canAgentEvents = negotiated.agentEvents === true;
+        bindChannels();
+        if (detach) for (const open of state.sessions.valuesOf(principalKey)) void deliverPending(open);
       }
       return {
         endpointId: state.endpointId,
@@ -751,8 +1034,10 @@ export function serveConnection(state: ServerState, transport: RemoteTransport, 
   });
   void dispatcher.closed.then(() => {
     closed = true;
+    clearTimeout(expiryTimer);
     detach?.();
     stopAgentEvents?.();
   });
+  arm();
   return dispatcher;
 }

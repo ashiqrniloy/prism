@@ -603,7 +603,10 @@ describe("plan 236 Discord channel", () => {
     await short.drain();
     // Plan 263 Task 1: the bound actor's expired click re-issues fresh controls instead.
     assert.equal(expired.status, "accepted");
-    assert.equal(discord2.posts().at(-1)?.body.content, "That approval expired; here it is again.");
+    assert.match(
+      String(discord2.posts().at(-1)?.body.content),
+      /^That approval expired; here it is again\.\n\nApproval required for tool write/,
+    );
     assert.equal(expiring.tool, 0);
     await short.close();
   });
@@ -839,7 +842,12 @@ describe("plan 236 Discord channel", () => {
 
   it("import_is_inert_and_capabilities_declare_a_deadline_ack", () => {
     const adapter = createDiscordAdapter({ connectionId: "discord-inert", botToken: async () => BOT, applicationId: APP_ID });
-    assert.deepEqual(adapter.capabilities, { acknowledgement: "deadline", controls: "callback", maxTextCodeUnits: 2_000 });
+    assert.deepEqual(adapter.capabilities, {
+      acknowledgement: "deadline",
+      controls: "callback",
+      maxTextCodeUnits: 2_000,
+      maxCardCodeUnits: 2_000,
+    });
     assert.deepEqual(adapter.gatewayState(), { botUserId: APP_ID, sequence: null, connected: false });
     assert.throws(() => createDiscordAdapter({ connectionId: "x", botToken: BOT as never, applicationId: APP_ID }), /secret source/);
     assert.throws(() => createDiscordAdapter({ connectionId: "x", botToken: async () => BOT, applicationId: "app" }), /snowflake/);

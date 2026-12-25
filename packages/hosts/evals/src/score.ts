@@ -92,7 +92,7 @@ async function scoreOne<TInput, TExpected>(
     sampled,
     sessionId: options.result.sessionId,
     runId: options.result.runId,
-    traceId: options.traceId,
+    traceId: options.traceId ?? options.result.traceId,
     datasetId: options.datasetId,
     itemId: options.itemId ?? item?.id,
     experimentId: options.experimentId,
@@ -189,7 +189,7 @@ export async function scoreRun<TInput = unknown, TExpected = unknown>(
     timeline = projectTraceTimeline(trace, {
       content: options.timeline,
       redactor: options.redactor,
-      traceId: options.traceId,
+      traceId: options.traceId ?? options.result.traceId,
     });
   }
   // Resolve the seam once per run: rebuilding a secret redactor per scored step is pure cost.
@@ -313,7 +313,7 @@ export async function skipScorers<TInput, TExpected>(
         datasetId: options.datasetId,
         itemId: options.itemId,
         experimentId: options.experimentId,
-        traceId: options.traceId,
+        traceId: options.traceId ?? options.result?.traceId,
         createdAt: new Date().toISOString(),
         ...options.ownership,
         metadata: scorer.invariant ? { ...options.metadata, invariant: true } : options.metadata,

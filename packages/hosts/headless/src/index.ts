@@ -1,7 +1,7 @@
 export type { AnswerQuery, RoutedAnswer } from "./answers.js";
 export { createResumeAuthority, type ResumeAuthority } from "./authority.js";
-export { HeadlessError, type HeadlessErrorCode } from "./errors.js";
-export { DEFAULT_MAX_ANSWERS } from "./limits.js";
+export { HeadlessError, type HeadlessErrorCode, SchedulerConfigError } from "./errors.js";
+export { DEFAULT_HISTORY_LIMIT, DEFAULT_MAX_ANSWERS, DEFAULT_STALE_FIRING_MS, DEFAULT_SWEEP_EVERY_MS } from "./limits.js";
 export { type PolicyAnswers, policyDefault } from "./policy.js";
 export {
   type ContinueInterruptedOptions,
@@ -21,6 +21,7 @@ export {
   type SchedulerClock,
   type SchedulerErrorContext,
   type SchedulerFiring,
+  type SchedulerHistoryEntry,
   type SchedulerOptions,
   type SchedulerTarget,
   type ScheduleState,

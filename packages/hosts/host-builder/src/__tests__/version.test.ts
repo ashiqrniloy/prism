@@ -10,14 +10,14 @@ describe("version check", () => {
   it("passes silently when the installed version is the indexed one", async () => {
     const version = await indexVersion();
     const root = await projectRoot();
-    assert.equal(installedPrismVersion(root), version);
-    assert.deepEqual(checkVersion(root, version, false), {});
+    assert.equal(await installedPrismVersion(root), version);
+    assert.deepEqual(await checkVersion(root, version, false), {});
   });
 
   it("version_mismatch_fails_closed: names both versions and the fix", async () => {
     const root = await projectRoot("0.12.1");
     const version = await indexVersion();
-    assert.throws(
+    await assert.rejects(
       () => checkVersion(root, version, false),
       (error: unknown) => {
         assert.ok(error instanceof HostBuilderError);
@@ -32,13 +32,13 @@ describe("version check", () => {
 
   it("version_mismatch_fails_closed: Prism not installed is the same error", async () => {
     const root = tempDir("host-builder-empty-");
-    assert.equal(installedPrismVersion(root), undefined);
-    assert.throws(() => checkVersion(root, "0.13.0", false), /not installed/);
+    assert.equal(await installedPrismVersion(root), undefined);
+    await assert.rejects(() => checkVersion(root, "0.13.0", false), /not installed/);
   });
 
   it("version_mismatch_allowed_warns: the error becomes a warning", async () => {
     const root = await projectRoot("0.12.1");
-    const check = checkVersion(root, await indexVersion(), true);
+    const check = await checkVersion(root, await indexVersion(), true);
     assert.match(check.warning ?? "", /version mismatch allowed: @arnilo\/prism 0\.12\.1 is installed/);
   });
 });

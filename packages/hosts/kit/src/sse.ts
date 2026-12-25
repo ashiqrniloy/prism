@@ -1,3 +1,5 @@
+import { ignore } from "@arnilo/prism/util";
+
 /** One server-sent event. `data` may hold newlines; each line is sent as its own `data:` field. */
 export interface SseFrame {
   readonly data: string;
@@ -317,7 +319,7 @@ export async function* parseSseStream(
       }
     }
   } finally {
-    await reader.cancel().catch(() => {});
+    await reader.cancel().catch(ignore("the finished SSE stream may already be closed"));
     reader.releaseLock();
   }
 }

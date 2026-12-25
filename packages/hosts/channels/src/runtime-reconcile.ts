@@ -1,6 +1,8 @@
 import type { OwnershipScope } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
 import { type ChannelReplyKeyInput, isSettledReply } from "./delivery.js";
 import { type AgentIdentity, ownershipFromIdentity } from "./identity.js";
+import { withoutFiles } from "./outbound-files.js";
 import type { RuntimeCore } from "./runtime-core.js";
 import { MAX_ERROR_BYTES, type RuntimeContext } from "./runtime-types.js";
 import {
@@ -54,6 +56,19 @@ function decodePruneCursor(cursor: string): Readonly<Record<string, string>> {
 export function createRuntimeReconcile(ctx: RuntimeContext, core: RuntimeCore) {
   const { counters, inflight, journal, limits, options, replies, routes } = ctx;
   const { boundText, identityActive, nowIso, pendingCount, releaseLease, settleOperation, track } = core;
+
+  /**
+   * A journal call whose throw is a storage failure, kept apart from its `null` (a CAS miss or an
+   * absent record): a store outage is `"unavailable"`, never a conflict or "nothing" (plan 267 Task 6).
+   */
+  async function orUnavailable<T>(call: () => Promise<T>): Promise<T | "unavailable"> {
+    try {
+      return await call();
+    } catch {
+      counters.storageFailures += 1;
+      return "unavailable";
+    }
+  }
   async function drain(options_: { readonly deadlineMs?: number } = {}): Promise<ChannelDrainResult> {
     const deadline = options_.deadlineMs === undefined ? undefined : Date.now() + Math.max(0, options_.deadlineMs);
     while (inflight.size > 0) {
@@ -81,29 +96,33 @@ export function createRuntimeReconcile(ctx: RuntimeContext, core: RuntimeCore) {
     });
   }
 
-  async function stop(): Promise<void> {
-    ctx.stopped = true;
-    for (const route of routes.values()) {
-      for (const queued of route.queue) {
-        if (!queued.cancelled) {
-          queued.cancelled = true;
+  let stopping: Promise<void> | undefined;
+  function stop(reason: Error = new Error("Channel runtime stopped")): Promise<void> {
+    stopping ??= (async () => {
+      ctx.stopped = true;
+      for (const route of routes.values()) {
+        for (const queued of route.queue) {
+          if (!queued.cancelled) {
+            queued.cancelled = true;
+            counters.cancelled += 1;
+            track(settleOperation(queued, "cancelled", { errorCode: "cancelled_at_shutdown" }));
+          }
+        }
+        route.queue.length = 0;
+        const active = route.active;
+        if (active?.controller !== undefined) active.controller.abort(reason);
+        else if (active !== undefined && !active.cancelled) {
+          // Waiting for a concurrency slot: no controller exists yet, so mark it so it exits.
+          active.cancelled = true;
           counters.cancelled += 1;
-          track(settleOperation(queued, "cancelled", { errorCode: "cancelled_at_shutdown" }));
         }
       }
-      route.queue.length = 0;
-      const active = route.active;
-      if (active?.controller !== undefined) active.controller.abort(new Error("Channel runtime stopped"));
-      else if (active !== undefined && !active.cancelled) {
-        // Waiting for a concurrency slot: no controller exists yet, so mark it so it exits.
-        active.cancelled = true;
-        counters.cancelled += 1;
+      await drain({ deadlineMs: limits.stopDeadlineMs });
+      for (const route of routes.values()) {
+        if (route.ownershipHint !== undefined) await releaseLease(route, route.ownershipHint);
       }
-    }
-    await drain({ deadlineMs: limits.stopDeadlineMs });
-    for (const route of routes.values()) {
-      if (route.ownershipHint !== undefined) await releaseLease(route, route.ownershipHint);
-    }
+    })();
+    return stopping;
   }
 
   async function reconcile(input: ChannelReconcileInput): Promise<ChannelReconcileResult> {
@@ -136,16 +155,23 @@ export function createRuntimeReconcile(ctx: RuntimeContext, core: RuntimeCore) {
     // Unproven model/tool work: never replayed. Resolution is an explicit, recorded dead-letter.
     if (stored.record.state === "executing") {
       if (input.acknowledgeDuplicateRisk !== true) return { status: "conflict", state: stored.record.state, detail: "duplicate_risk" };
-      const saved = await journal
-        .saveOperation(keyInput, { ...stored.record, state: "execution_unknown", updatedAt: nowIso() }, stored.version, stored.fencingToken)
-        .catch(() => null);
+      const saved = await orUnavailable(() =>
+        journal.saveOperation(
+          keyInput,
+          { ...stored.record, state: "execution_unknown", updatedAt: nowIso() },
+          stored.version,
+          stored.fencingToken,
+        ),
+      );
+      if (saved === "unavailable") return { status: "unavailable" };
       if (saved === null) return { status: "conflict", state: stored.record.state };
       return { status: "resolved", outcome: "execution_unknown", state: "execution_unknown" };
     }
     if (stored.record.state === "accepted") {
-      const saved = await journal
-        .saveOperation(keyInput, { ...stored.record, state: "abandoned", updatedAt: nowIso() }, stored.version, stored.fencingToken)
-        .catch(() => null);
+      const saved = await orUnavailable(() =>
+        journal.saveOperation(keyInput, { ...stored.record, state: "abandoned", updatedAt: nowIso() }, stored.version, stored.fencingToken),
+      );
+      if (saved === "unavailable") return { status: "unavailable" };
       if (saved === null) return { status: "conflict", state: stored.record.state };
       return { status: "resolved", outcome: "abandoned", state: "abandoned" };
     }
@@ -156,7 +182,8 @@ export function createRuntimeReconcile(ctx: RuntimeContext, core: RuntimeCore) {
       connectionId: input.connectionId,
       operationId: input.operationId,
     };
-    const staged = await replies.load(replyKey).catch(() => null);
+    const staged = await orUnavailable(() => replies.load(replyKey));
+    if (staged === "unavailable") return { status: "unavailable" };
     if (staged === null) return { status: "resolved", outcome: "none", state: stored.record.state };
     const resendable =
       staged.record.state === "pending" || staged.record.state === "delivery_unknown" || staged.record.state === "delivery_failed";
@@ -168,9 +195,10 @@ export function createRuntimeReconcile(ctx: RuntimeContext, core: RuntimeCore) {
     const reply: ChannelReply = {
       connectionId: staged.record.connectionId,
       externalConversationId: staged.record.externalConversationId,
-      text: staged.record.text,
+      text: withoutFiles(staged.record),
       kind: staged.record.kind,
       ...(staged.record.controls === undefined ? {} : { controls: staged.record.controls }),
+      ...(staged.record.card === true ? { card: true } : {}),
       ...(staged.record.threadId === undefined ? {} : { threadId: staged.record.threadId }),
     };
     let result: ChannelSendResult | undefined;
@@ -181,6 +209,7 @@ export function createRuntimeReconcile(ctx: RuntimeContext, core: RuntimeCore) {
       ambiguous = true;
     }
     const state = ambiguous ? "delivery_unknown" : result?.delivered ? "delivered" : "delivery_failed";
+    counters.renderFallbacks += result?.renderFallbacks ?? 0;
     if (result?.delivered) counters.deliveries += 1;
     else if (!ambiguous) counters.deliveryFailures += 1;
     const updated: ChannelReplyRecord = {
@@ -191,7 +220,8 @@ export function createRuntimeReconcile(ctx: RuntimeContext, core: RuntimeCore) {
       ...(result?.messageId === undefined ? {} : { messageId: result.messageId }),
       ...(result?.reason === undefined ? {} : { reason: boundText(result.reason, MAX_ERROR_BYTES) }),
     };
-    const saved = await replies.mark(replyKey, updated, staged.version).catch(() => null);
+    const saved = await orUnavailable(() => replies.mark(replyKey, updated, staged.version));
+    if (saved === "unavailable") return { status: "unavailable" };
     if (saved === null) {
       counters.storageFailures += 1;
       return { status: "conflict", state: stored.record.state };
@@ -212,17 +242,19 @@ export function createRuntimeReconcile(ctx: RuntimeContext, core: RuntimeCore) {
     if (!identityActive(input.identity)) return { items: [] };
     const limit = Math.min(Math.max(1, input.limit ?? limits.maxJournalPage), limits.maxJournalPage);
     const ownership = ownershipFromIdentity(input.identity);
-    const page = await journal
-      .list<ChannelOperationRecord>({
+    // A journal that cannot be read rejects: an empty page would say nothing needs attention
+    // (plan 267 Task 6).
+    let page: Awaited<ReturnType<typeof journal.list<ChannelOperationRecord>>>;
+    try {
+      page = await journal.list<ChannelOperationRecord>({
         ownership,
         namespace: CHANNEL_JOURNAL_NAMESPACES.operation,
         limit,
         ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
-      })
-      .catch(() => null);
-    if (page === null) {
+      });
+    } catch (error) {
       counters.storageFailures += 1;
-      return { items: [] };
+      throw error;
     }
     const unresolved: ChannelUnresolvedOperation[] = [];
     for (const item of page.items) {
@@ -236,11 +268,16 @@ export function createRuntimeReconcile(ctx: RuntimeContext, core: RuntimeCore) {
         });
         continue;
       }
-      const reply = await replies
-        ?.load({ ownership, connectionId: item.record.connectionId, operationId: item.record.operationId })
-        .catch(() => null);
-      const replyState = reply?.record.state;
-      const needsReplyWork = replyState === "pending" || replyState === "delivery_unknown" || replyState === "delivery_failed";
+      const reply =
+        replies === undefined
+          ? null
+          : await orUnavailable(() =>
+              replies.load({ ownership, connectionId: item.record.connectionId, operationId: item.record.operationId }),
+            );
+      // An unreadable reply is listed (without a reply state): it may be undelivered work.
+      const replyState = reply === "unavailable" ? undefined : reply?.record.state;
+      const needsReplyWork =
+        reply === "unavailable" || replyState === "pending" || replyState === "delivery_unknown" || replyState === "delivery_failed";
       if (!needsReplyWork) continue;
       unresolved.push({
         operationId: item.record.operationId,
@@ -268,8 +305,9 @@ export function createRuntimeReconcile(ctx: RuntimeContext, core: RuntimeCore) {
         const op = record as Partial<ChannelOperationRecord>;
         if (typeof op.state !== "string" || UNRESOLVED_OPERATION_STATES.includes(op.state as ChannelOperationState)) return true;
         if (replies === undefined || typeof op.connectionId !== "string" || typeof op.operationId !== "string") return false;
-        const reply = await replies.load({ ownership, connectionId: op.connectionId, operationId: op.operationId }).catch(() => undefined);
-        // An unreadable reply is kept: deleting it blind could drop undelivered work.
+        const reply = await replies
+          .load({ ownership, connectionId: op.connectionId, operationId: op.operationId })
+          .catch(ignore("an unreadable reply is kept: deleting it blind could drop undelivered work"));
         return reply === undefined || (reply !== null && !isSettledReply(reply.record));
       },
     },
@@ -310,8 +348,8 @@ export function createRuntimeReconcile(ctx: RuntimeContext, core: RuntimeCore) {
         ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
         ...(input.signal === undefined ? {} : { signal: input.signal }),
       })
-      .catch(() => null);
-    if (page === null) {
+      .catch(ignore("an unreadable page is counted below and returned as undefined: the prune reports it incomplete"));
+    if (page === undefined) {
       counters.storageFailures += 1;
       return undefined;
     }
@@ -326,10 +364,15 @@ export function createRuntimeReconcile(ctx: RuntimeContext, core: RuntimeCore) {
         input.tally.retained += 1;
         continue;
       }
-      const removed = await store.remove({ ownership: item.ownership, namespace: input.namespace, key: item.key }).catch(() => false);
+      const removed = await store
+        .remove({ ownership: item.ownership, namespace: input.namespace, key: item.key })
+        .catch((error: unknown) => ((error as { code?: unknown } | undefined)?.code === "ERR_PRISM_LIFECYCLE_HELD" ? "held" : false));
       if (removed === true) {
         deleted += 1;
         input.tally.deleted += 1;
+      } else if (removed === "held") {
+        // A legal hold keeps the record: the store did its job, so this is not a storage failure.
+        input.tally.retained += 1;
       } else {
         counters.storageFailures += 1;
         input.tally.retained += 1;
@@ -419,6 +462,7 @@ export function createRuntimeReconcile(ctx: RuntimeContext, core: RuntimeCore) {
       suspended: counters.suspended,
       deliveries: counters.deliveries,
       deliveryFailures: counters.deliveryFailures,
+      renderFallbacks: counters.renderFallbacks,
       truncated: counters.truncated,
       storageFailures: counters.storageFailures,
       leaseLosses: counters.leaseLosses,

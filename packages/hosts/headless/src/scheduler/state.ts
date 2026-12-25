@@ -17,11 +17,27 @@ export interface SchedulerFiring {
   readonly firingId: string;
   readonly status: RunResult["status"] | WorkflowRunStatus | "skipped" | "lease_lost";
   readonly dueAt?: string;
+  /** When the claim was written; absent on a manual `trigger()` result. */
+  readonly startedAt?: string;
+  /** When the outcome was recorded; for an `interrupted` firing, when the sweep found it. */
+  readonly finishedAt?: string;
   readonly missed?: number;
   readonly policy?: "skip" | "run-once";
   readonly fencingToken?: number;
   readonly sessionId?: string;
   readonly workflowRunId?: string;
+  /** Bounded reason a firing ended without completing normally (`host_draining`, or `interrupted` when its process was lost). */
+  readonly reason?: string;
+}
+
+/** One firing in a schedule's history. A `skipped` firing never ran: both times are when it was recorded. */
+export interface SchedulerHistoryEntry {
+  readonly firingId: string;
+  readonly dueAt?: string;
+  readonly startedAt: string;
+  readonly finishedAt?: string;
+  readonly status: SchedulerFiring["status"];
+  readonly reason?: string;
 }
 
 export interface ScheduleState {
@@ -37,6 +53,8 @@ export interface ScheduleState {
   readonly status: "active" | "paused" | "completed" | "failed" | "deleted";
   readonly scheduleSessionId: string;
   readonly lastFiring?: SchedulerFiring;
+  /** Newest first, at most `historyLimit`; absent until the first recorded firing. Read it with `scheduler.history(id)`. */
+  readonly history?: readonly SchedulerHistoryEntry[];
 }
 
 export type ScheduleInput = { readonly id: string; readonly target: string } & (
@@ -66,6 +84,14 @@ export function validInput(target: SchedulerTarget, input: unknown): asserts inp
   visit(input, new Set());
 }
 
+const date = (value: unknown): boolean => typeof value === "string" && Number.isFinite(Date.parse(value));
+
+const validFiring = (firing: SchedulerFiring | null): boolean =>
+  !!firing?.firingId &&
+  typeof firing.status === "string" &&
+  (firing.reason === undefined || typeof firing.reason === "string") &&
+  [firing.startedAt, firing.finishedAt].every((time) => time === undefined || date(time));
+
 export function scheduleStore(
   checkpoints: CheckpointStore,
   ownership: OwnershipScope,
@@ -78,7 +104,6 @@ export function scheduleStore(
     row.tenantId === scope.tenantId && row.accountId === scope.accountId && row.userId === scope.userId;
   const validate = (row: CheckpointRecord): ScheduleState => {
     const s = row.value as ScheduleState;
-    const date = (value: unknown) => typeof value === "string" && Number.isFinite(Date.parse(value));
     if (
       s?.schemaVersion !== 1 ||
       row.namespace !== namespace ||
@@ -96,7 +121,8 @@ export function scheduleStore(
       (s.nextRunAt !== null && !date(s.nextRunAt)) ||
       (s.status === "active" && s.nextRunAt === null) ||
       (s.cron === undefined ? !date(s.at) : typeof s.cron !== "string" || s.at !== undefined) ||
-      (s.lastFiring !== undefined && (!s.lastFiring.firingId || typeof s.lastFiring.status !== "string"))
+      (s.lastFiring !== undefined && !validFiring(s.lastFiring)) ||
+      (s.history !== undefined && !(Array.isArray(s.history) && s.history.every((entry) => validFiring(entry) && date(entry.startedAt))))
     ) {
       throw new HeadlessError("invalid_schedule_state");
     }

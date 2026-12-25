@@ -12,12 +12,13 @@ This is a host library, not a native package: import it in the host; do not add 
 
 ## What it does
 
-- `serveAgent(agent, { transport, authenticate?, authorize?, ownershipFor?, operator?, allowModifiedArguments?, hostUi?, resumeAuthority?, limits?, endpointId? })` serves any `Agent` over `prism.remote/1`: open, list, and resume sessions; `run` with events streamed as unchanged `run.event` notifications, then `run.settled`; `steer`, `abort`, `commands.*`, `inspect`, `models.list`, and `sessions.messages`.
+- `serveAgent(agent, { transport, authenticate?, authorize?, authorizeAdmin?, ownershipFor?, operator?, allowModifiedArguments?, hostUi?, resumeAuthority?, limits?, endpointId? })` serves any `Agent` over `prism.remote/1`: open, list, and resume sessions; `run` with events streamed as unchanged `run.event` notifications, then `run.settled`; `steer`, `abort`, `commands.*`, `inspect`, `models.list`, and `sessions.messages`.
 - `remoteHostUi()` is a plain `HostUi`. Create the agent with it as `host.ui` and pass the same object to `serveAgent({ hostUi })`. Session-scoped requests route to a connection of the session's owning principal; agent-scoped requests (`sessionId` absent) route only to operator connections (`operator(principal) === true`, or single-principal connections). With no matching connection, or after a disconnect, it answers `unavailable`, so the kernel suspends the run durably (`suspended_run`). Package requests that do not suspend fail closed under their own contract.
 - When the owning principal next initializes or reopens a suspended session, the server sends one `hostUi.request` per pending decision (read from the session's branch, so it works after a restart). The answers become `session.resume(decisions)`.
 - Notifications for a run can arrive before the `run` response. Route them by `sessionId`.
 
-- `connectAgent(endpoint, { host?, mirror?, ownership?, endpointId?, limits? })` returns an `Agent` proxy (`endpoint` is `{ kind: "stdio", command, env?, cwd? }` `{ kind: "memory", transport }`, `{ kind: "websocket", url, token? }`, or `{ kind: "http", url, token? }`). Use it anywhere an `Agent` goes, for example `agentNode({ agent: remote })`.
+- A network credential can expire: see [Credential expiry](#credential-expiry-and-re-authentication). Operators can list and abort runs: see [Admin runs](#admin-runs). One principal has at most `limits.maxActiveRunsPerPrincipal` runs active: see [Run cap](#run-cap).
+- `connectAgent(endpoint, { host?, mirror?, ownership?, endpointId?, limits?, refreshToken? })` returns an `Agent` proxy (`endpoint` is `{ kind: "stdio", command, env?, cwd? }` `{ kind: "memory", transport }`, `{ kind: "websocket", url, token? }`, or `{ kind: "http", url, token? }`). Use it anywhere an `Agent` goes, for example `agentNode({ agent: remote })`.
   - Forwarded events keep their catalog `type` and gain `origin.remote`. An event that already has a nested `origin` keeps it. Every `tool.*` event carries `origin.executedBy: "external"`: the remote ran the tool under its own `tool.call` gate, so no local hook fires.
   - The remote's `hostUi.request`s go to `host.ui`. With no local UI they answer `unavailable`, the remote run suspends, and `run()` resolves `status: "suspended"` with the pending decisions; `session.resume(decisions)` continues it.
   - `mirror: store` archives each remote session into `store`: one links `metadata` entry (the session's `parent`, plus `actor: { kind: "prism", agent }`), then one `message` entry per `message.completed` (never per delta). `createSessionIndex(store).search({ query, workflowRunId })` finds them. Mirroring trusts the remote's redaction: entries are stored as received.
@@ -38,8 +39,9 @@ Serve an agent in another process, connect a workflow to a remote worker, or rou
 | `transport` | stdio, WebSocket, HTTP, or `RemoteTransport` | required | Listener or frame transport. |
 | `hostUi` | `HostUi` from `remoteHostUi()` | absent | Same object used as the agent's `host.ui`. |
 | `resumeAuthority` | `RemoteResumeAuthority` | absent | Host-owned resume coordinator shared with other entry points, such as a headless router. |
-| `authenticate` | `(Request) => { principal } \| undefined`, optionally async | bearer auth | Network authentication override; throwing denies access. |
+| `authenticate` | `(Request) => { principal, expiresAt? } \| undefined`, optionally async | bearer auth | Network authentication override; throwing denies access. `expiresAt` is an ISO time, see [Credential expiry](#credential-expiry-and-re-authentication). |
 | `authorize` | `RemoteAuthorize` (`({ principal?, method, params, sessionId? }) => boolean \| Promise<boolean>`) | absent | Optional per-method authorizer checked before every dispatched RPC request, before `initialize` includes `agent.inspection` (with `method: "inspect"`), and before reconnect/reopen pending-decision auto-resume (with `method: "sessions.resume"`). Refusal or throw fails closed (`forbidden`, `-32016`; `initialize` omits `inspection`; auto-resume leaves decisions pending). |
+| `authorizeAdmin` | `RemoteAuthorizeAdmin` (`(principal, method) => boolean \| Promise<boolean>`) | absent | Turns on `admin.runs.list` / `admin.runs.abort`, see [Admin runs](#admin-runs). |
 | `ownershipFor` | `(principal: Principal) => OwnershipScope` | `{ userId: principalKeyOf(principal) }` (no `userId` when the agent's own `ownership` sets one) | Derives the kernel `OwnershipScope` for an authenticated principal across `sessions.open`, `sessions.list`, `run`, `sessions.resume`, and pending-decision resume. `() => ({})` turns principal isolation of stored sessions off: every principal shares them. |
 | `operator` | `(principal: Principal) => boolean` | absent | Marks a principal as an operator allowed to receive agent-scoped `hostUi` requests and `agent.event` notifications. |
 | `allowModifiedArguments` | `boolean` | `false` | Allows clients to send `Decision.modifiedArguments` in `sessions.resume` (re-gated by the kernel before execution). |
@@ -57,6 +59,7 @@ Network `transport` fields:
 | `allowedHosts` | string[] | loopback hosts with bound port | Exact Host allow-list. An empty list refuses every request. |
 | `allowedOrigins` | string[] | loopback HTTP origins | Exact Origin allow-list when Origin is present. An empty list refuses every request. |
 | `maxRequestBytes` | number | `limits.maxFrameBytes` | Can narrow, never exceed the frame cap. |
+| `lifecycle` | `HostLifecycle` from `@arnilo/prism-hosts/kit` | absent | Serves `GET /healthz` and `GET /readyz` before the Host/Origin gate and auth, refuses new network requests and run/resume/continue calls with HTTP 503 `busy` + `Retry-After: 5` (or JSON-RPC `busy`) while draining, tracks each network run, and aborts remaining runs with `host_draining` after `drainTimeoutMs`. `served.close()` drains first when set. |
 
 Stdio accepts optional `input` and `output`, defaulting to process stdin/stdout. Keep stdout reserved for protocol frames.
 
@@ -69,6 +72,7 @@ Stdio accepts optional `input` and `output`, defaulting to process stdin/stdout.
 | `mirror` | `SessionStore` | absent | Opt-in local archive. |
 | `ownership` | `OwnershipScope` | absent | Scope stamped on mirrored entries. |
 | `endpointId` | string | server endpoint id | Override attribution for this connection. |
+| `refreshToken` | `() => string \| Promise<string>` | absent | Returns a fresh bearer value when the server sends `reauth_required`; it is passed to `auth.refresh`. |
 | `limits` | `RemoteLimitOptions` | below | Client dispatcher bounds. |
 
 Network endpoint `token` is the resolved bearer value (for example `served.token`), unlike the server transport's ref-only `token`. Stdio `command` is an argv array, never shell text; its `env` overlays the inherited environment. Dispose the proxy to close the connection and terminate its owned child.
@@ -86,12 +90,14 @@ Network endpoint `token` is the resolved bearer value (for example `served.token
 | `maxQueuedEvents` | 1000 | 100,000 | Queued transport events. |
 | `idleSessionMs` | 900,000 | none | A held session handle not running for this long is closed. |
 | `maxSessionsPerPrincipal` | 32 | none | Session handles one principal holds; at the cap the least recently used idle one is closed, else `sessions.open` fails `overloaded`. |
+| `maxActiveRunsPerPrincipal` | 4 | none | Runs, resumes and continues one principal has active at once; beyond it they fail `busy`. |
+| `reauthNoticeMs` | 30,000 | none | How long before a credential expires the server sends `reauth_required` (half the remaining lifetime when that is shorter). |
 
 All limits are positive safe integers, and the host's value is the cap. Slow consumers disconnect rather than grow an unbounded queue.
 
 ## Protocol
 
-JSON-RPC 2.0 frames negotiate `prism.remote/1` in `initialize`. Unsupported versions fail with `protocol_unsupported` before sessions open. Capabilities are the intersection of both peers' known `hostUi`, `hostUi.secret`, `agentEvents`, and `settled.compact` flags; unknown flags are ignored.
+JSON-RPC 2.0 frames negotiate `prism.remote/1` in `initialize`. Unsupported versions fail with `protocol_unsupported` before sessions open. Capabilities are the intersection of both peers' known `hostUi`, `hostUi.secret`, `agentEvents`, `settled.compact`, `auth.refresh` (offered by the server on a connection with `authenticate`) and `admin` (offered to an authenticated connection when `authorizeAdmin` is set) flags; unknown flags are ignored.
 
 A connection initializes once. A second `initialize`, after or while the first succeeds, gets `invalid_request` (`-32600`, "already initialized") and changes nothing: the host-UI binding, the `agent.event` subscription and the `authorize` result of the first stay. A failed `initialize` (`protocol_unsupported`, `invalid_params`) may be retried. Over HTTP, a `POST /rpc` body that is not a JSON-RPC 2.0 object is answered `400` with a JSON-RPC `invalid_frame` error (`-32600`, id `null`).
 
@@ -103,7 +109,7 @@ A connection initializes once. A second `initialize`, after or while the first s
 | `sessions.list` | client → server | List sessions with a query. |
 | `sessions.resume` | client → server | Resume pending decisions. |
 | `sessions.continue` | client → server | `Session.continue()`: a run with no new input on a branch that owes a model turn. Rejects with `nothing_to_continue` when nothing is owed; the proxy turns that into `SessionContinueError`. |
-| `sessions.messages` | client → server | Read branch messages. |
+| `sessions.messages` | client → server | Read branch messages, without the raw vendor data (`wire`) of provider-run tools. |
 | `run` | client → server | Start a run; returns run id. `input` is a string or `user` messages whose content blocks are `text`, `image`, `audio`, `file`, `document` or `video`; any other role or block type is `invalid_params` naming the field (for example `input[0].role must be "user"`). History comes from the session store. |
 | `steer` | client → server | Steer an active session. `input` follows the `run` rule. |
 | `abort` | client → server | Abort an active session. |
@@ -111,6 +117,10 @@ A connection initializes once. A second `initialize`, after or while the first s
 | `commands.run` | client → server | Run a command, optionally in a session. |
 | `inspect` | client → server | Agent inspection. |
 | `models.list` | client → server | List models. |
+| `auth.refresh` | client → server | `{ token }`: renew the connection's credential before it expires. Answers `{ expiresAt? }`. Only with `authenticate`. |
+| `admin.runs.list` | client → server | `{ principal?, sessionId?, status? }`: active runs of every principal. Only with `authorizeAdmin`. |
+| `admin.runs.abort` | client → server | `{ runId }`: abort any principal's run. Only with `authorizeAdmin`. |
+| `reauth_required` | server → client notification | `{ expiresAt }`: the credential is about to expire. |
 | `hostUi.request` | server → client | Request a negotiated UI answer. |
 | `run.event` | server → client notification | Unchanged catalog event with session/run ids. |
 | `run.event.omitted` | server → client notification | `{ sessionId, runId, type, bytes }` in place of a `run.event` whose frame would exceed the frame bound. Read the full message with `sessions.messages`. |
@@ -136,7 +146,7 @@ Every inbound wire payload is validated before reaching the kernel; unknown or o
 
 | Surface | Allowed fields & bounds | Rejected / stripped |
 | --- | --- | --- |
-| `run.options` / `sessions.resume.options` / `sessions.continue.options` | `metadata` (object), `limits` (object: run-limit axes that only narrow the agent's resolved limits; `null`, an unknown axis, or a value above the agent's is `invalid_params`), `interactive` (boolean) | `principal`, `ownership`, `redactor`, `runLedger`, `signal`, and any unknown key (`invalid_params`). |
+| `run.options` / `sessions.resume.options` / `sessions.continue.options` | `metadata` (object), `limits` (object: run-limit axes that only narrow the agent's resolved limits; `null`, `maxHookTimeMs` (host only: a short one would skip `onError: "ignore"` hooks), an unknown axis, or a value above the agent's is `invalid_params`), `interactive` (boolean) | `principal`, `ownership`, `redactor`, `runLedger`, `signal`, and any unknown key (`invalid_params`). |
 | `sessions.resume.decisions[]` | `approvalId` (non-empty string ≤ 256), `outcome` (`allow_once` \| `allow_for_run` \| `reject_once` \| `reject_for_run`), `reason` (string ≤ 2 KiB), `elicitation` (JSON object, only for pending `elicitation` decisions), `modifiedArguments` (JSON object, only when `allowModifiedArguments: true`) | `modifiedArguments` when `allowModifiedArguments` is omitted/`false`, `elicitation` on `tool_approval` decisions, and any extra key (`invalid_params`). |
 | `steer.options` | `softInterrupt` (boolean) | Any other key or non-boolean `softInterrupt` (`invalid_params`). |
 | `sessions.list.query` | `cursor` (non-empty string ≤ 512), `limit` (integer `1..100`), `order` (`"asc"` \| `"desc"`), `agentId`, `parentSessionId`, `workflowRunId`, `delegationId`, `actorAgent` (non-empty strings ≤ `MAX_SESSION_LINK_ID_LENGTH`), `actorKind` (`"prism"` \| `"external"`) | Client-supplied `tenantId`, `accountId`, `userId` are stripped (server `ownershipFor` scope applies); any other key or out-of-range value is `invalid_params`. |
@@ -152,7 +162,42 @@ The server holds one session handle per session id, owned by the principal that 
 - `sessions.close { sessionId }` (the proxy's `Session.close()`) closes the handle. A disconnect does not: a client may reconnect.
 - A handle with no run in progress for `limits.idleSessionMs` is closed; the next `sessions.open` reopens it from the store. One timer serves the whole server.
 - `limits.maxSessionsPerPrincipal` bounds the handles one principal holds. A new open at the cap closes that principal's least recently used idle handle, or fails with `overloaded` when every one is running.
-- `served.close()` closes every handle (a running one is aborted first).
+- `served.close()` closes every handle (a running one is aborted first). With a network `lifecycle`, it calls `lifecycle.drain()` before closing connections; health and readiness routes bypass the gate and auth only when the lifecycle is given.
+
+## Run cap
+
+One principal has at most `limits.maxActiveRunsPerPrincipal` (default 4) runs active at once, counted over all its connections: `run`, `sessions.resume`, `sessions.continue` and the pending-decision auto-resume. The next one fails `busy` with the limit named in the message, and the slot is free again when a run's events end. Connections without `authenticate` share one principal. `maxSessionsPerPrincipal` separately bounds open handles.
+
+## Credential expiry and re-authentication
+
+`authenticate` may return `expiresAt` (ISO time) with the principal. An unreadable or past value refuses the request (`401`). Without `expiresAt`, a connection is authenticated once, when it opens.
+
+With it, on a WebSocket or HTTP+SSE connection:
+
+1. `reauth_required { expiresAt }` is sent `limits.reauthNoticeMs` before the expiry.
+2. `auth.refresh { token }` before the expiry runs `authenticate` again, on a request with the opening request's URL and headers, `authorization: Bearer <token>`, and no cookie. The same principal `kind` and `id` moves the connection to the new expiry, with `ownershipFor` and `operator` recomputed. Another principal or a refusal closes the connection with `unauthorized` (over HTTP the close can overtake the reply, so the client may see `disconnected`). `authorize` is asked for `auth.refresh` with empty `params`: it never sees the token.
+3. At the expiry, every further request fails `unauthorized`, `agent.event` and `hostUi.request` stop, and a question already asked resolves `unavailable` (the run suspends). A run in flight is not aborted: its `run.event`s and `run.settled` still arrive, then the connection closes. With no run in flight it closes at once.
+
+`connectAgent({ ... }, { refreshToken })` does step 2 itself. Over HTTP it sends `auth.refresh` with the old bearer, then uses the new one for later requests. An HTTP request sent after the expiry is refused `401`, which closes that client's connection.
+
+## Admin runs
+
+`authorizeAdmin(principal, method)` turns on two methods. Both see every principal's runs, so only return `true` for operators. It is asked on each call, after `authorize`; `false` or a throw fails `forbidden`. Without it, or on a connection without `authenticate`, they fail `method_not_found`.
+
+- `admin.runs.list { principal?, sessionId?, status? }` returns `{ runs: [{ runId, sessionId, principalId, principalKind, status, startedAt, traceId? }] }`. `principal` matches a principal id; `status` is `running` or `aborting` (an admin or drain abort is pending). A run appears once its first event has named it.
+- `admin.runs.abort { runId }` aborts the run with error code `admin_abort`; its owner receives `run.settled` with status `aborted`. An id that is not active fails `not_found`. The run is aborted through its session and through `RunOptions.signal`, so a `resumeAuthority` that runs its own session handle must pass `options` to it.
+
+```ts
+serveAgent(agent, {
+  transport: { kind: "websocket" },
+  authenticate: async (request) => {
+    const claims = await verifyBearer(request.headers.get("authorization"));
+    return claims && { principal: { kind: "user", id: claims.sub }, expiresAt: new Date(claims.exp * 1000).toISOString() };
+  },
+  authorizeAdmin: (principal) => operators.has(principal.id),
+  limits: { maxActiveRunsPerPrincipal: 2 },
+});
+```
 
 ## Attribution and mirroring
 
@@ -184,13 +229,13 @@ Use `kind: "websocket"` on both sides for WebSocket. Each socket or SSE stream o
 
 The default bind is `127.0.0.1` on an ephemeral port, with a random 32-byte bearer token available only on `served.token`. Server configuration accepts `token: "env:NAME"` or `"keyring:name"`; literals fail with `literal_secret`. Keyring uses Bun's OS secret store, service `prism`; await `served.ready` before reading `url` or `token` for a keyring ref. Resolution failure rejects `ready` without opening a listener. Env refs resolve synchronously once at startup.
 
-`authenticate(request)` on `serveAgent` replaces bearer authentication and must return `{ principal }` or `undefined`. Throws deny access. Non-loopback binds require this hook. Its principal supplies every run and resume; HTTP reauthenticates every POST and requires the same principal as the SSE stream. Wire callers cannot choose a principal.
+`authenticate(request)` on `serveAgent` replaces bearer authentication and must return `{ principal, expiresAt? }` or `undefined`. Throws deny access. Non-loopback binds require this hook. Its principal supplies every run and resume; HTTP reauthenticates every POST and requires the same principal as the SSE stream. Wire callers cannot choose a principal.
 
 Authorization travels only in `Authorization: Bearer`, never query parameters. Browser WebSocket clients cannot set this header: use a host authentication hook or HTTP with SSE. The client rejects credential-bearing URLs and redirects.
 
 Host matching includes the port and is exact, case insensitive. Default allowed hosts are `127.0.0.1:<port>`, `localhost:<port>`, and `[::1]:<port>`. Default allowed origins are their `http://` origins. Missing Origin is accepted; a present unlisted Origin is rejected. Set `allowedHosts`/`allowedOrigins` on the transport to customize; an explicit empty list refuses every request. The gate is the host kit's `hostOriginGate` ([kit](../kit/README.md)).
 
-`maxRequestBytes` defaults to `limits.maxFrameBytes` and can only narrow it. Bodies are capped while reading. Authentication, Host and Origin gates run before dispatch, including WebSocket upgrades. Errors use fixed codes and do not echo credentials or hook errors. A handler failure that is not a `RemoteError` answers `internal_error` with the text `Internal error` and `data.correlationId`; the original message and cause go to the agent's `host.log` under that id.
+`maxRequestBytes` defaults to `limits.maxFrameBytes` and can only narrow it. Bodies are capped while reading. With a network `lifecycle` (kit `createHostLifecycle`), `GET /healthz` and `GET /readyz` answer before the gate/auth, new work answers `503 busy` with `Retry-After: 5` on HTTP or JSON-RPC `busy` over an open connection while draining, and the drain aborts remaining runs with `host_draining`. Authentication, Host and Origin gates run before dispatch, including WebSocket upgrades. Errors use fixed codes and do not echo credentials or hook errors. A handler failure that is not a `RemoteError` answers `internal_error` with the text `Internal error` and `data.correlationId`; the original message and cause go to the agent's `host.log` under that id.
 
 `limits.maxConnections` defaults to 64 (hard maximum 1024); `limits.keepAliveMs` defaults to 15000 (hard maximum 60000). An SSE comment is sent after `keepAliveMs` of idle time, and cancellation releases its dispatcher and HostUi binding. A full SSE buffer (`maxQueuedEvents` frames) makes the sender wait; a client that reads nothing for `limits.maxStalledMs` (default 30000) is disconnected. Queues and WebSocket backpressure are bounded.
 

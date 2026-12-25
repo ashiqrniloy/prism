@@ -10,10 +10,13 @@
  */
 import { type Agent, type AgentEvent, isSessionNotFound, type SecretRedactor } from "@arnilo/prism";
 import { isLoopbackHostname } from "@arnilo/prism/net";
+import { messageWithoutWire } from "@arnilo/prism/provider-kit";
+import { ignore } from "@arnilo/prism/util";
 import {
   BodyReadError,
   bearerMatches,
   createSseWriter,
+  type HostLifecycle,
   type HostOriginGate,
   hostOriginGate,
   readBoundedBody,
@@ -46,6 +49,8 @@ export interface DevtoolsOptions {
   readonly maxStalledMs?: number;
   /** Largest page `/api/replay` and `/api/sessions/:id/entries` return. Default 500 (`REPLAY_MAX_LIMIT`). */
   readonly maxPageSize?: number;
+  /** Optional process lifecycle: health/readiness probes and refusal of new requests while draining. */
+  readonly lifecycle?: HostLifecycle;
 }
 
 export type ServeDevtoolsOptions = DevtoolsOptions;
@@ -72,6 +77,7 @@ interface RouteContext {
   readonly keepAliveMs: number | undefined;
   readonly maxStalledMs: number | undefined;
   readonly maxPageSize: number;
+  readonly lifecycle: HostLifecycle | undefined;
 }
 
 const JSON_HEADERS = {
@@ -103,6 +109,7 @@ export function serveDevtools(agent: Agent, options: DevtoolsOptions = {}): Devt
     keepAliveMs: options.keepAliveMs,
     maxStalledMs: options.maxStalledMs,
     maxPageSize,
+    lifecycle: options.lifecycle,
   };
   let gate: HostOriginGate;
   const server = Bun.serve({
@@ -127,6 +134,7 @@ export function serveDevtools(agent: Agent, options: DevtoolsOptions = {}): Devt
     port: boundPort,
     loginUrl: () => (login ? `${url}/?code=${login.mintCode()}` : undefined),
     async close() {
+      if (context.lifecycle) await context.lifecycle.drain();
       const closing = [...context.feeds].map((closeFeed) => closeFeed());
       context.feeds.clear();
       await Promise.all(closing);
@@ -142,6 +150,8 @@ async function handle(
   login: DevtoolsLogin | undefined,
   gate: HostOriginGate,
 ): Promise<Response> {
+  const probe = await context.lifecycle?.respond(request);
+  if (probe) return probe;
   const refused = gate(request);
   if (refused) return hostOriginRefusalResponse(refused);
   const url = new URL(request.url);
@@ -154,6 +164,9 @@ async function handle(
     !login?.accepts(request.headers.get("cookie"))
   ) {
     return unauthorized();
+  }
+  if (context.lifecycle && !context.lifecycle.admit()) {
+    return errorResponse(503, "ERR_PRISM_DEVTOOLS_DRAINED", "Devtools server is draining", { "retry-after": "5" });
   }
   try {
     return await route(request, url, context);
@@ -231,11 +244,16 @@ async function entriesPage(context: RouteContext, id: string, url: URL, defaultL
   const limit = limitParam(url, context.maxPageSize) ?? defaultLimit;
   const session = await context.agent.session({ id });
   try {
-    return replayPage(await session.entries(), {
+    const page = replayPage(await session.entries(), {
       ...(cursor === undefined ? {} : { cursor }),
       ...(limit === undefined ? {} : { limit }),
       maxLimit: context.maxPageSize,
     });
+    // The raw vendor blocks (`wire`) serve the next model request only.
+    return {
+      ...page,
+      items: page.items.map((entry) => (entry.message ? { ...entry, message: messageWithoutWire(entry.message) } : entry)),
+    };
   } finally {
     await session.close();
   }
@@ -279,7 +297,9 @@ async function eventStream(context: RouteContext, sessionId: string | null): Pro
     onClose: () => {
       feeds.delete(close);
       for (const { iterator } of iterators) void iterator.return?.();
-      released ??= session ? session.close().catch(() => undefined) : Promise.resolve();
+      released ??= session
+        ? session.close().catch(ignore("the feed is closing; a session close failure has no reader"))
+        : Promise.resolve();
       return released;
     },
   });

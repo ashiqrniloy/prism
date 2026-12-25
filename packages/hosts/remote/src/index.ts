@@ -35,11 +35,13 @@ export {
   type RemoteMethods,
   type RemoteNotifications,
   type RemoteRunOptions,
+  type RemoteRunSummary,
   SERVER_NOTIFICATIONS,
   SERVER_REQUESTS,
 } from "./protocol.js";
 export {
   type RemoteAuthorize,
+  type RemoteAuthorizeAdmin,
   type RemoteAuthorizeInput,
   type RemoteResumeAuthority,
   type ServeAgentOptions,

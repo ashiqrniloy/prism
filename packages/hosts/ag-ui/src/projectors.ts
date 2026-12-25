@@ -1,5 +1,6 @@
 import type { Message as AgUiMessage } from "@ag-ui/core";
 import type { AgentEvent } from "@arnilo/prism";
+import { isRecord } from "@arnilo/prism/util";
 import type { AgUiProjection } from "./projection.js";
 
 const DEFAULT_MAX_STATE_BYTES = 64 * 1024;
@@ -189,7 +190,7 @@ export function composeAgUiProjections(...projections: readonly (AgUiProjection 
 /** Minimal RFC 6902 add/replace/remove diff. Arrays replaced as a whole when unequal. */
 export function jsonDiff(from: unknown, to: unknown, path = ""): unknown[] {
   if (stableKey(from) === stableKey(to)) return [];
-  if (!isPlainObject(from) || !isPlainObject(to)) {
+  if (!isRecord(from) || !isRecord(to)) {
     if (path === "") return [{ op: "replace", path: "", value: to }];
     return [{ op: from === undefined ? "add" : "replace", path, value: to }];
   }
@@ -203,7 +204,7 @@ export function jsonDiff(from: unknown, to: unknown, path = ""): unknown[] {
     const left = from[key];
     const right = to[key];
     if (stableKey(left) === stableKey(right)) continue;
-    if (isPlainObject(left) && isPlainObject(right)) ops.push(...jsonDiff(left, right, child));
+    if (isRecord(left) && isRecord(right)) ops.push(...jsonDiff(left, right, child));
     else ops.push({ op: "replace", path: child, value: right });
   }
   for (const key of Object.keys(from)) {
@@ -241,10 +242,6 @@ function prismMessageToAgUi(message: {
 
 function escapePointer(key: string): string {
   return key.replace(/~/g, "~0").replace(/\//g, "~1");
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 function cloneJson(value: unknown): unknown {

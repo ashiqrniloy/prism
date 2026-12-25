@@ -10,7 +10,14 @@ import {
   toolCallContent,
 } from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
-import { decisionForAnswer, pendingFromRunSuspended, pendingFromSuspension, requestForPending, validDecisionAnswer } from "../pending.js";
+import {
+  decisionForAnswer,
+  heldByLabel,
+  pendingFromRunSuspended,
+  pendingFromSuspension,
+  requestForPending,
+  validDecisionAnswer,
+} from "../pending.js";
 
 /** An agent whose first turn calls a gated `write`, so a run suspends on one approval. */
 function gatedAgent() {
@@ -142,5 +149,30 @@ describe("pending mapping", () => {
     expect(validDecisionAnswer({ kind: "confirm" }, null)).toBe(false);
     expect(validDecisionAnswer({ kind: "future" as never }, { status: "answered", value: 1 })).toBe(false);
     expect(validDecisionAnswer({ kind: "future" as never }, { status: "answered" })).toBe(true);
+  });
+});
+
+describe("held calls", () => {
+  const held: PendingDecision = {
+    approvalId: "a1",
+    kind: "tool_approval",
+    scope: { toolName: "deploy" },
+    reason: "waiting for 2 approvals",
+    heldBy: ["@acme/quorum", "host"],
+  };
+
+  test("held_call_is_worded_as_a_recheck", () => {
+    const { request } = requestForPending("s", held);
+    expect(request).toMatchObject({ kind: "confirm", title: "Check deploy again" });
+    expect("detail" in request ? request.detail : "").toBe(
+      "Held by @acme/quorum, host. Yes checks again and cannot release the call; no rejects it.\nwaiting for 2 approvals",
+    );
+    expect(decisionForAnswer(held, { status: "answered", value: false })?.outcome).toBe("reject_once");
+  });
+
+  test("held_label_names_every_holder", () => {
+    expect(heldByLabel(held)).toBe("@acme/quorum, host");
+    expect(heldByLabel({ heldBy: [] })).toBe("another package");
+    expect(heldByLabel({})).toBeUndefined();
   });
 });

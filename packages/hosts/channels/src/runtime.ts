@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Agent } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
+import { createAdmissionAudit } from "./admission-audit.js";
 import { createChannelApprovalStore } from "./approvals.js";
 import { createChannelDeliveryJournal } from "./delivery.js";
 import { registerChannelHostUi } from "./host-ui.js";
@@ -9,11 +11,21 @@ import { createRuntimeCore } from "./runtime-core.js";
 import { createRuntimeReconcile } from "./runtime-reconcile.js";
 import { createRuntimeTurn } from "./runtime-turn.js";
 import type { Counters, RuntimeContext } from "./runtime-types.js";
+import { createThreadSessions } from "./shared-thread.js";
 import { createChannelStateStore } from "./state.js";
-import type { ChannelRuntime, ChannelRuntimeOptions } from "./types.js";
+import type { ChannelAdmission, ChannelAdmitOptions, ChannelInboundEvent, ChannelRuntime, ChannelRuntimeOptions } from "./types.js";
 
 export function createChannelRuntime(agent: Agent, options: ChannelRuntimeOptions): ChannelRuntime {
   const limits = resolveChannelLimits(options.limits);
+  const threads = createThreadSessions(options);
+  const audit = createAdmissionAudit(options, (connectionId, message) => {
+    try {
+      const safe = options.redactor === undefined ? message : options.redactor.redact(message);
+      agent.config?.host?.log?.error("channel admission audit failed", { connectionId, message: safe });
+    } catch {
+      // A failing logger must not surface as a failed admission.
+    }
+  });
   const journal =
     options.checkpoints === undefined
       ? undefined
@@ -33,6 +45,7 @@ export function createChannelRuntime(agent: Agent, options: ChannelRuntimeOption
     suspended: 0,
     deliveries: 0,
     deliveryFailures: 0,
+    renderFallbacks: 0,
     truncated: 0,
     storageFailures: 0,
     leaseLosses: 0,
@@ -40,6 +53,10 @@ export function createChannelRuntime(agent: Agent, options: ChannelRuntimeOption
   const ctx: RuntimeContext = {
     agent,
     options,
+    threads,
+    audit,
+    lifecycle: options.lifecycle,
+    abortForDrain: () => {},
     limits,
     redactor: options.redactor,
     journal,
@@ -58,6 +75,10 @@ export function createChannelRuntime(agent: Agent, options: ChannelRuntimeOption
   const turns = createRuntimeTurn(ctx, core);
   const admissions = createRuntimeAdmit(ctx, core, turns);
   const recovery = createRuntimeReconcile(ctx, core);
+  const hostDraining = (): Error => Object.assign(new Error("host draining"), { code: "host_draining", name: "HostDrainingError" });
+  ctx.abortForDrain = () => {
+    void recovery.stop(hostDraining()).catch(ignore("a channel drain abort must not leak a rejection"));
+  };
   let ui: ReturnType<typeof registerChannelHostUi>;
   // Off by default; one sweep at a time, never on the message path.
   let sweeping = false;
@@ -77,18 +98,33 @@ export function createChannelRuntime(agent: Agent, options: ChannelRuntimeOption
             });
         }, limits.retentionSweepMs);
   sweepTimer?.unref?.();
+  async function admitEvent(event: ChannelInboundEvent, admitOptions?: ChannelAdmitOptions): Promise<ChannelAdmission> {
+    if (
+      ctx.stopped ||
+      (ctx.lifecycle !== undefined && !ctx.lifecycle.admit()) ||
+      !core.validEvent(event) ||
+      Buffer.byteLength(event.text, "utf8") > limits.maxInputBytes ||
+      core.declaredAttachmentBytes(event) > limits.maxAttachmentBytes
+    )
+      return admissions.admit(event, admitOptions);
+    if (admitOptions?.refuse !== undefined) return core.denial(admitOptions.refuse);
+    return (await ui.admit(event)) ?? (await admissions.admit(event, admitOptions));
+  }
   const runtime: ChannelRuntime = {
     async admit(event, admitOptions) {
-      if (
-        ctx.stopped ||
-        !core.validEvent(event) ||
-        Buffer.byteLength(event.text, "utf8") > limits.maxInputBytes ||
-        core.declaredAttachmentBytes(event) > limits.maxAttachmentBytes
-      )
-        return admissions.admit(event, admitOptions);
-      return (await ui.admit(event)) ?? (await admissions.admit(event, admitOptions));
+      const admission = await admitEvent(event, admitOptions);
+      if (audit !== undefined) core.track(audit.record(event, audit.noted(event), admission));
+      return admission;
     },
-    notify: admissions.notifyBinding,
+    async notify(input) {
+      const admission = await admissions.notifyBinding(input);
+      if (audit !== undefined) {
+        const { connectionId, externalConversationId, threadId, notifyId: eventId } = input ?? {};
+        const about = { action: "notify" as const, principal: input?.identity?.principal };
+        core.track(audit.record({ connectionId, externalConversationId, threadId, eventId }, about, admission));
+      }
+      return admission;
+    },
     drain: recovery.drain,
     diagnostics: recovery.diagnostics,
     async stop() {

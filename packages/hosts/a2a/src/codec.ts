@@ -1,8 +1,9 @@
 /**
  * A2A 1.0 JSON-RPC codec: wire types, request validation, part ↔ content mapping, and the Prism
- * decisions extension. No I/O and no agent access; `serve.ts` (and the client in Task 3) share it.
+ * decisions extension. No I/O and no agent access; `serve.ts` and `connect.ts` share it.
  */
 import type { ApprovalOutcome, ContentBlock, Decision, JsonObject, JsonValue, Message, PendingDecision } from "@arnilo/prism";
+import { isRecord } from "@arnilo/prism/util";
 import { A2AError } from "./errors.js";
 
 export const A2A_PROTOCOL_VERSION = "1.0";
@@ -97,6 +98,8 @@ export interface SendMessageParams {
   readonly message: A2AMessage;
   readonly returnImmediately: boolean;
   readonly historyLength?: number;
+  /** The peer's `TaskPushNotificationConfig`, not validated yet. */
+  readonly pushConfig?: unknown;
 }
 
 export const TERMINAL_STATES: ReadonlySet<A2ATaskState> = new Set([
@@ -118,10 +121,6 @@ const MAX_DECISION_REASON_BYTES = 2 * 1024;
 
 function invalidParams(message: string): A2AError {
   return new A2AError("invalidParams", message);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 /** A protocol id (`contextId`, `taskId`, `messageId`): bounded and limited to URL-safe characters. */
@@ -147,12 +146,20 @@ export function parseJsonRpcRequest(value: unknown): JsonRpcRequest {
   return { id, method: value.method, params };
 }
 
-/** Parses `SendMessageRequest` params. A push-notification config is refused with `-32003`. */
-export function parseSendMessageParams(params: Readonly<Record<string, unknown>>, maxParts: number): SendMessageParams {
+/** Parses `SendMessageRequest` params. Without `pushEnabled`, a push-notification config is refused with `-32003`. */
+export function parseSendMessageParams(
+  params: Readonly<Record<string, unknown>>,
+  maxParts: number,
+  pushEnabled = false,
+): SendMessageParams {
   const configuration = params.configuration ?? {};
   if (!isRecord(configuration)) throw invalidParams("configuration must be an object");
-  if (configuration.taskPushNotificationConfig !== undefined || configuration.pushNotificationConfig !== undefined) {
+  const pushConfig = configuration.taskPushNotificationConfig ?? undefined;
+  if (!pushEnabled && (pushConfig !== undefined || configuration.pushNotificationConfig !== undefined)) {
     throw new A2AError("pushNotificationNotSupported", "Push notifications are not supported");
+  }
+  if (configuration.pushNotificationConfig !== undefined) {
+    throw invalidParams("configuration.pushNotificationConfig is the 0.3 name; use taskPushNotificationConfig");
   }
   if (configuration.returnImmediately !== undefined && typeof configuration.returnImmediately !== "boolean") {
     throw invalidParams("configuration.returnImmediately must be a boolean");
@@ -162,6 +169,7 @@ export function parseSendMessageParams(params: Readonly<Record<string, unknown>>
     message: parseA2AMessage(params.message, maxParts, "ROLE_USER"),
     returnImmediately: configuration.returnImmediately === true,
     ...(historyLength === undefined ? {} : { historyLength }),
+    ...(pushConfig === undefined ? {} : { pushConfig }),
   };
 }
 
@@ -172,7 +180,7 @@ export function parseTaskIdParams(params: Readonly<Record<string, unknown>>): { 
   return { id: params.id, ...(historyLength === undefined ? {} : { historyLength }) };
 }
 
-function parseHistoryLength(value: unknown): number | undefined {
+export function parseHistoryLength(value: unknown): number | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
     throw invalidParams("historyLength must be a non-negative integer");
@@ -355,7 +363,20 @@ export function messageToA2A(message: Message, index: number, contextId: string,
   };
 }
 
-/** One `data` item per pending decision: approval id, kind, tool name, and the (already redacted) reason. */
+/** Bounds on the holders one pending item names; a package name is at most 214 characters. */
+const MAX_HELD_BY = 16;
+const MAX_HOLDER_CHARS = 256;
+
+/** The bounded holder names of a held call. A present but malformed list still marks the call as held. */
+function heldNames(value: unknown): string[] {
+  const names = Array.isArray(value) ? value : [];
+  return names
+    .filter((name) => typeof name === "string")
+    .slice(0, MAX_HELD_BY)
+    .map((name) => name.slice(0, MAX_HOLDER_CHARS));
+}
+
+/** One `data` item per pending decision: approval id, kind, tool name, holders, and the (already redacted) reason. */
 export function pendingParts(pending: readonly PendingDecision[]): A2APart[] {
   return pending.map((decision) => ({
     mediaType: "application/json",
@@ -364,12 +385,13 @@ export function pendingParts(pending: readonly PendingDecision[]): A2APart[] {
       kind: decision.kind,
       ...(decision.scope.toolName ? { toolName: decision.scope.toolName } : {}),
       reason: decision.reason,
+      ...(decision.heldBy ? { heldBy: heldNames(decision.heldBy) } : {}),
       ...(decision.elicitationSchema ? { elicitationSchema: decision.elicitationSchema } : {}),
     },
   }));
 }
 
-const TASK_STATES: ReadonlySet<string> = new Set([
+export const TASK_STATES: ReadonlySet<string> = new Set([
   "TASK_STATE_SUBMITTED",
   "TASK_STATE_WORKING",
   "TASK_STATE_INPUT_REQUIRED",
@@ -470,6 +492,7 @@ export function readPendingParts(message: A2AMessage | undefined): PendingDecisi
       kind: data.kind,
       scope: typeof data.toolName === "string" ? { toolName: data.toolName } : {},
       reason: typeof data.reason === "string" ? data.reason.slice(0, MAX_DECISION_REASON_BYTES) : "",
+      ...(data.heldBy !== undefined ? { heldBy: heldNames(data.heldBy) } : {}),
       ...(isRecord(data.elicitationSchema) ? { elicitationSchema: data.elicitationSchema as JsonObject } : {}),
     });
     if (out.length >= MAX_DECISIONS) break;

@@ -140,7 +140,10 @@ describe("plan 263 Task 1: expired approvals re-issue their controls", () => {
     assert.equal(outcome.status, "accepted");
     assert.equal(h.delivered.length, before + 1);
     const reissued = h.delivered.at(-1);
-    assert.equal(reissued?.text, "That approval expired; here it is again.");
+    assert.equal(
+      reissued?.text,
+      "That approval expired; here it is again.\n\nApproval required for tool write: Tool call requires approval\n```\n{}\n```",
+    );
     assert.equal(reissued?.controls?.length, 2);
     assert.notEqual(token(reissued, "Allow once"), expired);
     assert.equal(h.calls.model, modelCalls, "a re-issue never resumes the run");

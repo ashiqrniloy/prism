@@ -11,9 +11,10 @@ import {
   UNTRUSTED_EXTERNAL_TRUST,
 } from "@arnilo/prism";
 import { ALL_TOOL_EFFECTS, bridgeTools } from "@arnilo/prism/driver-kit";
+import { clipUtf8, isRecord } from "@arnilo/prism/util";
 import { type CallToolResult, fromJsonSchema, type JsonSchemaType, McpServer, type McpServerFactory } from "@modelcontextprotocol/server";
 import manifest from "../../package.json" with { type: "json" };
-import { bounded, truncateUtf8 } from "./bounds.js";
+import { bounded } from "./bounds.js";
 import { createPrismMcpWebHandler } from "./server.js";
 import type { PermissionDecision, PermissionRequest, PrismMcpWebHandler, ServeToolsHandle, ServeToolsOptions } from "./types.js";
 
@@ -211,7 +212,7 @@ export async function serveTools(run: RunController, options: ServeToolsOptions)
   }
 
   function errorResult(message: string): CallToolResult {
-    return { isError: true, content: [{ type: "text", text: truncateUtf8(message, resultBytes) }] };
+    return { isError: true, content: [{ type: "text", text: clipUtf8(message, resultBytes) }] };
   }
 
   /**
@@ -304,7 +305,7 @@ export async function serveTools(run: RunController, options: ServeToolsOptions)
     if (Buffer.byteLength(envelope, "utf8") <= resultBytes) return envelope;
     const tail = envelope.slice(envelope.lastIndexOf("\n"));
     const budget = Math.max(0, resultBytes - Buffer.byteLength(tail, "utf8"));
-    return truncateUtf8(envelope.slice(0, envelope.lastIndexOf("\n")), budget) + tail;
+    return clipUtf8(envelope.slice(0, envelope.lastIndexOf("\n")), budget) + tail;
   }
 
   function blockToContent(block: ContentBlock): CallToolResult["content"][number] {
@@ -313,7 +314,7 @@ export async function serveTools(run: RunController, options: ServeToolsOptions)
   }
 
   function clip(text: string): string {
-    return truncateUtf8(text, resultBytes);
+    return clipUtf8(text, resultBytes);
   }
 }
 
@@ -386,10 +387,6 @@ function parseMessage(text: string): { method?: string; id?: unknown } | undefin
 function errorText(error: { code?: string | number; message?: string }): string {
   const message = error.message ?? "the tool failed";
   return error.code === undefined ? message : `${error.code}: ${message}`;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function stringify(value: unknown): string {

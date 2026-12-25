@@ -1,3 +1,5 @@
+import { ignore } from "@arnilo/prism/util";
+
 export type BodyReadErrorReason = "too_large" | "aborted" | "missing";
 
 /** A request body the reader refused. Each host maps `reason` to its own status and error body. */
@@ -33,7 +35,7 @@ export async function readBoundedBody(
   const chunks: Uint8Array[] = [];
   let size = 0;
   const abort = () => {
-    void reader.cancel(signal?.reason).catch(() => {});
+    void reader.cancel(signal?.reason).catch(ignore("the aborted body stream may already be closed"));
   };
   signal?.addEventListener("abort", abort, { once: true });
   try {
@@ -46,7 +48,7 @@ export async function readBoundedBody(
       if (next.done) break;
       size += next.value.byteLength;
       if (size > maxBytes) {
-        await reader.cancel().catch(() => {});
+        await reader.cancel().catch(ignore("the oversized body stream may already be closed; too_large is the error"));
         throw new BodyReadError("too_large", "request body too large");
       }
       chunks.push(next.value);

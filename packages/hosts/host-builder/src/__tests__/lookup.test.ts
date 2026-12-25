@@ -1,8 +1,9 @@
 import { afterEach, describe, it } from "bun:test";
 import assert from "node:assert/strict";
+import { utf8ByteLength } from "@arnilo/prism/util";
 import { type ApiIndex, type ErrorsIndex, type ExamplesIndex, loadHostBuilderIndex } from "../index.js";
 import { lookupApi } from "../lookup/api.js";
-import { boundedJson, byteLength, MAX_RESULT_BYTES, truncateBytes } from "../lookup/bound.js";
+import { boundedJson, MAX_RESULT_BYTES, truncateBytes } from "../lookup/bound.js";
 import { DocsIndex } from "../lookup/docs.js";
 import { lookupError, parsePitfalls } from "../lookup/errors.js";
 import { lookupExamples } from "../lookup/examples.js";
@@ -155,7 +156,7 @@ describe("prism_examples", () => {
 describe("prism_docs", () => {
   it("prism_docs_returns_anchored_excerpt: returns a heading-anchored excerpt with a resource URI", async () => {
     const docs = new DocsIndex(await projectRoot());
-    const result = docs.search("createAgent model");
+    const result = await docs.search("createAgent model");
     assert.equal(result.found, true);
     const hit = result.hits[0];
     assert.equal(hit?.page, "node_modules/@arnilo/prism/docs/agent.md");
@@ -166,15 +167,15 @@ describe("prism_docs", () => {
 
   it("skips the retired pages the generator also skips", async () => {
     const docs = new DocsIndex(await projectRoot());
-    assert.equal(docs.search("retiredquokka").found, false);
+    assert.equal((await docs.search("retiredquokka")).found, false);
     assert.ok(!docs.listPages().some((page) => /migrat/.test(page.path)));
     assert.ok(docs.listPages().some((page) => page.uri === "prism-docs://prism-extensions/approval/README.md"));
   });
 
   it("a query that no section fully contains is not found", async () => {
     const docs = new DocsIndex(await projectRoot());
-    assert.equal(docs.search("createAgent unicorn").found, false);
-    assert.equal(docs.search("").found, false);
+    assert.equal((await docs.search("createAgent unicorn")).found, false);
+    assert.equal((await docs.search("")).found, false);
   });
 
   it("hoisted_workspace_member_finds_kernel_version_and_docs: the kernel installed at the workspace root counts", async () => {
@@ -184,19 +185,19 @@ describe("prism_docs", () => {
     const { installedPrismVersion, checkVersion } = await import("../version.js");
     const { indexVersion } = await import("./fixture.js");
     const version = await indexVersion();
-    assert.equal(installedPrismVersion(member), version);
-    assert.deepEqual(checkVersion(member, version, false), {});
+    assert.equal(await installedPrismVersion(member), version);
+    assert.deepEqual(await checkVersion(member, version, false), {});
     const docs = new DocsIndex(member);
     assert.ok(docs.listPages().some((page) => page.display === "node_modules/@arnilo/prism/docs/agent.md"));
-    const result = docs.search("zebrafish");
+    const result = await docs.search("zebrafish");
     assert.equal(result.found, true);
     assert.equal(result.hits[0]?.uri, "prism-docs://prism/docs/agent.md#creating-an-agent");
-    assert.match(docs.read("prism-docs://prism-extensions/approval/README.md")?.text ?? "", /ask/);
+    assert.match((await docs.read("prism-docs://prism-extensions/approval/README.md"))?.text ?? "", /ask/);
   });
 
   it("a root with no @arnilo packages says so", async () => {
     const docs = new DocsIndex(tempDir("host-builder-empty-"));
-    const result = docs.search("agent");
+    const result = await docs.search("agent");
     assert.equal(result.found, false);
     assert.match(result.note ?? "", /@arnilo\/prism is not installed for/);
   });
@@ -205,10 +206,10 @@ describe("prism_docs", () => {
     const root = await projectRoot();
     symlinkOut(root, "node_modules/@arnilo/prism/docs/agent.md", "# Agent\n\n## Stolen\n\nleakedsecretword createAgent\n");
     const docs = new DocsIndex(root);
-    assert.equal(docs.search("leakedsecretword").found, false);
-    assert.equal(docs.read("prism-docs://prism/docs/agent.md"), undefined);
+    assert.equal((await docs.search("leakedsecretword")).found, false);
+    assert.equal(await docs.read("prism-docs://prism/docs/agent.md"), undefined);
     // The unlinked page still reads.
-    assert.match(docs.read("prism-docs://prism-extensions/approval/README.md")?.text ?? "", /Modes/);
+    assert.match((await docs.read("prism-docs://prism-extensions/approval/README.md"))?.text ?? "", /Modes/);
   });
 });
 
@@ -216,14 +217,14 @@ describe("bounds and nearest", () => {
   it("results_bounded_and_marked: truncateBytes cuts on a character boundary", () => {
     const cut = truncateBytes("é".repeat(10), 5);
     assert.equal(cut.truncated, true);
-    assert.ok(byteLength(cut.text) <= 5);
+    assert.ok(utf8ByteLength(cut.text) <= 5);
     assert.equal(cut.text, "éé");
     assert.equal(truncateBytes("abc", 5).truncated, false);
   });
 
   it("results_bounded_and_marked: boundedJson stays within the cap and marks the cut", () => {
     const text = boundedJson({ blob: "x".repeat(MAX_RESULT_BYTES * 2) });
-    assert.ok(byteLength(text) <= MAX_RESULT_BYTES, `${byteLength(text)} bytes`);
+    assert.ok(utf8ByteLength(text) <= MAX_RESULT_BYTES, `${utf8ByteLength(text)} bytes`);
     assert.match(text, /\[truncated: \d+ bytes omitted\]$/);
     assert.doesNotMatch(boundedJson({ small: 1 }), /truncated/);
   });
@@ -234,7 +235,7 @@ describe("bounds and nearest", () => {
     const result = await lookupExamples(big, { path: "examples/define-package.ts" }, { dataDir: await bigData() });
     assert.equal(result.truncated, true);
     assert.match(result.source ?? "", /\[truncated: \d+ bytes omitted\]$/);
-    assert.ok(byteLength(boundedJson(result)) <= MAX_RESULT_BYTES);
+    assert.ok(utf8ByteLength(boundedJson(result)) <= MAX_RESULT_BYTES);
   });
 
   it("nearest ranks substrings before edit distance and ignores far names", () => {

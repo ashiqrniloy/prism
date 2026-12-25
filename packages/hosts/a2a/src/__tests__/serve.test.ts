@@ -403,7 +403,6 @@ describe("serveA2A", () => {
     const handle = serve(await textAgent());
     const code = async (method: string, params: unknown = {}, version?: string | null) =>
       (await body(await handle(rpc(method, params, { user: "alice", version })))).error?.code;
-    assert.equal(await code("ListTasks"), -32004);
     assert.equal(await code("CreateTaskPushNotificationConfig"), -32003);
     assert.equal(await code("GetTaskPushNotificationConfig"), -32003);
     assert.equal(

@@ -10,7 +10,7 @@ export type {
   A2AAgentInterface,
   A2AAgentSkill,
 } from "./card.js";
-export { type A2AEndpoint, type ConnectA2AOptions, connectA2A } from "./connect.js";
+export type { A2ATrustedKey } from "./card-signature.js";
 export {
   A2A_CARD_PATH,
   A2A_PROTOCOL_VERSION,
@@ -26,6 +26,7 @@ export {
   type A2ATaskStatusUpdateEvent,
   PRISM_DECISIONS_EXTENSION,
 } from "./codec.js";
+export { type A2AEndpoint, type ConnectA2AOptions, connectA2A } from "./connect.js";
 export {
   A2A_ERROR_CODES,
   A2A_LITERAL_SECRET_CODE,
@@ -37,4 +38,6 @@ export {
   A2ALiteralSecretError,
 } from "./errors.js";
 export { A2A_LIMITS, type A2ALimitName, type A2ALimitOptions, type ResolvedA2ALimits } from "./limits.js";
+export type { A2APushOptions } from "./push-config.js";
+export { A2A_PUSH_SIGNATURE_HEADER, type VerifyA2APushSignatureOptions, verifyA2APushSignature } from "./push-signature.js";
 export { type A2AAuthorization, type A2AAuthorizeInput, type A2AHandler, type ServeA2AOptions, serveA2A } from "./serve.js";

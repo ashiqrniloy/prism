@@ -25,6 +25,7 @@ const agent = await createAgent({
 });
 const scheduler = createScheduler({
   checkpoints: persistence.checkpoints,
+  leases: false,
   ownership: { tenantId: "test" },
   clock: {
     now: () => Date.parse(mode === "prepare" ? "2026-10-13T00:00:00Z" : "2026-10-13T02:00:00Z"),

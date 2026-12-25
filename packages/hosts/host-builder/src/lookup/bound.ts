@@ -1,13 +1,9 @@
+import { utf8ByteLength } from "@arnilo/prism/util";
 /** The most bytes of text one tool result or resource read returns. */
 export const MAX_RESULT_BYTES = 64 * 1024;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: false });
-
-/** UTF-8 length of `text`. */
-export function byteLength(text: string): number {
-  return encoder.encode(text).byteLength;
-}
 
 /** `text` cut to at most `maxBytes` of UTF-8 on a character boundary, with `truncated` saying whether it was cut. */
 export function truncateBytes(text: string, maxBytes: number): { readonly text: string; readonly truncated: boolean } {
@@ -30,9 +26,9 @@ export function truncationMarker(omittedBytes: number): string {
  */
 export function boundedJson(value: unknown, maxBytes: number = MAX_RESULT_BYTES): string {
   const text = JSON.stringify(value, null, 2);
-  const total = byteLength(text);
+  const total = utf8ByteLength(text);
   if (total <= maxBytes) return text;
   const marker = truncationMarker(total - maxBytes);
-  const cut = truncateBytes(text, maxBytes - byteLength(marker));
-  return `${cut.text}${truncationMarker(total - byteLength(cut.text))}`;
+  const cut = truncateBytes(text, maxBytes - utf8ByteLength(marker));
+  return `${cut.text}${truncationMarker(total - utf8ByteLength(cut.text))}`;
 }

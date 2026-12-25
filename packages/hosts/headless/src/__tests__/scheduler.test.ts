@@ -63,6 +63,9 @@ async function setup(suspend = false) {
   const time = fakeClock();
   const scheduler = createScheduler({
     checkpoints,
+    leases: false,
+    // These tests assert the due-time timer alone; scheduler-sweep-history.test.ts covers the sweep's.
+    sweepEveryMs: 7 * 86_400_000,
     ownership: {},
     clock: time.clock,
     targets: { job: { kind: "agent", agent, input: "run" } },
@@ -99,6 +102,7 @@ test("a clock jump between an iteration's two readings still fires the due sched
   });
   const scheduler = createScheduler({
     checkpoints: createMemoryCheckpointStore(),
+    leases: false,
     ownership: {},
     clock: time.clock,
     targets: { job: { kind: "agent", agent, input: "run" } },
@@ -160,6 +164,7 @@ test("workflow_firing_starts_run_under_schedule_session_and_trigger_fires_immedi
   const time = fakeClock();
   const scheduler = createScheduler({
     checkpoints: createMemoryCheckpointStore(),
+    leases: false,
     ownership: {},
     clock: time.clock,
     targets: { job: { kind: "workflow", agent, command: "nightly", input: { goal: "nightly" } } },
@@ -208,13 +213,16 @@ test("scheduler_rejects_bad_input", async () => {
   await expect(f.scheduler.schedule({ id: "x", target: "job", cron: "* * * * *" })).rejects.toMatchObject({ code: "duplicate_schedule" });
   const limited = createScheduler({
     checkpoints: f.checkpoints,
+    leases: false,
     ownership: {},
     clock: f.clock,
     targets: { job: { kind: "agent", agent: f.agent, input: "x" } },
     limits: { maxSchedules: 1 },
   });
   await expect(limited.schedule({ id: "y", target: "job", cron: "* * * * *" })).rejects.toMatchObject({ code: "schedule_limit" });
-  expect(() => createScheduler({ checkpoints: f.checkpoints, ownership: {}, targets: {}, limits: { maxSchedules: 10001 } })).toThrow();
+  expect(() =>
+    createScheduler({ checkpoints: f.checkpoints, leases: false, ownership: {}, targets: {}, limits: { maxSchedules: 10001 } }),
+  ).toThrow();
   await f.agent.dispose();
 });
 
@@ -233,6 +241,7 @@ test("foreign_scope_schedules_are_invisible_including_wildcard_queries", async (
   expect(() =>
     createScheduler({
       checkpoints: f.checkpoints,
+      leases: false,
       ownership: { tenantId: "foreign" },
       targets: { job: { kind: "agent", agent: f.agent, input: "x" } },
     }),
@@ -250,8 +259,10 @@ test("single_timer_no_polling_and_pause_resume_delete_rearm", async () => {
   f.advance(5000);
   expect((await f.scheduler.list())[0].status).toBe("paused");
   await f.scheduler.resume("x");
-  await until(() => f.sleeps.length === 2);
-  expect(f.sleeps[1]).toBe(5000);
+  // While paused only the sweep's timer is armed; the due-time waits are exactly these two.
+  const dueSleeps = () => f.sleeps.filter((ms) => ms < 86_400_000);
+  await until(() => dueSleeps().length === 2);
+  expect(dueSleeps()).toEqual([10000, 5000]);
   await f.scheduler.delete("x");
   expect(await f.scheduler.list()).toEqual([]);
   f.advance(10000);
@@ -264,6 +275,7 @@ test("fresh_scheduler_reads_persisted_state_and_CAS_claims_once", async () => {
   const row = await f.scheduler.schedule({ id: "x", target: "job", at: f.clock.now() + 10 });
   const second = createScheduler({
     checkpoints: f.checkpoints,
+    leases: false,
     ownership: {},
     clock: f.clock,
     targets: { job: { kind: "agent", agent: f.agent, input: "x" } },
@@ -310,6 +322,7 @@ test("bounded_concurrency_stop_drains_and_completion_preserves_pause_delete", as
   };
   const scheduler = createScheduler({
     checkpoints: f.checkpoints,
+    leases: false,
     ownership: {},
     clock: f.clock,
     targets: { job: { kind: "agent", agent, input: "run" } },
@@ -359,6 +372,7 @@ test("storage_failures_stop_background_work_and_surface_on_stop", async () => {
   };
   const scheduler = createScheduler({
     checkpoints,
+    leases: false,
     ownership: {},
     clock: f.clock,
     targets: { job: { kind: "agent", agent: f.agent, input: "x" } },
@@ -388,6 +402,7 @@ test("uncertain_claim_is_not_replayed_after_a_failed_claim_acknowledgement", asy
   };
   const scheduler = createScheduler({
     checkpoints,
+    leases: false,
     ownership: {},
     clock: f.clock,
     targets: { job: { kind: "agent", agent: f.agent, input: "x" } },
@@ -409,6 +424,7 @@ test("local_admission_is_serialized_and_schedule_input_is_snapshotted", async ()
   const f = await setup();
   const scheduler = createScheduler({
     checkpoints: f.checkpoints,
+    leases: false,
     ownership: {},
     clock: f.clock,
     limits: { maxSchedules: 1 },
@@ -429,6 +445,7 @@ test("invalid_state_unknown_workflow_and_trigger_input_fail_closed", async () =>
   expect(() =>
     createScheduler({
       checkpoints: f.checkpoints,
+      leases: false,
       ownership: {},
       targets: { job: { kind: "workflow", agent: f.agent, command: "missing", input: {} } },
     }),
@@ -508,6 +525,7 @@ test("inflight_claim_reserves_concurrency_before_checkpoint_ack", async () => {
   };
   const scheduler = createScheduler({
     checkpoints,
+    leases: false,
     ownership: {},
     clock: f.clock,
     limits: { maxConcurrentFirings: 1 },
@@ -533,17 +551,22 @@ test("workflow_status_validation_and_unknown_options", async () => {
   };
   const scheduler = createScheduler({
     checkpoints: f.checkpoints,
+    leases: false,
     ownership: {},
     clock: f.clock,
     targets: { job: { kind: "workflow", agent, command: "job", input: {} } },
   });
   expect(await scheduler.trigger("job")).toMatchObject({ status: "denied", workflowRunId: "denied-run" });
+  returned = { status: "cancelled", workflowRunId: "cancelled-run" };
+  expect(await scheduler.trigger("job")).toMatchObject({ status: "cancelled", workflowRunId: "cancelled-run" });
   returned = { status: "pretend-success", workflowRunId: "secret-value" };
   const result = await scheduler.trigger("job");
   expect(result.status).toBe("failed");
   expect(JSON.stringify(result)).not.toContain("secret-value");
-  expect(() => createScheduler({ checkpoints: f.checkpoints, ownership: {}, targets: {}, typo: "skip" } as never)).toThrow();
-  expect(() => createScheduler({ checkpoints: f.checkpoints, ownership: {}, targets: {}, limits: { typo: 1 } } as never)).toThrow();
+  expect(() => createScheduler({ checkpoints: f.checkpoints, leases: false, ownership: {}, targets: {}, typo: "skip" } as never)).toThrow();
+  expect(() =>
+    createScheduler({ checkpoints: f.checkpoints, leases: false, ownership: {}, targets: {}, limits: { typo: 1 } } as never),
+  ).toThrow();
   await scheduler.stop();
   await f.agent.dispose();
 });
@@ -572,6 +595,7 @@ test("command_target_fires_without_a_model_turn", async () => {
   const time = fakeClock();
   const scheduler = createScheduler({
     checkpoints: createMemoryCheckpointStore(),
+    leases: false,
     ownership: {},
     clock: time.clock,
     targets: { sleep: { kind: "command", agent, command: "memory:sleep", input: {} } },
@@ -604,6 +628,7 @@ test("command_status_and_unknown_command_fail_closed", async () => {
   };
   const scheduler = createScheduler({
     checkpoints: f.checkpoints,
+    leases: false,
     ownership: {},
     clock: f.clock,
     targets: { sleep: { kind: "command", agent, command: "memory:sleep", input: {} } },
@@ -611,12 +636,15 @@ test("command_status_and_unknown_command_fail_closed", async () => {
   expect(await scheduler.trigger("sleep")).toMatchObject({ status: "failed" });
   returned = { status: "suspended" };
   expect(await scheduler.trigger("sleep")).toMatchObject({ status: "suspended" });
+  returned = { status: "cancelled" };
+  expect(await scheduler.trigger("sleep")).toMatchObject({ status: "cancelled" });
   returned = { scopes: ["r"] };
   expect(await scheduler.trigger("sleep")).toMatchObject({ status: "completed" });
   await expect(scheduler.trigger("sleep", { input: "run" })).rejects.toMatchObject({ code: "invalid_schedule" });
   expect(() =>
     createScheduler({
       checkpoints: f.checkpoints,
+      leases: false,
       ownership: {},
       targets: { sleep: { kind: "command", agent: f.agent, command: "missing", input: {} } },
     }),
@@ -667,6 +695,7 @@ test("scheduler_wake_decodes_each_row_once", async () => {
   const time = fakeClock();
   const scheduler = createScheduler({
     checkpoints,
+    leases: false,
     ownership: {},
     clock: time.clock,
     targets: { job: { kind: "agent", agent, input: "run" } },

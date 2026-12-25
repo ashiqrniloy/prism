@@ -10,6 +10,7 @@ import type {
   RunResult,
   SessionStore,
 } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
 import { attribute } from "./attribution.js";
 import { createChannel } from "./channel.js";
 import { createDispatcher, type Dispatcher } from "./dispatcher.js";
@@ -21,7 +22,7 @@ import { createSessionProxy, type SessionHandle } from "./session-proxy.js";
 import { type SpawnedTransport, type StdioEndpoint, spawnStdioTransport } from "./stdio-client.js";
 import type { RemoteTransport } from "./transport.js";
 
-import { connectNetwork, type NetworkEndpoint } from "./transports/client.js";
+import { connectNetwork, type NetworkConnection, type NetworkEndpoint } from "./transports/client.js";
 
 const DEFAULT_MAX_QUEUED_EVENTS = 1024;
 
@@ -37,6 +38,11 @@ export interface ConnectAgentOptions {
   /** `origin.remote` for forwarded events. Defaults to the server's `endpointId`. */
   readonly endpointId?: string;
   readonly limits?: RemoteLimitOptions;
+  /**
+   * A fresh bearer value for a network connection whose credential is about to expire. It is called when the server
+   * sends `reauth_required` and passed to `auth.refresh`; without it, or when it fails, the connection closes at expiry.
+   */
+  readonly refreshToken?: () => string | Promise<string>;
 }
 
 const isObject = (value: unknown): value is JsonObject => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -50,13 +56,15 @@ const unsupported = (what: string): RemoteError => new RemoteError("remote_unsup
 export async function connectAgent(endpoint: ConnectEndpoint, options: ConnectAgentOptions = {}): Promise<Agent> {
   let spawned: SpawnedTransport | undefined;
   let transport: RemoteTransport;
+  let network: NetworkConnection | undefined;
   if (endpoint.kind === "stdio") {
     spawned = spawnStdioTransport(endpoint, options.limits);
     transport = spawned.transport;
   } else if (endpoint.kind === "memory") {
     transport = endpoint.transport;
   } else if (endpoint.kind === "websocket" || endpoint.kind === "http") {
-    transport = await connectNetwork(endpoint, options.limits);
+    network = await connectNetwork(endpoint, options.limits);
+    transport = network;
   } else {
     throw unsupported(`endpoint kind ${String((endpoint as { kind?: unknown }).kind)}`);
   }
@@ -69,8 +77,26 @@ export async function connectAgent(endpoint: ConnectEndpoint, options: ConnectAg
   const offered: RemoteCapabilities = {
     agentEvents: true,
     "settled.compact": true,
+    admin: true,
+    ...(options.refreshToken ? { "auth.refresh": true } : {}),
     ...(ui ? { hostUi: true, "hostUi.secret": true } : {}),
   };
+  let refreshing = false;
+  /** Renews the credential before the server closes on it. The old bearer carries this request; later ones carry the new. */
+  const refresh = async (): Promise<void> => {
+    if (!options.refreshToken || refreshing) return;
+    refreshing = true;
+    try {
+      const token = await options.refreshToken();
+      await dispatcher.request("auth.refresh", { token });
+      network?.useToken(token);
+    } catch (error) {
+      ignore("a failed refresh leaves the connection to close at its expiry")(error);
+    } finally {
+      refreshing = false;
+    }
+  };
+
   const dispatcher: Dispatcher = createDispatcher({
     transport,
     role: "client",
@@ -91,6 +117,9 @@ export async function connectAgent(endpoint: ConnectEndpoint, options: ConnectAg
       "run.event"(params) {
         if (typeof params.sessionId === "string" && isObject(params.event))
           handles.get(params.sessionId)?.event(params.event as unknown as AgentEvent);
+      },
+      reauth_required() {
+        void refresh();
       },
       "run.settled"(params) {
         if (typeof params.sessionId === "string" && isObject(params.result))
@@ -126,7 +155,7 @@ export async function connectAgent(endpoint: ConnectEndpoint, options: ConnectAg
         }),
     };
   } catch (error) {
-    await dispatcher.close().catch(() => {});
+    await dispatcher.close().catch(ignore("cleanup after a failed connect; the connect error is rethrown"));
     spawned?.kill();
     throw error;
   }
@@ -172,6 +201,9 @@ export async function connectAgent(endpoint: ConnectEndpoint, options: ConnectAg
       },
       async search() {
         throw unsupported("sessions.search()");
+      },
+      async pending() {
+        throw unsupported("sessions.pending()");
       },
     },
     models: {

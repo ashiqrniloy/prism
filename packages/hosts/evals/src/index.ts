@@ -1,3 +1,4 @@
+export { readBaseline, writeBaseline } from "./baseline.js";
 export type { CalibrateJudgeOptions, LabeledItemsFromFeedbackOptions } from "./calibration.js";
 export { calibrateJudge, labeledItemsFromFeedback } from "./calibration.js";
 export type {
@@ -28,6 +29,7 @@ export { EvalDatasetError, EvalError, EvalScoreError } from "./errors.js";
 export { runExperiment } from "./experiment.js";
 export type { AppendEvaluationFeedbackInput } from "./feedback.js";
 export { appendEvaluationFeedback } from "./feedback.js";
+export { formatEvaluationReport } from "./format.js";
 export type {
   InjectionAttack,
   InjectionCarrier,
@@ -50,8 +52,12 @@ export {
   DEFAULT_JUDGE_MAX_OUTPUT_BYTES,
   DEFAULT_JUDGE_MAX_RUBRIC_BYTES,
   DEFAULT_JUDGE_TIMEOUT_MS,
+  DEFAULT_LEAK_SHINGLE_SIZE,
+  DEFAULT_LEAK_THRESHOLD,
   DEFAULT_MAX_STEP_SCORES,
   DEFAULT_REPORT_MAX_BYTES,
+  DEFAULT_REPORT_MAX_FAILED_ITEMS,
+  DEFAULT_REVIEW_SCAN_PAGES,
   DEFAULT_RUBRIC_JUDGE_MAX_ATTEMPTS,
   DEFAULT_SAMPLE_RATE,
   DEFAULT_SCORER_CONCURRENCY,
@@ -61,7 +67,9 @@ export {
   DEFAULT_TRIALS_COUNT,
   HARD_CURATION_ITEM_MAX_BYTES,
 } from "./limits.js";
+export { analyzeOnlineExperiment, assignArm } from "./online-experiment.js";
 export { toExperimentReportRecord } from "./report-record.js";
+export { createReviewQueue } from "./review-queue.js";
 export { createPairwiseJudge, createRubricJudge, PAIRWISE_JUDGE_TEMPLATE_VERSION, RUBRIC_JUDGE_TEMPLATE_VERSION } from "./rubric-judge.js";
 export type {
   AgentFactory,
@@ -104,7 +112,7 @@ export {
   spearman,
   wilsonInterval,
 } from "./stats.js";
-export { assertEvaluationThreshold, EvalThresholdError, serializeEvaluationReport } from "./threshold.js";
+export { assertEvaluationThreshold, EvalThresholdError, serializeEvaluationReport, thresholdResult } from "./threshold.js";
 export { createPersistenceTraceResolver } from "./trace.js";
 export type {
   ApprovalBeforeEffectScorerOptions,
@@ -130,40 +138,62 @@ export {
   DEFAULT_PACK_RULE_PREFIX,
 } from "./trajectory.js";
 export type {
+  AnalyzeOnlineExperimentOptions,
+  ArmAssignment,
+  AssignArmOptions,
   CalibrationItem,
   CalibrationReport,
   CompareExperimentsOptions,
   ComparisonCandidate,
   ComparisonRecord,
   ComparisonReport,
+  CreateReviewQueueOptions,
   Dataset,
   DatasetItem,
   DefineDatasetInput,
   DefineScorerInput,
   EstimateOnlineOptions,
   EvalManifest,
+  EvaluationCostLimit,
+  EvaluationGateResult,
+  EvaluationReportFormat,
+  EvaluationReportOutputOptions,
   EvaluationSampling,
   EvaluationSamplingMetadata,
   EvaluationTarget,
   EvaluationTelemetrySink,
+  EvaluationThresholdResult,
   EvaluationThresholds,
   EvaluationTrace,
   ExperimentAggregate,
+  ExperimentArm,
   ExperimentComparison,
   ExperimentItemResult,
   ExperimentReport,
   ExperimentTrials,
+  FormatEvaluationReportOptions,
   JudgePanelOptions,
   JudgeRubric,
+  LeakCheckOptions,
   LiveScoreOptions,
   ModelJudgeOptions,
   ModelJudgeRequest,
+  OnlineArmComparison,
+  OnlineArmResult,
   OnlineEstimate,
+  OnlineExperimentReport,
   PairwiseJudgeOptions,
   PairwisePreference,
   PairwiseScoreResult,
   PairwiseScorer,
   PairwiseScorerInput,
+  ReadBaselineOptions,
+  ReviewItem,
+  ReviewLabelInput,
+  ReviewPendingQuery,
+  ReviewQueue,
+  ReviewSampleInput,
+  ReviewStrategy,
   RubricJudgeOptions,
   RunComparisonOptions,
   RunExperimentOptions,

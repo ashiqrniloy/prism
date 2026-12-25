@@ -3,7 +3,8 @@
 // is host-mounted. Messages and component clicks feed one parser and await `admit`.
 import { createPublicKey, type KeyObject, verify } from "node:crypto";
 import type { Agent } from "@arnilo/prism";
-import { BodyReadError } from "@arnilo/prism-hosts/kit";
+import { asRecord } from "@arnilo/prism/util";
+import { BodyReadError, type HostLifecycle } from "@arnilo/prism-hosts/kit";
 import {
   assertConnectionId,
   chunkText,
@@ -19,10 +20,10 @@ import {
   sendWithRetry,
 } from "./adapter-kit.js";
 import { retryableAdmission } from "./admission.js";
-import type { CheckpointStore, LeaseStore } from "./checkpoint-contract.js";
+import { type ChannelConnectOptions, sharedRuntimeOptions } from "./connect-options.js";
 import { createDiscordGateway, DISCORD_GATEWAY_INTENTS, type DiscordGateway, type DiscordSocket } from "./discord-gateway.js";
+import { createThreadLookup } from "./discord-threads.js";
 import {
-  asRecord,
   asSnowflake,
   DiscordApiError,
   destination,
@@ -32,19 +33,22 @@ import {
   parseDiscordMessage,
 } from "./discord-wire.js";
 import { DEFAULT_CHANNEL_LIMITS, resolveChannelLimits } from "./limits.js";
+import { deliverFiles } from "./outbound-files.js";
+import { assertTextFormat, type ChannelTextFormat } from "./render.js";
 import { createChannelRuntime } from "./runtime.js";
 import { type ChannelSecretSource, createChannelRedactor, resolveChannelSecretRef } from "./secret-ref.js";
+import type { ChannelThreadSessions } from "./shared-thread.js";
 import type {
   ChannelAdapter,
   ChannelAssistantDelta,
   ChannelAuthorization,
   ChannelAuthorizeInput,
   ChannelConnectionHandle,
-  ChannelConnectionHealth,
-  ChannelLimits,
+  ChannelInboundEvent,
   ChannelReceive,
   ChannelReceiverReport,
   ChannelReplyControl,
+  ChannelReplyFile,
 } from "./types.js";
 
 export { parseDiscordInteraction, parseDiscordMessage } from "./discord-wire.js";
@@ -102,11 +106,22 @@ export interface DiscordAdapterOptions {
   readonly readyTimeoutMs?: number;
   /** Receiver state reports from the Gateway (`degraded` while reconnecting, `stopped` on a fatal close). */
   readonly onReceiverState?: ChannelReceiverReport;
+  /** Shared host lifecycle: refuses Gateway dispatches and new interactions while draining. */
+  readonly lifecycle?: HostLifecycle;
   /**
    * Longest rate-limit wait a send sits out (default 60,000 ms, the channel `maxRetryAfterMs` limit). A longer
    * bucket or `retry_after` wait settles the reply `delivery_failed` (`discord_rate_limited:retry_after_<s>s`) at once.
    */
   readonly maxRetryAfterMs?: number;
+  /**
+   * Discord renders Markdown itself, so a reply is sent as written either way; the option exists so a host can
+   * pass one value to every adapter.
+   */
+  readonly format?: ChannelTextFormat;
+  /** `"thread"` hands on an unmentioned message in a thread as `followUp` (see `DiscordConnectOptions.followUps`). */
+  readonly followUps?: "thread";
+  /** Pass the runtime's value: `"shared"` sets `threadId` on events from a thread channel. */
+  readonly threadSessions?: ChannelThreadSessions;
 }
 
 /** Channel adapter with Discord's rate-bounded preview message and Interactions endpoint. */
@@ -176,6 +191,7 @@ export function createDiscordAdapter(options: DiscordAdapterOptions): DiscordAda
   if (typeof options.botToken !== "function") throw new TypeError("Discord botToken must be a secret source, not a literal");
   const applicationId = asSnowflake(options.applicationId);
   if (applicationId === undefined) throw new TypeError("Discord applicationId must be a snowflake");
+  assertTextFormat(options.format, "Discord");
   const maxRequestBytes = limit(options.maxRequestBytes, DEFAULT_MAX_REQUEST_BYTES, 1024, "maxRequestBytes");
   const maxFrameBytes = limit(options.maxFrameBytes, DEFAULT_MAX_FRAME_BYTES, 4096, "maxFrameBytes");
   const draftIntervalMs = limit(options.draftIntervalMs, DEFAULT_DRAFT_INTERVAL_MS, 100, "draftIntervalMs");
@@ -201,6 +217,22 @@ export function createDiscordAdapter(options: DiscordAdapterOptions): DiscordAda
     return controller?.signal ?? new AbortController().signal;
   }
 
+  const isThread = createThreadLookup(api, signal);
+
+  /**
+   * Applies what only the channel's type decides: a follow-up counts only in a thread, and shared sessions need
+   * the thread id. When Discord cannot say, a follow-up is dropped and a mention stays in the sender's own session.
+   */
+  async function inThread(event: ChannelInboundEvent | undefined): Promise<ChannelInboundEvent | undefined> {
+    if (event === undefined || event.claims?.guildId === undefined) return event;
+    const shared = options.threadSessions === "shared";
+    if (!shared && event.followUp !== true) return event;
+    const channel = destination(event.externalConversationId);
+    const thread = channel !== undefined && (await isThread(channel).catch(() => false));
+    if (!thread) return event.followUp === true ? undefined : event;
+    return shared ? { ...event, threadId: channel } : event;
+  }
+
   function botUserId(): string {
     return gateway?.state().botUserId ?? (applicationId as string);
   }
@@ -209,7 +241,7 @@ export function createDiscordAdapter(options: DiscordAdapterOptions): DiscordAda
    * Retries a send Discord refused with a 429 before accepting it: the route's bucket now blocks it, and the
    * next call waits that out. A wait past `maxRetryAfterMs` settles `delivery_failed` at once.
    */
-  function createMessage(channel: string, body: Record<string, unknown>, abort: AbortSignal): Promise<Record<string, unknown>> {
+  function createMessage(channel: string, body: Record<string, unknown> | FormData, abort: AbortSignal): Promise<Record<string, unknown>> {
     return sendWithRetry(() => api.call("POST", `/channels/${channel}/messages`, body, abort), {
       maxAttempts: MAX_SEND_ATTEMPTS,
       maxRetryAfterMs,
@@ -217,6 +249,17 @@ export function createDiscordAdapter(options: DiscordAdapterOptions): DiscordAda
       retryAfterMs: (error) => (error instanceof DiscordApiError && error.status === 429 ? (error.retryAfter ?? 0) * 1000 : undefined),
       waitInCall: true,
     });
+  }
+
+  function sendText(channel: string, content: string, abort: AbortSignal, extra: Record<string, unknown> = {}) {
+    return createMessage(channel, { content, allowed_mentions: { parse: [] }, flags: SUPPRESS_EMBEDS, ...extra }, abort);
+  }
+
+  async function sendFile(channel: string, file: ChannelReplyFile, abort: AbortSignal): Promise<string | undefined> {
+    const form = new FormData();
+    form.append("payload_json", JSON.stringify({ allowed_mentions: { parse: [] }, attachments: [{ id: 0, filename: file.fileName }] }));
+    form.append("files[0]", new Blob([new Uint8Array(file.bytes)], { type: file.mimeType }), file.fileName);
+    return asSnowflake((await createMessage(channel, form, abort)).id);
   }
 
   const previews = createPreviewMessages<Preview>({
@@ -265,8 +308,15 @@ export function createDiscordAdapter(options: DiscordAdapterOptions): DiscordAda
   }
 
   async function handleDispatch(type: string, data: unknown, receive: ChannelReceive): Promise<unknown> {
+    if (options.lifecycle !== undefined && !options.lifecycle.admit()) return undefined;
     if (type === "MESSAGE_CREATE") {
-      const event = parseDiscordMessage(connectionId, data, { botUserId: botUserId(), allowBots: options.allowBots });
+      const event = await inThread(
+        parseDiscordMessage(connectionId, data, {
+          botUserId: botUserId(),
+          allowBots: options.allowBots,
+          followUps: options.followUps === "thread",
+        }),
+      );
       return event === undefined ? undefined : await receive(event);
     }
     if (type === "INTERACTION_CREATE") {
@@ -274,7 +324,7 @@ export function createDiscordAdapter(options: DiscordAdapterOptions): DiscordAda
       if (parsed === undefined) return undefined;
       // The 3-second deadline runs alongside admission, which settles before the run starts.
       const [admission] = await Promise.all([
-        parsed.event === undefined ? undefined : receive(parsed.event),
+        inThread(parsed.event).then((event) => (event === undefined ? undefined : receive(event))),
         acknowledge(parsed.id, parsed.token),
       ]);
       return admission;
@@ -284,7 +334,12 @@ export function createDiscordAdapter(options: DiscordAdapterOptions): DiscordAda
 
   return {
     connectionId,
-    capabilities: { acknowledgement: "deadline", controls: "callback", maxTextCodeUnits: DISCORD_TEXT_CODE_UNITS },
+    capabilities: {
+      acknowledgement: "deadline",
+      controls: "callback",
+      maxTextCodeUnits: DISCORD_TEXT_CODE_UNITS,
+      maxCardCodeUnits: DISCORD_TEXT_CODE_UNITS,
+    },
     async start(receive) {
       if (stopped) throw new Error("Discord adapter is stopped");
       if (started) throw new Error("Discord adapter is already started");
@@ -317,29 +372,21 @@ export function createDiscordAdapter(options: DiscordAdapterOptions): DiscordAda
     async send(reply) {
       // Plan 263 Task 3: every final outcome (delivered, failed, unknown) closes the preview and frees its entry.
       try {
-        const channel =
-          reply.connectionId === connectionId && reply.threadId === undefined ? destination(reply.externalConversationId) : undefined;
-        if (channel === undefined) return { delivered: false, reason: "invalid_destination" };
+        const channel = reply.connectionId === connectionId ? destination(reply.externalConversationId) : undefined;
+        // A thread is its own channel, so its id must be the conversation's channel.
+        if (channel === undefined || (reply.threadId !== undefined && reply.threadId !== channel))
+          return { delivered: false, reason: "invalid_destination" };
         const components = actionRows(reply.controls);
         if (components === null) return { delivered: false, reason: "invalid_controls" };
         const chunks = chunkDiscordText(reply.text);
-        if (chunks.length === 0) return { delivered: false, reason: "empty_reply" };
+        if (chunks.length === 0 && !reply.files?.length) return { delivered: false, reason: "empty_reply" };
         const abort = signal();
         let messageId: string | undefined;
         let sent = false;
         try {
           for (const [index, content] of chunks.entries()) {
             const last = index + 1 === chunks.length;
-            const result = await createMessage(
-              channel,
-              {
-                content,
-                allowed_mentions: { parse: [] },
-                flags: SUPPRESS_EMBEDS,
-                ...(last && components !== undefined ? { components } : {}),
-              },
-              abort,
-            );
+            const result = await sendText(channel, content, abort, last && components !== undefined ? { components } : {});
             messageId = asSnowflake(result.id) ?? messageId;
             sent = true;
           }
@@ -352,7 +399,12 @@ export function createDiscordAdapter(options: DiscordAdapterOptions): DiscordAda
             throw new DiscordDeliveryUnknownError();
           return { delivered: false, reason: knownSendFailure(error) };
         }
-        return { delivered: true, ...(messageId === undefined ? {} : { messageId }) };
+        return await deliverFiles(
+          reply.files,
+          sent ? { messageId } : undefined,
+          (file) => sendFile(channel, file, abort),
+          (text) => sendText(channel, text, abort),
+        );
       } finally {
         await previews.close(reply.externalConversationId);
       }
@@ -364,9 +416,9 @@ export function createDiscordAdapter(options: DiscordAdapterOptions): DiscordAda
       controller?.abort(new Error("Discord adapter stopped"));
     },
     sendDraft(delta) {
-      if (!sendDrafts || stopped || delta.connectionId !== connectionId || delta.threadId !== undefined) return;
+      if (!sendDrafts || stopped || delta.connectionId !== connectionId) return;
       const channel = destination(delta.externalConversationId);
-      if (channel === undefined) return;
+      if (channel === undefined || (delta.threadId !== undefined && delta.threadId !== channel)) return;
       previews.update(delta.externalConversationId, () => ({ channel, lastAt: 0, closed: false }), delta.text);
     },
     handleDispatch,
@@ -407,8 +459,8 @@ export function createDiscordAdapter(options: DiscordAdapterOptions): DiscordAda
       const parsed = parseDiscordInteraction(connectionId, body);
       if (parsed === undefined) return new Response("Unsupported interaction", { status: 400 });
       try {
-        if (parsed.event !== undefined && retryableAdmission(await receive(parsed.event)))
-          return new Response("Unavailable", { status: 503 });
+        const event = await inThread(parsed.event);
+        if (event !== undefined && retryableAdmission(await receive(event))) return new Response("Unavailable", { status: 503 });
       } catch {
         return new Response("Unavailable", { status: 503 });
       }
@@ -433,7 +485,7 @@ function parsePublicKey(hex: string): KeyObject {
   return createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(hex, "hex").toString("base64url") }, format: "jwk" });
 }
 
-export interface DiscordConnectOptions {
+export interface DiscordConnectOptions extends ChannelConnectOptions {
   /** Bot token reference (`env:` or `keyring:`). A literal fails with `ChannelTokenLiteralError`. */
   readonly token: string;
   /** The application id (a snowflake); the bot user id until READY reports one. */
@@ -453,10 +505,11 @@ export interface DiscordConnectOptions {
   ) => ChannelAuthorization | false | undefined | Promise<ChannelAuthorization | false | undefined>;
   /** Admit messages from other bots and webhooks (default false). */
   readonly allowBots?: boolean;
-  readonly connectionId?: string;
-  readonly checkpoints?: CheckpointStore;
-  readonly leases?: LeaseStore;
-  readonly limits?: ChannelLimits;
+  /**
+   * `"thread"` admits an unmentioned message in a Discord thread that already has a conversation (default off).
+   * The first message seen in each channel costs one `GET /channels/<id>`.
+   */
+  readonly followUps?: "thread";
   readonly sendDrafts?: boolean;
   readonly draftIntervalMs?: number;
   readonly maxRequestBytes?: number;
@@ -468,8 +521,6 @@ export interface DiscordConnectOptions {
   readonly random?: () => number;
   /** Hello/READY deadline of every Gateway connection (default 30,000 ms). */
   readonly readyTimeoutMs?: number;
-  /** Every receiver state change (see `ChannelConnectionHandle.health()`); a throwing listener is ignored. */
-  readonly onStateChange?: (health: ChannelConnectionHealth) => void;
 }
 
 /** Binds one agent to a Discord application over the Gateway, with an optional Interactions endpoint. */
@@ -492,6 +543,7 @@ export async function connectDiscord(agent: Agent, options: DiscordConnectOption
     botToken: async () => resolvedToken,
     applicationId: options.applicationId,
     allowBots: options.allowBots,
+    format: options.format,
     sendDrafts: options.sendDrafts,
     draftIntervalMs: options.draftIntervalMs,
     maxRequestBytes: options.maxRequestBytes,
@@ -504,16 +556,20 @@ export async function connectDiscord(agent: Agent, options: DiscordConnectOption
     readyTimeoutMs: options.readyTimeoutMs,
     onReceiverState: health.report,
     maxRetryAfterMs: resolveChannelLimits(options.limits).maxRetryAfterMs,
+    followUps: options.followUps,
+    threadSessions: options.threadSessions,
+    ...(options.lifecycle === undefined ? {} : { lifecycle: options.lifecycle }),
   });
   const authorize = typeof options.authorize === "function" ? options.authorize : () => false as const;
   const runtime = createChannelRuntime(agent, {
     deliver: (reply) => adapter.send(reply),
+    capabilities: adapter.capabilities,
     checkpoints,
     leases,
     redactor,
     authorize,
-    limits: options.limits,
     onAssistantDelta: options.sendDrafts ? (delta) => adapter.sendDraft(delta) : undefined,
+    ...(await sharedRuntimeOptions(agent, options)),
   });
   const receive: ChannelReceive = (event) => runtime.admit(event);
 
@@ -522,6 +578,7 @@ export async function connectDiscord(agent: Agent, options: DiscordConnectOption
     runtime,
     health,
     adapter,
+    ...(options.lifecycle === undefined ? {} : { lifecycle: options.lifecycle }),
     handleRequest: (request) => adapter.handleRequest(request, receive, publicKey),
     async parseVerified(update) {
       // A scripted Gateway dispatch: `{ t: "MESSAGE_CREATE" | "INTERACTION_CREATE", d }`.

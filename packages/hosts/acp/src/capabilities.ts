@@ -6,7 +6,7 @@
  * implies support. Client capabilities are read from the initialize request
  * and gate later client-method use (`resolveAcpClientCapabilities`).
  *
- * Frozen never-cells (scripts/phase10-freeze-manifest.json capabilityMatrix):
+ * Frozen never-cells (the Phase 10 freeze capabilityMatrix):
  * mcpCapabilities.acp, sessionCapabilities.fork, auth, providers, nes,
  * positionEncoding — all UNSTABLE v2 surface, never advertised in 0.0.27.
  */

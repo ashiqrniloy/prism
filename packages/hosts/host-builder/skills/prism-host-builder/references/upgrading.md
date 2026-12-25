@@ -22,9 +22,12 @@ then in `node_modules/@arnilo/prism/docs/migrate-to-0.13.md`, then in the index.
 3. Rewrite `createAgent` to `await createAgent({ model, packages })`. Construction is async.
 4. Move each removed config field to the hook or package that owns it (map below).
 5. Typecheck. Each missing export is a retired name; fix it from the map, not with a cast.
-6. Run `references/verification.md`. Then search for the left-column names below to confirm none remain.
+6. Run `references/verification.md`. Then scan with `prism_scan_retired` (the MCP tool) or `prism-host-builder scan .` to confirm none remain.
 
 ## Retired-name map
+
+Search the project with the `prism_scan_retired` MCP tool or `prism-host-builder scan .`; it reads the generated
+`data/retired-names.json`, which also names successors and error codes. This table stays the human view.
 
 Left column is the retired name. Everything in it is gone.
 

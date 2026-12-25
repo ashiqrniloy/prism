@@ -13,7 +13,7 @@ import { defineDataset } from "./dataset.js";
 import { EvalError } from "./errors.js";
 import { DEFAULT_TRACE_PAGE_SIZE, DEFAULT_TRACE_PAGES, HARD_CURATION_ITEM_MAX_BYTES } from "./limits.js";
 import { limit as bound, createPersistenceTraceResolver, pages } from "./trace.js";
-import type { Dataset, DatasetItem, EvaluationTrace, TraceLimits } from "./types.js";
+import type { Dataset, DatasetItem, EvaluationTrace, LeakCheckOptions, Split, TraceLimits } from "./types.js";
 import { mapPool, normalizeConcurrency } from "./util.js";
 
 /** Redacted, bounded extraction for one resolved run, handed to `toItem`. */
@@ -33,6 +33,8 @@ export interface CuratedItemDraft<TInput = unknown, TExpected = unknown> {
   readonly id?: string;
   readonly input: TInput;
   readonly expected?: TExpected;
+  /** Split of the new item. Without one the item stays unassigned and no cross-split check covers it. */
+  readonly split?: Split;
   readonly metadata?: Readonly<Record<string, unknown>>;
 }
 
@@ -64,6 +66,8 @@ export interface DatasetFromRunsInput<TInput = unknown, TExpected = unknown> {
   readonly redactor?: SecretRedactor;
   readonly secrets?: readonly (string | undefined)[];
   readonly toItem?: CurateToItem<TInput, TExpected>;
+  /** Passed to `defineDataset` for the new version: a leak refuses the whole call. Needs items with a `split`. */
+  readonly leakCheck?: LeakCheckOptions;
   readonly traceLimits?: TraceLimits;
   readonly concurrency?: number;
   readonly signal?: AbortSignal;
@@ -208,6 +212,7 @@ export async function datasetFromRuns<TInput = unknown, TExpected = unknown>(
           id: redactedDraft.id ?? runId,
           input: redactedDraft.input,
           expected: redactedDraft.expected,
+          split: redactedDraft.split,
           label: { source: feedbackByRun.get(runId)?.metadata?.expected !== undefined ? "human" : "curated" },
           metadata: redactedDraft.metadata,
         };
@@ -251,6 +256,7 @@ export async function datasetFromRuns<TInput = unknown, TExpected = unknown>(
     canary: input.dataset.canary,
     version,
     items: [...input.dataset.items, ...added],
+    leakCheck: input.leakCheck,
   });
   return { dataset, version, added: added.length, skipped };
 }

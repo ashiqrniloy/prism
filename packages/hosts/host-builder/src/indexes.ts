@@ -4,7 +4,7 @@ import { isAbsolute, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HostBuilderError } from "./errors.js";
 
-export type HostBuilderIndexName = "api" | "errors" | "examples";
+export type HostBuilderIndexName = "api" | "errors" | "examples" | "retired-names";
 
 /** Written by `scripts/host-builder-index.mjs` at the top of every index. */
 export interface HostBuilderIndexHeader {
@@ -83,20 +83,47 @@ export interface ExamplesIndex extends HostBuilderIndexHeader {
   readonly support: readonly string[];
 }
 
+export interface RetiredNameRow {
+  readonly retired: string;
+  readonly useInstead: string;
+}
+
+export interface RetiredToolRecord {
+  readonly name: string;
+  readonly retiredBy: string;
+}
+
+export interface RetiredExportRecord {
+  readonly name: string;
+  readonly from: readonly string[];
+}
+
+export interface RetiredNamesIndex extends HostBuilderIndexHeader {
+  readonly packages: readonly string[];
+  readonly successors: Readonly<Record<string, string>>;
+  readonly subpaths: readonly string[];
+  readonly exports: readonly RetiredExportRecord[];
+  readonly errorCodes: readonly string[];
+  readonly cliFlags: readonly string[];
+  readonly tools: readonly RetiredToolRecord[];
+  readonly table: readonly RetiredNameRow[];
+}
+
 export interface HostBuilderIndexes {
   readonly api: ApiIndex;
   readonly errors: ErrorsIndex;
   readonly examples: ExamplesIndex;
+  readonly "retired-names": RetiredNamesIndex;
 }
 
 export interface LoadHostBuilderIndexOptions {
-  /** Directory holding `api.json`, `errors.json`, `examples.json` and `examples/`. Defaults to this package's `data/`. */
+  /** Directory holding `api.json`, `errors.json`, `examples.json`, `retired-names.json` and `examples/`. Defaults to this package's `data/`. */
   readonly dataDir?: string;
 }
 
 const DEFAULT_DATA_DIR = new URL("../data/", import.meta.url);
 /** How deep `scripts/host-builder-index.mjs` breaks each index body across lines before hashing it. */
-const COMPACT_AT: Record<HostBuilderIndexName, number> = { api: 6, errors: 2, examples: 2 };
+const COMPACT_AT: Record<HostBuilderIndexName, number> = { api: 6, errors: 2, examples: 2, "retired-names": 2 };
 const HEADER_KEYS = new Set(["schemaVersion", "prismVersion", "contentHash"]);
 const cache = new Map<string, unknown>();
 
@@ -162,11 +189,11 @@ export async function loadHostBuilderIndex<N extends HostBuilderIndexName>(
 }
 
 /**
- * The `@arnilo/prism` version all three indexes describe. Fails with `ERR_PRISM_HOST_BUILDER_INDEX` when they
+ * The `@arnilo/prism` version all four indexes describe. Fails with `ERR_PRISM_HOST_BUILDER_INDEX` when they
  * disagree, so a lookup never answers from an index written for another version than the one checked.
  */
 export async function hostBuilderIndexVersion(options?: LoadHostBuilderIndexOptions): Promise<string> {
-  const names: HostBuilderIndexName[] = ["api", "errors", "examples"];
+  const names: HostBuilderIndexName[] = ["api", "errors", "examples", "retired-names"];
   const versions = await Promise.all(names.map(async (name) => (await loadHostBuilderIndex(name, options)).prismVersion));
   const [first] = versions;
   if (first === undefined || versions.some((version) => version !== first)) {

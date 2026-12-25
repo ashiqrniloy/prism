@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { EvaluationRecord, EvaluationStatus } from "@arnilo/prism";
 import { errorToErrorInfo, type OwnershipScope, type RunResult, redactSecrets, resolveRedactor, type SecretRedactor } from "@arnilo/prism";
 import { EvalError } from "./errors.js";
@@ -124,6 +124,20 @@ export function ownershipMatches(expected: OwnershipScope | undefined, actual: O
   if (expected.accountId !== undefined && expected.accountId !== actual.accountId) return false;
   if (expected.userId !== undefined && expected.userId !== actual.userId) return false;
   return true;
+}
+
+/** The owner fields alone, absent ones left out. */
+export function ownerOf({ tenantId, accountId, userId }: OwnershipScope = {}): OwnershipScope {
+  return {
+    ...(tenantId === undefined ? {} : { tenantId }),
+    ...(accountId === undefined ? {} : { accountId }),
+    ...(userId === undefined ? {} : { userId }),
+  };
+}
+
+/** The owner as a segment of a checkpoint key: the SQL stores keep keys unique across owners. */
+export function ownerDigest({ tenantId, accountId, userId }: OwnershipScope): string {
+  return canonicalDigest([tenantId ?? null, accountId ?? null, userId ?? null]).slice(0, 16);
 }
 
 export function statusMatches(expected: EvaluationStatus | readonly EvaluationStatus[] | undefined, actual: EvaluationStatus): boolean {
@@ -273,4 +287,9 @@ export function canonicalJson(value: unknown): string {
   const json = JSON.stringify(normalize(value));
   if (json === undefined) throw new TypeError("not serializable");
   return json;
+}
+
+/** SHA-256 of the canonical JSON, in hex. */
+export function canonicalDigest(value: unknown): string {
+  return createHash("sha256").update(canonicalJson(value)).digest("hex");
 }

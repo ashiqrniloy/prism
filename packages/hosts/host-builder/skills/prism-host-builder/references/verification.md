@@ -57,6 +57,12 @@ Answer approvals with `createScriptedHostUi` instead of a person; a test that an
 nothing, so also test a `no`. Use the mock provider's scripted turns to drive a tool call and assert the result.
 Look at `examples/approval.ts` and `examples/tools.ts`.
 
+When the `prism-host-builder` MCP server is running with a `--run-entry <name>=<file>#<export>` target, use
+`prism_run_host({ entry, prompt, script })` for this behaviour step: it runs one scripted mock turn against the host's
+own `({ model, store? }) => Agent` factory (at most 8 turns and 32 tool calls), opens one session on an in-memory store
+when the factory accepts it, and returns `status`, `toolResults` (`{ name, ok, denied, reason? }`), `suspended` pending
+ids when the run suspends, `events` and `store`. Outbound fetch is refused and no paid model call is possible.
+
 ## 5. Examples as the oracle
 
 The shipped examples run offline in CI. When a recipe says to copy an example, run your adaptation the same way the
@@ -86,15 +92,19 @@ Each call checks the installed `@arnilo/prism` against the version the indexes d
 matching `@arnilo/prism-hosts/host-builder`. An unknown name returns the nearest names, not an error. The server also serves
 the installed docs as `prism-docs://` resources and three prompts: `build-host`, `add-capability` and `upgrade-host`.
 
-Three more tools check the host's own code. They are not read-only: each runs that code in a child process, and only
-for targets the user named when the server was started (`--entry <file>#<export>`, `--package <file>#<export>`). Ask the
-user to restart the server with the flag when a tool says none is configured; never try to pass a path.
+Four more tools check the host's own code. They are not read-only: each runs that code in a child process, and only
+for targets the user named when the server was started (`--entry <file>#<export>`, `--run-entry <name>=<file>#<export>`,
+`--package <file>#<export>`). Ask the user to restart the server with the flag when a tool says none is configured; never
+try to pass a path.
 
 - `prism_inspect_host` with `entry`: builds the agent with the configured factory, returns `agent.inspect()` (packages,
   tools, skills with `requiresTools`, hooks, slot owners, status notes) and disposes it. The factory must build the agent
   on `mockProvider` from `@arnilo/prism/testing` and run nothing: a factory that runs a session or makes an outbound
   request fails with `ERR_PRISM_HOST_BUILDER_CHECK_MODEL_CALL`. The child sees only `PATH`, `HOME`, `TMPDIR`,
   `PRISM_HOME` and the `--pass-env` names, plus `PRISM_HOST_BUILDER_CHECK=1`, so a missing credential fails closed.
+- `prism_run_host` with `entry`, `prompt` and `script` (a list of `{ text }` or `{ toolCalls: [{ name, arguments }] }`
+  turns): runs the configured `({ model, store? }) => Agent` factory on a scripted mock model, opens one session and
+  returns `{ status, toolResults, suspended?, events, store }`; outbound fetch is refused.
 - `prism_check_manifest`: what `prism verify` does, honouring `--trust-project`.
 - `prism_check_package` with `package`: `packageConformance` on the configured package, one result per check.
 

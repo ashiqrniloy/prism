@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { redactSecrets } from "@arnilo/prism";
@@ -15,7 +15,7 @@ const INHERITED_ENV = ["PATH", "HOME", "TMPDIR", "PRISM_HOME"] as const;
 /** A value shorter than this is not treated as a secret to mask: it would shred unrelated text. */
 const MIN_SECRET_LENGTH = 6;
 
-export type CheckKind = "inspect" | "manifest" | "conformance";
+export type CheckKind = "inspect" | "manifest" | "conformance" | "run";
 
 export interface CheckFailure {
   /** A stable `ERR_PRISM_*` code when the failure has one. */
@@ -44,6 +44,12 @@ export interface RunCheckOptions {
   readonly exportName?: string;
   /** `manifest` only: let project-scope packages be imported. */
   readonly trustProject?: boolean;
+  /** `run` only: the validated prompt and mock turn script, written to a temp file for the child. */
+  readonly input?: unknown;
+  /** `run` only: shorthand for `input.prompt` when `input` is omitted. */
+  readonly prompt?: string;
+  /** `run` only: shorthand for `input.script` when `input` is omitted. */
+  readonly script?: unknown;
   readonly timeoutMs?: number;
   /** Extra variables the child may see, by name. Their values are also masked in the result. */
   readonly passEnv?: readonly string[];
@@ -109,6 +115,12 @@ export async function runCheck<T>(options: RunCheckOptions): Promise<CheckOutcom
   const args = [CHILD, options.kind, resultFile];
   if (options.file !== undefined) args.push(options.file, options.exportName ?? "default");
   if (options.trustProject === true) args.push("--trust-project");
+  if (options.kind === "run") {
+    const inputFile = join(work, "input.json");
+    const input = options.input ?? { prompt: options.prompt, script: options.script };
+    writeFileSync(inputFile, JSON.stringify(input), { mode: 0o600 });
+    args.push(inputFile);
+  }
 
   const out: Buffer[] = [];
   const err: Buffer[] = [];

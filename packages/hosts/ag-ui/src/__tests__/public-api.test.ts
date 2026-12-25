@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 
 /** Host libraries may import only allow-listed names from the kernel root and a small set of peers. */
 // The host kit is a public host subpath: AG-UI builds on it like any host builder (plan 262 Task 2).
-const ALLOWED_PACKAGES = new Set(["@arnilo/prism", "@arnilo/prism-extensions/mcp", "@arnilo/prism-hosts/kit"]);
+// The kernel util subpath is public too (plan 267 Task 4).
+const ALLOWED_PACKAGES = new Set(["@arnilo/prism", "@arnilo/prism/util", "@arnilo/prism-extensions/mcp", "@arnilo/prism-hosts/kit"]);
 const FORBIDDEN_KERNEL_NAMES = new Set([
   "createAgent",
   "createAgentRunLifecycle",
@@ -61,7 +62,13 @@ describe("ag_ui_host_library_uses_public_api", () => {
       string,
       readonly string[]
     >;
-    const allowed = new Set([...allowlist.frozen, ...allowlist.phase11, ...(allowlist.phase16 ?? []), ...(allowlist.phase19 ?? [])]);
+    const allowed = new Set([
+      ...allowlist.frozen,
+      ...allowlist.phase11,
+      ...(allowlist.phase16 ?? []),
+      ...(allowlist.phase19 ?? []),
+      ...(allowlist.phase21 ?? []),
+    ]);
     for (const file of sourceFiles(srcDir)) {
       const content = readFileSync(file, "utf8");
       for (const [, specifier] of content.matchAll(/(?:from|import)\s*\(?\s*["'](@arnilo\/[^"']+)["']/g)) {

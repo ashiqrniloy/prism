@@ -11,6 +11,8 @@ export const ACP_LIMITS = {
   acpLocationsPerUpdate: 32,
   acpImageBytes: 256 * 1024,
   acpCommandsPerUpdate: 32,
+  /** Times in one prompt the client may answer "Check again" for calls a package holds; then the turn ends. */
+  maxHeldChecks: 5,
 } as const;
 
 export type AcpLimitName = keyof typeof ACP_LIMITS;

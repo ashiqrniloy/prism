@@ -21,5 +21,9 @@ export {
   type HostBuilderIndexName,
   type LoadHostBuilderIndexOptions,
   loadHostBuilderIndex,
+  type RetiredExportRecord,
+  type RetiredNameRow,
+  type RetiredNamesIndex,
+  type RetiredToolRecord,
   readExampleSource,
 } from "./indexes.js";

@@ -1,13 +1,21 @@
 // Plan 079 Task 7 (split by plan 263 Task 10): the signal-cli v0.14.8 JSON-RPC wire. Framing, the
 // errors, reply chunks with command-text controls, and `receive` notifications parsed into events.
 import { createHash } from "node:crypto";
+import type { Socket } from "node:net";
+import type { OwnershipScope } from "@arnilo/prism";
+import { asRecord } from "@arnilo/prism/util";
+import type { HostLifecycle } from "@arnilo/prism-hosts/kit";
 import { assertConnectionId, chunkText } from "./adapter-kit.js";
+import type { CheckpointStore, LeaseStore } from "./checkpoint-contract.js";
+import { type ChannelTextFormat, type RenderedPiece, renderCard, renderPieces } from "./render.js";
 import { ChannelPolicyRequiredError } from "./secret-ref.js";
-import type { ChannelInboundEvent, ChannelReply } from "./types.js";
+import type { ChannelInboundEvent, ChannelReceiverReport, ChannelReply, ChannelReplyFile } from "./types.js";
 
 /** Only this externally operated signal-cli release's JSON-RPC shape is supported. */
 export const SIGNAL_CLI_VERSION = "0.14.8";
 export const SIGNAL_TEXT_CODE_UNITS = 2_000;
+/** At least what the `/approve` and `/deny` lines of an approval card add to its text. */
+export const SIGNAL_COMMANDS_CODE_UNITS = 200;
 const RECEIVER_KEY_PREFIX = "r1:";
 const SERVICE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -60,10 +68,6 @@ export class SignalLineReader {
   }
 }
 
-export function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
-}
-
 export function receiverKey(connectionId: string): string {
   return `${RECEIVER_KEY_PREFIX}${connectionId}`;
 }
@@ -102,7 +106,31 @@ function approvalText(controls: ChannelReply["controls"]): string | undefined {
   return commands.join("\n");
 }
 
-export function replyChunks(reply: ChannelReply): string[] | undefined {
+/** The `send` text parameters of each message: a final reply with `textStyle` ranges, anything else as plain text. */
+export function replyMessages(
+  reply: ChannelReply,
+  format: ChannelTextFormat | undefined,
+): ReadonlyArray<{ readonly message: string; readonly textStyle?: readonly string[] }> | undefined {
+  if (reply.card === true && format !== "plain") {
+    const commands = approvalText(reply.controls);
+    if (commands === undefined) return undefined;
+    const { text, styles } = renderCard("signal", reply.text);
+    return [{ message: `${text}\n\n${commands}`, ...(styles.length === 0 ? {} : { textStyle: styles }) }];
+  }
+  const pieces: readonly RenderedPiece[] =
+    format === "plain" || reply.kind !== "final" || reply.controls !== undefined
+      ? []
+      : renderPieces("signal", reply.text, SIGNAL_TEXT_CODE_UNITS);
+  if (pieces.length === 0) return replyChunks(reply)?.map((message) => ({ message }));
+  return pieces.map((piece) => ({ message: piece.text, ...(piece.styles.length === 0 ? {} : { textStyle: piece.styles }) }));
+}
+
+/** signal-cli takes an attachment as an RFC 2397 data URI, its file name URL-encoded. */
+export function attachmentUri(file: ChannelReplyFile): string {
+  return `data:${file.mimeType};filename=${encodeURIComponent(file.fileName)};base64,${Buffer.from(file.bytes).toString("base64")}`;
+}
+
+function replyChunks(reply: ChannelReply): string[] | undefined {
   const controls = approvalText(reply.controls);
   if (reply.controls !== undefined && controls === undefined) return undefined;
   const chunks = signalChunks(reply.text);
@@ -171,6 +199,53 @@ export function notificationEvent(
     receivedAt: new Date().toISOString(),
     claims: { platform: "signal", messageType: "direct_text" },
   };
+}
+
+export interface SignalAdapterOptions {
+  /** Stable host-selected connection id; never read from Signal input. */
+  readonly connectionId: string;
+  /** Absolute, host-selected private Unix socket path; TCP and HTTP bridges are unsupported. */
+  readonly socketPath: string;
+  /** Account selected by the externally supervised signal-cli daemon. */
+  readonly account: string;
+  /** Must be the adapter's fixed compatibility target, `SIGNAL_CLI_VERSION`. */
+  readonly signalCliVersion: typeof SIGNAL_CLI_VERSION;
+  /** Explicit operator policy/license gate; construction rejects a missing or malformed attestation. */
+  readonly policy: SignalPolicyGate;
+  /** Probed before subscription so unavailable durable storage prevents receipt. */
+  readonly checkpoints: CheckpointStore;
+  /** Service-owned receiver lease; one subscriber per connection. */
+  readonly leases: LeaseStore;
+  readonly cursorOwnership: OwnershipScope;
+  /** Set only for a signal-cli daemon started without `-a`; RPCs then include the configured account. */
+  readonly multiAccount?: boolean;
+  /** Test seam. Defaults to Node's `createConnection(socketPath)`. */
+  readonly connect?: (socketPath: string) => Socket;
+  readonly maxFrameBytes?: number;
+  readonly maxPendingRequests?: number;
+  readonly maxPendingEvents?: number;
+  readonly requestTimeoutMs?: number;
+  readonly reconnectDelayMs?: number;
+  readonly maxReconnectDelayMs?: number;
+  readonly leaseTtlMs?: number;
+  /**
+   * How a final reply's Markdown is sent (default `"markdown"`): rendered for Signal's text styles, or with `"plain"` as
+   * written. Notices and previews are always plain; an approval card formats only its code blocks.
+   */
+  readonly format?: ChannelTextFormat;
+  /**
+   * Receiver state reports: `degraded` while a dropped daemon connection reconnects, `running` when it
+   * is back, `stopped` when the receiver lease is lost. `connectSignal` turns them into `health()`.
+   */
+  readonly onReceiverState?: ChannelReceiverReport;
+  /** Shared host lifecycle: ignores new notifications and pauses reconnects while draining. */
+  readonly lifecycle?: HostLifecycle;
+}
+
+export interface SignalAdapterHealth {
+  readonly bridge: "unavailable" | "connected";
+  readonly subscription: "inactive" | "active" | "paused";
+  readonly account: "unverified" | "ready" | "mismatch" | "identity_changed";
 }
 
 /** Explicit host attestation; Prism does not decide Signal acceptable use or GPL obligations. */

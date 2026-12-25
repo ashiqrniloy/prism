@@ -10,6 +10,7 @@ for (const missed of ["skip", "run-once"] as const)
     let now = Date.parse("2026-10-13T00:00:00Z");
     const options = {
       checkpoints,
+      leases: false as const,
       ownership: {},
       missed,
       targets: { job: { kind: "agent" as const, agent, input: "run" } },
@@ -41,7 +42,7 @@ for (const missed of ["skip", "run-once"] as const)
 
 test("invalid_missed_policy_rejected", () => {
   expect(() =>
-    createScheduler({ checkpoints: createMemoryCheckpointStore(), ownership: {}, targets: {}, missed: "replay" } as never),
+    createScheduler({ checkpoints: createMemoryCheckpointStore(), leases: false, ownership: {}, targets: {}, missed: "replay" } as never),
   ).toThrow("invalid_missed_policy");
 });
 

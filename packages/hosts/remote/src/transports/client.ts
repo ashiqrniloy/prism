@@ -1,4 +1,5 @@
 import type { JsonObject } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
 import { parseSseStream, readBoundedBody } from "@arnilo/prism-hosts/kit";
 import { createChannel } from "../channel.js";
 import { RemoteError } from "../errors.js";
@@ -12,7 +13,12 @@ export interface NetworkEndpoint {
   readonly token?: string;
 }
 
-export async function connectNetwork(endpoint: NetworkEndpoint, options?: RemoteLimitOptions): Promise<RemoteTransport> {
+export interface NetworkConnection extends RemoteTransport {
+  /** Replaces the bearer value later HTTP requests carry. An open WebSocket is refreshed by `auth.refresh` alone. */
+  useToken(token: string): void;
+}
+
+export async function connectNetwork(endpoint: NetworkEndpoint, options?: RemoteLimitOptions): Promise<NetworkConnection> {
   const limits = resolveRemoteLimits(options);
   const queue = createChannel<string>(limits.maxQueuedEvents);
   const abort = new AbortController();
@@ -79,7 +85,8 @@ export async function connectNetwork(endpoint: NetworkEndpoint, options?: Remote
       void (async () => {
         try {
           for await (const frame of parseSseStream(body, { maxFrameBytes: limits.maxFrameBytes })) push(frame.data);
-        } catch {
+        } catch (error) {
+          ignore("a broken event stream ends like a clean close")(error);
         } finally {
           await close();
         }
@@ -114,6 +121,9 @@ export async function connectNetwork(endpoint: NetworkEndpoint, options?: Remote
   return {
     closed,
     close,
+    useToken(token) {
+      headers.authorization = `Bearer ${token}`;
+    },
     frames: () => queue,
     async send(frame) {
       if (stopped) throw new RemoteError("disconnected", "connection closed");

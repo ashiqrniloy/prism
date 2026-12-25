@@ -2,17 +2,11 @@
 // over long polling, the signed webhook, or both, through one inbound media pipeline.
 import type { Agent, OwnershipScope } from "@arnilo/prism";
 import { connectionStores, createConnectionHandle, createConnectionHealth, platformLimit } from "../adapter-kit.js";
-import type { CheckpointStore, LeaseStore } from "../checkpoint-contract.js";
+import { type ChannelConnectOptions, sharedRuntimeOptions } from "../connect-options.js";
 import { DEFAULT_CHANNEL_LIMITS, resolveChannelLimits } from "../limits.js";
 import { createChannelRuntime } from "../runtime.js";
 import { ChannelAuthorizeRequiredError, type ChannelSecretSource, createChannelRedactor, resolveChannelSecretRef } from "../secret-ref.js";
-import type {
-  ChannelAuthorization,
-  ChannelAuthorizeInput,
-  ChannelConnectionHandle,
-  ChannelConnectionHealth,
-  ChannelLimits,
-} from "../types.js";
+import type { ChannelConnectionHandle } from "../types.js";
 import { buildTelegramAdapter } from "./adapter.js";
 import { DEFAULT_MAX_REQUEST_BYTES, telegramApi } from "./api.js";
 import { createInboundMedia } from "./media.js";
@@ -20,23 +14,11 @@ import { buildTelegramWebhookHandler } from "./webhook.js";
 
 const limit = platformLimit("Telegram");
 
-export interface TelegramConnectOptions {
-  readonly limits?: ChannelLimits;
+export interface TelegramConnectOptions extends ChannelConnectOptions {
   /** Telegram bot token reference (env: or keyring:). Literal tokens fail with ChannelTokenLiteralError. */
   readonly token: string;
-  readonly connectionId?: string;
-  /**
-   * Durable channel state: bindings, the operation and delivery journals, approvals and HostUi pairings all
-   * live here (an in-memory store when omitted). Pass a durable store for approvals that survive a restart.
-   */
-  readonly checkpoints?: CheckpointStore;
-  readonly leases?: LeaseStore;
   /** Service ownership for the poll cursor and receiver lease, separate from user bindings. */
   readonly cursorOwnership?: OwnershipScope;
-  /** Required: maps a sender to a verified grant, or `false`. Missing → {@link ChannelAuthorizeRequiredError}. */
-  readonly authorize: (
-    input: ChannelAuthorizeInput,
-  ) => ChannelAuthorization | false | undefined | Promise<ChannelAuthorization | false | undefined>;
   readonly allowGroups?: boolean;
   readonly sendDrafts?: boolean;
   readonly maxAttachmentBytes?: number;
@@ -50,8 +32,6 @@ export interface TelegramConnectOptions {
    * Required for `handleRequest(request)`: without it every webhook request is answered `401` unread.
    */
   readonly webhookSecret?: string;
-  /** Every receiver state change (see `ChannelConnectionHandle.health()`); a throwing listener is ignored. */
-  readonly onStateChange?: (health: ChannelConnectionHealth) => void;
 }
 
 export async function connectTelegram(agent: Agent, options: TelegramConnectOptions): Promise<ChannelConnectionHandle> {
@@ -95,6 +75,7 @@ export async function connectTelegram(agent: Agent, options: TelegramConnectOpti
       leases,
       cursorOwnership,
       allowGroups: options.allowGroups,
+      format: options.format,
       sendDrafts: options.sendDrafts,
       maxAttachmentBytes: options.maxAttachmentBytes,
       transcribe: options.transcribe,
@@ -105,19 +86,21 @@ export async function connectTelegram(agent: Agent, options: TelegramConnectOpti
       apiOrigin: options.apiOrigin,
       fetch: options.fetch,
       onReceiverState: health.report,
+      ...(options.lifecycle === undefined ? {} : { lifecycle: options.lifecycle }),
     },
     media,
   );
 
   const runtime = createChannelRuntime(agent, {
     deliver: (reply) => adapter.send(reply),
+    capabilities: adapter.capabilities,
     checkpoints,
     leases,
     redactor: secretRedactor,
     authorize: options.authorize,
-    limits: options.limits,
     onAssistantDelta: options.sendDrafts ? (delta) => adapter.sendDraft(delta) : undefined,
     fetchAttachment: (ref) => adapter.fetchAttachment(ref),
+    ...(await sharedRuntimeOptions(agent, options)),
   });
 
   const webhookHandler =
@@ -141,6 +124,7 @@ export async function connectTelegram(agent: Agent, options: TelegramConnectOpti
     runtime,
     health,
     adapter,
+    ...(options.lifecycle === undefined ? {} : { lifecycle: options.lifecycle }),
     async handleRequest(request) {
       // Unsigned webhooks could forge any sender id; refuse them without reading the body.
       if (!webhookHandler) return new Response(null, { status: 401 });

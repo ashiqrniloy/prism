@@ -1,5 +1,7 @@
-import type { EvaluationRecord } from "@arnilo/prism";
-import { type Message, type RunResult, type Session, type Usage } from "@arnilo/prism";
+import type { EvaluationRecord, ExperimentReportRecord } from "@arnilo/prism";
+import { type AgentEvent, type Message, type RunResult, resolveRedactor, type Session, type Usage } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
+import { manifestDigest, openTrialCheckpoints, samplingPlan, type TrialCheckpoints, type TrialOutcome } from "./checkpoint.js";
 import { validateSplit } from "./dataset.js";
 import { EvalDatasetError, EvalError } from "./errors.js";
 import { DEFAULT_SCORER_CONCURRENCY } from "./limits.js";
@@ -21,7 +23,16 @@ import type {
   TimelineFolder,
   UserSimulation,
 } from "./types.js";
-import { assertFiniteUnitInterval, hash32, mapPool, normalizeConcurrency, randomId, toErrorInfo, untilAborted } from "./util.js";
+import {
+  assertFiniteUnitInterval,
+  canonicalJson,
+  hash32,
+  mapPool,
+  normalizeConcurrency,
+  randomId,
+  toErrorInfo,
+  untilAborted,
+} from "./util.js";
 
 function aggregateEvaluations(
   evaluations: readonly EvaluationRecord[],
@@ -56,7 +67,10 @@ function aggregateEvaluations(
       const threshold = passThresholds.get(id)!;
       const successes = values.map((scores) => scores.filter((score) => score >= threshold).length);
       const passRate = successes.reduce((sum, c, i) => sum + c / values[i]!.length, 0) / items.size;
-      const reliability: Pick<ScorerStats, "passRate" | "passAtK" | "passHatK" | "passKCounts"> = { passRate };
+      const reliability: Pick<ScorerStats, "passRate" | "passThreshold" | "passAtK" | "passHatK" | "passKCounts"> = {
+        passRate,
+        passThreshold: threshold,
+      };
       const judgeAgreement = fleissKappa(panelLabels.get(id) ?? []);
       const agreement = judgeAgreement === undefined ? {} : { judgeAgreement };
       if (trialCount > 1) {
@@ -210,14 +224,9 @@ interface ExperimentContext<TInput, TExpected> {
   readonly trialPlan: Omit<ExperimentTrials, "sampleCount"> | undefined;
   readonly trialCount: number;
   readonly toAgentInput: (input: TInput) => string | Message | readonly Message[];
-  readonly state: { aborted: boolean; sampleCount: number };
-}
-
-interface TrialOutcome<TInput, TExpected> {
-  readonly result?: RunResult;
-  readonly accounting: TrialAccounting;
-  readonly evaluations: readonly EvaluationRecord[];
-  readonly error?: ExperimentItemResult<TInput, TExpected>["error"];
+  readonly checkpoints?: TrialCheckpoints;
+  /** `unfinished`: the experiment's signal cut a trial short or an item failed as a whole, so a resumed run would run trials again. */
+  readonly state: { aborted: boolean; sampleCount: number; unfinished: boolean };
 }
 
 /** What a trial's agent runs observed, for the trial's status and cost accounting. */
@@ -229,8 +238,26 @@ interface TrialRunState {
   completedTurns: number;
   pricedTurns: boolean;
   settledRuns: boolean;
+  /** Set by the first priced call; present but `undefined` when its cost names no currency. */
   currency?: string;
   readonly runResults: RunResult[];
+}
+
+/** Folds one reported usage into the trial's pricing state: one without a usable cost in the trial's currency ends it. */
+function notePrice(state: TrialRunState, usage: Usage | undefined): void {
+  const cost = usage?.estimated === true ? undefined : usage?.cost;
+  if (cost === undefined || !Number.isFinite(cost) || cost < 0) {
+    state.pricedTurns = false;
+    return;
+  }
+  if (!("currency" in state)) state.currency = usage?.currency;
+  state.pricedTurns &&= usage?.currency === state.currency;
+}
+
+/** A model or decision call that a package made inside the run, as the kernel reports it. */
+function packageCallOf(event: AgentEvent): { readonly usage?: Usage } | undefined {
+  if (event.type !== "package.event" || event.package !== "kernel" || event.name !== "model.call") return undefined;
+  return event.data as { readonly usage?: Usage };
 }
 
 /** Validate options once, before any agent run. */
@@ -242,6 +269,9 @@ function resolveExperiment<TInput, TExpected>(options: RunExperimentOptions<TInp
       assertFiniteUnitInterval(scorer.passThreshold === undefined ? 1 : scorer.passThreshold, `passThreshold.${scorer.id}`),
     ]),
   );
+  if (options.checkpoints && options.experimentId === undefined) {
+    throw new EvalError("checkpoints require an explicit experimentId", "ERR_PRISM_EVAL_EXPERIMENT");
+  }
   if (options.manifest) validateEvalManifest(options.manifest);
   checkRequirements(options.scorers, {
     timeline: options.timeline !== undefined && options.timeline !== "off",
@@ -276,8 +306,57 @@ function resolveExperiment<TInput, TExpected>(options: RunExperimentOptions<TInp
     trialPlan,
     trialCount: trialPlan?.count ?? 1,
     toAgentInput: options.toAgentInput ?? ((input: TInput) => defaultToAgentInput(input)),
-    state: { aborted: false, sampleCount: 0 },
+    state: { aborted: false, sampleCount: 0, unfinished: false },
   };
+}
+
+/** The experiment's saved trials, or none without `checkpoints`. */
+async function loadCheckpoints<TInput, TExpected>(ctx: ExperimentContext<TInput, TExpected>): Promise<TrialCheckpoints | undefined> {
+  const { options } = ctx;
+  if (!options.checkpoints) return undefined;
+  return await openTrialCheckpoints(options.checkpoints, {
+    experimentId: ctx.experimentId,
+    ownership: options.ownership ?? options.runOptions?.ownership,
+    redactor: resolveRedactor(options.redactor ?? options.runOptions?.redactor, options.secrets),
+    signal: options.signal,
+    fingerprint: {
+      datasetId: options.dataset.id,
+      datasetContentHash: options.dataset.contentHash,
+      scorerIds: options.scorers.map((scorer) => scorer.id).sort(),
+      invariantScorerIds: options.scorers
+        .filter((scorer) => scorer.invariant)
+        .map((scorer) => scorer.id)
+        .sort(),
+      sampling: options.sampling && samplingPlan(options.sampling),
+      trials: ctx.trialCount,
+      seed: options.seed,
+      manifest: options.manifest && manifestDigest(options.manifest),
+    },
+  });
+}
+
+/** A trial that never started because its item passed the deadline. */
+const timedOutTrial = (error: TrialError): TrialOutcome => ({
+  accounting: { status: "failed", reason: "item_timeout", costComplete: false },
+  evaluations: [],
+  error,
+});
+
+/** Run a trial no checkpoint holds and save it, unless the experiment's signal cut it short. */
+async function runNewTrial<TInput, TExpected>(
+  ctx: ExperimentContext<TInput, TExpected>,
+  item: DatasetItem<TInput, TExpected>,
+  trialIndex: number,
+  signal: AbortSignal | undefined,
+  previous: TrialOutcome | undefined,
+): Promise<TrialOutcome> {
+  // The deadline may have passed in the run that saved the previous trial; the item stays timed out.
+  const itemTimedOut = previous?.accounting.reason === "item_timeout" && !ctx.options.signal?.aborted;
+  const trial = itemTimedOut ? timedOutTrial(previous.error) : await runTrial(ctx, item, trialIndex, signal);
+  // An agent that aborts its own run has finished the trial.
+  if (trial.accounting.status === "aborted" && ctx.options.signal?.aborted) ctx.state.unfinished = true;
+  else await ctx.checkpoints?.save(item.id, trialIndex, trial);
+  return trial;
 }
 
 /** One trial: settle early on an abort or a passed deadline, else run it in its own session. */
@@ -286,7 +365,7 @@ async function runTrial<TInput, TExpected>(
   item: DatasetItem<TInput, TExpected>,
   trialIndex: number,
   signal: AbortSignal | undefined,
-): Promise<TrialOutcome<TInput, TExpected>> {
+): Promise<TrialOutcome> {
   const { options } = ctx;
   if (options.signal?.aborted) {
     ctx.state.aborted = true;
@@ -297,11 +376,7 @@ async function runTrial<TInput, TExpected>(
     };
   }
   if (signal?.aborted) {
-    return {
-      accounting: { status: "failed", reason: "item_timeout", costComplete: false },
-      evaluations: [],
-      error: toErrorInfo(signal.reason),
-    };
+    return timedOutTrial(toErrorInfo(signal.reason));
   }
   // One stream per (item, trial): identical sampling at concurrency 1 and 8. An explicit
   // `random` keeps the old single shared stream, which is order-dependent by nature.
@@ -324,7 +399,7 @@ async function executeTrial<TInput, TExpected>(
   signal: AbortSignal | undefined,
   session: Session,
   random: (() => number) | undefined,
-): Promise<TrialOutcome<TInput, TExpected>> {
+): Promise<TrialOutcome> {
   const { options } = ctx;
   let folder: TimelineFolder | undefined;
   if (options.timeline && options.timeline !== "off") {
@@ -371,7 +446,6 @@ async function executeTrial<TInput, TExpected>(
       : undefined;
   if (skipReason) evaluations.push(...(await scoring.skip(skipReason)));
   else evaluations.push(...(await scoring.scoreDeferred(scenario?.scoreTurns !== "each")));
-  if (evaluations.length) ctx.state.sampleCount += 1;
   return { result: state.result, accounting: trialAccounting(options, state, simulation, timedOut), evaluations, error: state.error };
 }
 
@@ -405,16 +479,13 @@ function createTrialRun<TInput, TExpected>(
         (event) => {
           if (event.type === "run.completed" || event.type === "run.failed" || event.type === "run.suspended") settledRunId = event.runId;
           if (event.type === "turn.started") state.startedTurns++;
+          const call = packageCallOf(event);
+          // Like a turn, a call that failed or was abandoned without a usage report may still have been billed.
+          if (call) notePrice(state, call.usage);
           if (event.type !== "turn.completed") return;
-          if (state.completedTurns++ === 0) state.currency = event.usage?.currency;
-          const usage = event.usage;
-          state.pricedTurns &&=
-            usage !== undefined &&
-            usage.estimated !== true &&
-            usage.cost !== undefined &&
-            Number.isFinite(usage.cost) &&
-            usage.cost >= 0 &&
-            usage.currency === state.currency;
+          state.completedTurns++;
+          // `models.countTokens: "native"` stopped this request before it was sent; the turn is sent again.
+          if (event.error?.code !== "request_not_sent") notePrice(state, event.usage);
         },
       );
       state.settledRuns &&= settledRunId === current.runId && state.completedTurns > turnsBefore;
@@ -474,7 +545,7 @@ function createTrialScoring<TInput, TExpected>(
       datasetId: options.dataset.id,
       itemId: item.id,
       experimentId: ctx.experimentId,
-      traceId: options.traceId,
+      traceId: options.traceId ?? scoredResult.traceId,
       traceResolver: options.traceResolver,
       traceLimits: options.traceLimits,
       metadata: {
@@ -516,7 +587,7 @@ function createTrialScoring<TInput, TExpected>(
           datasetId: options.dataset.id,
           itemId: item.id,
           experimentId: ctx.experimentId,
-          traceId: options.traceId,
+          traceId: options.traceId ?? state.result?.traceId,
           metadata: { ...options.metadata, trialIndex },
         },
         reason,
@@ -585,10 +656,15 @@ async function runItems<TInput, TExpected>(
         const trials: TrialAccounting[] = [];
         let result: RunResult | undefined;
         let error: TrialError;
+        let trial: TrialOutcome | undefined;
+        let loadedWhole = true;
         const deadline = itemDeadline(options.signal, ctx.itemTimeoutMs, item.id);
         try {
           for (let trialIndex = 0; trialIndex < trialCount; trialIndex++) {
-            const trial = await runTrial(ctx, item, trialIndex, deadline.signal);
+            const saved = ctx.checkpoints?.get(item.id, trialIndex);
+            if (!saved) loadedWhole = false;
+            trial = saved ?? (await runNewTrial(ctx, item, trialIndex, deadline.signal, trial));
+            if (trial.evaluations.length) ctx.state.sampleCount += 1;
             evaluations.push(...trial.evaluations);
             trials.push(trial.accounting);
             result = trial.result ?? result;
@@ -598,21 +674,25 @@ async function runItems<TInput, TExpected>(
           deadline.dispose();
         }
         const itemResult: ExperimentItemResult<TInput, TExpected> = { item, result, trials, evaluations, error };
-        await options.onItem?.(itemResult);
+        if (!loadedWhole) await options.onItem?.(itemResult);
         return itemResult;
       },
       options.signal,
       // Settle-all: finished items keep their results, unstarted ones fail with the abort reason.
-      (item, _index, error) => ({
-        item,
-        evaluations: [],
-        trials: failedTrials(options.signal?.aborted ? "aborted" : "failed"),
-        error: toErrorInfo(error),
-      }),
+      (item, _index, error) => {
+        ctx.state.unfinished = true;
+        return {
+          item,
+          evaluations: [],
+          trials: failedTrials(options.signal?.aborted ? "aborted" : "failed"),
+          error: toErrorInfo(error),
+        };
+      },
     );
     return { itemResults };
   } catch (fatal) {
     ctx.state.aborted = options.signal?.aborted === true;
+    ctx.state.unfinished = true;
     const status = ctx.state.aborted ? "aborted" : "failed";
     return {
       fatal,
@@ -679,17 +759,75 @@ function buildReport<TInput, TExpected>(
   };
 }
 
+/** This owner's stored report under the experiment's id. */
+async function findStoredReport<TInput, TExpected>(ctx: ExperimentContext<TInput, TExpected>): Promise<ExperimentReportRecord | undefined> {
+  const { experimentStore, ownership } = ctx.options;
+  return (await experimentStore?.query({ ...ownership, id: ctx.experimentId, limit: 1 }))?.items[0];
+}
+
+const storedReportMismatch = (experimentId: string, why: string) =>
+  new EvalError(
+    `experiment ${JSON.stringify(experimentId)} already has a stored report ${why}; use a new experimentId`,
+    "ERR_PRISM_EVAL_RESUME_MISMATCH",
+  );
+
+/** A stored report is final. With a trial left to run it is not this experiment's, so refuse before any model call. */
+async function assertReportOpen<TInput, TExpected>(ctx: ExperimentContext<TInput, TExpected>): Promise<void> {
+  const { checkpoints, items, trialCount, options } = ctx;
+  if (!checkpoints || options.signal?.aborted) return;
+  const complete = items.every((item) => Array.from({ length: trialCount }).every((_, index) => checkpoints.get(item.id, index)));
+  if (!complete && (await findStoredReport(ctx))) throw storedReportMismatch(ctx.experimentId, "but unsaved trials");
+}
+
+/** What a stored report says about the experiment, without times and costs. */
+const reportContent = ({ datasetId, datasetContentHash, itemMeans, aggregate }: ExperimentReportRecord): string =>
+  canonicalJson({ datasetId, datasetContentHash, itemMeans, scorers: (aggregate as ExperimentReport["aggregate"]).scorers });
+
+/**
+ * Append the report. Reports are append-only and unique per id, so with checkpoints only the final one is
+ * written, once: a report a resumed run could still change stays out, and an equal one already there is kept.
+ */
+async function storeReport<TInput, TExpected>(
+  ctx: ExperimentContext<TInput, TExpected>,
+  report: ExperimentReport<TInput, TExpected>,
+): Promise<void> {
+  const { experimentStore, ownership, checkpoints } = ctx.options;
+  if (!experimentStore) return;
+  if (checkpoints && (report.status === "aborted" || ctx.state.unfinished)) return;
+  const record = toExperimentReportRecord(report, ownership);
+  if (!checkpoints) return await experimentStore.append(record);
+  let stored: ExperimentReportRecord | undefined;
+  try {
+    stored = await findStoredReport(ctx);
+    if (!stored) return await experimentStore.append(record);
+  } catch (cause) {
+    // Another process may have finished the same experiment in between.
+    stored = await findStoredReport(ctx).catch(ignore("the store failure below reports the first error"));
+    if (!stored) {
+      throw new EvalError(
+        `the report of experiment ${JSON.stringify(ctx.experimentId)} could not be stored. Its trials are saved: the same call without experimentStore returns the report and makes no model call`,
+        "ERR_PRISM_EVAL_STORE_FAILURE",
+        { cause },
+      );
+    }
+  }
+  if (reportContent(stored) !== reportContent(record)) throw storedReportMismatch(ctx.experimentId, "with other results");
+}
+
 /**
  * Run a pinned dataset snapshot through an agent with bounded concurrency and scorers.
  * Item order in the report matches dataset order. `trials` re-runs each item N times.
  * Scorers for one trial run concurrently up to `scorerConcurrency` (default 4).
+ * With `checkpoints`, a run under the same `experimentId` skips the trials an earlier one finished.
  */
 export async function runExperiment<TInput = unknown, TExpected = unknown>(
   options: RunExperimentOptions<TInput, TExpected>,
 ): Promise<ExperimentReport<TInput, TExpected>> {
-  const ctx = resolveExperiment(options);
+  const resolved = resolveExperiment(options);
+  const ctx = { ...resolved, checkpoints: await loadCheckpoints(resolved) };
+  if (options.experimentStore) await assertReportOpen(ctx);
   const { itemResults, fatal } = await runItems(ctx);
   const report = buildReport(ctx, itemResults, fatal);
-  await options.experimentStore?.append(toExperimentReportRecord(report, options.ownership));
+  await storeReport(ctx, report);
   return report;
 }

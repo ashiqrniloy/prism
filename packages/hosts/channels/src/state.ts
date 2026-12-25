@@ -4,6 +4,7 @@
 // Keys embed connection + ownership + external ids so a foreign lookup misses instead of
 // colliding (the record key itself is scope-free and a mismatched scope throws).
 import type { OwnershipScope } from "@arnilo/prism";
+import { isRecord } from "@arnilo/prism/util";
 import type { CheckpointStore } from "./checkpoint-contract.js";
 import type { ChannelOperationRecord, ChannelOperationState } from "./types.js";
 
@@ -207,10 +208,6 @@ function cursorKey(input: ChannelCursorKeyInput): string {
 /** Defense in depth: records are stored in the caller's scope, so a foreign read can never match. */
 function storedValue<T>(record: T): T {
   return JSON.parse(JSON.stringify(record)) as T;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function asBindingRecord(value: unknown): ChannelBindingRecord {

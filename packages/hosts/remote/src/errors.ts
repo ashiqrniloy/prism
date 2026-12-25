@@ -21,7 +21,8 @@ export type RemoteErrorCode =
   | "literal_secret"
   | "unauthenticated_bind"
   | "nothing_to_continue"
-  | "overloaded";
+  | "overloaded"
+  | "not_found";
 
 export class RemoteError extends Error {
   readonly code: RemoteErrorCode;
@@ -56,6 +57,7 @@ const JSON_RPC_CODES: Record<RemoteErrorCode, number> = {
   nothing_to_continue: -32014,
   overloaded: -32015,
   forbidden: -32016,
+  not_found: -32017,
 };
 
 export function jsonRpcCodeOf(code: RemoteErrorCode): number {

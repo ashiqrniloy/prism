@@ -3,12 +3,14 @@
 // durable cursor only past updates that are admitted, finally disposed, or parked.
 import { randomUUID } from "node:crypto";
 import type { OwnershipScope } from "@arnilo/prism";
+import { asRecord } from "@arnilo/prism/util";
+import type { HostLifecycle } from "@arnilo/prism-hosts/kit";
 import { backoffDelayMs, delay } from "../adapter-kit.js";
 import { retryableAdmission } from "../admission.js";
 import type { CheckpointStore, LeaseRecord, LeaseStore } from "../checkpoint-contract.js";
 import { createChannelStateStore, scopeOf } from "../state.js";
 import type { ChannelAdmitOptions, ChannelInboundEvent, ChannelReceive, ChannelReceiverReport } from "../types.js";
-import { asRecord, callbackId, type TelegramApi, TelegramApiError, updateId } from "./api.js";
+import { callbackId, type TelegramApi, TelegramApiError, updateId } from "./api.js";
 import type { TelegramInboundMedia } from "./media.js";
 
 const RECEIVER_LEASE_NAMESPACE = "prism.channels.v1.telegram.receiver";
@@ -34,6 +36,8 @@ export interface TelegramPollerConfig {
   readonly maxConcurrentAdmissions: number;
   readonly reportState: ChannelReceiverReport;
   readonly random?: () => number;
+  /** Shared host lifecycle: stop fetching and admitting new updates while draining. */
+  readonly lifecycle?: HostLifecycle;
 }
 
 function receiverKey(connectionId: string): string {
@@ -248,6 +252,7 @@ export function createTelegramPoller(config: TelegramPollerConfig) {
     let lastRetry = 0;
     for (;;) {
       if (signal.aborted) return;
+      if (options.lifecycle !== undefined && !options.lifecycle.admit()) return;
       if (parkedIds.size > 0 && Date.now() - lastRetry >= PARKED_RETRY_MS) {
         await retryParked(receive);
         lastRetry = Date.now();
@@ -280,6 +285,7 @@ export function createTelegramPoller(config: TelegramPollerConfig) {
         }
         continue;
       }
+      if (options.lifecycle !== undefined && !options.lifecycle.admit()) return;
       if (!(await renew(signal)) && !(await recoverLease(signal))) return;
       if (!Array.isArray(updates)) {
         await delay(1000, signal);

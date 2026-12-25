@@ -1,17 +1,40 @@
-import { type Agent, isSessionNotFound, type OwnershipScope, OwnershipScopeError, type PendingDecision, type Session } from "@arnilo/prism";
+import {
+  type Agent,
+  isSessionNotFound,
+  type OwnershipScope,
+  OwnershipScopeError,
+  type PendingDecision,
+  type Principal,
+  type Session,
+} from "@arnilo/prism";
 import { createSessionRegistry, RegistryError, type SessionRegistry } from "@arnilo/prism-hosts/kit";
 import { type A2AArtifact, type A2AMessage, type A2AStreamResponse, type A2ATaskState, encodeTaskId } from "./codec.js";
 import { A2AError } from "./errors.js";
 import type { ResolvedA2ALimits } from "./limits.js";
+import type { PushConfig } from "./push-config.js";
 
 /** Receives a task's stream frames; `end` marks the last frame of the response. */
 export type Listener = (frame: A2AStreamResponse, end: boolean) => void;
+
+/** Who a request is for: the authorized principal and the scope its contexts and tasks live in. */
+export interface Caller {
+  readonly principal: Principal;
+  readonly ownership: OwnershipScope | undefined;
+  readonly principalKey: string;
+  /** {@link scopeKeyOf} of `ownership`: a principal acting under two scopes sees each scope's tasks separately. */
+  readonly scopeKey: string;
+}
+
+export function scopeKeyOf(ownership: OwnershipScope | undefined): string {
+  return JSON.stringify([ownership?.tenantId ?? null, ownership?.accountId ?? null, ownership?.userId ?? null]);
+}
 
 export interface ContextEntry {
   readonly id: string;
   /** The registry key: the principal and the context id, so two principals never share an entry. */
   readonly key: string;
   readonly principalKey: string;
+  readonly scopeKey: string;
   readonly session: Session;
 }
 
@@ -20,6 +43,7 @@ export interface TaskRecord {
   readonly contextId: string;
   readonly runId: string;
   readonly principalKey: string;
+  readonly scopeKey: string;
   state: A2ATaskState;
   statusMessage?: A2AMessage;
   timestamp: string;
@@ -29,6 +53,8 @@ export interface TaskRecord {
   artifactSeq: number;
   /** At most `maxSubscribersPerTask`; a detached listener removes itself at once. */
   readonly listeners: Set<Listener>;
+  /** Push configs by id; they live and go with this record. */
+  readonly pushConfigs: Map<string, PushConfig>;
   segment: Promise<void>;
   settle?: () => void;
   controller?: AbortController;
@@ -53,7 +79,7 @@ export interface A2AContexts {
   readonly registry: SessionRegistry<string, ContextEntry>;
   keyOf(principalKey: string, contextId: string): string;
   /** The caller's open context, opening (or creating) its session on a miss. */
-  contextFor(contextId: string, principalKey: string, ownership: OwnershipScope | undefined, create: boolean): Promise<ContextEntry>;
+  contextFor(contextId: string, caller: Caller, create: boolean): Promise<ContextEntry>;
 }
 
 /** Open contexts; a task in progress holds its context, and at `maxContexts` the least recently used idle one is closed. */
@@ -66,21 +92,17 @@ export function createContexts(agent: Agent, limits: ResolvedA2ALimits): A2ACont
     },
   });
   const keyOf = (principalKey: string, contextId: string) => JSON.stringify([principalKey, contextId]);
-  async function contextFor(
-    contextId: string,
-    principalKey: string,
-    ownership: OwnershipScope | undefined,
-    create: boolean,
-  ): Promise<ContextEntry> {
+  async function contextFor(contextId: string, caller: Caller, create: boolean): Promise<ContextEntry> {
+    const { principalKey, scopeKey, ownership } = caller;
     const key = keyOf(principalKey, contextId);
     try {
-      return await registry.acquire(
+      const entry = await registry.acquire(
         key,
         principalKey,
         async (): Promise<ContextEntry> => {
           try {
             const session = await agent.session({ id: contextId, create, ...(ownership ? { ownership } : {}) });
-            return { id: contextId, key, principalKey, session };
+            return { id: contextId, key, principalKey, scopeKey, session };
           } catch (error) {
             if (isSessionNotFound(error) || error instanceof OwnershipScopeError || codeOf(error) === "ERR_PRISM_OWNERSHIP_WIDEN")
               throw notFound();
@@ -89,6 +111,9 @@ export function createContexts(agent: Agent, limits: ResolvedA2ALimits): A2ACont
         },
         { hold: false },
       );
+      // An open context answers only under the scope it was opened with, as its stored session would.
+      if (entry.scopeKey !== scopeKey) throw notFound();
+      return entry;
     } catch (error) {
       if (!(error instanceof RegistryError)) throw error;
       if (error.reason === "full") throw new A2AError("overloaded", "Too many open contexts", 429);
@@ -106,9 +131,11 @@ export function createContexts(agent: Agent, limits: ResolvedA2ALimits): A2ACont
 export class TaskTable {
   readonly #records = new Map<string, TaskRecord>();
   readonly #maxTasks: number;
+  readonly #onEvict: ((record: TaskRecord) => void) | undefined;
 
-  constructor(maxTasks: number) {
+  constructor(maxTasks: number, onEvict?: (record: TaskRecord) => void) {
     this.#maxTasks = maxTasks;
+    this.#onEvict = onEvict;
   }
 
   get(id: string): TaskRecord | undefined {
@@ -128,6 +155,7 @@ export class TaskTable {
       for (const [id, candidate] of this.#records) {
         if (candidate.principalKey !== record.principalKey || candidate.state === "TASK_STATE_WORKING") continue;
         this.#records.delete(id);
+        this.#onEvict?.(candidate);
         if (this.#records.size < this.#maxTasks) break;
       }
       if (this.#records.size >= this.#maxTasks) throw new A2AError("overloaded", "Too many tasks", 429);
@@ -136,18 +164,25 @@ export class TaskTable {
   }
 }
 
-export function newRecord(contextId: string, runId: string, principalKey: string, state: A2ATaskState): TaskRecord {
+export function newRecord(
+  contextId: string,
+  runId: string,
+  owner: Pick<Caller, "principalKey" | "scopeKey">,
+  state: A2ATaskState,
+): TaskRecord {
   return {
     id: encodeTaskId(contextId, runId),
     contextId,
     runId,
-    principalKey,
+    principalKey: owner.principalKey,
+    scopeKey: owner.scopeKey,
     state,
     timestamp: new Date().toISOString(),
     pending: [],
     artifacts: [],
     artifactSeq: 0,
     listeners: new Set(),
+    pushConfigs: new Map(),
     segment: Promise.resolve(),
     cancelRequested: false,
     timedOut: false,

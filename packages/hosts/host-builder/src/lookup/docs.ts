@@ -1,6 +1,8 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { join, sep } from "node:path";
-import { kernelNodeModules } from "../version.js";
+import { ignore } from "@arnilo/prism/util";
+import { kernelNodeModules, kernelNodeModulesAsync } from "../version.js";
 import { tokens } from "./text.js";
 
 /** Kernel pages that describe retired contracts or are templates; the generator leaves the same ones out. */
@@ -117,15 +119,34 @@ export function listDocPages(root: string): DocPage[] {
   return pages;
 }
 
+/** {@link readInside} without blocking the event loop: the per-request page read. */
+async function readInsideAsync(root: string, packageDir: string, file: string): Promise<string | undefined> {
+  try {
+    const kernelModules = await kernelNodeModulesAsync(root);
+    if (kernelModules === undefined) return undefined;
+    const modules = await realpath(kernelModules);
+    const realPackage = await realpath(packageDir);
+    const realFile = await realpath(file);
+    if (!realFile.startsWith(modules + sep) || !realPackage.startsWith(modules + sep)) return undefined;
+    if (!realFile.startsWith(realPackage + sep)) return undefined;
+    const info = await stat(realFile);
+    if (!info.isFile() || info.size > MAX_PAGE_BYTES) return undefined;
+    return await readFile(realFile, "utf8");
+  } catch (error) {
+    // A page that vanished or cannot be read is not served; the caller answers "not readable".
+    return ignore("an unreadable docs page is answered as not readable")(error);
+  }
+}
+
 /** The text of a listed page by resource URI, or `undefined` for a page that is not listed or leaves `node_modules`. */
-export function readDocPage(
+export async function readDocPage(
   root: string,
   pages: readonly DocPage[],
   uri: string,
-): { readonly page: DocPage; readonly text: string } | undefined {
+): Promise<{ readonly page: DocPage; readonly text: string } | undefined> {
   const page = pages.find((candidate) => candidate.uri === uri);
   if (page === undefined) return undefined;
-  const text = readInside(root, page.packageDir, page.file);
+  const text = await readInsideAsync(root, page.packageDir, page.file);
   return text === undefined ? undefined : { page, text };
 }
 
@@ -192,7 +213,7 @@ function excerptOf(section: Section, words: readonly string[]): string {
 
 /** A lexical docs search over the pages under one project root. The index builds on the first `search` and is kept. */
 export class DocsIndex {
-  private sections: Section[] | undefined;
+  private sections: Promise<Section[]> | undefined;
   private pages: DocPage[] | undefined;
 
   constructor(private readonly root: string) {}
@@ -202,26 +223,28 @@ export class DocsIndex {
     return this.pages;
   }
 
-  read(uri: string): { readonly page: DocPage; readonly text: string } | undefined {
+  read(uri: string): Promise<{ readonly page: DocPage; readonly text: string } | undefined> {
     return readDocPage(this.root, this.listPages(), uri);
   }
 
-  private build(): Section[] {
-    if (this.sections) return this.sections;
-    const built: Section[] = [];
-    for (const page of this.listPages()) {
-      const text = readInside(this.root, page.packageDir, page.file);
-      if (text !== undefined) built.push(...sectionsOf(page, text));
-    }
-    this.sections = built;
-    return built;
+  /** The sections of every page, read once (on the first search) without blocking the event loop. */
+  private build(): Promise<Section[]> {
+    this.sections ??= (async () => {
+      const built: Section[] = [];
+      for (const page of this.listPages()) {
+        const text = await readInsideAsync(this.root, page.packageDir, page.file);
+        if (text !== undefined) built.push(...sectionsOf(page, text));
+      }
+      return built;
+    })();
+    return this.sections;
   }
 
   /** Ranked, heading-anchored excerpts. A heading hit outranks a body hit; every query word must appear somewhere in the section. */
-  search(query: string): DocsResult {
+  async search(query: string): Promise<DocsResult> {
     const words = [...new Set(tokens(query))];
     if (words.length === 0) return { found: false, hits: [], note: "pass a query of at least one word" };
-    const sections = this.build();
+    const sections = await this.build();
     if (sections.length === 0) {
       return {
         found: false,

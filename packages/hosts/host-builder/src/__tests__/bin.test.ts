@@ -48,6 +48,6 @@ describe("prism-host-builder bin", () => {
   it("the help text says the check tools run host code", () => {
     const { stdout } = run("--help");
     assert.doesNotMatch(stdout, /read-only/);
-    assert.match(stdout, /prism_inspect_host, prism_check_package, prism_check_manifest\) run the host's code/);
+    assert.match(stdout, /prism_inspect_host, prism_run_host, prism_check_package, prism_check_manifest\) run the\s+host's code/);
   });
 });

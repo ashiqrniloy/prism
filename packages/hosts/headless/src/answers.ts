@@ -21,6 +21,8 @@ type StoredAnswer = RoutedAnswer & { readonly seq: number; readonly key: string 
 const NAMESPACE = "headless.answers";
 const byOrder = (a: { at: string; seq: number }, b: { at: string; seq: number }) => a.at.localeCompare(b.at) || a.seq - b.seq;
 
+const isHeld = (error: unknown) => (error as { code?: unknown } | undefined)?.code === "ERR_PRISM_LIFECYCLE_HELD";
+
 export function createAnswerLog(maxAnswers: number, store?: CheckpointStore, ownership: OwnershipScope = {}) {
   const scope = { tenantId: ownership.tenantId, accountId: ownership.accountId, userId: ownership.userId };
   const memory: RoutedAnswer[] = [];
@@ -64,7 +66,12 @@ export function createAnswerLog(maxAnswers: number, store?: CheckpointStore, own
   const prune = async (checkpoints: CheckpointStore, keys: string[]): Promise<void> => {
     while (keys.length > maxAnswers) {
       const key = keys.shift() as string;
-      await checkpoints.deleteCheckpoint({ ...scope, namespace: NAMESPACE, key });
+      try {
+        await checkpoints.deleteCheckpoint({ ...scope, namespace: NAMESPACE, key });
+      } catch (error) {
+        // A row under a legal hold stays stored; the next start of this log tries it again.
+        if (!isHeld(error)) throw error;
+      }
     }
   };
   const retainedKeys = (checkpoints: CheckpointStore): Promise<string[]> => {
@@ -106,7 +113,7 @@ export function createAnswerLog(maxAnswers: number, store?: CheckpointStore, own
       await lateWrite;
       if (lateFailure !== undefined) throw lateFailure;
       const limit = query.limit === undefined ? maxAnswers : Math.min(answerLimit(query.limit), maxAnswers);
-      // Storage holds at most `maxAnswers` rows of this scope, so this read is bounded too.
+      // Storage keeps at most `maxAnswers` rows of this scope plus those under a legal hold, so this read is bounded too.
       const rows: (RoutedAnswer & { seq: number })[] = store
         ? (await storedRows(store)).map(({ key: _key, ...row }) => row)
         : memory.map((row, index) => ({ ...row, seq: index }));

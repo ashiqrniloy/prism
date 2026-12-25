@@ -277,6 +277,11 @@ export default definePackage({
       assert.equal(trusted.json.result.ok, false, trusted.raw);
       assert.equal(trusted.json.result.packages[0].configChecked, true);
       assert.equal(trusted.json.result.packages[0].issues[0].code, "capabilities_drift");
+      // The user's package policy reaches the child: a refused entry is reported and its code does not run.
+      writeFileSync(join(home, "policy.json"), JSON.stringify({ version: 1, allow: ["@arnilo/*"] }));
+      const refused = await call({ ...base, trustProject: true }, "prism_check_manifest");
+      assert.equal(refused.json.result.packages[0].issues[0].code, "policy_denied", refused.raw);
+      assert.equal(refused.json.result.packages[0].configChecked, false);
     } finally {
       delete process.env.PRISM_HOME;
     }

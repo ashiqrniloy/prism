@@ -1,6 +1,8 @@
 // Plan 236 Task 5: a minimal Discord Gateway v10 client. It is a small state machine over one
 // WebSocket: Hello → jittered heartbeat → Identify or Resume → dispatches, with ACK-loss (zombie)
 // detection, op 7 / op 9 handling, and reconnect with backoff. It knows nothing about the runtime.
+
+import { asRecord, ignore } from "@arnilo/prism/util";
 import { safeReport } from "./adapter-kit.js";
 import type { ChannelSecretSource } from "./secret-ref.js";
 import type { ChannelReceiverReport } from "./types.js";
@@ -70,10 +72,6 @@ export interface DiscordGateway {
   start(): Promise<void>;
   stop(): void;
   state(): DiscordGatewayState;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 }
 
 function gatewayEndpoint(base: string): string | undefined {
@@ -147,8 +145,8 @@ export function createDiscordGateway(options: DiscordGatewayOptions): DiscordGat
     clearHeartbeat();
     try {
       current.close(RESUME_CLOSE_CODE, resume ? "resume" : "reidentify");
-    } catch {
-      // Already closed.
+    } catch (error) {
+      ignore("the gateway socket may already be closed")(error);
     }
   }
 
@@ -247,7 +245,7 @@ export function createDiscordGateway(options: DiscordGatewayOptions): DiscordGat
       report("running");
     }
     try {
-      void Promise.resolve(options.onDispatch(type, frame.d)).catch(() => undefined);
+      void Promise.resolve(options.onDispatch(type, frame.d)).catch(ignore("a rejecting dispatch handler never breaks the gateway loop"));
     } catch {
       // A throwing dispatch handler never breaks the Gateway loop.
     }
@@ -313,8 +311,8 @@ export function createDiscordGateway(options: DiscordGatewayOptions): DiscordGat
         clearHeartbeat();
         try {
           current.close(RESUME_CLOSE_CODE, "ready timeout");
-        } catch {
-          // Already closed.
+        } catch (error) {
+          ignore("the gateway socket may already be closed")(error);
         }
         report("degraded", { code: "ERR_PRISM_CHANNEL_DISCONNECTED", message: "Discord Gateway did not become ready; reconnecting" });
         scheduleReconnect();
@@ -373,8 +371,8 @@ export function createDiscordGateway(options: DiscordGatewayOptions): DiscordGat
         socket = undefined;
         try {
           current?.close(1000, "start failed");
-        } catch {
-          // Already closed.
+        } catch (error) {
+          ignore("the gateway socket may already be closed; the start error is rethrown")(error);
         }
         throw error;
       }
@@ -390,8 +388,8 @@ export function createDiscordGateway(options: DiscordGatewayOptions): DiscordGat
       socket = undefined;
       try {
         current?.close(1000, "stopped");
-      } catch {
-        // Already closed.
+      } catch (error) {
+        ignore("the gateway socket may already be closed")(error);
       }
     },
     state() {

@@ -12,13 +12,14 @@ import {
 } from "@agentclientprotocol/sdk";
 import type { Agent, AgentEvent, AgentFinishReason, Decision, JsonObject, PendingDecision, Session } from "@arnilo/prism";
 import { isSessionNotFound } from "@arnilo/prism";
-import { clipUtf8, elicitWith } from "@arnilo/prism-hosts/kit";
+import { ignore } from "@arnilo/prism/util";
+import { clipUtf8, elicitWith, type HostLifecycle, heldByLabel } from "@arnilo/prism-hosts/kit";
 import manifest from "../../package.json" with { type: "json" };
 import { type AcpCapabilitiesSource, resolveAcpAgentCapabilities } from "./capabilities.js";
 import { AcpError } from "./errors.js";
 import { type AcpLimitOptions, type ResolvedAcpLimits, resolveAcpLimits } from "./limits.js";
 import { createAcpEventMapper } from "./mapper.js";
-import { decisionForPermission, PERMISSION_OPTIONS } from "./permission.js";
+import { decisionForPermission, permissionOptions } from "./permission.js";
 import { projectAcpPrompt } from "./prompt.js";
 import { bindAcpSession, type ElicitRequest, type ElicitResult, isAcpHost, unbindAcpSession } from "./session-map.js";
 
@@ -31,6 +32,8 @@ export interface ServeAcpOptions {
   readonly authorize?: (input: { readonly peer: "stdio" | "stream" }) => boolean | Promise<boolean>;
   /** Event, text, replay, stream, diff and image bounds. Each defaults to `ACP_LIMITS`; the host's value is the cap. */
   readonly limits?: AcpLimitOptions;
+  /** Shared host lifecycle: refuses new prompts and tracks running prompts while draining. */
+  readonly lifecycle?: HostLifecycle;
 }
 
 export interface ServeAcpHandle {
@@ -52,6 +55,16 @@ const STOP: Readonly<Record<AgentFinishReason, "max_turn_requests" | "max_tokens
  * Serve an existing agent over ACP v1. Approvals suspend (`interactive: false`) and
  * resume through one `session/request_permission` per pending decision.
  */
+/** Whether the model declined, as of `event`: only the run's own turns count, not a child's. */
+function refusedAfter(event: AgentEvent, before: boolean): boolean {
+  return event.type === "turn.completed" && (event.origin?.depth ?? 0) === 0 ? event.metadata.stopReason === "refusal" : before;
+}
+
+function stopOf(event: Extract<AgentEvent, { type: "run.completed" }>, refused: boolean) {
+  if (event.status !== "completed" && event.stopReason) return STOP[event.stopReason];
+  return refused ? "refusal" : "end_turn";
+}
+
 export function serveAcp(prism: Agent, options: ServeAcpOptions): ServeAcpHandle {
   if (options.stdio === true && options.stream) throw new AcpError("ERR_PRISM_ACP_INPUT", "serveAcp takes stdio or stream, not both");
   if (options.stdio !== true && !options.stream)
@@ -110,16 +123,20 @@ export function serveAcp(prism: Agent, options: ServeAcpOptions): ServeAcpHandle
   });
   app.onRequest(methods.agent.session.prompt, async (ctx) => {
     assertAuthorized(authorized, opened);
+    if (options.lifecycle !== undefined && !options.lifecycle.admit()) throw busyError();
     const session = sessions.get(ctx.params.sessionId);
     if (!session) throw RequestError.invalidParams(undefined, "unknown session");
     cancelled.delete(session.id);
     const text = await promptText(ctx.params.prompt, limits);
     const command = commandOf(text, prism);
     if (command) {
-      await prism.commands.run(command.name, command.args, { session });
-      return { stopReason: "end_turn" as const };
+      const work = prism.commands.run(command.name, command.args, { session }).then(() => "end_turn" as const);
+      options.lifecycle?.track(work, () => session.abort(hostDrainingError()));
+      return { stopReason: await work };
     }
-    const stopReason = await runPrompt(session, text, ctx.client, ctx.signal);
+    const work = runPrompt(session, text, ctx.client, ctx.signal);
+    options.lifecycle?.track(work, () => session.abort(hostDrainingError()));
+    const stopReason = await work;
     return { stopReason };
   });
   app.onRequest(methods.agent.session.close, async (ctx) => {
@@ -132,7 +149,7 @@ export function serveAcp(prism: Agent, options: ServeAcpOptions): ServeAcpHandle
     cancelWaiters.delete(session.id);
     unbindAcpSession(host, session.id);
     session.abort();
-    await session.close().catch(() => undefined);
+    await session.close().catch(ignore("the aborted handle close failure has no caller to report to"));
     return {};
   });
   app.onNotification(methods.agent.session.cancel, (ctx) => {
@@ -146,10 +163,13 @@ export function serveAcp(prism: Agent, options: ServeAcpOptions): ServeAcpHandle
 
   const connection = app.connect(stream);
   // The connection owns its handles: when it ends, by either side, every handle is aborted and closed.
-  const released = connection.closed.catch(() => undefined).then(releaseAll);
+  const released = connection.closed
+    .catch(ignore("a clean or failed connection end releases every handle; closed carries the error"))
+    .then(releaseAll);
   return {
     closed: connection.closed,
     close: async () => {
+      if (options.lifecycle !== undefined) await options.lifecycle.drain();
       connection.close();
       await released;
     },
@@ -162,7 +182,7 @@ export function serveAcp(prism: Agent, options: ServeAcpOptions): ServeAcpHandle
       handles.map(async (session) => {
         unbindAcpSession(host, session.id);
         session.abort();
-        await session.close().catch(() => undefined);
+        await session.close().catch(ignore("releasing an aborted handle must not stop releasing the rest"));
       }),
     );
   }
@@ -183,7 +203,7 @@ export function serveAcp(prism: Agent, options: ServeAcpOptions): ServeAcpHandle
     // A reload of an open id replaces its handle: the old one could no longer be cancelled, so it is closed.
     if (replaced && replaced !== session) {
       replaced.abort();
-      await replaced.close().catch(() => undefined);
+      await replaced.close().catch(ignore("the replaced handle close failure has no caller to report to"));
     }
   }
 
@@ -199,6 +219,7 @@ export function serveAcp(prism: Agent, options: ServeAcpOptions): ServeAcpHandle
     let failed: string | undefined;
     let sent = 0;
     let truncated = false;
+    let refused = false;
     const consume = async (events: AsyncIterable<AgentEvent>): Promise<void> => {
       for await (const event of events) {
         if (cancelled.has(session.id) || signal.aborted) {
@@ -213,9 +234,8 @@ export function serveAcp(prism: Agent, options: ServeAcpOptions): ServeAcpHandle
           failed = event.error.message;
           return;
         }
-        if (event.type === "run.completed") {
-          stop = event.status === "completed" || !event.stopReason ? "end_turn" : STOP[event.stopReason];
-        }
+        refused = refusedAfter(event, refused);
+        if (event.type === "run.completed") stop = stopOf(event, refused);
         if (truncated) continue;
         for (const update of await mapper.map(event)) {
           if (sent >= limits.maxStreamEvents) {
@@ -231,7 +251,16 @@ export function serveAcp(prism: Agent, options: ServeAcpOptions): ServeAcpHandle
       }
     };
     await consume(session.stream(input, { interactive: false, signal }));
+    let heldChecks = 0;
     while (pending && pending.length > 0 && !cancelled.has(session.id) && !signal.aborted && !failed) {
+      const held = pending.filter((item) => item.heldBy !== undefined);
+      if (held.length > 0 && heldChecks++ >= limits.maxHeldChecks) {
+        // A client that answers by itself would check forever: end the turn and leave the call pending.
+        const waiting = held.map((item) => `${item.scope.toolName ?? "a tool call"} (held by ${heldByLabel(item)})`).join(", ");
+        const text = `Still waiting: ${waiting}. The call has not run.`;
+        await send(client, session.id, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: clip(text) } });
+        break;
+      }
       const decisions = await requestPermissions(client, session.id, pending);
       if (cancelled.has(session.id) || signal.aborted) return "cancelled";
       pending = undefined;
@@ -248,6 +277,8 @@ export function serveAcp(prism: Agent, options: ServeAcpOptions): ServeAcpHandle
         decisions.push({ approvalId: item.approvalId, outcome: "reject_once" });
         continue;
       }
+      const heldBy = heldByLabel(item);
+      const toolName = item.scope.toolName ?? "tool";
       let response: RequestPermissionResponse;
       try {
         const cancelledResponse: RequestPermissionResponse = { outcome: { outcome: "cancelled" } };
@@ -256,11 +287,11 @@ export function serveAcp(prism: Agent, options: ServeAcpOptions): ServeAcpHandle
             sessionId,
             toolCall: {
               toolCallId: clip(item.toolCallId ?? item.approvalId),
-              title: clip(item.scope.toolName ?? "tool"),
+              title: clip(heldBy === undefined ? toolName : `${toolName} (held by ${heldBy})`),
               kind: "other",
               status: "pending",
             },
-            options: [...PERMISSION_OPTIONS],
+            options: [...permissionOptions(item)],
           }),
           whenCancelled(sessionId).then(() => cancelledResponse),
         ]);
@@ -343,6 +374,14 @@ function stdioStream(): Stream {
     Writable.toWeb(process.stdout) as WritableStream<Uint8Array>,
     Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>,
   );
+}
+
+function busyError(): RequestError {
+  return new RequestError(-32001, "Agent is busy: host is draining", { reason: "draining" });
+}
+
+function hostDrainingError(): Error {
+  return Object.assign(new Error("host draining"), { code: "host_draining", name: "HostDrainingError" });
 }
 
 function assertAuthorized(authorized: boolean, opened: boolean): void {

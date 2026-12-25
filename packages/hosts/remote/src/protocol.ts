@@ -3,7 +3,7 @@ import type { AgentEvent, AgentInspection, Decision, HostUiRequest, HostUiRespon
 export const REMOTE_PROTOCOL = "prism.remote/1";
 
 /** Capabilities this protocol version knows. Unknown ones are dropped at negotiation. */
-export const KNOWN_CAPABILITIES = ["hostUi", "hostUi.secret", "agentEvents", "settled.compact"] as const;
+export const KNOWN_CAPABILITIES = ["hostUi", "hostUi.secret", "agentEvents", "settled.compact", "auth.refresh", "admin"] as const;
 
 export type RemoteCapabilityName = (typeof KNOWN_CAPABILITIES)[number];
 
@@ -25,10 +25,13 @@ export const CLIENT_METHODS = [
   "commands.run",
   "inspect",
   "models.list",
+  "auth.refresh",
+  "admin.runs.list",
+  "admin.runs.abort",
 ] as const;
 
 /** Server → client notifications. */
-export const SERVER_NOTIFICATIONS = ["run.event", "run.event.omitted", "run.settled", "agent.event"] as const;
+export const SERVER_NOTIFICATIONS = ["run.event", "run.event.omitted", "run.settled", "agent.event", "reauth_required"] as const;
 
 /** Server → client requests. */
 export const SERVER_REQUESTS = ["hostUi.request"] as const;
@@ -63,6 +66,19 @@ export interface InitializeResult {
   };
 }
 
+/** One active run of a served agent, as `admin.runs.list` answers it. */
+export interface RemoteRunSummary {
+  readonly runId: string;
+  readonly sessionId: string;
+  /** Absent on a connection without `authenticate`. */
+  readonly principalId?: string;
+  readonly principalKind?: string;
+  readonly status: "running" | "aborting";
+  /** ISO time the server admitted the run. */
+  readonly startedAt: string;
+  readonly traceId?: string;
+}
+
 export interface RemoteMethods {
   initialize: { params: InitializeParams; result: InitializeResult };
   /** `parent` accepts only `SessionParentLink` string fields (`sessionId`, `agentId`, `workflowRunId`, `delegationId`) ≤ `MAX_SESSION_LINK_ID_LENGTH`. */
@@ -83,6 +99,14 @@ export interface RemoteMethods {
   "commands.run": { params: { name: string; args?: JsonValue; sessionId?: string }; result: JsonValue };
   inspect: { params: Record<string, never>; result: AgentInspection };
   "models.list": { params: Record<string, never>; result: JsonValue };
+  /** Present when the connection's credential has an `authenticate`. `token` replaces the connection's bearer credential. */
+  "auth.refresh": { params: { token: string }; result: { expiresAt?: string } };
+  /** Present only with `ServeAgentOptions.authorizeAdmin`. `principal` filters by principal id. */
+  "admin.runs.list": {
+    params: { principal?: string; sessionId?: string; status?: RemoteRunSummary["status"] };
+    result: { runs: readonly RemoteRunSummary[] };
+  };
+  "admin.runs.abort": { params: { runId: string }; result: null };
 }
 
 export interface RemoteNotifications {
@@ -96,6 +120,8 @@ export interface RemoteNotifications {
    */
   "run.settled": { sessionId: string; runId: string; result: RunResult & { readonly truncated?: true } };
   "agent.event": { event: AgentEvent };
+  /** The connection's credential expires at `expiresAt`; refresh with `auth.refresh` before then or it closes. */
+  reauth_required: { expiresAt: string };
 }
 
 export interface HostUiRequestParams {

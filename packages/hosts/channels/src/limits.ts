@@ -19,6 +19,8 @@ export const DEFAULT_CHANNEL_LIMITS: ResolvedChannelLimits = {
   maxAttachmentBytes: 1024 * 1024,
   maxRetryAfterMs: 60_000,
   previewIntervalMs: 250,
+  maxOutboundFileBytes: 10 * 1024 * 1024,
+  maxOutboundFiles: 4,
 };
 
 export function resolveChannelLimits(input: ChannelLimits = {}): ResolvedChannelLimits {

@@ -57,7 +57,8 @@ describe("host-builder indexes", () => {
     const dir = mkdtempSync(join(tmpdir(), "prism-host-builder-"));
     const shipped = fileURLToPath(new URL("../../data/", import.meta.url));
     try {
-      for (const name of ["api", "errors", "examples"]) copyFileSync(join(shipped, `${name}.json`), join(dir, `${name}.json`));
+      for (const name of ["api", "errors", "examples", "retired-names"])
+        copyFileSync(join(shipped, `${name}.json`), join(dir, `${name}.json`));
       assert.equal((await loadHostBuilderIndex("errors", { dataDir: dir })).schemaVersion, 1, "an untouched copy loads");
       const text = readFileSync(join(dir, "api.json"), "utf8");
       assert.ok(text.includes('"createAgent"'));
@@ -78,12 +79,14 @@ describe("host-builder indexes", () => {
     const dir = mkdtempSync(join(tmpdir(), "prism-host-builder-"));
     const shipped = fileURLToPath(new URL("../../data/", import.meta.url));
     try {
-      for (const name of ["api", "errors", "examples"]) copyFileSync(join(shipped, `${name}.json`), join(dir, `${name}.json`));
+      for (const name of ["api", "errors", "examples", "retired-names"])
+        copyFileSync(join(shipped, `${name}.json`), join(dir, `${name}.json`));
       const version = await hostBuilderIndexVersion({ dataDir: dir });
       assert.equal(version, (await loadHostBuilderIndex("api")).prismVersion);
       const other = mkdtempSync(join(tmpdir(), "prism-host-builder-"));
       try {
-        for (const name of ["api", "errors", "examples"]) copyFileSync(join(dir, `${name}.json`), join(other, `${name}.json`));
+        for (const name of ["api", "errors", "examples", "retired-names"])
+          copyFileSync(join(dir, `${name}.json`), join(other, `${name}.json`));
         // The version is a header field, outside the hashed body, so this copy still passes its hash check.
         const errors = readFileSync(join(other, "errors.json"), "utf8").replace(`"prismVersion": "${version}"`, '"prismVersion": "0.0.1"');
         writeFileSync(join(other, "errors.json"), errors);

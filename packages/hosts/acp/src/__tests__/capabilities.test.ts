@@ -1,6 +1,6 @@
 /**
  * Phase 10 Task 2 — truthful capability negotiation.
- * Every capabilityMatrix cell (scripts/phase10-freeze-manifest.json) is
+ * Every capabilityMatrix cell (the Phase 10 freeze) is
  * exercised as a pure function of the wired seams; never-cells stay absent;
  * client capabilities read from initialize default closed.
  */

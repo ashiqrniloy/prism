@@ -56,6 +56,8 @@ export type A2AClientErrorCode =
   | "a2a_unsupported"
   /** The peer's Agent Card is malformed, or its endpoint is on an origin the host did not allow. */
   | "a2a_invalid_card"
+  /** `trustedKeys` are pinned and the peer's Agent Card has no valid signature from one of them. */
+  | "a2a_card_signature"
   /** The URL failed the SSRF checks, the connection failed, or a byte or time bound was hit. */
   | "a2a_transport"
   /** The peer answered something that is not A2A 1.0. */

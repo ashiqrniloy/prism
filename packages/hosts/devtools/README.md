@@ -22,7 +22,11 @@ console.log(devtools.url); // http://127.0.0.1:4311
 ```
 
 `serveDevtools` is synchronous and returns `{ url, hostname, port, loginUrl(), close() }`. `close()` ends
-the live event streams and the listener. `maxPageSize` (default 500) bounds every replay and entries page.
+the live event streams and the listener; with `lifecycle` it calls `lifecycle.drain()` first. `maxPageSize`
+(default 500) bounds every replay and entries page. `lifecycle` (kit `createHostLifecycle`) adds
+`GET /healthz` and `GET /readyz` before the Host/Origin gate and token auth, refuses other new requests with
+`503 ERR_PRISM_DEVTOOLS_DRAINED` and `Retry-After: 5` while draining, and bypasses gate/auth only for those
+two probe paths. Without it, neither route exists and behavior is unchanged.
 
 The `prism-devtools` bin serves a manifest-built agent:
 
@@ -97,7 +101,7 @@ Unknown sessions answer 404 with `ERR_PRISM_DEVTOOLS_NOT_FOUND`. A malformed que
 - **Host and Origin gate.** Every route validates the `Host` and `Origin` headers. By default, only bound loopback addresses (`127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>`) and loopback origins are allowed, blocking DNS-rebinding attacks from browser pages against loopback inspectors. Mismatched `Host` headers return 403 `ERR_PRISM_DEVTOOLS_FORBIDDEN_HOST`, and untrusted `Origin` headers return 403 `ERR_PRISM_DEVTOOLS_FORBIDDEN_ORIGIN`. `ServeDevtoolsOptions.allowedHosts` and `allowedOrigins` override the defaults for custom network topologies; an empty list refuses every request. The gate is the host kit's `hostOriginGate` ([kit](../kit/README.md)).
 - **Tokens are refs.** `token` takes `env:NAME`, read from the environment at serve time. A literal token
   throws `ERR_PRISM_DEVTOOLS_TOKEN_LITERAL`, and an unset ref throws `ERR_PRISM_DEVTOOLS_TOKEN_UNSET`.
-- **Every route is guarded when a token is set**, the page included. A request needs `Authorization: Bearer
+- **Every route is guarded when a token is set**, the page included, except `GET /healthz` and `GET /readyz` when a `lifecycle` is passed (their bodies carry only status and the host's `ready` detail). A request needs `Authorization: Bearer
   <token>` (compared in constant time after hashing both sides) or the session cookie from a one-time login
   ([token mode](#token-mode)). The server keeps only SHA-256 digests of codes and session ids.
 - **Redacted output.** Every JSON body and every SSE event passes the agent's redactor on the way out. A

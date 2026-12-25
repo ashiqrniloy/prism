@@ -98,6 +98,7 @@ function createChannelUi(ctx: RuntimeContext, core: RuntimeCore) {
       return false;
     }
     const delivered = result.delivered;
+    ctx.counters.renderFallbacks += result.renderFallbacks ?? 0;
     const marked = await ctx.replies.mark(
       key,
       {

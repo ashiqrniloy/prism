@@ -56,7 +56,10 @@ export function mount(doc: Document): void {
   // (same-origin requests carry it); the page never holds the token.
   async function getJson(path: string, init?: RequestInit): Promise<unknown> {
     const response = await fetch(path, { credentials: "same-origin", ...init });
-    const body: unknown = await response.json().catch(() => undefined);
+    const body: unknown = await response.json().catch(() => {
+      // A non-JSON error body has no message to show; the status still reports the failure.
+      return undefined;
+    });
     if (!response.ok) throw new Error(`${response.status}: ${errorMessage(body)}`);
     return body;
   }

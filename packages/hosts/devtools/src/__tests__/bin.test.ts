@@ -1,7 +1,7 @@
 import { describe, it, test } from "bun:test";
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { install } from "@arnilo/prism/manifest";
@@ -111,6 +111,22 @@ describe("prism-devtools bin", () => {
     } finally {
       rmSync(home, { recursive: true, force: true });
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("devtools_applies_the_user_package_policy", async () => {
+    const home = tmp("policy-home");
+    const previous = process.env.PRISM_HOME;
+    process.env.PRISM_HOME = home;
+    try {
+      await install(`file:${FIXTURE}`, { scope: "user", home });
+      writeFileSync(join(home, "policy.json"), JSON.stringify({ version: 1, deny: ["@acme/*"] }));
+      const args = { root: home, model: { provider: "mock", model: "demo" }, trustProject: false, port: 0 } as const;
+      await assert.rejects(buildAgent(args), { code: "policy_denied", package: "@acme/mock-provider" });
+    } finally {
+      if (previous === undefined) delete process.env.PRISM_HOME;
+      else process.env.PRISM_HOME = previous;
+      rmSync(home, { recursive: true, force: true });
     }
   });
 

@@ -21,6 +21,11 @@ const ADAPTER_FILES = [
   "signal-wire.ts",
   "telegram.ts",
   ...readdirSync(join(SRC, "telegram")).map((file) => `telegram/${file}`),
+  ...readdirSync(join(SRC, "teams")).map((file) => `teams/${file}`),
+  ...readdirSync(join(SRC, "google-chat")).map((file) => `google-chat/${file}`),
+  "platform-http.ts",
+  ...readdirSync(join(SRC, "twilio")).map((file) => `twilio/${file}`),
+  ...readdirSync(join(SRC, "email")).map((file) => `email/${file}`),
 ];
 
 function source(file: string): string {
@@ -29,7 +34,12 @@ function source(file: string): string {
 
 function channelFiles(): string[] {
   const top = readdirSync(SRC).filter((file) => file.endsWith(".ts"));
-  return [...top, ...readdirSync(join(SRC, "telegram")).map((file) => `telegram/${file}`)];
+  return [
+    ...top,
+    ...["telegram", "teams", "twilio", "google-chat", "email"].flatMap((dir) =>
+      readdirSync(join(SRC, dir)).map((file) => `${dir}/${file}`),
+    ),
+  ];
 }
 
 describe("plan 263 Task 10 adapter kit", () => {

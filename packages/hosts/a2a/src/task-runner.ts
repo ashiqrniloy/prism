@@ -1,11 +1,22 @@
 import { randomUUID } from "node:crypto";
-import type { AgentEvent, Decision, Message, OwnershipScope, Principal, SecretRedactor } from "@arnilo/prism";
-import { pendingFromRunSuspended } from "@arnilo/prism-hosts/kit";
-import { type A2AMessage, type A2AStreamResponse, type A2ATask, type A2ATaskState, messageToA2A, pendingParts } from "./codec.js";
+import type { AgentEvent, Decision, Message, SecretRedactor } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
+import { type HostLifecycle, pendingFromRunSuspended } from "@arnilo/prism-hosts/kit";
+import {
+  type A2AArtifact,
+  type A2AMessage,
+  type A2AStreamResponse,
+  type A2ATask,
+  type A2ATaskState,
+  messageToA2A,
+  pendingParts,
+} from "./codec.js";
 import { A2AError } from "./errors.js";
 import type { ResolvedA2ALimits } from "./limits.js";
+import type { PushConfig } from "./push-config.js";
 import {
   type A2AContexts,
+  type Caller,
   type ContextEntry,
   newRecord,
   notFound,
@@ -18,24 +29,33 @@ import type { SseStream } from "./transport.js";
 const MAX_ARTIFACTS = 16;
 const MAX_STATUS_TEXT_BYTES = 2 * 1024;
 
-export interface Caller {
-  readonly principal: Principal;
-  readonly ownership: OwnershipScope | undefined;
-  readonly principalKey: string;
-}
-
 export interface TaskRunnerEnv {
   readonly limits: ResolvedA2ALimits;
   readonly contexts: A2AContexts;
   readonly tasks: TaskTable;
   readonly working: WorkingCounts;
   readonly redactor?: SecretRedactor;
+  readonly lifecycle?: HostLifecycle;
+  /** Called after each state change of a task, with the new state set. It must return at once and not throw. */
+  readonly onStateChange?: (record: TaskRecord) => void;
+}
+
+/** What follows a segment: a stream for this request, and a push config the message registers. */
+export interface TaskFollowers {
+  readonly stream?: SseStream;
+  readonly push?: PushConfig;
 }
 
 export interface TaskRunner {
-  startTask(context: ContextEntry, caller: Caller, input: Message, stream?: SseStream): Promise<TaskRecord>;
-  resumeTask(record: TaskRecord, context: ContextEntry, caller: Caller, decisions: readonly Decision[], stream?: SseStream): Promise<void>;
-  snapshot(record: TaskRecord, history?: readonly A2AMessage[]): A2ATask;
+  startTask(context: ContextEntry, caller: Caller, input: Message, followers?: TaskFollowers): Promise<TaskRecord>;
+  resumeTask(
+    record: TaskRecord,
+    context: ContextEntry,
+    caller: Caller,
+    decisions: readonly Decision[],
+    followers?: TaskFollowers,
+  ): Promise<void>;
+  snapshot(record: TaskRecord, history?: readonly A2AMessage[], includeArtifacts?: boolean): A2ATask;
   statusMessage(record: TaskRecord, parts: A2AMessage["parts"]): A2AMessage;
   history(record: TaskRecord, length: number | undefined): Promise<readonly A2AMessage[] | undefined>;
 }
@@ -44,7 +64,20 @@ export function statusMessage(record: TaskRecord, parts: A2AMessage["parts"]): A
   return { messageId: randomUUID(), role: "ROLE_AGENT", contextId: record.contextId, taskId: record.id, parts };
 }
 
-export function snapshot(record: TaskRecord, history?: readonly A2AMessage[]): A2ATask {
+/** The closed artifacts, then the one still being written with its text so far. */
+function artifactsOf(record: TaskRecord): A2AArtifact[] {
+  const artifacts = record.artifacts.map((artifact) => ({ ...artifact }));
+  const open = record.current;
+  if (open && open.text.length > 0) artifacts.push(responseArtifact(open.artifactId, open.text));
+  return artifacts;
+}
+
+function responseArtifact(artifactId: string, text: string): A2AArtifact {
+  return { artifactId, name: "response", parts: [{ text }] };
+}
+
+export function snapshot(record: TaskRecord, history?: readonly A2AMessage[], includeArtifacts = true): A2ATask {
+  const artifacts = includeArtifacts ? artifactsOf(record) : [];
   return {
     id: record.id,
     contextId: record.contextId,
@@ -53,7 +86,7 @@ export function snapshot(record: TaskRecord, history?: readonly A2AMessage[]): A
       ...(record.statusMessage ? { message: record.statusMessage } : {}),
       timestamp: record.timestamp,
     },
-    ...(record.artifacts.length > 0 ? { artifacts: record.artifacts.map((artifact) => ({ ...artifact })) } : {}),
+    ...(artifacts.length > 0 ? { artifacts } : {}),
     ...(history ? { history } : {}),
   };
 }
@@ -77,28 +110,12 @@ function statusFrame(record: TaskRecord): A2AStreamResponse {
   };
 }
 
-function setState(record: TaskRecord, state: A2ATaskState, message?: A2AMessage): void {
-  record.state = state;
-  record.statusMessage = message;
-  record.timestamp = new Date().toISOString();
-}
-
 function closeArtifact(record: TaskRecord): void {
   const current = record.current;
   record.current = undefined;
   if (!current || current.text.length === 0) return;
-  record.artifacts.push({ artifactId: current.artifactId, name: "response", parts: [{ text: current.text }] });
+  record.artifacts.push(responseArtifact(current.artifactId, current.text));
   if (record.artifacts.length > MAX_ARTIFACTS) record.artifacts.splice(0, record.artifacts.length - MAX_ARTIFACTS);
-}
-
-function finish(record: TaskRecord, state: A2ATaskState, message?: A2AMessage): void {
-  if (record.state !== "TASK_STATE_WORKING") return;
-  if (record.current) closeArtifact(record);
-  setState(record, state, message);
-  const settle = record.settle;
-  record.settle = undefined;
-  emit(record, statusFrame(record), true);
-  settle?.();
 }
 
 /** Reads events until `run.started`, so a run that cannot start is a JSON-RPC error, not a task. */
@@ -126,6 +143,23 @@ export function createTaskRunner(env: TaskRunnerEnv): TaskRunner {
   const { limits, contexts, tasks, working } = env;
   const redact = (text: string): string => boundedText(env.redactor ? env.redactor.redact(text) : text, MAX_STATUS_TEXT_BYTES);
 
+  function setState(record: TaskRecord, state: A2ATaskState, message?: A2AMessage): void {
+    record.state = state;
+    record.statusMessage = message;
+    record.timestamp = new Date().toISOString();
+    env.onStateChange?.(record);
+  }
+
+  function finish(record: TaskRecord, state: A2ATaskState, message?: A2AMessage): void {
+    if (record.state !== "TASK_STATE_WORKING") return;
+    if (record.current) closeArtifact(record);
+    setState(record, state, message);
+    const settle = record.settle;
+    record.settle = undefined;
+    emit(record, statusFrame(record), true);
+    settle?.();
+  }
+
   function appendText(record: TaskRecord, text: string): void {
     if (text.length === 0) return;
     const append = record.current !== undefined;
@@ -135,7 +169,7 @@ export function createTaskRunner(env: TaskRunnerEnv): TaskRunner {
       artifactUpdate: {
         taskId: record.id,
         contextId: record.contextId,
-        artifact: { artifactId: record.current.artifactId, name: "response", parts: [{ text }] },
+        artifact: responseArtifact(record.current.artifactId, text),
         append,
       },
     });
@@ -190,7 +224,7 @@ export function createTaskRunner(env: TaskRunnerEnv): TaskRunner {
         finish(record, record.cancelRequested ? "TASK_STATE_CANCELED" : "TASK_STATE_FAILED");
       }
       release();
-      await iterator.return?.().catch(() => {});
+      await iterator.return?.().catch(ignore("the event iterator may already be finished"));
     }
   }
 
@@ -234,6 +268,18 @@ export function createTaskRunner(env: TaskRunnerEnv): TaskRunner {
     stream.listener({ task: snapshot(record) }, false);
   }
 
+  function requireAdmission(): void {
+    if (env.lifecycle && !env.lifecycle.admit()) {
+      throw new A2AError("overloaded", "The A2A server is draining", 503);
+    }
+  }
+
+  function trackTask(record: TaskRecord, controller: AbortController): void {
+    env.lifecycle?.track(record.segment, () =>
+      controller.abort(Object.assign(new Error("host draining"), { code: "host_draining", name: "HostDrainingError" })),
+    );
+  }
+
   function runOptions(caller: Caller, controller: AbortController) {
     return {
       ...(caller.ownership ? { ownership: caller.ownership } : {}),
@@ -245,7 +291,8 @@ export function createTaskRunner(env: TaskRunnerEnv): TaskRunner {
     };
   }
 
-  async function startTask(context: ContextEntry, caller: Caller, input: Message, stream?: SseStream): Promise<TaskRecord> {
+  async function startTask(context: ContextEntry, caller: Caller, input: Message, followers: TaskFollowers = {}): Promise<TaskRecord> {
+    requireAdmission();
     reserve(caller.principalKey, context);
     const controller = new AbortController();
     let iterator: AsyncIterator<AgentEvent>;
@@ -257,17 +304,19 @@ export function createTaskRunner(env: TaskRunnerEnv): TaskRunner {
       unreserve(caller.principalKey, context);
       throw error;
     }
-    const record = newRecord(context.id, runId, caller.principalKey, "TASK_STATE_WORKING");
+    const record = newRecord(context.id, runId, caller, "TASK_STATE_WORKING");
     try {
       tasks.register(record);
     } catch (error) {
       context.session.abort("A2A registry full");
       unreserve(caller.principalKey, context);
-      await iterator.return?.().catch(() => {});
+      await iterator.return?.().catch(ignore("the event iterator may already be finished; the registry error is rethrown"));
       throw error;
     }
     const release = arm(record, controller, context);
-    follow(record, stream);
+    trackTask(record, controller);
+    if (followers.push) record.pushConfigs.set(followers.push.id, followers.push);
+    follow(record, followers.stream);
     void pump(record, iterator, release);
     return record;
   }
@@ -277,8 +326,9 @@ export function createTaskRunner(env: TaskRunnerEnv): TaskRunner {
     context: ContextEntry,
     caller: Caller,
     decisions: readonly Decision[],
-    stream?: SseStream,
+    followers: TaskFollowers = {},
   ): Promise<void> {
+    requireAdmission();
     const known = new Set(record.pending.map((decision) => decision.approvalId));
     if (decisions.some((decision) => !known.has(decision.approvalId))) {
       throw new A2AError("invalidParams", "Decisions do not match the pending task");
@@ -295,9 +345,11 @@ export function createTaskRunner(env: TaskRunnerEnv): TaskRunner {
       throw error;
     }
     const release = arm(record, controller, context);
+    trackTask(record, controller);
     record.pending = [];
+    if (followers.push) record.pushConfigs.set(followers.push.id, followers.push);
     setState(record, "TASK_STATE_WORKING");
-    follow(record, stream);
+    follow(record, followers.stream);
     emit(record, statusFrame(record));
     void pump(record, iterator, release);
   }

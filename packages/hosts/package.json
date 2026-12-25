@@ -6,15 +6,22 @@
   "exports": {
     "./a2a": "./a2a/src/index.ts",
     "./mcp-server": "./mcp-server/src/index.ts",
+    "./reducer": "./reducer/src/index.ts",
     "./acp": "./acp/src/index.ts",
     "./ag-ui": "./ag-ui/src/index.ts",
     "./ag-ui/renderer": "./ag-ui/src/renderer/index.ts",
+    "./ag-ui/widget": "./ag-ui/src/widget/index.ts",
     "./channels": "./channels/src/index.ts",
     "./channels/telegram": "./channels/src/telegram.ts",
     "./channels/signal": "./channels/src/signal.ts",
     "./channels/slack": "./channels/src/slack.ts",
     "./channels/discord": "./channels/src/discord.ts",
+    "./channels/teams": "./channels/src/teams/index.ts",
+    "./channels/google-chat": "./channels/src/google-chat/index.ts",
+    "./channels/twilio": "./channels/src/twilio/index.ts",
+    "./channels/email": "./channels/src/email/index.ts",
     "./evals": "./evals/src/index.ts",
+    "./openai": "./openai/src/index.ts",
     "./devtools": "./devtools/src/index.ts",
     "./remote": "./remote/src/index.ts",
     "./remote/testing": "./remote/src/testing.ts",
@@ -22,7 +29,8 @@
     "./host-builder": "./host-builder/src/index.ts",
     "./driver-process": "./driver-process/src/index.ts",
     "./driver-process/testing": "./driver-process/src/testing.ts",
-    "./kit": "./kit/src/index.ts"
+    "./kit": "./kit/src/index.ts",
+    "./cli": "./cli/src/index.ts"
   },
   "files": [
     "a2a/src",
@@ -47,6 +55,12 @@
     "!devtools/src/**/__tests__",
     "devtools/bin",
     "devtools/README.md",
+    "openai/src",
+    "!openai/src/**/__tests__",
+    "openai/README.md",
+    "reducer/src",
+    "!reducer/src/**/__tests__",
+    "reducer/README.md",
     "remote/src",
     "!remote/src/**/__tests__",
     "remote/README.md",
@@ -65,13 +79,16 @@
     "kit/src",
     "!kit/src/**/__tests__",
     "kit/README.md",
+    "cli/src",
+    "!cli/src/**/__tests__",
+    "cli/README.md",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"
   ],
   "scripts": {
     "prepack": "bun ../../scripts/host-builder-index.mjs --sources-only",
-    "test": "bun ../../scripts/host-builder-index.mjs --sources-only && bun ../../scripts/with-build-lock.mjs --shared bun test --parallel=4 --timeout=0 a2a/src mcp-server/src acp/src ag-ui/src channels/src evals/src devtools/src remote/src headless/src host-builder/src driver-process/src kit/src --path-ignore-patterns=channels/src/__tests__/postgres.integration.test.ts",
+    "test": "bun ../../scripts/host-builder-index.mjs --sources-only && bun ../../scripts/with-build-lock.mjs --shared bun test --parallel=4 --timeout=0 a2a/src mcp-server/src openai/src reducer/src acp/src ag-ui/src channels/src evals/src devtools/src remote/src headless/src host-builder/src driver-process/src kit/src cli/src --path-ignore-patterns=channels/src/__tests__/postgres.integration.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:postgres": "bun ../../scripts/require-postgres-url.mjs && bun ../../scripts/with-build-lock.mjs --shared bun test --timeout=0 channels/src/__tests__/postgres.integration.test.ts",
     "pack:dry-run": "bun pm pack --dry-run"
@@ -124,7 +141,8 @@
     "prism-host-builder": "./host-builder/bin/prism-host-builder.ts"
   },
   "dependencies": {
-    "@arnilo/prism-extensions": "^0.15.0"
+    "@arnilo/prism-extensions": "^0.15.0",
+    "postal-mime": "4.3.0"
   },
   "peerDependenciesMeta": {
     "@agentclientprotocol/sdk": {

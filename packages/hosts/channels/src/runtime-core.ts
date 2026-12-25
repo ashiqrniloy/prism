@@ -11,6 +11,7 @@ import {
   TRUNCATION_MARKER,
   type Turn,
 } from "./runtime-types.js";
+import { SHARED_THREAD_ACTOR } from "./shared-thread.js";
 import {
   CHANNEL_JOURNAL_NAMESPACES,
   type ChannelBindingKeyInput,
@@ -33,13 +34,9 @@ import type {
   ChannelUnsupportedReason,
 } from "./types.js";
 export function createRuntimeCore(ctx: RuntimeContext) {
-  const { counters, inflight, journal, leaseOwnerId, limits, options, redactor, routes, seenEvents, slotWaiters } = ctx;
+  const { counters, inflight, journal, leaseOwnerId, limits, options, redactor, routes, seenEvents, slotWaiters, threads } = ctx;
   function key(parts: readonly (string | undefined)[]): string {
     return parts.map((part) => part ?? "").join("\u0000");
-  }
-
-  function actorKey(event: ChannelInboundEvent): string {
-    return key([event.connectionId, event.externalConversationId, event.threadId, event.externalActorId]);
   }
 
   function nowIso(): string {
@@ -84,6 +81,8 @@ export function createRuntimeCore(ctx: RuntimeContext) {
       if (typeof value !== "string" || value.length === 0) return false;
     }
     if (typeof event.text !== "string") return false;
+    // The shared-thread marker names a binding, never a sender.
+    if (event.externalActorId === SHARED_THREAD_ACTOR) return false;
     if (
       event.approval !== undefined &&
       (typeof event.approval.token !== "string" ||
@@ -147,6 +146,7 @@ export function createRuntimeCore(ctx: RuntimeContext) {
       receivedAt: event.receivedAt ?? new Date().toISOString(),
       ...(event.claims === undefined ? {} : { claims: event.claims }),
     };
+    ctx.audit?.note(event, action);
     // Plan 248 Task 1: no authorizer means no admission. The runtime never fabricates an identity.
     if (typeof options.authorize !== "function") return denial("no_authorizer");
     let result: ChannelAuthorization | false | undefined;
@@ -156,6 +156,7 @@ export function createRuntimeCore(ctx: RuntimeContext) {
       return denial("authorization_failed");
     }
     if (!result || result.identity === undefined) return denial("rejected");
+    ctx.audit?.note(event, action, result.identity.principal);
     if (!identityActive(result.identity)) return denial("revoked");
     if (typeof result.grantRevision !== "string" || result.grantRevision.length === 0) return denial("rejected");
     return result;
@@ -189,8 +190,8 @@ export function createRuntimeCore(ctx: RuntimeContext) {
     return pending;
   }
 
-  function ensureRoute(event: ChannelInboundEvent, alias: string = "default"): RouteState | undefined {
-    const routeKey = actorKey(event);
+  function ensureRoute(event: ChannelInboundEvent, ownership: OwnershipScope, alias: string = "default"): RouteState | undefined {
+    const routeKey = threads.routeKeyOf(event, ownership);
     const existing = routes.get(routeKey);
     if (existing) {
       // Map order is the LRU order: a used route moves to the most-recent end.
@@ -202,7 +203,7 @@ export function createRuntimeCore(ctx: RuntimeContext) {
     const created: RouteState = {
       connectionId: event.connectionId,
       externalConversationId: event.externalConversationId,
-      externalActorId: event.externalActorId,
+      externalActorId: threads.routeActorOf(event),
       ...(event.threadId === undefined ? {} : { threadId: event.threadId }),
       alias,
       generation: 0,
@@ -326,6 +327,7 @@ export function createRuntimeCore(ctx: RuntimeContext) {
       inflight.delete(task);
     };
     task.then(remove, remove);
+    ctx.lifecycle?.track(task, () => ctx.abortForDrain());
   }
 
   // ── durable journal helpers ────────────────────────────────────────────────
@@ -352,6 +354,8 @@ export function createRuntimeCore(ctx: RuntimeContext) {
           return "unavailable";
         }
       }
+      // Two senders of a shared thread can hydrate at once: the first to finish wins, a later read may be stale.
+      if (route.hydrated) return "ok";
       route.sessionId = stored.record.sessionId;
       route.leafId = stored.record.leafId;
       route.generation = stored.record.generation;
@@ -483,7 +487,7 @@ export function createRuntimeCore(ctx: RuntimeContext) {
   async function ensureLease(route: RouteState, ownership: OwnershipScope): Promise<"ok" | "lost"> {
     if (options.leases === undefined) return "ok";
     const keyInput = bindingKeyFor(route, ownership);
-    const key = `${CHANNEL_JOURNAL_NAMESPACES.binding}:${keyInput.connectionId}:${keyInput.externalConversationId}:${keyInput.externalActorId}:${keyInput.agentAlias}`;
+    const key = `${CHANNEL_JOURNAL_NAMESPACES.binding}:${keyInput.connectionId}:${keyInput.externalConversationId}:${keyInput.threadId ?? "-"}:${keyInput.externalActorId}:${keyInput.agentAlias}`;
     const now = Date.now();
     const current = route.lease;
     if (current !== undefined && current.expiresAt - now > limits.leaseTtlMs / 3) return "ok";
@@ -594,7 +598,6 @@ export function createRuntimeCore(ctx: RuntimeContext) {
 
   return {
     key,
-    actorKey,
     nowIso,
     boundText,
     redact,

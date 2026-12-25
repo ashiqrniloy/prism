@@ -76,7 +76,8 @@ async function setup() {
     targets: Record<string, SchedulerTarget> = { job: { kind: "agent", agent, input: "run" } },
     onError: (error: unknown, context: SchedulerErrorContext) => void = (error, context) => errors.push([error, context]),
     maxConcurrentFirings = 1,
-  ) => createScheduler({ checkpoints, ownership: {}, clock: time.clock, targets, limits: { maxConcurrentFirings }, onError });
+  ) =>
+    createScheduler({ checkpoints, leases: false, ownership: {}, clock: time.clock, targets, limits: { maxConcurrentFirings }, onError });
   return { agent, real, control, errors, checkpoints, make, ...time };
 }
 

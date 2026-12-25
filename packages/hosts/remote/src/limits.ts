@@ -14,6 +14,10 @@ export const REMOTE_LIMITS = {
   idleSessionMs: 900_000,
   /** Handles one principal may hold; at the cap the least recently used idle one is closed, else `sessions.open` fails `overloaded`. */
   maxSessionsPerPrincipal: 32,
+  /** Runs, resumes and continues one principal may have active at once; beyond it they answer `busy`. */
+  maxActiveRunsPerPrincipal: 4,
+  /** How long before a connection's credential expires the server sends `reauth_required` (half the lifetime when it is shorter). */
+  reauthNoticeMs: 30_000,
 } as const;
 
 /** Smallest `maxFrameBytes` a side may set or announce. */

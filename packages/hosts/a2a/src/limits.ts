@@ -1,6 +1,6 @@
 import { A2AConfigError } from "./errors.js";
 
-/** Defaults. The host sets each (`limits`); its value is the cap (plan 239 Task 5). Starting point: 0.12's caps. */
+/** Defaults. The host sets each (`limits`); its value is the cap. Starting point: 0.12's caps. */
 export const A2A_LIMITS = {
   /** Bytes of one JSON-RPC request body. */
   maxRequestBytes: 64 * 1024,
@@ -12,15 +12,15 @@ export const A2A_LIMITS = {
   maxStreamEvents: 10_000,
   /** Wall-clock length of one SSE response; the task keeps running and can be resubscribed. */
   maxStreamMs: 120_000,
-  /** Idle milliseconds before a served SSE response sends a keep-alive comment (plan 262 Task 2). */
+  /** Idle milliseconds before a served SSE response sends a keep-alive comment. */
   keepAliveMs: 15_000,
-  /** Bytes of one SSE frame `connectA2A` accepts; a larger frame fails `a2a_transport` (plan 262 Task 2). */
+  /** Bytes of one SSE frame `connectA2A` accepts; a larger frame fails `a2a_transport`. */
   maxFrameBytes: 1024 * 1024,
   /** Wall-clock length of one task segment (a run or a resume); past it the run is aborted and the task fails. */
   taskTimeoutMs: 120_000,
   /** `TASK_STATE_WORKING` tasks one principal may hold at once. */
   maxConcurrentTasks: 16,
-  /** SSE responses (`SendStreamingMessage`, `SubscribeToTask`) following one task at once; past it 429 (plan 262 Task 9). */
+  /** SSE responses (`SendStreamingMessage`, `SubscribeToTask`) following one task at once; past it 429. */
   maxSubscribersPerTask: 8,
   /** Tasks the in-process registry keeps; a new task evicts the same principal's oldest settled one, never another's. */
   maxTasks: 1_024,
@@ -30,6 +30,18 @@ export const A2A_LIMITS = {
   maxParts: 32,
   /** Messages a `GetTask` `historyLength` may return. */
   maxHistory: 100,
+  /** Push notification configs one task may hold. */
+  maxPushConfigsPerTask: 8,
+  /** Push requests in flight at once, over all tasks. Above 1, one principal holds at most all but one of them. */
+  maxConcurrentPushes: 16,
+  /** Notifications of one principal's tasks waiting to be sent or sent again; past it a new one is dropped and logged. */
+  maxQueuedPushes: 256,
+  /** Attempts per push notification. */
+  pushMaxAttempts: 3,
+  /** Milliseconds one push attempt may take. */
+  pushTimeoutMs: 10_000,
+  /** Milliseconds before the second push attempt; the wait doubles for each later one. */
+  pushRetryDelayMs: 500,
 } as const;
 
 export type A2ALimitName = keyof typeof A2A_LIMITS;

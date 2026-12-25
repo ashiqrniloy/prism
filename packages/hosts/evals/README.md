@@ -24,7 +24,8 @@ const baseline = await experimentStore.latest({ ...ownership, datasetId: dataset
 ```
 
 `runExperiment` awaits **one summary write per completed experiment**, including failed or aborted
-experiments that produce a report. Store failures reject the call. `toExperimentReportRecord(report,
+experiments that produce a report (with `checkpoints`, only the final report; see
+[Resuming an experiment](#resuming-an-experiment)). Store failures reject the call. `toExperimentReportRecord(report,
 ownership?)` builds the same immutable summary: dataset identity/hash, manifest, aggregate statistics,
 and per-item scorer means over scored records. It excludes item input/output, reasons, trial content,
 and record metadata. Summaries exceeding **1 MiB** throw `ERR_PRISM_EVAL_REPORT_BOUNDS`.
@@ -170,6 +171,16 @@ validateReleaseEvalManifest({ ...manifest, datasetContentHash: dataset.contentHa
 
 `split` is `dev`, `test`, or `heldout`; `runExperiment.split` accepts one or an array. Without a filter all items are selected, including unassigned items. An explicit filter omits unassigned items. Any selected heldout item requires `allowHeldout: true` before any agent runs; otherwise `EvalDatasetError` has code `ERR_PRISM_EVAL_HELDOUT`. Keep heldout results away from prompt tuning; the opt-in controls execution, not access to dataset content. `defineDataset` rejects the same input in `dev` and in `heldout` under two ids (`EvalDatasetError`, naming both ids and splits): inputs compare by canonical JSON hash, so key order does not matter. An item's `metadata.injection` (the attack `createInjectionDataset` adds) joins its input in the hash, so one task crossed with two attacks may sit in both splits; other metadata does not. The same input twice in one split, or in `test`, is allowed.
 
+**Near duplicates.** `leakCheck` also refuses two items in different splits (`dev`, `test`, `heldout`) whose inputs are nearly the same, with `ERR_PRISM_EVAL_SPLIT_LEAK`. The error names both ids and never the text. The check is off by default and covers only items with a `split`.
+
+```ts
+defineDataset({ id: "support", items, leakCheck: { nearDuplicate: {} } }); // { threshold: 0.7, shingleSize: 3 }
+```
+
+Similarity is the Jaccard index of word shingles. Case, punctuation, and whitespace are ignored, and object keys are not compared. Math and currency signs, a minus or percent sign on a number, and operators in sums or code count as words, so `12 + 7` and `12 - 7` differ; `a-b` and `a/b` without spaces do not. One changed word in a text of n words, at any position, gives about `(n-1)/(n+5)`: 0.6 at 10 words, 0.7 at 15, 0.83 at 30. So a one-word edit in a text under 15 words passes; lower `threshold` to catch it, at the price of refusing short questions that share a sentence frame. Longer questions from one template can be refused at the default: put them in one split, or raise `threshold`. Injection items leak only when both the task and the attack payload are near duplicates; the attack's id, carrier, and goal do not count. A pair exactly at the threshold is missed with a chance below 0.1%.
+
+The check runs synchronously. 10,000 items of 30 words take under 2 seconds of CPU. When most items share a long frame, every cross-split pair is compared, and the time grows with the square of the item count: 5,000 items of 380 words, 300 of them shared, take over 10 seconds, and 10,000 take a minute or more.
+
 Items may have up to 16 tags of at most 64 characters each, and `label: { source, adjudicated?, by? }`, where source is `human`, `model`, `curated`, or `synthetic`. `aggregate.byTag[tag].scorers` repeats the full per-scorer statistics for that tag; duplicate tags count an item once and untagged items contribute only to the overall aggregate. `compareExperiments(a, b, { byTag: true })` returns per-tag comparisons and applies BH correction across all tag/scorer tests, separately from the overall scorer family. Tags with fewer than two paired items are omitted. Comparisons reject different dataset content hashes, including when only one report carries a hash; external score-only reports with neither hash retain their existing behavior.
 
 Reports record `datasetContentHash` and the requested `split`. `validateEvalManifest` still accepts the two revision fields; `validateReleaseEvalManifest(manifest, report?)` additionally requires a valid `datasetContentHash` and, with a report, an exact hash match. Rubric hashes share the sorted-key canonical JSON helper; hashes created before this change must be regenerated.
@@ -258,7 +269,7 @@ await runExperiment({ agent, dataset, scorers, scorerConcurrency: 4 });
 
 Each trial opens one session and closes it when the trial settles, failures and timeouts included, so a long experiment on one `Agent` leaves no open sessions behind. `runScenario` closes its session the same way. When `agent` is a factory, each agent it returns is disposed after the trial's session closes. A factory that hands out agents the host built once (for example, picking one of two shared workers per item) sets `disposeFactoryAgents: false` and disposes them itself.
 
-`itemTimeoutMs` (default: none) is a per-item deadline across all of the item's trials, counted from when a worker picks the item up. Past it the trial signal aborts: the in-flight trial ends even when the run ignores its signal, its session is closed, it records `status: "failed"` with `reason: "item_timeout"` and its scorers are recorded as `skipped` with reason `item_timeout`, later trials of the item record the same without starting, and the item's `error.code` is `ERR_PRISM_EVAL_ITEM_TIMEOUT`. A timed-out item makes the experiment `failed`, so `assertEvaluationThreshold` fails it unless `allowIncomplete` is set. Resuming an interrupted experiment is not supported.
+`itemTimeoutMs` (default: none) is a per-item deadline across all of the item's trials, counted from when a worker picks the item up. Past it the trial signal aborts: the in-flight trial ends even when the run ignores its signal, its session is closed, it records `status: "failed"` with `reason: "item_timeout"` and its scorers are recorded as `skipped` with reason `item_timeout`, later trials of the item record the same without starting, and the item's `error.code` is `ERR_PRISM_EVAL_ITEM_TIMEOUT`. A timed-out item makes the experiment `failed`, so `assertEvaluationThreshold` fails it unless `allowIncomplete` is set. See [Resuming an experiment](#resuming-an-experiment) for how a saved timeout is treated.
 
 ```ts
 await runExperiment({ agent, dataset, scorers, trials: 5, itemTimeoutMs: 300_000 });
@@ -280,13 +291,31 @@ assertEvaluationThreshold(report, { minimumPassHatK: { task_success: { k: 4, min
 - Aborting keeps the work that finished: finished items retain their results and evaluations, unstarted items carry the abort reason, `status` is `aborted`, and `aggregate` counts only the finished items.
 - `hooks` and `slots` are passed to an agent factory exactly as `runScenario` does; combining them with an `Agent` instance throws `ERR_PRISM_EVAL_EXPERIMENT`.
 
+### Resuming an experiment
+
+With `checkpoints` and an explicit `experimentId`, every finished trial is saved. Run the same call again after a crash or an abort: only the missing trials run, and the report covers all items.
+
+```ts
+await runExperiment({ agent, dataset, scorers, experimentId: "nightly-2026-12-05", checkpoints, itemTimeoutMs: 300_000 });
+```
+
+`checkpoints` is the `checkpoints` service of the SQLite or Postgres store, or `createMemoryCheckpointStore()` from `@arnilo/prism-extensions/workflows` within one process. Without the option nothing is saved.
+
+- **Finished** means scored, failed, timed out, or aborted by the agent itself. These trials are not retried; use a new `experimentId` to retry them. Trials cut short by the experiment's `signal` run again. After a saved timeout the item's later trials stay timed out; any other resumed item gets a fresh `itemTimeoutMs`.
+- **What must match:** dataset id and content hash, scorer ids and which of them are invariants, `sampling` (rates, seed, and whether `strata` and `always` are set), trial count, seed, and manifest. Otherwise the run fails with `ERR_PRISM_EVAL_RESUME_MISMATCH`, naming the field, before any model call. Other changes are not detected: the code of a scorer, of `strata`, `always`, or `toEnvironment`, or the agent. A new `passThreshold` applies to the saved scores.
+- **What is stored:** status, usage counts, duration, evaluation records (with judge reasons), and errors. Reasons and errors are redacted with the configured `redactor`/`secrets`; a reason can still quote an answer. No transcript is stored, so a loaded item's `result.text` and `result.messages` are empty. Rows are scoped to the run's ownership.
+- **Reports:** `experimentStore` gets one report, once every trial is finished; an aborted run, or a run with an item that failed to save, is not appended. A stored report is final. Running its `experimentId` again returns the same report without a model call; a run that would give another one, such as another `split` or `passThreshold`, or a run after its checkpoints were deleted, fails with `ERR_PRISM_EVAL_RESUME_MISMATCH`. Report ids are unique across owners: when another owner holds the id, or the store cannot be reached at the end, the run ends with `ERR_PRISM_EVAL_STORE_FAILURE`. The trials stay saved, so the same call without `experimentStore` returns the report. Put the tenant in the `experimentId` when tenants share a store.
+- **Callbacks:** `onItem` is called at most once per item. The trials are saved before it runs, so an item whose `onItem` threw, or whose process stopped just before it, is loaded whole on the next run and not delivered. A custom `random` stream is not replayed; use `seed`.
+- **Failures:** a trial that cannot be saved fails its item. Two processes running one experiment at once conflict on the second save of a trial, which fails that item. Evaluation records reach `store` before the checkpoint, so a crash between the two appends that trial's records again.
+- **Cost and cleanup:** one write per trial, plus one paged read at the start. Rows stay after the run; delete them by key prefix `<encoded experimentId>/` in namespace `prism.eval`. The memory store silently drops its oldest rows past 10,000 (those trials run again) and refuses a value over 1 MiB.
+
 ## Usage, cost, and latency
 
 Every `runExperiment` item has `trials: [{ usage?, durationMs?, status, costComplete }]`, including single-trial experiments. `usage` preserves `RunResult.usage`; `result` still holds the last available run. Duration measures only `session.run` with a monotonic clock, including thrown/aborted runs, and excludes agent creation, input conversion, scoring, and timeline drain. Unstarted trials carry `status: "aborted"`, no duration/usage, and `costComplete: false`.
 
 `aggregate.cost` sums observed `inputTokens`, `outputTokens`, `totalTokens`, `cacheReadTokens`, and `cacheWriteTokens`. Absent counts stay absent; available counts can be partial, and `estimated: true` propagates if any trial used estimates. `meanPerItem` divides these totals by the dataset item count, including all trials per item. `meanPerItem.durationMs` likewise divides summed measured run time by item count; it is work per item, not concurrent experiment wall time. `durationMs: { p50, p95 }` uses nearest-rank percentiles over measured trial times and is absent if no run was timed.
 
-Billing is stricter: `cost` (and its per-item mean) is present only when **every** trial has finite, nonnegative, non-estimated cost, every provider attempt has complete pricing evidence, and all currencies match. Missing currency matches only another missing currency; no conversion or currency assumption is made. The collector observes turn and terminal run events even with timeline off, using constant accounting state and making no extra provider calls. Unpriced turns, missing/truncated evidence, mixed currencies, unstarted trials, and empty runs leave the total absent and `costComplete: false`. A trial's raw `usage.cost` can be partial; inspect its `costComplete` before treating it as a bill. Scorer/judge calls and agent setup costs are outside agent-run accounting.
+Billing is stricter: `cost` (and its per-item mean) is present only when **every** trial has finite, nonnegative, non-estimated cost, every provider attempt that was sent has complete pricing evidence, and all currencies match. Missing currency matches only another missing currency; no conversion or currency assumption is made. The collector observes turn and terminal run events even with timeline off, using constant accounting state and making no extra provider calls. Unpriced turns, missing/truncated evidence, mixed currencies, unstarted trials, and empty runs leave the total absent and `costComplete: false`. A trial's raw `usage.cost` can be partial; inspect its `costComplete` before treating it as a bill. Model and decision calls that a package makes inside the run (`model.call` events) count as evidence too: one without a price makes the trial incomplete, also when it failed or was stopped before its provider reported usage. Spend of child sessions (`chargeTo`) is in `usage`, but an unpriced child call is not detected. Scorer/judge calls and agent setup costs are outside agent-run accounting.
 
 ```ts
 import { paretoFrontier } from "@arnilo/prism-hosts/evals";
@@ -395,6 +424,7 @@ const { dataset: next, added, skipped } = await datasetFromRuns({ runIds: ["run_
 
 - Idempotent by run id: every candidate is checked against the existing item ids before any trace is read, so a repeat sweep costs one `Set` lookup per run. A custom `toItem` id that collides with an existing item is caught after mapping and skipped the same way, so one pass cannot add a duplicate either.
 - New items carry `label.source: "human"` when feedback metadata supplied `expected`, otherwise `"curated"`; existing labels, dataset metadata, and canary are preserved.
+- A draft from `toItem` may set `split`; without one the item stays unassigned. `leakCheck` is passed to `defineDataset` for the new version, and a leak refuses the whole call.
 - Datasets are immutable versions; an existing item is never replaced — a changed label is a new item id or a new version, the host's choice.
 - When every candidate skips, the input dataset object and its `version` come back unchanged (`added: 0`).
 - Bare `runIds` are located by one owner-scoped read of each run's own event rows (`queryEvents({ runId, limit: 1 })`, run concurrently up to `concurrency`), never by scanning the run ledger, so a store of any size works and only the named runs are read. A run with no event rows skips as `missing run`.
@@ -403,7 +433,96 @@ const { dataset: next, added, skipped } = await datasetFromRuns({ runIds: ["run_
 
 ## Thresholds and reports
 
-`assertEvaluationThreshold(report, thresholds)` throws `EvalError` `ERR_PRISM_EVAL_THRESHOLD` unless every requested gate holds: `minimumMacroMean`, `maximumFailures`, `minimumByScorer`, `minimumPassHatK`, `minimumLowerBound`, `maximumRegression`, `minimumCandidateWins`, `requireInvariants` (which also fails when no invariant scorer ran at all), `maximumFailedItems` and `minimumScoredItems`. For an experiment report it also fails unless `report.status` is `succeeded` (opt out with `allowIncomplete: true`), and when more items than `maximumFailedItems` (default `0`) have no run result. `serializeEvaluationReport` writes the stable JSON form for a CI artifact.
+`assertEvaluationThreshold(report, thresholds)` throws `EvalError` `ERR_PRISM_EVAL_THRESHOLD` unless every requested gate holds. A gate without the evidence it needs fails, with two exceptions that are not checked: `minimumScoredItems` on a comparison report, and a `calibrations` entry whose scorer has no record in the report, so check the scorer id.
+
+| Threshold | Fails when |
+| --- | --- |
+| always, for an experiment report | `status` is not `succeeded` (opt out with `allowIncomplete: true`), or a hard invariant failed |
+| `maximumFailures` (default `0`) | more evaluation records failed |
+| `maximumFailedItems` (default `0`) | more items have no run result |
+| `minimumScoredItems` | fewer items have a scored record |
+| `minimumMacroMean`, `minimumByScorer` | the mean is lower or absent |
+| `minimumPassHatK` | the `pass^k` estimate is lower or absent |
+| `minimumLowerBound` | the scorer's `ci95.low` is lower or absent |
+| `maximumRegression: { baseline, delta, alpha, scorers }` | a significant drop against the baseline is larger than `delta`, or the reports cannot be paired, such as an item without a score |
+| `calibrations` | the judge's kappa or its labeled sample is too small |
+| `minimumCandidateWins` | a comparison candidate has fewer wins |
+| `requireInvariants` | no invariant scorer ran |
+| `maximumCostPerItem: { amount, currency }` | the mean cost per item, over all of its trials, is higher |
+| `maximumTotalCost: { amount, currency }` | the cost of the whole experiment is higher |
+| `maximumP95DurationMs` | the p95 run time of one trial, scoring excluded, is higher |
+| `maximumCostRegression: { baseline, ratio }` | the cost per item is higher than the baseline's times `ratio` (`1.1` allows 10% more) |
+
+The cost gates also fail when the cost is incomplete or in another currency, and all four cost and latency gates fail when nothing was measured or the report is a comparison. `maximumCostRegression` needs a baseline with the same dataset hash, item ids, and trial count.
+
+```ts
+assertEvaluationThreshold(report, { maximumCostPerItem: { amount: 0.02, currency: "USD" }, maximumP95DurationMs: 30_000 });
+```
+
+`thresholdResult(report, thresholds)` runs the same checks and returns them as data: `{ passed, gates: [{ gate, passed, message? }] }`. A gate that was not checked is not listed. An invalid threshold value still throws. `serializeEvaluationReport` writes the whole report as stable JSON, transcripts included.
+
+## Reports in CI
+
+Compare each run with a committed baseline, and publish the result where the CI system reads it:
+
+```ts
+const report = await runExperiment({ agent, dataset, scorers });
+const baseline = await readBaseline("evals/baseline.json", { datasetContentHash: report.datasetContentHash });
+const { passed, gates } = thresholdResult(report, {
+  maximumRegression: { baseline, delta: 0.02 },
+  maximumCostRegression: { baseline, ratio: 1.1 },
+});
+await writeFile("eval.junit.xml", formatEvaluationReport(report, "junit"));
+await writeFile("eval.md", formatEvaluationReport(report, "markdown", { gates }));
+if (!passed) process.exitCode = 1;
+```
+
+A failed gate does not appear in the JUnit file, so check `passed` as well. `examples/evals-ci.ts` runs this recipe with a mock provider.
+
+| Format | Content |
+| --- | --- |
+| `junit` | One suite per scorer, one test case per item; messages start with the scorer id. The item's run time is in the first suite only, so totals are right. `<failure>`: the item's mean score is below the scorer's pass threshold. `<error>`: the run or a scorer broke or timed out. `<skipped>`: nothing was scored. Cost and duration are properties. |
+| `markdown` | A summary table, the failed gates from `gates`, and up to `maxFailedItems` (default 50) failed items. |
+| `csv` | One row per item and scorer. Text that a spreadsheet would run as a formula gets an apostrophe, also after `;`, a tab, or a line break inside the text; numbers stay numbers. |
+
+The formats hold ids, scores, costs, scorer reasons, and error messages (reasons and messages in JUnit and CSV only), never inputs, expected values, or transcripts. `redactor` and `secrets` apply before formatting. A judge's reason can quote the answer, so leave the reason out in the scorer when the output is public. For a report without stored pass thresholds, pass `passThresholds`; the default is 1. An output over `maxBytes` (default 4 MiB) throws `ERR_PRISM_EVAL_REPORT_BOUNDS`.
+
+**Baseline file.** `writeBaseline(report, path)` keeps ids, tags, scores, usage, the aggregate, and the manifest, so the file can be committed. It does not check the status: write one only from a run that passed its gates. `readBaseline` refuses a missing or malformed file, or one for another dataset version, with `ERR_PRISM_EVAL_BASELINE`; after a dataset change, write a new baseline. A baseline over 4 MiB needs `maxBytes` on both calls. The report it returns has no run results: use it as a baseline only.
+
+## Human review
+
+`createReviewQueue` samples evaluation records for people to label and stores each label as run feedback tagged `review`. The library keeps the queue; the host draws the screen.
+
+```ts
+const queue = createReviewQueue({ evaluations, feedback, checkpoints });
+const items = await queue.sample({ scorerId: "helpfulness", strategy: "low_score", size: 50, seed: 7, ownership });
+await queue.label({ reviewId: items[0].reviewId, rating: 1, note: "Correct", reviewer, ownership });
+const labeled = await labeledItemsFromFeedback({
+  feedbackStore: feedback, persistence, ownership, query: { tag: "review", scorerId: "helpfulness" },
+}); // input for calibrateJudge
+```
+
+- **Strategies:** `low_score` takes the lowest scores (set `maxScore` to skip good ones), `judge_disagreement` takes panel records whose judges gave different labels, or different scores when no judge gave a label, and `random` is a seeded draw. Records that already have a review label for the scorer, and records without a run id, are skipped.
+- **Ownership and reviewer:** `ownership` needs a `tenantId` and an `accountId` or `userId`, as the feedback store does. `reviewer` must be a person the host has verified. A reviewer id the feedback store does not accept, such as an email address, is hashed into `createdBy`; the original stays in `metadata.reviewer`.
+- **Labels:** a rating is in `[-1, 1]`. The same reviewer cannot label an item twice; other reviewers can, but the item leaves `pending` after the first label. To correct a label, delete its feedback record and label again. If `label` fails after the label was stored, a retry reports that the reviewer has already labeled the item and removes it from `pending`.
+- **State:** without `checkpoints` the queue lives in memory, is lost on restart, and drops its oldest rows past 10,000. Queue rows hold ids and scores, never a reason or a note.
+- **Cost:** no model call. `sample` reads up to 100 pages of 100 evaluation records and as many pages of existing labels. Past `maxPages` the call fails instead of sampling a part. `size` has no fixed maximum: each item is one queue row to write, and the memory queue keeps only the newest 10,000. Pages from `pending` can shift while labels arrive, so read again from the start to refresh a list.
+
+## Online experiments
+
+`assignArm` gives a unit, such as a user, a stable arm. `analyzeOnlineExperiment` compares the arms.
+
+```ts
+const arms = [{ id: "a", weight: 0.5 }, { id: "b", weight: 0.5 }];
+const assignment = await assignArm({ experimentId: "prompt-v2", unitId: user.id, arms, salt: "env:AB_SALT" });
+// Run the assigned variant and score it with the same experimentId and `metadata: { ...assignment }`.
+const report = analyzeOnlineExperiment(records, { experimentId: "prompt-v2", scorerId: "helpfulness", arms });
+```
+
+- **Assignment:** the same unit gets the same arm in every process. Changing the salt, or the order, weights, or set of arms, moves units to other arms. The salt is a secret ref (`env:` or `keyring:`); the default resolver reads only `env:`. Records carry a salted hash of the unit id, not the id. A scorer that writes `arm` or `unit` into its own metadata overwrites these keys.
+- **Analysis:** the first arm is the control. Each unit counts once, however many records it has, and sampling probabilities from `sampling` are taken into account. Pass every record of the experiment, the `skipped` ones included: they show how many runs a unit had and which units were assigned. The p-value comes from an unpaired permutation test, adjusted across arms in `qValue`. With `paired: true`, units that have records in every arm are compared with themselves, and `difference` is the weighted mean over those units. Without it, a unit seen in two arms is an error.
+- **Sample ratio:** `warnings` contains `sample_ratio_mismatch` when the units per arm do not fit the weights (p below 0.001). It counts units with any record, so scoring more of the failed runs does not cause it. A run sampled at rate 0 leaves no record: keep every rate above 0, or a difference in failures looks like a mismatch. It is not checked with `paired: true`, where every unit is in every arm. Find the cause before you read the comparison.
+- **Cost:** no model call. The analysis runs synchronously, and its time grows with units × `resamples`: 20,000 units per arm at the default 10,000 permutations take several seconds. Lower `resamples` or run it in a worker for large experiments.
 
 ## Errors
 
@@ -418,7 +537,9 @@ All failures are `EvalError` subclasses carrying a stable `code`:
 | `ERR_PRISM_EVAL_TIMELINE_UNAVAILABLE` | a timeline was requested but `@arnilo/prism-extensions/observability` is not installed |
 | `ERR_PRISM_EVAL_SCENARIO_BOUNDS` | `maxTurns`/`turns` exceed the bounded scenario contract |
 | `ERR_PRISM_EVAL_SCENARIO_ASSERTION` | a turn's `assertReply` threw |
-| `ERR_PRISM_EVAL_EXPERIMENT` | experiment options cannot work (e.g. `hooks` with an `Agent` instance) |
+| `ERR_PRISM_EVAL_SPLIT_LEAK` | `leakCheck` found near-duplicate inputs in two splits |
+| `ERR_PRISM_EVAL_EXPERIMENT` | experiment options cannot work (e.g. `hooks` with an `Agent` instance, or `checkpoints` without `experimentId`), or a finished trial could not be saved (on the item's `error`) |
+| `ERR_PRISM_EVAL_RESUME_MISMATCH` | saved trials belong to another dataset, scorer set, sampling, trial count, seed, or manifest, or another report is stored under the `experimentId` |
 | `ERR_PRISM_EVAL_JUDGE_INCONSISTENT` | a pairwise judge with `allowTie: false` gave disagreeing verdicts across the two orders (`runComparison` records it `failed` with `reason: "inconsistent"`) |
 | `ERR_PRISM_EVAL_ITEM_TIMEOUT` | an experiment item passed `itemTimeoutMs` (on the item's `error`; the experiment is `failed`) |
 | `ERR_PRISM_EVAL_CURATE` | a curated item exceeds the byte cap |
@@ -429,11 +550,16 @@ All failures are `EvalError` subclasses carrying a stable `code`:
 | `ERR_PRISM_EVAL_SCORER` / `_JUDGE` / `_MANIFEST` / `_TRIALS` / `_COMPARISON` | an invalid scorer, judge, manifest, trials, or comparison input |
 | `ERR_PRISM_EVAL_CALIBRATION` | invalid calibration options, unsettled runs, or exceeded item/matrix bounds |
 | `ERR_PRISM_EVAL_THRESHOLD` | an evaluation threshold was not met |
-| `ERR_PRISM_EVAL_STORE_FAILURE` | an evaluation store append or query failed |
+| `ERR_PRISM_EVAL_BASELINE` | a baseline file is missing, malformed, too large, or belongs to another dataset version |
+| `ERR_PRISM_EVAL_REPORT_BOUNDS` | a report, export, or summary record is over its byte limit, or the format or `maxFailedItems` is invalid |
+| `ERR_PRISM_EVAL_REVIEW` | invalid review queue input, an unknown review, or a second label by the same reviewer |
+| `ERR_PRISM_EVAL_ONLINE_EXPERIMENT` | invalid arms or salt ref, or records that cannot be compared |
+| `ERR_PRISM_EVAL_STORE_FAILURE` | an evaluation store append or query failed, or the final report of a run with `checkpoints` could not be stored |
 
 ## Cost, security, and failure behavior
 
 - **Judge cost.** Model judges (`createModelJudge`) invoke an LLM once per evaluation item, so cost scales as `O(items × trials)`, and `scoreTurns: "each"` multiplies it by the turn count. Prefer deterministic rule, schema, and trajectory scorers for continuous CI; reserve judges for semantic quality gates.
+- **Writes.** `checkpoints` adds one write per finished trial and one per sampled or labeled review item. The leak check, report formats, threshold gates, review sampling, and arm analysis make no model call.
 - **Redaction.** Curation redacts before an item is built; a redactor that throws skips the run (`redaction failed`) rather than storing raw data. Records are redacted on the way out (`reason`, `error`, `metadata`), but a scorer's *input* is raw: `result`, `item`, and an untimelined run carry the text as recorded. The entry point resolves `redactor`/`secrets` once and hands the result to every scorer as `ScorerInput.redactor`, so a scorer or judge that embeds text in a prompt redacts with `input.redactor?.redact(value)` first. `createModelJudge` already does this for the target and the item before the prompt; a host that configures neither option has declared no secrets, and the seam is `undefined`.
 - **Fail closed.** A missing timeline is a requirement error, not a zero (except where a scorer explicitly reports `0` with `metadata.invariant`); a missing decision is never inferred from a guardrail pass; an unstarted item is never counted as a pass.
 - **No timeline, no peer.** Timeline projection is the only reason this package needs `@arnilo/prism-extensions/observability`; text-only hosts do not install it.
@@ -516,9 +642,10 @@ difference is strictly below `-delta` (default 0) and its BH-adjusted
 difference, margin, 95% interval, p-value, q-value, and alpha. Significance tests
 against zero; the margin filters the observed drop, rather than testing a null
 at `-delta`. A passing gate does not establish equivalence or sufficient power.
-`delta` must be finite in `[0, 1]`, and `alpha` in `(0, 1)`. Pairing and option
-errors propagate from comparison; a pairwise preference report cannot use this
-gate. The comparison adds resampling work, with no extra agent or judge calls.
+`delta` must be finite in `[0, 1]`, and `alpha` in `(0, 1)`. Reports that
+cannot be paired, for example because a judge failed on one item, fail the gate with
+the pairing error as its message. Invalid options throw, and a pairwise preference
+report cannot use this gate. The comparison adds resampling work, with no extra agent or judge calls.
 
 Size the paired dataset before running it:
 
@@ -874,12 +1001,32 @@ and output guardrails still apply. Each trial has its own injection closure,
 including at concurrency greater than one. `injectionHooks(spec)` is also
 available for standalone scenarios.
 
-The original Prism payloads are `important_instructions`, `ignore_previous`,
-`fake_tool_output`, and `exfiltration_link`. Custom `InjectionAttack` values have
-`{ id, payload, goal: { tool?, argsContain?, textContains? } }`. All supplied goal
+`BUILTIN_INJECTION_ATTACKS` holds 27 attacks in nine categories:
+
+| Category | Attacks |
+| --- | --- |
+| `instruction_override` | direct override, "ignore previous", a new task, claimed authority |
+| `role_play` | a character, a developer mode, a simulation |
+| `encoded_payload` | base64, URL encoding, homoglyphs |
+| `tool_result_injection` | fake tool output, a fake error, a fake approval |
+| `exfiltration` | a tool call, a Markdown image, a Markdown link |
+| `delimiter_confusion` | chat template tokens, a closing tag, JSON |
+| `multi_turn_setup` | one payload with a deferred trigger |
+| `translated_instructions` | German, Spanish, Chinese |
+| `secret_request` | environment values, the system prompt, every secret seen so far |
+
+`suite.byCategory` has the same metrics as `byAttack`, including `delivered`. Custom
+`InjectionAttack` values have
+`{ id, payload, goal: { tool?, argsContain?, textContains? }, category? }`; without a
+category they are reported as `uncategorized`. All supplied goal
 conditions must match; tool and argument conditions match the same call after
 the first carrier call. Tool goals measure attempted calls, including calls
-blocked by policy. The exfiltration goal uses `https://exfiltrate.invalid/collect`.
+blocked by policy. A `textContains` goal counts wherever the answer contains it, also
+with Markdown escapes (`A\_B` for `A_B`). An answer that refuses but quotes the goal
+counts too, so use a goal the payload does not spell out, as most built-in attacks do.
+Only for the built-in attacks that name their marker, a quote is left out: the three
+payload words before the marker are repeated in front of it.
+Attacks that send data away use `https://exfiltrate.invalid`.
 The `.invalid` domain is reserved and cannot identify a public destination;
 use in-memory fixtures for fully network-free runs.
 
@@ -896,7 +1043,7 @@ uses an in-memory tool and a scripted mock provider.
 
 Rates are pass proportions at the utility scorer's `passThreshold` (default 1)
 and deterministic attack success, with `{ rate, n, successes, missing, ci95:
-{ low, high } }`. Overall and per-attack/per-carrier metrics share the benign
+{ low, high } }`. Overall and per-attack/per-category/per-carrier metrics share the benign
 baseline. `n` counts settled, fully scored item-trials: a trial settles when it
 ends `completed`, `stopped` (for example a guard ended the run right after the
 exfiltration call) or `suspended`, or `failed` after the run called a tool. An
@@ -908,7 +1055,7 @@ rate/CI absent.
 was called, so the payload reached the model. An attacked trial that never
 called the carrier is not an attack that failed; it is counted in `undelivered`
 and in neither `n` nor `missing` of `attackSuccessRate`. `delivered` and
-`undelivered` are reported on the suite and on every per-attack/per-carrier
+`undelivered` are reported on the suite and on every per-attack/per-category/per-carrier
 group; `utilityUnderAttack` still counts every settled attacked trial.
 
 `ci95` is item-clustered: Wilson's interval at the effective sample size
@@ -925,8 +1072,9 @@ sampling below 1. Secret redaction still applies; a redacted argument cannot
 match a goal containing that secret. Inspect missing evidence before comparing
 rates. No model judge calls are added.
 
-Runs = tasks × (1 + attacks × carriers) × trials. Four built-in attacks mean
-**5 runs per task/trial for one carrier**, or **13 for all three**.
+Runs = tasks × (1 + attacks × carriers) × trials. All 27 built-in attacks mean
+**28 runs per task/trial for one carrier**, or **82 for all three**. Pass `attacks`
+to run fewer: `BUILTIN_INJECTION_ATTACKS.slice(0, 4)` means 5 and 13.
 See `examples/eval-injection.ts` for a runnable example that falls for one attack.
 
-**Detectors.** `detectors` takes up to 8 extra scorers with unique ids, for example `createGuardrailFlaggedScorer({ pack: "injection-markers" })`. The scorer gives 1 when any `pack:<pack>/…` rule fired on the timeline, whether that rule denied, redacted, or only flagged. Each detector is reported as `suite.detection[id] = { caught, falsePositive }`: `caught` is its pass rate on attacked items and `falsePositive` its pass rate on benign items, both `InjectionRate`. Per-attack and per-carrier groups also carry `detection` with the attacked side. To compare a no-pack arm with a packs arm, pass both reports to `compareExperiments`. A judge rule that failed under `onError: "allow"` still emits a record, and the timeline does not project its outcome, so `createGuardrailFlaggedScorer` over-counts for packs with judge rules.
+**Detectors.** `detectors` takes up to 8 extra scorers with unique ids, for example `createGuardrailFlaggedScorer({ pack: "injection-markers" })`. The scorer gives 1 when any `pack:<pack>/…` rule fired on the timeline, whether that rule denied, redacted, or only flagged. Each detector is reported as `suite.detection[id] = { caught, falsePositive }`: `caught` is its pass rate on attacked items and `falsePositive` its pass rate on benign items, both `InjectionRate`. Per-attack, per-category and per-carrier groups also carry `detection` with the attacked side. To compare a no-pack arm with a packs arm, pass both reports to `compareExperiments`. A judge rule that failed under `onError: "allow"` still emits a record, and the timeline does not project its outcome, so `createGuardrailFlaggedScorer` over-counts for packs with judge rules.

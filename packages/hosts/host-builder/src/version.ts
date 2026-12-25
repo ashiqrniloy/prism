@@ -1,6 +1,8 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { access, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { ignore } from "@arnilo/prism/util";
 import { HostBuilderError } from "./errors.js";
 
 /**
@@ -10,21 +12,38 @@ import { HostBuilderError } from "./errors.js";
  * keeps the path unresolved, so a linked kernel still counts as inside it. `undefined` when none holds the kernel.
  */
 export function kernelNodeModules(root: string): string | undefined {
-  const paths = createRequire(join(root, "package.json")).resolve.paths("@arnilo/prism") ?? [];
-  return paths.find((dir) => existsSync(join(dir, "@arnilo", "prism", "package.json")));
+  return kernelSearchPaths(root).find((dir) => existsSync(kernelManifest(dir)));
+}
+
+function kernelSearchPaths(root: string): readonly string[] {
+  return createRequire(join(root, "package.json")).resolve.paths("@arnilo/prism") ?? [];
+}
+
+function kernelManifest(modules: string): string {
+  return join(modules, "@arnilo", "prism", "package.json");
+}
+
+/** {@link kernelNodeModules} without blocking the event loop: the lookup server runs it per request. */
+export async function kernelNodeModulesAsync(root: string): Promise<string | undefined> {
+  for (const dir of kernelSearchPaths(root)) {
+    const found = await access(kernelManifest(dir)).then(
+      () => true,
+      () => false,
+    );
+    if (found) return dir;
+  }
+  return undefined;
 }
 
 /** The `@arnilo/prism` version the project at `root` resolves, or `undefined` when it is not installed or unreadable. */
-export function installedPrismVersion(root: string): string | undefined {
-  const modules = kernelNodeModules(root);
+export async function installedPrismVersion(root: string): Promise<string | undefined> {
+  const modules = await kernelNodeModulesAsync(root);
   if (modules === undefined) return undefined;
   try {
-    const parsed = JSON.parse(readFileSync(join(modules, "@arnilo", "prism", "package.json"), "utf8")) as {
-      version?: unknown;
-    };
+    const parsed = JSON.parse(await readFile(kernelManifest(modules), "utf8")) as { version?: unknown };
     return typeof parsed.version === "string" ? parsed.version : undefined;
-  } catch {
-    return undefined;
+  } catch (error) {
+    return ignore("an unreadable kernel manifest counts as not installed")(error);
   }
 }
 
@@ -39,8 +58,8 @@ export interface VersionCheck {
  * `allowMismatch` turns it into a warning. The indexes are exact for one version, so a lookup against another
  * would answer with the wrong contract.
  */
-export function checkVersion(root: string, indexVersion: string, allowMismatch: boolean): VersionCheck {
-  const installed = installedPrismVersion(root);
+export async function checkVersion(root: string, indexVersion: string, allowMismatch: boolean): Promise<VersionCheck> {
+  const installed = await installedPrismVersion(root);
   if (installed === indexVersion) return {};
   const fix = installed === undefined ? `bun add -d @arnilo/prism@${indexVersion}` : `bun add -d @arnilo/prism-hosts@${installed}`;
   const message =

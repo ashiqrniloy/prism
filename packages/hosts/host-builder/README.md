@@ -20,6 +20,7 @@ tool or skill. Its peer is `@arnilo/prism` (`>=0.13.0 <1.0.0`).
 | `data/api.json` | Every public name of `@arnilo/prism`, its subpaths and every published package: kind, signature, one-line summary, the docs pages and READMEs that mention it, the examples that import it. |
 | `data/errors.json` | Every `ERR_PRISM_*` code from the source scan and the short codes of the `*ErrorCode` unions: owning package, declaring file and line, error class, meaning from the doc comment, a sample message from the first throw site, and the docs that mention it. |
 | `data/examples.json` | The CI-tested examples: path, title, imported packages, whether they need credentials. |
+| `data/retired-names.json` | The retired-name map: packages, successors, subpaths, exports, error codes, CLI flags, retired tools and the `upgrading.md` table as `{ retired, useInstead }` rows. |
 | `data/examples/**` | The example sources, verbatim. Copied from the repository's `examples/` when the package is packed (its `prepack` script) and before its tests run; not committed. |
 
 Each file records `prismVersion` and a `contentHash`. The loader recomputes the hash and refuses an index whose body
@@ -32,12 +33,13 @@ bun scripts/host-builder-index.mjs --check          # fail if the committed JSON
 bun scripts/host-builder-index.mjs --sources-only   # write only data/examples/** (prepack and test run this)
 ```
 
-Only the three JSON indexes are committed. `data/examples/` is git-ignored: each copy would be a second source of an
+Only the four JSON indexes are committed. `data/examples/` is git-ignored: each copy would be a second source of an
 example, so `bun pm pack` and `npm pack` run `prepack` to write byte-equal copies of every indexed path into the
 tarball, and `--check` does not compare them.
 
 The generator reuses the release gate's declaration model (`scripts/release-gates.mjs`) and reads only `src/`,
-`packages/*/src`, `docs/`, the package READMEs and `examples/`. It leaves out `docs/history/**` and the
+`packages/*/src`, `docs/`, the package READMEs, `examples/`, `scripts/retired-names.json`,
+`scripts/retired-tool-names.json` and `references/upgrading.md`. It leaves out `docs/history/**` and the
 `migrate-to-0.5` … `0.11` pages, which describe retired contracts, and it fails when a copied example holds a
 secret-shaped literal.
 
@@ -56,6 +58,7 @@ An index loads on the first call that needs it, not at import. `readExampleSourc
 
 ```bash
 prism-host-builder info     # Prism version and the size of each index
+prism-host-builder scan .   # read-only scan for retired Prism names (exit 1 on hits)
 prism-host-builder install --target claude --mcp   # copy the skill and add the MCP server to a coding agent
 prism-host-builder mcp      # serve the lookup tools, docs resources and prompts over stdio
 prism-host-builder --help   # usage
@@ -133,11 +136,12 @@ an object is refused with `ERR_PRISM_HOST_BUILDER_INSTALL_CONFIG` and left as it
 
 ## MCP server
 
-`prism-host-builder mcp [--root <dir>] [--allow-version-mismatch] [--entry <file>#<export>] [--package <file>#<export>]
-[--trust-project] [--check-timeout <seconds>] [--pass-env <NAME>]` serves over stdio through `servePrismMcpStdio`
-(`@arnilo/prism-hosts/mcp-server`). It is local: no listener, no network, no model, no embeddings, and it never writes. The
-four lookup tools read only files. The three check tools (see "Checking your host") run the host's own code, and only
-when the server was started with a target for them. `--root` is the host project (default: the current directory).
+`prism-host-builder mcp [--root <dir>] [--allow-version-mismatch] [--entry <file>#<export>] [--run-entry <name>=<file>#<export>]
+[--package <file>#<export>] [--trust-project] [--check-timeout <seconds>] [--pass-env <NAME>]` serves over stdio through
+`servePrismMcpStdio` (`@arnilo/prism-hosts/mcp-server`). It is local: no listener, no network, no model, no embeddings, and
+it never writes. The five lookup tools read only files. The four check tools (see "Checking your host") run the host's own
+code, and only when the server was started with a target for them. `--root` is the host project (default: the current
+directory).
 
 | Tool | Input | Returns |
 | --- | --- | --- |
@@ -145,6 +149,7 @@ when the server was started with a target for them. `--root` is the host project
 | `prism_errors` | `code` | Meaning, owning package, declaring `file:line`, class, sample message, docs, and the fix `references/pitfalls.md` lists. |
 | `prism_examples` | `query?`, `package?`, `path?` | Ranked examples, or the verbatim source of one indexed example. |
 | `prism_docs` | `query` | Heading-anchored excerpts from the docs installed in the project, with a `prism-docs://` URI. Every query word must appear in a section. |
+| `prism_scan_retired` | `paths?` | Read-only scan of `.ts`, `.tsx`, `.js`, `.mjs` and `.json` files under the root (or the named contained files/directories), skipping `node_modules`, `dist` and `.prism/packages`, for retired packages, subpaths, imported exports and error codes. Returns `{ hits: [{ file, line, name, kind, useInstead? }], files, truncated }`; bounded to 10,000 files and 1,000 hits. |
 
 - **Where the install is found.** The installed version and the docs come from the `node_modules` that `require`
   resolves `@arnilo/prism` from at `--root`: `<root>/node_modules`, or an ancestor's when a workspace hoists the
@@ -159,7 +164,9 @@ when the server was started with a target for them. `--root` is the host project
   and the fix (`bun add -d @arnilo/prism-hosts@<installed>`). `--allow-version-mismatch` turns it into a
   `warning` field on every result.
 - **Bounds.** Every result and resource read is at most 64 KiB; a cut is marked `[truncated: N bytes omitted]`. An
-  unknown symbol, code or path is `found: false` with the nearest matches, never an exception.
+  unknown symbol, code or path is `found: false` with the nearest matches, never an exception. `prism_scan_retired` scans
+  at most 10,000 files and returns at most 1,000 hits, reporting `truncated: true` and a `note` when either bound stops
+  it; every requested path resolves through the kernel contained-path resolver and must stay inside the project root.
 - **Examples.** `path` resolves only to a path `examples.json` lists; anything else is not found.
 
 ```json
@@ -170,18 +177,43 @@ The lookups are plain functions in `src/lookup/` and `src/server.ts` only regist
 
 ## Checking your host
 
-Three more tools check code the user owns. **They execute it**, so they are not read-only, and they run only for targets
+Four more tools check code the user owns. **They execute it**, so they are not read-only, and they run only for targets
 the user named when the server started. A tool argument can pick among those targets and can never add one.
 
 | Start flag | Tool | Does |
 | --- | --- | --- |
 | `--entry <file>#<export>` (repeatable) | `prism_inspect_host({ entry })` | Runs the exported async function, which returns an `Agent`; returns `agent.inspect()` (packages, tools, skills with `requiresTools`, hooks, slot owners, status notes) and calls `dispose()`. |
+| `--run-entry <name>=<file>#<export>` (repeatable; `<name>=` optional) | `prism_run_host({ entry, prompt, script })` | Runs an `({ model, store? }) => Agent` factory on a mock model playing `script` (at most 8 turns, 32 tool calls), opens one session on an in-memory store when accepted, runs `prompt`, and returns `{ status, toolResults: [{ name, ok, denied, reason? }], suspended?, events, store }`; disposes the agent. |
 | none (`--trust-project` optional) | `prism_check_manifest()` | What `prism verify` does: re-hashes every install and re-checks config. Project-scope packages are imported only with `--trust-project`. |
 | `--package <file>#<export>` (repeatable) | `prism_check_package({ package })` | `packageConformance` from the project's installed `@arnilo/prism/testing` on a package definition or factory; one result per check. |
 
 ```bash
-bunx --package @arnilo/prism-hosts prism-host-builder mcp --entry src/agent.ts#createInspectionAgent --package src/my-package.ts#default
+bunx --package @arnilo/prism-hosts prism-host-builder mcp --entry src/agent.ts#createInspectionAgent --run-entry coding=src/agent.ts#createRunAgent --package src/my-package.ts#default
 ```
+
+**The run factory convention.** A run entry is `(options: { model, store? }) => Agent | Promise<Agent>`. `model` is a
+`ModelProvider` created from `createMockProvider` that plays the scripted turns, and `store` is an in-memory
+`SessionStore`. Register `model` as a provider and use `model.id` in the model reference; pass `store` to `slots.store`
+when the factory accepts it (otherwise the factory's own store is used and the result says `store: "factory"`):
+
+```ts
+import { createAgent, type ModelProvider, type SessionStore } from "@arnilo/prism";
+import { providerPackage } from "@arnilo/prism/provider-kit";
+
+export async function createRunAgent({ model, store }: { model: ModelProvider; store: SessionStore }) {
+  return createAgent({
+    model: { provider: model.id, model: "demo" },
+    slots: { store },
+    packages: [providerPackage("host-builder-run", [model]), /* host packages */],
+  });
+}
+```
+
+`script` is a list of turns: `{ "text": "..." }` and/or `{ "toolCalls": [{ "name": "...", "arguments": { ... } }] }`.
+The result reports settled tool calls (`ok`, `denied`, `reason`), pending decision ids when the run suspends, the run
+status, the event count, and whether the in-memory store was used (`store: "memory" | "factory"`). The child uses the
+mock provider only and refuses outbound `fetch`, exactly as the inspection check does; one child runs per call under
+`--check-timeout`.
 
 **The factory convention.** An inspection factory builds the agent on the mock provider and runs nothing:
 
@@ -214,12 +246,12 @@ reported without the query).
   whole before it is cut to its last 2,000 characters, so a value that straddles the cut leaves no suffix. Secret config fields already show their ref in
   `inspect()`.
 - **What it cannot stop.** The allowlist, timeout and caps bound the child; they do not sandbox it. Host code that
-  spawns a process or opens a socket still can, until the check ends. Point `--entry` at a factory you have read.
+  spawns a process or opens a socket still can, until the check ends. Point `--entry` or `--run-entry` at a factory you have read.
 - **Cost.** A check builds the host's agent once per call, at whatever cost its `setup` has (an MCP client connection, a
   database open). Nothing is cached between calls.
 - **Result shape.** `{ ok, result | error, timedOut, truncated }`. `ok: true` means the check ran: a package that fails
   conformance is `ok: true` with `result.ok: false` and each failing check listed. `error` is `{ code?, message }`.
-- **No targets.** Without `--entry` or `--package` the tools still list; they return a `guidance` field naming the flag.
+- **No targets.** Without `--entry`, `--run-entry` or `--package` the tools still list; they return a `guidance` field naming the flag.
   An unknown `entry` returns the configured names. The server never guesses.
 
 ## What it changes

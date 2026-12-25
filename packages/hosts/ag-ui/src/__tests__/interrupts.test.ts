@@ -1,11 +1,14 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
+import { HttpAgent } from "@ag-ui/client";
 import { EventType } from "@ag-ui/core";
 import {
   type Agent,
+  type AgentConfig,
   askEveryTool,
   createAgent,
   createMemorySessionStore,
+  createSecretRedactor,
   providerDone,
   providerTextDelta,
   type SessionStore,
@@ -44,7 +47,7 @@ async function events(response: Response) {
 }
 
 /** One "deployment": each `build()` is a process over the same store. The first model turn asks for a gated tool. */
-function deployment(gatedTurns = 1) {
+function deployment(gatedTurns = 1, before = "", calls = 1, hooks: AgentConfig["hooks"] = askEveryTool()) {
   const store: SessionStore = createMemorySessionStore();
   const executed: string[] = [];
   let turn = 0;
@@ -59,14 +62,17 @@ function deployment(gatedTurns = 1) {
             id: "mock",
             async *generate() {
               if (++turn <= gatedTurns) {
-                yield { type: "tool_call" as const, call: toolCallContent(`call-${turn}`, "publish_draft", { path: "a.txt" }) };
+                if (before) yield providerTextDelta(before);
+                for (let n = 0; n < calls; n += 1) {
+                  yield { type: "tool_call" as const, call: toolCallContent(`call-${turn + n}`, "publish_draft", { path: "a.txt" }) };
+                }
               } else yield providerTextDelta("published");
               yield providerDone();
             },
           },
         ]),
       ],
-      hooks: askEveryTool(),
+      hooks,
       tools: {
         add: [
           {
@@ -121,7 +127,7 @@ describe("AG-UI durable interrupts", () => {
     const { build, executed } = deployment();
     const handler = createAgUiHandler(await build(), { authorize: () => authorization });
     const interruptId = await suspend(handler);
-    for (const wrong of ["other-run:1:0", `${interruptId}0`, interruptId.replace(/:\d+$/, ":1")]) {
+    for (const wrong of ["other-run:1:0", `${interruptId}0`, interruptId.slice(0, -1)]) {
       const response = await handler(request(resumeBody(wrong)));
       assert.equal(response.status, 400);
       assert.deepEqual(await response.json(), {
@@ -198,5 +204,155 @@ describe("AG-UI durable interrupts", () => {
       assert.equal(options.overflow, "coalesce");
     }
     await handler.close();
+  });
+
+  it("interrupt_carries_redacted_arguments_or_says_why_not", async () => {
+    const metadataOf = async (options: Parameters<typeof createAgUiHandler>[1]) => {
+      const { build } = deployment();
+      const handler = createAgUiHandler(await build(), { authorize: () => authorization, ...options });
+      const start = await events(await handler(request(body())));
+      await handler.close();
+      const { outcome } = start.at(-1) as { outcome: { interrupts: { metadata: Record<string, unknown> }[] } };
+      return outcome.interrupts[0]?.metadata ?? {};
+    };
+    assert.equal((await metadataOf({})).arguments, '{\n  "path": "a.txt"\n}');
+    const redacted = await metadataOf({ redactor: createSecretRedactor(["a.txt"]) });
+    assert.equal(redacted.arguments, '{\n  "path": "[REDACTED]"\n}');
+    const withheld = await metadataOf({ approvalArguments: false });
+    assert.equal("arguments" in withheld, false);
+    assert.equal(withheld.argumentsOmitted, "withheld");
+    // The interrupt event has a byte limit of its own; the arguments give way, not the interrupt.
+    const small = await metadataOf({ limits: { maxEventBytes: 1_500 } });
+    assert.equal("arguments" in small, false);
+    assert.equal(small.argumentsOmitted, "too_long");
+  });
+
+  it("held_interrupt_names_its_holder_and_survives_an_allow", async () => {
+    const { build, executed } = deployment(1, "", 1, (hooks) => hooks.on("tool.call", () => ({ hold: "needs two leads" })));
+    const handler = createAgUiHandler(await build(), { authorize: () => authorization });
+    let id = await suspend(handler);
+    for (const outcome of ["allow_once", "allow_for_run"]) {
+      const resumed = await events(
+        await handler(request(body({ runId: `r-${outcome}`, resume: [{ interruptId: id, status: "resolved", payload: { outcome } }] }))),
+      );
+      const { outcome: end } = resumed.at(-1) as {
+        outcome: { type: string; interrupts: { id: string; metadata: { heldBy?: string[] }; responseSchema: unknown }[] };
+      };
+      assert.equal(end.type, "interrupt");
+      assert.deepEqual(end.interrupts[0]?.metadata.heldBy, ["host"]);
+      assert.equal(JSON.stringify(end.interrupts[0]?.responseSchema).includes("allow_for_run"), false);
+      id = end.interrupts[0]?.id ?? "";
+    }
+    assert.deepEqual(executed, []);
+    await handler.close();
+  });
+
+  it("a_check_delivered_twice_does_not_answer_the_next_ask", async () => {
+    let held = true;
+    const { build, executed } = deployment(1, "", 1, (hooks) =>
+      hooks.on("tool.call", () => (held ? { hold: "needs two leads" } : { ask: "publish to prod?" })),
+    );
+    const handler = createAgUiHandler(await build(), { authorize: () => authorization });
+    const interruptOf = (list: Awaited<ReturnType<typeof events>>) =>
+      (list.at(-1) as { outcome?: { interrupts?: { id: string; reason: string }[] } }).outcome?.interrupts?.[0];
+    const second = interruptOf(await events(await handler(request(resumeBody(await suspend(handler))))));
+    held = false;
+    const asked = interruptOf(await events(await handler(request(resumeBody(second?.id ?? "")))));
+    assert.equal(asked?.reason, "publish to prod?");
+    assert.notEqual(asked?.id, second?.id);
+    assert.equal((await handler(request(resumeBody(second?.id ?? "")))).status, 400);
+    assert.deepEqual(executed, []);
+    assert.equal((await handler(request(resumeBody(asked?.id ?? "")))).status, 200);
+    await handler.close();
+  });
+
+  it("ag_ui_client_resumes_and_keeps_chatting", async () => {
+    const { build, executed } = deployment();
+    const handler = createAgUiHandler(await build(), { authorize: () => authorization });
+    const client = new HttpAgent({
+      url: "https://example.test/ag-ui",
+      threadId: "thread-1",
+      fetch: (url, init) => handler(new Request(url, init)),
+    });
+    client.addMessage({ id: "user-1", role: "user", content: "hello" });
+    await client.runAgent();
+    const [interrupt] = client.pendingInterrupts;
+    assert.ok(interrupt);
+    await client.runAgent({ resume: [{ interruptId: interrupt.id, status: "resolved", payload: { outcome: "allow_once" } }] });
+    assert.deepEqual(executed, ["call-1"]);
+    assert.equal(client.pendingInterrupts.length, 0);
+    // The client sends back the state it was given.
+    assert.ok(Object.keys(client.state as object).length > 0);
+    client.addMessage({ id: "user-2", role: "user", content: "again" });
+    await client.runAgent();
+    const replies = client.messages.filter((message) => message.role === "assistant" && message.content);
+    assert.deepEqual(
+      replies.map((message) => message.content),
+      ["published", "published"],
+    );
+    await handler.close();
+  });
+
+  it("resumed_messages_get_their_own_ids", async () => {
+    const { build } = deployment(1, "Let me publish.");
+    const handler = createAgUiHandler(await build(), { authorize: () => authorization });
+    const first = await events(await handler(request(body())));
+    const { outcome } = first.at(-1) as { outcome: { interrupts: { id: string }[] } };
+    const resumed = await events(await handler(request(resumeBody(outcome.interrupts[0]?.id ?? ""))));
+    assert.equal(resumed[0]?.type, EventType.RUN_STARTED);
+    assert.equal(resumed.filter((event) => event.type === EventType.RUN_STARTED).length, 1);
+    const ids = [first, resumed].map((list) => list.find((event) => event.type === EventType.TEXT_MESSAGE_START)?.messageId);
+    assert.ok(ids[0] && ids[1]);
+    assert.notEqual(ids[0], ids[1]);
+    await handler.close();
+  });
+
+  it("ag_ui_client_gets_the_reply_after_a_denial", async () => {
+    const { build, executed } = deployment();
+    const handler = createAgUiHandler(await build(), { authorize: () => authorization });
+    const interruptId = await suspend(handler);
+    const denied = await events(await handler(request(body({ runId: "run-2", resume: [{ interruptId, status: "cancelled" }] }))));
+    assert.equal(denied[0]?.type, EventType.RUN_STARTED);
+    assert.deepEqual((denied[1] as { snapshot?: unknown }).snapshot, { prism: { run: { status: "denied" } } });
+    assert.equal(denied.at(-1)?.type, EventType.RUN_FINISHED);
+    assert.deepEqual(executed, []);
+    await handler.close();
+    // The same through the protocol's own client, with one call allowed and one denied.
+    const mixed = deployment(1, "", 2);
+    const serving = createAgUiHandler(await mixed.build(), { authorize: () => authorization });
+    const client = new HttpAgent({
+      url: "https://example.test/ag-ui",
+      threadId: "thread-1",
+      fetch: (url, init) => serving(new Request(url, init)),
+    });
+    client.addMessage({ id: "user-1", role: "user", content: "hello" });
+    await client.runAgent();
+    const outcomes = ["allow_once", "reject_once"];
+    assert.equal(client.pendingInterrupts.length, 2);
+    await client.runAgent({
+      resume: client.pendingInterrupts.map(({ id }, index) => ({
+        interruptId: id,
+        status: "resolved" as const,
+        payload: { outcome: outcomes[index] },
+      })),
+    });
+    assert.equal(mixed.executed.length, 1);
+    assert.equal(client.messages.filter((message) => message.role === "assistant").at(-1)?.content, "published");
+    await serving.close();
+  });
+
+  it("client_state_of_its_own_is_still_refused", async () => {
+    const { build } = deployment(0);
+    const agent = await build();
+    const plain = createAgUiHandler(agent, { authorize: () => authorization });
+    assert.equal((await plain(request(body({ state: { selected: "x" } })))).status, 400);
+    assert.equal((await plain(request(body({ state: { prism: { run: { status: "suspended" } } } })))).status, 200);
+    await plain.close();
+    const projecting = createAgUiHandler(agent, {
+      authorize: () => authorization,
+      projection: { stateSnapshot: () => ({ selected: "x" }) },
+    });
+    assert.equal((await projecting(request(body({ threadId: "thread-2", state: { selected: "x" } })))).status, 200);
+    await projecting.close();
   });
 });

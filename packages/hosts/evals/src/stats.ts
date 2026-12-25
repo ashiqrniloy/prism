@@ -303,6 +303,114 @@ export function pairedPermutationTest(differences: readonly number[], options: {
   return exact ? extreme / draws : (extreme + 1) / (draws + 1);
 }
 
+/** Two samples pooled for a permutation test: each row's weight and weight × value, the drawn sample first. */
+interface Pool {
+  readonly products: Float64Array;
+  readonly weights: Float64Array;
+  readonly first: number;
+  readonly sum: number;
+  readonly weight: number;
+}
+
+/** |mean of the drawn rows - mean of the rest|, both weighted. */
+const splitDifference = (pool: Pool, sum: number, weight: number): number =>
+  Math.abs(sum / weight - (pool.sum - sum) / (pool.weight - weight));
+
+/** Every split of at most 16 rows into groups of the original sizes: the exact share at or above `threshold`. */
+function exactSplits(pool: Pool, threshold: number): number {
+  let extreme = 0,
+    splits = 0;
+  for (let mask = 0; mask < 2 ** pool.weights.length; mask++) {
+    let size = 0,
+      sum = 0,
+      weight = 0;
+    for (let i = 0; i < pool.weights.length; i++) {
+      if (!((mask >>> i) & 1)) continue;
+      size++;
+      sum += pool.products[i]!;
+      weight += pool.weights[i]!;
+    }
+    if (size !== pool.first) continue;
+    splits++;
+    if (splitDifference(pool, sum, weight) >= threshold) extreme++;
+  }
+  return extreme / splits;
+}
+
+/** One random split. A partial Fisher-Yates shuffle: uniform whatever order the last draw left. */
+function drawSplit(pool: Pool, random: () => number): number {
+  const { products, weights, first } = pool;
+  let sum = 0,
+    weight = 0;
+  for (let i = 0; i < first; i++) {
+    const j = i + Math.floor(random() * (weights.length - i)),
+      product = products[j]!,
+      own = weights[j]!;
+    products[j] = products[i]!;
+    weights[j] = weights[i]!;
+    products[i] = product;
+    weights[i] = own;
+    sum += product;
+    weight += own;
+  }
+  return splitDifference(pool, sum, weight);
+}
+
+/** Fisher (1935), Pitman (1937), two-sided: how often a random split into groups of the same sizes puts the
+ * means at least as far apart. `weights` (such as 1/sampling probability) stay with their values.
+ * Enumerates all splits for at most 16 values; otherwise uses (extreme+1)/(resamples+1).
+ * Runtime is O(resamples × size of the smaller sample).
+ */
+export function unpairedPermutationTest(
+  a: readonly number[],
+  b: readonly number[],
+  options: { resamples?: number; seed: number; weights?: { readonly a: readonly number[]; readonly b: readonly number[] } },
+): number {
+  sample(a);
+  sample(b);
+  const { resamples = 10000, seed } = options,
+    random = resampling(resamples, seed);
+  const own = options.weights ?? { a: a.map(() => 1), b: b.map(() => 1) };
+  check(own.a.length === a.length && own.b.length === b.length, "weights must match the sample lengths");
+  // Drawing the smaller sample is the same split and less work.
+  const order = a.length <= b.length ? ([a, b, own.a, own.b] as const) : ([b, a, own.b, own.a] as const);
+  const values = [...order[0], ...order[1]],
+    weights = Float64Array.from([...order[2], ...order[3]]);
+  for (const weight of weights) check(finite(weight) > 0, "weights must be above 0");
+  let scale = 0;
+  for (const value of values) scale = Math.max(scale, Math.abs(value));
+  if (scale === 0) return 1;
+  const total = (terms: Float64Array) => terms.reduce((sum, term) => sum + term, 0);
+  const products = weights.map((weight, i) => weight * (values[i]! / scale)),
+    first = order[0].length;
+  const pool: Pool = { products, weights, first, sum: total(products), weight: total(weights) };
+  // Equal splits summed in another order differ by rounding; they count as ties.
+  const threshold = splitDifference(pool, total(products.subarray(0, first)), total(weights.subarray(0, first))) - 1e-10;
+  if (values.length <= 16) return exactSplits(pool, threshold);
+  let extreme = 0;
+  for (let draw = 0; draw < resamples; draw++) if (drawSplit(pool, random) >= threshold) extreme++;
+  return (extreme + 1) / (resamples + 1);
+}
+
+/** P(X ≥ statistic) for a chi-square variable X with a whole number of degrees of freedom.
+ * Abramowitz & Stegun 26.4.4 and 26.4.5: a closed base for 1 or 2 degrees, then one term per 2 more.
+ */
+export function chiSquareSurvival(statistic: number, degrees: number): number {
+  check(finite(statistic) >= 0, "the chi-square statistic must not be negative");
+  integer(degrees, 1);
+  if (statistic === 0) return 1;
+  const half = statistic / 2,
+    odd = degrees % 2 === 1;
+  let survival = odd ? 2 * normalCdf(-Math.sqrt(statistic)) : Math.exp(-half);
+  // The term half^k e^-half / Γ(k+1), in logs so that a large statistic does not underflow early.
+  let logTerm = odd ? Math.log(half) / 2 - half - Math.log(Math.PI / 4) / 2 : Math.log(half) - half;
+  for (let k = odd ? 0.5 : 1; k < degrees / 2; k++) {
+    survival += Math.exp(logTerm);
+    logTerm += Math.log(half) - Math.log(k + 1);
+  }
+  return Math.min(1, survival);
+}
+
 /** Benjamini & Hochberg (1995): q_(i) = min_{j≥i}(1, m p_(j)/j), restored to input order. */
 export function benjaminiHochberg(pValues: readonly number[]): number[] {
   sample(pValues);

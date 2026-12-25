@@ -3,9 +3,9 @@ import {
   type AgentEvent,
   type Decision,
   type OwnershipScope,
-  resolveCeilings,
   type RunOptions,
   type RunStateBounds,
+  resolveCeilings,
   runStateBounds,
   type Session,
 } from "@arnilo/prism";
