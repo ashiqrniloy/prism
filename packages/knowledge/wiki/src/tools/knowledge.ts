@@ -66,7 +66,7 @@ function score(record: WikiConceptRecord, doc: ConceptDoc | undefined, terms: Re
 }
 
 /** A concept body with every item whose citations are not all readable left out (a person's uncited item stays). */
-function readableOnly(doc: ConceptDoc, readable: ReadonlySet<string>): ConceptDoc {
+function readableOnly(doc: ConceptDoc, readable: { has(id: string): boolean }): ConceptDoc {
   const keep = (items: readonly ConceptItem[]): ConceptItem[] => items.filter((item) => item.cites.every((cite) => readable.has(cite)));
   return { title: doc.title, claims: keep(doc.claims), questions: keep(doc.questions), contradictions: keep(doc.contradictions) };
 }
@@ -112,7 +112,7 @@ export function createWikiSearchTool(options: WikiKnowledgeToolOptions): ToolDef
       const concepts: JsonObject[] = [];
       for (const hit of hits) {
         const cited = hit.doc === undefined ? [] : citedByCurrentClaims(hit.doc, hit.record.stale).slice(0, MAX_CITE_CHECK_IDS);
-        const readable = await port.readable(hit.record.scope, cited, context.signal === undefined ? {} : { signal: context.signal });
+        const readable = await port.evidence(hit.record.scope, cited, context.signal === undefined ? {} : { signal: context.signal });
         const render = renderConceptClaims(hit.record.id, {
           text: hit.record.body,
           stale: hit.record.stale,
@@ -178,10 +178,12 @@ export function createWikiReadTool(options: WikiKnowledgeToolOptions): ToolDefin
             continue;
           }
           const cited = [...new Set([...doc.claims, ...doc.questions, ...doc.contradictions].flatMap((item) => item.cites))];
-          const readable = record.scope === "team" ? new Set(cited) : await port.readable(scope, cited, signal);
+          const readable = record.scope === "team" ? new Set(cited) : await port.evidence(scope, cited, signal);
+          const archived =
+            readable instanceof Map ? new Set([...readable].filter(([, state]) => state === "archived").map(([id]) => id)) : undefined;
           parts.push(
             `[${record.id}] ${scope} concept ${record.subject}`,
-            renderConceptRead(renderConceptBody(readableOnly(doc, readable)), record.stale),
+            renderConceptRead(renderConceptBody(readableOnly(doc, readable)), record.stale, archived),
           );
           found.push({ id: record.id, kind: "concept", scope, subject: record.subject });
           await port.noteUse(scope, record.id);

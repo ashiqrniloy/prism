@@ -17,14 +17,18 @@ export interface RagSearchDenied {
   readonly message: string;
 }
 
+/**
+ * One retrieval as the tool reports it. `index` is set only when sources are indexed in the background: `"indexing"`
+ * means a re-index was running, so a new or changed document may be missing; `"ready"` means none was.
+ */
+export interface RagSearchResult extends RagContextResult {
+  readonly index?: "ready" | "indexing";
+}
+
 export interface RagSearchToolOptions {
   readonly name?: string;
-  /** Called with the query, call signal, and tool execution context; performs the lazy index and one retrieval. */
-  readonly retrieve: (
-    query: string,
-    signal?: AbortSignal,
-    context?: ToolExecutionContext,
-  ) => Promise<RagContextResult | RagSearchDenied>;
+  /** Called with the query, call signal, and tool execution context; waits for the index and performs one retrieval. */
+  readonly retrieve: (query: string, signal?: AbortSignal, context?: ToolExecutionContext) => Promise<RagSearchResult | RagSearchDenied>;
 }
 
 export function createRagSearchTool(options: RagSearchToolOptions): ToolDefinition {
@@ -67,6 +71,7 @@ export function createRagSearchTool(options: RagSearchToolOptions): ToolDefiniti
           text: result.text,
           trust: result.trust,
           truncated: result.truncated,
+          ...(result.index === undefined ? {} : { index: result.index }),
           citations: result.citations,
           hits: result.hits.map((hit) => ({
             citationId: hit.citationId,

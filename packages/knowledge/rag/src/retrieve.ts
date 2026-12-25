@@ -1,7 +1,5 @@
 import { type JsonObject, resolveRedactor } from "@arnilo/prism";
-import { analyzeLexical, assertAccessConstraint, queryLexical } from "@arnilo/prism-memory-system/core";
-import { MemoryLimitError, MemoryValidationError } from "@arnilo/prism-memory-system/core";
-import { indexInvalidations, recordBlocked } from "@arnilo/prism-memory-system/core";
+import { clipUtf8 } from "@arnilo/prism/util";
 import type {
   MemoryInvalidationRecord,
   MemoryVectorHit,
@@ -9,24 +7,23 @@ import type {
   StoreDenial,
   VectorStore,
 } from "@arnilo/prism-memory-system/core";
+import {
+  analyzeLexical,
+  assertAccessConstraint,
+  fuseRankings,
+  indexInvalidations,
+  MemoryLimitError,
+  MemoryValidationError,
+  queryLexical,
+  recordBlocked,
+} from "@arnilo/prism-memory-system/core";
 import { createAccessRecheck } from "./access-recheck.js";
 import { RagError, RagLimitError, RagScopeError, RagValidationError } from "./errors.js";
-import { fuseRankings } from "@arnilo/prism-memory-system/core";
 import { DEFAULT_MAX_QUERY_CHARS, resolveRagLimits } from "./limits.js";
 import { rerankHits } from "./rerank.js";
 import type { RagTelemetry, RagTelemetryAttributeValue, RagTelemetrySpan } from "./telemetry.js";
 import type { RagCitation, RagContentTrust, RagContextResult, RagHit, RagProvenance, RagScope, RetrieveContextOptions } from "./types.js";
-import {
-  assertBytes,
-  assertNotAborted,
-  byteLength,
-  isJsonObject,
-  matchesFilter,
-  nonEmpty,
-  requireScope,
-  requireSourceId,
-  truncateUtf8,
-} from "./util.js";
+import { assertBytes, assertNotAborted, byteLength, isJsonObject, matchesFilter, nonEmpty, requireScope, requireSourceId } from "./util.js";
 
 const RETRIEVED_CONTENT_TRUST: RagContentTrust = Object.freeze({ untrusted: true, inert: true, injectionCapable: true });
 const SCOPE_QUERY_CONCURRENCY = 4;
@@ -35,6 +32,18 @@ const MAX_FILTER_ROUNDS = 4;
 const FILTER_GROWTH = 4;
 
 export async function retrieveContext(query: string, options: RetrieveContextOptions): Promise<RagContextResult> {
+  return retrieveVisible(query, options);
+}
+
+/** Decides from a record's metadata whether this retrieval may return it. */
+export type RecordVisibility = (metadata: JsonObject) => boolean;
+
+/** {@link retrieveContext}, but records that `visible` refuses are passed over like those a `filter` does not match. */
+export async function retrieveVisible(
+  query: string,
+  options: RetrieveContextOptions,
+  visible?: RecordVisibility,
+): Promise<RagContextResult> {
   nonEmpty(query, "query");
   const maxQueryChars = options.maxQueryChars ?? DEFAULT_MAX_QUERY_CHARS;
   if (!Number.isSafeInteger(maxQueryChars) || maxQueryChars < 1) throw new RagLimitError("maxQueryChars must be an integer >= 1");
@@ -210,9 +219,9 @@ export async function retrieveContext(query: string, options: RetrieveContextOpt
         fusion?.setAttribute("rag.fused_candidates", fusedCandidates.length);
         return fusedCandidates;
       });
-      if (!options.filter || rounds >= MAX_FILTER_ROUNDS || candidates >= limits.maxFilterCandidates) break;
+      if ((!options.filter && !visible) || rounds >= MAX_FILTER_ROUNDS || candidates >= limits.maxFilterCandidates) break;
       const exhausted = [...vectorLists, ...lexicalLists].every((hits) => hits.length < candidates);
-      if (exhausted || countFilterMatches(fused, options.filter, tombstones, limits.topK) >= limits.topK) break;
+      if (exhausted || countFilterMatches(fused, { filter: options.filter, visible }, tombstones, limits.topK) >= limits.topK) break;
       candidates = Math.min(candidates * FILTER_GROWTH, limits.maxFilterCandidates);
     }
     if (options.filter) root?.setAttribute("rag.filter_rounds", rounds);
@@ -223,6 +232,8 @@ export async function retrieveContext(query: string, options: RetrieveContextOpt
       assertRequestedScope(scopes, candidate);
       const invalidations = tombstones.get(invalidationScopeKey(candidate));
       if (invalidations && tombstoned(candidate, invalidations)) continue;
+      // Before the embedder checks: a hidden record of another model must not fail the retrieval.
+      if (visible?.(userMetadataOf(candidate.metadata)) === false) continue;
       if (candidate.embedderId === undefined) {
         throw new RagError(
           `stored record ${candidate.id} has no embedderId; re-index the source to stamp embedder identity`,
@@ -275,7 +286,7 @@ export async function retrieveContext(query: string, options: RetrieveContextOpt
         break;
       }
       let text = hit.text.slice(0, availableChars);
-      text = truncateUtf8(text, availableBytes);
+      text = clipUtf8(text, availableBytes);
       if (!text) {
         truncated = true;
         break;
@@ -462,10 +473,10 @@ function userMetadataOf(metadata: JsonObject | undefined): Record<string, JsonOb
   return userMetadata;
 }
 
-/** Fused candidates that survive the tombstone guard and `filter`, counted up to `limit`. Same predicate as assembly. */
+/** Fused candidates that survive the tombstone guard, `filter` and `visible`, counted up to `limit`. Same predicate as assembly. */
 function countFilterMatches(
   fused: ReturnType<typeof fuseRankings>,
-  filter: JsonObject,
+  { filter, visible }: { readonly filter?: JsonObject; readonly visible?: RecordVisibility },
   tombstones: ReadonlyMap<string, ReadonlyMap<string, MemoryInvalidationRecord>>,
   limit: number,
 ): number {
@@ -474,7 +485,7 @@ function countFilterMatches(
     const invalidations = tombstones.get(invalidationScopeKey(hit));
     if (invalidations && tombstoned(hit, invalidations)) continue;
     const metadata = userMetadataOf(hit.metadata);
-    if (!matchesFilter(Object.keys(metadata).length ? metadata : undefined, filter)) continue;
+    if (!matchesFilter(Object.keys(metadata).length ? metadata : undefined, filter) || visible?.(metadata) === false) continue;
     if (++count >= limit) break;
   }
   return count;

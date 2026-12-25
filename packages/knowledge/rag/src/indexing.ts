@@ -1,10 +1,10 @@
 import { type JsonObject, resolveRedactor } from "@arnilo/prism";
 import type { MemoryVectorRecord } from "@arnilo/prism-memory-system/core";
-import { RagValidationError } from "./errors.js";
+import { RagLimitError, RagValidationError } from "./errors.js";
 import { isValidContentHash } from "./hash.js";
 import { ingestionStatus } from "./ingestion-status.js";
-import { DEFAULT_MAX_CHUNK_CHARS, resolveRagLimits } from "./limits.js";
-import type { IndexChunksOptions, IndexChunksResult } from "./types.js";
+import { DEFAULT_MAX_CHUNK_CHARS, DEFAULT_MAX_CHUNKS, DEFAULT_MAX_METADATA_BYTES, resolveRagLimits } from "./limits.js";
+import type { IndexChunksOptions, IndexChunksResult, RagChunk } from "./types.js";
 import { assertBytes, assertNotAborted, byteLength, nonEmpty, requireScope, requireSourceId } from "./util.js";
 
 type Progress = { bytes: number; chunks: number };
@@ -99,18 +99,7 @@ export async function indexChunkBatches(
         if (embedding.length !== options.embedder.dimensions || embedding.some((value) => !Number.isFinite(value))) {
           throw new RagValidationError(`embedder returned invalid vector; expected ${options.embedder.dimensions} finite values`);
         }
-        const safeMetadata = redactor?.redact(chunk.metadata ?? {}) ?? chunk.metadata ?? {};
-        const metadata = {
-          ...safeMetadata,
-          _rag: {
-            sourceId: chunk.sourceId,
-            citationId: chunk.citationId,
-            chunkIndex: chunk.index,
-            start: chunk.start,
-            end: chunk.end,
-            ...(options.contentHash && isValidContentHash(options.contentHash) ? { contentHash: options.contentHash.toLowerCase() } : {}),
-          },
-        };
+        const metadata = recordMetadata(chunk, redactor?.redact(chunk.metadata ?? {}) ?? chunk.metadata, options.contentHash);
         assertBytes(metadata, limits.maxMetadataBytes, "chunk metadata");
         return {
           id: chunk.id,
@@ -121,7 +110,7 @@ export async function indexChunkBatches(
           embedding,
           sequence: chunk.index,
           embedderId: options.embedder.id,
-          metadata: metadata as JsonObject,
+          metadata,
           createdAt: new Date(0).toISOString(),
         };
       });
@@ -139,6 +128,26 @@ export async function indexChunkBatches(
     embedSpan?.end();
   }
   return Object.freeze({ indexed: options.chunks.length, sourceIds: Object.freeze([...sourceIds].sort()) });
+}
+
+function recordMetadata(chunk: RagChunk, metadata: JsonObject | undefined, contentHash: string | undefined): JsonObject {
+  return {
+    ...metadata,
+    _rag: {
+      sourceId: chunk.sourceId,
+      citationId: chunk.citationId,
+      chunkIndex: chunk.index,
+      start: chunk.start,
+      end: chunk.end,
+      ...(contentHash && isValidContentHash(contentHash) ? { contentHash: contentHash.toLowerCase() } : {}),
+    },
+  };
+}
+
+/** Throws `RagLimitError` when a document has too many chunks or too much metadata to be stored, before anything is embedded. */
+export function assertIndexableChunks(chunks: readonly RagChunk[], contentHash: string): void {
+  if (chunks.length > DEFAULT_MAX_CHUNKS) throw new RagLimitError(`chunk count exceeds ${DEFAULT_MAX_CHUNKS}`);
+  for (const chunk of chunks) assertBytes(recordMetadata(chunk, chunk.metadata, contentHash), DEFAULT_MAX_METADATA_BYTES, "chunk metadata");
 }
 
 function add(target: Map<string, Progress>, sourceId: string, bytes: number, chunks: number): void {

@@ -10,6 +10,11 @@ import { latestUserText } from "./util.js";
  * finds nothing so the request keeps its exact bytes.
  */
 export function registerRagContext(hooks: HookRegistrar, options: RagContextProviderOptions): void {
+  registerRetrievalContext(hooks, options, retrieveContext);
+}
+
+/** {@link registerRagContext} over another retrieval function. */
+export function registerRetrievalContext(hooks: HookRegistrar, options: RagContextProviderOptions, retrieve: typeof retrieveContext): void {
   const name = options.name ?? "rag";
   hooks.on(
     "context.build",
@@ -32,7 +37,7 @@ export function registerRagContext(hooks: HookRegistrar, options: RagContextProv
         authorization = target.authorization;
       }
       if (options.prepare) await options.prepare(context.signal);
-      const result = await retrieveContext(query, {
+      const result = await retrieve(query, {
         ...rest,
         ...(scope !== undefined ? { scope } : {}),
         ...(scopes !== undefined ? { scopes } : {}),

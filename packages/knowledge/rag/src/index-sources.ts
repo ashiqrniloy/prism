@@ -1,12 +1,11 @@
 /**
- * Lazy source indexing for `@arnilo/prism-knowledge/rag` (plan 158 Task 3, decision (b)).
+ * One index pass over the configured sources of `@arnilo/prism-knowledge/rag`.
  *
- * There is no agent-scope background task, so indexing runs on the first `rag_search` or
- * `context.build` call behind a per-agent promise. A local source is read from disk here; a URL source
- * is fetched through the `web.fetch` service and skipped with a note when no package provides one.
- * Nothing in this module runs during `createAgent`.
+ * `index-scheduler.ts` decides when a pass runs: on the first retrieval, or from a timer in background mode, never
+ * during `createAgent`. A local source is read from disk here; a URL source is fetched through the `web.fetch`
+ * service and skipped with a note when no package provides one.
  *
- * A pass (plan 261 Task 11) enumerates every source, indexes up to `concurrency` documents at once (commits one at a
+ * A pass enumerates every source, indexes up to `concurrency` documents at once (commits one at a
  * time), skips a document whose content digest is unchanged (one read, one hash, no embed), and then deletes the
  * stored sources a fully enumerated source indexed before but no longer produces. A source that could not be
  * enumerated, and every record it does not own, is left alone.
@@ -14,15 +13,18 @@
 import { createHash } from "node:crypto";
 import { readdir, stat } from "node:fs/promises";
 import { basename, extname, resolve } from "node:path";
+import { ignore } from "@arnilo/prism/util";
 import type { Embedder } from "@arnilo/prism-memory-system/core";
 import type { WebFetchService } from "@arnilo/prism-tools/web";
 import { chunkText } from "./chunk.js";
 import { DEFAULT_RAG_GLOB, DEFAULT_RAG_INDEX_CONCURRENCY, MAX_RAG_INDEX_CONCURRENCY, type RagSourceConfig } from "./config.js";
 import { RagLimitError, RagScopeError, RagValidationError } from "./errors.js";
+import { createSourceTally, type IndexSourceProgress, indexErrorCode, type SourceOutcome, sourceLabel } from "./index-status.js";
 import { createFileResourceLoader, createResourceDocumentLoader, createWebFetchDocumentLoader } from "./loaders.js";
 import { htmlParser, markdownParser, pdfParser, textParser } from "./parsers.js";
 import { deleteSource, replaceDocument } from "./sources.js";
-import type { Chunker, DocumentLoader, LoadedDocument, Parser, RagScope, TransactionalVectorStore } from "./types.js";
+import type { Chunker, DocumentLoader, IngestionStatusStore, LoadedDocument, Parser, RagScope, TransactionalVectorStore } from "./types.js";
+import { isSourceId } from "./util.js";
 
 /**
  * Files one local source may contribute by default, so a stray glob cannot walk a filesystem. The
@@ -40,9 +42,17 @@ export interface IndexSourcesOptions {
   readonly signal?: AbortSignal;
   /**
    * Called once per skipped source (missing `web.fetch`, unreadable path) and once per skipped document (a file or URL
-   * that cannot be read, parsed or chunked; the reason starts with its `sourceId`). Never throws.
+   * that cannot be read, parsed or chunked, or whose name cannot be a source id; the reason starts with its `sourceId`,
+   * quoted in the last case). Never throws.
    */
   readonly onSkip?: (source: RagSourceConfig, reason: string) => void;
+  /** Called whenever the counts or the state of one configured source change. Must not throw. */
+  readonly onProgress?: (progress: IndexSourceProgress) => void;
+  /**
+   * Receives one status row per document: `pending`, then `indexed` or `failed` with an error code (never the error's
+   * message). An unchanged document writes both rows too. A store that throws fails the pass.
+   */
+  readonly statusStore?: IngestionStatusStore;
   /** Documents indexed at once, 1..{@link MAX_RAG_INDEX_CONCURRENCY}. Default {@link DEFAULT_RAG_INDEX_CONCURRENCY}. */
   readonly concurrency?: number;
 }
@@ -51,7 +61,7 @@ export interface IndexSourcesResult {
   readonly indexed: number;
   /** Sources skipped whole (missing `web.fetch`, unreadable path, no matching files). */
   readonly skipped: number;
-  /** Documents (files or URLs) skipped because they could not be read, parsed or chunked. */
+  /** Documents (files or URLs) skipped because they could not be named, read, parsed or chunked. */
   readonly skippedFiles: number;
   /** Documents indexed (an unchanged document counts; its replace was skipped). */
   readonly files: number;
@@ -109,6 +119,8 @@ const skippableChunker: Chunker = (text, options) => {
 
 /** One document a pass plans to index, with the configured source that claims it. */
 interface PlannedDocument {
+  /** Position of `source` in the configured list. */
+  readonly index: number;
   readonly source: RagSourceConfig;
   /** {@link sourceMarker} of the configured source; stamped on its chunks so a later pass can prove it owns them. */
   readonly marker: string;
@@ -141,7 +153,7 @@ function contentDigest(marker: string, document: LoadedDocument): string {
 }
 
 /** Runs `task` over `items` with at most `limit` in flight; the first failure stops new starts and is rethrown. */
-async function runBounded<T>(items: readonly T[], limit: number, task: (item: T) => Promise<void>): Promise<void> {
+export async function runBounded<T>(items: readonly T[], limit: number, task: (item: T) => Promise<void>): Promise<void> {
   let next = 0;
   let failure: { readonly error: unknown } | undefined;
   const worker = async (): Promise<void> => {
@@ -167,7 +179,7 @@ function serializeCommits(store: TransactionalVectorStore): TransactionalVectorS
   let tail: Promise<unknown> = Promise.resolve();
   const transaction: TransactionalVectorStore["transaction"] = (operation, transactionOptions) => {
     const run = tail.then(() => store.transaction(operation, transactionOptions));
-    tail = run.catch(() => undefined);
+    tail = run.catch(ignore("the caller awaits run itself; this tail only keeps the commit queue alive"));
     return run;
   };
   return new Proxy(store, {
@@ -184,77 +196,162 @@ function preloaded(document: LoadedDocument): DocumentLoader {
   return { load: async () => document };
 }
 
+/** Counts and reports what one pass indexed and skipped. */
+interface PassRecorder {
+  plan(document: PlannedDocument): void;
+  indexed(document: PlannedDocument, chunks: number): void;
+  skipDocument(document: PlannedDocument, reason: string): void;
+  enumerated(index: number): void;
+  skipSource(index: number, outcome: SourceOutcome): void;
+  skips(): Pick<IndexSourcesResult, "skipped" | "skippedFiles">;
+}
+
+function createPassRecorder(options: IndexSourcesOptions): PassRecorder {
+  let skipped = 0;
+  let skippedFiles = 0;
+  const tally = createSourceTally(options.sources.length, options.onProgress);
+  return {
+    plan: ({ index }) => tally.plan(index),
+    indexed: ({ index }, chunks) => tally.indexed(index, chunks),
+    skipDocument({ index, source }, reason) {
+      skippedFiles += 1;
+      options.onSkip?.(source, reason);
+      tally.skipped(index, reason);
+    },
+    enumerated: (index) => tally.enumerated(index),
+    skipSource(index, outcome) {
+      skipped += 1;
+      const source = options.sources[index];
+      if (source) options.onSkip?.(source, outcome.message);
+      tally.settle(index, outcome);
+    },
+    skips: () => ({ skipped, skippedFiles }),
+  };
+}
+
+interface PassPlan {
+  readonly planned: readonly PlannedDocument[];
+  /** Every source id a configured source claimed this pass, indexed or skipped. */
+  readonly claimed: ReadonlySet<string>;
+  /** Markers of the sources whose enumeration succeeded; only their missing ids are purged. */
+  readonly complete: ReadonlySet<string>;
+}
+
+async function planDocuments(options: IndexSourcesOptions, recorder: PassRecorder): Promise<PassPlan> {
+  const complete = new Set<string>();
+  const claimed = new Set<string>();
+  const planned: PlannedDocument[] = [];
+  // One hardened loader per source kind: a local file is size-checked before it is read, and a URL goes through the
+  // `web.fetch` service's public-URL and `untrusted` checks.
+  const loaders: SourceLoaders = {
+    file: createResourceDocumentLoader({ loader: createFileResourceLoader() }),
+    ...(options.webFetch ? { web: createWebFetchDocumentLoader({ fetcher: options.webFetch }) } : {}),
+  };
+  for (const [index, source] of options.sources.entries()) {
+    options.signal?.throwIfAborted();
+    const found = await sourceDocuments(index, source, loaders, options.signal);
+    // An enumeration that succeeded is authoritative even when empty: the last deleted file is purged too.
+    if (found.marker !== undefined) complete.add(found.marker);
+    if (found.outcome) {
+      recorder.skipSource(index, found.outcome);
+      continue;
+    }
+    for (const document of found.documents) {
+      const refusal = refuseId(document, claimed);
+      if (refusal !== undefined) {
+        recorder.skipDocument(document, refusal);
+        continue;
+      }
+      claimed.add(document.sourceId);
+      planned.push(document);
+      recorder.plan(document);
+    }
+    recorder.enumerated(index);
+  }
+  return { planned, claimed, complete };
+}
+
+function refuseId(document: PlannedDocument, claimed: ReadonlySet<string>): string | undefined {
+  if (!isSourceId(document.sourceId)) return invalidIdReason(document);
+  return claimed.has(document.sourceId) ? `${document.sourceId}: another source already indexes this source id` : undefined;
+}
+
+interface SourceLoaders {
+  readonly file: DocumentLoader;
+  readonly web?: DocumentLoader;
+}
+
+/** What one configured source contributes. `marker` is set when its enumeration succeeded; `outcome` when it gave nothing. */
+interface SourceDocuments {
+  readonly documents: readonly PlannedDocument[];
+  readonly marker?: string;
+  readonly outcome?: SourceOutcome;
+}
+
+const nothing = (outcome: SourceOutcome, marker?: string): SourceDocuments => ({
+  documents: [],
+  outcome,
+  ...(marker === undefined ? {} : { marker }),
+});
+
+async function sourceDocuments(
+  index: number,
+  source: RagSourceConfig,
+  loaders: SourceLoaders,
+  signal: AbortSignal | undefined,
+): Promise<SourceDocuments> {
+  if (source.url !== undefined) {
+    if (!loaders.web) {
+      return nothing({ state: "skipped", code: "web_fetch_missing", message: "web.fetch is not provided by any loaded package" });
+    }
+    const marker = sourceMarker("url", source.url);
+    const document = { index, source, marker, sourceId: source.url, uri: source.url, loader: loaders.web, parser: markdownParser };
+    return { documents: [document], marker };
+  }
+  if (source.path === undefined) {
+    return nothing({ state: "skipped", code: "source_invalid", message: "source needs either path or url" });
+  }
+  let targets: readonly SourceFile[];
+  try {
+    targets = await resolveSourceFiles(source, signal);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    const message = error instanceof Error ? error.message : "source could not be read";
+    return nothing({ state: "failed", code: indexErrorCode(error), message });
+  }
+  const marker = sourceMarker("path", resolve(source.path));
+  if (targets.length === 0) {
+    const message = `no files matched ${JSON.stringify(source.glob ?? DEFAULT_RAG_GLOB)}`;
+    return nothing({ state: "skipped", code: "no_files", message }, marker);
+  }
+  const documents = targets.map(({ sourceId, path }) => ({
+    index,
+    source,
+    marker,
+    sourceId,
+    uri: path,
+    loader: loaders.file,
+    parser: parserFor(path),
+  }));
+  return { documents, marker };
+}
+
 export async function indexSources(options: IndexSourcesOptions): Promise<IndexSourcesResult> {
   const concurrency = options.concurrency ?? DEFAULT_RAG_INDEX_CONCURRENCY;
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > MAX_RAG_INDEX_CONCURRENCY) {
     throw new RagValidationError(`indexConcurrency must be an integer in 1..${MAX_RAG_INDEX_CONCURRENCY}`);
   }
   let indexed = 0;
-  let skipped = 0;
-  let skippedFiles = 0;
   let files = 0;
-  // --- plan: enumerate every source first, so ownership and id collisions are decided before any write.
-  /** Markers of the sources whose enumeration succeeded; only their missing ids are purged. */
-  const complete = new Set<string>();
-  /** Every source id a configured source claimed this pass, indexed or skipped. */
-  const claimed = new Set<string>();
-  const planned: PlannedDocument[] = [];
-  const claim = (document: PlannedDocument): void => {
-    if (claimed.has(document.sourceId)) {
-      skippedFiles += 1;
-      options.onSkip?.(document.source, `${document.sourceId}: another source already indexes this source id`);
-      return;
-    }
-    claimed.add(document.sourceId);
-    planned.push(document);
-  };
-  // One hardened loader per source kind (plan 261 Task 14): a local file is size-checked before it is read, and a URL
-  // goes through the `web.fetch` service's public-URL and `untrusted` checks.
-  const fileLoader = createResourceDocumentLoader({ loader: createFileResourceLoader() });
-  const webLoader = options.webFetch ? createWebFetchDocumentLoader({ fetcher: options.webFetch }) : undefined;
-  for (const source of options.sources) {
-    options.signal?.throwIfAborted();
-    if (source.url !== undefined) {
-      if (!webLoader) {
-        skipped += 1;
-        options.onSkip?.(source, "web.fetch is not provided by any loaded package");
-        continue;
-      }
-      const marker = sourceMarker("url", source.url);
-      complete.add(marker);
-      claim({ source, marker, sourceId: source.url, uri: source.url, loader: webLoader, parser: markdownParser });
-      continue;
-    }
-    if (source.path === undefined) {
-      skipped += 1;
-      options.onSkip?.(source, "source needs either path or url");
-      continue;
-    }
-    let targets: readonly SourceFile[];
-    try {
-      targets = await resolveSourceFiles(source, options.signal);
-    } catch (error) {
-      if (options.signal?.aborted) throw error;
-      skipped += 1;
-      options.onSkip?.(source, error instanceof Error ? error.message : "source could not be read");
-      continue;
-    }
-    // An enumeration that succeeded is authoritative even when empty: the last deleted file is purged too.
-    const marker = sourceMarker("path", resolve(source.path));
-    complete.add(marker);
-    for (const target of targets) {
-      claim({ source, marker, sourceId: target.sourceId, uri: target.path, loader: fileLoader, parser: parserFor(target.path) });
-    }
-    if (targets.length === 0) {
-      skipped += 1;
-      options.onSkip?.(source, `no files matched ${JSON.stringify(source.glob ?? DEFAULT_RAG_GLOB)}`);
-    }
-  }
+  const recorder = createPassRecorder(options);
+  // Every source is enumerated first, so ownership and id collisions are decided before any write.
+  const { planned, claimed, complete } = await planDocuments(options, recorder);
 
   // --- index: up to `concurrency` documents at once; commits are serialized on the shared store.
   const store = serializeCommits(options.store);
   await runBounded(planned, concurrency, async (document) => {
     options.signal?.throwIfAborted();
+    let chunks = 0;
     try {
       const loaded = await skippableLoader(document.loader, options.signal).load(document.uri, {
         ...(options.signal ? { signal: options.signal } : {}),
@@ -264,7 +361,11 @@ export async function indexSources(options: IndexSourcesOptions): Promise<IndexS
         sourceId: document.sourceId,
         loader: preloaded(loaded),
         parser: skippableParser(document.parser, options.signal),
-        chunker: skippableChunker,
+        chunker: (text, chunkOptions) => {
+          const cut = skippableChunker(text, chunkOptions);
+          chunks = cut.length;
+          return cut;
+        },
         chunk: { metadata: { [RAG_INDEX_SOURCE_KEY]: document.marker } },
         contentHash: contentDigest(document.marker, loaded),
         embedder: options.embedder,
@@ -273,21 +374,23 @@ export async function indexSources(options: IndexSourcesOptions): Promise<IndexS
         // One pass indexes many sources into one scope: advancing the generation per file would hide the files
         // indexed before it (multi-source sync, as `sync.ts` does).
         advanceGeneration: false,
+        statusError: indexErrorCode,
+        ...(options.statusStore ? { statusStore: options.statusStore } : {}),
         ...(options.signal ? { signal: options.signal } : {}),
       });
       indexed += result.indexed;
       files += 1;
+      recorder.indexed(document, chunks);
     } catch (error) {
       if (!(error instanceof DocumentSkipError)) throw error;
-      skippedFiles += 1;
-      options.onSkip?.(document.source, `${document.sourceId}: ${error.reason}`);
+      recorder.skipDocument(document, `${document.sourceId}: ${error.reason}`);
     }
   });
 
   // --- purge: only after a pass with no abort and no failure, and only ids a complete source owns.
   options.signal?.throwIfAborted();
-  const deleted = await purgeUnclaimed(options.store, options.scope, complete, claimed, options.signal);
-  return Object.freeze({ indexed, skipped, skippedFiles, files, deleted });
+  const deleted = await purgeUnclaimed(options, complete, claimed);
+  return Object.freeze({ indexed, ...recorder.skips(), files, deleted });
 }
 
 /**
@@ -296,12 +399,11 @@ export async function indexSources(options: IndexSourcesOptions): Promise<IndexS
  * no longer configured) is kept. A store without `listByThread` purges nothing. Returns the sources deleted.
  */
 async function purgeUnclaimed(
-  store: TransactionalVectorStore,
-  scope: RagScope,
+  options: Pick<IndexSourcesOptions, "store" | "scope" | "statusStore" | "signal">,
   complete: ReadonlySet<string>,
   claimed: ReadonlySet<string>,
-  signal: AbortSignal | undefined,
 ): Promise<number> {
+  const { store, scope, statusStore, signal } = options;
   if (typeof store.listByThread !== "function" || complete.size === 0) return 0;
   const thread = { tenantId: scope.tenantId, resourceId: scope.resourceId, threadId: scope.corpusId };
   const gone = new Set<string>();
@@ -329,22 +431,28 @@ async function purgeUnclaimed(
   } while (cursor);
   for (const sourceId of gone) {
     signal?.throwIfAborted();
-    await deleteSource({ sourceId, store, scope, ...(signal ? { signal } : {}) });
+    await deleteSource({ sourceId, store, scope, statusStore, signal });
   }
   return gone.size;
 }
 
-/** One local file and the URL-safe source id derived from it. */
+/** Why a document cannot be indexed under its name. A URL is shown as in the status, without its query. */
+function invalidIdReason(document: PlannedDocument): string {
+  const name = document.source.url === undefined ? document.sourceId : sourceLabel(document.source);
+  return `${JSON.stringify(name.slice(0, MAX_SKIP_MESSAGE_CHARS))}: not a usable source id (letters, digits and ._:/- only, starting with a letter or digit, at most 256 characters)`;
+}
+
+/** One local file and the source id derived from it. */
 export interface SourceFile {
   readonly path: string;
-  /** Relative to the source root (or the basename for a single-file source); `sourceId`-safe. */
+  /** Relative to the source root (or the basename for a single-file source). `indexSources` skips one it cannot store. */
   readonly sourceId: string;
 }
 
 /** Absolute local files a source contributes, capped at `source.maxFiles` (default {@link DEFAULT_MAX_SOURCE_FILES}). */
 export async function resolveSourceFiles(source: RagSourceConfig, signal?: AbortSignal): Promise<readonly SourceFile[]> {
   const root = resolve(source.path!);
-  const info = await stat(root).catch(() => undefined);
+  const info = await stat(root).catch(ignore("a missing source path is reported as a validation error below"));
   if (!info) throw new RagValidationError(`source path does not exist: ${root}`);
   if (info.isFile()) return [{ path: root, sourceId: basename(root) }];
   if (!info.isDirectory()) throw new RagValidationError(`source path is neither a file nor a directory: ${root}`);
@@ -375,9 +483,15 @@ export function globToRegExp(glob: string): RegExp {
     const ch = glob[i]!;
     if (ch === "*") {
       if (glob[i + 1] === "*") {
-        out += ".*";
+        out += "[^]*";
         i += 1;
         if (glob[i + 1] === "/") i += 1;
+        // `**/*` means `**`: two wildcards in a row would try every way to split a long path between them.
+        while (glob[i + 1] === "*") {
+          const deep = glob[i + 2] === "*";
+          i += deep ? 2 : 1;
+          if (deep && glob[i + 1] === "/") i += 1;
+        }
       } else {
         out += "[^/]*";
       }
@@ -402,7 +516,8 @@ export function globToRegExp(glob: string): RegExp {
   return new RegExp(`^${out}$`);
 }
 
-function parserFor(file: string): Parser {
+/** The parser for a file name; anything unknown is read as plain text. */
+export function parserFor(file: string): Parser {
   switch (extname(file).toLowerCase()) {
     case ".md":
     case ".markdown":

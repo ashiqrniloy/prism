@@ -14,7 +14,7 @@ async function parseText(
   document: LoadedDocument,
   options: DocumentParseOptions = {},
   mediaTypes: readonly string[],
-  transform: (text: string) => string = (text) => text,
+  transform: (text: string, checkTime: () => void) => string = (text) => text,
 ): Promise<ParsedDocument> {
   assertMediaType(document, mediaTypes);
   const { bytes, limits, started } = boundedDocument(document, options);
@@ -25,7 +25,7 @@ async function parseText(
   } catch {
     throw new RagValidationError("document is not valid UTF-8 text");
   }
-  const parsed = transform(text);
+  const parsed = transform(text, () => assertParseTime(started, limits.maxParseMs));
   assertParseTime(started, limits.maxParseMs);
   assertNotAborted(options.signal);
   return Object.freeze({ text: parsed, ...(document.metadata ? { metadata: document.metadata } : {}) });
@@ -83,7 +83,7 @@ function assertParseTime(started: number, maxParseMs: number): void {
 // Single-pass linear HTML-to-text scanner (CodeQL js/incomplete-multi-character-sanitization
 // and js/polynomial-redos on the former regex chain, alerts 17-19): comments, script/style
 // bodies, and tags are consumed by index — hostile adjacency cannot re-form dangerous tags.
-function htmlToText(html: string): string {
+function htmlToText(html: string, checkTime: () => void): string {
   const out: string[] = [];
   let i = 0;
   while (i < html.length) {
@@ -93,6 +93,7 @@ function htmlToText(html: string): string {
       continue;
     }
     if (html.charCodeAt(i) === 60) {
+      checkTime();
       const gt = html.indexOf(">", i + 1);
       if (gt === -1) {
         out.push(html.slice(i));
@@ -108,9 +109,7 @@ function htmlToText(html: string): string {
         out.push("\n");
       } else if (name === "script" || name === "style") {
         // Consume the raw element body through its matching close tag.
-        const closeIdx = html.toLowerCase().indexOf(`</${name}`, i);
-        const next = closeIdx === -1 ? html.length : html.indexOf(">", closeIdx);
-        i = next === -1 ? html.length : next + 1;
+        i = endOfRawElement(html, name === "script" ? /<\/script/gi : /<\/style/gi, i);
       } else {
         out.push(" ");
       }
@@ -119,6 +118,14 @@ function htmlToText(html: string): string {
     out.push(html[i++]);
   }
   return collapseTextWhitespace(decodeEntities(out.join(""))).trim();
+}
+
+/** The index after the closing tag that `close` finds from `from` on, or the end. Reads only what it skips. */
+function endOfRawElement(html: string, close: RegExp, from: number): number {
+  close.lastIndex = from;
+  const found = close.exec(html);
+  const end = found ? html.indexOf(">", found.index) : -1;
+  return end === -1 ? html.length : end + 1;
 }
 
 /** Linear whitespace normalization: `[ \t]` runs collapse; 3+ newlines collapse to 2; edge spaces drop. */
@@ -217,7 +224,8 @@ function pdfBlockText(block: string): string[] {
       }
       cursor = j + 2;
     } else {
-      cursor = open + 1;
+      // Every "[" before this "]" ends at it too, so none of them can start a TJ array.
+      cursor = close + 1;
     }
   }
   return strings.filter(Boolean);

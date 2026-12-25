@@ -164,7 +164,9 @@ export function conceptSources(doc: ConceptDoc): readonly string[] {
 /** The label an uncited (person-written) item carries wherever it is rendered. */
 export const UNCITED_LABEL = "(uncited, human)";
 export const STALE_LABEL = "(stale)";
+/** A claim at least one of whose citations long-term memory archived (plan 222 Task 1): it stands, marked. */
+export const ARCHIVED_EVIDENCE_LABEL = "[archived evidence]";
 
-export function describeItem(item: ConceptItem, options: { readonly stale?: boolean } = {}): string {
-  return `${item.text}${item.cites.length === 0 ? ` ${UNCITED_LABEL}` : ""}${options.stale === true ? ` ${STALE_LABEL}` : ""}`;
+export function describeItem(item: ConceptItem, options: { readonly stale?: boolean; readonly archived?: boolean } = {}): string {
+  return `${item.text}${item.cites.length === 0 ? ` ${UNCITED_LABEL}` : ""}${options.stale === true ? ` ${STALE_LABEL}` : ""}${options.archived === true ? ` ${ARCHIVED_EVIDENCE_LABEL}` : ""}`;
 }

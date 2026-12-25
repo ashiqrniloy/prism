@@ -28,6 +28,7 @@ import {
 import { createHashEmbedder, type Embedder } from "@arnilo/prism-memory-system/core";
 
 import memoryRag, { createRagSearchTool, type RagConfig } from "../index.js";
+import { gatedEmbeddings } from "./gated-embeddings.js";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "../../../../..");
 const RAG_SRC = join(REPO_ROOT, "packages/knowledge/rag/src");
@@ -335,48 +336,6 @@ describe("@arnilo/prism-knowledge/rag package (plan 158 Task 3)", () => {
     assert.equal(probe.after, false, "resolveReranker(none) never loads the runtime");
   });
 
-  /** An embeddings provider whose calls wait on `open()`, with the peak number of calls in flight. */
-  function gatedEmbeddings() {
-    const embedder = createHashEmbedder({ dimensions: 8, id: "fake-embeddings" });
-    let release: () => void = () => {};
-    let gate: Promise<void> = Promise.resolve();
-    let calls = 0;
-    let active = 0;
-    let peak = 0;
-    let firstCall: () => void = () => {};
-    const called = new Promise<void>((resolve) => {
-      firstCall = resolve;
-    });
-    const provider: EmbeddingsProvider = {
-      id: "fake-embeddings",
-      async embedMany({ inputs }) {
-        calls += 1;
-        active += 1;
-        peak = Math.max(peak, active);
-        firstCall();
-        try {
-          await gate;
-          const vectors = await embedder.embed([...inputs]);
-          return { vectors, usage: {}, dimensions: embedder.dimensions };
-        } finally {
-          active -= 1;
-        }
-      },
-    };
-    return {
-      provider,
-      calls: () => calls,
-      peak: () => peak,
-      called,
-      close: () => {
-        gate = new Promise<void>((resolve) => {
-          release = resolve;
-        });
-      },
-      open: () => release(),
-    };
-  }
-
   it("first_callers_abort_does_not_abort_the_shared_index", async () => {
     const root = await tempRoot();
     await writeFile(
@@ -445,6 +404,8 @@ describe("@arnilo/prism-knowledge/rag package (plan 158 Task 3)", () => {
     const one = agent.commands.run("rag:reindex", {}) as Promise<JsonObject>;
     const two = agent.commands.run("rag:reindex", {}) as Promise<JsonObject>;
     const search = session.run("search again");
+    // Under load the first reindex may need more than the settle time below to reach its embed call.
+    for (let wait = 0; wait < 200 && embeddings.calls() === afterFirst; wait += 1) await new Promise((resolve) => setTimeout(resolve, 10));
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.equal(embeddings.calls(), afterFirst + 1, "only the first reindex embeds; the second waits for it");
     embeddings.open();

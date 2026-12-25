@@ -5,7 +5,7 @@
  * A concept hit renders as a header, its current claims with the ids they cite, and one drill-down line. The
  * selection is deterministic (term overlap with the query, no model call), stale claims never appear, and a claim
  * whose citations are not all readable is dropped, so a forgotten note's text cannot ride in on a concept file
- * another process left behind.
+ * another process left behind. A claim resting on a note long-term memory archived stays, marked `[archived evidence]`.
  */
 import { analyzeLexical, MemoryValidationError } from "@arnilo/prism-memory-system/core";
 import { type ConceptDoc, type ConceptItem, describeItem, parseConceptBody } from "./codec.js";
@@ -45,8 +45,8 @@ export interface ConceptRenderInput {
   readonly stale: readonly string[] | undefined;
   readonly queryTerms: ReadonlySet<string>;
   readonly max: number;
-  /** When given, a claim is shown only if every note it cites is in the set. */
-  readonly readable?: ReadonlySet<string>;
+  /** When given, a claim is shown only if every note it cites is in the map; an `archived` citation marks the claim. */
+  readonly readable?: ReadonlyMap<string, "active" | "archived">;
   /**
    * False for a shared team concept: its cited notes are private and never travelled with it, so the drill-down
    * reads the concept itself instead of naming ids nobody here can read. Default true.
@@ -90,8 +90,10 @@ export function renderConceptClaims(conceptId: string, input: ConceptRenderInput
   }
   const cited: string[] = [];
   for (const claim of claims) for (const cite of claim.cites) if (!cited.includes(cite)) cited.push(cite);
+  const archived = (claim: ConceptItem): boolean => claim.cites.some((cite) => input.readable?.get(cite) === "archived");
   const lines = claims.map(
-    (claim) => `  [${claim.id}] ${describeItem(claim)}${claim.cites.length === 0 ? "" : ` ← ${claim.cites.join(", ")}`}`,
+    (claim) =>
+      `  [${claim.id}] ${describeItem(claim, { archived: archived(claim) })}${claim.cites.length === 0 ? "" : ` ← ${claim.cites.join(", ")}`}`,
   );
   const ids = input.evidence === false ? [] : cited.slice(0, MAX_DRILL_DOWN_IDS);
   lines.push(
@@ -103,15 +105,16 @@ export function renderConceptClaims(conceptId: string, input: ConceptRenderInput
 }
 
 /**
- * `wiki.read` of a concept: the whole body with its claim ids, a `(stale)` label on each stale claim and
- * `(uncited, human)` on a person's uncited claim. A body a person broke is returned as stored.
+ * `wiki.read` of a concept: the whole body with its claim ids, a `(stale)` label on each stale claim,
+ * `[archived evidence]` on an item citing an archived note (`archived`), and `(uncited, human)` on a person's uncited
+ * claim. A body a person broke is returned as stored.
  */
-export function renderConceptRead(text: string, stale: readonly string[] | undefined): string {
+export function renderConceptRead(text: string, stale: readonly string[] | undefined, archived?: ReadonlySet<string>): string {
   const doc = readConceptBody(text);
   if (doc === undefined) return text;
   const skip = new Set(stale ?? []);
   const item = (entry: ConceptItem): string =>
-    `- [${entry.id}] ${describeItem(entry, { stale: skip.has(entry.id) })}${entry.cites.map((cite) => `[^${cite}]`).join("")}`;
+    `- [${entry.id}] ${describeItem(entry, { stale: skip.has(entry.id), archived: entry.cites.some((cite) => archived?.has(cite) === true) })}${entry.cites.map((cite) => `[^${cite}]`).join("")}`;
   const parts = [`# ${doc.title}`, ""];
   if (doc.claims.length > 0) parts.push(...doc.claims.map(item), "");
   if (doc.questions.length > 0) parts.push("## Open questions", ...doc.questions.map(item), "");

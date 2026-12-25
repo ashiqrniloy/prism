@@ -13,18 +13,6 @@ export {
   wiki,
 } from "./extension.js";
 export type { WikiLintFinding, WikiLintReport, WikiLintRuleId } from "./lint.js";
-export type {
-  ApplyConceptEditsOptions,
-  ApplyConceptEditsResult,
-  ConceptEdit,
-  OntologyNoteView,
-  OntologySubject,
-  WikiOntologyPort,
-  WikiReconcileReport,
-} from "./ontology/port.js";
-export { createWikiOntology } from "./ontology/port.js";
-export { MEMORY_LTM_SERVICE } from "./ontology/ltm.js";
-export type { LtmPort } from "./ontology/ltm.js";
 export {
   type ConceptDoc,
   type ConceptItem,
@@ -34,8 +22,30 @@ export {
   renderConceptBody,
 } from "./ontology/codec.js";
 export { ConceptFormatError } from "./ontology/errors.js";
+export type { LtmPort } from "./ontology/ltm.js";
+export { MEMORY_LTM_SERVICE } from "./ontology/ltm.js";
+export type {
+  ApplyConceptEditsOptions,
+  ApplyConceptEditsResult,
+  ConceptEdit,
+  OntologyNoteMeta,
+  OntologyNoteView,
+  OntologyPendingMetaOptions,
+  OntologySubject,
+  WikiEvidenceState,
+  WikiOntologyPort,
+  WikiReconcileReport,
+} from "./ontology/port.js";
+export { createWikiOntology } from "./ontology/port.js";
 export { CONCEPT_RELATIONS, type ConceptRelation, type ConceptType, type WikiScopeLevel } from "./ontology/types.js";
-export { createMarkdownWikiStore, createMemoryWikiStore, type WikiConceptRecord, type WikiSourceRecord, type WikiStore } from "./store.js";
+export {
+  createMarkdownWikiStore,
+  createMemoryWikiStore,
+  type WikiConceptRecord,
+  type WikiScopeState,
+  type WikiSourceRecord,
+  type WikiStore,
+} from "./store.js";
 export { WIKI_INGEST_TOOL_NAME } from "./tools/ingest.js";
 export { WIKI_READ_TOOL, WIKI_SEARCH_TOOL } from "./tools/knowledge.js";
 export type { WikiIngestResult, WikiStatusReport, WikiStatusScope } from "./types.js";

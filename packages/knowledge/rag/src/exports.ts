@@ -62,9 +62,17 @@ export type { RerankerConfig } from "./reranker-config.js";
 export { retrieveContext } from "./retrieve.js";
 export type { SourceMutationResult } from "./sources.js";
 export { createRagDeletionHandler, deleteSource, replaceDocument, replaceSource } from "./sources.js";
-export type { KnowledgeChange, KnowledgeChangePage, KnowledgeConnector, SyncKnowledgeOptions, SyncKnowledgeResult } from "./sync.js";
+export type {
+  KnowledgeChange,
+  KnowledgeChangePage,
+  KnowledgeChangeResult,
+  KnowledgeConnector,
+  SyncKnowledgeOptions,
+  SyncKnowledgeResult,
+} from "./sync.js";
 export {
   DEFAULT_SYNC_MAX_PAGES,
+  DEFAULT_SYNC_MAX_RETRY_WAIT_MS,
   DEFAULT_SYNC_PAGE_SIZE,
   DEFAULT_SYNC_RETRIES,
   syncKnowledge,

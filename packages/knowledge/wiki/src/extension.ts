@@ -10,7 +10,7 @@ import { createWikiStatusCommand } from "./commands/status.js";
 import { createCurator, reportJson } from "./consolidate/curator.js";
 import type { WikiPassReport } from "./consolidate/pass.js";
 import { WIKI_TRIGGERS, type WikiTrigger } from "./consolidate/triggers.js";
-import { createWikiPointer, WIKI_CONTEXT_HOOK_ID } from "./context.js";
+import { createWikiPointer, WIKI_CONTEXT_HOOK_ID, wikiTouchedFileTool } from "./context.js";
 import { type LtmPort, MEMORY_LTM_SERVICE } from "./ontology/ltm.js";
 import { createWikiOntology } from "./ontology/port.js";
 import { DEFAULT_MAX_CLAIMS_RENDERED, resolveMaxClaimsRendered } from "./ontology/render.js";
@@ -150,11 +150,18 @@ function createWebFetchHook(prism: PackageAPI<WikiConfig>): (input: WikiIngestUr
   };
 }
 
-/** Staged filename for a fetched URL: the pathname's extension wins (`doc.pdf`), else `source.md`. */
+/** URL extensions whose staged Markdown the wiki reads as text. */
+const TEXT_EXTENSION = /\.(?:md|txt|html?|csv)$/i;
+
+/**
+ * Staged filename for a fetched URL: the last part of its path, or `source.md` without an extension. `web.fetch`
+ * answers in Markdown whatever the page was, so any other extension (`report.pdf`, `data.json`) gets `.md` after it.
+ */
 function filenameFromUrl(url: string): string | undefined {
   try {
-    const base = decodeURIComponent(new URL(url).pathname.split("/").pop() ?? "");
-    return base && /\.[A-Za-z0-9]+$/.test(base) ? base.slice(0, 128) : undefined;
+    const base = decodeURIComponent(new URL(url).pathname.split("/").pop() ?? "").slice(-120);
+    if (!/\.[A-Za-z0-9]+$/.test(base)) return undefined;
+    return TEXT_EXTENSION.test(base) ? base : `${base}.md`;
   } catch {
     return undefined;
   }
@@ -299,7 +306,18 @@ export const definition = definePackage<WikiConfig>({
     prism.hooks.on("turn.completed", (_event, context) => {
       if (context.session) curator.turn(context.session);
     });
-    const pointer = createWikiPointer({ port, root: resolve(config.workspaceRoot) });
+    const toolKind = (tool: string): string | undefined => {
+      try {
+        return prism.tools.list().find((candidate) => candidate.name === tool)?.kind;
+      } catch {
+        return undefined;
+      }
+    };
+    const pointer = createWikiPointer({
+      port,
+      root: resolve(config.workspaceRoot),
+      isFileTool: (tool) => wikiTouchedFileTool(tool, toolKind(tool)),
+    });
     prism.hooks.on("session.closed", (_event, context) => {
       curator.closed(context.sessionId);
       pointer.forget(context.sessionId);

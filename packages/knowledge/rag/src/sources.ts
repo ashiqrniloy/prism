@@ -45,7 +45,7 @@ export async function replaceSource(options: ReplaceSourceOptions): Promise<Sour
   const totalBytes = options.chunks.reduce((total, chunk) => total + byteLength(redactor?.redact(chunk.text) ?? chunk.text), 0);
   const setStatus = async (state: "pending" | "indexed" | "failed", error?: unknown): Promise<void> => {
     if (!options.statusStore) return;
-    const message = error instanceof Error ? error.message : error === undefined ? undefined : "source replacement failed";
+    const message = error === undefined ? undefined : (options.statusError ?? replacementError)(error);
     await options.statusStore.set(
       ingestionStatus(
         scope,
@@ -154,6 +154,10 @@ export async function replaceSource(options: ReplaceSourceOptions): Promise<Sour
   }
 }
 
+function replacementError(error: unknown): string {
+  return error instanceof Error ? error.message : "source replacement failed";
+}
+
 export async function deleteSource(options: DeleteSourceOptions): Promise<SourceMutationResult> {
   const sourceId = requireSourceId(options.sourceId);
   const scope = requireScope(options.scope);
@@ -225,6 +229,42 @@ export async function replaceDocument(options: ReplaceDocumentOptions): Promise<
 function mergeMetadata(parser: JsonObject | undefined, supplied: JsonObject | undefined): JsonObject | undefined {
   if (!parser && !supplied) return undefined;
   return { ...supplied, ...parser }; // Loader trust metadata wins over caller-supplied metadata.
+}
+
+interface StoredSourceQuery {
+  readonly store: SourceVectorStore;
+  readonly scope: RagScope;
+  readonly embedderId: string;
+  readonly sourceId: string;
+  readonly signal?: AbortSignal;
+}
+
+/** What the store holds of one source. */
+export interface StoredSource {
+  /** Unset when any chunk has another hash or embedder than the others. */
+  readonly hash?: string;
+  /** Bytes of the chunks' text. */
+  readonly bytes: number;
+  readonly chunks: number;
+}
+
+/** The stored source, or `undefined` when no chunk of it is stored. */
+export async function storedSource(options: StoredSourceQuery): Promise<StoredSource | undefined> {
+  const records = await sourceRecords(options.store, options.sourceId, options.scope, options.signal);
+  const [first] = records;
+  if (!first) return undefined;
+  const hash = storedDocHash(first);
+  const same = records.every((record) => record.embedderId === options.embedderId && storedDocHash(record) === hash);
+  return {
+    ...(same && hash !== undefined ? { hash } : {}),
+    bytes: records.reduce((total, { text }) => total + byteLength(text), 0),
+    chunks: records.length,
+  };
+}
+
+/** The document hash a source is stored under; `undefined` when it is not stored, or any chunk has another hash or embedder. */
+export async function storedSourceHash(options: StoredSourceQuery): Promise<string | undefined> {
+  return (await storedSource(options))?.hash;
 }
 
 async function sourceRecords(

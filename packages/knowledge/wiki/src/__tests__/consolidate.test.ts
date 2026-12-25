@@ -5,7 +5,7 @@
 
 import { afterEach, describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAgent, definePackage, type JsonObject, type ModelClient, type SecretRedactor, type SessionContext } from "@arnilo/prism";
@@ -25,12 +25,12 @@ import { createCurator } from "../consolidate/curator.js";
 import { createWikiLease, runWikiPass, type WikiPassConfig, type WikiPassInput } from "../consolidate/pass.js";
 import { CONSOLIDATE_SYSTEM } from "../consolidate/prompt.js";
 import { EDIT_CONCEPT_SCHEMA, EDIT_TOOL_NAME } from "../consolidate/schema.js";
-import { planScope, resolveTriggers, WIKI_TRIGGERS } from "../consolidate/triggers.js";
+import { attemptKey, planScope, resolveTriggers, WIKI_TRIGGERS } from "../consolidate/triggers.js";
 import { WIKI_CONSOLIDATE_COMMAND_NAME, WIKI_STATUS_COMMAND_NAME, wiki } from "../index.js";
 import { parseConceptBody } from "../ontology/codec.js";
 import { MEMORY_LTM_SERVICE } from "../ontology/ltm.js";
 import { createWikiOntology, type WikiOntologyPort } from "../ontology/port.js";
-import { createMemoryWikiStore } from "../store.js";
+import { createMarkdownWikiStore, createMemoryWikiStore, MAX_DECLINED_KEYS } from "../store.js";
 
 /** A fresh workspace per package-level test: the wiki's default root is `<workspaceRoot>/.prism/wiki`, never the cwd. */
 const workspaces: string[] = [];
@@ -297,6 +297,145 @@ describe("concept pass: triggers", () => {
   it("a_fabric_without_the_port_makes_the_curator_do_nothing", async () => {
     const curator = createCurator({ port: () => undefined, client: () => refuse, config: { ...baseConfig, minIntervalTurns: 1 } });
     assert.equal(await curator.runNow(), undefined);
+  });
+
+  it("plan_scope_reaches_entity_clusters_past_192_notes_and_skips_generic_buckets", async () => {
+    // Modeled on memoryagentbench-cr: 500 notes with 200 sharing a generic >25% keyword ("united"),
+    // 80 sharing a broad <=25% keyword ("country"), and smaller entity clusters distributed past note #200.
+    const env = setup();
+    let ltmReads = 0;
+    const countingLtm = {
+      ...env.ltm,
+      read: (...args: Parameters<typeof env.ltm.read>) => {
+        ltmReads += 1;
+        return env.ltm.read(...args);
+      },
+    };
+    const port = createWikiOntology({ store: createMemoryWikiStore(), ltm: () => countingLtm });
+    const entityIds: Record<string, string[]> = { alice: [], lisbon: [], meridian: [], cobalt: [] };
+    for (let i = 0; i < 500; i += 1) {
+      const keywords: string[] = [];
+      if (i < 200) keywords.push("united");
+      if (i >= 180 && i < 260) keywords.push("country");
+      if (i >= 260 && i < 266) keywords.push("alice-vance", "united");
+      else if (i >= 310 && i < 315) keywords.push("lisbon", "country");
+      else if (i >= 370 && i < 374) keywords.push("meridian", "country");
+      else if (i >= 430 && i < 437) keywords.push("cobalt", "united");
+      else keywords.push(`solo-${i}`);
+      const created = await env.note(`fact #${i} about ${keywords.join(" ")}`, { keywords });
+      if (keywords.includes("alice-vance")) entityIds.alice!.push(created.id);
+      if (keywords.includes("lisbon")) entityIds.lisbon!.push(created.id);
+      if (keywords.includes("meridian")) entityIds.meridian!.push(created.id);
+      if (keywords.includes("cobalt")) entityIds.cobalt!.push(created.id);
+    }
+
+    ltmReads = 0;
+    const plan = await planScope(port, "project", {
+      triggers: ["accumulation"],
+      minNotes: 3,
+      minCoReads: 2,
+      declined: new Set(),
+    });
+    assert.equal(ltmReads, 0, "stored-keyword metadata scan must not read full note bodies during planning");
+    assert.equal(plan.length, 4, "surfaces all four entity-specific clusters past note #192");
+    const plannedSets = plan.map((item) => [...item.noteIds].sort().join(","));
+    for (const [label, ids] of Object.entries(entityIds)) {
+      assert.ok(plannedSets.includes([...ids].sort().join(",")), `expected entity cluster ${label} past note #192`);
+    }
+
+    // Fallback when no narrower cluster meets minNotes (homogeneous 25-note store on a single keyword).
+    const homogeneous = setup();
+    for (let i = 0; i < 25; i += 1) await homogeneous.note(`payments detail ${i}`, { keywords: ["payments"] });
+    const fallbackPlan = await planScope(homogeneous.port, "project", {
+      triggers: ["accumulation"],
+      minNotes: 3,
+      minCoReads: 2,
+      declined: new Set(),
+    });
+    assert.equal(fallbackPlan.length, 1);
+    assert.equal(fallbackPlan[0]?.kind, "cluster");
+
+    // Plain notes stored without explicit keywords (like archived exchanges / MAB-CR facts) still cluster past #192,
+    // and repeat planScope calls reuse cached derived keywords without re-reading note bodies.
+    const plain = setup();
+    let plainReads = 0;
+    const plainLtm = {
+      ...plain.ltm,
+      read: (...args: Parameters<typeof plain.ltm.read>) => {
+        plainReads += 1;
+        return plain.ltm.read(...args);
+      },
+    };
+    const plainPort = createWikiOntology({ store: createMemoryWikiStore(), ltm: () => plainLtm });
+    const harareIds: string[] = [];
+    for (let i = 0; i < 240; i += 1) {
+      if (i >= 220 && i < 224) {
+        harareIds.push((await plain.note(`The envoy visited Harare on trip ${i}.`)).id);
+      } else if (i < 100) {
+        await plain.note(`The United Nations met in Geneva session ${i}.`);
+      } else {
+        await plain.note(`The archive logged entry ${i} without entities.`);
+      }
+    }
+    const firstPlain = await planScope(plainPort, "project", {
+      triggers: ["accumulation"],
+      minNotes: 3,
+      minCoReads: 2,
+      declined: new Set(),
+    });
+    assert.ok(
+      firstPlain.some((item) => harareIds.every((id) => item.noteIds.includes(id))),
+      "entity cluster past note #192 surfaces even when notes were stored without explicit keywords",
+    );
+    plainReads = 0;
+    await planScope(plainPort, "project", {
+      triggers: ["accumulation"],
+      minNotes: 3,
+      minCoReads: 2,
+      declined: new Set(),
+    });
+    assert.equal(plainReads, 0, "repeat planning reuses cached derived keywords with zero body reads");
+
+    // Backwards compatibility: a mock port without `pendingMeta` falls back cleanly to `pending()`.
+    const withoutMeta: WikiOntologyPort = { ...env.port, pendingMeta: undefined };
+    const fallbackCompat = await planScope(withoutMeta, "project", {
+      triggers: ["accumulation"],
+      minNotes: 3,
+      minCoReads: 2,
+      declined: new Set(),
+    });
+    assert.ok(fallbackCompat.length >= 1, "mock port without pendingMeta still plans through pending()");
+  });
+
+  it("plan_scope_filters_declined_clusters_before_max_clusters_cap", async () => {
+    const env = setup();
+    const groups: Record<string, string[]> = {};
+    for (const topic of ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"]) {
+      groups[topic] = [];
+      for (let i = 0; i < 3; i += 1) {
+        groups[topic]!.push((await env.note(`${topic} fact ${i}`, { keywords: [topic] })).id);
+      }
+    }
+    const first = await planScope(env.port, "project", {
+      triggers: ["accumulation"],
+      minNotes: 3,
+      minCoReads: 2,
+      declined: new Set(),
+    });
+    assert.equal(first.length, 4, "first pass capped at MAX_CLUSTERS = 4");
+    const declined = new Set(first.map(attemptKey));
+
+    const second = await planScope(env.port, "project", {
+      triggers: ["accumulation"],
+      minNotes: 3,
+      minCoReads: 2,
+      declined,
+    });
+    assert.equal(second.length, 2, "declining the first 4 clusters surfaces the 5th and 6th clusters behind MAX_CLUSTERS");
+    const firstKeys = new Set(first.map((item) => item.attempt));
+    for (const item of second) {
+      assert.equal(firstKeys.has(item.attempt), false, "second plan returns only un-declined clusters");
+    }
   });
 });
 
@@ -629,6 +768,68 @@ describe("concept pass: answers", () => {
     assert.equal(first.declined, 1);
     assert.equal((await runWikiPass(passInput(env, refuse, { declined }))).modelCalls, 0);
   });
+
+  it("curator_persists_declined_attempts_across_store_reopen", async () => {
+    const dir = await workspace();
+    const vectorStore = createMemoryVectorStore();
+    const embedder = createHashEmbedder({ dimensions: 8 });
+    const memory = createMemory({ ...scope, resourceId: "r-project", embedder, vectorStore });
+    const ltm = createMemoryLtmPort({ scopes: () => [{ level: "project", memory, store: vectorStore }] });
+    const fabric = createLongTermMemory({ memory, vectorStore, consolidate: false });
+    for (const text of ["lunch was late", "lunch was good", "lunch was cold"]) {
+      await fabric.remember({ kind: "fact", content: text, keywords: ["lunch"] });
+    }
+
+    // Process / curator #1 declines the cluster and persists its attempt key to `<scope>/.wiki-state.json`.
+    const store1 = createMarkdownWikiStore({ root: dir });
+    const port1 = createWikiOntology({ store: store1, ltm: () => ltm });
+    const curator1 = createCurator({
+      port: () => port1,
+      client: () => scripted([{ edits: [] }]),
+      config: { ...baseConfig, minIntervalTurns: 5 },
+    });
+    const first = await curator1.runNow();
+    assert.ok(first);
+    assert.equal(first.declined, 1);
+    assert.equal(first.modelCalls, 1);
+    const savedState = await store1.state("project");
+    assert.equal(savedState.declined?.length, 1);
+    const persistedKey = savedState.declined![0]!;
+
+    // Process / curator #2 opens the same markdown root with an empty in-memory set: zero model calls.
+    const store2 = createMarkdownWikiStore({ root: dir });
+    const port2 = createWikiOntology({ store: store2, ltm: () => ltm });
+    const curator2 = createCurator({
+      port: () => port2,
+      client: () => refuse,
+      config: { ...baseConfig, minIntervalTurns: 5 },
+    });
+    const second = await curator2.runNow();
+    assert.ok(second);
+    assert.equal(second.modelCalls, 0);
+    assert.equal(second.due, 0);
+
+    // Bounded at MAX_DECLINED_KEYS (256) with FIFO/LRU eviction, and malformed entries are ignored fail-closed.
+    const overflow = Array.from({ length: MAX_DECLINED_KEYS + 10 }, (_, i) => `k:${i}`);
+    await store2.setState("project", { ...(await store2.state("project")), declined: [...overflow, persistedKey] });
+    const store3 = createMarkdownWikiStore({ root: dir });
+    const capped = await store3.state("project");
+    assert.equal(capped.declined?.length, MAX_DECLINED_KEYS);
+    assert.equal(capped.declined?.[0], "k:11");
+    assert.equal(capped.declined?.at(-1), persistedKey);
+
+    const stateFile = join(dir, "project", ".wiki-state.json");
+    const raw = JSON.parse(await readFile(stateFile, "utf8")) as Record<string, unknown>;
+    await writeFile(stateFile, JSON.stringify({ ...raw, declined: [123, null, "", { bad: true }, persistedKey] }));
+    const store4 = createMarkdownWikiStore({ root: dir });
+    const cleaned = await store4.state("project");
+    assert.deepEqual(cleaned.declined, [persistedKey]);
+
+    await writeFile(stateFile, JSON.stringify({ ...raw, declined: "not-an-array" }));
+    const store5 = createMarkdownWikiStore({ root: dir });
+    const invalidShape = await store5.state("project");
+    assert.equal(invalidShape.declined, undefined);
+  });
 });
 
 describe("concept pass: scope and cache", () => {
@@ -721,6 +922,217 @@ describe("concept pass: scope and cache", () => {
     const report = await runWikiPass(passInput(env, scripted([{ edits: [] }]), {}, { maxSubjectsPerPass: 2, minNotes: 1 }));
     assert.equal(report.due, 3);
     assert.equal(report.modelCalls, 2);
+  });
+
+  it("run_wiki_pass_runs_items_with_bounded_concurrency_and_serializes_writes", async () => {
+    // Part A: 6 due items (4 bound subjects + 2 unbound clusters) on a real markdown store overlap up to 3 concurrent
+    // calls, serialize concept/binding/state writes without losing any mutation, and produce deterministic tallies.
+    const dir = await workspace();
+    const vectorStore = createMemoryVectorStore();
+    const embedder = createHashEmbedder({ dimensions: 8 });
+    const memory = createMemory({ ...scope, resourceId: "r-project", embedder, vectorStore });
+    const ltm = createMemoryLtmPort({ scopes: () => [{ level: "project", memory, store: vectorStore }] });
+    const fabric = createLongTermMemory({ memory, vectorStore, consolidate: false });
+    const store = createMarkdownWikiStore({ root: dir });
+    const port = createWikiOntology({ store, ltm: () => ltm });
+
+    const subjects = ["svc-a", "svc-b", "svc-c", "svc-d"] as const;
+    for (const slug of subjects) {
+      const seed = await fabric.remember({ kind: "fact", content: `${slug} initial rule`, subject: slug });
+      await port.applyConceptEdits(
+        "project",
+        [
+          { op: "create_subject", subject: slug, title: `Service ${slug}`, conceptType: "entity" },
+          { op: "add_claim", subject: slug, text: `${slug} has an initial rule.`, cites: [seed.id] },
+        ],
+        { generatedBy: "consolidation" },
+      );
+      await port.settle("project", slug);
+      await fabric.remember({ kind: "fact", content: `${slug} fresh update`, subject: slug });
+    }
+    for (const cluster of ["cluster-one", "cluster-two"]) {
+      for (let i = 0; i < 3; i += 1) {
+        await fabric.remember({ kind: "fact", content: `${cluster} detail ${i}`, keywords: [cluster] });
+      }
+    }
+
+    let inFlight = 0;
+    let peakInFlight = 0;
+    let callSeq = 0;
+    const delayedClient: ModelClient = {
+      model: { provider: "test", model: "concurrent-curator" },
+      async *generate(request) {
+        const mySeq = ++callSeq;
+        inFlight += 1;
+        peakInFlight = Math.max(peakInFlight, inFlight);
+        try {
+          const payload = promptOf(request);
+          // Reverse-stagger delays so later items complete before earlier ones, exercising completion-order independence.
+          const delayMs = Math.max(15, 70 - mySeq * 8);
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+          const evidence = payload.evidence as { id: string; text: string }[];
+          const edits =
+            payload.task === "subject"
+              ? [{ op: "add_claim", text: `Updated ${payload.concept.subject} from ${evidence[0]!.id}.`, cites: [evidence[0]!.id] }]
+              : (() => {
+                  const slug = evidence[0]!.text.split(" ")[0]!;
+                  return [
+                    { op: "create_subject", subject: slug, title: `Cluster ${slug}`, conceptType: "topic" },
+                    { op: "add_claim", text: `Summary for ${slug}.`, cites: evidence.map((note) => note.id) },
+                    ...evidence.map((note) => ({ op: "bind", noteId: note.id, subject: slug })),
+                  ];
+                })();
+          yield providerToolCall(toolCallContent(`c${mySeq}`, EDIT_TOOL_NAME, { edits } as JsonObject));
+          yield providerDone({ inputTokens: 50, outputTokens: 10, cacheReadTokens: 20 });
+        } finally {
+          inFlight -= 1;
+        }
+      },
+    };
+
+    const report = await runWikiPass({
+      port,
+      client: () => delayedClient,
+      config: { ...baseConfig, minNotes: 1, maxSubjectsPerPass: 8 },
+      trigger: "manual",
+      declined: new Set(),
+      lease: createWikiLease(),
+    });
+    assert.equal(report.due, 6);
+    assert.equal(peakInFlight, 3, "bounded concurrency runs up to 3 calls in parallel and never more");
+    assert.equal(report.subjects, 6);
+    assert.equal(report.binds, 6);
+    assert.equal(report.left, 0);
+    assert.equal(report.modelCalls, 6);
+    assert.equal(report.inputTokens, 300);
+    assert.equal(report.outputTokens, 60);
+    assert.equal(report.cacheReadTokens, 120);
+
+    // Reopen from disk to prove serialized writes lost zero concepts, claims, or bindings.
+    const reopened = createMarkdownWikiStore({ root: dir });
+    const diskConcepts = await reopened.concepts("project");
+    assert.equal(diskConcepts.length, 6);
+    for (const slug of subjects) {
+      const record = diskConcepts.find((entry) => entry.subject === slug);
+      assert.ok(record);
+      assert.equal(parseConceptBody(record.body, { allowUncited: true }).claims.length, 2, `${slug} kept both claims`);
+    }
+    const diskBindings = await reopened.bindings("project");
+    assert.equal(
+      [...diskBindings.values()].filter((slug) => slug === "cluster-one" || slug === "cluster-two").length,
+      6,
+      "all 6 cluster bindings persisted cleanly without racing bindings.json",
+    );
+
+    // Part B: A single failing item fails closed without aborting sibling items.
+    for (const slug of subjects) {
+      await fabric.remember({ kind: "fact", content: `${slug} second update`, subject: slug });
+    }
+    const failingClient: ModelClient = {
+      model: { provider: "test", model: "partial-fail" },
+      async *generate(request) {
+        const payload = promptOf(request);
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        if (payload.concept.subject === "svc-b") throw new Error("transient provider error");
+        const noteId = (payload.evidence as { id: string }[])[0]!.id;
+        yield providerToolCall(
+          toolCallContent("ok", EDIT_TOOL_NAME, {
+            edits: [{ op: "add_claim", text: `Third claim for ${payload.concept.subject}.`, cites: [noteId] }],
+          } as JsonObject),
+        );
+        yield providerDone({ inputTokens: 10, outputTokens: 5 });
+      },
+    };
+    const partial = await runWikiPass({
+      port,
+      client: () => failingClient,
+      config: { ...baseConfig, minNotes: 1, maxSubjectsPerPass: 8 },
+      trigger: "manual",
+      declined: new Set(),
+      lease: createWikiLease(),
+    });
+    assert.equal(partial.subjects, 3);
+    assert.equal(partial.left, 1);
+    assert.equal(partial.failures.model_call_failed, 1);
+
+    // Part C: Two concurrent clusters proposing the exact same subject slug serialize cleanly: one wins, one fails closed.
+    const clashEnv = setup();
+    for (const kw of ["clash-a", "clash-b"]) {
+      for (let i = 0; i < 3; i += 1) await clashEnv.note(`${kw} note ${i}`, { keywords: [kw] });
+    }
+    let clashInFlight = 0;
+    let bothRunning!: () => void;
+    const barrier = new Promise<void>((resolve) => {
+      bothRunning = resolve;
+    });
+    const clashClient: ModelClient = {
+      model: { provider: "test", model: "slug-clash" },
+      async *generate(request) {
+        clashInFlight += 1;
+        if (clashInFlight === 2) bothRunning();
+        await barrier;
+        const evidence = promptOf(request).evidence as { id: string }[];
+        yield providerToolCall(
+          toolCallContent("clash", EDIT_TOOL_NAME, {
+            edits: [
+              { op: "create_subject", subject: "same-slug", title: "Same slug", conceptType: "topic" },
+              { op: "add_claim", text: "Claim from cluster.", cites: evidence.map((note) => note.id) },
+              ...evidence.map((note) => ({ op: "bind", noteId: note.id, subject: "same-slug" })),
+            ],
+          } as JsonObject),
+        );
+        yield providerDone({ inputTokens: 20, outputTokens: 10 });
+      },
+    };
+    const clashReport = await runWikiPass(passInput(clashEnv, clashClient));
+    assert.equal(clashReport.subjects, 1, "exactly one colliding cluster creates the slug");
+    assert.equal(clashReport.binds, 3, "only the winning cluster binds its notes");
+    assert.equal(clashReport.left, 1, "the losing cluster stays due");
+    assert.equal(clashReport.failures.subject_used, 1);
+
+    // Part D: AbortSignal cancels all in-flight concurrent calls promptly and does not start remaining items.
+    const abortEnv = setup();
+    for (const slug of ["ab-1", "ab-2", "ab-3", "ab-4", "ab-5", "ab-6"]) {
+      const n = await abortEnv.note(`${slug} seed`, { subject: slug });
+      await abortEnv.port.applyConceptEdits(
+        "project",
+        [
+          { op: "create_subject", subject: slug, title: slug, conceptType: "topic" },
+          { op: "add_claim", subject: slug, text: `${slug} seed claim.`, cites: [n.id] },
+        ],
+        { generatedBy: "consolidation" },
+      );
+      await abortEnv.note(`${slug} extra`, { subject: slug });
+    }
+    const controller = new AbortController();
+    let started = 0;
+    let abortedSignals = 0;
+    let threeActive!: () => void;
+    const allThreeStarted = new Promise<void>((resolve) => {
+      threeActive = resolve;
+    });
+    const abortClient: ModelClient = {
+      model: { provider: "test", model: "abortable" },
+      async *generate(request) {
+        started += 1;
+        if (started === 3) threeActive();
+        await new Promise<void>((_, reject) => {
+          const onAbort = () => {
+            abortedSignals += 1;
+            reject(request.signal?.reason ?? new Error("aborted"));
+          };
+          if (request.signal?.aborted) onAbort();
+          else request.signal?.addEventListener("abort", onAbort, { once: true });
+        });
+        yield providerDone();
+      },
+    };
+    const running = runWikiPass(passInput(abortEnv, abortClient, { signal: controller.signal }, { minNotes: 1, maxSubjectsPerPass: 6 }));
+    await allThreeStarted;
+    controller.abort(new Error("pass_cancelled"));
+    await assert.rejects(() => running, /pass_cancelled/);
+    assert.equal(started, 3, "remaining 3 queued items never started after abort");
+    assert.equal(abortedSignals, 3, "all 3 in-flight calls received the abort signal");
   });
 });
 

@@ -303,4 +303,88 @@ describe("knowledge sync", () => {
     const listed = await statusStore.list(scope, { limit: 10 });
     assert.equal(listed.entries[0]?.freshness, "unavailable");
   });
+
+  it("deleted_document_loses_its_status_row", async () => {
+    const { statusStore } = await run(
+      pages({
+        "": { changes: [upsert("doc-a", "alpha policy text", ["alice"])], resumeCursor: "c1", done: false },
+        c1: { changes: [{ kind: "delete", sourceId: "doc-a" }], resumeCursor: "c2", done: true },
+      }),
+    );
+    assert.deepEqual((await statusStore.list(scope, { limit: 10 })).entries, []);
+  });
+
+  it("a_store_with_only_load_and_save_is_a_checkpoint_store", async () => {
+    const inner = createMemoryCheckpointStore();
+    const connector = pages({ "": { changes: [], resumeCursor: "c1", done: true }, c1: { changes: [], resumeCursor: "c1", done: true } });
+    const checkpoints = {
+      loadCheckpoint: inner.loadCheckpoint.bind(inner),
+      saveCheckpoint: inner.saveCheckpoint.bind(inner),
+    };
+    const result = await syncKnowledge({
+      connector,
+      checkpoints,
+      checkpoint,
+      store: createMemoryVectorStore(),
+      embedder: createHashEmbedder({ dimensions: 8 }),
+      scope,
+    });
+    assert.equal(result.cursor, "c1");
+  });
+
+  it("abort_during_a_retry_wait_ends_the_sync_at_once", async () => {
+    const controller = new AbortController();
+    const started = Date.now();
+    const sync = syncKnowledge({
+      connector: {
+        async listChanges() {
+          setTimeout(() => controller.abort(new Error("stopped by the host")), 5);
+          throw new RagSyncThrottleError(30_000);
+        },
+      },
+      checkpoints: createMemoryCheckpointStore(),
+      checkpoint,
+      store: createMemoryVectorStore(),
+      embedder: createHashEmbedder({ dimensions: 8 }),
+      scope,
+      signal: controller.signal,
+    });
+    await assert.rejects(sync, /stopped by the host/);
+    assert.ok(Date.now() - started < 5_000, "the default wait observes the signal");
+  });
+
+  it("a_retry_wait_over_the_limit_fails_the_sync", async () => {
+    const throttled = (retryAfterMs: number): KnowledgeConnector => ({
+      listChanges: async () => {
+        throw new RagSyncThrottleError(retryAfterMs);
+      },
+    });
+    const waits: number[] = [];
+    const sleep = async (ms: number) => {
+      waits.push(ms);
+    };
+    await assert.rejects(run(throttled(3_600_000), { sleep }), RagSyncThrottleError);
+    assert.deepEqual(waits, [], "an hour-long Retry-After is not waited for");
+    await assert.rejects(run(throttled(25_000), { sleep }), RagSyncThrottleError);
+    assert.deepEqual(waits, [25_000, 50_000], "the doubled wait is bounded too");
+    waits.length = 0;
+    await assert.rejects(run(throttled(100_000), { sleep, maxRetryWaitMs: 100_000 }), RagSyncThrottleError);
+    assert.deepEqual(waits, [100_000]);
+  });
+
+  it("status_error_replaces_the_embedder_message", async () => {
+    const statusStore = createMemoryIngestionStatusStore();
+    const embedder = {
+      id: "broken",
+      dimensions: 8,
+      embed: async () => {
+        throw new Error("input was: alpha policy text");
+      },
+    };
+    const connector = pages({ "": { changes: [upsert("doc-a", "alpha policy text", ["alice"])], resumeCursor: "c1", done: true } });
+    await assert.rejects(run(connector, { statusStore, embedder, statusError: () => "embed_failed" }), /input was/);
+    const [entry] = (await statusStore.list(scope, { limit: 10 })).entries;
+    assert.equal(entry?.state, "failed");
+    assert.equal(entry?.error, "embed_failed");
+  });
 });

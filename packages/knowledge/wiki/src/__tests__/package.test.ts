@@ -4,10 +4,19 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createAgent, definePackage, type PackageInstance } from "@arnilo/prism";
-import { packageConformance } from "@arnilo/prism/testing";
+import { type ContextBlock, createAgent, definePackage, type PackageInstance } from "@arnilo/prism";
+import {
+  mockProvider,
+  packageConformance,
+  providerDone,
+  providerTextDelta,
+  providerToolCall,
+  toolCallContent,
+} from "@arnilo/prism/testing";
 import memorySystem from "@arnilo/prism-memory-system";
 import wikiDefault, {
+  createMarkdownWikiStore,
+  renderConceptBody,
   WIKI_CONSOLIDATE_COMMAND_NAME,
   WIKI_INGEST_COMMAND_NAME,
   WIKI_INGEST_TOOL_NAME,
@@ -214,6 +223,28 @@ describe("wiki package: knowledge outside memory", () => {
     }
   });
 
+  it("ingest_url_of_a_converted_page_is_staged_as_markdown", async () => {
+    const dir = tempRoot();
+    const agent = await createAgent({
+      model: mock,
+      packages: [
+        memorySystem({ ltm: { tools: { root: dir } } }),
+        webFetchPackage(async (url) => webDocument(url, "## Page 1\n\nBody.")),
+        wikiPackage({ workspaceRoot: dir }),
+      ],
+    });
+    try {
+      for (const url of ["https://example.com/report.pdf", "https://example.com/data.json", "https://example.com/app.js"]) {
+        const result = (await agent.commands.run(WIKI_INGEST_COMMAND_NAME, { url })) as { value: { sourcePath: string; extract: string } };
+        assert.ok(result.value.sourcePath.endsWith("source.md"), `${url} staged as ${result.value.sourcePath}`);
+        assert.match(result.value.extract, /## Page 1/);
+      }
+    } finally {
+      await agent.dispose();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("ingest_url_without_web_fetch_fails_closed", async () => {
     const dir = tempRoot();
     const agent = await createAgent({
@@ -259,6 +290,91 @@ describe("wiki package: knowledge outside memory", () => {
         /ssrf|rejected|public/i,
       );
       assert.equal(calls, 0);
+    } finally {
+      await agent.dispose();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("wiki_package_pointer_tracks_host_tools_by_declared_kind", async () => {
+    const dir = tempRoot();
+    const wikiRoot = join(dir, "wiki");
+    const seededStore = createMarkdownWikiStore({ root: wikiRoot });
+    await seededStore.putConcept({
+      id: "bbbbbbbbbbbb",
+      scope: "project",
+      subject: "payments",
+      title: "Payments",
+      conceptType: "entity",
+      aliases: [],
+      appliesTo: ["src/payments/**"],
+      links: [],
+      body: renderConceptBody({
+        title: "Payments",
+        claims: [{ id: "c1", text: "Retries use exponential backoff.", cites: ["aaaaaaaaaaaa"] }],
+        questions: [],
+        contradictions: [],
+      }),
+      stale: [],
+      dirty: [],
+      status: "verified",
+      flags: [],
+      generated: { by: "consolidation", at: "2026-11-11T00:00:00.000Z" },
+      createdAt: "2026-11-11T00:00:00.000Z",
+      uses: 0,
+    });
+
+    const seen: { readonly context?: readonly ContextBlock[] }[] = [];
+    const hostTools = definePackage({
+      name: "@test/host-file-tools",
+      version: "0.0.0",
+      requires: { api: 2 },
+      setup(prism) {
+        prism.tools.register({
+          name: "write_file",
+          kind: "edit",
+          description: "Write a file.",
+          parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+          execute: (args, ctx) => ({
+            toolCallId: ctx.toolCallId,
+            name: "write_file",
+            value: args,
+            content: [{ type: "text", text: "ok" }],
+          }),
+        });
+        prism.hooks.on("model.request", (request) => {
+          seen.push(request);
+          return request;
+        });
+      },
+    })();
+
+    const agent = await createAgent({
+      model: mock,
+      packages: [
+        mockProvider([
+          [providerToolCall(toolCallContent("tc1", "write_file", { path: "src/payments/retry.ts" })), providerDone()],
+          [providerTextDelta("done"), providerDone()],
+          [providerTextDelta("follow-up"), providerDone()],
+        ]),
+        hostTools,
+        wikiPackage({ workspaceRoot: dir, root: wikiRoot, consolidate: { triggers: [] } }),
+      ],
+    });
+    try {
+      const session = await agent.session();
+      await session.run("Update the file.");
+      await session.run("Unrelated follow-up question.");
+      const lastBlocks = seen.at(-1)?.context ?? [];
+      const pointerBlock = lastBlocks.find((block) => block.id === "wiki:pointer");
+      assert.ok(
+        pointerBlock && typeof pointerBlock.content === "string",
+        "write_file (kind: edit) should activate the appliesTo wiki pointer on the next turn",
+      );
+      assert.match(
+        pointerBlock.content,
+        /^A wiki concept may be relevant; read it with wiki\.read if useful:\n- \[bbbbbbbbbbbb\] concept payments — wiki\.read bbbbbbbbbbbb$/,
+      );
     } finally {
       await agent.dispose();
       rmSync(dir, { recursive: true, force: true });

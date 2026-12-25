@@ -14,6 +14,7 @@ import type {
   WikiIngestResult,
   WikiStagedSource,
 } from "./types.js";
+import { ignore } from "@arnilo/prism/util";
 
 const DEFAULT_MAX_INPUT_BYTES = 32 * 1024 * 1024;
 const DEFAULT_MAX_EXTRACT_BYTES = 2 * 1024 * 1024;
@@ -106,7 +107,7 @@ export async function ingestImageBlock(
 ): Promise<{ type: "image"; mimeType: string; data: string; name: string } | undefined> {
   if (!staged.mediaType?.startsWith("image/")) return undefined;
   const abs = resolve(stageRoot, staged.sourcePath);
-  const info = await stat(abs).catch(() => undefined);
+  const info = await stat(abs).catch(ignore("an unreadable staged image is just not inlined"));
   if (!info || info.size > IMAGE_INLINE_BYTES) return undefined;
   return { type: "image", mimeType: staged.mediaType, data: (await readFile(abs)).toString("base64"), name: staged.id };
 }

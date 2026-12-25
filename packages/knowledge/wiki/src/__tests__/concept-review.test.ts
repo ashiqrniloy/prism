@@ -1,11 +1,13 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { analyzeLexical, MemoryValidationError } from "@arnilo/prism-memory-system/core";
+import { createWikiPointer, wikiTouchedFileTool } from "../context.js";
 import { type ConceptDoc, parseConceptBody, renderConceptBody } from "../ontology/codec.js";
 import { conceptInPlay, conceptPointerLine } from "../ontology/pointer.js";
+import { createWikiOntology } from "../ontology/port.js";
 import { INVALID_CONCEPT_VERB, reviewConceptFile } from "../ontology/review.js";
 import { globMatches, validateAppliesTo, validateNoteKey } from "../ontology/types.js";
-import type { WikiConceptRecord } from "../store.js";
+import { createMemoryWikiStore, type WikiConceptRecord } from "../store.js";
 
 const CITE = "aaaaaaaaaaaa";
 const NOW = "2026-11-11T00:00:00.000Z";
@@ -143,6 +145,157 @@ describe("path-scoped wiki pointers", () => {
     assert.equal(conceptInPlay({ title: "---" }, analyzeLexical("anything"), []), false);
     assert.equal(conceptPointerLine("bbbbbbbbbbbb", "payments"), "- [bbbbbbbbbbbb] concept payments — wiki.read bbbbbbbbbbbb");
     assert.match(conceptPointerLine("bbbbbbbbbbbb", undefined), /concept \? — wiki\.read/);
+  });
+
+  it("pointer_requires_claim_term_overlap_for_single_token_subjects", async () => {
+    const joleneBody = renderConceptBody({
+      title: "Jolene",
+      claims: [
+        { id: "c1", text: "Jolene plays video games with her partner on weekends.", cites: [CITE] },
+        { id: "c2", text: "Jolene adopted a rescue dog named Max.", cites: [CITE] },
+      ],
+      questions: [],
+      contradictions: [],
+    });
+    const jolene = concept(joleneBody, {
+      subject: "jolene",
+      title: "Jolene",
+      aliases: ["jo"],
+    });
+    // Single-token subject must NOT fire when no additional turn token overlaps its claims.
+    assert.equal(conceptInPlay(jolene, analyzeLexical("When did Jolene agree to go surfing?"), []), false);
+    assert.equal(conceptInPlay(jolene, analyzeLexical("Tell me about Jo"), []), false);
+    // Markdown section words or stale claims must not create false overlap.
+    assert.equal(conceptInPlay(jolene, analyzeLexical("Jolene open questions"), []), false);
+    assert.equal(conceptInPlay({ ...jolene, stale: ["c1"] }, analyzeLexical("What video games does Jolene play?"), []), false);
+    // Single-token subject DOES fire when at least one additional distinct turn token overlaps a claim.
+    assert.equal(conceptInPlay(jolene, analyzeLexical("What video games does Jolene play?"), []), true);
+    assert.equal(conceptInPlay(jolene, analyzeLexical("What is Jo's dog named?"), []), true);
+    // Explicit claimTerms works too.
+    assert.equal(
+      conceptInPlay(
+        { subject: "jolene", claimTerms: analyzeLexical("plays video games") },
+        analyzeLexical("What games does Jolene play?"),
+        [],
+      ),
+      true,
+    );
+    assert.equal(
+      conceptInPlay(
+        { subject: "jolene", claimTerms: analyzeLexical("plays video games") },
+        analyzeLexical("When did Jolene agree to go surfing?"),
+        [],
+      ),
+      false,
+    );
+    // Multi-token subject/title/alias and appliesTo globs still fire unchanged without body overlap.
+    const multi = {
+      subject: "payment-retries",
+      title: "Payment retries",
+      aliases: ["retry policy"],
+      appliesTo: ["src/payments/**"],
+    };
+    assert.equal(conceptInPlay(multi, analyzeLexical("payment retries"), []), true);
+    assert.equal(conceptInPlay(multi, analyzeLexical("retry policy"), []), true);
+    assert.equal(conceptInPlay(multi, analyzeLexical("unrelated"), ["src/payments/backoff.ts"]), true);
+
+    // Passive pointer block uses advisory wording while keeping conceptPointerLine unchanged.
+    const store = createMemoryWikiStore();
+    await store.putConcept(jolene);
+    const port = createWikiOntology({ store });
+    const pointer = createWikiPointer({ port: () => port, root: "/workspace" });
+    const built = await pointer.build(
+      {
+        messages: [{ id: "u1", role: "user", content: [{ type: "text", text: "What video games does Jolene play?" }] }],
+      },
+      { sessionId: "s1" } as never,
+    );
+    const block = built?.context?.find((entry) => entry.id === "wiki:pointer");
+    assert.ok(block);
+    assert.equal(
+      block.content,
+      `A wiki concept may be relevant; read it with wiki.read if useful:\n${conceptPointerLine(jolene.id, jolene.subject)}`,
+    );
+    // Unrelated query mentioning only Jolene produces no pointer block.
+    const silent = await pointer.build(
+      {
+        messages: [{ id: "u2", role: "user", content: [{ type: "text", text: "When did Jolene agree to go surfing?" }] }],
+      },
+      { sessionId: "s1" } as never,
+    );
+    assert.equal(silent, undefined);
+  });
+
+  it("pointer_tracks_touched_paths_by_tool_kind_and_ignores_memory_wiki_tools", async () => {
+    const kinds: Record<string, string | undefined> = {
+      read_file: "read",
+      write_file: "edit",
+      delete_file: "delete",
+      move_file: "move",
+      run_command: "execute",
+      "memory.read": "read",
+      "wiki.read": "read",
+      "wiki.search": "read",
+      read: undefined,
+    };
+    assert.equal(wikiTouchedFileTool("read_file", kinds.read_file), true);
+    assert.equal(wikiTouchedFileTool("write_file", kinds.write_file), true);
+    assert.equal(wikiTouchedFileTool("delete_file", kinds.delete_file), true);
+    assert.equal(wikiTouchedFileTool("move_file", kinds.move_file), true);
+    assert.equal(wikiTouchedFileTool("read_file", undefined), true);
+    assert.equal(wikiTouchedFileTool("read", undefined), true);
+    assert.equal(wikiTouchedFileTool("run_command", kinds.run_command), false);
+    assert.equal(wikiTouchedFileTool("memory.read", kinds["memory.read"]), false);
+    assert.equal(wikiTouchedFileTool("wiki.read", kinds["wiki.read"]), false);
+    assert.equal(wikiTouchedFileTool("wiki.search", kinds["wiki.search"]), false);
+
+    const store = createMemoryWikiStore();
+    const payments = concept(renderConceptBody(clean), {
+      subject: "payments",
+      title: "Payments",
+      appliesTo: ["src/payments/**"],
+    });
+    await store.putConcept(payments);
+    const port = createWikiOntology({ store });
+    const pointer = createWikiPointer({
+      port: () => port,
+      root: "/workspace",
+      isFileTool: (name) => wikiTouchedFileTool(name, kinds[name]),
+    });
+
+    // memory.read and wiki.read never activate path-scoped pointers even with kind: "read".
+    pointer.touched("s-ignore", { name: "memory.read", arguments: { path: "src/payments/retry.ts" } });
+    pointer.touched("s-ignore", { name: "wiki.read", arguments: { path: "src/payments/retry.ts" } });
+    pointer.touched("s-ignore", { name: "run_command", arguments: { path: "src/payments/retry.ts" } });
+    const ignored = await pointer.build(
+      { messages: [{ id: "u1", role: "user", content: [{ type: "text", text: "unrelated question" }] }] },
+      { sessionId: "s-ignore" } as never,
+    );
+    assert.equal(ignored, undefined);
+
+    // write_file (kind: "edit") activates the appliesTo pointer.
+    pointer.touched("s-write", { name: "write_file", arguments: { path: "src/payments/retry.ts" } });
+    const fromWrite = await pointer.build(
+      { messages: [{ id: "u1", role: "user", content: [{ type: "text", text: "unrelated question" }] }] },
+      { sessionId: "s-write" } as never,
+    );
+    assert.ok(
+      fromWrite?.context?.some(
+        (entry) => entry.id === "wiki:pointer" && typeof entry.content === "string" && entry.content.includes(payments.id),
+      ),
+    );
+
+    // read_file (kind: "read") activates the appliesTo pointer.
+    pointer.touched("s-read", { name: "read_file", arguments: { path: "/workspace/src/payments/retry.ts" } });
+    const fromRead = await pointer.build(
+      { messages: [{ id: "u1", role: "user", content: [{ type: "text", text: "unrelated question" }] }] },
+      { sessionId: "s-read" } as never,
+    );
+    assert.ok(
+      fromRead?.context?.some(
+        (entry) => entry.id === "wiki:pointer" && typeof entry.content === "string" && entry.content.includes(payments.id),
+      ),
+    );
   });
 
   it("rejects unsafe path globs and malformed subject keys", () => {

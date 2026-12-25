@@ -1,4 +1,5 @@
 import { type JsonObject, type JsonValue, type Message } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
 import { RagAbortError, RagLimitError, RagScopeError, RagValidationError } from "./errors.js";
 import type { RagScope } from "./types.js";
 
@@ -11,9 +12,14 @@ export function nonEmpty(value: unknown, label: string): string {
   return value;
 }
 
+/** Whether `value` can name a stored source: 1..256 URL-safe characters, starting with a letter or digit. */
+export function isSourceId(value: string): boolean {
+  return value.length <= 256 && /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(value);
+}
+
 export function requireSourceId(value: unknown): string {
   const sourceId = nonEmpty(value, "sourceId");
-  if (sourceId.length > 256 || !/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(sourceId)) {
+  if (!isSourceId(sourceId)) {
     throw new RagValidationError("sourceId must be <= 256 URL-safe identifier characters");
   }
   return sourceId;
@@ -77,19 +83,6 @@ export function isJsonObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function truncateUtf8(text: string, maxBytes: number): string {
-  if (byteLength(text) <= maxBytes) return text;
-  let output = "";
-  let bytes = 0;
-  for (const character of text) {
-    const size = byteLength(character);
-    if (bytes + size > maxBytes) break;
-    output += character;
-    bytes += size;
-  }
-  return output;
-}
-
 /**
  * Reads `source` into one buffer of at most `maxBytes` (plan 261 Task 14). Past the cap the source is cancelled
  * (a web stream) or destroyed (a Node stream, through `return()`), and a `RagLimitError` names the limit, so at most
@@ -111,7 +104,7 @@ export async function readCapped(
         if (done) break;
         total += value.byteLength;
         if (total > maxBytes) {
-          await reader.cancel().catch(() => undefined);
+          await reader.cancel().catch(ignore("the over-limit read is abandoned; the limit error wins"));
           throw over();
         }
         chunks.push(value);

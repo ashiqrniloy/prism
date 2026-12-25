@@ -28,6 +28,8 @@ export interface LtmNoteMeta {
   readonly uses?: number;
   readonly path?: string;
   readonly generatedBy?: string;
+  /** On a note merged into another (Sleep's duplicates, capacity merging): the survivor's id. */
+  readonly mergedInto?: string;
 }
 
 export interface LtmNoteView extends LtmNoteMeta {

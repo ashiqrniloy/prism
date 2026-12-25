@@ -6,6 +6,7 @@
  * `setup` checks what it needs and notes the reason instead of throwing.
  */
 import type { JsonSchema, ModelRef } from "@arnilo/prism";
+import { checkConnectors, connectorsSchema, type RagConnectorConfig } from "./connectors/config.js";
 import { RagValidationError } from "./errors.js";
 
 /** One indexed source: a local path (with an optional glob) or an absolute HTTP(S) URL. */
@@ -85,6 +86,9 @@ export interface RagRerankerHttpConfig {
 
 export type RagRerankerConfig = RagRerankerNoneConfig | RagRerankerFakeConfig | RagRerankerLocalConfig | RagRerankerHttpConfig;
 
+/** When sources are indexed: on the first retrieval, or from a timer once the agent is created. */
+export type RagIndexingMode = "lazy" | "background";
+
 /** Validated `packageConfig` for `@arnilo/prism-knowledge/rag`. */
 export interface RagConfig {
   readonly sources?: readonly RagSourceConfig[];
@@ -98,6 +102,21 @@ export interface RagConfig {
   readonly reranker?: RagRerankerConfig;
   /** Documents indexed at once, 1..32. Default {@link DEFAULT_RAG_INDEX_CONCURRENCY} (4). */
   readonly indexConcurrency?: number;
+  /**
+   * `"lazy"` (default) indexes on the first `rag_search` or `context.build` retrieval. `"background"` starts right
+   * after `createAgent` and embeds every new or changed file even when nothing is ever searched.
+   */
+  readonly indexing?: RagIndexingMode;
+  /**
+   * Background mode only: milliseconds from the end of one index pass to the start of the next, at least 60,000.
+   * Each pass reads and hashes every file; only changed ones are embedded. Unset: one pass at start.
+   */
+  readonly intervalMs?: number;
+  /**
+   * Knowledge sources synced incrementally with their access grants. They run only when the host passes
+   * `authorizationFor` to `memoryRag` and the vector store enforces grants; otherwise each is skipped with a note.
+   */
+  readonly connectors?: readonly RagConnectorConfig[];
 }
 
 /** {@link RagConfig} with every default applied, so `setup` reads one shape. */
@@ -115,6 +134,9 @@ export interface ResolvedRagConfig {
   readonly topK?: number;
   readonly reranker?: RagRerankerConfig;
   readonly indexConcurrency: number;
+  readonly indexing: RagIndexingMode;
+  readonly intervalMs?: number;
+  readonly connectors: readonly RagConnectorConfig[];
 }
 
 export const DEFAULT_RAG_SCOPE = Object.freeze({ tenantId: "prism", resourceId: "rag", corpusId: "default" });
@@ -124,6 +146,10 @@ export const DEFAULT_RAG_EMBED_BATCH = 64;
 export const DEFAULT_RAG_INDEX_CONCURRENCY = 4;
 /** Upper bound of `indexConcurrency` (config schema range). */
 export const MAX_RAG_INDEX_CONCURRENCY = 32;
+/** Lower bound of `intervalMs` (config schema range), so a unit mistake cannot re-read a corpus every second. */
+const MIN_RAG_INTERVAL_MS = 60_000;
+/** The longest delay a timer takes; a larger one would fire at once. */
+const MAX_RAG_INTERVAL_MS = 2_147_483_647;
 
 const secretString: JsonSchema = {
   type: "string",
@@ -132,6 +158,8 @@ const secretString: JsonSchema = {
   pattern: "^(env|keyring):",
   "x-prism-secret": true,
 };
+
+const intervalSchema: JsonSchema = { type: "integer", minimum: MIN_RAG_INTERVAL_MS, maximum: MAX_RAG_INTERVAL_MS };
 
 const modelRef: JsonSchema = {
   additionalProperties: true,
@@ -252,6 +280,11 @@ export const ragConfigSchema: JsonSchema = {
     topK: { type: "integer", minimum: 1 },
     reranker: { ...rerankerSchema, "x-prism-authority": true, examples: [{ kind: "none" }] },
     indexConcurrency: { type: "integer", minimum: 1, maximum: MAX_RAG_INDEX_CONCURRENCY, default: DEFAULT_RAG_INDEX_CONCURRENCY },
+    // Both decide when paid embedding calls happen, so a project manifest cannot set them.
+    indexing: { "x-prism-authority": true, type: "string", enum: ["lazy", "background"], default: "lazy" },
+    intervalMs: { ...intervalSchema, "x-prism-authority": true, examples: [3_600_000] },
+    // A connector names a repository path or a server that receives a token, and decides who may read what it finds.
+    connectors: connectorsSchema(secretString, intervalSchema),
   },
 };
 
@@ -274,5 +307,8 @@ export function resolveRagConfig(config: RagConfig = {}): ResolvedRagConfig {
     ...(config.topK === undefined ? {} : { topK: config.topK }),
     ...(config.reranker === undefined ? {} : { reranker: config.reranker }),
     indexConcurrency: config.indexConcurrency ?? DEFAULT_RAG_INDEX_CONCURRENCY,
+    indexing: config.indexing ?? "lazy",
+    ...(config.intervalMs === undefined ? {} : { intervalMs: config.intervalMs }),
+    connectors: checkConnectors(config.connectors ?? []),
   };
 }

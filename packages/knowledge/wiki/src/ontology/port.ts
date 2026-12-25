@@ -4,15 +4,23 @@
  * store. Long-term memory is read, never written, through the read-only `memory.ltm` port: a claim cites an LTM note
  * by id, in the concept's own scope, or a wiki source.
  *
- * Deletion still cascades deterministically, with no model call. A forgotten, revoked or held note takes every claim
- * citing it with it; a corrected note marks them stale. Deletions arrive two ways: the `deletions` feed (invalidation
- * records, read after every LTM retraction epoch and on open) and an open-time liveness check (every cited id read back
- * in bounded batches), which catches the hard deletes that leave no record. A claim whose citation is unreadable is
- * never rendered or returned either way: the read side checks again.
+ * Every LTM change reaches the claims deterministically, with no model call (plan 222 Task 1):
+ * - forget, revoke, legal hold, hard delete: every claim citing the note is retracted;
+ * - correction, a trust flag, Sleep's conflict supersession (status `retired`): the claim is marked stale, so it is
+ *   queued for repair and not rendered until an edit resolves it;
+ * - a duplicate merge (status `archived` with `mergedInto`): the citation is repointed to the survivor;
+ * - an archive: the claim stays, and reads mark it `[archived evidence]`.
+ * Changes arrive two ways: the `deletions` feed (invalidation records, read after every LTM retraction epoch and on
+ * open) and the lineage reconcile (every cited id read back in bounded batches) on open and on every `wiki:consolidate`,
+ * which catches what leaves no record: hard deletes, Sleep's supersessions, merges and archives. A claim whose citation
+ * is unreadable is never rendered or returned either way: the read side checks again.
+ *
+ * Only verified notes are evidence for the curator. A candidate (Rehearsal's and Sleep's writes until use verifies
+ * them) is never pending, never bound and never newly cited, so it cannot seed a concept.
  */
-import { scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
-import { MemoryScopeError, MemoryValidationError } from "@arnilo/prism-memory-system/core";
+
 import { dirname } from "node:path";
+import { MemoryScopeError, MemoryValidationError, scanScopedMemoryContent } from "@arnilo/prism-memory-system/core";
 import {
   createMemoryWikiStore,
   type WikiConceptRecord,
@@ -58,6 +66,10 @@ export const DEFAULT_ONTOLOGY_PENDING = 24;
 export const MAX_CONCEPT_EDITS = 64;
 /** LTM metadata pages one binding sweep reads at most (500 notes each). */
 const MAX_BIND_PAGES = 8;
+/** LTM metadata pages one unbound clustering scan reads at most (500 notes each = 4,000 rows). */
+export const MAX_UNBOUND_SCAN_PAGES = 8;
+/** Maximum derived-keyword entries cached per scope for LTM notes stored without explicit keywords. */
+const MAX_KEYWORD_CACHE = 4_096;
 
 export interface OntologySubject {
   readonly subject: string;
@@ -98,6 +110,24 @@ export interface OntologyNoteView {
   readonly generatedBy?: string;
   /** A concept's item ids whose citation was retracted or changed and that no edit has resolved yet. */
   readonly stale?: readonly string[];
+}
+
+/** Minimal metadata view returned by {@link WikiOntologyPort.pendingMeta} for unbound clustering without loading bodies. */
+export interface OntologyNoteMeta {
+  readonly id: string;
+  readonly kind: string;
+  readonly scope: WikiScopeLevel;
+  readonly createdAt: string;
+  readonly subject?: string;
+  readonly keywords?: readonly string[];
+  readonly path?: string;
+}
+
+/** Narrows {@link WikiOntologyPort.pendingMeta}. */
+export interface OntologyPendingMetaOptions {
+  readonly unbound?: boolean;
+  readonly maxPages?: number;
+  readonly signal?: AbortSignal;
 }
 
 /** Narrows {@link WikiOntologyPort.pending}; every filter is evaluated in the same metadata scan. */
@@ -185,13 +215,19 @@ export interface OntologySourceResult {
   readonly refused?: string;
 }
 
-/** What one reconcile removed or marked. */
+/** What one reconcile removed, marked or repointed. */
 export interface WikiReconcileReport {
   readonly concepts: number;
   readonly removed: number;
   readonly stale: number;
+  /** Concepts archived because their last claim was removed. */
   readonly archived: number;
+  /** Citations moved from a merged-away note to its survivor. */
+  readonly repointed: number;
 }
+
+/** How a cited id reads at delivery: live evidence, or an archived LTM note (`[archived evidence]`). */
+export type WikiEvidenceState = "active" | "archived";
 
 export interface WikiOntologyPort {
   /** Readable scope levels, narrowest first. */
@@ -205,6 +241,11 @@ export interface WikiOntologyPort {
   subjects(scope: WikiScopeLevel, options?: { readonly signal?: AbortSignal }): Promise<readonly OntologySubject[]>;
   /** Evidence (LTM notes and wiki sources) written after `cursor`, oldest first. */
   pending(scope: WikiScopeLevel, options?: OntologyPendingOptions): Promise<OntologyPendingPage>;
+  /**
+   * Bounded metadata-first scan of pending verified evidence (up to {@link MAX_UNBOUND_SCAN_PAGES} × 500 rows),
+   * avoiding full-body reads for notes that carry stored keywords and caching derived keywords for plain notes.
+   */
+  pendingMeta?(scope: WikiScopeLevel, options?: OntologyPendingMetaOptions): Promise<readonly OntologyNoteMeta[]>;
   /** Up to {@link MAX_ONTOLOGY_READ_IDS} concepts, sources or LTM notes. An unreadable id is absent. */
   read(scope: WikiScopeLevel, ids: readonly string[], options?: { readonly signal?: AbortSignal }): Promise<readonly OntologyNoteView[]>;
   /** Validate the whole batch, then write it; any invalid edit rejects the batch and writes nothing. */
@@ -223,14 +264,23 @@ export interface WikiOntologyPort {
   /** Bind new evidence deterministically (no model call) and flag the concepts it binds to. Returns the notes bound. */
   bindPending(scope: WikiScopeLevel, options?: { readonly signal?: AbortSignal }): Promise<number>;
   /**
-   * Catch up with long-term memory: on first use (open) the deletion feed and the liveness check, after an LTM
-   * retraction epoch the deletion feed. A no-op without memory and when nothing moved.
+   * Catch up with long-term memory: on first use (open) the deletion feed and the lineage reconcile, after an LTM
+   * retraction epoch the deletion feed. With `lineage` (every `wiki:consolidate`), the lineage reconcile in every
+   * scope now, which is how Sleep's supersessions, merges and archives reach the claims. A no-op without memory and,
+   * without `lineage`, when nothing moved.
    */
-  refresh(options?: { readonly signal?: AbortSignal }): Promise<WikiReconcileReport>;
+  refresh(options?: { readonly signal?: AbortSignal; readonly lineage?: boolean }): Promise<WikiReconcileReport>;
   /** Run the deletion feed (and, with `liveness`, read back every cited id) for one scope now. */
   reconcile(scope: WikiScopeLevel, options?: { readonly liveness?: boolean; readonly signal?: AbortSignal }): Promise<WikiReconcileReport>;
-  /** Ids of `ids` that are readable evidence in `scope` (active LTM notes or unrefused sources). */
-  readable(scope: WikiScopeLevel, ids: readonly string[], options?: { readonly signal?: AbortSignal }): Promise<ReadonlySet<string>>;
+  /**
+   * The ids of `ids` a read may deliver in `scope`, with their state: active LTM notes and unrefused sources are
+   * `active`, archived LTM notes `archived`. Retired, flagged, forgotten and unknown ids are absent.
+   */
+  evidence(
+    scope: WikiScopeLevel,
+    ids: readonly string[],
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<ReadonlyMap<string, WikiEvidenceState>>;
   /** Every concept of a scope, archived ones included. */
   concepts(scope: WikiScopeLevel): Promise<readonly WikiConceptRecord[]>;
   /** Record a delivered read of a concept (orders the subject lists). */
@@ -243,12 +293,15 @@ const WRITE_SCOPES: readonly WikiScopeLevel[] = ["user", "project"];
 const ACTIVE_STATUSES = new Set(["verified", "candidate"]);
 /** Retractions that remove the claims citing a note; every other reason marks them stale. */
 const REMOVING = new Set(["forgotten", "revoked", "legal_hold"]);
-const EMPTY: WikiReconcileReport = { concepts: 0, removed: 0, stale: 0, archived: 0 };
+/** Merge hops one repoint follows (a survivor merged again later). */
+const MAX_MERGE_HOPS = 4;
+const EMPTY: WikiReconcileReport = { concepts: 0, removed: 0, stale: 0, archived: 0, repointed: 0 };
 const add = (a: WikiReconcileReport, b: WikiReconcileReport): WikiReconcileReport => ({
   concepts: a.concepts + b.concepts,
   removed: a.removed + b.removed,
   stale: a.stale + b.stale,
   archived: a.archived + b.archived,
+  repointed: a.repointed + b.repointed,
 });
 
 interface Working {
@@ -264,6 +317,8 @@ const allItems = (doc: ConceptDoc): readonly ConceptItem[] => [...doc.claims, ..
 const addReason = (reasons: readonly ConceptDirtyReason[], reason: ConceptDirtyReason): readonly ConceptDirtyReason[] =>
   reasons.includes(reason) ? reasons : [...reasons, reason];
 const isActive = (status: string | undefined): boolean => ACTIVE_STATUSES.has(status ?? "verified");
+/** Evidence the curator may see, bind and newly cite: verified and unflagged. A candidate waits for use. */
+const isVerified = (note: { readonly status: string; readonly flagged: boolean }): boolean => !note.flagged && note.status === "verified";
 
 export interface CreateWikiOntologyOptions {
   readonly store?: WikiStore;
@@ -291,6 +346,8 @@ export function createWikiOntology(options: CreateWikiOntologyOptions = {}): Wik
   const matchers = new Map<WikiScopeLevel, { readonly key: string; readonly matcher: SubjectMatcher }>();
   /** Unbound notes the current matcher already tried, so a sweep reads only new evidence until a concept changes. */
   const tried = new Map<WikiScopeLevel, { matcher: SubjectMatcher; readonly ids: Set<string> }>();
+  /** Per-scope derived keywords cache for LTM notes stored without explicit keywords (bounded at {@link MAX_KEYWORD_CACHE}). */
+  const derivedKeywords = new Map<WikiScopeLevel, Map<string, readonly string[]>>();
 
   const scopes = (): readonly WikiScopeLevel[] => {
     const port = ltm();
@@ -443,15 +500,64 @@ export function createWikiOntology(options: CreateWikiOntologyOptions = {}): Wik
           dirty: addReason(record.dirty, "removed"),
           status: archive ? "archived" : record.status,
         });
-        report = add(report, { concepts: 1, removed: hit.length, stale: 0, archived: archive ? 1 : 0 });
+        report = add(report, { ...EMPTY, concepts: 1, removed: hit.length, archived: archive ? 1 : 0 });
         continue;
       }
       const fresh = hit.map((item) => item.id).filter((id) => !record.stale.includes(id));
       if (fresh.length === 0) continue;
       await store.putConcept({ ...record, stale: [...record.stale, ...fresh], dirty: addReason(record.dirty, "stale") });
-      report = add(report, { concepts: 1, removed: 0, stale: fresh.length, archived: 0 });
+      report = add(report, { ...EMPTY, concepts: 1, stale: fresh.length });
     }
     return report;
+  }
+
+  /**
+   * Move citations of merged-away notes to their survivors (`moves`: old id → survivor id). Deterministic and
+   * lineage-only: the claim's text is unchanged, and an item that already cites the survivor keeps one citation.
+   */
+  async function repoint(scope: WikiScopeLevel, moves: ReadonlyMap<string, string>): Promise<WikiReconcileReport> {
+    if (moves.size === 0) return EMPTY;
+    let report = EMPTY;
+    for (const record of await store.concepts(scope)) {
+      let doc: ConceptDoc;
+      try {
+        doc = parseConceptBody(record.body, { allowUncited: true });
+      } catch {
+        continue;
+      }
+      let moved = 0;
+      const move = (items: readonly ConceptItem[]): ConceptItem[] =>
+        items.map((item) => {
+          if (!item.cites.some((cite) => moves.has(cite))) return item;
+          moved += item.cites.filter((cite) => moves.has(cite)).length;
+          return { ...item, cites: [...new Set(item.cites.map((cite) => moves.get(cite) ?? cite))] };
+        });
+      const next: ConceptDoc = {
+        title: doc.title,
+        claims: move(doc.claims),
+        questions: move(doc.questions),
+        contradictions: move(doc.contradictions),
+      };
+      if (moved === 0) continue;
+      await store.putConcept({ ...record, body: renderConceptBody(next) });
+      report = add(report, { ...EMPTY, concepts: 1, repointed: moved });
+    }
+    return report;
+  }
+
+  /** The active survivor a merged-away note leads to, following at most {@link MAX_MERGE_HOPS} merges. */
+  async function survivorOf(scope: WikiScopeLevel, note: LtmNoteView, signal: AbortSignal | undefined): Promise<string | undefined> {
+    const seen = new Set([note.id]);
+    let next = note.mergedInto;
+    for (let hop = 0; hop < MAX_MERGE_HOPS && next !== undefined && !seen.has(next); hop += 1) {
+      seen.add(next);
+      const [target] = await readLtm(scope, [next], signal);
+      if (target === undefined || target.flagged) return undefined;
+      if (isActive(target.status)) return target.id;
+      if (target.status !== "archived") return undefined;
+      next = target.mergedInto;
+    }
+    return undefined;
   }
 
   /** Every LTM id a scope's concepts cite (not wiki sources). */
@@ -490,31 +596,48 @@ export function createWikiOntology(options: CreateWikiOntologyOptions = {}): Wik
     report = add(report, await cascade(scope, removed, true));
     report = add(report, await cascade(scope, changed, false));
     if (feed.cursor !== undefined) await store.setState(scope, { ...state, deletions: feed.cursor });
-    // 2. Liveness: every cited id read back. A missing id was hard-deleted (retention, eviction, import replace).
+    // 2. Lineage: every cited id read back. A missing id was hard-deleted (retention, eviction, import replace); a
+    // retired one was superseded (Sleep's conflicts job) and is repaired; a merged one is repointed to its survivor;
+    // a plainly archived one stays cited, marked at read time.
     if (reconcileOptions.liveness === true) {
       const cited = await citedLtmIds(scope);
       const found = new Map((await readLtm(scope, cited, signal)).map((note) => [note.id, note]));
       const missing = new Set(cited.filter((id) => !found.has(id)));
-      const demoted = new Set([...found.values()].filter((note) => note.flagged || !isActive(note.status)).map((note) => note.id));
+      const demoted = new Set<string>();
+      const moves = new Map<string, string>();
+      for (const note of found.values()) {
+        if (note.flagged) demoted.add(note.id);
+        else if (isActive(note.status)) continue;
+        else if (note.status === "archived" && note.mergedInto !== undefined) {
+          const survivor = await survivorOf(scope, note, signal);
+          if (survivor === undefined) demoted.add(note.id);
+          else moves.set(note.id, survivor);
+        } else if (note.status !== "archived") demoted.add(note.id);
+      }
       report = add(report, await cascade(scope, missing, true));
       report = add(report, await cascade(scope, demoted, false));
+      report = add(report, await repoint(scope, moves));
     }
     return report;
   }
 
-  async function refresh(refreshOptions: { readonly signal?: AbortSignal } = {}): Promise<WikiReconcileReport> {
+  async function refresh(refreshOptions: { readonly signal?: AbortSignal; readonly lineage?: boolean } = {}): Promise<WikiReconcileReport> {
     const port = ltm();
     if (port === undefined) return EMPTY;
     const epoch = port.epoch();
+    const lineage = refreshOptions.lineage === true;
     let report = EMPTY;
     for (const scope of scopes()) {
       if (!ltmHas(scope)) continue;
       const first = !opened.has(scope);
-      if (!first && epoch === seenEpoch) continue;
+      if (!first && !lineage && epoch === seenEpoch) continue;
       if (first) await store.reload(scope);
       report = add(
         report,
-        await reconcile(scope, { liveness: first, ...(refreshOptions.signal === undefined ? {} : { signal: refreshOptions.signal }) }),
+        await reconcile(scope, {
+          liveness: first || lineage,
+          ...(refreshOptions.signal === undefined ? {} : { signal: refreshOptions.signal }),
+        }),
       );
       opened.add(scope);
     }
@@ -522,17 +645,31 @@ export function createWikiOntology(options: CreateWikiOntologyOptions = {}): Wik
     return report;
   }
 
-  async function readable(scope: WikiScopeLevel, ids: readonly string[], signal: AbortSignal | undefined): Promise<ReadonlySet<string>> {
-    const out = new Set<string>();
+  /**
+   * Read `ids` as evidence. `citable` (a new citation, a binding): unrefused sources and verified LTM notes only.
+   * Otherwise (delivery): active and archived LTM notes too, with their state.
+   */
+  async function evidence(
+    scope: WikiScopeLevel,
+    ids: readonly string[],
+    signal: AbortSignal | undefined,
+    citable: boolean,
+  ): Promise<ReadonlyMap<string, WikiEvidenceState>> {
+    const out = new Map<string, WikiEvidenceState>();
     const own = new Map((await store.sources()).map((source) => [source.id, source]));
     const rest: string[] = [];
     for (const id of new Set(ids)) {
       const source = own.get(id);
       if (source !== undefined) {
-        if (scope === "project" && source.refused === undefined) out.add(id);
+        if (scope === "project" && source.refused === undefined) out.set(id, "active");
       } else rest.push(id);
     }
-    for (const note of await readLtm(scope, rest, signal)) if (!note.flagged && isActive(note.status)) out.add(note.id);
+    for (const note of await readLtm(scope, rest, signal)) {
+      if (citable) {
+        if (isVerified(note)) out.set(note.id, "active");
+      } else if (!note.flagged && isActive(note.status)) out.set(note.id, "active");
+      else if (!note.flagged && note.status === "archived") out.set(note.id, "archived");
+    }
     return out;
   }
 
@@ -757,9 +894,9 @@ export function createWikiOntology(options: CreateWikiOntologyOptions = {}): Wik
 
   async function checkCitations(scope: WikiScopeLevel, cited: ReadonlySet<string>, signal: AbortSignal | undefined): Promise<void> {
     if (cited.size === 0) return;
-    const ok = await readable(scope, [...cited], signal);
+    const ok = await evidence(scope, [...cited], signal, true);
     for (const id of cited) {
-      // A foreign-scope, forgotten, revoked, flagged, inactive or unknown id is the same refusal.
+      // A foreign-scope, forgotten, revoked, flagged, unverified, inactive or unknown id is the same refusal.
       if (!ok.has(id)) throw new MemoryScopeError(`citation ${id} is not a readable active note of the ${scope} scope`);
     }
   }
@@ -865,7 +1002,8 @@ export function createWikiOntology(options: CreateWikiOntologyOptions = {}): Wik
             ...(signal === undefined ? {} : { signal }),
           });
           for (const note of page.notes) {
-            if (note.flagged || !isActive(note.status) || !keep(note.id, note.subject, note.coRead?.length ?? 0)) continue;
+            // Verified evidence only: a candidate drives no trigger until a use verifies it.
+            if (!isVerified(note) || !keep(note.id, note.subject, note.coRead?.length ?? 0)) continue;
             rows.push({ id: note.id, createdAt: note.createdAt });
           }
           cursor = page.cursor;
@@ -896,6 +1034,98 @@ export function createWikiOntology(options: CreateWikiOntologyOptions = {}): Wik
       }
       const last = slice.at(-1);
       return { notes, ...(eligible.length > slice.length && last !== undefined ? { cursor: `${last.createdAt}|${last.id}` } : {}) };
+    },
+    async pendingMeta(scope, metaOptions = {}) {
+      readableScope(scope);
+      await pinOwner(scope);
+      const signal = metaOptions.signal;
+      signal?.throwIfAborted();
+      const maxPages = Math.max(1, Math.min(MAX_UNBOUND_SCAN_PAGES, Math.trunc(metaOptions.maxPages ?? MAX_UNBOUND_SCAN_PAGES)));
+      const bindings = await store.bindings(scope);
+      const rows: OntologyNoteMeta[] = [];
+      const missing: { readonly index: number; readonly id: string }[] = [];
+      if (scope === "project") {
+        for (const source of await store.sources()) {
+          if (source.refused !== undefined) continue;
+          const subject = bindings.get(source.id);
+          if (metaOptions.unbound === true && subject !== undefined) continue;
+          rows.push({
+            id: source.id,
+            kind: "file",
+            scope: "project",
+            createdAt: source.createdAt,
+            ...(subject === undefined ? {} : { subject }),
+            ...(source.keywords.length === 0 ? {} : { keywords: source.keywords }),
+            path: source.path,
+          });
+        }
+      }
+      const port = ltm();
+      if (port !== undefined && ltmHas(scope)) {
+        let cache = derivedKeywords.get(scope);
+        if (cache === undefined) derivedKeywords.set(scope, (cache = new Map()));
+        let cursor: string | undefined;
+        for (let page = 0; page < maxPages; page += 1) {
+          signal?.throwIfAborted();
+          const result = await port.scanMetadata(scope, {
+            limit: 500,
+            ...(cursor === undefined ? {} : { cursor }),
+            ...(signal === undefined ? {} : { signal }),
+          });
+          for (const note of result.notes) {
+            // Verified evidence only: a candidate drives no trigger until a use verifies it.
+            if (!isVerified(note)) continue;
+            const subject = subjectOf(bindings, note.id, note.subject);
+            if (metaOptions.unbound === true && subject !== undefined) continue;
+            let keywords: readonly string[] | undefined =
+              note.keywords !== undefined && note.keywords.length > 0 ? note.keywords : undefined;
+            if (keywords === undefined && note.kind !== "file") {
+              const cached = cache.get(note.id);
+              if (cached !== undefined) {
+                keywords = cached.length > 0 ? cached : undefined;
+              } else {
+                missing.push({ index: rows.length, id: note.id });
+              }
+            }
+            rows.push({
+              id: note.id,
+              kind: note.kind,
+              scope: note.scope,
+              createdAt: note.createdAt,
+              ...(subject === undefined ? {} : { subject }),
+              ...(keywords === undefined ? {} : { keywords }),
+              ...(note.path === undefined ? {} : { path: note.path }),
+            });
+          }
+          cursor = result.cursor;
+          if (cursor === undefined) break;
+        }
+        if (missing.length > 0) {
+          const fetched = new Map(
+            (
+              await readLtm(
+                scope,
+                missing.map((entry) => entry.id),
+                signal,
+              )
+            ).map((note) => [note.id, note.keywords ?? []]),
+          );
+          for (const entry of missing) {
+            const keywords = fetched.get(entry.id) ?? [];
+            if (cache.size >= MAX_KEYWORD_CACHE) {
+              const oldest = cache.keys().next().value;
+              if (oldest !== undefined) cache.delete(oldest);
+            }
+            cache.set(entry.id, keywords);
+            if (keywords.length > 0) {
+              const existing = rows[entry.index]!;
+              rows[entry.index] = { ...existing, keywords };
+            }
+          }
+        }
+      }
+      rows.sort((a, b) => (a.createdAt === b.createdAt ? (a.id < b.id ? -1 : 1) : a.createdAt < b.createdAt ? -1 : 1));
+      return rows;
     },
     async read(scope, ids, readOptions = {}) {
       readableScope(scope);
@@ -956,7 +1186,7 @@ export function createWikiOntology(options: CreateWikiOntologyOptions = {}): Wik
       const concepts = await store.concepts(scope);
       if (concepts.some((record) => record.id === noteId))
         throw new MemoryValidationError("only an evidence note can be bound to a subject");
-      if (!(await readable(scope, [noteId], bindOptions.signal)).has(noteId)) return false;
+      if (!(await evidence(scope, [noteId], bindOptions.signal, true)).has(noteId)) return false;
       await store.bind(scope, noteId, subject);
       await markEvidenceDirty(scope, subject, [noteId]);
       return true;
@@ -992,7 +1222,7 @@ export function createWikiOntology(options: CreateWikiOntologyOptions = {}): Wik
           ...(bindOptions.signal === undefined ? {} : { signal: bindOptions.signal }),
         });
         for (const note of result.notes) {
-          if (note.flagged || !isActive(note.status) || bindings.has(note.id)) continue;
+          if (!isVerified(note) || bindings.has(note.id)) continue;
           (note.subject === undefined ? unkeyed : keyed).push(note);
         }
         cursor = result.cursor;
@@ -1025,9 +1255,9 @@ export function createWikiOntology(options: CreateWikiOntologyOptions = {}): Wik
     },
     refresh,
     reconcile,
-    async readable(scope, ids, readOptions = {}) {
+    async evidence(scope, ids, readOptions = {}) {
       await pinOwner(scope);
-      return readable(scope, ids, readOptions.signal);
+      return evidence(scope, ids, readOptions.signal, false);
     },
     async concepts(scope) {
       await pinOwner(scope);

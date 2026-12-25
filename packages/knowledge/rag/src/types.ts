@@ -153,6 +153,11 @@ export interface ReplaceSourceOptions extends Omit<IndexChunksOptions, "chunks" 
   readonly skipIfUnchanged?: boolean;
   /** When false, stamp the current generation and do not advance the scope pointer (multi-source sync). Default true. */
   readonly advanceGeneration?: boolean;
+  /**
+   * The `error` text a failed replace writes to `statusStore`. Default the error's message (redacted); an embedder's
+   * message may echo input, so a host that shows statuses to others returns a code instead.
+   */
+  readonly statusError?: (error: unknown) => string;
 }
 
 export interface DeleteSourceOptions {

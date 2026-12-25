@@ -8,11 +8,13 @@
  *   an enrichment keyword. An ingested source counts as `minNotes` notes by itself.
  * - **repair** (always): a concept the deletion cascade marked stale or removed.
  *
- * "Not yet consolidated" is stateless: a note a concept already cites is consolidated. The only state is the
- * in-process set of attempts the curator answered with nothing, so a trigger that keeps firing is not asked again.
+ * "Not yet consolidated" is stateless: a note a concept already cites is consolidated. The only state is the set of
+ * attempts the curator answered with nothing (persisted per scope in `.wiki-state.json`), so a trigger that keeps
+ * firing is not asked again.
  */
+import { analyzeLexical } from "@arnilo/prism-memory-system/core";
 import { conceptSources, parseConceptBody } from "../ontology/codec.js";
-import type { WikiOntologyPort, OntologyNoteView } from "../ontology/port.js";
+import { MAX_UNBOUND_SCAN_PAGES, type OntologyNoteMeta, type OntologyNoteView, type WikiOntologyPort } from "../ontology/port.js";
 import type { WikiScopeLevel } from "../ontology/types.js";
 import { MAX_PROMPT_NOTES } from "./prompt.js";
 
@@ -54,10 +56,13 @@ export interface PlanOptions {
   readonly signal?: AbortSignal;
 }
 
-/** Page budget per scan. A scan reads metadata once per page; the notes it keeps are the oldest first. */
+/** Page budget per full-body scan (bound subjects and co-reads). */
 const SCAN_PAGES = 3;
 const PAGE = 64;
 const MAX_CLUSTERS = 4;
+/** Keywords appearing in more than this share of scanned unbound notes are suppressed when narrower clusters exist. */
+const MAX_KEYWORD_DOC_SHARE = 0.25;
+const MIN_POOL_FOR_DOC_SHARE = 20;
 
 async function scan(
   port: WikiOntologyPort,
@@ -81,6 +86,21 @@ async function scan(
   return out;
 }
 
+async function scanUnbound(
+  port: WikiOntologyPort,
+  scope: WikiScopeLevel,
+  signal: AbortSignal | undefined,
+): Promise<readonly OntologyNoteMeta[]> {
+  if (port.pendingMeta !== undefined) {
+    return port.pendingMeta(scope, {
+      unbound: true,
+      maxPages: MAX_UNBOUND_SCAN_PAGES,
+      ...(signal === undefined ? {} : { signal }),
+    });
+  }
+  return scan(port, scope, { unbound: true }, signal);
+}
+
 /** The note ids a concept's claims, questions and contradictions cite. */
 export async function citedBy(
   port: WikiOntologyPort,
@@ -93,7 +113,7 @@ export async function citedBy(
   return new Set(conceptSources(parseConceptBody(concept.text, { allowUncited: true })));
 }
 
-const newestFirst = (a: OntologyNoteView, b: OntologyNoteView): number =>
+const newestFirst = (a: Pick<OntologyNoteMeta, "createdAt" | "id">, b: Pick<OntologyNoteMeta, "createdAt" | "id">): number =>
   a.createdAt === b.createdAt ? (a.id < b.id ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1;
 
 const fingerprint = (ids: readonly string[]): string => [...ids].sort().join(",");
@@ -144,28 +164,69 @@ function coReadClusters(notes: readonly OntologyNoteView[], minCoReads: number):
  * An ingested source (`file` note under `sources/`) is a deliberate, whole document, so it is due on its own: it
  * counts as `minNotes` notes toward the accumulation threshold. Every other note counts as one.
  */
-const isSource = (note: OntologyNoteView): boolean => note.kind === "file" && note.path?.startsWith("sources/") === true;
-const evidenceWeight = (notes: readonly OntologyNoteView[], minNotes: number): number =>
+const isSource = (note: Pick<OntologyNoteMeta, "kind" | "path">): boolean =>
+  note.kind === "file" && note.path?.startsWith("sources/") === true;
+const evidenceWeight = (notes: readonly Pick<OntologyNoteMeta, "kind" | "path">[], minNotes: number): number =>
   notes.reduce((sum, note) => sum + (isSource(note) ? minNotes : 1), 0);
 
-/** Groups of unbound notes that share an enrichment keyword, largest first, each note in one group. */
-function keywordClusters(notes: readonly OntologyNoteView[], minNotes: number): readonly (readonly OntologyNoteView[])[] {
-  const byKeyword = new Map<string, OntologyNoteView[]>();
+/**
+ * Groups of unbound notes that share a specific enrichment keyword, ranked by IDF-weighted specificity, each note in
+ * at most one selected group. Suppresses stop-like keywords and (>25% doc-share) broad buckets when narrower clusters
+ * meet `minNotes`, and skips declined clusters before capping at `maxClusters`.
+ */
+function keywordClusters(
+  notes: readonly OntologyNoteMeta[],
+  minNotes: number,
+  options?: {
+    readonly maxClusters?: number;
+    readonly skipCluster?: (members: readonly OntologyNoteMeta[]) => boolean;
+  },
+): readonly (readonly OntologyNoteMeta[])[] {
+  const byKeyword = new Map<string, OntologyNoteMeta[]>();
   for (const note of notes) {
-    for (const keyword of new Set((note.keywords ?? []).map((word) => word.toLowerCase()))) {
+    const seenKeywords = new Set<string>();
+    for (const raw of note.keywords ?? []) {
+      const keyword = raw.trim().toLowerCase();
+      if (keyword.length === 0 || seenKeywords.has(keyword) || analyzeLexical(keyword).size === 0) continue;
+      seenKeywords.add(keyword);
       const list = byKeyword.get(keyword) ?? [];
       list.push(note);
       byKeyword.set(keyword, list);
     }
   }
+  const eligible = [...byKeyword.entries()].filter(([, group]) => evidenceWeight(group, minNotes) >= minNotes);
+  if (eligible.length === 0) return [];
+  const total = notes.length;
+  let pool = eligible;
+  if (total >= MIN_POOL_FOR_DOC_SHARE) {
+    const narrow = eligible.filter(([, group]) => group.length / total <= MAX_KEYWORD_DOC_SHARE);
+    if (narrow.length > 0) pool = narrow;
+  }
+  const scored = pool.map(([keyword, group]) => {
+    const df = group.length;
+    const weight = evidenceWeight(group, minNotes);
+    // IDF-weighted specificity needs a large enough unbound pool (>= 20) to distinguish generic buckets from the
+    // store's main topic; on tiny pools prefer the cluster with more evidence.
+    const score = total >= MIN_POOL_FOR_DOC_SHARE ? Math.log(1 + Math.min(weight, MAX_PROMPT_NOTES)) * Math.log((total + 1) / df) : weight;
+    return { keyword, group, df, score };
+  });
+  scored.sort(
+    (a, b) =>
+      (Math.abs(b.score - a.score) > 1e-12 ? b.score - a.score : 0) ||
+      a.df - b.df ||
+      (a.keyword < b.keyword ? -1 : a.keyword > b.keyword ? 1 : 0),
+  );
   const used = new Set<string>();
-  const clusters: OntologyNoteView[][] = [];
-  const ranked = [...byKeyword.entries()].sort((a, b) => b[1].length - a[1].length || (a[0] < b[0] ? -1 : 1));
-  for (const [, group] of ranked) {
-    const fresh = group.filter((note) => !used.has(note.id));
+  const clusters: OntologyNoteMeta[][] = [];
+  const cap = options?.maxClusters ?? Number.POSITIVE_INFINITY;
+  for (const candidate of scored) {
+    if (clusters.length >= cap) break;
+    const fresh = candidate.group.filter((note) => !used.has(note.id));
     if (evidenceWeight(fresh, minNotes) < minNotes) continue;
-    for (const note of fresh) used.add(note.id);
-    clusters.push(fresh);
+    const ordered = [...fresh].sort(newestFirst);
+    if (options?.skipCluster?.(ordered) === true) continue;
+    for (const note of ordered) used.add(note.id);
+    clusters.push(ordered);
   }
   return clusters;
 }
@@ -257,6 +318,7 @@ export async function planScope(port: WikiOntologyPort, scope: WikiScopeLevel, o
     }
   }
 
+  const clusterRank = new Map<string, number>();
   if (options.triggers.includes("accumulation")) {
     for (const entry of dirty) {
       if (!entry.reasons.includes("evidence")) continue;
@@ -271,18 +333,28 @@ export async function planScope(port: WikiOntologyPort, scope: WikiScopeLevel, o
         );
       }
     }
-    const unbound = await scan(port, scope, { unbound: true }, signal);
-    for (const cluster of keywordClusters(unbound, options.force === true ? Math.min(2, options.minNotes) : options.minNotes).slice(
-      0,
-      MAX_CLUSTERS,
-    )) {
-      const members = [...cluster].sort(newestFirst);
-      add(
-        "cluster",
-        `c:${fingerprint(members.map((note) => note.id))}`,
-        "accumulation",
-        members.map((note) => note.id),
-      );
+    const unbound = await scanUnbound(port, scope, signal);
+    const clusterMinNotes = options.force === true ? Math.min(2, options.minNotes) : options.minNotes;
+    const clusters = keywordClusters(unbound, clusterMinNotes, {
+      maxClusters: MAX_CLUSTERS,
+      skipCluster: (members) => {
+        const ids = members.map((note) => note.id);
+        const key = `c:${fingerprint(ids)}`;
+        const existing = items.get(key);
+        const combinedIds = existing === undefined ? ids : [...existing.noteIds, ...ids.filter((id) => !existing.noteIds.includes(id))];
+        const shown = combinedIds.slice(0, MAX_PROMPT_NOTES);
+        const reasons =
+          existing === undefined
+            ? (["accumulation"] as const)
+            : WIKI_TRIGGERS.filter((trigger) => existing.reasons.has(trigger) || trigger === "accumulation");
+        return options.declined.has(`${key}|${fingerprint(shown)}|${reasons.join("+")}`);
+      },
+    });
+    for (const [idx, members] of clusters.entries()) {
+      const ids = members.map((note) => note.id);
+      const key = `c:${fingerprint(ids)}`;
+      clusterRank.set(key, idx);
+      add("cluster", key, "accumulation", ids);
     }
   }
 
@@ -297,7 +369,14 @@ export async function planScope(port: WikiOntologyPort, scope: WikiScopeLevel, o
     } satisfies WorkItem;
   });
   const rank = (item: WorkItem): number => order[item.reasons[0] ?? "accumulation"];
-  ranked.sort((a, b) => rank(a) - rank(b) || (a.attempt < b.attempt ? -1 : 1));
+  ranked.sort((a, b) => {
+    const byReason = rank(a) - rank(b);
+    if (byReason !== 0) return byReason;
+    const rankA = clusterRank.get(a.attempt);
+    const rankB = clusterRank.get(b.attempt);
+    if (rankA !== undefined && rankB !== undefined && rankA !== rankB) return rankA - rankB;
+    return a.attempt < b.attempt ? -1 : a.attempt > b.attempt ? 1 : 0;
+  });
   // An attempt the curator already answered with nothing is not asked again until its evidence changes.
   return ranked.filter((item) => !options.declined.has(`${item.attempt}|${fingerprint(item.noteIds)}|${item.reasons.join("+")}`));
 }

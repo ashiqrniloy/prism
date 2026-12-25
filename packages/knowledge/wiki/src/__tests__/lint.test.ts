@@ -6,15 +6,14 @@ import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { createAgent, type ModelClient } from "@arnilo/prism";
 import { mockProvider, providerDone, providerTextDelta } from "@arnilo/prism/testing";
-import { createHashEmbedder, createMemoryVectorStore, MemoryScopeError } from "@arnilo/prism-memory-system/core";
-import memorySystem, { createMemory, createLongTermMemory, createMemoryLtmPort, type LtmScope } from "@arnilo/prism-memory-system";
-import { resolveMemoryWorkerLimits } from "@arnilo/prism-memory-system/core";
+import memorySystem, { createLongTermMemory, createMemory, createMemoryLtmPort, type LtmScope } from "@arnilo/prism-memory-system";
+import { createHashEmbedder, createMemoryVectorStore, MemoryScopeError, resolveMemoryWorkerLimits } from "@arnilo/prism-memory-system/core";
 import { createWikiLease, runWikiPass } from "../consolidate/pass.js";
 import { WIKI_LINT_COMMAND_NAME, wiki } from "../index.js";
+import { LINT_RULES, lintOntology, UNBOUND_AFTER_PASSES, type WikiLintReport } from "../lint.js";
 import { createWikiOntology } from "../ontology/port.js";
 import type { WikiScopeLevel } from "../ontology/types.js";
 import { createMemoryWikiStore, type WikiConceptRecord } from "../store.js";
-import { LINT_RULES, lintOntology, UNBOUND_AFTER_PASSES, type WikiLintReport } from "../lint.js";
 
 const scope = { tenantId: "t1", threadId: "th1" };
 const refuse: ModelClient = {
@@ -114,8 +113,10 @@ describe("claim lint", () => {
     await env.port.applyConceptEdits("project", [{ op: "add_claim", subject: "payments", text: "Refunds are manual.", cites: [] }], {
       generatedBy: "human",
     });
-    await env.memory.patchMetadata(d!.id, (metadata) => ({ ...metadata, status: "candidate" }));
+    // Cited while verified, then demoted (harmful evidence returns a verified note to candidate); a candidate is never
+    // newly cited (plan 222 Task 1).
     await concept(env, "reports", "Reports", [["Reports are nightly.", d!.id]]);
+    await env.memory.patchMetadata(d!.id, (metadata) => ({ ...metadata, status: "candidate" }));
     const paymentsId = await idOf(env, "payments");
     await patchConcept(env, "project", paymentsId, {
       stale: ["c1"],

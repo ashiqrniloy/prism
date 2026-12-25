@@ -8,7 +8,7 @@
  * ```text
  * <root>/<scope>/concepts/<subject>.md   one concept: JSON-valued frontmatter, then the concept body grammar
  * <root>/<scope>/bindings.json           evidence id → subject
- * <root>/<scope>/.wiki-state.json         cursors, and the last body the wiki wrote per concept (human-edit review)
+ * <root>/<scope>/.wiki-state.json         cursors, persisted declined attempts, and the last body written (human-edit review)
  * <root>/sources/<id>/                    the staged original, `extract.md` and `source.json`
  * <root>/log.md                           one line per rejected or quarantined person's edit
  * ```
@@ -72,11 +72,16 @@ export interface WikiSourceRecord {
   readonly refused?: string;
 }
 
+/** Maximum persisted declined curator attempt keys per scope (FIFO/LRU eviction). */
+export const MAX_DECLINED_KEYS = 256;
+
 export interface WikiScopeState {
   /** The `memory.ltm` scope identity this level of the store belongs to, pinned on first use. */
   readonly owner?: string;
   /** The newest LTM invalidation the wiki has applied (`at`), so the deletion feed resumes after it. */
   readonly deletions?: string;
+  /** Bounded list of opaque curator attempt keys that answered with nothing (at most {@link MAX_DECLINED_KEYS}). */
+  readonly declined?: readonly string[];
 }
 
 export interface WikiStore {
@@ -128,6 +133,29 @@ export function wikiConceptId(scope: WikiScopeLevel, subject: string): string {
 
 const bySubject = (a: WikiConceptRecord, b: WikiConceptRecord): number => (a.subject < b.subject ? -1 : a.subject > b.subject ? 1 : 0);
 
+/** Validate, deduplicate (newest last), and cap persisted declined attempt keys fail-closed. */
+function normalizeDeclined(value: unknown): readonly string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const seen = new Set<string>();
+  for (const entry of value) {
+    if (typeof entry !== "string" || entry.length === 0) continue;
+    seen.delete(entry);
+    seen.add(entry);
+  }
+  if (seen.size === 0) return undefined;
+  const out = [...seen];
+  return out.length > MAX_DECLINED_KEYS ? out.slice(out.length - MAX_DECLINED_KEYS) : out;
+}
+
+function sanitizeScopeState(state: WikiScopeState): WikiScopeState {
+  const declined = normalizeDeclined(state.declined);
+  return {
+    ...(typeof state.owner === "string" ? { owner: state.owner } : {}),
+    ...(typeof state.deletions === "string" ? { deletions: state.deletions } : {}),
+    ...(declined === undefined ? {} : { declined }),
+  };
+}
+
 /** The in-memory store: tests, and hosts that keep the wiki for one process. */
 export function createMemoryWikiStore(): WikiStore {
   const concepts = new Map<WikiScopeLevel, Map<string, WikiConceptRecord>>();
@@ -173,7 +201,7 @@ export function createMemoryWikiStore(): WikiStore {
       return states.get(scope) ?? {};
     },
     async setState(scope, state) {
-      states.set(scope, state);
+      states.set(scope, sanitizeScopeState(state));
     },
     async log() {},
     version: () => revision,
@@ -360,7 +388,21 @@ export function createMarkdownWikiStore(options: {
     const known = states.get(scope);
     if (known !== undefined) return known;
     const raw = await readJson(statePath(scope));
-    const state = raw !== null && typeof raw === "object" ? (raw as DiskScopeState) : {};
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+      const empty: DiskScopeState = {};
+      states.set(scope, empty);
+      return empty;
+    }
+    const entry = raw as Record<string, unknown>;
+    const declined = normalizeDeclined(entry.declined);
+    const state: DiskScopeState = {
+      ...(typeof entry.owner === "string" ? { owner: entry.owner } : {}),
+      ...(typeof entry.deletions === "string" ? { deletions: entry.deletions } : {}),
+      ...(declined === undefined ? {} : { declined }),
+      ...(entry.written !== null && typeof entry.written === "object" && !Array.isArray(entry.written)
+        ? { written: entry.written as DiskScopeState["written"] }
+        : {}),
+    };
     states.set(scope, state);
     return state;
   }
@@ -534,7 +576,8 @@ export function createMarkdownWikiStore(options: {
     },
     async setState(scope, state) {
       const current = await readState(scope);
-      await writeState(scope, { ...state, ...(current.written === undefined ? {} : { written: current.written }) });
+      const clean = sanitizeScopeState(state);
+      await writeState(scope, { ...clean, ...(current.written === undefined ? {} : { written: current.written }) });
     },
     log,
     version: () => revision,
