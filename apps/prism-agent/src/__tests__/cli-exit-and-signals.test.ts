@@ -259,7 +259,13 @@ test("resumed_research_run_is_verified", async () => {
     assert.ok(approvalId);
     const second = capture();
     const code = await resumeCommand(
-      { command: "resume", agent: "research", config: host.config, session: "cite-resume", decisions: [{ approvalId, outcome: "allow_once" }] },
+      {
+        command: "resume",
+        agent: "research",
+        config: host.config,
+        session: "cite-resume",
+        decisions: [{ approvalId, outcome: "allow_once" }],
+      },
       second.io,
       { packages: [save(), ...mockPackages("cite-fail")] },
     );

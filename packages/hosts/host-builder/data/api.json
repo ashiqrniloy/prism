@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "prismVersion": "0.16.1",
-  "contentHash": "5d402b9deeb2e1b82f41ac2cbbd97e5d96fdf06c41a1528cf447827b2961dcf2",
+  "contentHash": "84d0de06f41a767522b744432c1da6a8cbed3c1cf4814d1aa737b08dc0b3e902",
   "packages": [
     {
       "name": "@arnilo/prism",
@@ -1173,7 +1173,7 @@
             {"name":"probeBinary","kind":"function","signature":"export declare function probeBinary(binary: string, args?: readonly string[], options?: { readonly timeoutMs?: number; readonly env?: ChildEnvOptions; }): Promise<string | undefined>","summary":"Runs `<binary> <args>` once with a built environment and returns the first stdout line (trimmed), for a version string.","docs":["node_modules/@arnilo/prism/docs/drivers.md","node_modules/@arnilo/prism/docs/limits.md"]},
             {"name":"readJsonl","kind":"function","signature":"export declare function readJsonl(stream: AsyncIterable<Uint8Array | string> | Iterable<Uint8Array | string>, options: ReadJsonlOptions): AsyncGenerator<JsonlItem>","summary":"Parses a byte or string stream as JSONL.","docs":["node_modules/@arnilo/prism/docs/drivers.md"]},
             {"name":"redactedStderr","kind":"function","signature":"export declare function redactedStderr(stream: AsyncIterable<Uint8Array | string>, redactor: { redact<T>(value: T): T; }, options: { readonly maxBytes: number; readonly secrets?: readonly (string | undefined)[]; }): StderrRing","summary":"Keeps a bounded, redacted tail of a stderr stream for error reports.","docs":["node_modules/@arnilo/prism/docs/drivers.md"]},
-            {"name":"relayCommand","kind":"function","signature":"export declare function relayCommand(): readonly string[]","summary":"The command that runs the kernel's own `prism` CLI: `[process.execPath, <cli path>]`.","docs":["node_modules/@arnilo/prism/docs/drivers.md"],"examples":["examples/external-agent.ts","examples/serve-tools.ts"]},
+            {"name":"relayCommand","kind":"function","signature":"export declare function relayCommand(): readonly string[]","summary":"The command that runs the kernel's own `prism` CLI: `[process.execPath, …flags, <cli path>]`, where the flags make Bun skip the current directory's `bunfig.toml` and `.env` (Node reads neither and gets none).","docs":["node_modules/@arnilo/prism/docs/drivers.md"],"examples":["examples/external-agent.ts","examples/serve-tools.ts"]},
             {"name":"resolveGitExclude","kind":"function","signature":"export declare function resolveGitExclude(worktree: string, options?: { fs?: GitExcludeFs; }): Promise<string>","summary":"The `info/exclude` path git reads for `worktree`.","docs":["node_modules/@arnilo/prism/docs/drivers.md"]},
             {"name":"resolveProtected","kind":"function","signature":"export declare function resolveProtected(entry: string, home: string): string","summary":"The absolute form of a protected path entry: `~`-anchored, absolute, or relative to the profile home."},
             {"name":"signalLadder","kind":"function","signature":"export declare function signalLadder(child: ChildProcess, options: { readonly graceMs: number; }): Promise<ExitInfo>","summary":"Stops a child, signalling the leader only: SIGINT, then SIGTERM after `graceMs`, then SIGKILL after another `graceMs`.","docs":["node_modules/@arnilo/prism/docs/drivers.md"]},

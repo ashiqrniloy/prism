@@ -2935,6 +2935,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: `scripts/phase30-release.test.mjs` still asserted plan 070's enumerated trigger list, retired by plan 215 Task 36, and failed on any run until plan 260.1 Task 9 fixed the assertion.
 
 ## Merge 0.16.0 and 0.16.1 into wip/0.17.0
+- Status: done — plan 278 Task 4 (2026-12-26).
 - Section: Further Actions
 - Priority: P1
 - Source: plans/260.2-Release-0.16.1.md
@@ -2942,6 +2943,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: A dry run reports 142 conflicting files, 23 of them also touched by 0.16.1 (plan 260.2 Task 12 notes).
 
 ## Decide whether memory recall reads unlinked sessions
+- Status: decided 2026-12-26 — recall keeps reading them (plan 278 D9).
 - Section: Further Actions
 - Priority: P2
 - Source: plans/260.2-Release-0.16.1.md
@@ -3025,6 +3027,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: SQLite search hits have `messageCount` and Postgres hits do not (plan 261 Tasks 10, 15 and 16).
 
 ## Fix the Bun type drift that blocks typecheck and the examples demo gate
+- Status: done — plan 278 Task 3 (2026-12-26).
 - Section: Further Actions
 - Priority: P1
 - Source: plans/262-Phase-21-Part-J-Protocol-Hosts-A-Shared-Host-Kit-Durable-AG-UI-Interrupts-Stateless-MCP-Approvals-And-Bounded-Streams.md
@@ -3382,6 +3385,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: Greylisting servers refuse a first attempt on purpose; today `reconcile` is needed.
 
 ## Decide how the prism command starts in an untrusted directory
+- Status: done — plan 278 Task 6 (2026-12-26).
 - Section: Further Actions
 - Priority: P1
 - Source: plans/271-Phase-22-Part-D-Enterprise-Identity-And-Policy-Argument-Aware-Rules-A-Cedar-Adapter-Shadow-Mode-Quorum-Approvals-Bound-To-Arguments-And-Package-Policy.md
@@ -3389,6 +3393,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: A repository can run code or replace the policy before any check. It predates this plan and changes how the command starts for everyone.
 
 ## Stop a managed bunfig.toml security scanner from running repository code
+- Status: done — plan 278 Task 6 (2026-12-26).
 - Section: Further Actions
 - Priority: P1
 - Source: plans/271-Phase-22-Part-D-Enterprise-Identity-And-Policy-Argument-Aware-Rules-A-Cedar-Adapter-Shadow-Mode-Quorum-Approvals-Bound-To-Arguments-And-Package-Policy.md
@@ -3473,6 +3478,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: The gates were red before this plan and are further over now. A release needs either a smaller export surface or dated reasons in `scripts/budgets.json`.
 
 ## Fix the Bun type errors that stop build:core
+- Status: done — plan 278 Task 3 (2026-12-26).
 - Section: Further Actions
 - Priority: P1
 - Source: plans/272-Phase-22-Part-E-Enterprise-Data-Governance-A-Chained-Ledger-With-SQL-Backends-Retention-And-Legal-Hold-As-A-Subsystem-Encryption-At-Rest-Secrets-Backends-And-Postgres-Row-Level-Security.md
@@ -3697,6 +3703,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: They hide new failures in the same suites.
 
 ## Refuse the computer-use `device` config from a project manifest
+- Status: done — plan 278 Task 5 (2026-12-26).
 - Section: Further Actions
 - Priority: P1
 - Source: plans/274-Phase-22-Part-G-Enterprise-Integrations-Connector-Writes-Through-Kernel-Approvals-Bedrock-IAM-RAG-Sync-MCP-Allow-Lists-And-One-Egress-Policy.md
