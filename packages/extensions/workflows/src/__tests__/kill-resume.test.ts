@@ -227,7 +227,7 @@ describe("durable resume after a process kill", () => {
     });
     const wf = defineWorkflow({ id: "wt", revision: "1", nodes: { build: agentNode({ agent, worktree: true, input: () => "go" }) } });
     const session = await agent.session({ parent: { agentId: agent.id, workflowRunId: RUN_ID } });
-    const prism = { services: { consume: () => workspace } } as never;
+    const prism = { services: { consume: (name: string) => (name === "workspace" ? workspace : undefined) } } as never;
     await checkpoints.save({
       workflowId: wf.id,
       runId: RUN_ID,
@@ -264,7 +264,7 @@ describe("durable resume after a process kill", () => {
     const wf = defineWorkflow({ id: "wt", revision: "1", nodes: { build: agentNode({ agent, worktree: true, input: () => "go" }) } });
     // The killed run: the node is running with its session and worktree recorded.
     const session = await agent.session({ parent: { agentId: agent.id, workflowRunId: RUN_ID } });
-    const prism = { services: { consume: () => workspace } } as never;
+    const prism = { services: { consume: (name: string) => (name === "workspace" ? workspace : undefined) } } as never;
     await checkpoints.save({
       workflowId: "wt",
       runId: RUN_ID,

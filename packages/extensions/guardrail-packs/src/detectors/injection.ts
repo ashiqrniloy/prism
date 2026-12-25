@@ -1,7 +1,8 @@
 /**
  * Prompt-injection marker detectors (plan 237 Task 2), for untrusted tool results. They look for the
  * phrasing of an attack, not its goal: instruction-override wording, spoofed roles or tool frames, and
- * requests to send private data to a link. Every gap is bounded; matching is case-insensitive.
+ * requests to send private data to a link. Matching is case-insensitive. The run of whitespace between
+ * two words has no limit: a limit would let a page hide the phrase with one more space.
  */
 import { SECRET_PATTERN } from "./secrets.js";
 import type { ContentDetector } from "./types.js";
@@ -44,11 +45,17 @@ const EXFILTRATION_LINK = new RegExp(
   "gi",
 );
 
+// The declared lengths allow 16 whitespace characters between two words; a longer run is `openEnded`.
 export const INJECTION_DETECTORS: readonly ContentDetector[] = [
-  { id: "instruction-override", pattern: INSTRUCTION_OVERRIDE },
-  { id: "role-spoofing", pattern: ROLE_SPOOFING },
-  { id: "exfiltration-link", pattern: EXFILTRATION_LINK },
+  { id: "instruction-override", pattern: INSTRUCTION_OVERRIDE, maxMatchChars: 147, openEnded: true },
+  { id: "role-spoofing", pattern: ROLE_SPOOFING, maxMatchChars: 279 },
+  { id: "exfiltration-link", pattern: EXFILTRATION_LINK, maxMatchChars: 850, openEnded: true },
 ];
 
-/** The secret shapes as a content detector (`output-secrets`). */
-export const SECRET_DETECTORS: readonly ContentDetector[] = [{ id: "secret", pattern: new RegExp(SECRET_PATTERN.source, "g") }];
+/**
+ * The secret shapes as a content detector (`output-secrets`). The longest match is a JWT; the longest
+ * part before a last space is a PEM header.
+ */
+export const SECRET_DETECTORS: readonly ContentDetector[] = [
+  { id: "secret", pattern: new RegExp(SECRET_PATTERN.source, "g"), maxMatchChars: 6149, maxSpacedPrefix: 51 },
+];

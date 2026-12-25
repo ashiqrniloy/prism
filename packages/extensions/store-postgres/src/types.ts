@@ -1,5 +1,5 @@
 import type { AgentEventSourceOptions, Logger, SecretRedactor, SessionQueryLimits } from "@arnilo/prism";
-import type { RunFeedbackLimits } from "@arnilo/prism-extensions/store-codecs";
+import type { RetentionArchives, RunFeedbackLimits, StoreEncryptionOptions } from "@arnilo/prism-extensions/store-codecs";
 import type { Pool, PoolConfig } from "pg";
 
 /** Default PostgreSQL schema for Prism tables. */
@@ -19,6 +19,38 @@ export interface PostgresPersistenceOptions {
   readonly poolMax?: number;
   /** Additional pool options when creating a pool from `connectionString`. */
   readonly poolConfig?: Omit<PoolConfig, "connectionString" | "max">;
+  /**
+   * `statement_timeout` of every connection the store opens: PostgreSQL cancels a statement that runs longer. Default:
+   * none of the store's own (the server's setting applies). Refused with a `pool` of your own, as are the next three.
+   * Migrations, retention sweeps and the table scans of `dataKeys` run without it.
+   */
+  readonly statementTimeoutMs?: number;
+  /** `lock_timeout` of every connection the store opens. It also bounds the wait of a policy ledger append. Default: none. */
+  readonly lockTimeoutMs?: number;
+  /**
+   * How long `pg` waits for one answer before it gives up on the connection. It does not cancel the statement, so
+   * `statementTimeoutMs` must be set too, and be lower. Default: no limit.
+   */
+  readonly queryTimeoutMs?: number;
+  /**
+   * A second pool, usually to a replica, for `listSessions` (not `suspended: true`), `searchSessions`, `queryEvents`,
+   * `queryToolCalls` and `queryUsage`. Their answers are as old as the replica. Every other statement uses the primary.
+   */
+  readonly readConnectionString?: string;
+  /**
+   * Lets PostgreSQL itself separate tenants: every statement runs in a transaction that names one tenant, and the
+   * policies of `postgresRowLevelSecurityDdl` hide the rows of all others. The store does not open when they are not in
+   * force. It costs three round trips more per statement. Default: off.
+   */
+  readonly rowLevelSecurity?: {
+    /** The tenant of the current work, asked at every call, for example from an `AsyncLocalStorage`. */
+    readonly tenant: () => string | undefined;
+  };
+  /**
+   * With `rowLevelSecurity`: a connection string with a `BYPASSRLS` role, for migrations, both sweeps, `dataKeys`
+   * re-encryption and destruction, and holds outside the current tenant. Without it these fail.
+   */
+  readonly adminConnectionString?: string;
   /** Redacts feedback comments/tags/metadata before durable storage. */
   readonly feedbackRedactor?: SecretRedactor;
   /** Redacts evaluation reasons/errors/metadata and experiment metadata before storage. */
@@ -41,6 +73,17 @@ export interface PostgresPersistenceOptions {
    * caller-owned `pool` with no `error` listener. The package entry passes its own logger. Never sees the connection string.
    */
   readonly logger?: Pick<Logger, "warn">;
+  /**
+   * The host's archives by name. A retention policy with `archiveStore` has each session written to that archive
+   * before it is deleted. A function is asked at each use, for archives that are registered later.
+   */
+  readonly archives?: RetentionArchives;
+  /**
+   * Encrypts the content columns before they are written and decrypts them after they are read: `{ kms }` with one data
+   * key per tenant that the host's key service wraps, or `{ codec }` with the host's own codec. Rows written before
+   * stay readable. Text search is off unless `search` is `"labels"`. Without it, encrypted rows are refused.
+   */
+  readonly encryption?: StoreEncryptionOptions;
   /** Skip automatic migration on open (tests only). */
   readonly skipMigrations?: boolean;
 }

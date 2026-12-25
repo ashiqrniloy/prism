@@ -19,7 +19,7 @@ const NOW = Date.parse("2026-08-17T00:00:00.000Z");
 function identity(overrides: Partial<AgentIdentity> = {}): AgentIdentity {
   return {
     tenantId: "tenant-1",
-    userId: "user-1",
+    userId: overrides.principal?.id ?? "alice",
     principal: { kind: "user", id: "alice" },
     sponsor: { kind: "user", id: "sponsor-1" },
     scopes: ["erp:invoice:release"],
@@ -105,6 +105,53 @@ describe("@arnilo/prism-extensions/governance approvals", () => {
     const after = (await store.get({ tenantId: second.tenantId, requestId: second.id }))!;
     assert.equal(after.status, "approved");
     assert.equal(after.decisions.length, 1);
+  });
+
+  it("finds_requests_by_the_call_they_are_about", async () => {
+    const store = createMemoryApprovalStore({ authority: authority({}), now: NOW });
+    const subject = { sessionId: "s", runId: "r", callId: "c" };
+    const found = await store.create(requestInput({ subject }));
+    assert.deepEqual(found.subject, subject);
+    await store.create(requestInput({ subject: { ...subject, runId: "r2" } }));
+    const plain = await store.create(requestInput());
+    assert.equal(Object.hasOwn(plain, "subject"), false);
+    const ids = async (query: object) => (await store.query({ tenantId: "tenant-1", ...query })).items.map((record) => record.id);
+    assert.deepEqual(await ids(subject), [found.id]);
+    assert.equal((await ids({ sessionId: "s", callId: "c" })).length, 2);
+    assert.equal((await ids({})).length, 3);
+    await assert.rejects(store.create(requestInput({ subject: { ...subject, callId: "" } })), /approval subject call required/);
+  });
+
+  it("counts_the_requesters_user_and_sponsor_as_the_requester", async () => {
+    const agent = identity({ principal: { kind: "agent", id: "bot" }, userId: "alice", sponsor: { kind: "user", id: "boss" } });
+    const lead = (id: string, userId: string) => identity({ principal: { kind: "user", id }, userId });
+    const store = createMemoryApprovalStore({
+      authority: authority({
+        alice: "finance-approver",
+        boss: "finance-approver",
+        other: "finance-approver",
+        bob: "finance-approver",
+        carl: { role: "finance-approver", delegatedFrom: [{ tenantId: "tenant-1", principalId: "boss", principalKind: "user" }] },
+        dora: {
+          role: "finance-approver",
+          delegatedFrom: [{ tenantId: "tenant-1", principalId: "helper", principalKind: "agent", sponsorId: "alice" }],
+        },
+        helper: "finance-approver",
+      }),
+      now: NOW,
+    });
+    const record = await store.create(requestInput({ requester: agent, delegationMaxDepth: 1 }));
+    for (const actor of [lead("alice", "alice"), lead("boss", "boss"), lead("other", "alice")]) {
+      await assert.rejects(store.decide(decidedInput(record, { actor })), /separation of duties/);
+    }
+    for (const sponsor of ["alice", "boss"]) {
+      const helper = identity({ principal: { kind: "agent", id: "helper" }, userId: undefined, sponsor: { kind: "user", id: sponsor } });
+      await assert.rejects(store.decide(decidedInput(record, { actor: helper })), /separation of duties/, sponsor);
+    }
+    for (const id of ["carl", "dora"]) {
+      await assert.rejects(store.decide(decidedInput(record, { actor: lead(id, id) })), /cannot derive from the requester/, id);
+    }
+    assert.equal((await store.decide(decidedInput(record, { actor: lead("bob", "bob") }))).decisions.length, 1);
   });
 
   it("denies the requester from deciding their own request (separation of duties)", async () => {
@@ -350,6 +397,18 @@ describe("@arnilo/prism-extensions/governance approvals", () => {
     assert.equal(evaluateApproval(requirements, [decision("a1", "approve")]), "pending");
     assert.equal(evaluateApproval(requirements, [decision("a1", "approve"), decision("a2", "approve")]), "approved");
     assert.equal(evaluateApproval(requirements, [decision("a1", "reject")]), "rejected");
+    // One person behind two principals: the same user, or an agent without a user and its sponsor.
+    const acting = (id: string, actor: object) => {
+      const vote = decision(id, "approve");
+      return { ...vote, actor: { ...vote.actor, ...actor } };
+    };
+    assert.equal(evaluateApproval(requirements, [acting("a1", { userId: "ann" }), acting("a2", { userId: "ann" })]), "pending");
+    assert.equal(
+      evaluateApproval(requirements, [decision("ann", "approve"), acting("bot", { principalKind: "agent", sponsorId: "ann" })]),
+      "pending",
+    );
+    const sharedSponsor = [acting("a1", { userId: "ann", sponsorId: "boss" }), acting("a2", { userId: "bob", sponsorId: "boss" })];
+    assert.equal(evaluateApproval(requirements, sharedSponsor), "approved");
   });
 
   it("queries by tenant and status with cursor pages", async () => {

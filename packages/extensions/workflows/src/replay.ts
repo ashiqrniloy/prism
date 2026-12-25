@@ -149,6 +149,7 @@ export async function replayWorkflow(
       workflowId: workflow.id,
       runId,
       definitionHash: hashWorkflowDefinition(workflow),
+      revision: workflow.revision,
       status: "queued",
       readyNodeIds: [input.fromNodeId],
       completedNodeIds: completedNodeIds.sort((a, b) => a.localeCompare(b)),

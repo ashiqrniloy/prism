@@ -6,8 +6,15 @@ import {
   assertAppliedPersistenceMigrations,
   createPersistenceMigrationContract,
 } from "@arnilo/prism-extensions/store-codecs";
-import { ROLLBACK_016_STORE_SERVICES, ROLLBACK_017_DROP_UNWRITTEN_TABLES, ROLLBACK_018_SESSION_SEARCH_ROWID } from "../ddl.js";
+import {
+  ROLLBACK_016_STORE_SERVICES,
+  ROLLBACK_017_DROP_UNWRITTEN_TABLES,
+  ROLLBACK_018_SESSION_SEARCH_ROWID,
+  ROLLBACK_019_RUN_TRACE_ID,
+  ROLLBACK_020_SESSION_SUSPENDED_MARKER,
+} from "../ddl.js";
 import { createSqlitePersistence } from "../persistence.js";
+import { rewindToSchema20 } from "./rewind.js";
 
 // Phase 21 Part I Task 4: migration 016 brings `prism_leases` and `prism_checkpoints` under the
 // migration lock, deduplicates `prism_tenant_quotas` (backing up every row in each merged group),
@@ -46,6 +53,9 @@ describe("SQLite migration 016_store_services (Phase 21 Part I Task 4)", () => {
     try {
       open(db);
       // Rewind to schema 15 so duplicate quota rows with NULL / empty owner keys can exist.
+      rewindToSchema20(db);
+      db.exec(ROLLBACK_020_SESSION_SUSPENDED_MARKER);
+      db.exec(ROLLBACK_019_RUN_TRACE_ID);
       db.exec(ROLLBACK_018_SESSION_SEARCH_ROWID);
       db.exec(ROLLBACK_017_DROP_UNWRITTEN_TABLES);
       db.exec(ROLLBACK_016_STORE_SERVICES);
@@ -127,6 +137,9 @@ describe("SQLite migration 016_store_services (Phase 21 Part I Task 4)", () => {
     const db = new Database(":memory:");
     try {
       open(db);
+      rewindToSchema20(db);
+      db.exec(ROLLBACK_020_SESSION_SUSPENDED_MARKER);
+      db.exec(ROLLBACK_019_RUN_TRACE_ID);
       db.exec(ROLLBACK_018_SESSION_SEARCH_ROWID);
       db.exec(ROLLBACK_017_DROP_UNWRITTEN_TABLES);
       db.exec(ROLLBACK_016_STORE_SERVICES);
@@ -145,6 +158,9 @@ describe("SQLite migration 016_store_services (Phase 21 Part I Task 4)", () => {
       const migrated = quotaRows(db);
       assert.notDeepEqual(migrated, before);
 
+      rewindToSchema20(db);
+      db.exec(ROLLBACK_020_SESSION_SUSPENDED_MARKER);
+      db.exec(ROLLBACK_019_RUN_TRACE_ID);
       db.exec(ROLLBACK_018_SESSION_SEARCH_ROWID);
 
       db.exec(ROLLBACK_017_DROP_UNWRITTEN_TABLES);
@@ -177,6 +193,9 @@ describe("SQLite migration 016_store_services (Phase 21 Part I Task 4)", () => {
     const db = new Database(":memory:");
     try {
       open(db);
+      rewindToSchema20(db);
+      db.exec(ROLLBACK_020_SESSION_SUSPENDED_MARKER);
+      db.exec(ROLLBACK_019_RUN_TRACE_ID);
       db.exec(ROLLBACK_018_SESSION_SEARCH_ROWID);
       db.exec(ROLLBACK_017_DROP_UNWRITTEN_TABLES);
       db.exec(ROLLBACK_016_STORE_SERVICES);

@@ -2,6 +2,7 @@ import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import type { PersistencePage, SessionEntry, SessionEntryQuery } from "@arnilo/prism";
 import {
+  AGENT_EVENTS_POSITION_INDEX,
   assertAdapterSchemaMatchesModel,
   assertAppliedPersistenceMigrations,
   assertMigrationUpAndReopen,
@@ -16,8 +17,13 @@ import {
   getPersistencePaginationCursors,
   LEGAL_HOLDS_RESOURCE_INDEX,
   PERSISTENCE_SCHEMA_VERSION,
+  POLICY_DECISIONS_TENANT_CREATED_INDEX,
+  PRISM_RUNS_TRACE_INDEX,
+  SESSION_ENTRIES_RUN_INDEX,
   SESSION_ENTRIES_SEQ_INDEX,
   SESSIONS_OWNER_UPDATED_INDEX,
+  SESSIONS_RETENTION_POLICY_INDEX,
+  SESSIONS_SUSPENDED_INDEX,
   tenantScopedUniqueKey,
 } from "../persistence-schema.js";
 
@@ -262,11 +268,89 @@ it("migration_history_checksums_1_to_17_unchanged: tables and indexes added or d
   );
 });
 
-it("session_search_rowid_is_migration_018: the last step is SQLite-only and adds no shared table", () => {
-  const step = createPersistenceMigrationContract().steps.at(-1);
+it("session_search_rowid_is_migration_018: SQLite-only and adds no shared table", () => {
+  const step = createPersistenceMigrationContract().steps.find((candidate) => candidate.version === 18);
   assert.equal(step?.name, "018_session_search_rowid");
-  assert.equal(step?.version, PERSISTENCE_SCHEMA_VERSION);
-  assert.equal(PERSISTENCE_SCHEMA_VERSION, 18);
   const tableNames = new Set<string>(createPersistenceSchemaModel().tables.map((table) => table.name));
   assert.equal(tableNames.has("prism_session_search_rowid"), false, "the rowid map is adapter-local, like the FTS table");
+});
+
+it("run_trace_id_is_migration_019: trace columns on all four ledger tables and the run trace index", () => {
+  const model = createPersistenceSchemaModel();
+  for (const tableName of ["prism_runs", "prism_agent_events", "prism_tool_calls", "prism_usage"] as const) {
+    const column = model.tables.find((table) => table.name === tableName)?.columns.find((candidate) => candidate.name === "trace_id");
+    assert.deepEqual(column, { name: "trace_id", type: "text", nullable: true });
+  }
+  const index = model.indexes.find((candidate) => candidate.name === PRISM_RUNS_TRACE_INDEX);
+  assert.deepEqual(index?.columns, ["tenant_id", "trace_id"]);
+  const step = createPersistenceMigrationContract().steps.find((candidate) => candidate.version === 19);
+  assert.equal(step?.name, "019_run_trace_id");
+});
+
+it("session_suspended_marker_is_migration_020: nullable suspended_at and owner-scoped partial index", () => {
+  const model = createPersistenceSchemaModel();
+  const column = model.tables
+    .find((table) => table.name === "prism_sessions")
+    ?.columns.find((candidate) => candidate.name === "suspended_at");
+  assert.deepEqual(column, { name: "suspended_at", type: "timestamp", nullable: true });
+  const index = model.indexes.find((candidate) => candidate.name === SESSIONS_SUSPENDED_INDEX);
+  assert.deepEqual(index?.columns, ["tenant_id", "account_id", "user_id", "updated_at", "id"]);
+  const step = createPersistenceMigrationContract().steps.find((candidate) => candidate.version === 20);
+  assert.equal(step?.name, "020_session_suspended_marker");
+});
+
+it("migration_history_checksums_18_to_20_unchanged: plan 272's tables, columns and indexes never leak into an earlier step", () => {
+  // Read from the contract before plan 272 changed the schema model.
+  assert.deepEqual(
+    createPersistenceMigrationContract()
+      .steps.slice(17, 20)
+      .map((step) => step.checksum),
+    [
+      "011dc39df3b8b1ca395bce2ef03d914abe4195bf7f6762f830185912240b1955",
+      "7372a906239bb52dfcc5c73cfb08de3c92f2c7f9bd3873c0b1641d9df27ab763",
+      "e7fcee04e5088de095fa44efd0b416e843362226625c0f5d85fc5b9e41b0a40f",
+    ],
+  );
+});
+
+it("governance_steps_are_migrations_021_to_024: ledger, hold expiry, data keys and event position", () => {
+  const steps = createPersistenceMigrationContract().steps.slice(20, 24);
+  assert.deepEqual(
+    steps.map((step) => step.name),
+    ["021_policy_decisions", "022_legal_hold_expiry", "023_data_keys", "024_event_position"],
+  );
+  // Read from the contract before step 025 changed the schema model.
+  assert.deepEqual(
+    steps.map((step) => step.checksum),
+    [
+      "374ae20fdbe23ae87994fcadd2c947ea5a5aef673ada81f9defd107e9fa88bee",
+      "e46db953ac525b5206ba18d9a25ad3d45ca6494e3d07aea1866b10db44d03c45",
+      "1fa1c8324cd95ab4ee72452ed2a675bf79f645dcd7102259c90edd788332551f",
+      "5723c9e11471a12018048e6d5a1087761b825735bae0ead39534e0d073f3b68d",
+    ],
+  );
+  const model = createPersistenceSchemaModel();
+  const table = (name: string) => model.tables.find((candidate) => candidate.name === name);
+  const index = (name: string) => model.indexes.find((candidate) => candidate.name === name)?.columns;
+  assert.deepEqual(table("prism_policy_decisions")?.uniqueKeys, [["tenant_id", "sequence"]]);
+  assert.equal(table("prism_policy_decisions")?.columns.find((column) => column.name === "tenant_id")?.nullable, undefined);
+  assert.equal(table("prism_legal_holds")?.columns.find((column) => column.name === "expires_at")?.nullable, true);
+  assert.deepEqual(table("prism_data_keys")?.primaryKey, ["key_id"]);
+  assert.deepEqual(index(POLICY_DECISIONS_TENANT_CREATED_INDEX), ["tenant_id", "created_at", "id"]);
+  assert.deepEqual(index(SESSIONS_RETENTION_POLICY_INDEX), ["retention_policy_id", "updated_at", "id"]);
+  assert.deepEqual(index(SESSION_ENTRIES_RUN_INDEX), ["run_id"]);
+  assert.deepEqual(index(AGENT_EVENTS_POSITION_INDEX), ["tenant_id", "position"]);
+});
+
+it("tool_results_step_is_migration_025: one row per session and ref, tied to its session", () => {
+  assert.deepEqual(
+    createPersistenceMigrationContract()
+      .steps.slice(24)
+      .map((step) => step.name),
+    ["025_tool_results"],
+  );
+  assert.equal(PERSISTENCE_SCHEMA_VERSION, 25);
+  const table = createPersistenceSchemaModel().tables.find((candidate) => candidate.name === "prism_tool_results");
+  assert.deepEqual(table?.uniqueKeys, [["session_id", "ref"]]);
+  assert.deepEqual(table?.foreignKeys, [{ columns: ["session_id"], referencesTable: "prism_sessions", referencesColumns: ["id"] }]);
 });

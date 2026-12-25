@@ -7,8 +7,10 @@ import {
   staleCheckpointExpected,
   staleCheckpointFence,
 } from "./checkpoint.js";
+import { type ContentCodec, decodeRow, encodeRow, hasEnvelopeHead, plainRow } from "./codec.js";
 import { sqlParams } from "./dialect.js";
 import type { StoreDriver } from "./driver.js";
+import { checkpointResourceId, heldError, heldSql, notHeldSql } from "./holds.js";
 import { DEFAULT_LIFECYCLE_PAGE_SIZE, DEFAULT_MAX_STORE_PAGE_SIZE } from "./lifecycle.js";
 import { ownershipScopeMatches } from "./ownership.js";
 import { timestampDecoder } from "./timestamps.js";
@@ -22,6 +24,15 @@ export interface SqlCheckpointStoreOptions {
   readonly maxQueryLimit?: number;
   /** Awaited before every statement: a standalone store's table setup. A migrated database passes none. */
   readonly ready?: () => Promise<void>;
+  /**
+   * The legal-hold relation `deleteCheckpoint` checks. Only a store over a migrated database has one; without it a
+   * delete checks no hold.
+   */
+  readonly holds?: string;
+  /** Encrypts `value` and `metadata`. A save only encrypts and an owner's read decrypts; a delete or a refused save needs no key. */
+  readonly codec?: ContentCodec;
+  /** Runs first in the delete's transaction, so a concurrent `putLegalHold` waits. SQLite passes none. */
+  lockHolds?(tx: StoreDriver): Promise<void>;
 }
 
 /**
@@ -32,7 +43,7 @@ export interface SqlCheckpointStoreOptions {
  */
 export function createSqlCheckpointStore(driver: StoreDriver, options: SqlCheckpointStoreOptions): CheckpointStore {
   const { dialect } = driver;
-  const table = options.table;
+  const { table, codec } = options;
   const maxQueryLimit = options.maxQueryLimit ?? DEFAULT_MAX_STORE_PAGE_SIZE;
   const ready = options.ready ?? (() => Promise.resolve());
   const decodeTime = timestampDecoder(dialect);
@@ -42,7 +53,8 @@ export function createSqlCheckpointStore(driver: StoreDriver, options: SqlCheckp
   const json = (index: number) => (dialect.name === "sqlite" ? p(index) : `${p(index)}::jsonb`);
   const time = (index: number) => (dialect.name === "sqlite" ? p(index) : `${p(index)}::timestamptz`);
   const expected = dialect.name === "sqlite" ? p(13) : `${p(13)}::bigint`;
-  const select = `SELECT * FROM ${table} WHERE namespace = ${p(1)} AND key = ${p(2)}`;
+  const byKey = `FROM ${table} WHERE namespace = ${p(1)} AND key = ${p(2)}`;
+  const select = `SELECT * ${byKey}`;
   const upsert = `
 INSERT INTO ${table} AS current_checkpoint (
   namespace, key, version, fencing_token, category, tenant_id, account_id, user_id,
@@ -57,31 +69,65 @@ WHERE current_checkpoint.version < excluded.version
   AND (current_checkpoint.fencing_token IS NULL OR excluded.fencing_token >= current_checkpoint.fencing_token)
 RETURNING *`;
 
-  const toRecord = (row: Record<string, unknown>): CheckpointRecord => ({
+  type Row = Record<string, unknown>;
+  /** The record without its content. */
+  const toHeader = (row: Row): Omit<CheckpointRecord, "value" | "metadata"> => ({
     namespace: String(row.namespace),
     key: String(row.key),
     version: Number(row.version),
     ...(row.fencing_token == null ? {} : { fencingToken: Number(row.fencing_token) }),
-    value: decodeJson(row.value),
     ...(row.category == null ? {} : { category: String(row.category) }),
     ...(row.tenant_id == null ? {} : { tenantId: String(row.tenant_id) }),
     ...(row.account_id == null ? {} : { accountId: String(row.account_id) }),
     ...(row.user_id == null ? {} : { userId: String(row.user_id) }),
     createdAt: decodeTime(row.created_at),
     updatedAt: decodeTime(row.updated_at),
-    ...(row.metadata == null ? {} : { metadata: decodeJson(row.metadata) as Record<string, unknown> }),
   });
-  const load = async (namespace: string, key: string): Promise<CheckpointRecord | null> => {
+  const toRecord = (row: Row, parse: (value: unknown) => unknown = decodeJson): CheckpointRecord => ({
+    ...toHeader(row),
+    value: parse(row.value),
+    ...(row.metadata == null ? {} : { metadata: parse(row.metadata) as Record<string, unknown> }),
+  });
+  const parseText = (value: unknown) => JSON.parse(String(value));
+  // `jsonb` holds an envelope as a JSON string. Any other value it holds becomes its JSON text again, as in SQLite, so a
+  // decrypted value and a plaintext one are read the same way.
+  const toText = (value: unknown) => (value == null || hasEnvelopeHead(value) ? value : JSON.stringify(value));
+  const contentText = (row: Row): Row =>
+    dialect.name === "sqlite" ? row : { ...row, value: toText(row.value) ?? "null", metadata: toText(row.metadata) };
+  const readRecord = (row: Row): CheckpointRecord | Promise<CheckpointRecord> =>
+    codec
+      ? decodeRow(codec, "prism_checkpoints", contentText(row)).then((decoded) => toRecord(decoded, parseText))
+      : toRecord(plainRow("prism_checkpoints", row));
+  const load = async (namespace: string, key: string): Promise<Row | undefined> => {
     await ready();
-    const row = await driver.get(select, [namespace, key]);
-    return row ? toRecord(row) : null;
+    return driver.get(select, [namespace, key]);
   };
+
+  interface CheckpointContent {
+    readonly value: string;
+    readonly metadata: string | null;
+  }
+
+  /** `value` and `metadata` as the JSON text the upsert binds. */
+  function storedContent(input: Parameters<CheckpointStore["saveCheckpoint"]>[0], text: CheckpointContent) {
+    const identity = { namespace: input.namespace, key: input.key };
+    if (!codec) {
+      // In `jsonb`, a string that looks like an envelope could not be told from one.
+      if (dialect.name === "postgres") plainRow("prism_checkpoints", { ...identity, value: input.value });
+      return text;
+    }
+    const bound = (envelope: string) => (dialect.name === "sqlite" ? envelope : JSON.stringify(envelope));
+    return encodeRow(codec, "prism_checkpoints", { ...identity, tenant_id: input.tenantId ?? null, ...text }).then(
+      ({ value, metadata }): CheckpointContent => ({ value: bound(value), metadata: metadata === null ? null : bound(metadata) }),
+    );
+  }
 
   return {
     async saveCheckpoint(input) {
       throwIfAborted(input.signal);
       assertCheckpointInput(input);
-      const previous = await load(input.namespace, input.key);
+      const previousRow = await load(input.namespace, input.key);
+      const previous = previousRow && toHeader(previousRow);
       // A foreign-owned record reads as a CAS miss, never an ownership-shaped error
       // (plan 080 Task 3: no cross-tenant existence leak).
       if (previous && !ownershipScopeMatches(input, previous)) {
@@ -92,6 +138,12 @@ RETURNING *`;
       if (previous && input.version <= previous.version) throw staleCheckpoint(input.version, previous.version);
       if (previous?.fencingToken !== undefined && (input.fencingToken === undefined || input.fencingToken < previous.fencingToken))
         throw staleCheckpointFence(input.fencingToken, previous.fencingToken);
+      const text: CheckpointContent = {
+        value: encodeCheckpointJson(input.value, "Checkpoint value"),
+        metadata: input.metadata === undefined ? null : encodeCheckpointJson(input.metadata, "Checkpoint metadata"),
+      };
+      const encoding = storedContent(input, text);
+      const content = encoding instanceof Promise ? await encoding : encoding;
       const now = new Date().toISOString();
       const row = await driver.get(upsert, [
         input.namespace,
@@ -102,21 +154,21 @@ RETURNING *`;
         input.tenantId ?? null,
         input.accountId ?? null,
         input.userId ?? null,
-        encodeCheckpointJson(input.value, "Checkpoint value"),
-        input.metadata === undefined ? null : encodeCheckpointJson(input.metadata, "Checkpoint metadata"),
+        content.value,
+        content.metadata,
         previous?.createdAt ?? now,
         now,
         input.expectedVersion ?? null,
       ]);
       if (!row) throw staleCheckpoint(input.version, previous?.version);
-      return toRecord(row);
+      // The save is committed, so a codec must not get the chance to fail it by decrypting it again.
+      return codec ? toRecord({ ...row, ...text }, parseText) : toRecord(row);
     },
 
     async loadCheckpoint(input) {
       throwIfAborted(input.signal);
-      const record = await load(input.namespace, input.key);
-      if (!record) return null;
-      return ownershipScopeMatches(input, record) ? record : null;
+      const row = await load(input.namespace, input.key);
+      return row && ownershipScopeMatches(input, toHeader(row)) ? readRecord(row) : null;
     },
 
     async listCheckpoints(query: CheckpointQuery = {}) {
@@ -148,20 +200,39 @@ RETURNING *`;
         `SELECT * FROM ${table} ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""} ORDER BY updated_at DESC, key ASC ${dialect.limitOffset(params, limit + 1, offset)}`,
         params.values,
       );
+      const items: CheckpointRecord[] = [];
+      for (const row of rows.slice(0, limit)) {
+        const record = readRecord(row);
+        items.push(record instanceof Promise ? await record : record);
+      }
       return {
-        items: rows.slice(0, limit).map(toRecord),
+        items,
         ...(rows.length > limit ? { nextCursor: String(offset + limit) } : {}),
       };
     },
 
     async deleteCheckpoint(input) {
       throwIfAborted(input.signal);
-      const record = await load(input.namespace, input.key);
-      if (!record) return false;
-      if (!ownershipScopeMatches(input, record)) return false;
-      return (
-        (await driver.run(`DELETE FROM ${table} WHERE namespace = ${p(1)} AND key = ${p(2)}`, [input.namespace, input.key])).changes > 0
-      );
+      const row = await load(input.namespace, input.key);
+      if (!row || !ownershipScopeMatches(input, toHeader(row))) return false;
+      const { holds, lockHolds } = options;
+      const params = [input.namespace, input.key];
+      if (holds === undefined) return (await driver.run(`DELETE ${byKey}`, params)).changes > 0;
+      const resourceId = checkpointResourceId(input);
+      const checkpoint = [["checkpoint", p(3)]] as const;
+      const remove = async (target: StoreDriver): Promise<boolean> => {
+        const deleted = await target.run(`DELETE ${byKey} AND ${notHeldSql(dialect, holds, checkpoint)}`, [...params, resourceId]);
+        if (deleted.changes > 0) return true;
+        if (await target.get(`SELECT 1 ${byKey} AND ${heldSql(dialect, holds, checkpoint)}`, [...params, resourceId])) {
+          throw heldError("checkpoint", resourceId);
+        }
+        return false;
+      };
+      if (!lockHolds) return remove(driver);
+      return driver.transaction(async (tx) => {
+        await lockHolds(tx);
+        return remove(tx);
+      });
     },
   };
 }

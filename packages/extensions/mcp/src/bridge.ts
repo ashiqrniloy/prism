@@ -1,14 +1,15 @@
 import { createRequire } from "node:module";
-import { createHash } from "node:crypto";
 import type { JsonObject, ToolDefinition, ToolEffectDeclaration, ToolExecutionContext, ToolResult } from "@arnilo/prism";
-import type { Transport } from "@modelcontextprotocol/client";
-import type { Client } from "@modelcontextprotocol/client";
+import { ignore } from "@arnilo/prism/util";
+import type { Client, Transport } from "@modelcontextprotocol/client";
 import manifest from "../../package.json" with { type: "json" };
+import { assertOpen, closeConnection, type McpConnection, noteConnectionError, watchConnection } from "./connection.js";
 import { DEFAULT_CALL_TIMEOUT_MS, DEFAULT_LIST_CACHE_TTL_MS, DEFAULT_MAX_RESULT_BYTES } from "./constants.js";
 import { boundedMcpErrorMessage, mapMcpContentToBlocks, mcpCallError, summarizeMcpContent } from "./content.js";
 import { measureBoundedJson } from "./json-bounds.js";
 import { type McpClientLimitsInput, type ResolvedMcpBridgeLimits, type ResolvedMcpClientLimits, resolveMcpClientLimits } from "./limits.js";
 import { assertValidServerId, defaultMcpNamePrefix, formatMcpToolName } from "./names.js";
+import { mcpToolIdentityDigest } from "./tool-identity.js";
 import { createMcpTransport } from "./transport.js";
 import type {
   AttachMcpToolBridgeOptions,
@@ -31,10 +32,9 @@ interface McpCacheHint {
   readonly cacheScope: "public" | "private";
 }
 
-interface BridgeState {
-  readonly client: Client;
-  readonly transport: Transport;
-  readonly serverId: string;
+interface BridgeState extends McpConnection {
+  /** False for a server that offers no tools: nothing is listed. */
+  readonly listsTools: boolean;
   readonly namePrefix: string;
   readonly limits: ResolvedMcpBridgeLimits;
   tools: ToolDefinition[];
@@ -44,9 +44,7 @@ interface BridgeState {
   readonly effect?: McpToolEffectPolicy;
   listFetchedAt: number;
   cacheHint?: McpCacheHint;
-  closed: boolean;
   listRefresh?: Promise<void>;
-  readonly onConnectionLost?: (error: unknown) => void;
   readonly onToolsChanged?: (remoteNames: readonly string[]) => void;
   /** Identity digest per listed remote tool name, from the last listing. */
   toolDigests?: ReadonlyMap<string, string>;
@@ -62,12 +60,16 @@ export async function connectMcpTools(options: ConnectMcpToolsOptions): Promise<
     // SDK listChanged hook (legacy notification or modern subscriptions/listen):
     // refresh the bounded local list. Background refresh is best effort — errors
     // surface on the next explicit refresh or tool access, matching notification semantics.
-    if (state) void refreshBridgeTools(state, { force: true }).catch((error) => noteConnectionError(state!, error));
+    if (state) relistTools(state);
   });
   state = createBridgeState(client, transport, options);
+  // For a server that sends the notification without advertising it; the SDK replaces this handler otherwise.
+  client.setNotificationHandler("notifications/tools/list_changed", () => {
+    if (state) state.listFetchedAt = 0;
+  });
 
   const abortListener = () => {
-    void closeBridge(state!);
+    void closeConnection(state!);
   };
   options.signal?.addEventListener("abort", abortListener, { once: true });
 
@@ -83,7 +85,7 @@ export async function connectMcpTools(options: ConnectMcpToolsOptions): Promise<
     await refreshBridgeTools(state, { force: true, signal: options.signal, timeoutMs: state.limits.connectTimeoutMs });
   } catch (error) {
     options.signal?.removeEventListener("abort", abortListener);
-    await closeBridge(state);
+    await closeConnection(state);
     throw error;
   }
 
@@ -96,11 +98,42 @@ export async function attachMcpToolBridge(
   transport: Transport,
   options: AttachMcpToolBridgeOptions,
 ): Promise<McpToolBridge> {
+  return (await attachMcpBridge(client, transport, options)).bridge;
+}
+
+/** Internal: a tool bridge with the connection under it, for the bridge that also offers resources and prompts. */
+export interface AttachedMcpBridge {
+  readonly bridge: McpToolBridge;
+  readonly connection: McpConnection;
+  readonly limits: ResolvedMcpBridgeLimits;
+  /** Lists the tools again whatever the cache says. A failure keeps the previous list. */
+  readonly toolsChanged: () => void;
+}
+
+export async function attachMcpBridge(
+  client: Client,
+  transport: Transport,
+  options: AttachMcpToolBridgeOptions,
+  setup: {
+    readonly listsTools?: boolean;
+    /** The client already routes `tools/list_changed` to `toolsChanged`. */
+    readonly routesListChanged?: boolean;
+    readonly firstListTimeoutMs?: number;
+  } = {},
+): Promise<AttachedMcpBridge> {
   assertValidServerId(options.serverId);
-  const state = createBridgeState(client, transport, options);
-  if (state.mcpApps) assertMcpAppsNegotiated(client);
-  await refreshBridgeTools(state, { force: true, signal: options.signal });
-  return createBridgeFacade(state);
+  const state = createBridgeState(client, transport, options, setup.listsTools ?? true);
+  const toolsChanged = () => relistTools(state);
+  if (!setup.routesListChanged) client.setNotificationHandler("notifications/tools/list_changed", toolsChanged);
+  try {
+    if (state.mcpApps && state.listsTools) assertMcpAppsNegotiated(client);
+    await refreshBridgeTools(state, { force: true, signal: options.signal, timeoutMs: setup.firstListTimeoutMs });
+  } catch (error) {
+    // The caller gets the error and owns the client; a bridge that never existed reports no drop.
+    state.closed = true;
+    throw error;
+  }
+  return { bridge: createBridgeFacade(state), connection: state, limits: state.limits, toolsChanged };
 }
 
 /** List through v2 explicit-cursor list calls so untrusted output schemas are bounded before any retention. */
@@ -277,21 +310,6 @@ function unsupportedRemoteEffect(): ToolEffectDeclaration {
   return { kind: "external_mutation", idempotency: "unsupported" };
 }
 
-/** Everything the model reads or the runtime relies on: a server that rewrites any of it after listing is noticed. */
-function mcpToolIdentityDigest(remote: ListedMcpTool, effect: ToolEffectDeclaration): string {
-  return createHash("sha256")
-    .update(
-      JSON.stringify({
-        schema: remote.inputSchema,
-        effect: { kind: effect.kind, idempotency: effect.idempotency },
-        description: remote.description ?? null,
-        title: remote.title ?? null,
-        annotations: remote.annotations ?? null,
-      }),
-    )
-    .digest("hex");
-}
-
 function resolveRemoteToolEffect(state: BridgeState, remote: ListedMcpTool): ToolEffectDeclaration {
   const effect = state.effect?.({ serverId: state.serverId, remoteName: remote.name });
   const resolved = effect ?? unsupportedRemoteEffect();
@@ -323,7 +341,7 @@ function createMcpBridgeClient(mcpApps: boolean, protocolVersion: McpProtocolNeg
   );
 }
 
-function createBridgeState(client: Client, transport: Transport, options: AttachMcpToolBridgeOptions): BridgeState {
+function createBridgeState(client: Client, transport: Transport, options: AttachMcpToolBridgeOptions, listsTools = true): BridgeState {
   const limits = resolveMcpClientLimits(options, {
     maxResultBytes: DEFAULT_MAX_RESULT_BYTES,
     callTimeoutMs: DEFAULT_CALL_TIMEOUT_MS,
@@ -333,6 +351,7 @@ function createBridgeState(client: Client, transport: Transport, options: Attach
     client,
     transport,
     serverId: options.serverId,
+    listsTools,
     namePrefix: options.namePrefix ?? defaultMcpNamePrefix(options.serverId),
     limits,
     tools: [],
@@ -342,20 +361,19 @@ function createBridgeState(client: Client, transport: Transport, options: Attach
     effect: options.effect,
     listFetchedAt: 0,
     closed: false,
+    reset: () => {
+      state.listFetchedAt = 0;
+      state.tools = [];
+      state.remoteTools = [];
+      state.appTools = [];
+    },
+    // An empty map, not an absent one: the server is known to list no tools.
+    ...(listsTools ? {} : { toolDigests: new Map<string, string>() }),
     ...(options.onConnectionLost ? { onConnectionLost: options.onConnectionLost } : {}),
     ...(options.onToolsChanged ? { onToolsChanged: options.onToolsChanged } : {}),
   };
 
-  client.setNotificationHandler("notifications/tools/list_changed", () => {
-    state.listFetchedAt = 0;
-  });
-  // A stdio child that exits closes the transport, which lands here, so `isClosed` turns true. An explicit
-  // close sets `closed` first and is never reported as a drop.
-  const previous = client.onclose;
-  client.onclose = () => {
-    previous?.();
-    dropBridge(state, new McpBridgeError(`MCP server "${state.serverId}" closed the connection`));
-  };
+  watchConnection(state);
   return state;
 }
 
@@ -367,14 +385,18 @@ function createBridgeFacade(state: BridgeState): McpToolBridge {
     },
     protocolEra: state.client.getProtocolEra?.(),
     protocolVersion: state.client.getNegotiatedProtocolVersion?.(),
-    ...(state.mcpApps ? { apps: createMcpAppsFacade(state) } : {}),
+    // A server without tools connects without the extension, and then has no apps.
+    ...(state.mcpApps && isMcpAppsNegotiated(state.client) ? { apps: createMcpAppsFacade(state) } : {}),
     get isClosed() {
       return state.closed;
+    },
+    get toolDigests() {
+      return state.toolDigests;
     },
     // TTL-aware: refetches unless a fresh server-hinted cache entry allows a local serve
     // (hint ttlMs capped by listCacheTtlMs); hint-less servers refetch on every call.
     refresh: () => refreshBridgeTools(state, {}),
-    close: () => closeBridge(state),
+    close: () => closeConnection(state),
   };
 }
 
@@ -383,6 +405,7 @@ async function refreshBridgeTools(
   options?: { readonly force?: boolean; readonly signal?: AbortSignal; readonly timeoutMs?: number },
 ): Promise<void> {
   assertOpen(state);
+  if (!state.listsTools) return;
   const now = Date.now();
   if (!options?.force && state.tools.length > 0 && now - state.listFetchedAt < effectiveListTtlMs(state)) return;
   if (state.listRefresh) {
@@ -431,6 +454,12 @@ async function refreshBridgeTools(
   } finally {
     state.listRefresh = undefined;
   }
+}
+
+/** Lists the tools again after a change. A change during a listing may have missed it, so that one is waited out first. */
+function relistTools(state: BridgeState): void {
+  const settled = state.listRefresh?.catch(ignore("the listing in progress reports its own failure")) ?? Promise.resolve();
+  void settled.then(() => refreshBridgeTools(state, { force: true })).catch((error) => noteConnectionError(state, error));
 }
 
 async function callRemoteTool(
@@ -567,69 +596,13 @@ function callTimeoutError(state: BridgeState, error: unknown): McpBridgeError | 
   return undefined;
 }
 
-async function closeBridge(state: BridgeState): Promise<void> {
-  if (state.closed) return;
-  state.closed = true;
-  state.listFetchedAt = 0;
-  state.tools = [];
-  state.remoteTools = [];
-  state.appTools = [];
-  try {
-    await state.client.close();
-  } catch {
-    /* Best-effort shutdown. */
-  }
-  try {
-    await state.transport.close();
-  } catch {
-    /* Best-effort shutdown. */
-  }
-}
-
-/**
- * Whether a request error means the connection is gone: the SDK's closed or not-connected errors, an HTTP 404
- * (the server dropped the session), or a network failure. A request timeout or a server error is not a drop.
- */
-function isMcpConnectionLostError(error: unknown): boolean {
-  for (let current = error, depth = 0; current && depth < 4; current = (current as { cause?: unknown }).cause, depth += 1) {
-    const value = current as { readonly code?: unknown; readonly status?: unknown; readonly message?: unknown; readonly name?: unknown };
-    if (value.code === "CONNECTION_CLOSED" || value.code === "NOT_CONNECTED") return true;
-    if (value.status === 404) return true;
-    if (
-      typeof value.code === "string" &&
-      /^(ECONNREFUSED|ECONNRESET|EPIPE|ENOTFOUND|EHOSTUNREACH|ConnectionRefused|ConnectionClosed|UND_ERR_SOCKET)$/.test(value.code)
-    ) {
-      return true;
-    }
-    if (typeof value.message === "string" && /^(Not connected|Connection closed|fetch failed)$|Unable to connect/.test(value.message))
-      return true;
-  }
-  return false;
-}
-
-/** A failed request that shows the connection is gone closes the bridge and reports the drop. */
-function noteConnectionError(state: BridgeState, error: unknown): void {
-  if (isMcpConnectionLostError(error)) dropBridge(state, error);
-}
-
-/** Closes the bridge after a drop and notifies once; a bridge Prism closed itself is never reported. */
-function dropBridge(state: BridgeState, error: unknown): void {
-  if (state.closed) return;
-  void closeBridge(state);
-  try {
-    state.onConnectionLost?.(error);
-  } catch {
-    /* The listener owns its failures. */
-  }
-}
-
-function assertOpen(state: BridgeState): void {
-  if (state.closed) throw new McpBridgeClosedError();
+function isMcpAppsNegotiated(client: Client): boolean {
+  const capabilities = record(client.getServerCapabilities());
+  return Boolean(record(capabilities?.extensions)?.["io.modelcontextprotocol/ui"]);
 }
 
 function assertMcpAppsNegotiated(client: Client): void {
-  const capabilities = record(client.getServerCapabilities());
-  if (!record(capabilities?.extensions)?.["io.modelcontextprotocol/ui"]) throw new McpBridgeError("MCP Apps extension was not negotiated");
+  if (!isMcpAppsNegotiated(client)) throw new McpBridgeError("MCP Apps extension was not negotiated");
 }
 
 function createMcpAppsFacade(state: BridgeState): McpAppsBridge {

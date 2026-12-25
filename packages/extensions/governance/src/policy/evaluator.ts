@@ -45,6 +45,8 @@ export interface EvaluateAndAppendOptions extends PreparePolicyDecisionOptions {
   readonly store: PolicyDecisionStore;
   readonly evaluator: PolicyEvaluator;
   readonly id: string;
+  /** `false` records a shadow decision: one the caller does not act on. */
+  readonly enforced?: boolean;
 }
 
 /** Evaluate then append a redacted decision (common enterprise host path). */
@@ -61,6 +63,7 @@ export async function evaluateAndAppend(request: PolicyEvaluateRequest, options:
     reason: result.reason,
     evidenceRefs: result.evidenceRefs,
     expiresAt: result.expiresAt,
+    ...(options.enforced !== undefined ? { enforced: options.enforced } : {}),
     signal: request.signal,
     ...ownership,
   };

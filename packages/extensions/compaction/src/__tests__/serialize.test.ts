@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { collectFileOperations, createSessionEntry, formatFileOperations, type Message, type SessionEntry } from "@arnilo/prism";
+import {
+  type ContentBlock,
+  collectFileOperations,
+  createSessionEntry,
+  formatFileOperations,
+  type Message,
+  type SessionEntry,
+} from "@arnilo/prism";
 import { serializeCompactionConversation } from "../serialize.js";
+import { estimateMessageTokens } from "../tokens.js";
 
 const timestamp = "2026-01-01T00:00:00.000Z";
 
@@ -58,4 +66,32 @@ test("file_operation_tracking_collects_read_and_modified_paths", () => {
   assert.deepEqual(details.modifiedFiles, ["src/a.ts", "src/c.ts"]);
   assert.match(formatFileOperations(details), /<read-files>/);
   assert.match(formatFileOperations(details), /<modified-files>/);
+});
+
+test("server_tools_are_serialized_without_wire_and_estimated_with_it", () => {
+  const block: ContentBlock = {
+    type: "server_tool",
+    id: "s1",
+    name: "web_search",
+    input: { query: "shannon" },
+    result: [{ url: "https://example.com" }],
+    status: "completed",
+  };
+  const text = serializeCompactionConversation([
+    entry("a1", {
+      role: "assistant",
+      content: [
+        { ...block, wire: { encrypted_content: "ENC" } },
+        { type: "video", url: "https://example.com/v" },
+      ],
+    }),
+  ]);
+  assert.match(text, /\[Server tool\]\nweb_search completed \{"query":"shannon"\}: \[\{"url":"https:\/\/example\.com"\}\]/);
+  assert.match(text, /\[Image\]/);
+  assert.ok(!text.includes("ENC"));
+  const raw = { ...block, wire: { encrypted_content: "e f ".repeat(2_000) } };
+  assert.ok(
+    estimateMessageTokens({ role: "assistant", content: [raw] }) > estimateMessageTokens({ role: "assistant", content: [block] }) + 500,
+    "a replay is billed for the raw block",
+  );
 });

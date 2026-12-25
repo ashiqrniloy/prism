@@ -57,7 +57,7 @@ export const AGENT_JOB_EVENTS = {
   stopped: "job.stopped",
 } as const;
 
-export type AgentJobStatus = "done" | "stopped" | "failed" | "suspended" | "aborted";
+export type AgentJobStatus = "done" | "stopped" | "failed" | "suspended" | "aborted" | "cancelled";
 
 export type AgentJobStopReason =
   | "done"
@@ -67,7 +67,9 @@ export type AgentJobStopReason =
   | "max_identical_outcomes"
   | "nothing_to_continue"
   | "approval_required"
-  | "aborted";
+  | "aborted"
+  /** `cancelWorkflow({ workflowId: AGENT_JOB_WORKFLOW_ID, runId: jobId })` ended the job. */
+  | "cancelled";
 
 export interface AgentJobUsage {
   readonly inputTokens: number;
@@ -151,6 +153,8 @@ export interface ResumeAgentJobOptions {
   readonly decisions?: readonly Decision[];
 }
 
+const CANCELLED_STOP = { status: "cancelled", reason: "cancelled" } as const;
+
 interface JobInput {
   readonly jobId: string;
   readonly startLeafId?: string;
@@ -178,10 +182,16 @@ export async function resumeAgentJob(
   const checkpoints = resolveCheckpoints(spec);
   const record = await checkpoints.load({ workflowId: AGENT_JOB_WORKFLOW_ID, runId: jobId, signal: spec.signal });
   if (!record) throw new WorkflowCheckpointError(`No checkpoint for agent job ${jobId}`);
-  const driver = createDriver(session, { ...spec, jobId }, stateFromRecord(record, jobId));
+  const saved = stateFromRecord(record, jobId);
+  if (record.value.status === "cancelled") {
+    return createDriver(session, { ...spec, jobId }, { ...saved, stop: CANCELLED_STOP }).result(record.version);
+  }
+  const driver = createDriver(session, { ...spec, jobId }, saved);
   if (record.value.status === "succeeded") return driver.result(record.version);
+  // A cancelled job ends without the decisions it waited for.
+  const cancelling = await checkpoints.isCancelRequested?.({ workflowId: AGENT_JOB_WORKFLOW_ID, runId: jobId, signal: spec.signal });
   let resume: { decision: "approve"; input: JsonValue; expectedVersion: number } | undefined;
-  if (record.value.status === "suspended") {
+  if (record.value.status === "suspended" && !cancelling) {
     if (!options.decisions) return driver.result(record.version, "suspended", pendingOf(record));
     resume = { decision: "approve", input: options.decisions as unknown as JsonValue, expectedVersion: record.version };
   }
@@ -370,6 +380,7 @@ function createDriver(session: Session, spec: AgentJobSpec, start: AgentJobState
           emit(AGENT_JOB_EVENTS.stopped, { status: "suspended", reason: "approval_required", runs: state.runs });
           return final;
         }
+        if (run.status === "cancelled") state = { ...state, stop: CANCELLED_STOP };
         final = result(run.version, run.status === "aborted" ? "aborted" : undefined);
       } catch (error) {
         if (!(isAbortError(error) || spec.signal?.aborted)) throw error;

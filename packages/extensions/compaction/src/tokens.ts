@@ -26,5 +26,10 @@ function estimateContentBlockTokens(block: ContentBlock): number {
   if (block.type === "file") return estimateTextTokens(block.name ?? block.url ?? block.resourceUri ?? block.mediaType ?? "[file]");
   if (block.type === "document")
     return estimateTextTokens(block.transcript ?? block.name ?? block.url ?? block.resourceUri ?? block.mediaType ?? "[document]");
+  // A replay sends the raw block, so that is what the provider counts.
+  if (block.type === "server_tool")
+    return estimateTextTokens(`${block.name} ${JSON.stringify(block.wire ?? { input: block.input, result: block.result })}`);
+  if (block.type === "video") return estimateTextTokens("[content]");
+  block satisfies never;
   return estimateTextTokens("[content]");
 }

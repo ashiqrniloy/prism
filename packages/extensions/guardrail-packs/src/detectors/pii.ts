@@ -62,8 +62,9 @@ function phoneDigits(text: string): boolean {
 }
 
 export const PII_DETECTORS: readonly ContentDetector[] = [
-  { id: "email", pattern: EMAIL },
-  { id: "phone", pattern: PHONE, accept: phoneDigits },
-  { id: "payment-card", pattern: PAYMENT_CARD, accept: luhnValid },
-  { id: "national-id", pattern: NATIONAL_ID },
+  { id: "email", pattern: EMAIL, maxMatchChars: 601, maxSpacedPrefix: 0 },
+  { id: "phone", pattern: PHONE, accept: phoneDigits, maxMatchChars: 21 },
+  { id: "payment-card", pattern: PAYMENT_CARD, accept: luhnValid, maxMatchChars: 37 },
+  // The longest cue: "social security" and 16 characters, after a character that is no letter.
+  { id: "national-id", pattern: NATIONAL_ID, maxMatchChars: 13, maxLookbehind: 32 },
 ];

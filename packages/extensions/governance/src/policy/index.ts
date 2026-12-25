@@ -17,6 +17,7 @@ export type {
   ApprovalRoleGrant,
   ApprovalStatus,
   ApprovalStore,
+  ApprovalSubject,
   MemoryApprovalStoreOptions,
   PreparedApprovalCreate,
   PreparedApprovalDecision,
@@ -64,11 +65,18 @@ export {
   verifyAuditBatch,
 } from "./audit-export.js";
 export { CanonicalJsonError, canonicalJson, canonicalJsonBytes } from "./canonical.js";
+export type { CedarPolicyEvaluatorOptions } from "./cedar.js";
+export { createCedarPolicyEvaluator } from "./cedar.js";
+export type { VerifyPolicyLedgerInput } from "./chain.js";
+export { chainRecord, verifyPolicyLedger } from "./chain.js";
 export { PolicyError } from "./errors.js";
 export type { CreatePolicyEvaluatorOptions, EvaluateAndAppendOptions } from "./evaluator.js";
 export { createPolicyEvaluator, evaluateAndAppend } from "./evaluator.js";
 export type { ExportPolicyDecisionsOptions } from "./export.js";
 export { exportPolicyDecisions } from "./export.js";
+export type { PolicyInputOptions } from "./input.js";
+export type { PolicyDecisionAuditSourceOptions } from "./ledger-source.js";
+export { policyDecisionAuditSource } from "./ledger-source.js";
 export { DEFAULT_POLICY_LIMITS, resolvePolicyLimits } from "./limits.js";
 export type { OpaDecisionDocument, OpaPolicyEvaluatorOptions } from "./opa.js";
 export { createOpaPolicyEvaluator } from "./opa.js";
@@ -88,7 +96,10 @@ export type { FilePolicyDecisionStoreOptions, MemoryPolicyDecisionStoreOptions }
 export { createFilePolicyDecisionStore, createMemoryPolicyDecisionStore } from "./store.js";
 export type {
   AppendPolicyDecisionInput,
+  ChainedPolicyDecisionRecord,
+  ChainedPolicyDecisionStore,
   PolicyActorRef,
+  PolicyApproval,
   PolicyDecisionOutcome,
   PolicyDecisionQuery,
   PolicyDecisionQueryScope,
@@ -99,6 +110,10 @@ export type {
   PolicyEvaluator,
   PolicyExportOptions,
   PolicyExportSink,
+  PolicyLedgerBreak,
+  PolicyLedgerBreakRule,
+  PolicyLedgerTail,
+  PolicyLedgerVerification,
   PolicyLedgerWarning,
   PolicyLimits,
   PolicyTarget,

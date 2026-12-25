@@ -3,7 +3,14 @@ import { dirname } from "node:path";
 import type { CredentialRecord, CredentialRequest, OAuthCredentials, Secret } from "@arnilo/prism";
 import type { StoredCredentialStore } from "./encrypted-store.js";
 import { CredentialStoreError } from "./errors.js";
-import { assertCredentialFileMode, atomicWriteFile, readFileIfExists, resolveLockTimeoutMs, withFileLockSync } from "./file-io.js";
+import {
+  assertCredentialFileMode,
+  atomicWriteFile,
+  fileStamp,
+  readFileIfExists,
+  resolveLockTimeoutMs,
+  withFileLockSync,
+} from "./file-io.js";
 import { DEFAULT_MAX_ENVELOPE_FILE_BYTES, DEFAULT_MAX_VAULT_BYTES, validateCredentialLimit } from "./limits.js";
 import { DEFAULT_FILE_MODE } from "./types.js";
 import { parseVault, serializeVault } from "./vault.js";
@@ -57,6 +64,7 @@ export function createFileCredentialStore(options: FileCredentialStoreOptions): 
 
   const store = createVaultStoreBody<false>({
     path: options.path,
+    stamp: () => fileStamp(options.path),
     load() {
       const raw = readFileIfExists(options.path, maxFileBytes);
       if (!raw) return undefined;

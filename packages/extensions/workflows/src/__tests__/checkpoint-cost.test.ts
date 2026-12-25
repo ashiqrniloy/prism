@@ -8,12 +8,14 @@ import {
   createMemoryWorkflowCheckpoints,
   createWorkflowCheckpoints,
   defineWorkflow,
+  fanOut,
   functionNode,
   gateNode,
   loopNode,
   resumeWorkflow,
   runWorkflow,
   suspend,
+  type WorkflowCheckpointAdapter,
   type WorkflowCheckpointValue,
   type WorkflowNodeDefinition,
 } from "../index.js";
@@ -355,6 +357,49 @@ describe("workflow checkpoint cost (plan 260 Task 6)", () => {
         { maxCheckpointBytes: exactBytes, maxNodeOutputBytes: 4 * 1024 * 1024 },
       );
       assert.equal(stableStringify(normalizeTimestamps(saved)), stableStringify(normalizeTimestamps(reference.value)));
+    }
+  });
+
+  it("fan_out_item_records_are_measured_exactly", async () => {
+    const secret = "sk-fan-secret-123456789";
+    const wf = defineWorkflow({
+      id: "golden-fan",
+      revision: "1",
+      nodes: {
+        fan: fanOut({
+          items: () => [{ b: 1, a: "\u00e9" }, "two", 3],
+          settle: "all",
+          route: (_item, index) =>
+            functionNode({
+              execute: () => {
+                if (index === 1) throw new Error(`item failed with ${secret}`);
+                return index === 0 ? { zKey: secret, aKey: "\u00fc" } : undefined;
+              },
+            }),
+        }),
+      },
+    });
+    for (const redactor of [undefined, createSecretRedactor([secret])]) {
+      const inner = createMemoryWorkflowCheckpoints({ redactor });
+      let withItems = 0;
+      const checkpoints: WorkflowCheckpointAdapter = {
+        ...inner,
+        save: async (input) => {
+          // The run's own byte count travels with the value: it must equal a full measure of a detached copy.
+          const exactBytes = measureJsonBytes(structuredClone(input.value));
+          const bound = { maxNodeOutputBytes: 1024 * 1024, redactor };
+          prepareCheckpointRecord(input, { ...bound, maxCheckpointBytes: exactBytes });
+          assert.throws(
+            () => prepareCheckpointRecord(input, { ...bound, maxCheckpointBytes: exactBytes - 1 }),
+            new RegExp(`Checkpoint exceeds max bytes \\(${exactBytes} > ${exactBytes - 1}\\)`),
+          );
+          if (input.value.nodes.fan?.items?.length === 3) withItems += 1;
+          return inner.save(input);
+        },
+      };
+      const result = await runWorkflow(wf, null, { checkpoints, runId: "fan", redactor });
+      assert.equal(result.status, "succeeded");
+      assert.ok(withItems >= 1);
     }
   });
 

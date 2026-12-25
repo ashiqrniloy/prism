@@ -3,8 +3,9 @@
  * workflow spans, execution timeline, summaries, and RAG telemetry seam that moved here from
  * the 0.12 governance observability subpath (plan 168 Task 6).
  *
- * Observe handlers only. It builds no exporter, opens no socket, and reads no OpenTelemetry environment variable: the host
- * registers its own OpenTelemetry SDK, and with none registered the OTel API's no-op tracer makes this a no-op.
+ * Observe handlers only. Unless `export` is set it builds no exporter and opens no socket: the host registers its own
+ * OpenTelemetry SDK, and with none registered the OTel API's no-op tracer makes this a no-op. It never reads an
+ * OpenTelemetry environment variable.
  *
  * ```ts
  * import observability from "@arnilo/prism-extensions/observability";
@@ -13,17 +14,28 @@
  */
 
 import manifest from "../../package.json" with { type: "json" };
-import { type AgentEvent, definePackage, type PackageAPI } from "@arnilo/prism";
-import { type ObservabilityConfig, observabilityConfigSchema, toFieldPolicy } from "./config.js";
-import { createInstrumentationParts, wrapOpenTelemetryApi } from "./instrumentation.js";
+import { type AgentEvent, type Capability, definePackage, type HookContext, type PackageAPI } from "@arnilo/prism";
+import {
+  DEFAULT_MAX_CONTENT_EVENT_BYTES,
+  type ObservabilityConfig,
+  type OtlpSignal,
+  observabilityConfigSchema,
+  toFieldPolicy,
+} from "./config.js";
+import type { OtlpModuleLoader } from "./export.js";
+import { type AgentEventContext, createInstrumentationParts, wrapOpenTelemetryApi } from "./instrumentation.js";
 import { activeTraceSpan, injectTraceContext } from "./propagation.js";
 
 export {
   type ObservabilityConfig,
+  type ObservabilityExportConfig,
   type ObservabilityFieldPolicyConfig,
+  type OtlpProtocol,
+  type OtlpSignal,
   observabilityConfigSchema,
   toFieldPolicy,
 } from "./config.js";
+export type { OtlpModuleLoader } from "./export.js";
 export {
   activeTraceSpan,
   formatTraceparent,
@@ -34,12 +46,14 @@ export {
 } from "./propagation.js";
 export {
   type ActiveSpan,
+  type AgentEventContext,
   createInMemoryTelemetry,
   createInstrumentationParts,
   createOpenTelemetryInstrumentation,
   type DelegationTelemetry,
   type EvaluationTelemetry,
   type InMemoryTelemetry,
+  type InstrumentationContentOptions,
   type InstrumentationParts,
   type OpenTelemetryContextApi,
   type OpenTelemetryInstrumentation,
@@ -117,9 +131,18 @@ const PACKAGE = "@arnilo/prism-extensions/observability";
 
 /** The slice of `@opentelemetry/api` the package uses. */
 export interface OpenTelemetryApiModule {
-  readonly trace: { getTracer(name: string): unknown; setSpan(context: unknown, span: unknown): unknown };
+  readonly trace: {
+    getTracer(name: string): unknown;
+    setSpan(context: unknown, span: unknown): unknown;
+    setSpanContext?(
+      context: unknown,
+      spanContext: { readonly traceId: string; readonly spanId: string; readonly traceFlags: number },
+    ): unknown;
+  };
   readonly metrics: { getMeter(name: string): unknown };
   readonly context: { active(): unknown };
+  /** Present from 1.10, the first version whose SDK keeps objects as attribute values. */
+  readonly logs?: unknown;
   /** Present on the real API; optional here so a stub without it still works. */
   readonly propagation?: {
     inject?(context: unknown, carrier: Record<string, string>, setter?: unknown): void;
@@ -144,7 +167,19 @@ const OBSERVED = [
   "package.event",
 ] as const;
 
-async function setup(prism: PackageAPI<ObservabilityConfig>, load: OpenTelemetryApiLoader) {
+/** What the instrumentation needs from the hook context: the tenant, and what the run stored. */
+function eventContext({ session }: HookContext, runId: string): AgentEventContext {
+  return {
+    tenantId: session?.ownership?.tenantId,
+    runMessages: async () =>
+      // Persisted entries, because they are redacted and have passed every `run.input` and `tool.result` handler.
+      ((await session?.entries()) ?? []).flatMap((entry) =>
+        entry.kind === "message" && entry.runId === runId && entry.message ? [entry.message] : [],
+      ),
+  };
+}
+
+async function setup(prism: PackageAPI<ObservabilityConfig>, load: OpenTelemetryApiLoader, loadSdk?: OtlpModuleLoader) {
   const config = prism.config;
   if (config.enabled === false) {
     prism.status.note("info", "observability is disabled by config; no hooks registered");
@@ -161,20 +196,49 @@ async function setup(prism: PackageAPI<ObservabilityConfig>, load: OpenTelemetry
     return;
   }
   const serviceName = config.serviceName ?? "prism";
+  let preset: Awaited<ReturnType<typeof import("./export.js").createOtlpExport>>;
+  if (config.export) {
+    if (!api.logs) {
+      prism.status.note("warn", "observability `export` needs @opentelemetry/api 1.10 or later; observability exports nothing");
+      return;
+    }
+    const signals = (config.export.otlp.signals ?? ["traces", "metrics"]).filter(
+      (signal: OtlpSignal) => signal !== "metrics" || config.metrics !== false,
+    );
+    // Loaded here so an agent without `export` pays nothing for it.
+    const { createOtlpExport } = await import("./export.js");
+    preset = await createOtlpExport(prism, config.export, { serviceName, signals }, loadSdk);
+    if (!preset) return;
+  }
   const wrapped = wrapOpenTelemetryApi(
-    api.trace.getTracer(serviceName) as Parameters<typeof wrapOpenTelemetryApi>[0],
-    config.metrics === false ? undefined : (api.metrics.getMeter(serviceName) as Parameters<typeof wrapOpenTelemetryApi>[1]),
+    (preset?.tracer ?? api.trace.getTracer(serviceName)) as Parameters<typeof wrapOpenTelemetryApi>[0],
+    config.metrics === false
+      ? undefined
+      : ((preset?.meter ?? api.metrics.getMeter(serviceName)) as Parameters<typeof wrapOpenTelemetryApi>[1]),
     { context: api.context, trace: api.trace } as Parameters<typeof wrapOpenTelemetryApi>[2],
   );
-  const { instrumentation, tracker } = createInstrumentationParts({
+  const exportsContent = config.content === "redacted";
+  const { instrumentation, tracker, flush } = createInstrumentationParts({
     tracer: wrapped.tracer,
     meter: wrapped.meter,
     fieldPolicy: toFieldPolicy(config.fieldPolicy),
-    includeUsage: config.content === "metadata",
+    includeUsage: exportsContent || config.content === "metadata",
+    ...(exportsContent
+      ? { content: { maxBytes: config.maxContentEventBytes ?? DEFAULT_MAX_CONTENT_EVENT_BYTES, structured: Boolean(api.logs) } }
+      : {}),
+    ...(config.metricLabels ? { metricLabels: config.metricLabels } : {}),
     ...(config.usageMetadata ? { usageMetadata: config.usageMetadata } : {}),
     onExporterError: (error) => prism.log.warn("observability exporter error", { error: String(error) }),
   });
-  for (const name of OBSERVED) prism.hooks.on(name, ((event: AgentEvent) => instrumentation.handleAgentEvent(event)) as never);
+  // Runs before the exporter's own callback, so a span that still waits for its tool result is sent too.
+  if (exportsContent) prism.onDispose(flush);
+  const observe = (event: AgentEvent, context: HookContext) => {
+    preset?.prepare();
+    instrumentation.handleAgentEvent(event, eventContext(context, context.runId));
+  };
+  for (const name of OBSERVED) prism.hooks.on(name, observe as never);
+  // Only then: another hook changes the agent's hook fingerprint, and a suspended run resumes only on the same one.
+  if (exportsContent) prism.hooks.on("message.completed", observe);
   if (config.propagateTraceContext === true) {
     // One header injection per provider attempt; the transform returns `undefined` (no change) when
     // there is no span or the caller already set `traceparent`.
@@ -185,15 +249,21 @@ async function setup(prism: PackageAPI<ObservabilityConfig>, load: OpenTelemetry
   }
 }
 
-/** Test seam: the same definition with a stubbed `@opentelemetry/api` loader. */
-export function createObservabilityDefinition(load: OpenTelemetryApiLoader = loadOpenTelemetryApi) {
+/** Test seam: the same definition with a stubbed `@opentelemetry/api` loader, and one for the SDK packages of `export`. */
+export function createObservabilityDefinition(load: OpenTelemetryApiLoader = loadOpenTelemetryApi, loadSdk?: OtlpModuleLoader) {
   return definePackage<ObservabilityConfig>({
     name: PACKAGE,
     version: manifest.version,
-    description: "OpenTelemetry spans and metrics over the agent event catalog. Exports nothing itself: the host registers the SDK.",
+    description:
+      "OpenTelemetry spans and metrics over the agent event catalog. Exports nothing itself unless export is set: the host registers the SDK.",
     requires: { api: 2 },
+    capabilities: ["credentials", "session-state"],
+    capabilitiesFor: (config): Capability[] => [
+      ...(config.export ? (["credentials"] as const) : []),
+      ...(config.content === "redacted" ? (["session-state"] as const) : []),
+    ],
     config: observabilityConfigSchema,
-    setup: (prism) => setup(prism, load),
+    setup: (prism) => setup(prism, load, loadSdk),
   });
 }
 

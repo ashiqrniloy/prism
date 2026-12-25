@@ -1,7 +1,7 @@
 /**
  * `@arnilo/prism-extensions/model-router` — native model router package over `model.call`.
  *
- * Routes turns between candidate models using ordered or cost/latency selection, admits
+ * Routes turns between candidate models using ordered, tier or cost/latency selection, admits
  * budgets atomically, enforces rate and circuit limits, and falls through to fallback
  * candidates on errors before output.
  *
@@ -16,9 +16,9 @@
  */
 
 import manifest from "../../package.json" with { type: "json" };
-import { definePackage, type ModelConfig, parseModelRef } from "@arnilo/prism";
+import { definePackage, type ModelRef, parseModelRef } from "@arnilo/prism";
 import { createModelCallAroundHandler } from "./around.js";
-import { type ModelRouterConfig, modelRouterConfigSchema } from "./config.js";
+import { type ModelRouterConfig, modelRouterConfigSchema, type RouterCandidate } from "./config.js";
 import { ModelRouterError } from "./router/errors.js";
 import { createModelRouter } from "./router/router.js";
 import { createCostLatencySelection } from "./router/selection.js";
@@ -36,7 +36,7 @@ export { createModelRouter } from "./router/router.js";
 export { createCostLatencySelection } from "./router/selection.js";
 export { createMemoryModelRouterStateStore } from "./router/state.js";
 export { isOutputEvent } from "./around.js";
-export { type ModelRouterCircuitConfig, type ModelRouterConfig, modelRouterConfigSchema } from "./config.js";
+export { type ModelRouterCircuitConfig, type ModelRouterConfig, modelRouterConfigSchema, type RouterCandidate } from "./config.js";
 export type {
   CostLatencySelectionOptions,
   CreateModelRouterOptions,
@@ -64,6 +64,13 @@ export type {
 
 const PACKAGE = "@arnilo/prism-extensions/model-router";
 
+/** `parseModelRef` keeps every field it is given, so the tier is taken off before it could reach a provider. */
+function splitTier(candidate: RouterCandidate): { readonly ref: ModelRef; readonly tier?: number } {
+  if (typeof candidate === "string") return { ref: candidate };
+  const { tier, ...ref } = candidate;
+  return { ref, tier };
+}
+
 function createDefinition() {
   return definePackage<ModelRouterConfig>({
     name: PACKAGE,
@@ -77,7 +84,11 @@ function createDefinition() {
         throw new ModelRouterError("candidates must have at least one candidate", "ERR_PRISM_MODEL_ROUTER_VALIDATION");
       }
 
-      const candidateConfigs: ModelConfig[] = prism.config.candidates.map(parseModelRef);
+      const candidates = prism.config.candidates.map(splitTier).map(({ ref, tier }) => ({ model: parseModelRef(ref), tier }));
+      const candidateConfigs = candidates.map(({ model }) => model);
+      const tiers = new Map(
+        candidates.flatMap(({ model, tier }) => (tier === undefined ? [] : [[`${model.provider}/${model.model}`, tier] as const])),
+      );
 
       let selection: ModelRouterSelectionPolicy | undefined;
       if (prism.config.select === "cost-latency") {
@@ -111,7 +122,6 @@ function createDefinition() {
         rateLimit: prism.config.rateLimit,
         circuit,
         stateStore,
-        fallbacks: candidateConfigs.slice(1),
         allowOpenRouterRouting: prism.config.openRouterRouting === true,
         selection,
       });
@@ -120,7 +130,10 @@ function createDefinition() {
         prism.hooks.on("model.request", router.createOpenRouterRoutingTransform());
       }
 
-      prism.hooks.on("model.call", createModelCallAroundHandler(prism, router, candidateConfigs));
+      prism.hooks.on(
+        "model.call",
+        createModelCallAroundHandler(prism, router, candidateConfigs, prism.config.select === "tier" ? tiers : undefined),
+      );
     },
   });
 }

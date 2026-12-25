@@ -2,6 +2,12 @@ import type { JsonObject, PackageCommand } from "@arnilo/prism";
 import type { InternalServerEntry } from "./status.js";
 import { toServerStatus } from "./status.js";
 
+function configuredEntry(entries: readonly InternalServerEntry[], id: string): InternalServerEntry {
+  const entry = entries.find((candidate) => candidate.config.id === id);
+  if (!entry) throw new Error(`MCP server "${id}" is not configured`);
+  return entry;
+}
+
 export function createMcpStatusCommand(entries: InternalServerEntry[], emitStatus: (data: JsonObject) => void): PackageCommand {
   return {
     name: "mcp:status",
@@ -32,15 +38,34 @@ export function createMcpReconnectCommand(
       additionalProperties: false,
     },
     run: async (args: JsonObject) => {
-      const id = String(args.id);
-      const entry = entries.find((e) => e.config.id === id);
-      if (!entry) {
-        throw new Error(`MCP server "${id}" is not configured`);
-      }
+      const entry = configuredEntry(entries, String(args.id));
       await reconnectServer(entry);
       const status = toServerStatus(entry);
       emitStatus(status);
       return status;
+    },
+  };
+}
+
+/** Prints each listed tool's current digest, withheld tools included, as an object to paste into `pins`. */
+export function createMcpPinsCommand(entries: InternalServerEntry[]): PackageCommand {
+  return {
+    name: "mcp:pins",
+    description: "Print the current digest of each tool an MCP server lists, for its pins config",
+    args: {
+      type: "object",
+      properties: { id: { type: "string", minLength: 1 } },
+      required: ["id"],
+      additionalProperties: false,
+    },
+    run: async (args: JsonObject) => {
+      const entry = configuredEntry(entries, String(args.id));
+      const digests = entry.state === "connected" ? entry.bridge?.toolDigests : undefined;
+      if (!digests) {
+        throw new Error(`MCP server "${entry.config.id}" is ${entry.state}; connect it to read its tool digests`);
+      }
+      // `fromEntries` keeps a tool named `__proto__` as an own key.
+      return { id: entry.config.id, pins: Object.fromEntries([...digests].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) };
     },
   };
 }
@@ -64,10 +89,7 @@ export function createMcpCloseCommand(
     run: async (args: JsonObject) => {
       const id = args.id !== undefined ? String(args.id) : undefined;
       if (id !== undefined) {
-        const entry = entries.find((e) => e.config.id === id);
-        if (!entry) {
-          throw new Error(`MCP server "${id}" is not configured`);
-        }
+        const entry = configuredEntry(entries, id);
         await closeServer(entry);
         const status = toServerStatus(entry);
         emitStatus(status);
@@ -99,11 +121,7 @@ function createMcpServerCommand(
       additionalProperties: false,
     },
     run: async (args: JsonObject) => {
-      const id = String(args.id);
-      const entry = entries.find((e) => e.config.id === id);
-      if (!entry) {
-        throw new Error(`MCP server "${id}" is not configured`);
-      }
+      const entry = configuredEntry(entries, String(args.id));
       await action(entry);
       const status = toServerStatus(entry);
       emitStatus(status);

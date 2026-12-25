@@ -10,6 +10,10 @@ import type {
   JoinNodeDefinition,
   NestedWorkflowNodeDefinition,
   RouteNodeDefinition,
+  SpeculateAttempt,
+  SpeculateNodeDefinition,
+  WorkflowCompensable,
+  WorkflowCompensationContext,
   WorkflowDefinition,
   WorkflowNodeContext,
   WorkflowNodeDefinition,
@@ -69,6 +73,13 @@ export function createScopedContext(ctx: WorkflowNodeContext, scopeKey: string):
   };
 }
 
+function scopedCompensate(node: WorkflowCompensable, scopeKey: string) {
+  return (ctx: WorkflowCompensationContext, output: unknown) => {
+    const { iteration, iterationId } = ctx;
+    return node.compensate?.({ ...createScopedContext(ctx, scopeKey), iteration, iterationId }, output);
+  };
+}
+
 /**
  * Higher-order wrapper that isolates any workflow node definition's state access to `scopeKey`.
  * Inside the wrapped node, `ctx.state` points to `ctx.state[scopeKey]`, `ctx.updateState(patch)`
@@ -84,6 +95,7 @@ export function withNodeScope<TNode extends WorkflowNodeDefinition>(scopeKey: st
         ...fnNode,
         scope: scopeKey,
         execute: (ctx: WorkflowNodeContext) => fnNode.execute(createScopedContext(ctx, scopeKey)),
+        ...(fnNode.compensate ? { compensate: scopedCompensate(fnNode, scopeKey) } : {}),
       } as unknown as TNode;
     }
 
@@ -127,6 +139,7 @@ export function withNodeScope<TNode extends WorkflowNodeDefinition>(scopeKey: st
                 ag.output?.(result, createScopedContext(ctx, scopeKey)),
             }
           : {}),
+        ...(ag.compensate ? { compensate: scopedCompensate(ag, scopeKey) } : {}),
       } as unknown as TNode;
     }
 
@@ -137,6 +150,18 @@ export function withNodeScope<TNode extends WorkflowNodeDefinition>(scopeKey: st
         scope: scopeKey,
         items: (ctx: WorkflowNodeContext) => fan.items(createScopedContext(ctx, scopeKey)),
         route: (item: unknown, index: number, ctx: WorkflowNodeContext) => fan.route(item, index, createScopedContext(ctx, scopeKey)),
+        ...(fan.compensate ? { compensate: scopedCompensate(fan, scopeKey) } : {}),
+      } as unknown as TNode;
+    }
+
+    case "speculate": {
+      const spec = node as SpeculateNodeDefinition;
+      return {
+        ...spec,
+        scope: scopeKey,
+        node: withNodeScope(scopeKey, spec.node),
+        check: (ctx: WorkflowNodeContext, attempt: SpeculateAttempt) => spec.check(createScopedContext(ctx, scopeKey), attempt),
+        ...(spec.compensate ? { compensate: scopedCompensate(spec, scopeKey) } : {}),
       } as unknown as TNode;
     }
 
@@ -160,6 +185,7 @@ export function withNodeScope<TNode extends WorkflowNodeDefinition>(scopeKey: st
         ...(wf.output
           ? { output: (res: WorkflowRunResult, ctx: WorkflowNodeContext) => wf.output?.(res, createScopedContext(ctx, scopeKey)) }
           : {}),
+        ...(wf.compensate ? { compensate: scopedCompensate(wf, scopeKey) } : {}),
       } as unknown as TNode;
     }
 

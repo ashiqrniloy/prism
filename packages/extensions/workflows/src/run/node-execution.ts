@@ -1,17 +1,20 @@
 /** node-execution (0.2.5 plan 025 Task 1 split). Moved verbatim from run.ts; public surface unchanged behind the barrel. */
 
 import type { Session } from "@arnilo/prism";
+import { errorMessage, ignore } from "@arnilo/prism/util";
 import {
   isSiblingFailedError,
   nodeTimeoutError,
   siblingFailedError,
+  suspendTimeoutError,
+  WORKFLOW_CANCELLED_CODE,
+  WORKFLOW_SUSPEND_TIMEOUT_CODE,
   WorkflowAbortError,
   WorkflowCheckpointError,
   WorkflowLoopLimitError,
   WorkflowRuntimeError,
 } from "../errors.js";
 import {
-  DEFAULT_MAX_CONCURRENCY,
   DEFAULT_MAX_NESTED_DEPTH,
   DEFAULT_MAX_RETRY_BACKOFF_MS,
   DEFAULT_RETRY_BACKOFF_STEP_MS,
@@ -20,25 +23,32 @@ import {
 } from "../limits.js";
 import { executeAgentNode } from "../nodes/agent-node.js";
 import { DEFAULT_MAX_PROFILE_BACKOFF_MS, FIRST_BACKOFF_MS, isProfileBusy, runFanOutPool } from "../nodes/fan-out.js";
-import { executeGate, executeHumanGate, gatePassTargets } from "../nodes/gate.js";
+import { executeGate, executeHumanGate, type GraphLinks, gatePassTargets } from "../nodes/gate.js";
+import { executeSpeculateNode, isSpeculate } from "../nodes/speculate.js";
 import { createScopedState } from "../scoped.js";
 import type {
+  FanOutItemNode,
   GateNodeOutput,
   RunWorkflowOptions,
+  WorkflowCheckpointRecord,
+  WorkflowDefinition,
   WorkflowEventInput,
   WorkflowLoopIterationRecord,
   WorkflowLoopNodeContext,
   WorkflowNodeContext,
   WorkflowNodeDefinition,
+  WorkflowResumeRequest,
+  WorkflowRunResult,
+  WorkflowSuspension,
   WorkflowSuspensionDescriptor,
   WorkflowTransitionChannel,
 } from "../types.js";
 import {
   boundNodeOutput,
+  changedItemRunId,
   childRunId as childRunIdFor,
   combineSignals,
   errorCode,
-  errorMessage,
   isAbortError,
   type MeasuredNodeOutput,
   measureNodeOutput,
@@ -52,6 +62,7 @@ import {
   cacheNodeLastOutput,
   cacheNodeOutput,
   cloneState,
+  fitsWithUndoMarks,
   isCheckpointFailure,
   isWorkflowSuspension,
   persistCheckpoint,
@@ -59,11 +70,17 @@ import {
   resolveMaxCheckpointBytes,
   syncNodeCheckpoint,
 } from "./checkpoint.js";
+import { ERROR_TOO_LARGE, endLiveRun, recordCompletion } from "./compensation.js";
+import { CHECKPOINT_BOUNDS_CODE, createFanOutItems, itemConcurrency } from "./fan-out-items.js";
 import type { RuntimeNodeState, SchedulerState } from "./main.js";
-import { hasDoneLoopVisit, resolveMaxFanOut, resumeWorkflow, runWorkflow, suspend } from "./main.js";
+import { deadlineChecked, hasDoneLoopVisit, resolveMaxFanOut, resumeWorkflow, startRun, suspend } from "./main.js";
+import { runScratchpad } from "./scratchpad.js";
 import { applyConditionalSkip, applyRouteSkip, releaseSuccessors } from "./skip.js";
 import { clearOwnedSuspensions, readSuspensions, SUSPENSION_PATH_SEPARATOR, suspensionOwner } from "./suspensions.js";
 import { applyWorkflowStateDelta, updateWorkflowState } from "./validation.js";
+
+/** Child-run metadata: the hash of the fan-out item the child ran for. */
+const ITEM_KEY_METADATA = "parentItemKey";
 
 interface NodeExecutionResult {
   output: unknown;
@@ -166,9 +183,15 @@ async function executeNodeAttempt(
     throw state.runAbort.signal.reason instanceof Error ? state.runAbort.signal.reason : new WorkflowAbortError();
   }
 
-  const timeoutAbort = node.timeoutMs !== undefined ? new AbortController() : undefined;
+  // A human gate's `timeoutMs` is the person's deadline, which the gate itself applies.
+  const timeoutMs = node.kind === "human_gate" ? undefined : node.timeoutMs;
+  const timeoutAbort = timeoutMs !== undefined ? new AbortController() : undefined;
   const signal = combineSignals([options.signal, state.runAbort.signal, timeoutAbort?.signal]);
   const ctx = createContext(state, nodeId, options, signal);
+  // A human gate turns the timeout into a gate result, and a nested run applies it inside the child.
+  if (ctx.resume?.timedOut && state.resume?.timedOut !== "pass" && node.kind !== "human_gate" && node.kind !== "workflow") {
+    throw suspendTimeoutError(nodeId);
+  }
   const onLoopStart = node.kind === "loop" ? createLoopIterationStart(state, nodeId, emit) : undefined;
   const onLoopFinish = node.kind === "loop" ? createLoopIterationFinish(state, nodeId, nodeState, options, emit) : undefined;
 
@@ -185,14 +208,16 @@ async function executeNodeAttempt(
         onLoopFinish,
         // The child session and worktree are durable before the agent runs, so a kill can reopen them.
         async () => persistCheckpoint(state, options, emit),
+        // Without the run signal: an abort must not turn a queued item write into a checkpoint failure.
+        async () => persistCheckpoint(state, { ...options, signal: undefined }, emit),
       ),
     );
 
-  if (node.timeoutMs !== undefined && timeoutAbort) {
+  if (timeoutMs !== undefined && timeoutAbort) {
     return raceAttemptTimeout(runAttempt, {
       nodeId,
       attempt,
-      timeoutMs: node.timeoutMs,
+      timeoutMs,
       timeoutAbort,
       state,
       options,
@@ -255,16 +280,21 @@ function createLoopIterationFinish(
     nodeState.iteration = iteration + 1;
     nodeState.lastOutput = output;
     cacheNodeLastOutput(state, nodeId, outputPart.omitted ? undefined : outputPart);
+    const { compensation } = state;
+    const completion = recordCompletion(state, nodeId, iteration);
     try {
       await persistCheckpoint(state, options, emit);
     } catch (error) {
       iterations.pop();
+      state.completions = state.completions.filter((entry) => entry !== completion);
+      if (compensation?.done) state.compensation = compensation;
       nodeState.iteration = previousIteration;
       nodeState.lastOutput = previousOutput;
       nodeState.iterations = previousIterations;
       cacheNodeLastOutput(state, nodeId, previousLastPart);
       throw error;
     }
+    await state.undo?.again();
     await emit({
       type: "node_iteration_finished",
       workflowId: state.workflow.id,
@@ -311,6 +341,10 @@ async function handleAttemptFailure(
   activeSessions: Map<string, Session>,
 ): Promise<void> {
   activeSessions.delete(nodeId);
+  if (state.status === "cancelled") {
+    await abortNode(state, nodeId, nodeState, error, emit);
+    throw error;
+  }
   const siblingReason = isSiblingFailedError(state.runAbort.signal.reason) ? state.runAbort.signal.reason : undefined;
   const stoppedBySibling =
     !options.signal?.aborted && (isSiblingFailedError(error) || (siblingReason !== undefined && isAbortError(error)));
@@ -324,12 +358,18 @@ async function handleAttemptFailure(
     state.status = "aborted";
     throw error;
   }
-  const isCheckpointBounds = error instanceof WorkflowRuntimeError && error.code === "ERR_PRISM_WORKFLOW_CHECKPOINT_BOUNDS";
-  if (attempt <= retries && !isCheckpointBounds && !state.runAbort.signal.aborted) {
+  const isFinal =
+    error instanceof WorkflowRuntimeError && (error.code === CHECKPOINT_BOUNDS_CODE || error.code === WORKFLOW_SUSPEND_TIMEOUT_CODE);
+  if (attempt <= retries && !isFinal && !state.runAbort.signal.aborted) {
     await waitForRetryBackoff(state, nodeId, node, nodeState, attempt, options, emit);
     return;
   }
   await failNode(state, nodeId, error, options, emit);
+}
+
+function retryDelayMs(node: WorkflowNodeDefinition, attempt: number): number {
+  const stepMs = node.retryBackoff?.stepMs ?? DEFAULT_RETRY_BACKOFF_STEP_MS;
+  return Math.min(node.retryBackoff?.maxMs ?? DEFAULT_MAX_RETRY_BACKOFF_MS, stepMs * attempt);
 }
 
 async function waitForRetryBackoff(
@@ -341,17 +381,13 @@ async function waitForRetryBackoff(
   options: RunWorkflowOptions,
   emit: (event: WorkflowEventInput) => Promise<void>,
 ): Promise<void> {
-  const stepMs = node.retryBackoff?.stepMs ?? DEFAULT_RETRY_BACKOFF_STEP_MS;
   try {
-    await sleep(
-      Math.min(node.retryBackoff?.maxMs ?? DEFAULT_MAX_RETRY_BACKOFF_MS, stepMs * attempt),
-      combineSignals([options.signal, state.runAbort.signal]),
-    );
+    await sleep(retryDelayMs(node, attempt), combineSignals([options.signal, state.runAbort.signal]));
   } catch (sleepError) {
     const siblingAfterSleep = isSiblingFailedError(state.runAbort.signal.reason) ? state.runAbort.signal.reason : undefined;
     const abortErr = !options.signal?.aborted && siblingAfterSleep ? siblingAfterSleep : sleepError;
     await abortNode(state, nodeId, nodeState, abortErr, emit);
-    if (options.signal?.aborted || !siblingAfterSleep) state.status = "aborted";
+    if (state.status !== "cancelled" && (options.signal?.aborted || !siblingAfterSleep)) state.status = "aborted";
     throw abortErr;
   }
 }
@@ -360,7 +396,7 @@ async function suspendNode(
   state: SchedulerState,
   nodeId: string,
   nodeState: RuntimeNodeState,
-  suspension: import("../types.js").WorkflowSuspension,
+  suspension: WorkflowSuspension,
   childSuspensions: readonly WorkflowSuspensionDescriptor[] | undefined,
   options: RunWorkflowOptions,
   emit: (event: WorkflowEventInput) => Promise<void>,
@@ -387,6 +423,7 @@ async function suspendNode(
           data: bound(suspension.data),
           resumeSchema: suspension.resumeSchema,
           requestedAt,
+          ...suspensionDeadline(suspension, options),
         },
       ];
   // A suspended node blocks only its own successors: the run keeps scheduling every other ready node and
@@ -397,6 +434,8 @@ async function suspendNode(
   consumeResume(state, nodeId);
   for (const descriptor of descriptors) state.suspensions.set(descriptor.nodeId, descriptor);
   await persistCheckpoint(state, options, emit);
+  // Nobody has to answer for a run that is being cancelled.
+  if (state.status === "cancelled") return;
   for (const descriptor of descriptors) {
     await emit({
       type: "workflow_suspended",
@@ -406,6 +445,18 @@ async function suspendNode(
       timestamp: descriptor.requestedAt,
     });
   }
+}
+
+function suspensionDeadline(
+  suspension: WorkflowSuspension,
+  options: RunWorkflowOptions,
+): Pick<WorkflowSuspensionDescriptor, "deadlineAt" | "onTimeout"> {
+  if (suspension.timeoutMs === undefined) return {};
+  const deadline = new Date((options.now?.() ?? Date.now()) + suspension.timeoutMs);
+  if (Number.isNaN(deadline.getTime())) {
+    throw new WorkflowRuntimeError("Suspension timeoutMs is out of range", "ERR_PRISM_WORKFLOW_SUSPEND");
+  }
+  return { deadlineAt: deadline.toISOString(), ...(suspension.onTimeout ? { onTimeout: suspension.onTimeout } : {}) };
 }
 
 async function settleNodeOutput(
@@ -487,8 +538,8 @@ function raceAttemptTimeout<T>(
       if (active) {
         try {
           active.abort(err);
-        } catch {
-          // ignore
+        } catch (error) {
+          ignore("the timed-out session may already be settled; the timeout rejects below")(error);
         }
       }
       reject(err);
@@ -532,10 +583,21 @@ async function failNode(
   emit: (event: WorkflowEventInput) => Promise<void>,
 ): Promise<never> {
   const nodeState = state.nodes.get(nodeId)!;
+  if (state.status === "cancelled") {
+    await abortNode(state, nodeId, nodeState, error, emit);
+    throw error;
+  }
   nodeState.status = "failed";
   nodeState.error = { message: errorMessage(error), code: errorCode(error) };
   state.completed.add(nodeId);
   consumeResume(state, nodeId);
+  // This failure refuses every later resume, so no record is of use again, and they may leave no room to save it.
+  if (nodeState.error.code === CHECKPOINT_BOUNDS_CODE) {
+    for (const [id, other] of state.nodes) {
+      if (isSpeculate(state.workflow, id)) state.abandonedAttempts.push(...(other.items ?? []));
+      other.items = undefined;
+    }
+  }
   // fail-fast: abort sibling work before awaiting event/checkpoint I/O.
   state.status = "failed";
   if (!state.runAbort.signal.aborted) {
@@ -549,6 +611,9 @@ async function failNode(
     error: nodeState.error,
     timestamp: nowIso(),
   });
+  if (state.completions.length > 0 && !fitsWithUndoMarks(state, options, "record")) {
+    nodeState.error = { ...nodeState.error, message: ERROR_TOO_LARGE };
+  }
   await persistCheckpoint(state, options, emit);
   throw error instanceof Error ? error : new WorkflowRuntimeError(errorMessage(error));
 }
@@ -570,6 +635,7 @@ export async function onNodeSucceeded(
   const iteration = nodeState.iteration ?? 0;
 
   nodeState.status = "succeeded";
+  nodeState.items = undefined;
   consumeResume(state, nodeId);
   nodeState.output = output;
   nodeState.outputBytes = output === undefined ? undefined : measured.bytes;
@@ -582,6 +648,8 @@ export async function onNodeSucceeded(
   if (result.runId) nodeState.runId = result.runId;
   state.outputs.set(nodeId, output);
   state.completed.add(nodeId);
+  if (node.kind !== "loop") recordCompletion(state, nodeId, iteration);
+  await state.undo?.again();
 
   if (isSupersteps) {
     if (node.kind !== "loop") {
@@ -626,22 +694,20 @@ export async function onNodeSucceeded(
   }
 }
 
-function postSuperstepActivations(state: SchedulerState, nodeId: string, node: WorkflowNodeDefinition, output: unknown): void {
-  let targets: readonly string[];
+/** The nodes a finished node activates. */
+export function activationTargets(graph: GraphLinks, nodeId: string, node: WorkflowNodeDefinition, output: unknown): readonly string[] {
+  const successors = graph.successors.get(nodeId) ?? [];
   if (node.kind === "gate" || node.kind === "human_gate") {
     const result = output as GateNodeOutput;
-    targets = result.pass ? gatePassTargets(state, nodeId, node) : result.route;
-  } else if (node.kind === "route") {
-    targets = Array.isArray(output) ? (output as readonly string[]) : [];
-  } else if (node.kind === "conditional") {
-    const passed = Boolean(output);
-    const successors = state.successors.get(nodeId) ?? [];
-    targets = passed ? (node.then ?? successors) : (node.else ?? []);
-  } else {
-    targets = state.successors.get(nodeId) ?? [];
+    return result.pass ? gatePassTargets(graph, nodeId, node) : result.route;
   }
+  if (node.kind === "route") return Array.isArray(output) ? (output as readonly string[]) : [];
+  if (node.kind === "conditional") return output ? (node.then ?? successors) : (node.else ?? []);
+  return successors;
+}
 
-  for (const target of targets) {
+function postSuperstepActivations(state: SchedulerState, nodeId: string, node: WorkflowNodeDefinition, output: unknown): void {
+  for (const target of activationTargets(state, nodeId, node, output)) {
     let pending = state.pendingActivations?.get(target);
     if (!pending) {
       pending = { from: new Set(), round: state.superstep ?? 0 };
@@ -662,8 +728,8 @@ function consumeResume(state: SchedulerState, nodeId: string): void {
   state.resumeInput = undefined;
 }
 
-/** Visit of the fan-out node an item context belongs to; an item id is not a node id. */
-const fanOutItemVisits = new WeakMap<WorkflowNodeContext, number>();
+/** The fan-out visit and the item hash behind an item context; an item id is not a node id. */
+const fanOutItemRuns = new WeakMap<WorkflowNodeContext, { readonly visit: number; readonly key: string | undefined }>();
 
 /**
  * Which run of its node a context belongs to, for nested child run ids: the node's superstep `iteration`, which
@@ -671,10 +737,15 @@ const fanOutItemVisits = new WeakMap<WorkflowNodeContext, number>();
  * DAG runs stay at visit 0. A loop body is a function sub-step by type, so it never runs a nested workflow.
  */
 function nodeVisit(state: SchedulerState, ctx: WorkflowNodeContext): number {
-  return fanOutItemVisits.get(ctx) ?? state.nodes.get(ctx.nodeId)?.iteration ?? 0;
+  return fanOutItemRuns.get(ctx)?.visit ?? state.nodes.get(ctx.nodeId)?.iteration ?? 0;
 }
 
-function createContext(state: SchedulerState, nodeId: string, options: RunWorkflowOptions, signal?: AbortSignal): WorkflowNodeContext {
+export function createContext(
+  state: SchedulerState,
+  nodeId: string,
+  options: RunWorkflowOptions,
+  signal?: AbortSignal,
+): WorkflowNodeContext {
   const upstream: Record<string, unknown> = {};
   for (const pred of state.predecessors.get(nodeId) ?? []) {
     if (state.outputs.has(pred)) upstream[pred] = state.outputs.get(pred);
@@ -691,11 +762,16 @@ function createContext(state: SchedulerState, nodeId: string, options: RunWorkfl
     signal,
     ownership: options.ownership,
     metadata: options.metadata,
-    resume:
-      state.resume?.decision === "approve" && suspensionOwner(state.workflow, state.resume.nodeId)?.nodeId === nodeId
-        ? { input: state.resumeInput, resumedAt: state.resume.resumedAt }
-        : undefined,
+    resume: resumeContext(state, nodeId),
+    ...runScratchpad(options),
   };
+}
+
+function resumeContext(state: SchedulerState, nodeId: string): WorkflowNodeContext["resume"] {
+  const { resume } = state;
+  if (resume?.decision !== "approve" || suspensionOwner(state.workflow, resume.nodeId)?.nodeId !== nodeId) return undefined;
+  if (resume.timedOut !== undefined) return { resumedAt: resume.resumedAt, timedOut: true };
+  return { input: state.resumeInput, resumedAt: resume.resumedAt };
 }
 
 /**
@@ -770,6 +846,7 @@ async function executeNode(
   onLoopIterationStart?: (iteration: number, iterationId: string) => Promise<void>,
   onLoopIteration?: (iteration: number, iterationId: string, outputPart: MeasuredNodeOutput, done: boolean) => Promise<void>,
   onAgentOpened?: () => Promise<void>,
+  persistItems: () => Promise<void> = async () => undefined,
 ): Promise<NodeExecutionResult> {
   switch (node.kind) {
     case "function":
@@ -779,7 +856,9 @@ async function executeNode(
     case "route":
       return executeRouteNode(node, ctx, state);
     case "fan_out":
-      return executeFanOutNode(node, ctx, state, options, bus, activeSessions);
+      return executeFanOutNode(node, ctx, state, options, bus, activeSessions, persistItems);
+    case "speculate":
+      return executeSpeculateNode({ node, ctx, state, options, bus, activeSessions, persist: persistItems });
     case "join":
       return executeJoinNode(node, ctx);
     case "loop":
@@ -845,14 +924,13 @@ async function executeFanOutNode(
   options: RunWorkflowOptions,
   bus: WorkflowTransitionChannel,
   activeSessions: Map<string, Session>,
+  persistItems: () => Promise<void>,
 ): Promise<NodeExecutionResult> {
   const items = await node.items(ctx);
   const effectiveLimit = resolveMaxFanOut(state.workflow, node);
   if (items.length > effectiveLimit) {
     throw new WorkflowRuntimeError(`Fan-out exceeded maxFanOut (${items.length} > ${effectiveLimit})`, "ERR_PRISM_WORKFLOW_FANOUT");
   }
-  const workflowConcurrency = state.workflow.limits?.maxConcurrency ?? DEFAULT_MAX_CONCURRENCY;
-  const concurrency = Math.min(node.maxConcurrency ?? workflowConcurrency, options.concurrency ?? workflowConcurrency, workflowConcurrency);
   const routed = items.map((item, index) => {
     const target = node.route(item, index, ctx);
     if (target === null || typeof target !== "object" || !["agent", "function", "workflow"].includes(target.kind)) {
@@ -861,24 +939,51 @@ async function executeFanOutNode(
         "ERR_PRISM_WORKFLOW_FANOUT",
       );
     }
+    if (target.compensate !== undefined) {
+      throw new WorkflowRuntimeError(
+        `Fan-out "${ctx.nodeId}" item ${index} routes to a node with compensate(); set it on the fan-out`,
+        "ERR_PRISM_WORKFLOW_FANOUT",
+      );
+    }
     return target;
   });
+  const nodeState = state.nodes.get(ctx.nodeId);
+  if (!nodeState) throw new WorkflowRuntimeError(`Fan-out "${ctx.nodeId}" has no node state`, "ERR_PRISM_WORKFLOW_FANOUT");
+  const ledger = createFanOutItems({ node, ctx, items, state, nodeState, options, persist: persistItems });
+  const runItem = async (target: FanOutItemNode, index: number, itemSignal: AbortSignal): Promise<unknown> => {
+    const itemCtx: WorkflowNodeContext = { ...ctx, nodeId: `${ctx.nodeId}[${index}]`, signal: itemSignal };
+    fanOutItemRuns.set(itemCtx, { visit: nodeVisit(state, ctx), key: ledger.key(index) });
+    const result = await executeNode(target, itemCtx, state, options, bus, activeSessions);
+    if (isWorkflowSuspension(result.output)) {
+      throw new WorkflowRuntimeError(`Fan-out "${ctx.nodeId}" item ${index} suspended; items cannot suspend`, "ERR_PRISM_WORKFLOW_FANOUT");
+    }
+    return result.output;
+  };
+  // Kept outside the pool callback: an item re-queued on a busy profile keeps its count.
+  const retried = new Array<number>(items.length).fill(0);
   const outputs = await runFanOutPool(
     items.length,
     async (index, itemSignal) => {
-      const itemCtx: WorkflowNodeContext = { ...ctx, nodeId: `${ctx.nodeId}[${index}]`, signal: itemSignal };
-      fanOutItemVisits.set(itemCtx, nodeVisit(state, ctx));
-      const result = await executeNode(routed[index]!, itemCtx, state, options, bus, activeSessions);
-      if (isWorkflowSuspension(result.output)) {
-        throw new WorkflowRuntimeError(
-          `Fan-out "${ctx.nodeId}" item ${index} suspended; items cannot suspend`,
-          "ERR_PRISM_WORKFLOW_FANOUT",
-        );
+      const finished = ledger.finished(index);
+      if (finished) return finished.result;
+      for (;;) {
+        let output: unknown;
+        try {
+          output = await runItem(routed[index]!, index, itemSignal);
+        } catch (error) {
+          // A failed checkpoint write or an abort ends the node under both policies.
+          if (isCheckpointFailure(error) || isAbortError(error) || itemSignal.aborted || isProfileBusy(error)) throw error;
+          const used = retried[index] ?? 0;
+          if (errorCode(error) === CHECKPOINT_BOUNDS_CODE || used >= (node.itemRetries ?? 0)) return ledger.fail(index, error);
+          retried[index] = used + 1;
+          await sleep(retryDelayMs(node, used + 1), itemSignal);
+          continue;
+        }
+        return ledger.succeed(index, output);
       }
-      return result.output;
     },
     {
-      concurrency,
+      concurrency: itemConcurrency(node, state, options),
       maxBackoffMs: node.maxProfileBackoffMs ?? DEFAULT_MAX_PROFILE_BACKOFF_MS,
       signal: ctx.signal,
       nodeId: ctx.nodeId,
@@ -957,6 +1062,50 @@ async function executeLoopNode(
   throw new WorkflowLoopLimitError(ctx.nodeId, maxIterations, previousOutput);
 }
 
+/**
+ * The child run a nested workflow node starts or continues. A fan-out item whose saved child ran for an older
+ * version of the item gets a run of its own; the id carries the item's hash, so a later resume finds it again.
+ */
+async function resolveChildRun(
+  node: Extract<WorkflowNodeDefinition, { kind: "workflow" }>,
+  ctx: WorkflowNodeContext,
+  state: SchedulerState,
+  options: RunWorkflowOptions,
+): Promise<{ readonly childRunId: string; readonly itemKey?: string; readonly existing: WorkflowCheckpointRecord | null }> {
+  const childRunId = childRunIdFor(ctx.runId, ctx.nodeId, nodeVisit(state, ctx));
+  const { checkpoints } = options;
+  if (!checkpoints) return { childRunId, existing: null };
+  const load = (runId: string) =>
+    checkpoints.load({ workflowId: node.workflow.id, runId, ownership: options.ownership, signal: ctx.signal });
+  const itemKey = redactValue(fanOutItemRuns.get(ctx)?.key, options.redactor);
+  const existing = await load(childRunId);
+  const savedKey = existing?.value.metadata?.[ITEM_KEY_METADATA];
+  if (itemKey === undefined || savedKey === undefined || savedKey === itemKey) return { childRunId, itemKey, existing };
+  const changedRunId = changedItemRunId(childRunId, itemKey);
+  return { childRunId: changedRunId, itemKey, existing: await load(changedRunId) };
+}
+
+/** Starts a child run. Without a store its state is kept until it succeeded: a stopped child cannot be resumed. */
+async function runNested(
+  workflow: WorkflowDefinition,
+  input: unknown,
+  childOptions: RunWorkflowOptions,
+  state: SchedulerState,
+  nodeId: string,
+  options: RunWorkflowOptions,
+): Promise<WorkflowRunResult> {
+  if (options.checkpoints || state.workflow.nodes[nodeId]?.kind !== "workflow") return startRun(workflow, input, childOptions);
+  // An attempt that timed out left its steps; this one runs them again.
+  for (const live of state.liveRuns) if (live.nodeId === nodeId) await endLiveRun(live.child, options);
+  let child: SchedulerState | undefined;
+  const result = await startRun(workflow, input, childOptions, (started) => {
+    child = started;
+    state.liveRuns.push({ nodeId, child: started });
+  });
+  if (result.status === "succeeded") state.liveRuns = state.liveRuns.filter((live) => live.child !== child);
+  return result;
+}
+
 async function executeNestedWorkflowNode(
   node: Extract<WorkflowNodeDefinition, { kind: "workflow" }>,
   ctx: WorkflowNodeContext,
@@ -964,7 +1113,7 @@ async function executeNestedWorkflowNode(
   options: RunWorkflowOptions,
   bus: WorkflowTransitionChannel,
 ): Promise<NodeExecutionResult> {
-  const childRunId = childRunIdFor(ctx.runId, ctx.nodeId, nodeVisit(state, ctx));
+  const { childRunId, itemKey, existing } = await resolveChildRun(node, ctx, state, options);
   const childInput = node.input ? await node.input(ctx) : ctx.workflowInput;
   const childOptions: RunWorkflowOptions = {
     ...options,
@@ -982,16 +1131,9 @@ async function executeNestedWorkflowNode(
       parentWorkflowId: ctx.workflowId,
       parentRunId: ctx.runId,
       parentNodeId: ctx.nodeId,
+      [ITEM_KEY_METADATA]: itemKey,
     },
   };
-  const existing = options.checkpoints
-    ? await options.checkpoints.load({
-        workflowId: node.workflow.id,
-        runId: childRunId,
-        ownership: options.ownership,
-        signal: ctx.signal,
-      })
-    : null;
   if (existing?.value.status === "suspended" && !ctx.resume) {
     const pending = [...readSuspensions(existing.value).values()];
     const childSuspension = pending[0];
@@ -1006,6 +1148,16 @@ async function executeNestedWorkflowNode(
     };
   }
   const childTarget = ctx.resume && state.resume ? suspensionOwner(state.workflow, state.resume.nodeId)?.child : undefined;
+  const childResume: WorkflowResumeRequest | undefined =
+    existing?.value.status === "suspended" && ctx.resume
+      ? {
+          ...(childTarget === undefined ? {} : { nodeId: childTarget }),
+          decision: ctx.resume.timedOut ? "expire" : "approve",
+          input: ctx.resume.input,
+          expectedVersion: existing.version,
+        }
+      : undefined;
+  if (childResume) deadlineChecked.add(childResume);
   const result =
     existing && options.checkpoints
       ? await resumeWorkflow(
@@ -1014,18 +1166,10 @@ async function executeNestedWorkflowNode(
           {
             ...childOptions,
             checkpoints: options.checkpoints,
-            resume:
-              existing.value.status === "suspended" && ctx.resume
-                ? {
-                    ...(childTarget === undefined ? {} : { nodeId: childTarget }),
-                    decision: "approve",
-                    input: ctx.resume.input,
-                    expectedVersion: existing.version,
-                  }
-                : undefined,
+            resume: childResume,
           },
         )
-      : await runWorkflow(node.workflow, childInput, childOptions);
+      : await runNested(node.workflow, childInput, childOptions, state, ctx.nodeId, options);
   if (result.status === "suspended") {
     return {
       output: suspend({
@@ -1035,6 +1179,9 @@ async function executeNestedWorkflowNode(
       }),
       childSuspensions: [...readSuspensions(result).values()],
     };
+  }
+  if (result.status === "cancelled") {
+    throw new WorkflowRuntimeError(`Nested workflow "${node.workflow.id}" run ${childRunId} was cancelled`, WORKFLOW_CANCELLED_CODE);
   }
   if (node.scope) {
     await ctx.updateState({ [node.scope]: result.state }, { mode: "merge" });

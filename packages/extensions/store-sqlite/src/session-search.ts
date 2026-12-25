@@ -12,9 +12,13 @@ import {
   type SessionSummary,
 } from "@arnilo/prism";
 import {
+  assertSearchable,
   clipSearchSnippet,
   parseSessionMetadata,
+  type SessionSearchText,
   safeSearchMetadata,
+  searchHitMetadata,
+  searchHitSummary,
   sessionLinkSummaryFields,
   sessionListQuery,
   sessionSearchTail,
@@ -87,6 +91,7 @@ export function listSqliteSessions(
     session_id: string;
     created_at: string;
     updated_at: string;
+    suspended_at?: string | null;
     metadata: string | null;
     [column: string]: unknown;
   }[];
@@ -117,6 +122,7 @@ export function listSqliteSessions(
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       messageCount: messageCountBySession.get(row.session_id) ?? 0,
+      ...(row.suspended_at !== null && row.suspended_at !== undefined ? { suspended: true } : {}),
       ...(typeof title === "string" ? { title } : {}),
       ...(typeof workspaceRoot === "string" ? { metadata: { [SESSION_SEARCH_WORKSPACE_METADATA_KEY]: workspaceRoot } } : {}),
       ...sessionLinkSummaryFields(row),
@@ -133,11 +139,13 @@ export function searchSqliteSessions(
   db: Database,
   query: SessionSearchQuery,
   limits: ResolvedSessionQueryLimits,
+  text: SessionSearchText,
 ): PersistencePage<SessionSearchHit> {
   const q = resolveSessionSearchQuery(query, limits);
+  assertSearchable(q, text);
   q.signal?.throwIfAborted();
 
-  const params = sqlParams(sqliteDialect, matchParams(q));
+  const params = sqlParams(sqliteDialect, matchParams(q, text));
   // Display fields (latest label/summary, branch leaf, turn) are fetched per returned page row:
   // correlated subqueries in this SELECT are evaluated for every candidate session before LIMIT.
   const rows = db
@@ -182,6 +190,7 @@ export function searchSqliteSessions(
   const items: SessionSearchHit[] = pageRows.map((row) => {
     const display = displayBySession.get(row.session_id);
     if (!display) throw new Error(`Session search display row missing for ${row.session_id}`);
+    const summary = searchHitSummary(row.session_id, display.summary, text);
     const turn = display.turn === null ? undefined : Number(display.turn);
     const hit: SessionSearchHit = {
       sessionId: row.session_id,
@@ -189,9 +198,9 @@ export function searchSqliteSessions(
       updatedAt: row.updated_at,
       messageCount: Number(display.message_count),
       label: display.label ?? undefined,
-      summary: display.summary ?? undefined,
-      snippet: clipSearchSnippet(row.match_snippet ?? display.label ?? display.summary ?? undefined, limits.searchSnippetBytes),
-      metadata: safeSearchMetadata(parseSessionMetadata(row.metadata)),
+      summary,
+      snippet: clipSearchSnippet(row.match_snippet ?? display.label ?? summary, limits.searchSnippetBytes),
+      metadata: searchHitMetadata(row.metadata, text),
       entryId: row.entry_id ?? undefined,
       runId: row.run_id ?? undefined,
       turn,
@@ -290,8 +299,12 @@ function buildSqliteSearchCte(q: ResolvedSessionSearchQuery, ftsCandidates: numb
      )`;
 }
 
-/** Parameters consumed by `buildSqliteSearchCte`, in SQL text order. */
-function matchParams(q: ResolvedSessionSearchQuery): unknown[] {
+/**
+ * Parameters consumed by `buildSqliteSearchCte`, in SQL text order. A labels search names the column: rows written
+ * before the store was encrypted still hold a summary and a body.
+ */
+function matchParams(q: ResolvedSessionSearchQuery, text: SessionSearchText): unknown[] {
   if (!q.query) return [];
-  return [fts5Phrase(q.query), ...(q.kind ?? [])];
+  const phrase = fts5Phrase(q.query);
+  return [text === "full" ? phrase : `label : ${phrase}`, ...(q.kind ?? [])];
 }

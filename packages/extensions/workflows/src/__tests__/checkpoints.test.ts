@@ -179,6 +179,25 @@ describe("createMemoryWorkflowCheckpoints", () => {
     assert.equal(await checkpoints.isCancelRequested!({ workflowId: "wf", runId: "run1" }), false);
   });
 
+  it("clear_cancel_request_goes_on_when_the_request_is_under_a_legal_hold", async () => {
+    let code = "ERR_PRISM_LIFECYCLE_HELD";
+    const checkpoints = createWorkflowCheckpoints({
+      store: {
+        ...createMemoryCheckpointStore(),
+        deleteCheckpoint: async () => {
+          throw Object.assign(new Error("refused"), { code });
+        },
+      },
+    }) as Required<ReturnType<typeof createWorkflowCheckpoints>>;
+    await checkpoints.requestCancel({ workflowId: "wf", runId: "run1" });
+    await checkpoints.clearCancelRequest({ workflowId: "wf", runId: "run1" });
+    assert.equal(await checkpoints.isCancelRequested({ workflowId: "wf", runId: "run1" }), true, "the held request stays");
+    // Deleting the run itself is the caller's own request, so it still reports the hold.
+    await assert.rejects(checkpoints.delete({ workflowId: "wf", runId: "run1" }), { code });
+    code = "EIO";
+    await assert.rejects(checkpoints.clearCancelRequest({ workflowId: "wf", runId: "run1" }), { code });
+  });
+
   it("paginates list results", async () => {
     const checkpoints = createMemoryWorkflowCheckpoints();
     for (let i = 0; i < 3; i += 1) {

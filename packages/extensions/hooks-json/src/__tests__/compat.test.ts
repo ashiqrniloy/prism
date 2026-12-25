@@ -47,7 +47,12 @@ async function agentCalling(calls: readonly string[], config: object, tools: rea
       requests.push(request);
       const next = calls[requests.length - 1];
       if (next !== undefined) {
-        yield providerToolCallDelta({ index: 0, id: `call_${requests.length}`, name: next, argumentsText: `{"path":"${requests.length}.txt"}` });
+        yield providerToolCallDelta({
+          index: 0,
+          id: `call_${requests.length}`,
+          name: next,
+          argumentsText: `{"path":"${requests.length}.txt"}`,
+        });
       } else {
         yield providerTextDelta("done");
       }
@@ -157,9 +162,15 @@ describe("CLAUDE_TOOL_ALIASES", () => {
     ["write", "Write"],
     ["edit", "Edit"],
     ["edit", "MultiEdit"],
+    ["apply_patch", "Edit"],
+    ["apply_patch", "MultiEdit"],
+    ["apply_patch", "Write"],
+    ["rename_symbol", "Edit"],
+    ["notebook_edit", "NotebookEdit"],
     ["glob", "Glob"],
     ["grep", "Grep"],
     ["web_fetch", "WebFetch"],
+    ["web_crawl", "WebFetch"],
     ["web_search", "WebSearch"],
     ["delegate", "Task"],
   ];

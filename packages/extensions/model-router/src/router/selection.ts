@@ -2,6 +2,22 @@ import type { ModelConfig } from "@arnilo/prism";
 import type { CostLatencySelectionOptions, ModelRouterSelectionPolicy } from "./types.js";
 
 /**
+ * The order one request tries its candidates in: `first` when it is one of them, then descending tier when `tiers`
+ * (by `provider/model`) is given, a candidate without a tier last. Ties keep their order.
+ */
+export function orderCandidates(
+  candidates: readonly ModelConfig[],
+  order: { readonly tiers?: ReadonlyMap<string, number>; readonly first?: Pick<ModelConfig, "provider" | "model"> },
+): readonly ModelConfig[] {
+  const rank = (candidate: ModelConfig): number => {
+    if (candidate.provider === order.first?.provider && candidate.model === order.first.model) return Number.POSITIVE_INFINITY;
+    return order.tiers?.get(`${candidate.provider}/${candidate.model}`) ?? Number.NEGATIVE_INFINITY;
+  };
+  // Not a subtraction: two infinite ranks would give NaN.
+  return [...candidates].sort((a, b) => (rank(a) === rank(b) ? 0 : rank(b) > rank(a) ? 1 : -1));
+}
+
+/**
  * Reference cost/latency selection policy (0.1.7, plan 019 Task 3).
  *
  * Ranks candidates by unit price first (`ModelCost.input` + `output` +

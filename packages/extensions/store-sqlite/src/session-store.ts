@@ -17,13 +17,17 @@ import {
 } from "@arnilo/prism";
 import {
   canonicalSessionTimestamp,
+  createSqlToolResults,
   decodeBranchCursor,
+  decodeRows,
   encodeBranchCursor,
-  entrySearchFields,
+  encodeRow,
   PersistenceLifecycleError,
+  plainRow,
   readBranchTail,
   SESSION_LINK_COLUMN_NAMES,
   type SessionEntryRow,
+  searchIndexFields,
   sessionLinkColumns,
   sqliteDialect,
   sqlParams,
@@ -33,6 +37,7 @@ import { deleteSqliteSession } from "./session-delete.js";
 import { findLatestLeafId, listSqliteSessions, searchSqliteSessions } from "./session-search.js";
 import { SQLITE_ENSURE_SESSION_SQL, type SqliteStoreContext, sqliteRows } from "./store-context.js";
 
+const ENTRIES = "prism_session_entries";
 const { parentKey, rowToSessionEntry, sessionEntryToRow } = sqliteRows;
 
 /** The session half of the store: entry appends, transcript and branch reads, session records, listing and delete. */
@@ -47,12 +52,23 @@ export type SqliteSessionStore = Pick<
   | "deleteSession"
   | "readBranchPath"
   | "tipCheck"
+  | "listSuspended"
   | "appendSession"
   | "mergeSessionMetadata"
+  | "putToolResult"
+  | "readToolResult"
 >;
 
 export function createSqliteSessionStore(ctx: SqliteStoreContext): SqliteSessionStore {
-  const { db, queryLimits } = ctx;
+  const { db, queryLimits, codec, search } = ctx;
+  /** The row to store. Encrypted before the transaction: nothing may wait while one is open. */
+  const toRow = (entry: SessionEntry): SessionEntryRow | Promise<SessionEntryRow> => {
+    const row = sessionEntryToRow(entry);
+    return codec ? encodeRow(codec, ENTRIES, row) : plainRow(ENTRIES, row);
+  };
+  const readPlain = (rows: readonly SessionEntryRow[]) => rows.map((row) => rowToSessionEntry(plainRow(ENTRIES, row)));
+  const readRows = (rows: readonly SessionEntryRow[]): SessionEntry[] | Promise<SessionEntry[]> =>
+    codec ? decodeRows(codec, ENTRIES, rows).then((decoded) => decoded.map(rowToSessionEntry)) : readPlain(rows);
   const ensureSession = db.prepare(SQLITE_ENSURE_SESSION_SQL);
   const upsertSessionRecord = db.prepare(
     `INSERT INTO prism_sessions (
@@ -87,6 +103,7 @@ export function createSqliteSessionStore(ctx: SqliteStoreContext): SqliteSession
   const setSessionLinks = db.prepare(
     `UPDATE prism_sessions SET ${SESSION_LINK_COLUMN_NAMES.map((column) => `${column} = ?`).join(", ")} WHERE id = ?`,
   );
+  const setSuspendedAt = db.prepare(`UPDATE prism_sessions SET suspended_at = ? WHERE id = ?`);
   const selectSessionVersion = db.prepare(`SELECT version FROM prism_sessions WHERE id = ?`);
   const selectParent = db.prepare(`SELECT 1 FROM prism_session_entries WHERE id = ? AND session_id = ? LIMIT 1`);
   const selectIdempotency = db.prepare(
@@ -147,13 +164,13 @@ export function createSqliteSessionStore(ctx: SqliteStoreContext): SqliteSession
                  ORDER BY bp.depth ASC`,
               )
               .all(seedId, query.sessionId, query.sessionId, ...(stop !== undefined && "id" in stop ? [stop.id] : [])) as SessionEntryRow[];
-            return rows.map(rowToSessionEntry);
+            return readRows(rows);
           },
           async byIds(ids) {
             const rows = db
               .query("SELECT * FROM prism_session_entries WHERE session_id = ? AND id IN (SELECT value FROM json_each(?)) ORDER BY rowid")
               .all(query.sessionId, JSON.stringify(ids)) as SessionEntryRow[];
-            return rows.map(rowToSessionEntry);
+            return readRows(rows);
           },
         },
         leafId,
@@ -184,15 +201,15 @@ export function createSqliteSessionStore(ctx: SqliteStoreContext): SqliteSession
       )
       .all(...page.values) as SessionEntryRow[];
 
+    const pageRows = query.limit === undefined ? rows : rows.slice(0, query.limit);
     return {
-      items: (query.limit === undefined ? rows : rows.slice(0, query.limit)).map(rowToSessionEntry),
+      items: codec ? await readRows(pageRows) : readPlain(pageRows),
       nextCursor: query.limit !== undefined && rows.length > query.limit ? encodeBranchCursor(start + query.limit) : undefined,
     };
   }
 
   /** The rows one entry owns: the entry, its search row, and the session's link columns for the links entry. */
-  function writeEntryRows(entry: SessionEntry, linear: boolean): void {
-    const row = sessionEntryToRow(entry);
+  function writeEntryRows(entry: SessionEntry, row: SessionEntryRow, linear: boolean): void {
     updateSessionOwner.run(entry.sessionId, ...ownerStamps(entry));
     insertEntry.run(
       row.id,
@@ -212,16 +229,27 @@ export function createSqliteSessionStore(ctx: SqliteStoreContext): SqliteSession
       row.metadata,
       linear ? 1 : 0,
     );
-    const search = entrySearchFields(entry);
-    const ftsRowid = insertSearchFts.run(row.session_id, row.id, search.label, search.summary, search.body).lastInsertRowid;
-    insertSearchRowid.run(row.session_id, ftsRowid);
+    const indexed = searchIndexFields(entry, search);
+    if (indexed) {
+      const ftsRowid = insertSearchFts.run(row.session_id, row.id, indexed.label, indexed.summary, indexed.body).lastInsertRowid;
+      insertSearchRowid.run(row.session_id, ftsRowid);
+    }
     // The links entry is the source of truth; the session row's columns only index it.
     const links = sessionLinkColumns(entry);
     if (links) setSessionLinks.run(...links, entry.sessionId);
+    // The tip marker follows the append order: a suspended_run at the tip sets it, a later non-package_state
+    // entry clears it, and package_state leaves the previous marker in place (the kernel tip rule).
+    if (entry.kind === "suspended_run") setSuspendedAt.run(entry.timestamp, entry.sessionId);
+    else if (entry.kind !== "package_state") setSuspendedAt.run(null, entry.sessionId);
   }
 
   return {
     async append(entry: SessionEntry, appendOptions?: SessionAppendOptions): Promise<void> {
+      appendOptions?.signal?.throwIfAborted();
+      const encoding = toRow(entry);
+      const row = encoding instanceof Promise ? await encoding : encoding;
+      // The last check before the write: encrypting can take a while.
+      if (codec) appendOptions?.signal?.throwIfAborted();
       const now = new Date().toISOString();
       const appendTx = db.transaction(() => {
         ensureSession.run(entry.sessionId, now, now);
@@ -260,7 +288,7 @@ export function createSqliteSessionStore(ctx: SqliteStoreContext): SqliteSession
         }
 
         if (selectEntryById.get(entry.id)) throw new Error(`Duplicate session entry id: ${entry.id}`);
-        writeEntryRows(entry, linear);
+        writeEntryRows(entry, row, linear);
 
         if (appendOptions?.idempotencyKey) {
           insertIdempotency.run(entry.sessionId, expectedParent, appendOptions.idempotencyKey, entry.id, now);
@@ -286,6 +314,12 @@ export function createSqliteSessionStore(ctx: SqliteStoreContext): SqliteSession
       manyOptions?.signal?.throwIfAborted();
       const batch = validateSessionAppendBatch(batchEntries);
       if (!batch) return;
+      const rows: SessionEntryRow[] = [];
+      for (const entry of batchEntries) {
+        const encoding = toRow(entry);
+        rows.push(encoding instanceof Promise ? await encoding : encoding);
+      }
+      if (codec) manyOptions?.signal?.throwIfAborted();
       const now = new Date().toISOString();
       // Plan 230 Task 5: one transaction, so a failed check or insert writes nothing. Copies are not linear.
       db.transaction(() => {
@@ -295,20 +329,20 @@ export function createSqliteSessionStore(ctx: SqliteStoreContext): SqliteSession
             throw new SessionAppendConflictError({ code: "session_append_conflict", expectedParentId: parentId });
           }
         }
-        for (const entry of batchEntries) {
+        for (const [index, entry] of batchEntries.entries()) {
           if (selectEntryById.get(entry.id)) throw new Error(`Duplicate session entry id: ${entry.id}`);
-          writeEntryRows(entry, false);
+          writeEntryRows(entry, rows[index] as SessionEntryRow, false);
         }
       })();
     },
 
     async list(sessionId: string): Promise<readonly SessionEntry[]> {
-      return (listEntries.all(sessionId) as SessionEntryRow[]).map(rowToSessionEntry);
+      return readRows(listEntries.all(sessionId) as SessionEntryRow[]);
     },
 
     async get(id: string): Promise<SessionEntry | undefined> {
       const row = selectEntryById.get(id) as SessionEntryRow | undefined;
-      return row ? rowToSessionEntry(row) : undefined;
+      return row ? (codec ? await readRows([row]) : readPlain([row]))[0] : undefined;
     },
 
     async listSessions(query: SessionListQuery): Promise<PersistencePage<SessionSummary>> {
@@ -326,6 +360,7 @@ export function createSqliteSessionStore(ctx: SqliteStoreContext): SqliteSession
 
     readBranchPath: readEntryBranch,
     tipCheck: true,
+    listSuspended: true,
     async appendSession(record) {
       const row = upsertSessionRecord.get(
         record.id,
@@ -337,7 +372,7 @@ export function createSqliteSessionStore(ctx: SqliteStoreContext): SqliteSession
         record.agentDefinitionVersion ?? null,
         record.createdAt,
         canonicalSessionTimestamp(record.updatedAt),
-        record.expiresAt ?? null,
+        record.expiresAt === undefined ? null : canonicalSessionTimestamp(record.expiresAt),
         record.retentionPolicyId ?? null,
         record.metadata === undefined ? null : JSON.stringify(record.metadata),
         record.expectedVersion ?? null,
@@ -387,9 +422,16 @@ export function createSqliteSessionStore(ctx: SqliteStoreContext): SqliteSession
       return row ? { version: Number(row.version) } : undefined;
     },
 
-    async searchSessions(query: SessionSearchQuery): Promise<PersistencePage<SessionSearchHit>> {
-      return searchSqliteSessions(db, query, queryLimits);
-    },
+    ...createSqlToolResults(ctx.driver, ctx.tables, codec),
+
+    // Absent without a search index: the kernel reads the capability from the method.
+    ...(search === "off"
+      ? {}
+      : {
+          async searchSessions(query: SessionSearchQuery): Promise<PersistencePage<SessionSearchHit>> {
+            return searchSqliteSessions(db, query, queryLimits, search);
+          },
+        }),
   };
 }
 

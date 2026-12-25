@@ -35,9 +35,13 @@ export const CLAUDE_TOOL_ALIASES: Readonly<Record<string, readonly string[]>> = 
   read: ["Read"],
   write: ["Write"],
   edit: ["Edit", "MultiEdit"],
+  apply_patch: ["Edit", "MultiEdit", "Write"],
+  rename_symbol: ["Edit"],
+  notebook_edit: ["NotebookEdit"],
   glob: ["Glob"],
   grep: ["Grep"],
   web_fetch: ["WebFetch"],
+  web_crawl: ["WebFetch"],
   web_search: ["WebSearch"],
   delegate: ["Task"],
 };

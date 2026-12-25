@@ -1,4 +1,5 @@
 import type { JsonObject, SecretRedactor } from "@arnilo/prism";
+import { utf8ByteLength } from "@arnilo/prism/util";
 import { WorkflowCheckpointError } from "./errors.js";
 import {
   DEFAULT_LIST_PAGE_SIZE,
@@ -6,7 +7,7 @@ import {
   DEFAULT_MAX_LIST_LIMIT,
   DEFAULT_MAX_NODE_OUTPUT_BYTES,
   validateWorkflowLimit,
-  WORKFLOW_CHECKPOINT_SCHEMA_VERSION,
+  WORKFLOW_CHECKPOINT_MAX_SCHEMA_VERSION,
   WORKFLOW_LOOP_ITERATION_SCHEMA_VERSION,
 } from "./limits.js";
 import type {
@@ -17,6 +18,7 @@ import type {
   WorkflowCheckpointValue,
   WorkflowLoopIterationRecord,
   WorkflowNodeCheckpoint,
+  WorkflowNodeItemRecord,
   WorkflowRunStatus,
 } from "./types.js";
 import {
@@ -27,7 +29,6 @@ import {
   ownershipMatches,
   redactValue,
   tryStableStringify,
-  utf8ByteLength,
 } from "./util.js";
 
 /** One immutable, redacted, serialized checkpoint part and its exact UTF-8 canonical JSON byte length. */
@@ -40,6 +41,13 @@ export interface SerializedPart<T = unknown> {
 export interface CachedIterationPart {
   readonly source: WorkflowLoopIterationRecord;
   readonly record: WorkflowLoopIterationRecord;
+  readonly bytes: number;
+  readonly outputBytes: number;
+}
+
+export interface CachedItemPart {
+  readonly source: WorkflowNodeItemRecord;
+  readonly record: WorkflowNodeItemRecord;
   readonly bytes: number;
   readonly outputBytes: number;
 }
@@ -57,6 +65,8 @@ export interface CachedNodePart {
   readonly iterationCount: number;
   readonly firstIterationRef?: WorkflowLoopIterationRecord;
   readonly lastIterationRef?: WorkflowLoopIterationRecord;
+  readonly sourceItems?: readonly WorkflowNodeItemRecord[];
+  readonly maxItemOutputBytes: number;
 }
 
 interface AdapterRedactedNode {
@@ -101,6 +111,7 @@ export interface CheckpointParts {
   readonly outputs: Map<string, SerializedPart>;
   readonly lastOutputs: Map<string, SerializedPart>;
   readonly iterations: Map<string, readonly CachedIterationPart[]>;
+  readonly items: Map<string, readonly CachedItemPart[]>;
   readonly history: Map<number, SerializedPart<JsonObject>>;
   historyEntriesBytes: number;
   stateHistoryObject?: Readonly<Record<string, JsonObject>>;
@@ -132,14 +143,19 @@ export function attachPreparedCheckpoint(value: WorkflowCheckpointValue, meta: P
   preparedCheckpoints.set(value, meta);
 }
 
-const adapterLimitsRegistry = new WeakMap<WorkflowCheckpointAdapter, { readonly maxCheckpointBytes: number }>();
-
-export function registerAdapterLimits(adapter: WorkflowCheckpointAdapter, limits: { readonly maxCheckpointBytes: number }): void {
-  adapterLimitsRegistry.set(adapter, { maxCheckpointBytes: limits.maxCheckpointBytes });
+interface AdapterLimits {
+  readonly maxCheckpointBytes: number;
+  readonly maxNodeOutputBytes: number;
 }
 
-export function getAdapterMaxCheckpointBytes(adapter: WorkflowCheckpointAdapter): number | undefined {
-  return adapterLimitsRegistry.get(adapter)?.maxCheckpointBytes;
+const adapterLimitsRegistry = new WeakMap<WorkflowCheckpointAdapter, AdapterLimits>();
+
+export function registerAdapterLimits(adapter: WorkflowCheckpointAdapter, limits: AdapterLimits): void {
+  adapterLimitsRegistry.set(adapter, { maxCheckpointBytes: limits.maxCheckpointBytes, maxNodeOutputBytes: limits.maxNodeOutputBytes });
+}
+
+export function getAdapterLimits(adapter: WorkflowCheckpointAdapter): AdapterLimits | undefined {
+  return adapterLimitsRegistry.get(adapter);
 }
 
 export function serializePart<T>(value: T): SerializedPart<T> | undefined {
@@ -186,6 +202,7 @@ export function measureEnvelopeBytes(value: WorkflowCheckpointValue, cached: Env
     workflowId: value.workflowId,
     runId: value.runId,
     definitionHash: value.definitionHash,
+    revision: value.revision,
     status: value.status,
     readyNodeIds: value.readyNodeIds,
     completedNodeIds: 0,
@@ -203,6 +220,8 @@ export function measureEnvelopeBytes(value: WorkflowCheckpointValue, cached: Env
     lineage: value.lineage,
     metadata: cached.metadataBytes !== undefined ? 0 : undefined,
     ...(value.execution !== undefined ? { execution: value.execution } : {}),
+    ...(value.completions !== undefined ? { completions: value.completions } : {}),
+    ...(value.compensation !== undefined ? { compensation: value.compensation } : {}),
   };
   return measureJsonBytes(skeleton) + delta;
 }
@@ -256,7 +275,7 @@ export function prepareCheckpointRecord(
   },
 ): WorkflowCheckpointRecord {
   throwIfAborted(input.signal);
-  if (input.value.schemaVersion < 1 || input.value.schemaVersion > WORKFLOW_CHECKPOINT_SCHEMA_VERSION) {
+  if (input.value.schemaVersion < 1 || input.value.schemaVersion > WORKFLOW_CHECKPOINT_MAX_SCHEMA_VERSION) {
     throw new WorkflowCheckpointError(`Unsupported checkpoint schemaVersion ${input.value.schemaVersion}`);
   }
 
@@ -516,6 +535,7 @@ function prepareCachedWithRedactor(
     workflowId: redactValue(value.workflowId, redactor),
     runId: redactValue(value.runId, redactor),
     definitionHash: redactValue(value.definitionHash, redactor),
+    revision: value.revision,
     status: value.status,
     readyNodeIds: redactValue(value.readyNodeIds, redactor),
     completedNodeIds,
@@ -533,6 +553,8 @@ function prepareCachedWithRedactor(
     lineage: redactValue(value.lineage, redactor),
     metadata: cache.metadataPart?.value,
     ...(value.execution !== undefined ? { execution: redactValue(value.execution, redactor) } : {}),
+    ...(value.completions !== undefined ? { completions: redactValue(value.completions, redactor) } : {}),
+    ...(value.compensation !== undefined ? { compensation: redactValue(value.compensation, redactor) } : {}),
   };
 
   const totalBytes = measureEnvelopeBytes(redactedValue, {
@@ -582,6 +604,7 @@ function redactNodeForAdapter(node: WorkflowNodeCheckpoint, redactor: SecretReda
     ...(node.visitStart !== undefined ? { visitStart: node.visitStart } : {}),
     lastOutput: node.lastOutput,
     iterations: node.iterations,
+    ...(node.items ? { items: node.items } : {}),
   };
 }
 
@@ -625,6 +648,7 @@ function measureRedactedNodeBytes(node: WorkflowNodeCheckpoint, parts: Checkpoin
     ...(node.visitStart !== undefined ? { visitStart: node.visitStart } : {}),
     lastOutput: matchedLast ? 0 : node.lastOutput,
     iterations: iterMatched ? 0 : node.iterations,
+    ...(node.items ? { items: node.items } : {}),
   };
   return measureJsonBytes(skeleton) + delta;
 }
@@ -656,14 +680,35 @@ export function parseCheckpointValue(raw: unknown, maxNodeOutputBytes = DEFAULT_
     throw new WorkflowCheckpointError("Checkpoint value has no readyNodeIds array");
   }
   if (value.schemaVersion !== undefined) {
-    if (value.schemaVersion < 1 || value.schemaVersion > WORKFLOW_CHECKPOINT_SCHEMA_VERSION) {
+    if (value.schemaVersion < 1 || value.schemaVersion > WORKFLOW_CHECKPOINT_MAX_SCHEMA_VERSION) {
       throw new WorkflowCheckpointError(`Unsupported checkpoint schemaVersion ${value.schemaVersion}`);
     }
   }
+  if (value.revision !== undefined && typeof value.revision !== "string") {
+    throw new WorkflowCheckpointError("Checkpoint value has a malformed revision");
+  }
+  if (!hasCompensationShape(value)) throw new WorkflowCheckpointError("Checkpoint value has malformed compensation records");
   for (const node of Object.values(value.nodes)) {
     validateLoopCheckpointFields(node, maxNodeOutputBytes);
   }
   return value;
+}
+
+/** A record read wrongly here would undo a step twice, or run the nodes of a run that was undone. */
+function hasCompensationShape(value: WorkflowCheckpointValue): boolean {
+  const { completions, compensation } = value;
+  const entries =
+    completions === undefined ||
+    (Array.isArray(completions) &&
+      completions.every(
+        (entry) =>
+          typeof entry?.nodeId === "string" &&
+          Number.isSafeInteger(entry.iteration) &&
+          entry.iteration >= 0 &&
+          (entry.compensated === undefined || entry.compensated === true),
+      ));
+  if (!entries || compensation === undefined) return entries;
+  return typeof compensation?.done === "boolean" && ["failed", "denied", "cancelled"].includes(compensation.cause);
 }
 
 function validateLoopCheckpointFields(node: WorkflowNodeCheckpoint, maxNodeOutputBytes: number): void {
@@ -677,6 +722,7 @@ function validateLoopCheckpointFields(node: WorkflowNodeCheckpoint, maxNodeOutpu
   if (node.visitStart !== undefined && node.visitStart > (node.iteration ?? 0)) {
     throw new WorkflowCheckpointError(`Node ${node.nodeId} loop visitStart exceeds its iteration count`);
   }
+  validateItemRecords(node, maxNodeOutputBytes);
   if (node.iterations === undefined) return;
   // The record count follows the node's own `maxIterations`; the checkpoint as a whole is bounded by `maxCheckpointBytes`.
   if (!Array.isArray(node.iterations)) {
@@ -705,4 +751,31 @@ function validateLoopCheckpointFields(node: WorkflowNodeCheckpoint, maxNodeOutpu
   if (node.iteration === undefined || first < 0) {
     throw new WorkflowCheckpointError(`Node ${node.nodeId} loop iteration count does not match its records`);
   }
+}
+
+function validateItemRecords(node: WorkflowNodeCheckpoint, maxNodeOutputBytes: number): void {
+  if (node.items === undefined) return;
+  if (!Array.isArray(node.items)) throw new WorkflowCheckpointError(`Node ${node.nodeId} has malformed item records`);
+  let previous = -1;
+  for (const item of node.items as readonly WorkflowNodeItemRecord[]) {
+    if (!item || typeof item !== "object" || !Number.isSafeInteger(item.index) || item.index <= previous || !hasItemRecordShape(item)) {
+      throw new WorkflowCheckpointError(`Node ${node.nodeId} has a malformed item record`);
+    }
+    previous = item.index;
+    if (item.output !== undefined) {
+      assertWithinBytes(item.output, maxNodeOutputBytes, `Node ${node.nodeId} item ${item.index} output`);
+    }
+  }
+}
+
+function hasItemRecordShape(item: WorkflowNodeItemRecord): boolean {
+  const optionalString = (value: unknown) => value === undefined || typeof value === "string";
+  if (item.status === "failed" ? typeof item.error?.message !== "string" : item.status !== "succeeded" && item.status !== "running") {
+    return false;
+  }
+  return (
+    optionalString(item.key) &&
+    optionalString(item.sessionId) &&
+    (item.worktree === undefined || (typeof item.worktree?.path === "string" && typeof item.worktree.branch === "string"))
+  );
 }

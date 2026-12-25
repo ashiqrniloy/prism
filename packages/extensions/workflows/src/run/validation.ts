@@ -1,6 +1,7 @@
 /** validation (0.2.5 plan 025 Task 1 split). Moved verbatim from run.ts; public surface unchanged behind the barrel. */
 
 import type { JsonObject } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
 import { serializePart } from "../checkpoint-core.js";
 import { WorkflowCheckpointError, WorkflowRuntimeError } from "../errors.js";
 import { DEFAULT_MAX_STATE_BYTES, DEFAULT_MAX_STATE_HISTORY } from "../limits.js";
@@ -42,9 +43,13 @@ export async function validateState(state: SchedulerState, options: RunWorkflowO
   }
 }
 
-async function awaitSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+/** The promise, or the signal's reason if that comes first. The promise itself is not stopped. */
+export async function awaitSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
-  if (signal.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
+  if (signal.aborted) {
+    promise.catch(ignore("the abort is reported instead"));
+    throw signal.reason ?? new DOMException("Aborted", "AbortError");
+  }
   return new Promise<T>((resolve, reject) => {
     const abort = () => reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
     signal.addEventListener("abort", abort, { once: true });
@@ -93,7 +98,7 @@ async function commitWorkflowState(
 ): Promise<Readonly<JsonObject>> {
   let result: JsonObject = state.state;
   const update = state.stateChain
-    .catch(() => undefined)
+    .catch(ignore("an earlier state update rejected its own caller; this update still runs"))
     .then(async () => {
       const next = compute(state.state);
       const redacted = redactValue(next, options.redactor);
@@ -107,7 +112,7 @@ async function commitWorkflowState(
       evictStateHistory(state);
       result = cloneState(redacted);
     });
-  state.stateChain = update.catch(() => undefined);
+  state.stateChain = update.catch(ignore("the caller awaits the update itself; this tail only keeps the chain alive"));
   await update;
   return result;
 }

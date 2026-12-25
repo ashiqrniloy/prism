@@ -1,5 +1,6 @@
 import type { KeyObject } from "node:crypto";
 import { createHash, createPublicKey, verify as verifySignature } from "node:crypto";
+import { errorMessage } from "@arnilo/prism/util";
 import { canonicalJson } from "./canonical.js";
 import { PolicyError } from "./errors.js";
 
@@ -665,10 +666,6 @@ export function createAuditExporter(options: AuditExporterOptions): AuditExporte
       });
     },
   };
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 export interface VerifyAuditBatchInput {

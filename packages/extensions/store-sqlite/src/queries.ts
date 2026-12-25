@@ -13,6 +13,8 @@ import {
 } from "@arnilo/prism";
 import {
   agentEventQuery,
+  type ContentTable,
+  contentPage,
   migrationQuery,
   type PageSql,
   retentionPolicyQuery,
@@ -54,8 +56,10 @@ export type SqliteQueries = Pick<
 >;
 
 export function createSqliteQueries(ctx: SqliteStoreContext): SqliteQueries {
-  const { db, tables, maxPageSize } = ctx;
+  const { db, tables, maxPageSize, codec } = ctx;
   const readPage = <T>(page: PageSql, mapRow: (row: Record<string, unknown>) => T) => readPageOn(ctx.driver, page, mapRow);
+  const readContent = <T>(table: ContentTable, page: PageSql, mapRow: (row: Record<string, unknown>) => T) =>
+    readContentPageOn(ctx, table, page, mapRow);
   return {
     async querySessions(query: SessionQuery): Promise<PersistencePage<ReturnType<typeof rowToSessionRecord>>> {
       return readPage(sessionRecordQuery(sqliteDialect, tables, query, maxPageSize), rowToSessionRecord);
@@ -64,21 +68,20 @@ export function createSqliteQueries(ctx: SqliteStoreContext): SqliteQueries {
     async queryEntries(query: SessionEntryQuery): Promise<PersistencePage<SessionEntry>> {
       // Entry pages vary their text with the filter, so they are prepared per call rather than cached by `db.query`.
       const page = sessionEntryQuery(sqliteDialect, tables, query, maxPageSize);
-      return toKeysetPage(page, db.prepare(page.sql).all(...page.params) as Record<string, unknown>[], (row) =>
-        rowToSessionEntry(row as unknown as SessionEntryRow),
-      );
+      const rows = db.prepare(page.sql).all(...page.params) as SessionEntryRow[];
+      return contentPage(codec, "prism_session_entries", page, rows, rowToSessionEntry);
     },
 
     async queryRuns(query: RunQuery): Promise<PersistencePage<RunRecord>> {
-      return readPage(runQuery(sqliteDialect, tables, query, maxPageSize), mapRunRow);
+      return readContent("prism_runs", runQuery(sqliteDialect, tables, query, maxPageSize), mapRunRow);
     },
 
     async queryEvents(query: AgentEventQuery): Promise<PersistencePage<ReturnType<typeof rowToAgentEventRecord>>> {
-      return readPage(agentEventQuery(sqliteDialect, tables, query, maxPageSize), mapEventRow);
+      return readContent("prism_agent_events", agentEventQuery(sqliteDialect, tables, query, maxPageSize), mapEventRow);
     },
 
     async queryToolCalls(query: ToolCallQuery): Promise<PersistencePage<ReturnType<typeof rowToToolCallRecord>>> {
-      return readPage(toolCallQuery(sqliteDialect, tables, query, maxPageSize), mapToolCallRow);
+      return readContent("prism_tool_calls", toolCallQuery(sqliteDialect, tables, query, maxPageSize), mapToolCallRow);
     },
 
     async queryUsage(query: UsageQuery): Promise<PersistencePage<ReturnType<typeof rowToUsageRecord>>> {
@@ -102,6 +105,16 @@ export async function readPageOn<T>(
   mapRow: (row: Record<string, unknown>) => T,
 ): Promise<PersistencePage<T>> {
   return toKeysetPage(page, await driver.all(page.sql, page.params), mapRow);
+}
+
+/** {@link readPageOn} for a table with encrypted columns. */
+export async function readContentPageOn<T>(
+  { driver, codec }: Pick<SqliteStoreContext, "driver" | "codec">,
+  table: ContentTable,
+  page: PageSql,
+  mapRow: (row: Record<string, unknown>) => T,
+): Promise<PersistencePage<T>> {
+  return contentPage(codec, table, page, await driver.all(page.sql, page.params), mapRow);
 }
 
 const mapRunRow = (row: Record<string, unknown>) => rowToRunRecord(row as never);

@@ -1,3 +1,5 @@
+import type { WorkflowCompensationResult } from "./types.js";
+
 export class WorkflowDefinitionError extends Error {
   readonly code = "ERR_PRISM_WORKFLOW_DEFINITION";
   constructor(message: string) {
@@ -8,6 +10,8 @@ export class WorkflowDefinitionError extends Error {
 
 export class WorkflowRuntimeError extends Error {
   readonly code: string | number;
+  /** Which completed steps were undone, when the run that failed had steps with `compensate`. */
+  declare readonly compensation?: WorkflowCompensationResult;
   constructor(message: string, code: string | number = "ERR_PRISM_WORKFLOW_RUNTIME") {
     super(message);
     this.name = "WorkflowRuntimeError";
@@ -58,6 +62,16 @@ export class WorkflowAbortError extends Error {
   }
 }
 
+export const WORKFLOW_CANCELLED_CODE = "ERR_PRISM_WORKFLOW_CANCELLED";
+
+/** The `ctx.signal` reason of a node whose run `cancelWorkflow` ended. The run itself returns status `cancelled`. */
+export class WorkflowCancelledError extends WorkflowRuntimeError {
+  constructor(message = "Workflow cancelled") {
+    super(message, WORKFLOW_CANCELLED_CODE);
+    this.name = "WorkflowCancelledError";
+  }
+}
+
 export const WORKFLOW_SIBLING_FAILED_CODE = "ERR_PRISM_WORKFLOW_SIBLING_FAILED";
 export const WORKFLOW_NODE_TIMEOUT_CODE = "ERR_PRISM_WORKFLOW_NODE_TIMEOUT";
 
@@ -69,10 +83,12 @@ export function nodeTimeoutError(nodeId: string, timeoutMs: number): WorkflowRun
   return new WorkflowRuntimeError(`node ${nodeId} timed out after ${timeoutMs} ms`, WORKFLOW_NODE_TIMEOUT_CODE);
 }
 
-export function isSiblingFailedError(error: unknown): error is WorkflowRuntimeError {
-  return error instanceof WorkflowRuntimeError && error.code === WORKFLOW_SIBLING_FAILED_CODE;
+export const WORKFLOW_SUSPEND_TIMEOUT_CODE = "ERR_PRISM_WORKFLOW_SUSPEND_TIMEOUT";
+
+export function suspendTimeoutError(nodeId: string): WorkflowRuntimeError {
+  return new WorkflowRuntimeError(`Suspension "${nodeId}" passed its deadline without an answer`, WORKFLOW_SUSPEND_TIMEOUT_CODE);
 }
 
-export function isNodeTimeoutError(error: unknown): error is WorkflowRuntimeError {
-  return error instanceof WorkflowRuntimeError && error.code === WORKFLOW_NODE_TIMEOUT_CODE;
+export function isSiblingFailedError(error: unknown): error is WorkflowRuntimeError {
+  return error instanceof WorkflowRuntimeError && error.code === WORKFLOW_SIBLING_FAILED_CODE;
 }

@@ -1,8 +1,16 @@
 import type { Database } from "bun:sqlite";
 import type { OwnershipScope } from "@arnilo/prism";
-
-/** What one {@link deleteSqliteSession} call did; `"held"` and `"missing"` wrote nothing. */
-type SqliteSessionDeleteOutcome = "deleted" | "missing" | "held";
+import {
+  heldSessionsSql,
+  rowToSessionState,
+  type SqlSessionDeleteOutcome,
+  type StoredSessionState,
+  sameSessionState,
+  sessionRunsSql,
+  sessionStateSql,
+  sqliteDialect,
+} from "@arnilo/prism-extensions/store-codecs";
+import { SQLITE_TABLES } from "./store-context.js";
 
 /**
  * The one session delete both `deleteSession` and `applyRetention` use (plan 241 Task 8), in one
@@ -12,26 +20,38 @@ type SqliteSessionDeleteOutcome = "deleted" | "missing" | "held";
  *    `"missing"`, and nothing tells the caller whether it exists; retention discovery skips it, since its
  *    ids are already owner-column-scoped and an entry-less session must still expire;
  * 2. the hold check by resource alone, with no owner filter, so a hold placed under any scope blocks the
- *    delete (`"held"`; `deleteSession` turns it into `ERR_PRISM_SESSION_HELD`, retention into `skippedHeld`);
- * 3. the row deletes.
+ *    delete, whether it is on the session or on a row the delete would remove
+ *    (`"held"`; `deleteSession` turns it into `ERR_PRISM_SESSION_HELD`, retention into `skippedHeld`);
+ * 3. with `expected`, the session's state as retention saw it: any difference is `"changed"`, and the session
+ *    stays for the next retention call;
+ * 4. the row deletes.
  */
 export function deleteSqliteSession(
   db: Database,
   sessionId: string,
-  options: { readonly scope?: OwnershipScope; readonly checkScope?: boolean } = {},
-): SqliteSessionDeleteOutcome {
+  options: { readonly scope?: OwnershipScope; readonly checkScope?: boolean; readonly expected?: StoredSessionState } = {},
+): SqlSessionDeleteOutcome {
   return db
-    .transaction((): SqliteSessionDeleteOutcome => {
+    .transaction((): SqlSessionDeleteOutcome => {
       if (options.checkScope !== false && !sqliteSessionInScope(db, sessionId, options.scope)) return "missing";
       if (sqliteSessionHeld(db, sessionId)) return "held";
+      if (options.expected) {
+        const row = db.query(SESSION_STATE_SQL).get(sessionId) as Record<string, unknown> | null;
+        if (!row) return "missing";
+        const runs = () => db.query(SESSION_RUNS_SQL).all(sessionId);
+        if (!sameSessionState(options.expected, rowToSessionState(row), runs)) return "changed";
+      }
       return deleteSqliteSessionRows(db, sessionId) ? "deleted" : "missing";
     })
     .immediate();
 }
 
-/** Any hold on the session, whatever scope placed it (index `prism_legal_holds_resource_idx`, migration 014). */
+const SESSION_STATE_SQL = sessionStateSql(SQLITE_TABLES, "?1");
+const SESSION_RUNS_SQL = sessionRunsSql(SQLITE_TABLES, "?1");
+const HELD_SESSION_SQL = `${heldSessionsSql(sqliteDialect, SQLITE_TABLES, "?1")} LIMIT 1`;
+
 function sqliteSessionHeld(db: Database, sessionId: string): boolean {
-  return Boolean(db.query("SELECT 1 FROM prism_legal_holds WHERE resource_kind = 'session' AND resource_id = ? LIMIT 1").get(sessionId));
+  return Boolean(db.query(HELD_SESSION_SQL).get(sessionId));
 }
 
 const OWNER_COLUMNS = [
@@ -69,7 +89,7 @@ function sqliteSessionInScope(db: Database, sessionId: string, scope: OwnershipS
 /**
  * Child rows first, inside {@link deleteSqliteSession}'s transaction: the session's entries (and their FTS
  * rows and idempotency keys), runs (feedback cascades from `prism_runs` by foreign key), events,
- * tool calls, usage, and finally the session record; answers whether that record existed. The ownership
+ * tool calls, stored tool results, usage, and finally the session record; answers whether that record existed. The ownership
  * and hold decisions happen before this runs, never inside it.
  */
 function deleteSqliteSessionRows(db: Database, sessionId: string): boolean {
@@ -83,6 +103,8 @@ function deleteSqliteSessionRows(db: Database, sessionId: string): boolean {
     "DELETE FROM prism_agent_events WHERE session_id = ?",
     "DELETE FROM prism_agent_event_streams WHERE session_id = ?",
     "DELETE FROM prism_tool_calls WHERE session_id = ?",
+    // Also a cascade, but SQLite runs one only where `foreign_keys` is on, and a host can pass its own connection.
+    "DELETE FROM prism_tool_results WHERE session_id = ?",
     "DELETE FROM prism_usage WHERE session_id = ?",
     "DELETE FROM prism_evaluations WHERE session_id = ? OR run_id IN (SELECT id FROM prism_runs WHERE session_id = ?1)",
     "DELETE FROM prism_runs WHERE session_id = ?",

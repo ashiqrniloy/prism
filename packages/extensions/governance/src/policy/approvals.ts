@@ -20,6 +20,7 @@ export const APPROVAL_HARD_LIMITS = Object.freeze({
   maxReasonBytes: 1024,
   maxAuditRefBytes: 512,
   maxPolicyRevisionBytes: 128,
+  maxSubjectIdBytes: 512,
   maxRequirementJsonBytes: 64 * 1024,
   maxActorJsonBytes: 16 * 1024,
   maxDecisionJsonBytes: 256 * 1024,
@@ -30,9 +31,16 @@ export interface ApprovalAction {
   readonly digest: string;
 }
 
+/** The tool call a request is about. Call ids are unique within a session's branch only, so the run is part of it. */
+export interface ApprovalSubject {
+  readonly sessionId: string;
+  readonly runId: string;
+  readonly callId: string;
+}
+
 export interface ApprovalRequirement {
   readonly role: string;
-  /** Distinct verified principals that must approve through this role. */
+  /** Different people who must approve through this role. Several principals of one user are one person. */
   readonly quorum: number;
 }
 
@@ -73,6 +81,8 @@ export interface ApprovalRequest {
   readonly id: string;
   readonly tenantId: string;
   readonly requester: PolicyActorRef;
+  /** The held tool call. A store must return it unchanged, because a request is found again by it. */
+  readonly subject?: ApprovalSubject;
   readonly action: ApprovalAction;
   readonly requirements: readonly ApprovalRequirement[];
   readonly separateFromRequester: boolean;
@@ -96,6 +106,8 @@ export interface ApprovalRecord extends ApprovalRequest {
 export interface ApprovalCreateInput {
   readonly tenantId: string;
   readonly requester: AgentIdentity;
+  /** The tool call the request is about, when there is one. */
+  readonly subject?: ApprovalSubject;
   readonly action: ApprovalAction;
   readonly requirements: readonly ApprovalRequirement[];
   readonly separateFromRequester: boolean;
@@ -150,6 +162,10 @@ export interface ApprovalGetInput {
 export interface ApprovalQuery {
   readonly tenantId: string;
   readonly status?: ApprovalStatus;
+  /** Only requests whose `subject` has this session, run, or call id. */
+  readonly sessionId?: string;
+  readonly runId?: string;
+  readonly callId?: string;
   readonly cursor?: string;
   readonly limit?: number;
   readonly order?: "asc" | "desc";
@@ -176,21 +192,37 @@ export interface ApprovalStore {
   query(query: ApprovalQuery): Promise<PersistencePage<ApprovalRecord>>;
 }
 
+/** The user an actor acts for: its own, or the sponsor of an agent without one. A person's sponsor is somebody else. */
+function userOf(actor: PolicyActorRef): string | undefined {
+  return actor.userId ?? (actor.principalKind === "user" ? undefined : actor.sponsorId);
+}
+
+/** The ids that say which person acts: the principal, the user it acts for, and the principal that delegated to it. */
+function personIds(actor: PolicyActorRef): readonly string[] {
+  return [actor.principalId, userOf(actor), actor.delegatedFromId].filter((id) => id !== undefined);
+}
+
+function isSamePerson(left: PolicyActorRef, right: PolicyActorRef): boolean {
+  const ids = personIds(right);
+  return personIds(left).some((id) => ids.includes(id));
+}
+
+/** How many different people approved in `role`. */
+export function countApprovers(decisions: readonly ApprovalDecision[], role: string): number {
+  const people: PolicyActorRef[] = [];
+  for (const { actor, decision, role: votedRole } of decisions) {
+    if (decision === "approve" && votedRole === role && !people.some((other) => isSamePerson(other, actor))) people.push(actor);
+  }
+  return people.length;
+}
+
 /** Pure quorum evaluation. A rejection is a terminal veto; approval needs every requirement's quorum. */
 export function evaluateApproval(
   requirements: readonly ApprovalRequirement[],
   decisions: readonly ApprovalDecision[],
 ): "pending" | "approved" | "rejected" {
   if (decisions.some((decision) => decision.decision === "reject")) return "rejected";
-  for (const requirement of requirements) {
-    const approvers = new Set(
-      decisions
-        .filter((decision) => decision.decision === "approve" && decision.role === requirement.role)
-        .map((decision) => decision.actor.principalId),
-    );
-    if (approvers.size < requirement.quorum) return "pending";
-  }
-  return "approved";
+  return requirements.every(({ role, quorum }) => countApprovers(decisions, role) >= quorum) ? "approved" : "pending";
 }
 
 export interface ApprovalTransitionContext {
@@ -210,6 +242,7 @@ export function prepareApprovalCreate(input: ApprovalCreateInput, context: Appro
   const tenantId = text(input.tenantId, "approval tenant", APPROVAL_HARD_LIMITS.maxTenantBytes);
   assertIdentityActive(input.requester, { expectedTenantId: tenantId, now: context.now });
   const requester = actorRef(input.requester);
+  const subject = input.subject === undefined ? undefined : normalizeSubject(input.subject);
   const action = normalizeAction(input.action);
   const requirements = normalizeRequirements(input.requirements);
   const separateFromRequester = input.separateFromRequester === true;
@@ -228,6 +261,7 @@ export function prepareApprovalCreate(input: ApprovalCreateInput, context: Appro
       id: text(id, "approval id", APPROVAL_HARD_LIMITS.maxIdBytes),
       tenantId,
       requester,
+      ...(subject === undefined ? {} : { subject }),
       action,
       requirements,
       separateFromRequester,
@@ -269,9 +303,8 @@ export async function prepareApprovalDecision(
     requireNotRequester(current, input.actor, context.now);
   }
   const grant = await resolveRoleGrant(current, input, context);
-  const existing = current.decisions.find(
-    (decision) => decision.actor.principalId === grantActor(input.actor, current, context.now).principalId && decision.role === input.role,
-  );
+  const actor = grantActor(input.actor, current, context.now);
+  const existing = current.decisions.find((decision) => decision.role === input.role && isSamePerson(decision.actor, actor));
   if (existing) {
     if (existing.decision !== decisionValue) {
       throw new PolicyError("an actor decision cannot be changed", "ERR_PRISM_POLICY_APPROVAL");
@@ -286,7 +319,7 @@ export async function prepareApprovalDecision(
   }
   const decision: ApprovalDecision = Object.freeze({
     id: randomUUID(),
-    actor: grantActor(input.actor, current, context.now),
+    actor,
     role: input.role,
     decision: decisionValue,
     grant: Object.freeze({ ...grant }),
@@ -395,7 +428,7 @@ function normalizeDelegationChain(
   actor: AgentIdentity,
 ): readonly PolicyActorRef[] {
   if (!chain?.length) return Object.freeze([]);
-  if (current.separateFromRequester && chain.some((ref) => ref.principalId === current.requester.principalId)) {
+  if (current.separateFromRequester && chain.some((ref) => actsForRequester(current.requester, ref))) {
     throw new PolicyError("delegated authority cannot derive from the requester", "ERR_PRISM_POLICY_AUTHORITY");
   }
   if (chain.length > current.delegationMaxDepth) {
@@ -424,9 +457,25 @@ function requirePending(current: ApprovalRecord, now: number): void {
   }
 }
 
+/**
+ * Whether `actor` is someone the request was made for (the requesting principal, its user, its sponsor, or the
+ * principal that delegated to it), or acts for one of them. Two people may share a sponsor, so a shared sponsor
+ * counts only for an agent that has no user of its own.
+ */
+function actsForRequester(requester: PolicyActorRef, actor: PolicyActorRef): boolean {
+  const own = [requester.principalId, requester.userId, requester.delegatedFromId];
+  if (personIds(actor).some((id) => own.includes(id) || id === requester.sponsorId)) return true;
+  return actor.sponsorId !== undefined && own.includes(actor.sponsorId);
+}
+
+/** `actsForRequester` for a verified identity. */
+export function isRequester(request: Pick<ApprovalRequest, "requester">, identity: AgentIdentity): boolean {
+  return actsForRequester(request.requester, refOf(identity));
+}
+
 function requireNotRequester(current: ApprovalRecord, actor: AgentIdentity, now: number): void {
   assertIdentityActive(actor, { expectedTenantId: current.tenantId, now });
-  if (actor.principal?.id === current.requester.principalId) {
+  if (isRequester(current, actor)) {
     throw new PolicyError("separation of duties denies the requester", "ERR_PRISM_POLICY_AUTHORITY");
   }
 }
@@ -456,7 +505,17 @@ function normalizeAction(action: ApprovalAction | undefined): ApprovalAction {
   });
 }
 
-function normalizeRequirements(requirements: readonly ApprovalRequirement[] | undefined): readonly ApprovalRequirement[] {
+function normalizeSubject(subject: ApprovalSubject): ApprovalSubject {
+  const id = (value: unknown, label: string) => text(value, `approval subject ${label}`, APPROVAL_HARD_LIMITS.maxSubjectIdBytes);
+  return Object.freeze({
+    sessionId: id(subject?.sessionId, "session"),
+    runId: id(subject?.runId, "run"),
+    callId: id(subject?.callId, "call"),
+  });
+}
+
+/** Validated, frozen requirements: at least one, each role once, and a quorum of 1 to 100. */
+export function normalizeRequirements(requirements: readonly ApprovalRequirement[] | undefined): readonly ApprovalRequirement[] {
   if (!Array.isArray(requirements) || requirements.length < 1) {
     throw new PolicyError("approval requirements required", "ERR_PRISM_POLICY_VALIDATION");
   }
@@ -485,15 +544,24 @@ function normalizeActorRef(ref: PolicyActorRef | undefined, tenantId: string): P
   return objectActorRef(ref);
 }
 
-function actorRef(identity: AgentIdentity): PolicyActorRef {
-  return Object.freeze({
+/** Who a verified identity is, to compare. It is not bounded: an identity may have a longer id than a record can hold. */
+function refOf(identity: AgentIdentity): PolicyActorRef {
+  return {
     tenantId: identity.tenantId,
     ...(identity.accountId === undefined ? {} : { accountId: identity.accountId }),
     ...(identity.userId === undefined ? {} : { userId: identity.userId }),
-    principalId: text(identity.principal?.id, "approval principal", APPROVAL_HARD_LIMITS.maxIdBytes),
-    principalKind: text(identity.principal?.kind, "approval principal kind", APPROVAL_HARD_LIMITS.maxIdBytes),
+    principalId: identity.principal.id,
+    principalKind: identity.principal.kind,
     ...(identity.sponsor ? { sponsorId: identity.sponsor.id } : {}),
-  });
+    ...(identity.delegatedFrom ? { delegatedFromId: identity.delegatedFrom.id } : {}),
+  };
+}
+
+/** `refOf`, with the bounds of a record. */
+function actorRef(identity: AgentIdentity): PolicyActorRef {
+  text(identity.principal?.id, "approval principal", APPROVAL_HARD_LIMITS.maxIdBytes);
+  text(identity.principal?.kind, "approval principal kind", APPROVAL_HARD_LIMITS.maxIdBytes);
+  return Object.freeze(refOf(identity));
 }
 
 function objectActorRef(ref: PolicyActorRef): PolicyActorRef {
@@ -508,6 +576,9 @@ function objectActorRef(ref: PolicyActorRef): PolicyActorRef {
     ...(ref.sponsorId === undefined
       ? {}
       : { sponsorId: text(ref.sponsorId, "approval principal sponsor", APPROVAL_HARD_LIMITS.maxIdBytes) }),
+    ...(ref.delegatedFromId === undefined
+      ? {}
+      : { delegatedFromId: text(ref.delegatedFromId, "approval principal delegator", APPROVAL_HARD_LIMITS.maxIdBytes) }),
   });
 }
 
@@ -629,7 +700,14 @@ export function createMemoryApprovalStore(options: MemoryApprovalStoreOptions): 
       const limit = pageLimit(query.limit);
       const order = query.order === "desc" ? -1 : 1;
       const sorted = [...records.values()]
-        .filter((record) => record.tenantId === tenantId && (query.status === undefined || record.status === query.status))
+        .filter(
+          (record) =>
+            record.tenantId === tenantId &&
+            (query.status === undefined || record.status === query.status) &&
+            (query.sessionId === undefined || record.subject?.sessionId === query.sessionId) &&
+            (query.runId === undefined || record.subject?.runId === query.runId) &&
+            (query.callId === undefined || record.subject?.callId === query.callId),
+        )
         .sort((left, right) => order * (left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id)));
       const start = query.cursor ? sorted.findIndex((record) => record.id === query.cursor) + 1 : 0;
       if (query.cursor && start === 0) throw new PolicyError("Unknown approval cursor", "ERR_PRISM_POLICY_APPROVAL");

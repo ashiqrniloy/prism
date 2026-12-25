@@ -223,8 +223,10 @@ describe("governance OPA endpoint (plan 259 Task 2)", () => {
         const records = await run.records();
         assert.equal(records.length, 2, "the hit is still recorded");
         const hits = records.filter((record) => (record.evidenceRefs as string[]).includes("opa_cache:hit"));
+        const [hit] = hits;
         assert.equal(hits.length, 1);
-        assert.ok((hits[0]?.evidenceRefs as string[]).some((ref) => ref.startsWith("tool_call:")));
+        assert.ok(hit);
+        assert.ok((hit.evidenceRefs as string[]).some((ref) => ref.startsWith("tool_call:")));
       },
       { outcome: "allow", expiresAt },
     );

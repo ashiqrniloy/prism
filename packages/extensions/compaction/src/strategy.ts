@@ -12,13 +12,13 @@ import {
   resolveInputCap,
 } from "@arnilo/prism";
 import { applyDefaultProviderRequestOptions } from "@arnilo/prism/provider-kit";
+import { clipUtf8 } from "@arnilo/prism/util";
 import { chunkCompactionEntries } from "./chunk.js";
 import {
   DEFAULT_MAX_CHUNKS,
   DEFAULT_MAX_SUMMARY_ERROR_BYTES,
   DEFAULT_MAX_SUMMARY_TOKENS,
   DEFAULT_RESERVE_TOKENS,
-  truncateUtf8,
   validateCompactionLimit,
 } from "./limits.js";
 import { type LlmCompactionPreparation, type PrepareLlmCompactionOptions, prepareLlmCompaction } from "./prepare.js";
@@ -361,7 +361,7 @@ function safeError(error: unknown, secrets: readonly (string | undefined)[], max
       : error && typeof error === "object" && "message" in error && typeof error.message === "string"
         ? error.message
         : "Provider failed";
-  return truncateUtf8(redactSecrets(message, secrets), maxBytes) || "Provider failed";
+  return clipUtf8(redactSecrets(message, secrets), maxBytes) || "Provider failed";
 }
 
 /** The reason one `compaction.fallback` event carries: redacted and bounded, never the raw error. */

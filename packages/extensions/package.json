@@ -14,6 +14,7 @@
     "./observability": "./observability/src/index.ts",
     "./workflows": "./workflows/src/index.ts",
     "./workflows/testing": "./workflows/src/testing.ts",
+    "./schedules": "./schedules/src/index.ts",
     "./approval": "./approval/src/index.ts",
     "./governance": "./governance/src/index.ts",
     "./guardrail-packs": "./guardrail-packs/src/index.ts",
@@ -53,6 +54,9 @@
     "workflows/src",
     "!workflows/src/**/__tests__",
     "workflows/README.md",
+    "schedules/src",
+    "!schedules/src/**/__tests__",
+    "schedules/README.md",
     "approval/src",
     "!approval/src/**/__tests__",
     "approval/README.md",
@@ -92,7 +96,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "bun ../../scripts/with-build-lock.mjs --shared bun test --parallel=4 --timeout=0 context-engineering/src context-files/src keyring/src advisor/src delegate/src hooks-json/src mcp/src observability/src workflows/src approval/src governance/src guardrail-packs/src model-router/src store-codecs/src store-jsonl/src store-postgres/src store-sqlite/src compaction/src",
+    "test": "bun ../../scripts/with-build-lock.mjs --shared bun test --parallel=4 --timeout=0 context-engineering/src context-files/src keyring/src advisor/src delegate/src hooks-json/src mcp/src observability/src workflows/src schedules/src approval/src governance/src guardrail-packs/src model-router/src store-codecs/src store-jsonl/src store-postgres/src store-sqlite/src compaction/src",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:postgres": "bun ../../scripts/require-postgres-url.mjs && bun ../../scripts/with-build-lock.mjs --shared bun test --parallel=4 --timeout=0 store-postgres/src",
     "pack:dry-run": "bun pm pack --dry-run"
@@ -100,17 +104,31 @@
   "peerDependencies": {
     "@arnilo/prism": "^0.15.0",
     "@napi-rs/keyring": "^2.0.0",
+    "@aws-sdk/client-secrets-manager": "^3.714.0",
+    "google-auth-library": ">=10.0.0 <12.0.0",
     "@modelcontextprotocol/client": "^2.3.0",
     "zod": "^4.6.6",
     "@opentelemetry/api": "^1.9.0",
-    "pg": "^8.23.0"
+    "@opentelemetry/sdk-trace": "^3.2.0",
+    "@opentelemetry/sdk-metrics": "^3.2.0",
+    "@opentelemetry/resources": "^3.2.0",
+    "@opentelemetry/otlp-exporter-base": "0.303.0",
+    "@opentelemetry/otlp-transformer": "0.303.0",
+    "pg": "^8.23.0",
+    "@cedar-policy/cedar-wasm": "^4.16.0"
   },
   "devDependencies": {
+    "@cedar-policy/cedar-wasm": "^4.16.0",
     "@types/node": "^22.20.0",
     "typescript": "^7.0.2",
     "@arnilo/prism-ai": "workspace:*",
     "@modelcontextprotocol/server": "^2.3.0",
-    "@opentelemetry/api": "1.9.0",
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/sdk-trace": "^3.2.0",
+    "@opentelemetry/sdk-metrics": "^3.2.0",
+    "@opentelemetry/resources": "^3.2.0",
+    "@opentelemetry/otlp-exporter-base": "0.303.0",
+    "@opentelemetry/otlp-transformer": "0.303.0",
     "@types/bun": "1.4.2",
     "@types/pg": "^8.23.1",
     "@napi-rs/keyring": "^2.0.0",
@@ -146,6 +164,12 @@
     "@napi-rs/keyring": {
       "optional": true
     },
+    "@aws-sdk/client-secrets-manager": {
+      "optional": true
+    },
+    "google-auth-library": {
+      "optional": true
+    },
     "@modelcontextprotocol/client": {
       "optional": true
     },
@@ -155,7 +179,25 @@
     "@opentelemetry/api": {
       "optional": true
     },
+    "@opentelemetry/sdk-trace": {
+      "optional": true
+    },
+    "@opentelemetry/sdk-metrics": {
+      "optional": true
+    },
+    "@opentelemetry/resources": {
+      "optional": true
+    },
+    "@opentelemetry/otlp-exporter-base": {
+      "optional": true
+    },
+    "@opentelemetry/otlp-transformer": {
+      "optional": true
+    },
     "pg": {
+      "optional": true
+    },
+    "@cedar-policy/cedar-wasm": {
       "optional": true
     }
   }

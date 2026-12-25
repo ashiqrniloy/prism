@@ -47,6 +47,74 @@ async function rewrite(
 }
 
 describe("a resumed superstep workflow runs only the nodes the run selected (plan 241 Task 6)", () => {
+  it("a_failed_run_resumed_twice_does_not_run_the_unselected_branch", async () => {
+    const ran: string[] = [];
+    let broken = true;
+    const wf = defineWorkflow({
+      id: "route-failed",
+      revision: "1",
+      nodes: {
+        r: routeNode({ select: () => ["work"] }),
+        work: functionNode({
+          execute: () => {
+            if (broken) throw new Error("broken");
+            return step(ran, "work", 1);
+          },
+        }),
+        ask: functionNode({ execute: (ctx) => (ctx.resume ? 1 : suspend({ reason: "review" })) }),
+        deploy: functionNode({ execute: () => step(ran, "deploy", 1) }),
+      },
+      edges: [
+        ["r", "work"],
+        ["r", "deploy"],
+        ["work", "ask"],
+      ],
+    });
+    const checkpoints = createMemoryWorkflowCheckpoints();
+    await assert.rejects(runWorkflow(wf, null, { checkpoints, runId: "r1" }), /broken/);
+    broken = false;
+    const suspended = await resumeWorkflow(wf, "r1", { checkpoints });
+    assert.equal(suspended.status, "suspended");
+    assert.deepEqual((await checkpoints.load({ workflowId: "route-failed", runId: "r1" }))?.value.readyNodeIds, []);
+    const resume = { decision: "approve" as const, expectedVersion: suspended.version };
+    assert.equal((await resumeWorkflow(wf, "r1", { checkpoints, resume })).status, "succeeded");
+    assert.deepEqual(ran, ["work"]);
+  });
+
+  it("a_node_stopped_by_a_failed_sibling_runs_again_on_resume", async () => {
+    const ran: string[] = [];
+    let broken = true;
+    const started = Promise.withResolvers<void>();
+    const wf = defineWorkflow({
+      id: "sibling",
+      revision: "1",
+      limits: { maxSupersteps: 9 },
+      nodes: {
+        a: functionNode({
+          execute: async () => {
+            if (!broken) return 1;
+            await started.promise;
+            throw new Error("broken");
+          },
+        }),
+        b: functionNode({
+          execute: (ctx) => {
+            if (!broken) return step(ran, "b", 1);
+            started.resolve();
+            return new Promise((_resolve, reject) => ctx.signal?.addEventListener("abort", () => reject(ctx.signal?.reason)));
+          },
+        }),
+        end: functionNode({ execute: () => step(ran, "end", 1) }),
+      },
+      edges: [["b", "end"]],
+    });
+    const checkpoints = createMemoryWorkflowCheckpoints();
+    await assert.rejects(runWorkflow(wf, null, { checkpoints, runId: "r1" }), /broken/);
+    broken = false;
+    assert.equal((await resumeWorkflow(wf, "r1", { checkpoints })).status, "succeeded");
+    assert.deepEqual(ran, ["b", "end"]);
+  });
+
   it("resume_after_route_runs_only_the_selected_branch", async () => {
     const ran: string[] = [];
     const wf = defineWorkflow({

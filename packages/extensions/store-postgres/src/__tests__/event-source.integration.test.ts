@@ -87,7 +87,7 @@ describeIntegration("PostgreSQL durable agent event source", () => {
     await store.appendEvent({ ...unowned, redacted: false });
     await store.events.append(event("fresh", "turn.started", "s", "r", new Date().toISOString()));
     assert.equal((await store.queryEvents({})).items.length, 4);
-    assert.deepEqual(await store.events.sweep({ limit: 2 }), { deleted: 3 });
+    assert.deepEqual(await store.events.sweep({ limit: 2 }), { deleted: 3, skippedHeld: 0 });
     assert.deepEqual(
       (await store.queryEvents({})).items.map((row) => row.id),
       ["fresh"],
@@ -107,9 +107,9 @@ describeIntegration("PostgreSQL durable agent event source", () => {
         await store.appendEvent({ ...event(session + run + i, "turn.started", session, run, now), redacted: i !== 2 });
       }
     }
-    assert.deepEqual(await store.events.sweep({ limit: 2 }), { deleted: 6 });
+    assert.deepEqual(await store.events.sweep({ limit: 2 }), { deleted: 6, skippedHeld: 0 });
     assert.deepEqual((await store.queryEvents({})).items.map((row) => row.id).sort(), ["ax3", "ax4", "ay3", "ay4", "bz3", "bz4"]);
-    assert.deepEqual(await store.events.sweep(), { deleted: 0 });
+    assert.deepEqual(await store.events.sweep(), { deleted: 0, skippedHeld: 0 });
     await store.close();
   });
 
@@ -167,21 +167,31 @@ describeIntegration("PostgreSQL durable agent event source", () => {
     const index = qualifyTable(valueSchema, "prism_agent_events_run_sequence_idx");
     const retentionIndex = qualifyTable(valueSchema, "prism_agent_events_owner_timestamp_sequence_idx");
     const events = qualifyTable(valueSchema, "prism_agent_events");
-    await valuePool.query(`DELETE FROM ${migrations} WHERE name IN ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`, [
-      "006_agent_event_source",
-      "007_agent_event_retention_index",
-      "008_session_version",
-      "009_run_prompt_version",
-      "010_session_links",
-      "011_evaluations",
-      "012_session_entry_linear",
-      "013_session_entry_seq",
-      "014_legal_hold_resource_index",
-      "015_session_owner_columns",
-      "016_store_services",
-      "017_drop_unwritten_tables",
-      "018_session_search_rowid",
-    ]);
+    await valuePool.query(
+      `DELETE FROM ${migrations} WHERE name IN ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
+      [
+        "006_agent_event_source",
+        "007_agent_event_retention_index",
+        "008_session_version",
+        "009_run_prompt_version",
+        "010_session_links",
+        "011_evaluations",
+        "012_session_entry_linear",
+        "013_session_entry_seq",
+        "014_legal_hold_resource_index",
+        "015_session_owner_columns",
+        "016_store_services",
+        "017_drop_unwritten_tables",
+        "018_session_search_rowid",
+        "019_run_trace_id",
+        "020_session_suspended_marker",
+        "021_policy_decisions",
+        "022_legal_hold_expiry",
+        "023_data_keys",
+        "024_event_position",
+        "025_tool_results",
+      ],
+    );
     await valuePool.query(`DROP TABLE ${streams}`);
     await valuePool.query(`DROP INDEX ${index}`);
     await valuePool.query(`DROP INDEX ${retentionIndex}`);
@@ -208,21 +218,31 @@ describeIntegration("PostgreSQL durable agent event source", () => {
     const index = qualifyTable(valueSchema, "prism_agent_events_run_sequence_idx");
     const retentionIndex = qualifyTable(valueSchema, "prism_agent_events_owner_timestamp_sequence_idx");
     const events = qualifyTable(valueSchema, "prism_agent_events");
-    await valuePool.query(`DELETE FROM ${migrations} WHERE name IN ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`, [
-      "006_agent_event_source",
-      "007_agent_event_retention_index",
-      "008_session_version",
-      "009_run_prompt_version",
-      "010_session_links",
-      "011_evaluations",
-      "012_session_entry_linear",
-      "013_session_entry_seq",
-      "014_legal_hold_resource_index",
-      "015_session_owner_columns",
-      "016_store_services",
-      "017_drop_unwritten_tables",
-      "018_session_search_rowid",
-    ]);
+    await valuePool.query(
+      `DELETE FROM ${migrations} WHERE name IN ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
+      [
+        "006_agent_event_source",
+        "007_agent_event_retention_index",
+        "008_session_version",
+        "009_run_prompt_version",
+        "010_session_links",
+        "011_evaluations",
+        "012_session_entry_linear",
+        "013_session_entry_seq",
+        "014_legal_hold_resource_index",
+        "015_session_owner_columns",
+        "016_store_services",
+        "017_drop_unwritten_tables",
+        "018_session_search_rowid",
+        "019_run_trace_id",
+        "020_session_suspended_marker",
+        "021_policy_decisions",
+        "022_legal_hold_expiry",
+        "023_data_keys",
+        "024_event_position",
+        "025_tool_results",
+      ],
+    );
     await valuePool.query(`DROP TABLE ${streams}`);
     await valuePool.query(`DROP INDEX ${index}`);
     await valuePool.query(`DROP INDEX ${retentionIndex}`);

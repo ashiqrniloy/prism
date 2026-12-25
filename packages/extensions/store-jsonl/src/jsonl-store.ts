@@ -1,30 +1,33 @@
-import { appendFile, mkdir, open, readdir, readFile, rename, stat, truncate, unlink, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, open, readdir, readFile, rename, rm, stat, truncate, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   assertSessionLinkFilter,
   createMemorySessionStore,
   isSessionEntryKind,
-  resolveSessionListLimit,
-  resolveSessionQueryLimits,
-  type SessionQueryLimits,
-  type Message,
   type Logger,
+  type Message,
   type ModelConfig,
   type OwnershipScope,
   type PersistencePage,
+  resolveSessionListLimit,
+  resolveSessionQueryLimits,
   SESSION_APPEND_CONFLICT_CODE,
   SESSION_ENTRY_SCHEMA_VERSION,
   SESSION_SEARCH_WORKSPACE_METADATA_KEY,
   SESSION_TITLE_METADATA_KEY,
   SessionAppendConflictError,
   type SessionEntry,
+  SessionNotFoundError,
+  type SessionQueryLimits,
   type SessionStore,
   type SessionSummary,
+  UnsupportedStoreCapabilityError,
   sessionLinksMatch,
   sessionLinksOf,
   summaryLinkFields,
   validateSessionAppendBatch,
 } from "@arnilo/prism";
+import { errorMessage, ignore, isRecord } from "@arnilo/prism/util";
 
 const IDEMPOTENCY_SEEN_MAX = 4_096;
 const IDEMPOTENCY_FILE = ".idempotency.json";
@@ -38,6 +41,10 @@ const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const SESSION_FILE_SUFFIX = ".jsonl";
 /** Sidecar for a repaired torn tail. It does not end in `.jsonl`, so `sessionIds()` never lists it. */
 const TORN_FILE_SUFFIX = ".jsonl.torn";
+/** Directory of a session's tool results. It does not end in `.jsonl` either. */
+const RESULTS_DIR_SUFFIX = ".results";
+/** A ref can come from a model and its hex part becomes a file name, so no other shape reaches a path. */
+const TOOL_RESULT_REF_PATTERN = /^prism-result:([0-9a-f]{32})$/;
 const OWNERSHIP_KEYS = ["tenantId", "accountId", "userId"] as const;
 
 /**
@@ -100,6 +107,12 @@ function sessionPath(dir: string, sessionId: string): string {
   return join(dir, `${sessionId}${SESSION_FILE_SUFFIX}`);
 }
 
+/** The file of one stored tool result; `undefined` for a malformed ref. */
+function toolResultPath(dir: string, sessionId: string, ref: string): string | undefined {
+  const name = TOOL_RESULT_REF_PATTERN.exec(ref)?.[1];
+  return name === undefined ? undefined : join(dir, `${sessionId}${RESULTS_DIR_SUFFIX}`, `${name}.json`);
+}
+
 function rememberIdempotencyKey(seen: Set<string>, key: string): void {
   if (seen.size >= IDEMPOTENCY_SEEN_MAX) {
     const oldest = seen.values().next().value;
@@ -133,9 +146,9 @@ interface SessionEdges {
  * ```
  *
  * Reads of one session parse that session's file; `listSessions` samples the first and last line of
- * each file, and `deleteSession` removes one file. `searchSessions` scans the whole directory.
+ * each file, and `deleteSession` removes one file and its tool results. `searchSessions` scans the whole directory.
  *
- * ponytail: single-process only. Appends are serialized by one in-process chain, so two processes
+ * ponytail: single-process only. Writes are serialized by one in-process chain, so two processes
  * writing the same directory can still race. Multi-writer safety is host-owned. The tip
  * check (`tipCheck`) holds within one store instance only: it does not coordinate across processes.
  */
@@ -146,7 +159,7 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
     throw new RangeError("maxCachedSessions must be a positive safe integer");
   }
   const dir = options.dir;
-  let appendChain = Promise.resolve();
+  let appendChain: Promise<void> = Promise.resolve();
   const idempotencySeen = new Set<string>();
   let keysLoaded: Promise<void> | undefined;
   // ponytail: cache key is (size, mtimeMs). A same-size rewrite inside one filesystem timestamp tick
@@ -163,6 +176,13 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
   const countBytes = (bytes: number): void => {
     bytesRead += bytes;
   };
+
+  /** Runs one write after every earlier one, whether or not that one failed. */
+  function enqueue<T>(job: () => Promise<T>): Promise<T> {
+    const operation = appendChain.catch(ignore("an earlier write rejected its own caller; this write still runs")).then(job);
+    appendChain = operation.then(() => undefined, ignore("the caller awaits the write itself; this tail only keeps the chain alive"));
+    return operation;
+  }
 
   function forgetSession(sessionId: string): void {
     const cached = cache.get(sessionId);
@@ -303,6 +323,12 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
     return { size: Buffer.byteLength(text), endsWithNewline: text.length === 0 || text.endsWith("\n"), entries };
   }
 
+  /** Unlike the edge sample, every entry decides who owns the session: a middle entry of another owner closes it. */
+  async function sessionInScope(sessionId: string, scope: OwnershipScope | undefined): Promise<boolean> {
+    const entries = await readEntries(sessionId);
+    return entries.length > 0 && entriesInScope(entries, scope);
+  }
+
   /** Every valid session id in `dir`, sorted. A missing directory is an empty store. */
   async function sessionIds(): Promise<string[]> {
     let names: string[];
@@ -416,120 +442,116 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
   const store: SessionStore = {
     tipCheck: true,
     append(entry, appendOptions) {
-      const operation = appendChain
-        .catch(() => undefined)
-        .then(async () => {
-          const path = sessionPath(dir, entry.sessionId);
-          await mkdir(dir, { recursive: true });
-          await loadIdempotencyKeys();
-          const { size: beforeSize, endsWithNewline, entries } = await readForAppend(path, entry.sessionId);
-          const dedupKey = appendOptions?.idempotencyKey
-            ? `${entry.sessionId}\u0000${appendOptions.idempotencyKey}\u0000${appendOptions.expectedParentId ?? ""}`
-            : undefined;
-          if (dedupKey !== undefined && idempotencySeen.has(dedupKey)) {
-            throw new SessionAppendConflictError({ code: SESSION_APPEND_CONFLICT_CODE, idempotencyDuplicate: true });
-          }
-          if (
-            appendOptions?.expectedParentId !== undefined &&
-            !entries.some((existing) => existing.id === appendOptions.expectedParentId)
-          ) {
-            throw new SessionAppendConflictError({
-              code: SESSION_APPEND_CONFLICT_CODE,
-              expectedParentId: appendOptions.expectedParentId,
-            });
-          }
-          // Plan 230 Task 2: within this instance the chain serializes the check and the write.
-          const linear = appendOptions?.tip === true && appendOptions.expectedParentId !== undefined;
-          if (linear && entries.some((existing) => existing.parentId === appendOptions.expectedParentId && linearEntries.has(existing))) {
-            throw new SessionAppendConflictError({
-              code: SESSION_APPEND_CONFLICT_CODE,
-              expectedParentId: appendOptions.expectedParentId,
-              currentLeafId: entries.at(-1)?.id,
-            });
-          }
-          if (entries.some((existing) => existing.id === entry.id)) {
-            throw new Error(`Duplicate session entry id: ${entry.id}`);
-          }
-          // A complete last line without its newline (hand-written files) gets one, so the new line stays its own.
-          const separator = endsWithNewline ? "" : "\n";
-          const line = JSON.stringify(linear ? { ...entry, [LINEAR_FIELD]: true } : entry);
-          const parsed = parseEntry(line, 1);
-          if (parsed.ok) warnFutureSchema([parsed.entry]);
-          const text = `${separator}${line}\n`;
-          await appendFile(path, text, "utf8");
-          const info = await stat(path);
-          if (info.size === beforeSize + Buffer.byteLength(text)) {
-            // Cache the disk representation, including independent objects across entries.
-            if (parsed.ok) {
-              rememberSession(entry.sessionId, {
+      return enqueue(async () => {
+        // Checked when the queued job starts, and again right before the line is written.
+        appendOptions?.signal?.throwIfAborted();
+        const path = sessionPath(dir, entry.sessionId);
+        await mkdir(dir, { recursive: true });
+        await loadIdempotencyKeys();
+        const { size: beforeSize, endsWithNewline, entries } = await readForAppend(path, entry.sessionId);
+        const dedupKey = appendOptions?.idempotencyKey
+          ? `${entry.sessionId}\u0000${appendOptions.idempotencyKey}\u0000${appendOptions.expectedParentId ?? ""}`
+          : undefined;
+        if (dedupKey !== undefined && idempotencySeen.has(dedupKey)) {
+          throw new SessionAppendConflictError({ code: SESSION_APPEND_CONFLICT_CODE, idempotencyDuplicate: true });
+        }
+        if (appendOptions?.expectedParentId !== undefined && !entries.some((existing) => existing.id === appendOptions.expectedParentId)) {
+          throw new SessionAppendConflictError({
+            code: SESSION_APPEND_CONFLICT_CODE,
+            expectedParentId: appendOptions.expectedParentId,
+          });
+        }
+        // Plan 230 Task 2: within this instance the chain serializes the check and the write.
+        const linear = appendOptions?.tip === true && appendOptions.expectedParentId !== undefined;
+        if (linear && entries.some((existing) => existing.parentId === appendOptions.expectedParentId && linearEntries.has(existing))) {
+          throw new SessionAppendConflictError({
+            code: SESSION_APPEND_CONFLICT_CODE,
+            expectedParentId: appendOptions.expectedParentId,
+            currentLeafId: entries.at(-1)?.id,
+          });
+        }
+        if (entries.some((existing) => existing.id === entry.id)) {
+          throw new Error(`Duplicate session entry id: ${entry.id}`);
+        }
+        // A complete last line without its newline (hand-written files) gets one, so the new line stays its own.
+        const separator = endsWithNewline ? "" : "\n";
+        const line = JSON.stringify(linear ? { ...entry, [LINEAR_FIELD]: true } : entry);
+        const parsed = parseEntry(line, 1);
+        if (parsed.ok) warnFutureSchema([parsed.entry]);
+        const text = `${separator}${line}\n`;
+        appendOptions?.signal?.throwIfAborted();
+        await appendFile(path, text, "utf8");
+        const info = await stat(path);
+        if (info.size === beforeSize + Buffer.byteLength(text)) {
+          // Cache the disk representation, including independent objects across entries.
+          if (parsed.ok) {
+            rememberSession(
+              entry.sessionId,
+              {
                 size: info.size,
                 mtimeMs: info.mtimeMs,
                 entries: entries.concat(parsed.entry),
                 errors: [],
                 endsWithNewline: true,
-              }, entries);
-            } else {
-              forgetSession(entry.sessionId);
-            }
-            if (dedupKey !== undefined) {
-              rememberIdempotencyKey(idempotencySeen, dedupKey);
-              await persistIdempotencyKeys();
-            }
+              },
+              entries,
+            );
           } else {
             forgetSession(entry.sessionId);
           }
-        });
-      appendChain = operation.catch(() => undefined);
-      return operation;
+          if (dedupKey !== undefined) {
+            rememberIdempotencyKey(idempotencySeen, dedupKey);
+            await persistIdempotencyKeys();
+          }
+        } else {
+          forgetSession(entry.sessionId);
+        }
+      });
     },
     appendMany(batchEntries, manyOptions) {
-      const operation = appendChain
-        .catch(() => undefined)
-        .then(async () => {
-          manyOptions?.signal?.throwIfAborted();
-          const batch = validateSessionAppendBatch(batchEntries);
-          if (!batch) return;
-          const path = sessionPath(dir, batch.sessionId);
-          await mkdir(dir, { recursive: true });
-          const { text: before, entries: current } = await readForWrite(path, batch.sessionId);
-          const existing = new Set(current.map((entry) => entry.id));
-          for (const parentId of batch.externalParentIds) {
-            if (!existing.has(parentId)) {
-              throw new SessionAppendConflictError({ code: SESSION_APPEND_CONFLICT_CODE, expectedParentId: parentId });
-            }
+      return enqueue(async () => {
+        manyOptions?.signal?.throwIfAborted();
+        const batch = validateSessionAppendBatch(batchEntries);
+        if (!batch) return;
+        const path = sessionPath(dir, batch.sessionId);
+        await mkdir(dir, { recursive: true });
+        const { text: before, entries: current } = await readForWrite(path, batch.sessionId);
+        const existing = new Set(current.map((entry) => entry.id));
+        for (const parentId of batch.externalParentIds) {
+          if (!existing.has(parentId)) {
+            throw new SessionAppendConflictError({ code: SESSION_APPEND_CONFLICT_CODE, expectedParentId: parentId });
           }
-          for (const entry of batchEntries) if (existing.has(entry.id)) throw new Error(`Duplicate session entry id: ${entry.id}`);
-          // Plan 230 Task 5: the whole file is written beside the session and renamed over it, so a reader or a crash
-          // sees the old file or the new one, never part of the batch. Copies are not linear.
-          const separator = before.length > 0 && !before.endsWith("\n") ? "\n" : "";
-          const lines = batchEntries.map((entry) => `${JSON.stringify(entry)}\n`).join("");
-          const parsed = parseJsonlSessionText(lines);
-          warnFutureSchema(parsed.entries);
-          const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
-          let info;
-          try {
-            await writeFile(temp, `${before}${separator}${lines}`, "utf8");
-            info = await stat(temp);
-            await rename(temp, path);
-          } catch (error) {
-            await unlink(temp).catch(() => undefined);
-            throw error;
-          }
-          // A later full parse supplies the original file's line numbers for malformed batch data.
-          if (parsed.errors.length > 0) {
-            forgetSession(batch.sessionId);
-          } else {
-            rememberSession(batch.sessionId, {
-              size: info.size,
-              mtimeMs: info.mtimeMs,
-              entries: current.concat(parsed.entries),
-              errors: [],
-              endsWithNewline: true,
-            });
-          }
-        });
-      appendChain = operation.catch(() => undefined);
-      return operation;
+        }
+        for (const entry of batchEntries) if (existing.has(entry.id)) throw new Error(`Duplicate session entry id: ${entry.id}`);
+        // Plan 230 Task 5: the whole file is written beside the session and renamed over it, so a reader or a crash
+        // sees the old file or the new one, never part of the batch. Copies are not linear.
+        const separator = before.length > 0 && !before.endsWith("\n") ? "\n" : "";
+        const lines = batchEntries.map((entry) => `${JSON.stringify(entry)}\n`).join("");
+        const parsed = parseJsonlSessionText(lines);
+        warnFutureSchema(parsed.entries);
+        const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
+        let info: Awaited<ReturnType<typeof stat>>;
+        try {
+          await writeFile(temp, `${before}${separator}${lines}`, "utf8");
+          info = await stat(temp);
+          await rename(temp, path);
+        } catch (error) {
+          await unlink(temp).catch(ignore("the write error is rethrown; removing the temp file is cleanup"));
+          throw error;
+        }
+        // A later full parse supplies the original file's line numbers for malformed batch data.
+        if (parsed.errors.length > 0) {
+          forgetSession(batch.sessionId);
+        } else {
+          rememberSession(batch.sessionId, {
+            size: info.size,
+            mtimeMs: info.mtimeMs,
+            entries: current.concat(parsed.entries),
+            errors: [],
+            endsWithNewline: true,
+          });
+        }
+      });
     },
     async list(sessionId) {
       const entries = await readEntries(sessionId);
@@ -558,6 +580,7 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
     },
     async listSessions(query) {
       query.signal?.throwIfAborted();
+      if (query.suspended === true) throw new UnsupportedStoreCapabilityError("listSuspended");
       const limit = resolveSessionListLimit(query, queryLimits);
       const order = query.order ?? "desc";
       if (order !== "asc" && order !== "desc") throw new TypeError('SessionListQuery.order must be "asc" or "desc"');
@@ -565,7 +588,7 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
       const summaries: SessionSummary[] = [];
       for (const sessionId of await sessionIds()) {
         const edges = await readEdges(sessionId);
-        if (!edges || !edgesInScope(edges.entries, query)) continue;
+        if (!edges || !entriesInScope(edges.entries, query)) continue;
         // The links entry is a session's first line, so the sampled edges carry it without a full read.
         if (!sessionLinksMatch(sessionLinksOf(edges.entries), query)) continue;
         summaries.push(summarizeEdges(sessionId, edges));
@@ -588,17 +611,52 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
         nextCursor: start + page.length < summaries.length && last ? key(last) : undefined,
       } satisfies PersistencePage<SessionSummary>;
     },
-    async deleteSession(sessionId, scope) {
-      const path = sessionPath(dir, sessionId);
-      const edges = await readEdges(sessionId);
-      // Fail closed and non-enumerating: an absent session and another scope's session answer alike.
-      if (!edges || !edgesInScope(edges.entries, scope)) return false;
-      await unlink(path);
-      forgetSession(sessionId);
-      await unlink(join(dir, `${sessionId}${TORN_FILE_SUFFIX}`)).catch((error: unknown) => {
-        if (!isNodeErrorCode(error, "ENOENT")) throw error;
+    deleteSession(sessionId, scope) {
+      // Queued with the writes, so a tool result being stored cannot land after its session is gone.
+      return enqueue(async () => {
+        const path = sessionPath(dir, sessionId);
+        const edges = await readEdges(sessionId);
+        // Fail closed and non-enumerating: an absent session and another scope's session answer alike.
+        if (!edges || !entriesInScope(edges.entries, scope)) return false;
+        // Results first: a crash in between leaves a session with missing results, never results without a session.
+        await rm(join(dir, `${sessionId}${RESULTS_DIR_SUFFIX}`), { recursive: true, force: true });
+        await unlink(path);
+        forgetSession(sessionId);
+        await unlink(join(dir, `${sessionId}${TORN_FILE_SUFFIX}`)).catch((error: unknown) => {
+          if (!isNodeErrorCode(error, "ENOENT")) throw error;
+        });
+        return true;
       });
-      return true;
+    },
+    putToolResult({ ref, sessionId, body, ownership }) {
+      return enqueue(async () => {
+        const session = sessionPath(dir, sessionId);
+        const path = toolResultPath(dir, sessionId, ref);
+        if (path === undefined) throw new Error(`Invalid tool result ref: ${JSON.stringify(ref)}`);
+        if (!(await sessionInScope(sessionId, ownership))) throw new SessionNotFoundError(sessionId);
+        if (await fileExists(path)) throw new Error(`Duplicate tool result ref: ${ref}`);
+        // The session file's mode, so a result is never more readable than the transcript it came from.
+        const mode = (await stat(session)).mode & 0o777;
+        await mkdir(join(dir, `${sessionId}${RESULTS_DIR_SUFFIX}`), { recursive: true });
+        const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
+        try {
+          await writeFile(temp, body, { encoding: "utf8", mode });
+          await rename(temp, path);
+        } catch (error) {
+          await rm(temp, { force: true }).catch(ignore("the write error is rethrown; removing the temp file is cleanup"));
+          throw error;
+        }
+      });
+    },
+    async readToolResult({ ref, sessionId, ownership }) {
+      const path = toolResultPath(dir, sessionId, ref);
+      if (path === undefined || !(await sessionInScope(sessionId, ownership))) return undefined;
+      try {
+        return await readFile(path, "utf8");
+      } catch (error) {
+        if (isNodeErrorCode(error, "ENOENT")) return undefined;
+        throw new Error(`Failed to read tool result ${path}: ${errorMessage(error)}`);
+      }
     },
   };
   Object.defineProperty(store, JSONL_FILE_READS, { get: () => fileReads });
@@ -607,10 +665,10 @@ export function createJsonlSessionStore(options: JsonlSessionStoreOptions): Sess
 }
 
 /**
- * Mirrors the kernel's `entriesInScope` over the sampled lines: an undefined scope constrains nothing,
- * and a field a scope names must appear with that value on every sampled entry.
+ * Mirrors the kernel's `entriesInScope`: an undefined scope constrains nothing,
+ * and a field a scope names must appear with that value on every given entry.
  */
-function edgesInScope(entries: readonly SessionEntry[], scope: OwnershipScope | undefined): boolean {
+function entriesInScope(entries: readonly SessionEntry[], scope: OwnershipScope | undefined): boolean {
   if (!scope) return true;
   return entries.every((entry) => OWNERSHIP_KEYS.every((key) => scope[key] === undefined || entry.metadata?.[key] === scope[key]));
 }
@@ -785,7 +843,7 @@ function validateSessionEntry(
       }
       break;
     case "custom":
-      if (!isPlainObject(entry.data)) {
+      if (!isRecord(entry.data)) {
         return { ok: false, error: { line: lineNumber, message: "Invalid custom entry: expected object data", raw } };
       }
       break;
@@ -793,7 +851,7 @@ function validateSessionEntry(
       if (typeof entry.summary !== "string") {
         return { ok: false, error: { line: lineNumber, message: "Invalid compaction entry: expected string summary", raw } };
       }
-      if (!isPlainObject(entry.data)) {
+      if (!isRecord(entry.data)) {
         return { ok: false, error: { line: lineNumber, message: "Invalid compaction entry: expected object data", raw } };
       }
       break;
@@ -808,17 +866,17 @@ function validateSessionEntry(
       }
       break;
     case "metadata":
-      if (!isPlainObject(entry.data)) {
+      if (!isRecord(entry.data)) {
         return { ok: false, error: { line: lineNumber, message: "Invalid metadata entry: expected object data", raw } };
       }
       break;
     case "package_state":
-      if (!isPlainObject(entry.data)) {
+      if (!isRecord(entry.data)) {
         return { ok: false, error: { line: lineNumber, message: "Invalid package_state entry: expected object data", raw } };
       }
       break;
     case "external_state":
-      if (!isPlainObject(entry.data)) {
+      if (!isRecord(entry.data)) {
         return { ok: false, error: { line: lineNumber, message: "Invalid external_state entry: expected object data", raw } };
       }
       break;
@@ -859,17 +917,19 @@ function isModelConfig(value: unknown): value is ModelConfig {
 }
 
 function isAgentEvent(value: unknown): value is Record<string, unknown> {
-  return isPlainObject(value) && typeof value.type === "string";
+  return isRecord(value) && typeof value.type === "string";
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === "object" && !Array.isArray(value);
+async function fileExists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch (error) {
+    if (isNodeErrorCode(error, "ENOENT")) return false;
+    throw error;
+  }
 }
 
 function isNodeErrorCode(error: unknown, code: string): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === code;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

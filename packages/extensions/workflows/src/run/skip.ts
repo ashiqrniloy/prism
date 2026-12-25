@@ -104,6 +104,19 @@ export function releaseSuccessors(state: SchedulerState, nodeId: string): void {
   }
 }
 
+/** For a cancelled run: nothing waits any more, also not a suspended step. */
+export function cancelRemaining(state: SchedulerState): void {
+  for (const [nodeId, node] of state.nodes) {
+    if (node.status !== "suspended") continue;
+    node.status = "aborted";
+    state.completed.add(nodeId);
+  }
+  state.suspensions.clear();
+  state.resume = undefined;
+  state.resumeInput = undefined;
+  markRemaining(state, "aborted");
+}
+
 export function markRemaining(state: SchedulerState, status: "aborted" | "skipped"): void {
   for (const [nodeId, node] of state.nodes) {
     if (node.status === "pending" || node.status === "ready" || node.status === "running") {

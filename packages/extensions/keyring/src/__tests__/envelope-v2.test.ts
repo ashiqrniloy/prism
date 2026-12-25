@@ -4,7 +4,8 @@ import { createCipheriv, randomBytes, scryptSync } from "node:crypto";
 import fs, { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { atomicWriteFile } from "../file-io.js";
+import { open } from "node:fs/promises";
+import { atomicWriteFile, atomicWriteFileAsync, fileStampAsync, readFileIfExistsAsync } from "../file-io.js";
 import {
   CredentialDecryptError,
   createMemoryHostKms,
@@ -178,5 +179,37 @@ describe("keyring envelopes", () => {
     // The temporary file is synced while the target does not exist yet; the directory after the rename.
     assert.deepEqual(seen, process.platform === "win32" ? [false] : [false, true]);
     assert.equal(readFileSync(path, "utf8"), "{}");
+  });
+
+  it("atomic_write_async_fsyncs_before_rename", async () => {
+    const path = tempPath("durable-async.json");
+    const probe = await open(tempPath("probe"), "w");
+    const proto = Object.getPrototypeOf(probe) as { sync(): Promise<void> };
+    await probe.close();
+    const seen: boolean[] = [];
+    const original = proto.sync;
+    const spy = spyOn(proto, "sync").mockImplementation(async function (this: unknown) {
+      seen.push(existsSync(path));
+      return await original.call(this);
+    });
+    try {
+      await atomicWriteFileAsync(path, Buffer.from("{}"));
+    } finally {
+      spy.mockRestore();
+    }
+    assert.deepEqual(seen, process.platform === "win32" ? [false] : [false, true]);
+    assert.equal(readFileSync(path, "utf8"), "{}");
+  });
+
+  it("credential_read_async_keeps_the_permission_and_size_errors", async () => {
+    const path = tempPath("loose.json");
+    writeFileSync(path, "{}", { mode: 0o644 });
+    fs.chmodSync(path, 0o644);
+    if (process.platform !== "win32") await assert.rejects(() => readFileIfExistsAsync(path, 1024), /too permissive: .*chmod 600/);
+    fs.chmodSync(path, 0o600);
+    await assert.rejects(() => readFileIfExistsAsync(path, 1), /exceeds 1 byte limit/);
+    assert.equal((await readFileIfExistsAsync(path, 1024))?.toString(), "{}");
+    assert.equal(await readFileIfExistsAsync(tempPath("absent.json"), 1024), undefined);
+    assert.equal(await fileStampAsync(tempPath("absent.json")), undefined);
   });
 });

@@ -29,6 +29,7 @@ import manifest from "../../package.json" with { type: "json" };
 import {
   describeGuardrailPacks,
   GUARDRAIL_PACKS_PACKAGE,
+  GuardrailPackError,
   type GuardrailPackRow,
   guardrailRefusalText,
   observeGuardrail,
@@ -39,8 +40,9 @@ import {
   snapshotPackState,
 } from "./compile.js";
 import { type GuardrailPacksConfig, guardrailPacksConfigSchema } from "./config.js";
-import { DEFAULT_MAX_SCAN_CHARS, installContentStages } from "./content.js";
+import { type ContentRule, DEFAULT_MAX_SCAN_CHARS, installContentStages } from "./content.js";
 import { createJudgeRunner } from "./judge.js";
+import { DEFAULT_HOLDBACK_CHARS, installOutputHoldback, type OutputHoldback } from "./stream.js";
 
 export type { GuardrailPackRow, GuardrailRunResult, ResolvedPack, RunGuardrailListOptions } from "./compile.js";
 export {
@@ -54,7 +56,7 @@ export {
   runGuardrailList,
   snapshotPackState,
 } from "./compile.js";
-export type { GuardrailPacksConfig } from "./config.js";
+export type { GuardrailPacksConfig, GuardrailStreamingConfig } from "./config.js";
 export { guardrailPacksConfigSchema } from "./config.js";
 export type { ApplyContentRulesOptions, ContentAction, ContentHit, ContentRule, ContentScanResult, ContentStage } from "./content.js";
 export { applyContentRules, DEFAULT_MAX_SCAN_CHARS, GUARDRAIL_CONTENT_PRIORITY } from "./content.js";
@@ -83,6 +85,7 @@ export { piiPack } from "./packs/pii.js";
 export { secretsHygienePack } from "./packs/secrets-hygiene.js";
 export type { GuardrailPackDefinition, GuardrailPackRules } from "./packs/types.js";
 export { validationRespectPack } from "./packs/validation-respect.js";
+export { DEFAULT_HOLDBACK_CHARS } from "./stream.js";
 
 const PACKAGE = "@arnilo/prism-extensions/guardrail-packs";
 
@@ -122,6 +125,27 @@ function observeGuardrails(packs: readonly ResolvedPack[], state: Map<string, Re
   return packs.flatMap((pack) => (pack.observe ? [observeGuardrail(pack, pack.observe, state.get(pack.id) ?? {})] : []));
 }
 
+/** The `streaming` config: registers the stream check in `holdback` mode, else nothing. */
+function installStreaming(
+  prism: PackageAPI<GuardrailPacksConfig>,
+  rules: readonly ContentRule[],
+  maxScanChars: number,
+): OutputHoldback | undefined {
+  const { mode = "live", holdbackChars = DEFAULT_HOLDBACK_CHARS } = prism.config.streaming ?? {};
+  if (holdbackChars > maxScanChars) {
+    throw new GuardrailPackError(`streaming.holdbackChars (${holdbackChars}) must not exceed maxScanChars (${maxScanChars})`);
+  }
+  if (mode !== "holdback") return undefined;
+  const judged = rules.filter((rule) => rule.stage === "output" && rule.action === "deny" && rule.judge).map((rule) => rule.name);
+  if (judged.length > 0) {
+    prism.status.note(
+      "warn",
+      `streaming holdback does not cover judge rules: ${judged.join(", ")} can refuse a message after its text was streamed.`,
+    );
+  }
+  return installOutputHoldback(prism as PackageAPI<unknown>, { rules, maxScanChars, holdbackChars });
+}
+
 function install(prism: PackageAPI<GuardrailPacksConfig>, resolved: readonly ResolvedPack[], rows: readonly GuardrailPackRow[]): void {
   prism.services.provide<() => readonly GuardrailPackRow[]>(GUARDRAIL_PACKS_DESCRIBE_SERVICE, () => rows);
   prism.commands.register({
@@ -136,12 +160,14 @@ function install(prism: PackageAPI<GuardrailPacksConfig>, resolved: readonly Res
   // One bound for content and `tool_call` pattern rules (plan 244 Task 5).
   const maxScanChars = prism.config.maxScanChars ?? DEFAULT_MAX_SCAN_CHARS;
   const judgeModels = contentRules.flatMap((rule) => (rule.judge ? [rule.judge.model] : []));
+  const holdback = installStreaming(prism, contentRules, maxScanChars);
   installContentStages(prism as PackageAPI<unknown>, {
     rules: contentRules,
     // Clients are made now, so an instance without `models` fails `setup` closed.
     ...(judgeModels.length > 0 ? { judge: createJudgeRunner((prism as PackageAPI<unknown>).models, judgeModels) } : {}),
     versions: new Map(resolved.map((pack) => [pack.id, pack.version])),
     maxScanChars,
+    ...(holdback ? { holdback } : {}),
   });
 
   const hasToolCallRules = resolved.some((pack) => pack.rules.length > 0);

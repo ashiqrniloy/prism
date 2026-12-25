@@ -91,7 +91,6 @@ describe("retention cursor and policy validation", () => {
     for (const [field, extra] of [
       ["maxEntriesPerSession", { maxEntriesPerSession: 0 }],
       ["maxTotalBytes", { maxTotalBytes: 0 }],
-      ["archiveStore", { archiveStore: "" }],
       ["appliedKinds", { appliedKinds: [] }],
     ] as const) {
       assert.throws(

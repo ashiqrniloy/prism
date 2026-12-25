@@ -12,15 +12,10 @@ import { createPersistenceMigrationContract } from "../persistence-schema.js";
 
 const EXTENSIONS = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 /**
- * Not part of the store module split: the DDL text of each store, the schema model both stores are checked against,
- * and the Postgres event source (plan 261 Tasks 8–9). They are data or a separate subsystem.
+ * Not part of the store module split: the DDL text of each store and the schema model both stores are checked against.
+ * They are data.
  */
-const EXEMPT = new Set([
-  "store-sqlite/src/ddl.ts",
-  "store-postgres/src/ddl.ts",
-  "store-postgres/src/event-source.ts",
-  "store-codecs/src/persistence-schema.ts",
-]);
+const EXEMPT = new Set(["store-sqlite/src/ddl.ts", "store-postgres/src/ddl.ts", "store-codecs/src/persistence-schema.ts"]);
 const MAX_MODULE_LINES = 500;
 
 describe("SQL store structure (plan 261 Task 16)", () => {

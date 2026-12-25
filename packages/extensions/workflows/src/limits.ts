@@ -27,7 +27,12 @@ export const DEFAULT_RETRY_BACKOFF_STEP_MS = 25;
 /** Longest retry wait of a failed node; `node.retryBackoff.maxMs`. */
 export const DEFAULT_MAX_RETRY_BACKOFF_MS = 1000;
 
+/** Lease time to live of a resume, `leaseTtlMs`. A run also looks for a cancel request every half of it. */
+export const DEFAULT_LEASE_TTL_MS = 30_000;
+
 export const WORKFLOW_CHECKPOINT_SCHEMA_VERSION = 2 as const;
+/** Written for a cancelled run and for one with a compensation record: a version-2 reader would run its nodes again. */
+export const WORKFLOW_CHECKPOINT_MAX_SCHEMA_VERSION = 3 as const;
 
 const LIMIT_NAMES: readonly (keyof WorkflowLimits)[] = [
   "maxNodes",

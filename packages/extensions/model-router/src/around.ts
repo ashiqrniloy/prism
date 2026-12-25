@@ -11,6 +11,7 @@ import {
 import type { AgentIdentity } from "@arnilo/prism-extensions/governance";
 import type { ModelRouterConfig } from "./config.js";
 import { ModelRouterError } from "./router/errors.js";
+import { orderCandidates } from "./router/selection.js";
 import type { ModelRouter, ModelRouterResolveResult, PaidWorkKind } from "./router/types.js";
 
 const PACKAGE_NAME = "@arnilo/prism-extensions/model-router";
@@ -52,7 +53,28 @@ function usageTokens(usage: Usage | undefined): number | undefined {
   return (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0);
 }
 
+/**
+ * The code of the error the kernel yields when its own token count stopped a request (`models.countTokens: "native"`):
+ * no provider was called, and the kernel sends the turn once more after it compacted.
+ */
+const REQUEST_NOT_SENT = "request_not_sent";
+
 type SettleOutcome = "success" | "error" | "abort" | "early_close";
+
+/** An admission whose request was not sent, kept for the turn's next send. */
+interface HeldAdmission {
+  readonly runId: string | undefined;
+  readonly attempt: AttemptState;
+  /** The order `attemptIndex` points into; a sticky choice made since then may differ. */
+  readonly candidateList: readonly ModelConfig[];
+  readonly attemptIndex: number;
+}
+
+/** The model a session last got an answer from, for the identity it was chosen under. */
+interface StickyChoice {
+  readonly owner: string;
+  readonly model: ModelConfig;
+}
 
 /** One routed turn: the request, its candidates, and what carries from one attempt to the next. */
 interface RouteState {
@@ -62,9 +84,15 @@ interface RouteState {
   readonly next: (req: ProviderRequest) => Promise<AsyncIterable<ProviderEvent>>;
   readonly context: HookContext;
   readonly identity: AgentIdentity;
-  readonly candidateList: readonly ModelConfig[];
+  candidateList: readonly ModelConfig[];
+  /** The first candidate is the session's sticky model: it is resolved alone, so no ranking can move it. */
+  readonly stickyFirst: boolean;
   readonly taskId: string | undefined;
   readonly kind: PaidWorkKind | undefined;
+  /** By session id: a session has one active run. */
+  readonly held: Map<string, HeldAdmission>;
+  /** By session id; absent unless the config is sticky and the request is the session's own. */
+  readonly sticky: Map<string, StickyChoice> | undefined;
   attemptIndex: number;
   attemptCount: number;
   lastAttemptError: unknown;
@@ -99,6 +127,15 @@ function toHookError(error: unknown): unknown {
   return error;
 }
 
+function isSameModel(a: ModelConfig | undefined, b: ModelConfig): boolean {
+  return a?.provider === b.provider && a.model === b.model;
+}
+
+/** Everything budgets are kept by, so one principal's sticky choice never steers another's request. */
+function ownerKey(identity: AgentIdentity): string {
+  return JSON.stringify([identity.tenantId, identity.accountId, identity.userId, identity.principal.id]);
+}
+
 function hasNextCandidate(route: RouteState): boolean {
   return route.attemptIndex < route.candidateList.length;
 }
@@ -117,6 +154,25 @@ function emitAttemptError(route: RouteState, attempt: AttemptState, error: unkno
   });
 }
 
+/** Takes the admission a stopped send of this run left. The turn already passed the rate limit, budget and circuit with it. */
+async function takeHeld(route: RouteState): Promise<AttemptState | undefined> {
+  const { sessionId, runId } = route.context;
+  // A compactor's own call comes between the two sends; it is another request.
+  if (route.request.origin?.kind === "package") return undefined;
+  const held = route.held.get(sessionId);
+  route.held.delete(sessionId);
+  if (held && held.runId !== runId) {
+    // That run ended before its next send: give its reservation back.
+    await settleAttempt(route, held.attempt, "early_close");
+    return undefined;
+  }
+  if (!held) return undefined;
+  route.candidateList = held.candidateList;
+  route.attemptIndex = held.attemptIndex;
+  route.attemptCount = held.attempt.attemptNumber;
+  return { ...held.attempt, start: Date.now(), invocationError: undefined, usage: undefined };
+}
+
 /**
  * Resolves the next candidate: resolution, fallback list, circuit and budget admission. Returns `undefined` when the
  * candidate is denied and another remains; throws the denial when none does.
@@ -124,7 +180,7 @@ function emitAttemptError(route: RouteState, attempt: AttemptState, error: unkno
 async function selectCandidate(route: RouteState): Promise<AttemptState | undefined> {
   const { request, candidateList } = route;
   const primaryCandidate = candidateList[route.attemptIndex]!;
-  const remainingFallbacks = candidateList.slice(route.attemptIndex + 1);
+  const remainingFallbacks = route.stickyFirst && route.attemptIndex === 0 ? [] : candidateList.slice(route.attemptIndex + 1);
   route.attemptIndex++;
   route.attemptCount++;
   const attemptNumber = route.attemptCount;
@@ -138,7 +194,7 @@ async function selectCandidate(route: RouteState): Promise<AttemptState | undefi
     selection = await route.router.resolve({
       model: primaryCandidate,
       identity: route.identity,
-      fallbacks: remainingFallbacks.length > 0 ? remainingFallbacks : undefined,
+      fallbacks: remainingFallbacks,
       residency: route.prism.config.residency,
       maxTokens: requestMaxTokens,
       maxCostUsd: requestMaxCostUsd,
@@ -161,7 +217,7 @@ async function selectCandidate(route: RouteState): Promise<AttemptState | undefi
   }
 
   const selectedModel = selection.model;
-  const selectedIdx = candidateList.findIndex((c) => c.provider === selectedModel.provider && c.model === selectedModel.model);
+  const selectedIdx = candidateList.findIndex((c) => isSameModel(c, selectedModel));
   if (selectedIdx >= route.attemptIndex) {
     route.attemptIndex = selectedIdx + 1;
   }
@@ -199,6 +255,15 @@ function noteUsageFailure(route: RouteState, attempt: AttemptState, error: unkno
 }
 
 async function recordCircuitOutcome(route: RouteState, attempt: AttemptState, outcome: SettleOutcome): Promise<void> {
+  if (attempt.selection.circuitProbeToken) {
+    route.context.emit("router.decision", {
+      candidate: { provider: attempt.selectedModel.provider, model: attempt.selectedModel.model },
+      probe: true,
+      outcome,
+      attempt: attempt.attemptNumber,
+      attemptId: attempt.attemptId,
+    });
+  }
   // A caller's abort and an early close say nothing about the provider: no circuit outcome, no
   // latency sample. A half-open probe token left unsettled expires after `cooldownMs`.
   const success = { success: true, error: false, abort: undefined, early_close: undefined }[outcome];
@@ -273,6 +338,16 @@ async function settleUnreserved(route: RouteState, attempt: AttemptState, outcom
   }
 }
 
+/** An answer makes its model the session's; a provider error forgets it. An abort or early close says nothing. */
+function rememberChoice(route: RouteState, attempt: AttemptState, outcome: SettleOutcome): void {
+  const { sessionId } = route.context;
+  if (outcome === "success") {
+    route.sticky?.set(sessionId, { owner: ownerKey(route.identity), model: attempt.selectedModel });
+  } else if (outcome === "error" && isSameModel(route.sticky?.get(sessionId)?.model, attempt.selectedModel)) {
+    route.sticky?.delete(sessionId);
+  }
+}
+
 /**
  * Settles an attempt once: the circuit outcome (success and error only), then the budget — a reservation with no
  * output on a non-success is released, otherwise usage is committed; a commit that fails never fails the turn.
@@ -280,6 +355,7 @@ async function settleUnreserved(route: RouteState, attempt: AttemptState, outcom
 async function settleAttempt(route: RouteState, attempt: AttemptState, outcome: SettleOutcome): Promise<void> {
   if (attempt.settled) return;
   attempt.settled = true;
+  rememberChoice(route, attempt, outcome);
   await recordCircuitOutcome(route, attempt, outcome);
   if (attempt.selection.budgetReservation) {
     await settleReserved(route, attempt, outcome);
@@ -371,12 +447,28 @@ async function* pumpAttempt(
     throwIfStreamAborted(route, attempt);
     if (result.done) return;
     const event = result.value;
+    if (event.type === "error" && event.error.code === REQUEST_NOT_SENT) {
+      // Not a provider failure: no circuit outcome and no fallback. The admission waits for the kernel's next send.
+      attempt.settled = true;
+      const { sessionId, runId } = route.context;
+      route.held.set(sessionId, {
+        runId,
+        attempt: { ...attempt, settled: false },
+        candidateList: route.candidateList,
+        attemptIndex: route.attemptIndex,
+      });
+      yield event;
+      return;
+    }
     if (event.type === "error") {
       attempt.invocationError = event.error;
       if (canFallback(route, attempt)) {
         attempt.shouldFallback = true;
         return;
       }
+      // Settled here: the consumer stops reading at an error event. A request over the model's window says nothing
+      // about the provider's health, and the kernel compacts and sends it again.
+      await settleAttempt(route, attempt, event.error.failureClass === "context_overflow" ? "early_close" : "error");
       yield event;
       return;
     }
@@ -466,23 +558,37 @@ export function createModelCallAroundHandler(
   prism: PackageAPI<ModelRouterConfig>,
   router: ModelRouter,
   candidateConfigs: readonly ModelConfig[],
+  /** By `provider/model`; given only when candidates are tried by tier. */
+  tiers?: ReadonlyMap<string, number>,
 ) {
+  const held = new Map<string, HeldAdmission>();
+  const stickyChoices = prism.config.sticky ? new Map<string, StickyChoice>() : undefined;
+  if (stickyChoices) prism.hooks.on("session.closed", (event) => void stickyChoices.delete(event.sessionId));
   return async (
     request: ProviderRequest,
     next: (req: ProviderRequest) => Promise<AsyncIterable<ProviderEvent>>,
     context: HookContext,
   ): Promise<AsyncIterable<ProviderEvent>> => {
     request.signal?.throwIfAborted();
+    const identity = resolveIdentity(prism, context);
+    // A package's side call keeps its own model, so it neither reads nor moves the session's.
+    const sticky = request.origin?.kind === "package" ? undefined : stickyChoices;
+    const remembered = sticky?.get(context.sessionId);
+    const preferred = remembered?.owner === ownerKey(identity) ? remembered.model : undefined;
+    const candidateList = orderCandidates(buildCandidateList(request, candidateConfigs), { tiers, first: preferred });
     const route: RouteState = {
       prism,
       router,
       request,
       next,
       context,
-      identity: resolveIdentity(prism, context),
-      candidateList: buildCandidateList(request, candidateConfigs),
+      identity,
+      candidateList,
+      stickyFirst: candidateList[0] !== undefined && isSameModel(preferred, candidateList[0]),
       taskId: typeof request.metadata?.taskId === "string" ? request.metadata.taskId : undefined,
       kind: request.metadata?.kind as PaidWorkKind | undefined,
+      held,
+      sticky,
       attemptIndex: 0,
       attemptCount: 0,
       lastAttemptError: undefined,
@@ -490,6 +596,8 @@ export function createModelCallAroundHandler(
     };
 
     return (async function* generateRoutedTurn(): AsyncIterable<ProviderEvent> {
+      const admitted = await takeHeld(route);
+      if (admitted && (yield* streamAttempt(route, admitted)) === "returned") return;
       while (hasNextCandidate(route)) {
         const attempt = await selectCandidate(route);
         if (!attempt) continue;

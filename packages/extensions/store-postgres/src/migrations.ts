@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import {
   type AppliedPersistenceMigration,
   assertAppliedPersistenceMigrations,
-  assertMigrationUpAndReopen,
   assertPersistenceSchemaShape,
   createPersistenceMigrationContract,
   createPersistenceSchemaModel,
@@ -28,8 +27,16 @@ import {
   buildMigration014Ddl,
   buildMigration015Ddl,
   buildMigration016Ddl,
+  buildMigration019Ddl,
+  buildMigration020Ddl,
+  buildMigration021Ddl,
+  buildMigration022Ddl,
+  buildMigration023Ddl,
+  buildMigration024Ddl,
+  buildMigration025Ddl,
   MIGRATION_017_UNWRITTEN_TABLES,
 } from "./ddl.js";
+import { beginWithoutTimeouts, inTransaction } from "./driver.js";
 import { MIGRATION_LOCK_NAMESPACE, qualifyTable, schemaAdvisoryLockKey } from "./identifiers.js";
 
 const MIGRATION_CONTRACT = createPersistenceMigrationContract();
@@ -58,6 +65,13 @@ const POSTGRES_MIGRATION_STEPS: Readonly<Record<string, (client: PoolClient, sch
   "016_store_services": (client, schema) => client.query(buildMigration016Ddl(schema)),
   "017_drop_unwritten_tables": applyMigration017,
   "018_session_search_rowid": async () => {},
+  "019_run_trace_id": (client, schema) => client.query(buildMigration019Ddl(schema)),
+  "020_session_suspended_marker": (client, schema) => client.query(buildMigration020Ddl(schema)),
+  "021_policy_decisions": (client, schema) => client.query(buildMigration021Ddl(schema)),
+  "022_legal_hold_expiry": (client, schema) => client.query(buildMigration022Ddl(schema)),
+  "023_data_keys": (client, schema) => client.query(buildMigration023Ddl(schema)),
+  "024_event_position": (client, schema) => client.query(buildMigration024Ddl(schema)),
+  "025_tool_results": (client, schema) => client.query(buildMigration025Ddl(schema)),
 };
 
 /** Runs one migration step by name; a name with no step throws, so a contract step never applies silently. */
@@ -68,9 +82,10 @@ export async function runPostgresMigrationStep(client: PoolClient, schema: strin
 }
 
 export async function applyPostgresMigrations(pool: Pool, schema: string): Promise<readonly AppliedPersistenceMigration[]> {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
+  // A step can rewrite a large table and waits for the open transactions of other processes: no timeout may stop it.
+  return inTransaction(pool, migrate, beginWithoutTimeouts);
+
+  async function migrate(client: PoolClient): Promise<readonly AppliedPersistenceMigration[]> {
     await client.query("SELECT pg_advisory_xact_lock($1, $2)", [MIGRATION_LOCK_NAMESPACE, schemaAdvisoryLockKey(schema)]);
     let applied = await listAppliedMigrations(client, schema);
     const history = assertAppliedPersistenceMigrations(MIGRATION_CONTRACT, applied);
@@ -97,13 +112,28 @@ export async function applyPostgresMigrations(pool: Pool, schema: string): Promi
     await assertPostgresSchemaReady(client, schema);
     applied = await listAppliedMigrations(client, schema);
     assertAppliedPersistenceMigrations(MIGRATION_CONTRACT, applied);
-    await client.query("COMMIT");
     return applied;
+  }
+}
+
+/**
+ * The schema is current, without changing it: for a role that may not run migrations. Only a schema that is not current
+ * throws a `PersistenceMigrationError`; an unreachable database fails with its own error.
+ */
+export async function assertPostgresMigrated(pool: Pool, schema: string): Promise<void> {
+  const applied = await listAppliedMigrations(pool, schema);
+  assertAppliedPersistenceMigrations(MIGRATION_CONTRACT, applied);
+  if (applied.length < MIGRATION_CONTRACT.steps.length) {
+    throw new PersistenceMigrationError(
+      `the schema has ${applied.length} of ${MIGRATION_CONTRACT.steps.length} migrations`,
+      "ERR_PRISM_PERSISTENCE_MIGRATION",
+    );
+  }
+  const shape = await readPostgresSchemaShape(pool, schema);
+  try {
+    assertPersistenceSchemaShape(shape, "postgres", createPersistenceSchemaModel());
   } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
+    throw new PersistenceMigrationError(error instanceof Error ? error.message : "unknown shape");
   }
 }
 
@@ -145,12 +175,6 @@ async function applyMigration017(client: PoolClient, schema: string): Promise<vo
 
 export async function assertPostgresSchemaReady(source: Queryable, schema: string): Promise<void> {
   assertPersistenceSchemaShape(await readPostgresSchemaShape(source, schema), "postgres", createPersistenceSchemaModel());
-}
-
-export async function verifyMigrationIdempotency(pool: Pool, schema: string): Promise<void> {
-  const first = await listAppliedMigrations(pool, schema);
-  const second = await listAppliedMigrations(pool, schema);
-  assertMigrationUpAndReopen(MIGRATION_CONTRACT, first, second);
 }
 
 async function listAppliedMigrations(source: Queryable, schema: string): Promise<AppliedPersistenceMigration[]> {

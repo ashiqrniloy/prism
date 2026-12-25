@@ -34,12 +34,21 @@ export interface IsolationWorkspace {
   diff?(path: string): Promise<{ changes: readonly { readonly path: string }[] }>;
 }
 
+/**
+ * The child's uncommitted edits could not be recorded on its kept branch, so its worktree is kept
+ * (not disposed) and named here: the edits live only there (plan 267 Task 6).
+ */
+export interface DelegationUnrecorded {
+  readonly error: string;
+  readonly worktree: string;
+}
+
 /** What happened to an isolated child's branch; `skipped` and the two refusals keep it for a human. */
 export type DelegationMerge =
   | { readonly status: "merged"; readonly commit: string; readonly files: readonly string[] }
-  | { readonly status: "conflict"; readonly files: readonly string[]; readonly branch: string }
-  | { readonly status: "refused"; readonly reason: string; readonly branch: string }
-  | { readonly status: "skipped"; readonly branch: string };
+  | { readonly status: "conflict"; readonly files: readonly string[]; readonly branch: string; readonly unrecorded?: DelegationUnrecorded }
+  | { readonly status: "refused"; readonly reason: string; readonly branch: string; readonly unrecorded?: DelegationUnrecorded }
+  | { readonly status: "skipped"; readonly branch: string; readonly unrecorded?: DelegationUnrecorded };
 
 /** The merge commit's subject: which child, and the first line of what it was asked. */
 export function mergeMessage(child: string, input: string): string {

@@ -44,6 +44,7 @@ function renderMermaidNode(node: WorkflowGraphNode): string {
     case "workflow":
       return `${node.id}[["${escaped}"]]`;
     case "fan_out":
+    case "speculate":
       return `${node.id}[/"${escaped}"/]`;
     case "join":
       return `${node.id}[\\"${escaped}"\\]`;
@@ -110,6 +111,7 @@ function getDotShape(kind: string): string {
     case "workflow":
       return "shape=component";
     case "fan_out":
+    case "speculate":
       return "shape=trapezium";
     case "join":
       return "shape=invtrapezium";

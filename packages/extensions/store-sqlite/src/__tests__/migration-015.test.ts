@@ -13,8 +13,11 @@ import {
   ROLLBACK_016_STORE_SERVICES,
   ROLLBACK_017_DROP_UNWRITTEN_TABLES,
   ROLLBACK_018_SESSION_SEARCH_ROWID,
+  ROLLBACK_019_RUN_TRACE_ID,
+  ROLLBACK_020_SESSION_SUSPENDED_MARKER,
 } from "../ddl.js";
 import { createSqlitePersistence } from "../persistence.js";
+import { rewindToSchema20 } from "./rewind.js";
 
 // Plan 246 Task 2: migration 015 backfills the owner columns of rows written before Task 1's append rule.
 
@@ -39,6 +42,9 @@ function open(db: Database) {
 
 /** Turns a current database into a schema-14 one: 0.14.x owner values (only `appendSession` wrote them), no 015/016 objects. */
 function rewindTo014(db: Database, appendSessionOwners: ReadonlyMap<string, string>): void {
+  rewindToSchema20(db);
+  db.exec(ROLLBACK_020_SESSION_SUSPENDED_MARKER);
+  db.exec(ROLLBACK_019_RUN_TRACE_ID);
   db.exec(ROLLBACK_018_SESSION_SEARCH_ROWID);
   db.exec(ROLLBACK_017_DROP_UNWRITTEN_TABLES);
   db.exec(ROLLBACK_016_STORE_SERVICES);
@@ -97,7 +103,7 @@ describe("SQLite migration 015_session_owner_columns (plan 246 Task 2)", () => {
     assert.deepEqual(entryRows(db), entriesBefore, "entries are unchanged");
     // Only owner columns moved.
     const strip = (rows: unknown[]) =>
-      (rows as Record<string, unknown>[]).map(({ tenant_id: _t, account_id: _a, user_id: _u, ...row }) => row);
+      (rows as Record<string, unknown>[]).map(({ tenant_id: _t, account_id: _a, user_id: _u, suspended_at: _s, ...row }) => row);
     assert.deepEqual(strip(sessionRows(db)), strip(sessionsBefore));
     assert.ok(objectExists(db, "index", "prism_sessions_owner_updated_idx"));
 
@@ -130,6 +136,9 @@ describe("SQLite migration 015_session_owner_columns (plan 246 Task 2)", () => {
     open(db);
     const migrated = sessionRows(db);
     assert.notDeepEqual(migrated, before);
+    rewindToSchema20(db);
+    db.exec(ROLLBACK_020_SESSION_SUSPENDED_MARKER);
+    db.exec(ROLLBACK_019_RUN_TRACE_ID);
     db.exec(ROLLBACK_018_SESSION_SEARCH_ROWID);
     db.exec(ROLLBACK_017_DROP_UNWRITTEN_TABLES);
     db.exec(ROLLBACK_016_STORE_SERVICES);

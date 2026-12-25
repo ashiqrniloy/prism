@@ -12,10 +12,22 @@
  * ```
  */
 
-import manifest from "../../package.json" with { type: "json" };
 import { definePackage, type PackageAPI } from "@arnilo/prism";
+import manifest from "../../package.json" with { type: "json" };
 import { CHECKPOINTS_SERVICE, createWorkflowRuntime, WORKFLOWS_SERVICE } from "./services.js";
+import { createWorkflowTargets, WORKFLOW_TARGETS_SERVICE } from "./targets.js";
 
+export type {
+  CheckpointRestoreCompensation,
+  CheckpointRestoreHandler,
+  CheckpointRestoreHook,
+  RunCheckpointRestoreHooksOptions,
+} from "./checkpoint-restore.js";
+export {
+  CheckpointRestoreError,
+  DEFAULT_CHECKPOINT_RESTORE_TIMEOUT_MS,
+  runCheckpointRestoreHooks,
+} from "./checkpoint-restore.js";
 export {
   createMemoryWorkflowCheckpoints,
   createWorkflowCheckpoints,
@@ -42,35 +54,25 @@ export type { DefineWorkflowInput } from "./define.js";
 export { buildGraph, defineWorkflow } from "./define.js";
 export {
   WorkflowAbortError,
+  WorkflowCancelledError,
   WorkflowCheckpointError,
   WorkflowDefinitionError,
   WorkflowLoopLimitError,
   WorkflowRuntimeError,
   WorkflowSuperstepLimitError,
 } from "./errors.js";
-export { createWorkflowTransitionChannel } from "./events.js";
-export {
-  CheckpointRestoreError,
-  DEFAULT_CHECKPOINT_RESTORE_TIMEOUT_MS,
-  runCheckpointRestoreHooks,
-} from "./checkpoint-restore.js";
-export type {
-  CheckpointRestoreCompensation,
-  CheckpointRestoreHandler,
-  CheckpointRestoreHook,
-  RunCheckpointRestoreHooksOptions,
-} from "./checkpoint-restore.js";
-export {
-  createEventMultiplexer,
-  EVENT_MULTIPLEXER_SINGLE_CONSUMER_CODE,
-  EventMultiplexerError,
-} from "./event-multiplexer.js";
 export type {
   EventMultiplexer,
   EventMultiplexerOptions,
   EventOverflowInfo,
   EventOverflowPolicy,
 } from "./event-multiplexer.js";
+export {
+  createEventMultiplexer,
+  EVENT_MULTIPLEXER_SINGLE_CONSUMER_CODE,
+  EventMultiplexerError,
+} from "./event-multiplexer.js";
+export { createWorkflowTransitionChannel } from "./events.js";
 export {
   collectWorkflowGraphs,
   createWorkflowGraphRunFolder,
@@ -93,24 +95,16 @@ export {
   workflowGraphToMermaid,
 } from "./graph-export.js";
 export {
-  DEFAULT_EVENT_BUFFER,
-  DEFAULT_LIST_PAGE_SIZE,
-  DEFAULT_MAX_CHECKPOINT_BYTES,
-  DEFAULT_MAX_CONCURRENCY,
-  DEFAULT_MAX_FAN_OUT,
-  DEFAULT_MAX_GATE_ITERATIONS,
-  DEFAULT_MAX_LIST_LIMIT,
-  DEFAULT_MAX_NESTED_DEPTH,
-  DEFAULT_MAX_NODE_OUTPUT_BYTES,
-  DEFAULT_MAX_NODES,
-  DEFAULT_MAX_REPLAY_DEPTH,
-  DEFAULT_MAX_RETRY_BACKOFF_MS,
-  DEFAULT_RETRY_BACKOFF_STEP_MS,
-  DEFAULT_MAX_STATE_BYTES,
-  DEFAULT_MAX_STATE_HISTORY,
-  WORKFLOW_CHECKPOINT_SCHEMA_VERSION,
-  WORKFLOW_LOOP_ITERATION_SCHEMA_VERSION,
-} from "./limits.js";
+  type ExpiredHumanStep,
+  type ExpireHumanStepsInput,
+  type ExpireHumanStepsResult,
+  expireHumanSteps,
+  type HumanStepQuery,
+  listPendingHumanSteps,
+  type PendingHumanStep,
+  type PendingHumanStepPage,
+  type SkippedHumanStep,
+} from "./human-steps.js";
 export {
   AGENT_JOB_EVENTS,
   AGENT_JOB_WORKFLOW_ID,
@@ -131,6 +125,25 @@ export {
   resumeAgentJob,
   runAgentJob,
 } from "./job.js";
+export {
+  DEFAULT_EVENT_BUFFER,
+  DEFAULT_LIST_PAGE_SIZE,
+  DEFAULT_MAX_CHECKPOINT_BYTES,
+  DEFAULT_MAX_CONCURRENCY,
+  DEFAULT_MAX_FAN_OUT,
+  DEFAULT_MAX_GATE_ITERATIONS,
+  DEFAULT_MAX_LIST_LIMIT,
+  DEFAULT_MAX_NESTED_DEPTH,
+  DEFAULT_MAX_NODE_OUTPUT_BYTES,
+  DEFAULT_MAX_NODES,
+  DEFAULT_MAX_REPLAY_DEPTH,
+  DEFAULT_MAX_RETRY_BACKOFF_MS,
+  DEFAULT_MAX_STATE_BYTES,
+  DEFAULT_MAX_STATE_HISTORY,
+  DEFAULT_RETRY_BACKOFF_STEP_MS,
+  WORKFLOW_CHECKPOINT_SCHEMA_VERSION,
+  WORKFLOW_LOOP_ITERATION_SCHEMA_VERSION,
+} from "./limits.js";
 export {
   DEFAULT_MAX_TOOL_ROUNDS,
   type LoopAgentStepConfig,
@@ -156,6 +169,7 @@ export {
   joinNode,
   loopNode,
   routeNode,
+  speculate,
   workflowNode,
 } from "./nodes.js";
 export {
@@ -172,6 +186,7 @@ export {
   type ReplayWorkflowOptions,
   replayWorkflow,
 } from "./replay.js";
+export { type CancelWorkflowInput, type CancelWorkflowResult, cancelWorkflow } from "./run/cancel.js";
 export { resolveMaxFanOut, resumeWorkflow, runWorkflow, suspend } from "./run.js";
 export {
   createScopedContext,
@@ -189,12 +204,22 @@ export {
   WORKFLOWS_SERVICE,
   type WorkflowRuntime,
 } from "./services.js";
+export {
+  createWorkflowTargets,
+  WORKFLOW_TARGETS_SERVICE,
+  type WorkflowJobTarget,
+  type WorkflowTarget,
+  type WorkflowTargetCall,
+  type WorkflowTargetOptions,
+  type WorkflowTargets,
+} from "./targets.js";
 export type {
   AgentNodeDefinition,
   AgentNodeWorktree,
   AgentNodeWorktreeOutput,
   ConditionalNodeDefinition,
   FanOutItemNode,
+  FanOutItemOutcome,
   FanOutNodeDefinition,
   FunctionNodeDefinition,
   GateCheckResult,
@@ -210,6 +235,11 @@ export type {
   RouteNodeConfig,
   RouteNodeDefinition,
   RunWorkflowOptions,
+  SpeculateAttempt,
+  SpeculateAttemptResult,
+  SpeculateCheckResult,
+  SpeculateNodeDefinition,
+  SpeculateNodeOutput,
   WorkflowCheckpointAdapter,
   WorkflowCheckpointAdapterOptions,
   WorkflowCheckpointListInput,
@@ -218,6 +248,11 @@ export type {
   WorkflowCheckpointRecord,
   WorkflowCheckpointSaveInput,
   WorkflowCheckpointValue,
+  WorkflowCompensable,
+  WorkflowCompensationContext,
+  WorkflowCompensationRecord,
+  WorkflowCompensationResult,
+  WorkflowCompletionRecord,
   WorkflowDefinition,
   WorkflowEvent,
   WorkflowEventInput,
@@ -228,12 +263,17 @@ export type {
   WorkflowLoopBodyDefinition,
   WorkflowLoopIterationRecord,
   WorkflowLoopNodeContext,
+  WorkflowMigration,
+  WorkflowMigrationInput,
+  WorkflowMigrationOutput,
   WorkflowNodeBase,
   WorkflowNodeCheckpoint,
   WorkflowNodeContext,
   WorkflowNodeDefinition,
+  WorkflowNodeItemRecord,
   WorkflowNodeKind,
   WorkflowNodeStatus,
+  WorkflowOnTimeout,
   WorkflowReplayLineage,
   WorkflowResumeContext,
   WorkflowResumeRecord,
@@ -256,6 +296,7 @@ const PACKAGE = "@arnilo/prism-extensions/workflows";
 
 function setup(prism: PackageAPI): void {
   prism.services.provide(WORKFLOWS_SERVICE, createWorkflowRuntime(prism));
+  prism.services.provide(WORKFLOW_TARGETS_SERVICE, createWorkflowTargets(prism));
   if (prism.services.consume(CHECKPOINTS_SERVICE) === undefined) {
     prism.status.note("info", "no checkpoints service; workflow runs are not durable across processes");
   }

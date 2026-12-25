@@ -51,6 +51,8 @@ Or in the manifest:
 
 All three declare `effects: ["external"]`, so `tool.call` gates (approval, governance) see them. An unknown child, an unknown or foreign `delegationId`, a call from a session at `maxDepth`, or a call that waited `queueTimeoutMs` for a slot without one freeing is a tool error. A delegation id is only usable from the session that started it.
 
+With `scratchpad` on, the package also registers the [`scratchpad`](#shared-scratchpad) tool.
+
 ## Skill
 
 The package ships one skill, `delegating-work` (a child sees only the brief, never put a secret in it, do a one- or two-call job yourself, check the answer before repeating it). It is loaded from `skills/delegating-work`, progressive by default, and declares `requiresTools: delegate delegate_wait delegate_cancel` (the three are always registered together), so a config with no visible child, or a request that narrows the tools away, does not list it. Cost: one catalog line (about 190 bytes). Turn it off with `disable.skills: ["delegating-work"]`. Its effect is measured on one hazard (`delegate-trivial-no-child`: 9/9 with the skill, 1/9 without) and not in the pooled score; see [the evidence](../../../docs/_evidence/skill-evals/211/v3/delegating-work.preload.md).
@@ -82,6 +84,7 @@ It tells the model that a child holds only what the brief and any forwarded cont
 | `queueTimeoutMs` | How long a call over `maxConcurrent` waits for a slot, in call order, before it fails. Default 30,000; `0` fails at once. |
 | `activityFlushMs` | How often a `report: "stream"` child's buffered `delegate.activity` text is flushed. Default 1,000. |
 | `ceilings` | Host-only ceilings over every child's config: `maxTurns` (200), `maxToolCalls` (1,000), `maxTotalTokens` (2,000,000), `maxWallTimeMs` (3,600,000), each raisable or `null` (no ceiling); `resultMaxChars` (64,000); `retainedResultChars` (256,000, at least `resultMaxChars`). A child value above one fails the load. The model's `delegate` arguments never reach a limit. |
+| `scratchpad` | `false` (default), `true`, or `{ maxKeys?, maxValueBytes?, maxScopeBytes?, persist? }`: registers the `scratchpad` tool. Defaults: 256 keys, 65,536 bytes per value, 1,048,576 bytes per scratchpad, `persist: false`. The host's value is the cap. Host or user scope only. See [Shared scratchpad](#shared-scratchpad). |
 | `announceAsync` | `true` (default): when a run is about to end with async delegations of its session still running or unread, ask for one `run.end` continuation naming them. See [Async children at run end](#async-children-at-run-end). |
 
 ## Children on another agent
@@ -134,6 +137,47 @@ An async child outlives the tool call that started it, and a model that forgets 
 - Each delegation is named at most once. A cancelled one, and one whose answer `delegate_wait` already served, is never named.
 - The kernel caps continuations with `limits.maxContinuations`; an aborted run gets none.
 - `announceAsync: false` turns it off. Cost: one more model turn per run that ends with unread async children; nothing otherwise.
+
+## Shared scratchpad
+
+`scratchpad: true` gives a session and every child under it one set of named notes, so siblings share findings without passing them through the parent's context.
+
+```jsonc
+{ "name": "scratchpad", "arguments": { "op": "append", "key": "findings", "value": "auth.ts:42 uses a weak hash" } }
+```
+
+| `op` | Effect | Result |
+| --- | --- | --- |
+| `get` | Reads `key`. | `{ found: true, value }` or `{ found: false }` |
+| `set` | Replaces `key` with any JSON value. | `{ key, stored: true }` |
+| `append` | Adds a line to a string, or one item to an array. A missing key stores the value. | `{ key, stored: true }` |
+| `list` | Names the keys. | `{ keys: [{ key, bytes }] }` |
+
+- **Scope.** The scope is the root session of the delegation tree. A session with no open parent on this agent, or whose tenant, account or user differs from its parent's, uses its own. The model cannot name a scope.
+- **Children.** Every child of the parent's own agent gets the tool, also at `maxDepth` and with a narrow `tools.only`. An `agent` child runs on another agent and does not share the scratchpad.
+- **Errors.** `scratchpad_limit` (over a bound), `scratchpad_type` (a missing key or value, a value that is not JSON, or an `append` that does not fit), `scratchpad_scope` (the session may not use the scope it is bound to), `scratchpad_conflict` (another process saved it first). A refused write changes nothing.
+- **Approvals.** The tool declares `effects: ["write"]` for every `op`, because a tool has one effect list. `get` and `list` therefore ask too where writes ask.
+- **Secrets.** The scratchpad keeps tool values as the agent's redactor shows them, so a secret is stored as `[REDACTED]`. This package's events never carry a key or a value; the kernel's own tool events carry the call, redacted, as for any tool.
+- **Lifetime.** A scratchpad lives in memory and is dropped when its root session closes. `agent.reload()` keeps the scratchpads of open sessions.
+
+`persist: true` saves the scratchpad to the `checkpoints` service (a store package provides it) when the root session closes, and reads it back at the session's first `scratchpad` call. It costs one write per close with changes and one read per opened session that uses the tool.
+
+- A process that dies before the session closes loses the unsaved notes.
+- List the store package before this one, so the store is still open when the last save runs at `agent.dispose()`.
+- A save that fails, or that loses to another process, is a `warn` note and the notes are lost. Without a `checkpoints` service the scratchpad stays in memory, with one `warn` note.
+- Deleting a session does not delete its record: call `drop("session:<id>", { ownership })`.
+
+### The `scratchpad` service
+
+The package always provides a `scratchpad` service (`ScratchpadService`), also when the tool is off, so a workflow or a host package can use the same scratchpads. It is for trusted code: it takes scope ids as given.
+
+- `scope(id)` returns a `Scratchpad` with synchronous `get`, `set`, `append` and `list`. A delegation tree's id is `session:<root session id>`; workflow runs use the prefix `workflow:`. Use another prefix for your own.
+- `bind(session, scopeId)` makes the tool of that session and its children use `scopeId`, on any agent of this process, and returns the unbind function. The tool refuses a caller whose ownership differs from a field `session.ownership` sets. The session's agent must have the tool.
+- `save(id, { ownership, redactor })` and `restore(id, { ownership })` write and read one record per scope. They do nothing unless `persist` is on. `save` skips an unchanged scope; without a `redactor` it writes the values as they are. `restore` replaces the scope only when the record is newer. Either one fails with `scratchpad_conflict` instead of losing another process's changes or yours.
+- Call `restore` before the first `save` of a scope that may have a record. Keys written before that `restore` are laid over the record, so the scratchpad may then be over a bound; the next write that grows it fails.
+- `drop(id, { ownership })` forgets a scope and deletes its record.
+- Values written through the service have not passed a redactor. The save at session close leaves them out, with a `warn` note; call `save` with your redactor first to keep them. A key you change again after that `save` needs another one.
+- `agent.reload()` drops this agent's bindings and every scope that is not an open session's. Get the service again after a reload, and `save` first what you need.
 
 ## Worktree isolation
 

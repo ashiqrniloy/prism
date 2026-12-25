@@ -1,12 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { OwnershipScope, SecretRedactor } from "@arnilo/prism";
+import { utf8ByteLength } from "@arnilo/prism/util";
 import { WorkflowCheckpointError } from "./errors.js";
 import { DEFAULT_MAX_CHECKPOINT_BYTES, DEFAULT_MAX_NODE_OUTPUT_BYTES, validateWorkflowLimits } from "./limits.js";
 import type { NodeIdempotency, WorkflowDefinition, WorkflowNodeDefinition } from "./types.js";
-
-export function utf8ByteLength(value: string): number {
-  return Buffer.byteLength(value, "utf8");
-}
 
 export function tryStableStringify(value: unknown): string | undefined {
   return JSON.stringify(sortValue(value));
@@ -146,6 +143,9 @@ export function childRunId(runId: string, nodeId: string, visit: number): string
   return visit > 0 ? `${base}@${visit}` : base;
 }
 
+/** The child run of a fan-out item whose first child run belongs to an older version of the item. */
+export const changedItemRunId = (childId: string, itemKey: string): string => `${childId}#${itemKey}`;
+
 export function createRunId(): string {
   return `wfr_${randomUUID()}`;
 }
@@ -185,15 +185,28 @@ export async function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+/** The longest delay `setTimeout` keeps; a longer one fires at once. */
+export const MAX_TIMER_MS = 2_147_483_647;
+
+/** Calls `reached` once after `ms`, however long that is. Returns the function that cancels it. */
+export function startDeadline(
+  ms: number,
+  reached: () => void,
+  arm: (callback: () => void, ms: number) => ReturnType<typeof setTimeout> = setTimeout,
+): () => void {
+  let timer: ReturnType<typeof setTimeout>;
+  const next = (remaining: number): void => {
+    const step = Math.min(remaining, MAX_TIMER_MS);
+    timer = arm(() => (remaining > step ? next(remaining - step) : reached()), step);
+  };
+  next(ms);
+  return () => clearTimeout(timer);
+}
+
 export function isAbortError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
   const name = (error as { name?: string }).name;
   return name === "AbortError" || name === "WorkflowAbortError";
-}
-
-export function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return String(error);
 }
 
 export function errorCode(error: unknown): string | number | undefined {

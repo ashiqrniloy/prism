@@ -158,6 +158,20 @@ function now(): string {
   return new Date().toISOString();
 }
 
+/**
+ * End approval steps that no `decision.resolved` settled: an allow on a held call is a check and is not announced.
+ * `toolCallId` limits it to one call; without it every open step ends with the run.
+ */
+function closeDecisionSteps(state: FoldState, status: ExecutionStepStatus, toolCallId?: string): void {
+  const one = toolCallId === undefined ? undefined : state.decisionSteps.get(toolCallId);
+  for (const step of toolCallId === undefined ? state.decisionSteps.values() : one ? [one] : []) {
+    if (step.status !== "suspended") continue;
+    step.status = status;
+    step.finishedAt = now();
+    step.durationMs = durationMs(step.startedAt, step.finishedAt);
+  }
+}
+
 // ─── Agent event folding ──────────────────────────────────────────────────────
 
 interface FoldState {
@@ -298,6 +312,7 @@ function foldAgentEvent(state: FoldState, event: AgentEvent): void {
     }
     case "run.completed": {
       closeTurnStep(state);
+      closeDecisionSteps(state, "skipped");
       if (state.runStep) {
         const finished = now();
         state.runStep.status = "succeeded";
@@ -336,6 +351,8 @@ function foldAgentEvent(state: FoldState, event: AgentEvent): void {
         if (!toolCallId) continue;
         const toolName = decision.scope.toolName ?? interruption.toolName;
         const guardrail = decision.guardrail ?? interruption.guardrail;
+        // The call is still held after a check: the new step replaces the one the check ended.
+        closeDecisionSteps(state, "skipped", toolCallId);
         const step = addStep(state, {
           id: `hitl:${event.runId}:${state.order}`,
           parentId: state.runStep?.id,
@@ -349,6 +366,7 @@ function foldAgentEvent(state: FoldState, event: AgentEvent): void {
             approvalId: decision.approvalId,
             ...(toolName ? { toolName } : {}),
             ...(guardrail ? { guardrail } : {}),
+            ...(decision.heldBy ? { heldBy: decision.heldBy } : {}),
           },
         });
         state.decisionSteps.set(toolCallId, step);
@@ -452,6 +470,7 @@ function foldAgentEvent(state: FoldState, event: AgentEvent): void {
       return;
     }
     case "tool.started": {
+      closeDecisionSteps(state, "succeeded", event.call.id);
       const { io: inputIo, wasRedacted } = prepareIo(event.call.arguments, state.content, state.redactor, state.maxIoBytes);
       if (wasRedacted) state.anyRedacted = true;
       const step: MutableStep = {
@@ -473,6 +492,7 @@ function foldAgentEvent(state: FoldState, event: AgentEvent): void {
       const step = state.activeTools.get(toolCallId);
       const failed = event.status === "error" || Boolean(event.error) || Boolean(event.result?.error);
       const blocked = event.status === "blocked";
+      closeDecisionSteps(state, blocked ? "denied" : "succeeded", toolCallId);
       if (step) {
         const finished = now();
         step.status = blocked ? "blocked" : failed ? "failed" : "succeeded";
@@ -612,6 +632,7 @@ function foldAgentEvent(state: FoldState, event: AgentEvent): void {
     }
     case "run.failed": {
       closeTurnStep(state);
+      closeDecisionSteps(state, "skipped");
       if (state.runStep) state.runStep.status = "failed";
       state.status = "failed";
       state.finishedAt = now();

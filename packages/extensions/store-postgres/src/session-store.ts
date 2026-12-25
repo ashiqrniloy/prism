@@ -17,15 +17,19 @@ import {
 } from "@arnilo/prism";
 import {
   canonicalSessionTimestamp,
+  createSqlToolResults,
   decodeBranchCursor,
+  decodeRows,
   encodeBranchCursor,
-  entrySearchFields,
+  encodeRow,
   PersistenceLifecycleError,
+  plainRow,
   postgresDialect,
   readBranchTail,
   SESSION_ENTRIES_LINEAR_INDEX,
   SESSION_LINK_COLUMN_NAMES,
   type SessionEntryRow,
+  searchIndexFields,
   sessionLinkColumns,
   sqlParams,
 } from "@arnilo/prism-extensions/store-codecs";
@@ -38,15 +42,18 @@ import {
   commonOwner,
   entriesPrimaryKey,
   idempotencyPrimaryKey,
+  insertAfterSession,
   isUniqueViolation,
   ownerStamps,
 } from "./append-statements.js";
+import { sharedReads, transactionScope } from "./driver.js";
 import { qualifyTable } from "./identifiers.js";
 import type { PostgresPersistence } from "./persistence.js";
 import { deletePostgresSession } from "./session-delete.js";
 import { findLatestLeafId, listPostgresSessions, searchPostgresSessions } from "./session-search.js";
 import { type PostgresStoreContext, postgresRows } from "./store-context.js";
 
+const ENTRIES = "prism_session_entries";
 const { parentKey, rowToSessionEntry, sessionEntryToRow } = postgresRows;
 
 /** The session half of the store: entry appends, transcript and branch reads, session records, listing and delete. */
@@ -61,16 +68,23 @@ export type PostgresSessionStore = Pick<
   | "deleteSession"
   | "readBranchPath"
   | "tipCheck"
+  | "listSuspended"
   | "appendSession"
   | "mergeSessionMetadata"
+  | "putToolResult"
+  | "readToolResult"
 >;
 
 export function createPostgresSessionStore(ctx: PostgresStoreContext): PostgresSessionStore {
-  const { pool, schema, tables, queryLimits } = ctx;
+  const { pool, readPool, schema, tables, queryLimits, codec, search } = ctx;
+  const readPlain = (rows: readonly SessionEntryRow[]) => rows.map((row) => rowToSessionEntry(plainRow(ENTRIES, row)));
+  const readRows = (rows: readonly SessionEntryRow[]): SessionEntry[] | Promise<SessionEntry[]> =>
+    codec ? decodeRows(codec, ENTRIES, rows).then((decoded) => decoded.map(rowToSessionEntry)) : readPlain(rows);
   const sessions = tables.sessions;
   const entries = tables.entries;
   const searchTable = qualifyTable(schema, "prism_session_search");
-  const appendStatement = buildAppendStatement(sessions, entries, qualifyTable(schema, "prism_session_append_idempotency"), searchTable);
+  const idempotency = qualifyTable(schema, "prism_session_append_idempotency");
+  const appendStatement = buildAppendStatement(sessions, entries, idempotency, searchTable, transactionScope(pool) !== undefined);
   const appendManyStatement = buildAppendManyStatement(sessions, entries, searchTable);
 
   async function readEntryBranch(query: SessionBranchRead): Promise<PersistencePage<SessionEntry>> {
@@ -103,14 +117,14 @@ export function createPostgresSessionStore(ctx: PostgresStoreContext): PostgresS
                ORDER BY bp.depth ASC`,
               [seedId, query.sessionId, query.sessionId, ...(stop !== undefined && "id" in stop ? [stop.id] : [])],
             );
-            return (walked.rows as SessionEntryRow[]).map(rowToSessionEntry);
+            return readRows(walked.rows as SessionEntryRow[]);
           },
           async byIds(ids) {
             const found = await pool.query(`SELECT * FROM ${entries} WHERE session_id = $1 AND id = ANY($2::text[])`, [
               query.sessionId,
               [...ids],
             ]);
-            return (found.rows as SessionEntryRow[]).map(rowToSessionEntry);
+            return readRows(found.rows as SessionEntryRow[]);
           },
         },
         leafId,
@@ -139,24 +153,30 @@ export function createPostgresSessionStore(ctx: PostgresStoreContext): PostgresS
       page.values,
     );
     const rows = result.rows as SessionEntryRow[];
+    const pageRows = query.limit === undefined ? rows : rows.slice(0, query.limit);
     return {
-      items: (query.limit === undefined ? rows : rows.slice(0, query.limit)).map(rowToSessionEntry),
+      items: codec ? await readRows(pageRows) : readPlain(pageRows),
       nextCursor: query.limit !== undefined && rows.length > query.limit ? encodeBranchCursor(start + query.limit) : undefined,
     };
   }
 
   return {
     async append(entry: SessionEntry, appendOptions?: SessionAppendOptions): Promise<void> {
+      appendOptions?.signal?.throwIfAborted();
       const now = new Date().toISOString();
       const linearParent = appendOptions?.tip === true ? appendOptions.expectedParentId : undefined;
-      const row = sessionEntryToRow(entry);
-      const search = entrySearchFields(entry);
+      const plain = sessionEntryToRow(entry);
+      const row = codec ? await encodeRow(codec, ENTRIES, plain) : plainRow(ENTRIES, plain);
+      // The last check before the write: encrypting can take a while.
+      if (codec) appendOptions?.signal?.throwIfAborted();
+      const indexed = searchIndexFields(entry, search);
       const links = sessionLinkColumns(entry);
-      let result: { rows: AppendStatementRow[] };
+      const owner = ownerStamps(entry);
+      let rows: readonly AppendStatementRow[];
       try {
         // Plan 230 Task 4: one autocommit statement, so there is no transaction to roll back and a failure is
-        // always the original error.
-        result = await pool.query(appendStatement, [
+        // always the original error. (Row-level security needs a transaction.)
+        const params = [
           row.id,
           row.session_id,
           row.parent_id,
@@ -179,11 +199,19 @@ export function createPostgresSessionStore(ctx: PostgresStoreContext): PostgresS
           appendOptions?.idempotencyKey ?? null,
           links !== undefined,
           ...(links ?? SESSION_LINK_COLUMN_NAMES.map(() => null)),
-          search.label,
-          search.summary,
-          search.body,
-          ...ownerStamps(entry),
-        ]);
+          indexed?.label ?? null,
+          indexed?.summary ?? null,
+          indexed?.body ?? null,
+          ...owner,
+        ];
+        rows = await insertAfterSession(
+          pool,
+          sessions,
+          [row.session_id, now, ...owner],
+          appendStatement,
+          params,
+          ([r]) => r?.inserted === true,
+        );
       } catch (error) {
         // Every CTE reads one snapshot, so a concurrent writer surfaces as a unique violation, not an empty CTE.
         if (linearParent !== undefined && isUniqueViolation(error, SESSION_ENTRIES_LINEAR_INDEX)) {
@@ -200,7 +228,7 @@ export function createPostgresSessionStore(ctx: PostgresStoreContext): PostgresS
         if (isUniqueViolation(error, entriesPrimaryKey)) throw new Error(`Duplicate session entry id: ${entry.id}`);
         throw error;
       }
-      const outcome = result.rows[0];
+      const outcome = rows[0];
       if (outcome?.inserted) return;
       // Nothing was written; report the first failed check in today's order.
       if (appendOptions?.expectedParentId && !outcome?.parent_found) {
@@ -209,10 +237,14 @@ export function createPostgresSessionStore(ctx: PostgresStoreContext): PostgresS
       if (outcome?.key_found) {
         throw new SessionAppendConflictError({ code: "session_append_conflict", idempotencyDuplicate: true });
       }
+      if (row.parent_id !== null && outcome?.entry_parent_found === false) {
+        throw new SessionAppendConflictError({ code: "session_append_conflict", expectedParentId: row.parent_id });
+      }
       throw new Error(`Duplicate session entry id: ${entry.id}`);
     },
 
     tipCheck: true,
+    listSuspended: true,
 
     async appendMany(batchEntries: readonly SessionEntry[], manyOptions?: SessionAppendManyOptions): Promise<void> {
       manyOptions?.signal?.throwIfAborted();
@@ -221,8 +253,9 @@ export function createPostgresSessionStore(ctx: PostgresStoreContext): PostgresS
       const columns: unknown[][] = APPEND_MANY_COLUMNS.map(() => []);
       let links: readonly (string | null)[] | undefined;
       for (const entry of batchEntries) {
-        const row = sessionEntryToRow(entry);
-        const search = entrySearchFields(entry);
+        const plain = sessionEntryToRow(entry);
+        const row = codec ? await encodeRow(codec, ENTRIES, plain) : plainRow(ENTRIES, plain);
+        const indexed = searchIndexFields(entry, search);
         const values = [
           row.id,
           row.parent_id,
@@ -238,33 +271,37 @@ export function createPostgresSessionStore(ctx: PostgresStoreContext): PostgresS
           row.summary,
           row.data,
           row.metadata,
-          search.label,
-          search.summary,
-          search.body,
+          indexed?.label ?? null,
+          indexed?.summary ?? null,
+          indexed?.body ?? null,
         ];
         for (const [index, value] of values.entries()) columns[index]?.push(value);
         links = sessionLinkColumns(entry) ?? links;
       }
+      if (codec) manyOptions?.signal?.throwIfAborted();
       const owner = commonOwner(batchEntries);
-      let result: { rows: AppendManyStatementRow[] };
+      const now = new Date().toISOString();
+      let rows: readonly AppendManyStatementRow[];
       try {
-        result = await pool.query(appendManyStatement, [
+        const params = [
           ...columns,
           batch.sessionId,
-          new Date().toISOString(),
+          now,
           batch.externalParentIds,
           links !== undefined,
           ...(links ?? SESSION_LINK_COLUMN_NAMES.map(() => null)),
           ...owner.stamps,
           ...owner.agree,
-        ]);
+        ];
+        const wrote = ([r]: readonly AppendManyStatementRow[]) => r?.inserted === batchEntries.length;
+        rows = await insertAfterSession(pool, sessions, [batch.sessionId, now, ...owner.stamps], appendManyStatement, params, wrote);
       } catch (error) {
         // A concurrent writer that took a batch id between the check and the insert.
         if (isUniqueViolation(error, entriesPrimaryKey))
           throw new Error(`Duplicate session entry id in batch for session ${batch.sessionId}`);
         throw error;
       }
-      const outcome = result.rows[0];
+      const outcome = rows[0];
       if (outcome && outcome.inserted === batchEntries.length) return;
       if (outcome?.missing_parent) {
         throw new SessionAppendConflictError({ code: "session_append_conflict", expectedParentId: outcome.missing_parent });
@@ -274,13 +311,13 @@ export function createPostgresSessionStore(ctx: PostgresStoreContext): PostgresS
 
     async list(sessionId: string): Promise<readonly SessionEntry[]> {
       const result = await pool.query(`SELECT * FROM ${entries} WHERE session_id = $1 ORDER BY seq ASC`, [sessionId]);
-      return (result.rows as SessionEntryRow[]).map(rowToSessionEntry);
+      return readRows(result.rows as SessionEntryRow[]);
     },
 
     async get(id: string): Promise<SessionEntry | undefined> {
       const result = await pool.query(`SELECT * FROM ${entries} WHERE id = $1 LIMIT 1`, [id]);
       const row = result.rows[0] as SessionEntryRow | undefined;
-      return row ? rowToSessionEntry(row) : undefined;
+      return row ? (codec ? await readRows([row]) : readPlain([row]))[0] : undefined;
     },
 
     readBranchPath: readEntryBranch,
@@ -314,7 +351,7 @@ export function createPostgresSessionStore(ctx: PostgresStoreContext): PostgresS
           record.agentDefinitionVersion ?? null,
           record.createdAt,
           canonicalSessionTimestamp(record.updatedAt),
-          record.expiresAt ?? null,
+          record.expiresAt === undefined ? null : canonicalSessionTimestamp(record.expiresAt),
           record.retentionPolicyId ?? null,
           record.metadata === undefined ? null : sessionMetadataJson(record.metadata),
           record.expectedVersion ?? null,
@@ -333,13 +370,21 @@ export function createPostgresSessionStore(ctx: PostgresStoreContext): PostgresS
       return { version: Number(row.version) };
     },
 
-    async searchSessions(query: SessionSearchQuery): Promise<PersistencePage<SessionSearchHit>> {
-      return searchPostgresSessions(pool, tables, searchTable, query, queryLimits);
-    },
+    // Absent without a search index: the kernel reads the capability from the method.
+    ...(search === "off"
+      ? {}
+      : {
+          async searchSessions(query: SessionSearchQuery): Promise<PersistencePage<SessionSearchHit>> {
+            return sharedReads(readPool, (target) => searchPostgresSessions(target, tables, searchTable, query, queryLimits, search));
+          },
+        }),
 
     async listSessions(query: SessionListQuery): Promise<PersistencePage<SessionSummary>> {
-      return listPostgresSessions(pool, tables, query, queryLimits);
+      // A pending suspension decides whether a session may be resumed, so that listing is never a stale read.
+      return sharedReads(query.suspended === true ? pool : readPool, (target) => listPostgresSessions(target, tables, query, queryLimits));
     },
+
+    ...createSqlToolResults(ctx.driver, tables, codec),
 
     async deleteSession(sessionId: string, scope?: OwnershipScope): Promise<boolean> {
       // A refused delete writes nothing; a held session throws `ERR_PRISM_SESSION_HELD` (plan 241 Task 8).

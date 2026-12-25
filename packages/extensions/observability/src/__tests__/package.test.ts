@@ -1,15 +1,15 @@
+import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, it } from "bun:test";
 import {
   type AgentEvent,
   createAgent,
   createMemorySessionStore,
   type LoopStrategy,
-  type PackageInput,
   type ModelProvider,
+  type PackageInput,
   providerDone,
   providerTextDelta,
   providerToolCall,
@@ -17,40 +17,10 @@ import {
 } from "@arnilo/prism";
 import { providerPackage } from "@arnilo/prism/provider-kit";
 import { packageConformance } from "@arnilo/prism/testing";
-import observability, { createInMemoryTelemetry, createObservabilityDefinition, type OpenTelemetryApiModule } from "../index.js";
+import observability, { createObservabilityDefinition } from "../index.js";
+import { fakeApi } from "./fake-api.js";
 
 const SECRET = "sk-live-0123456789abcdef";
-
-/** A stand-in for `@opentelemetry/api` that records into the in-memory telemetry. */
-function fakeApi(memory = createInMemoryTelemetry(), tracerOverride?: unknown): { api: OpenTelemetryApiModule; memory: typeof memory } {
-  const toStatus = (code: number) => (code === 1 ? "ok" : "error");
-  const api: OpenTelemetryApiModule = {
-    trace: {
-      getTracer: () =>
-        tracerOverride ?? {
-          startSpan(name: string, options: { attributes?: Record<string, never>; kind?: number } = {}, parent?: unknown) {
-            const span = memory.tracer.startSpan(name, {
-              attributes: options.attributes,
-              kind: options.kind === 2 ? "client" : "internal",
-              parent: parent as never,
-            });
-            return {
-              setAttribute: span.setAttribute.bind(span),
-              setStatus: (status: { code: number; message?: string }) => span.setStatus(toStatus(status.code), status.message),
-              addEvent: span.addEvent?.bind(span),
-              spanContext: () => span.spanContext?.(),
-              end: span.end.bind(span),
-              prism: span,
-            };
-          },
-        },
-      setSpan: (_context, span) => (span as { prism: unknown }).prism,
-    },
-    metrics: { getMeter: () => memory.meter },
-    context: { active: () => undefined },
-  };
-  return { api, memory };
-}
 
 function provider(text = "done", withTool = false): ModelProvider {
   let turn = 0;
@@ -135,11 +105,15 @@ describe("observability package", () => {
     for (const file of files) {
       const source = readFileSync(join(dir, file), "utf8");
       assert.doesNotMatch(source, /from "node:(net|http|https|http2|tls|dgram|dns)"/, file);
-      assert.doesNotMatch(source, /\bfetch\(|process\.env|OTEL_|OTLP|BatchSpanProcessor|Exporter\(/, file);
+      assert.doesNotMatch(source, /\bfetch\(|process\.env|OTEL_/, file);
+      // Only the opt-in preset names an exporter, and only it is loaded for `export`.
+      if (file !== "export.ts") assert.doesNotMatch(source, /BatchSpanProcessor|Exporter\(|@opentelemetry\/(sdk|otlp|exporter)/, file);
     }
     const manifest = JSON.parse(readFileSync(join(dir, "..", "..", "package.json"), "utf8"));
     assert.deepEqual(Object.keys(manifest.dependencies ?? {}), []);
-    assert.ok(!Object.keys(manifest.peerDependencies).some((name) => name.includes("sdk") || name.includes("exporter")));
+    const telemetryPeers = Object.keys(manifest.peerDependencies).filter((name) => name.startsWith("@opentelemetry/"));
+    assert.equal(telemetryPeers.length, 6);
+    for (const name of telemetryPeers) assert.equal(manifest.peerDependenciesMeta[name]?.optional, true, name);
   });
 
   it("observability_content_none_omits_text", async () => {

@@ -12,11 +12,19 @@ import type {
   Session,
   SubscribeOptions,
 } from "@arnilo/prism";
+import type { Scratchpad } from "@arnilo/prism-extensions/delegate";
 import type { WORKFLOW_LOOP_ITERATION_SCHEMA_VERSION } from "./limits.js";
 
-export type WorkflowRunStatus = "queued" | "running" | "suspended" | "succeeded" | "failed" | "denied" | "aborted";
+export type WorkflowRunStatus = "queued" | "running" | "suspended" | "succeeded" | "failed" | "denied" | "aborted" | "cancelled";
 
 export type WorkflowNodeStatus = "pending" | "ready" | "running" | "suspended" | "succeeded" | "failed" | "denied" | "skipped" | "aborted";
+
+/**
+ * What a suspended step's passed deadline does. `"fail"`: a human gate fails with reason `timeout`, any other node
+ * fails with `ERR_PRISM_WORKFLOW_SUSPEND_TIMEOUT`. `"pass"`: the step continues without an answer. `{ route }`
+ * (human gates only): the gate fails to that successor.
+ */
+export type WorkflowOnTimeout = "fail" | "pass" | { readonly route: string };
 
 export interface WorkflowSuspensionDescriptor {
   readonly nodeId: string;
@@ -24,6 +32,9 @@ export interface WorkflowSuspensionDescriptor {
   readonly data?: unknown;
   readonly resumeSchema?: JsonObject;
   readonly requestedAt: string;
+  /** ISO time from which an approval no longer counts and `onTimeout` applies instead. */
+  readonly deadlineAt?: string;
+  readonly onTimeout?: WorkflowOnTimeout;
 }
 
 export interface WorkflowSuspension<ResumeInput = unknown> {
@@ -31,6 +42,9 @@ export interface WorkflowSuspension<ResumeInput = unknown> {
   readonly reason: string;
   readonly data?: unknown;
   readonly resumeSchema?: JsonObject;
+  /** How long the suspension waits for an answer, ms. Unset waits forever. */
+  readonly timeoutMs?: number;
+  readonly onTimeout?: WorkflowOnTimeout;
   /** Compile-time marker for the expected resume input type. */
   readonly __resumeInput?: ResumeInput;
 }
@@ -41,7 +55,8 @@ export interface WorkflowResumeRequest {
    * nested run. Only that node is released; the others stay suspended. May be omitted when exactly one is pending.
    */
   readonly nodeId?: string;
-  readonly decision: "approve" | "deny";
+  /** `"expire"` applies the suspension's `onTimeout`; it is refused while the deadline has not passed. */
+  readonly decision: "approve" | "deny" | "expire";
   readonly input?: unknown;
   /** Version shown to the reviewer; required to claim a suspended checkpoint exactly once. */
   readonly expectedVersion: number;
@@ -49,12 +64,17 @@ export interface WorkflowResumeRequest {
 
 export interface WorkflowResumeRecord extends WorkflowResumeRequest {
   readonly nodeId: string;
+  readonly decision: "approve" | "deny";
   readonly resumedAt: string;
+  /** Set when the deadline had passed: this outcome was applied, and any `input` was dropped. */
+  readonly timedOut?: WorkflowOnTimeout;
 }
 
 export interface WorkflowResumeContext {
   readonly input?: unknown;
   readonly resumedAt: string;
+  /** True when the step's deadline passed and `onTimeout: "pass"` continued it; there is no `input`. */
+  readonly timedOut?: boolean;
 }
 
 export interface WorkflowResumeValidationInput {
@@ -70,6 +90,7 @@ export type WorkflowNodeKind =
   | "function"
   | "conditional"
   | "fan_out"
+  | "speculate"
   | "join"
   | "workflow"
   | "loop"
@@ -108,6 +129,11 @@ export interface WorkflowNodeContext {
   readonly metadata?: Readonly<Record<string, unknown>>;
   /** Present only while re-entering the node selected by an approved durable resume. */
   readonly resume?: WorkflowResumeContext;
+  /**
+   * Notes shared by every node, fan-out item, speculative attempt and nested run of this run. Present when the delegate
+   * package provides the `scratchpad` service.
+   */
+  readonly scratchpad?: Scratchpad;
 }
 
 export interface WorkflowLoopNodeContext extends WorkflowNodeContext {
@@ -139,6 +165,23 @@ export interface WorkflowNodeBase {
   readonly idempotent?: NodeIdempotency;
 }
 
+export interface WorkflowCompensationContext extends WorkflowNodeContext {
+  /** Which completion of the node is undone: 0-based, more than one in a loop or a cycle. */
+  readonly iteration: number;
+  /** Idempotency key of this completion. A compensation repeated after a crash gets the same one. */
+  readonly iterationId: string;
+}
+
+/** A node whose completed work can be undone. */
+export interface WorkflowCompensable {
+  /**
+   * Undoes one completion, given its stored (redacted) output. Runs when the run ends `failed`, `denied` or
+   * `cancelled`, newest completion first. Must be idempotent for `ctx.iterationId`. A throw is recorded and the
+   * next one still runs.
+   */
+  compensate?(ctx: WorkflowCompensationContext, output: unknown): void | Promise<void>;
+}
+
 export type NodeIdempotency = "rerun" | "resume-session" | "fail";
 
 /**
@@ -163,7 +206,7 @@ export interface AgentNodeWorktreeOutput {
   readonly branch: string;
 }
 
-export interface AgentNodeDefinition extends WorkflowNodeBase {
+export interface AgentNodeDefinition extends WorkflowNodeBase, WorkflowCompensable {
   readonly kind: "agent";
   /** Any `Agent`, including a driver agent. The node uses only its public session API. */
   readonly agent: Agent;
@@ -185,7 +228,7 @@ export interface AgentNodeDefinition extends WorkflowNodeBase {
   readonly maxProfileBackoffMs?: number;
 }
 
-export interface FunctionNodeDefinition extends WorkflowNodeBase {
+export interface FunctionNodeDefinition extends WorkflowNodeBase, WorkflowCompensable {
   readonly kind: "function";
   readonly execute: (ctx: WorkflowNodeContext) => unknown | Promise<unknown>;
 }
@@ -194,7 +237,8 @@ export interface WorkflowLoopBodyDefinition extends Omit<FunctionNodeDefinition,
   readonly execute: (ctx: WorkflowLoopNodeContext) => unknown | Promise<unknown>;
 }
 
-export interface InlineLoopNodeDefinition extends WorkflowNodeBase {
+/** `compensate` undoes one iteration. */
+export interface InlineLoopNodeDefinition extends WorkflowNodeBase, WorkflowCompensable {
   readonly kind: "loop";
   readonly execute: (ctx: WorkflowLoopNodeContext) => unknown | Promise<unknown>;
   readonly body?: never;
@@ -205,6 +249,8 @@ export interface InlineLoopNodeDefinition extends WorkflowNodeBase {
 export interface NodeLoopNodeDefinition extends WorkflowNodeBase {
   readonly kind: "loop";
   readonly execute?: never;
+  /** Set it on `body`. */
+  readonly compensate?: never;
   /** Interior function/tool sub-step; graph edges still see one loop node. */
   readonly body: WorkflowLoopBodyDefinition;
   readonly until: (ctx: WorkflowLoopNodeContext) => boolean | Promise<boolean>;
@@ -226,7 +272,8 @@ export interface ConditionalNodeDefinition extends WorkflowNodeBase {
 /** A node a `fanOut` item may route to: one that runs to a value without graph edges. */
 export type FanOutItemNode = AgentNodeDefinition | FunctionNodeDefinition | NestedWorkflowNodeDefinition;
 
-export interface FanOutNodeDefinition extends WorkflowNodeBase {
+/** `compensate` gets the outputs of all items. An item's own node cannot have one. */
+export interface FanOutNodeDefinition extends WorkflowNodeBase, WorkflowCompensable {
   readonly kind: "fan_out";
   readonly items: (ctx: WorkflowNodeContext) => readonly unknown[] | Promise<readonly unknown[]>;
   /** Picks the node that runs one item. Called once per item, in item order, before it starts. */
@@ -236,7 +283,76 @@ export interface FanOutNodeDefinition extends WorkflowNodeBase {
   readonly maxFanOut?: number;
   /** Longest wait before an item that met a busy profile is tried again, ms. Default 2000. */
   readonly maxProfileBackoffMs?: number;
+  /**
+   * `"failFast"` (default): the first failed item stops the others and fails the node; the output is the item values.
+   * `"all"`: every item runs and the output is one `FanOutItemOutcome` per item.
+   */
+  readonly settle?: "failFast" | "all";
+  /** Further attempts of a failed item, in its own slot and with the node's `retryBackoff`. Default 0. */
+  readonly itemRetries?: number;
+  /** Records each finished item in the checkpoint, so a resume or a node retry runs only the rest. Default true. */
+  readonly checkpointItems?: boolean;
 }
+
+/** A finished attempt, given to `check` while its worktree is still in place. */
+export interface SpeculateAttempt {
+  readonly index: number;
+  readonly sessionId: string;
+  readonly worktree: AgentNodeWorktreeOutput;
+  /** The agent node's output. It is not stored; return from `check` what `select` needs. */
+  readonly output: unknown;
+}
+
+export interface SpeculateCheckResult {
+  readonly pass: boolean;
+  readonly score?: number;
+  /** Data for `select`; it is stored with the attempt and is not part of the node's output. */
+  readonly output?: unknown;
+}
+
+export interface SpeculateAttemptResult extends SpeculateCheckResult {
+  readonly index: number;
+  /** Why an attempt failed without a verdict: its run failed or suspended, or `check` threw. */
+  readonly error?: { readonly message: string; readonly code?: string | number };
+  readonly worktree?: AgentNodeWorktreeOutput;
+}
+
+/** Runs one agent node several times, each in a worktree of its own; host code picks the attempt that is merged. */
+export interface SpeculateNodeDefinition extends WorkflowNodeBase, WorkflowCompensable {
+  readonly kind: "speculate";
+  /** How often `node` runs: at least 2, at most the workflow's `maxFanOut`. */
+  readonly attempts: number;
+  /** An agent node with `worktree` set, without a literal branch, a `session` or `dispose: "dispose"`. */
+  readonly node: AgentNodeDefinition;
+  /** Runs once per finished attempt. `ctx.nodeId` is `<node>[<index>]`. A throw fails that attempt. */
+  readonly check: (ctx: WorkflowNodeContext, attempt: SpeculateAttempt) => SpeculateCheckResult | Promise<SpeculateCheckResult>;
+  /** Picks one attempt that passed, from all results in attempt order. Default: the first that passed. */
+  readonly select?: (results: readonly SpeculateAttemptResult[]) => number | undefined | Promise<number | undefined>;
+  /**
+   * `true` (default) merges the chosen worktree into the branch the main tree had checked out. `false` keeps the
+   * worktree and leaves the merge to a later step.
+   */
+  readonly merge?: boolean | { readonly into?: string; readonly message?: string };
+  /** Keeps the worktrees when no attempt was chosen; the error names them. Default false. */
+  readonly keepFailed?: boolean;
+  /** Most attempts running at once; also capped by the workflow's `maxConcurrency`. */
+  readonly maxConcurrency?: number;
+  /** Longest wait before an attempt that met a busy profile is tried again, ms. Default 2000. */
+  readonly maxProfileBackoffMs?: number;
+}
+
+export interface SpeculateNodeOutput {
+  readonly chosen: number;
+  /** The merge commit; absent with `merge: false`. */
+  readonly commit?: string;
+  /** Only the chosen worktree of a `merge: false` node still exists. */
+  readonly attempts: readonly Omit<SpeculateAttemptResult, "output">[];
+}
+
+/** One entry of a `fanOut({ settle: "all" })` output. */
+export type FanOutItemOutcome<T = unknown> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly error: { readonly message: string; readonly code?: string | number } };
 
 export interface JoinNodeDefinition extends WorkflowNodeBase {
   readonly kind: "join";
@@ -245,7 +361,8 @@ export interface JoinNodeDefinition extends WorkflowNodeBase {
   readonly reduce?: (items: readonly unknown[], ctx: WorkflowNodeContext) => unknown | Promise<unknown>;
 }
 
-export interface NestedWorkflowNodeDefinition extends WorkflowNodeBase {
+/** `compensate` undoes a child run that succeeded; one that did not undoes its own steps. */
+export interface NestedWorkflowNodeDefinition extends WorkflowNodeBase, WorkflowCompensable {
   readonly kind: "workflow";
   readonly workflow: WorkflowDefinition;
   readonly input?: (ctx: WorkflowNodeContext) => unknown | Promise<unknown>;
@@ -286,6 +403,16 @@ export interface HumanGateNodeDefinition extends WorkflowNodeBase {
   /** Failure routing target for a dismissed or declined request; default is the predecessor. */
   readonly onFail?: string;
   readonly maxIterations?: number;
+  /**
+   * How long the person has to answer, ms; unset waits forever. Unlike other kinds, this is not an attempt timeout:
+   * it covers the UI request, then the durable suspension, and a passed deadline applies `onTimeout`.
+   */
+  readonly timeoutMs?: number;
+  /**
+   * Default `"fail"`: a failed gate with reason `timeout`. A `{ route }` target must be a declared successor, and
+   * that edge is taken only on a timeout, never on a pass.
+   */
+  readonly onTimeout?: WorkflowOnTimeout;
 }
 
 /** What a gate node stores as its output. */
@@ -301,6 +428,7 @@ export type WorkflowNodeDefinition =
   | LoopNodeDefinition
   | ConditionalNodeDefinition
   | FanOutNodeDefinition
+  | SpeculateNodeDefinition
   | JoinNodeDefinition
   | NestedWorkflowNodeDefinition
   | RouteNodeDefinition;
@@ -346,7 +474,31 @@ export interface WorkflowDefinition {
   readonly state?: WorkflowStateConfig;
   readonly metadata?: Readonly<Record<string, unknown>>;
   readonly execution?: "supersteps";
+  /** By the earlier `revision` each one migrates from: lets `resumeWorkflow` continue a run of that revision. */
+  readonly migrations?: Readonly<Record<string, WorkflowMigration>>;
 }
+
+/** A copy of the stored run, given to a migration. Changing it changes nothing; only the returned value counts. */
+export interface WorkflowMigrationInput {
+  readonly workflowId: string;
+  readonly runId: string;
+  readonly revision: string;
+  readonly nodes: Readonly<Record<string, WorkflowNodeCheckpoint>>;
+  readonly state: JsonObject;
+  readonly workflowInput?: unknown;
+}
+
+export interface WorkflowMigrationOutput {
+  /** The revision this migration leads to; default the definition's own. */
+  readonly to?: string;
+  /** Old node id to new node id; `null` drops the node. An id not named keeps its id. */
+  readonly nodeMap?: Readonly<Record<string, string | null>>;
+  /** Replaces the workflow state. */
+  readonly state?: JsonObject;
+}
+
+/** Synchronous and side-effect free: it runs again on every resume until the migrated run is saved. */
+export type WorkflowMigration = (record: WorkflowMigrationInput) => WorkflowMigrationOutput;
 
 export interface WorkflowLoopIterationRecord {
   readonly schemaVersion: typeof WORKFLOW_LOOP_ITERATION_SCHEMA_VERSION;
@@ -382,6 +534,21 @@ export interface WorkflowNodeCheckpoint {
   readonly lastOutput?: unknown;
   /** Additive durable ledger of completed loop body iterations. */
   readonly iterations?: readonly WorkflowLoopIterationRecord[];
+  /** Items or speculative attempts of an unfinished visit, sorted by index; dropped when the node succeeds. */
+  readonly items?: readonly WorkflowNodeItemRecord[];
+}
+
+export interface WorkflowNodeItemRecord {
+  readonly index: number;
+  /** Hash of the item this record belongs to; it is reused only while the item is unchanged. */
+  readonly key?: string;
+  readonly status: "running" | "succeeded" | "failed";
+  readonly output?: unknown;
+  readonly error?: { readonly message: string; readonly code?: string | number };
+  readonly sessionId?: string;
+  readonly worktree?: { readonly path: string; readonly branch: string };
+  /** The attempt a `speculate` node picked: a resume goes on with its merge. */
+  readonly chosen?: boolean;
 }
 
 export interface WorkflowReplayLineage {
@@ -404,11 +571,38 @@ export interface WorkflowExecutionCheckpoint {
   readonly pending: Readonly<Record<string, WorkflowExecutionPendingActivation>>;
 }
 
+/** One completion of a node with `compensate`. */
+export interface WorkflowCompletionRecord {
+  readonly nodeId: string;
+  readonly iteration: number;
+  /** Its compensation ran, and failed when `error` is set. It never runs again. */
+  readonly compensated?: true;
+  readonly error?: { readonly message: string };
+}
+
+/** Present once a run started to undo its steps. Such a run never runs a node again. */
+export interface WorkflowCompensationRecord {
+  readonly cause: "failed" | "denied" | "cancelled";
+  readonly done: boolean;
+  /** The run's failure, when no node holds it. */
+  readonly error?: { readonly message: string; readonly code?: string | number };
+  /** Failed compensations of nested runs, as `<node>/<id>`, and nested runs that could not be ended. */
+  readonly nestedFailed?: WorkflowCompensationResult["failed"];
+}
+
+export interface WorkflowCompensationResult {
+  /** The completions undone, newest first: a node id, or the `iterationId` of a loop iteration. */
+  readonly ran: readonly string[];
+  readonly failed: readonly { readonly nodeId: string; readonly message: string }[];
+}
+
 export interface WorkflowCheckpointValue {
   readonly schemaVersion: number;
   readonly workflowId: string;
   readonly runId: string;
   readonly definitionHash: string;
+  /** The definition's `revision` when this was saved; absent in checkpoints of older versions. */
+  readonly revision?: string;
   readonly status: WorkflowRunStatus;
   readonly readyNodeIds: readonly string[];
   readonly completedNodeIds: readonly string[];
@@ -428,6 +622,9 @@ export interface WorkflowCheckpointValue {
   readonly lineage?: WorkflowReplayLineage;
   readonly metadata?: Readonly<Record<string, unknown>>;
   readonly execution?: WorkflowExecutionCheckpoint;
+  /** Completions of nodes with `compensate`, in completion order. */
+  readonly completions?: readonly WorkflowCompletionRecord[];
+  readonly compensation?: WorkflowCompensationRecord;
 }
 
 export interface WorkflowCheckpointSaveInput {
@@ -479,6 +676,7 @@ export interface WorkflowCheckpointAdapter {
   delete?(input: WorkflowCheckpointLoadInput): Promise<boolean>;
   requestCancel?(input: WorkflowCheckpointLoadInput): Promise<void>;
   isCancelRequested?(input: WorkflowCheckpointLoadInput): Promise<boolean>;
+  /** Housekeeping: a request kept by a legal hold stays, without an error, and still reads as requested. */
   clearCancelRequest?(input: WorkflowCheckpointLoadInput): Promise<void>;
 }
 
@@ -662,6 +860,8 @@ export interface WorkflowRunResult extends WorkflowRunHandle {
   readonly suspensions?: Readonly<Record<string, WorkflowSuspensionDescriptor>>;
   readonly resume?: WorkflowResumeRecord;
   readonly lineage?: WorkflowReplayLineage;
+  /** On a `denied` or `cancelled` run that undid its steps. A failed run has it on the error it throws. */
+  readonly compensation?: WorkflowCompensationResult;
 }
 
 /**
@@ -689,7 +889,7 @@ export interface RunWorkflowOptions {
   readonly prism?: import("@arnilo/prism").PackageAPI;
   /** Claims the run for one resumer. A second claim fails with `LeaseConflictError`. */
   readonly leases?: import("./contracts.js").LeaseStore;
-  /** Lease time to live; it is renewed every half. Default 30 s. */
+  /** Lease time to live; it is renewed every half, and a run looks for a cancel request as often. Default 30 s. */
   readonly leaseTtlMs?: number;
   /** Lease owner id; default a random id per resume. */
   readonly ownerId?: string;
@@ -720,6 +920,8 @@ export interface RunWorkflowOptions {
   readonly nestedDepth?: number;
   /** Internal inherited nesting ceiling; hosts normally leave this unset. */
   readonly nestedDepthLimit?: number;
+  /** Internal: the top-level run's scratchpad, which its nested runs share. */
+  readonly scratchpadScope?: string;
   readonly failurePolicy?: "fail-fast";
   readonly metadata?: Readonly<Record<string, unknown>>;
   /**
@@ -732,4 +934,6 @@ export interface RunWorkflowOptions {
   readonly restoreHooks?: readonly WorkflowCheckpointRestoreHook[];
   /** Per-hook restore ceiling in ms; defaults to `DEFAULT_CHECKPOINT_RESTORE_TIMEOUT_MS`. */
   readonly restoreHookTimeoutMs?: number;
+  /** The clock (epoch ms) that sets and checks suspension deadlines, nested runs included. Default `Date.now`. */
+  readonly now?: () => number;
 }

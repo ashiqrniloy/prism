@@ -13,6 +13,8 @@ import {
 } from "@arnilo/prism";
 import {
   agentEventQuery,
+  type ContentTable,
+  contentPage,
   migrationQuery,
   type PageSql,
   postgresDialect,
@@ -55,32 +57,36 @@ export type PostgresQueries = Pick<
 
 export function createPostgresQueries(ctx: PostgresStoreContext): PostgresQueries {
   const { tables, maxPageSize } = ctx;
+  // The reads that may be a little old. Runs, entries and sessions stay on the primary: crash recovery reads them.
+  const replica = { driver: ctx.readDriver, codec: ctx.codec };
   const readPage = <T>(page: PageSql, mapRow: (row: Record<string, unknown>) => T) => readPageOn(ctx.driver, page, mapRow);
+  const readContent = <T>(table: ContentTable, page: PageSql, mapRow: (row: Record<string, unknown>) => T) =>
+    readContentPageOn(ctx, table, page, mapRow);
   return {
     async querySessions(query: SessionQuery) {
       return readPage(sessionRecordQuery(postgresDialect, tables, query, maxPageSize), rowToSessionRecord);
     },
 
     async queryEntries(query: SessionEntryQuery): Promise<PersistencePage<SessionEntry>> {
-      return readPage(sessionEntryQuery(postgresDialect, tables, query, maxPageSize), (row) =>
+      return readContent("prism_session_entries", sessionEntryQuery(postgresDialect, tables, query, maxPageSize), (row) =>
         rowToSessionEntry(row as unknown as SessionEntryRow),
       );
     },
 
     async queryRuns(query: RunQuery): Promise<PersistencePage<RunRecord>> {
-      return readPage(runQuery(postgresDialect, tables, query, maxPageSize), mapRunRow);
+      return readContent("prism_runs", runQuery(postgresDialect, tables, query, maxPageSize), mapRunRow);
     },
 
     async queryEvents(query: AgentEventQuery) {
-      return readPage(agentEventQuery(postgresDialect, tables, query, maxPageSize), mapEventRow);
+      return readContentPageOn(replica, "prism_agent_events", agentEventQuery(postgresDialect, tables, query, maxPageSize), mapEventRow);
     },
 
     async queryToolCalls(query: ToolCallQuery) {
-      return readPage(toolCallQuery(postgresDialect, tables, query, maxPageSize), mapToolCallRow);
+      return readContentPageOn(replica, "prism_tool_calls", toolCallQuery(postgresDialect, tables, query, maxPageSize), mapToolCallRow);
     },
 
     async queryUsage(query: UsageQuery) {
-      return readPage(usageQuery(postgresDialect, tables, query, maxPageSize), mapUsageRow);
+      return readPageOn(ctx.readDriver, usageQuery(postgresDialect, tables, query, maxPageSize), mapUsageRow);
     },
 
     async queryRetentionPolicies(query: RetentionPolicyQuery) {
@@ -100,6 +106,16 @@ export async function readPageOn<T>(
   mapRow: (row: Record<string, unknown>) => T,
 ): Promise<PersistencePage<T>> {
   return toKeysetPage(page, await driver.all(page.sql, page.params), mapRow);
+}
+
+/** {@link readPageOn} for a table with encrypted columns. */
+export async function readContentPageOn<T>(
+  { driver, codec }: Pick<PostgresStoreContext, "driver" | "codec">,
+  table: ContentTable,
+  page: PageSql,
+  mapRow: (row: Record<string, unknown>) => T,
+): Promise<PersistencePage<T>> {
+  return contentPage(codec, table, page, await driver.all(page.sql, page.params), mapRow);
 }
 
 const mapRunRow = (row: Record<string, unknown>) => rowToRunRecord(row as never);

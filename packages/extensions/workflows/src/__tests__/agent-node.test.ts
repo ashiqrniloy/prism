@@ -10,6 +10,7 @@ import {
   createSessionIndex,
   definePackage,
   type ModelProvider,
+  type ProviderEvent,
   providerDone,
   providerTextDelta,
   toolCallContent,
@@ -28,6 +29,7 @@ import workflows, {
   type WorkflowRun,
   WorkflowRuntimeError,
 } from "../index.js";
+import { resumeChild } from "../nodes/agent-node.js";
 
 const fakeWorkspace = () => {
   const calls: string[] = [];
@@ -204,6 +206,55 @@ describe("agentNode", () => {
     assert.equal(result.suspension?.nodeId, "build");
     assert.equal(result.suspension?.reason, "child_session_suspended");
     assert.ok((result.suspension?.data as { childSessionId?: string } | undefined)?.childSessionId);
+  });
+
+  it("a_resumed_child_returns_no_raw_vendor_data_and_no_earlier_answer", async () => {
+    for (const refuses of [false, true]) {
+      let turn = 0;
+      const provider: ModelProvider = {
+        id: "mock",
+        async *generate() {
+          turn += 1;
+          if (turn === 1) {
+            yield providerTextDelta("Let me check.");
+            yield { type: "tool_call" as const, call: toolCallContent("c1", "write", {}) };
+            yield providerDone();
+          } else if (refuses) yield providerDone(undefined, "refusal");
+          else {
+            const block = {
+              type: "server_tool",
+              id: "s1",
+              name: "web_search",
+              status: "completed",
+              result: ["shown"],
+              wire: { index: "ENC==" },
+            };
+            yield { type: "content_delta", content: block } as ProviderEvent;
+            yield providerTextDelta("done");
+            yield providerDone();
+          }
+        },
+      };
+      const worker = await createAgent({
+        slots: { store: createMemorySessionStore() },
+        model: { provider: "mock", model: "m" },
+        packages: [providerPackage("resume-provider", [provider])],
+        hooks: askEveryTool(),
+        tools: { add: [{ name: "write", parameters: {}, execute: (_a, c) => ({ toolCallId: c.toolCallId, name: "write", value: "ok" }) }] },
+      });
+      const session = await worker.session();
+      const outcomes: { approvalId: string; outcome: "allow_once" }[] = [];
+      for await (const event of session.stream("go")) {
+        if (event.type !== "run.suspended") continue;
+        for (const { approvalId } of event.interruption.pendingDecisions ?? []) outcomes.push({ approvalId, outcome: "allow_once" });
+      }
+      assert.equal(outcomes.length, 1);
+      const result = await resumeChild(session, { resume: { input: outcomes } } as never, {});
+      assert.equal(result.text, refuses ? "" : "done");
+      assert.equal(JSON.stringify(result.content).includes("shown"), !refuses);
+      assert.ok(!JSON.stringify(result).includes("ENC=="));
+      await worker.dispose();
+    }
   });
 
   it("agent_node_closes_opened_session", async () => {

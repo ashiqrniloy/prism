@@ -10,6 +10,7 @@ declare module "bun:sqlite" {
   }
   class Database {
     constructor(filename: string, options?: { readonly?: boolean; strict?: boolean });
+    readonly inTransaction: boolean;
     exec(sql: string): this;
     prepare(sql: string): Statement;
     query<T = any, Params extends any[] = any[]>(sql: string): {

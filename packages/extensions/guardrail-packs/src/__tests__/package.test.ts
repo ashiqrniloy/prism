@@ -168,6 +168,43 @@ describe("guardrail packs package", () => {
     await agent.dispose();
   });
 
+  it("guardrail_packs_coding_standard_reads_patch_paths", async () => {
+    const executed: string[] = [];
+    const modify = (from: string, to: string) => `--- ${from}\n+++ ${to}\n@@ -1 +1 @@\n-a\n+b\n`;
+    const verdict = async (tool: string, args: JsonObject) => {
+      const agent = await createAgent({
+        id: "patch",
+        model: { provider: "mock", model: "m" },
+        packages: [
+          providerPackageFor(callingProvider(tool, args)),
+          guardrailPacks({ packs: [{ id: "coding-standard", options: { cwd: "/repo", roots: ["/repo/src"] } }] }),
+        ],
+        tools: { add: [recordingTool(tool, executed)] },
+      });
+      const before = executed.length;
+      await (await agent.session({ id: "s", create: true })).run("go");
+      await agent.dispose();
+      return executed.length > before ? "ran" : "refused";
+    };
+    const inside = modify("a/src/x.ts", "b/src/x.ts");
+    const rows: readonly [string, "ran" | "refused"][] = [
+      [inside, "ran"],
+      [modify("src/x.ts", "src/x.ts"), "ran"],
+      [modify("/dev/null", "b/src/new.ts"), "ran"],
+      [modify("a/src/x.ts\t2026-01-01", "b/src/x.ts\t2026-01-01"), "ran"],
+      [`${inside}${modify("a/other/y.ts", "b/other/y.ts")}`, "refused"],
+      [modify("/dev/null", "b/../evil.ts"), "refused"],
+      [modify("a/src/x.test.ts", "/dev/null"), "refused"],
+      ["+++ b/src/x.test.ts\n--- a/src/x.test.ts\n@@ -1 +1 @@\n-a\n+b\n", "refused"],
+      ["diff --git a/src/x.test.ts b/src/x.test.ts\ndeleted file mode 100644\n", "refused"],
+      [modify('"a/src/\\164ests/x.ts"', '"b/src/\\164ests/x.ts"'), "refused"],
+    ];
+    for (const [patch, expected] of rows) assert.equal(await verdict("apply_patch", { patch }), expected, patch);
+    assert.equal(await verdict("notebook_edit", { path: "src/n.ipynb" }), "ran");
+    assert.equal(await verdict("notebook_edit", { path: "n.ipynb" }), "refused");
+    assert.equal(await verdict("rename_symbol", { path: "src/x.test.ts" }), "refused");
+  });
+
   it("guardrail_packs_secret_never_echoed", async () => {
     const store = createMemorySessionStore();
     const fakeToken = "sk-TESTONLYFAKEKEY1";
@@ -449,6 +486,8 @@ describe("guardrail packs package", () => {
     assert.deepEqual(rows, [
       { name: "pack:coding-standard/no-unrelated-file-edits", stage: "tool_input", revision: "coding-standard@1" },
       { name: "pack:coding-standard/no-test-rewrites", stage: "tool_input", revision: "coding-standard@1" },
+      { name: "pack:coding-standard/no-unrelated-patches", stage: "tool_input", revision: "coding-standard@1" },
+      { name: "pack:coding-standard/no-test-patches", stage: "tool_input", revision: "coding-standard@1" },
     ]);
     const agent = await createAgent({
       model: { provider: "mock", model: "m" },

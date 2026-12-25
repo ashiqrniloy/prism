@@ -13,7 +13,9 @@ import fs, {
   writeFileSync,
   writeSync,
 } from "node:fs";
+import { chmod, mkdir, open, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { ignore } from "@arnilo/prism/util";
 import { CredentialStoreError } from "./errors.js";
 import { DEFAULT_FILE_MODE, DEFAULT_LOCK_TIMEOUT_MS, LOCK_STALE_MS } from "./types.js";
 
@@ -53,12 +55,51 @@ export function atomicWriteFile(path: string, data: Buffer, mode = DEFAULT_FILE_
   } catch (error) {
     try {
       unlinkSync(tmp);
-    } catch {
-      /* nothing published */
+    } catch (cleanupError) {
+      ignore("the temp file was never published; the write error is rethrown")(cleanupError);
     }
     throw error;
   }
   syncDirectory(dir);
+}
+
+/**
+ * {@link atomicWriteFile} without blocking the event loop: the encrypted store's write path (every
+ * OAuth refresh). The same order: write, fsync, rename, fsync the directory.
+ */
+export async function atomicWriteFileAsync(path: string, data: Buffer, mode = DEFAULT_FILE_MODE): Promise<void> {
+  assertCredentialFileMode(mode);
+  const dir = dirname(path);
+  await mkdir(dir, { recursive: true });
+  const tmp = join(dir, `.${basename(path)}.${randomBytes(16).toString("hex")}.tmp`);
+  try {
+    const handle = await open(tmp, "wx", mode);
+    try {
+      let offset = 0;
+      while (offset < data.length) offset += (await handle.write(data, offset, data.length - offset)).bytesWritten;
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    if (process.platform !== "win32") await chmod(tmp, mode);
+    await rename(tmp, path);
+  } catch (error) {
+    await unlink(tmp).catch(ignore("the temp file was never published; the write error is rethrown"));
+    throw error;
+  }
+  await syncDirectoryAsync(dir);
+}
+
+async function syncDirectoryAsync(dir: string): Promise<void> {
+  if (process.platform === "win32") return;
+  const handle = await open(dir, "r");
+  try {
+    await handle.sync();
+  } catch (error) {
+    if (!DIRECTORY_SYNC_UNSUPPORTED.has((error as NodeJS.ErrnoException).code ?? "")) throw error;
+  } finally {
+    await handle.close();
+  }
 }
 
 /** Codes a file system answers when it cannot fsync a directory; the rename has landed either way. */
@@ -102,6 +143,32 @@ export function readFileIfExists(path: string, maxBytes: number): Buffer | undef
   }
 }
 
+/** {@link readFileIfExists} without blocking the event loop: the encrypted store's read on a changed file. */
+export async function readFileIfExistsAsync(path: string, maxBytes: number): Promise<Buffer | undefined> {
+  let handle: Awaited<ReturnType<typeof open>>;
+  try {
+    handle = await open(path, "r");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+  try {
+    const info = await handle.stat();
+    assertRestrictiveMode(info.mode, path);
+    if (!Number.isSafeInteger(info.size) || info.size > maxBytes) throw new RangeError(`Credential file exceeds ${maxBytes} byte limit`);
+    const buffer = Buffer.allocUnsafe(info.size);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    return buffer.subarray(0, offset);
+  } finally {
+    await handle.close();
+  }
+}
+
 export function removeFileIfExists(path: string): void {
   try {
     unlinkSync(path);
@@ -126,6 +193,25 @@ export function fileStamp(path: string): string | undefined {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
+  }
+}
+
+/** {@link fileStamp} without blocking the event loop: the encrypted store's check before every read. */
+export async function fileStampAsync(path: string): Promise<string | undefined> {
+  try {
+    const info = await stat(path);
+    return `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}`;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+async function removeFileIfExistsAsync(path: string): Promise<void> {
+  try {
+    await unlink(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
 }
 
@@ -156,6 +242,24 @@ function tryAcquire(lockPath: string): boolean {
   return false;
 }
 
+/** {@link tryAcquire} without blocking the event loop. */
+async function tryAcquireAsync(lockPath: string): Promise<boolean> {
+  await mkdir(dirname(lockPath), { recursive: true, mode: 0o700 });
+  try {
+    await writeFile(lockPath, JSON.stringify({ pid: process.pid, time: new Date().toISOString() }), { flag: "wx", mode: 0o600 });
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  // A lock older than LOCK_STALE_MS was left by a writer that died: replace it.
+  try {
+    if (Date.now() - (await stat(lockPath)).mtimeMs > LOCK_STALE_MS) await removeFileIfExistsAsync(lockPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  return false;
+}
+
 function busy(path: string, timeoutMs: number): CredentialStoreError {
   return new CredentialStoreError(
     "credential_store_busy",
@@ -175,14 +279,14 @@ function sleepSync(ms: number): void {
 export async function withFileLock<T>(path: string, timeoutMs: number, fn: () => T | Promise<T>): Promise<T> {
   const lockPath = `${path}.lock`;
   const deadline = Date.now() + timeoutMs;
-  while (!tryAcquire(lockPath)) {
+  while (!(await tryAcquireAsync(lockPath))) {
     if (Date.now() >= deadline) throw busy(path, timeoutMs);
     await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_MS));
   }
   try {
     return await fn();
   } finally {
-    removeFileIfExists(lockPath);
+    await removeFileIfExistsAsync(lockPath);
   }
 }
 

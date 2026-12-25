@@ -1,26 +1,40 @@
 import { createRequire } from "node:module";
-import type { Transport } from "@modelcontextprotocol/client";
-import type { Client } from "@modelcontextprotocol/client";
+import { ignore } from "@arnilo/prism/util";
+import type { Client, Transport } from "@modelcontextprotocol/client";
 import manifest from "../../package.json" with { type: "json" };
-import { attachMcpToolBridge } from "./bridge.js";
+import { attachMcpBridge } from "./bridge.js";
+import { assertOpen, noteConnectionError } from "./connection.js";
 import { measureBoundedJson } from "./json-bounds.js";
 import {
   DEFAULT_MAX_CAPABILITY_BYTES,
   DEFAULT_MAX_CAPABILITY_ITEMS,
   DEFAULT_MAX_CAPABILITY_PAGES,
+  DEFAULT_MAX_JSON_DEPTH,
+  DEFAULT_MAX_JSON_PROPERTIES,
   DEFAULT_MAX_MRTR_ROUNDS,
   validateMcpLimit,
 } from "./limits.js";
 import { createMcpTransport } from "./transport.js";
-import type { AttachMcpToolBridgeOptions, ConnectMcpCapabilitiesOptions, McpCapabilityBridge } from "./types.js";
+import type {
+  AttachMcpToolBridgeOptions,
+  ConnectMcpCapabilitiesOptions,
+  McpCapabilityBridge,
+  McpCapabilityRequestOptions,
+} from "./types.js";
 import { McpBridgeError, McpUnsupportedCapabilityError } from "./types.js";
 
+/** What a list-changed notification for one client must do; empty until a bridge attaches. */
+interface ListChangedRoutes {
+  tools?: () => void;
+  resources?: () => void;
+  prompts?: () => void;
+}
+
 /**
- * Per-client list-changed refresh hook: the SDK's `listChanged` config is fixed at
- * client construction (before the tools bridge exists), so `attachMcpCapabilities`
- * registers the tools-bridge refresh here after attaching. nullish = no tools bridge.
+ * The SDK takes its `listChanged` handlers at client construction, before a bridge exists, so a client built here
+ * looks its routes up in this map and `attachMcpCapabilities` fills them in.
  */
-const toolsRefreshes = new WeakMap<Client, () => Promise<void>>();
+const listChangedRoutes = new WeakMap<Client, ListChangedRoutes>();
 
 /** Connect all explicitly selected MCP client capabilities without converting them into model tools. */
 export async function connectMcpCapabilities(options: ConnectMcpCapabilitiesOptions): Promise<McpCapabilityBridge> {
@@ -29,90 +43,225 @@ export async function connectMcpCapabilities(options: ConnectMcpCapabilitiesOpti
   try {
     const connectTimeoutMs = options.connectTimeoutMs ?? options.callTimeoutMs;
     await client.connect(transport, { signal: options.signal, timeout: connectTimeoutMs, maxTotalTimeout: connectTimeoutMs });
-    return await attachMcpCapabilities(client, transport, options);
+    return await attachCapabilities(client, transport, options, connectTimeoutMs);
   } catch (error) {
     try {
       await client.close();
-    } catch {
-      /* best effort */
+    } catch (cleanupError) {
+      ignore("the connect error is rethrown; closing the half-open client is cleanup")(cleanupError);
     }
     try {
       await transport.close();
-    } catch {
-      /* best effort */
+    } catch (cleanupError) {
+      ignore("the connect error is rethrown; closing the half-open transport is cleanup")(cleanupError);
     }
     throw error;
   }
 }
 
+type AttachMcpCapabilitiesOptions = AttachMcpToolBridgeOptions &
+  Pick<ConnectMcpCapabilitiesOptions, "maxCapabilityBytes" | "maxCapabilityPages" | "maxCapabilityItems">;
+
 /** Test/host seam for an already-connected official SDK client and transport. */
-export async function attachMcpCapabilities(
+export function attachMcpCapabilities(
   client: Client,
   transport: Transport,
-  options: AttachMcpToolBridgeOptions &
-    Pick<ConnectMcpCapabilitiesOptions, "maxCapabilityBytes" | "maxCapabilityPages" | "maxCapabilityItems">,
+  options: AttachMcpCapabilitiesOptions,
+): Promise<McpCapabilityBridge> {
+  return attachCapabilities(client, transport, options);
+}
+
+async function attachCapabilities(
+  client: Client,
+  transport: Transport,
+  options: AttachMcpCapabilitiesOptions,
+  firstListTimeoutMs?: number,
 ): Promise<McpCapabilityBridge> {
   const maxBytes = validateMcpLimit("maxCapabilityBytes", options.maxCapabilityBytes ?? DEFAULT_MAX_CAPABILITY_BYTES);
   const maxPages = validateMcpLimit("maxCapabilityPages", options.maxCapabilityPages ?? DEFAULT_MAX_CAPABILITY_PAGES);
   const maxItems = validateMcpLimit("maxCapabilityItems", options.maxCapabilityItems ?? DEFAULT_MAX_CAPABILITY_ITEMS);
-  const capabilities = (client.getServerCapabilities() ?? {}) as Readonly<Record<string, unknown>>;
-  const tools = capabilities.tools ? await attachMcpToolBridge(client, transport, options) : undefined;
-  if (tools) toolsRefreshes.set(client, () => tools.refresh());
-  const requireCapability = (name: string) => {
-    if (!(name in capabilities)) throw new McpUnsupportedCapabilityError(name);
+  const capabilities: Readonly<Record<string, unknown>> = client.getServerCapabilities() ?? {};
+  const toolsCapability = capabilities.tools as { readonly listChanged?: boolean } | undefined;
+  const routes = listChangedRoutes.get(client);
+  const { bridge, connection, limits, toolsChanged } = await attachMcpBridge(client, transport, options, {
+    listsTools: toolsCapability !== undefined,
+    // The SDK installs its handler only for a server that advertises the notification.
+    routesListChanged: routes !== undefined && toolsCapability?.listChanged === true,
+    firstListTimeoutMs,
+  });
+
+  /** One request under the call timeout; a failure that shows the connection is gone is reported as a drop. */
+  const send = async <T>(signal: AbortSignal | undefined, request: (options: RequestOptions) => Promise<T>): Promise<T> => {
+    assertOpen(connection);
+    signal?.throwIfAborted();
+    try {
+      return await request({ signal, timeout: limits.callTimeoutMs, maxTotalTimeout: limits.callTimeoutMs });
+    } catch (error) {
+      noteConnectionError(connection, error);
+      throw error;
+    }
   };
-  const collect = async (name: "resources" | "prompts") => {
-    requireCapability(name);
+
+  /** Walks every page within the page, item and byte bounds, and `maxCallTimeMs` in all. */
+  const collect = async (name: ListName): Promise<readonly unknown[]> => {
     const out: unknown[] = [];
     const seen = new Set<string>();
-    let cursor: string | undefined;
+    const deadline = AbortSignal.timeout(limits.maxCallTimeMs);
+    let cursor = ""; // The empty cursor asks for one page; without a cursor the SDK walks every page itself, unbounded.
     for (let page = 0; page < maxPages; page += 1) {
-      const pageResult =
-        name === "resources"
-          ? await client
-              .listResources(cursor ? { cursor } : undefined)
-              .then((result) => ({ items: result.resources as readonly unknown[], nextCursor: result.nextCursor, raw: result }))
-          : await client
-              .listPrompts(cursor ? { cursor } : undefined)
-              .then((result) => ({ items: result.prompts as readonly unknown[], nextCursor: result.nextCursor, raw: result }));
-      bounded(pageResult.raw, maxBytes, `MCP ${name}/list`);
-      if (out.length + pageResult.items.length > maxItems) throw new McpBridgeError(`MCP ${name}/list exceeds ${maxItems} items`);
-      out.push(...pageResult.items);
-      cursor = pageResult.nextCursor;
-      if (!cursor) return out;
-      if (seen.has(cursor)) throw new McpBridgeError(`MCP ${name}/list repeated a pagination cursor`);
+      const result = await send(deadline, (options) => LIST_PAGE[name](client, cursor, options));
+      bounded(result, maxBytes, `MCP ${name}`, limits);
+      if (out.length + result.items.length > maxItems) throw new McpBridgeError(`MCP ${name} exceeds ${maxItems} items`);
+      out.push(...result.items);
+      if (!result.nextCursor) return out;
+      cursor = result.nextCursor;
+      if (Buffer.byteLength(cursor, "utf8") > limits.maxCursorBytes)
+        throw new McpBridgeError(`MCP ${name} cursor exceeds ${limits.maxCursorBytes} bytes`);
+      if (seen.has(cursor)) throw new McpBridgeError(`MCP ${name} repeated a pagination cursor`);
       seen.add(cursor);
     }
-    throw new McpBridgeError(`MCP ${name}/list exceeds ${maxPages} pages`);
+    throw new McpBridgeError(`MCP ${name} exceeds ${maxPages} pages`);
   };
+  const resources = createListing(() => collect("resources/list"), limits.listCacheTtlMs);
+  const templates = createListing(
+    () =>
+      collect("resources/templates/list").catch((error) => {
+        // Many servers with resources do not implement templates.
+        if ((error as { readonly code?: unknown } | undefined)?.code === METHOD_NOT_FOUND) return [];
+        throw error;
+      }),
+    limits.listCacheTtlMs,
+  );
+  const prompts = createListing(() => collect("prompts/list"), limits.listCacheTtlMs);
+  if (routes) {
+    routes.tools = toolsChanged;
+    routes.resources = () => {
+      resources.clear();
+      templates.clear();
+    };
+    routes.prompts = prompts.clear;
+  }
+
+  const list = async (
+    capability: "resources" | "prompts",
+    listing: McpListing,
+    options?: McpCapabilityRequestOptions,
+  ): Promise<readonly unknown[]> => {
+    if (!(capability in capabilities)) throw new McpUnsupportedCapabilityError(capability);
+    assertOpen(connection);
+    options?.signal?.throwIfAborted();
+    return untilAborted(listing.get(), options?.signal);
+  };
+
   return {
     get tools() {
-      return tools?.tools ?? [];
+      return bridge.tools;
+    },
+    protocolEra: bridge.protocolEra,
+    protocolVersion: bridge.protocolVersion,
+    ...(bridge.apps ? { apps: bridge.apps } : {}),
+    get isClosed() {
+      return connection.closed;
+    },
+    get toolDigests() {
+      return bridge.toolDigests;
     },
     serverVersion: client.getServerVersion(),
     serverCapabilities: capabilities,
-    refresh: () => tools?.refresh() ?? Promise.resolve(),
-    close: async () => {
-      if (tools) await tools.close();
-      else {
-        try {
-          await client.close();
-        } finally {
-          await transport.close();
-        }
-      }
+    refresh: () => {
+      resources.clear();
+      templates.clear();
+      prompts.clear();
+      return bridge.refresh();
     },
-    listResources: () => collect("resources"),
-    async readResource(uri) {
-      requireCapability("resources");
-      return bounded(await client.readResource({ uri }), maxBytes, "MCP resource result");
+    close: () => bridge.close(),
+    listResources: (options) => list("resources", resources, options),
+    listResourceTemplates: (options) => list("resources", templates, options),
+    listPrompts: (options) => list("prompts", prompts, options),
+    async readResource(uri, options) {
+      if (!("resources" in capabilities)) throw new McpUnsupportedCapabilityError("resources");
+      return bounded(
+        await send(options?.signal, (request) => client.readResource({ uri }, request)),
+        maxBytes,
+        "MCP resource result",
+        limits,
+      );
     },
-    listPrompts: () => collect("prompts"),
-    async getPrompt(name, args) {
-      requireCapability("prompts");
-      return bounded(await client.getPrompt({ name, arguments: args }), maxBytes, "MCP prompt result");
+    async getPrompt(name, args, options) {
+      if (!("prompts" in capabilities)) throw new McpUnsupportedCapabilityError("prompts");
+      return bounded(
+        await send(options?.signal, (request) => client.getPrompt({ name, arguments: args }, request)),
+        maxBytes,
+        "MCP prompt result",
+        limits,
+      );
     },
   };
+}
+
+type RequestOptions = NonNullable<Parameters<Client["readResource"]>[1]>;
+type ListName = "resources/list" | "resources/templates/list" | "prompts/list";
+
+interface ListPage {
+  readonly items: readonly unknown[];
+  readonly nextCursor?: string;
+}
+
+/** JSON-RPC "method not found". */
+const METHOD_NOT_FOUND = -32601;
+
+const LIST_PAGE: Readonly<Record<ListName, (client: Client, cursor: string, options: RequestOptions) => Promise<ListPage>>> = {
+  "resources/list": async (client, cursor, options) => {
+    const { resources, nextCursor } = await client.listResources({ cursor }, options);
+    return { items: resources, nextCursor };
+  },
+  "resources/templates/list": async (client, cursor, options) => {
+    const { resourceTemplates, nextCursor } = await client.listResourceTemplates({ cursor }, options);
+    return { items: resourceTemplates, nextCursor };
+  },
+  "prompts/list": async (client, cursor, options) => {
+    const { prompts, nextCursor } = await client.listPrompts({ cursor }, options);
+    return { items: prompts, nextCursor };
+  },
+};
+
+interface McpListing {
+  get(): Promise<readonly unknown[]>;
+  clear(): void;
+}
+
+/** One list kept for `ttlMs`. Callers during a fetch share it; a failed fetch is not kept. */
+function createListing(load: () => Promise<readonly unknown[]>, ttlMs: number): McpListing {
+  let current: { readonly items: Promise<readonly unknown[]>; expiresAt: number } | undefined;
+  return {
+    get() {
+      if (current && Date.now() < current.expiresAt) return current.items;
+      const entry = { items: load(), expiresAt: Number.POSITIVE_INFINITY };
+      current = entry;
+      entry.items.then(
+        () => {
+          entry.expiresAt = Date.now() + ttlMs;
+        },
+        () => {
+          if (current === entry) current = undefined;
+        },
+      );
+      return entry.items;
+    },
+    clear() {
+      current = undefined;
+    },
+  };
+}
+
+/** `work`, or the abort reason as soon as `signal` aborts. `work` goes on for the callers that share it. */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return work;
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
 }
 
 export function createMcpCapabilityClient(options: ConnectMcpCapabilitiesOptions): Client {
@@ -139,11 +288,11 @@ export function createMcpCapabilityClient(options: ConnectMcpCapabilitiesOptions
         tools: {
           autoRefresh: false,
           onChanged: () => {
-            void toolsRefreshes
-              .get(client)?.()
-              .catch(() => void 0);
+            listChangedRoutes.get(client)?.tools?.();
           },
         },
+        resources: { autoRefresh: false, onChanged: () => listChangedRoutes.get(client)?.resources?.() },
+        prompts: { autoRefresh: false, onChanged: () => listChangedRoutes.get(client)?.prompts?.() },
       },
       // MRTR auto-fulfilment: the SDK driver dispatches `input_required`
       // embedded requests to the same method-string handlers registered below
@@ -154,6 +303,7 @@ export function createMcpCapabilityClient(options: ConnectMcpCapabilitiesOptions
       },
     },
   );
+  listChangedRoutes.set(client, {});
   if (options.roots)
     client.setRequestHandler("roots/list", async () => {
       const roots = bounded(await Promise.resolve(options.roots!()), maxBytes, "MCP roots");
@@ -196,10 +346,17 @@ export function createMcpCapabilityClient(options: ConnectMcpCapabilitiesOptions
   return client;
 }
 
-function bounded<T>(value: T, maxBytes: number, label: string): T {
+interface JsonShape {
+  readonly maxJsonDepth: number;
+  readonly maxJsonProperties: number;
+}
+
+const DEFAULT_JSON_SHAPE: JsonShape = { maxJsonDepth: DEFAULT_MAX_JSON_DEPTH, maxJsonProperties: DEFAULT_MAX_JSON_PROPERTIES };
+
+function bounded<T>(value: T, maxBytes: number, label: string, shape: JsonShape = DEFAULT_JSON_SHAPE): T {
   // SDK result objects may contain optional keys set to undefined; wire JSON omits them.
   const wireValue = JSON.parse(JSON.stringify(value)) as unknown;
-  measureBoundedJson(wireValue, { maxBytes, maxDepth: 64, maxProperties: 10_000, label });
+  measureBoundedJson(wireValue, { maxBytes, maxDepth: shape.maxJsonDepth, maxProperties: shape.maxJsonProperties, label });
   return value;
 }
 

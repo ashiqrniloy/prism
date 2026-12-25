@@ -435,6 +435,280 @@ CREATE INDEX IF NOT EXISTS prism_sessions_link_actor_idx ON ${sessions} (actor_k
 `;
 }
 
+/** Plan 269 Task 2: nullable trace ids on all four ledger tables, and the per-tenant run lookup index. */
+export function buildMigration019Ddl(schema: string): string {
+  const runs = qualifyTable(schema, "prism_runs");
+  const events = qualifyTable(schema, "prism_agent_events");
+  const toolCalls = qualifyTable(schema, "prism_tool_calls");
+  const usage = qualifyTable(schema, "prism_usage");
+  return `
+ALTER TABLE ${runs} ADD COLUMN IF NOT EXISTS trace_id TEXT;
+ALTER TABLE ${events} ADD COLUMN IF NOT EXISTS trace_id TEXT;
+ALTER TABLE ${toolCalls} ADD COLUMN IF NOT EXISTS trace_id TEXT;
+ALTER TABLE ${usage} ADD COLUMN IF NOT EXISTS trace_id TEXT;
+CREATE INDEX IF NOT EXISTS prism_runs_tenant_trace_idx
+  ON ${runs} (tenant_id, trace_id);
+`;
+}
+
+/** Reverses migration 019: drops the trace columns and index, and the 019 history row, so a schema-18 store opens. */
+export function buildRollback019Ddl(schema: string): string {
+  const runs = qualifyTable(schema, "prism_runs");
+  const events = qualifyTable(schema, "prism_agent_events");
+  const toolCalls = qualifyTable(schema, "prism_tool_calls");
+  const usage = qualifyTable(schema, "prism_usage");
+  return `BEGIN;
+DROP INDEX IF EXISTS ${quoteIdentifier(schema)}.prism_runs_tenant_trace_idx;
+ALTER TABLE ${runs} DROP COLUMN IF EXISTS trace_id;
+ALTER TABLE ${events} DROP COLUMN IF EXISTS trace_id;
+ALTER TABLE ${toolCalls} DROP COLUMN IF EXISTS trace_id;
+ALTER TABLE ${usage} DROP COLUMN IF EXISTS trace_id;
+DELETE FROM ${qualifyTable(schema, "prism_migrations")} WHERE name = '019_run_trace_id';
+COMMIT;
+`;
+}
+
+/**
+ * Plan 269 Task 5: a nullable suspended marker on prism_sessions, backfilled from each session's latest
+ * non-package_state entry (in `seq` order), plus a partial owner-scoped listing index.
+ */
+export function buildMigration020Ddl(schema: string): string {
+  const sessions = qualifyTable(schema, "prism_sessions");
+  const entries = qualifyTable(schema, "prism_session_entries");
+  return `
+ALTER TABLE ${sessions} ADD COLUMN IF NOT EXISTS suspended_at TEXT;
+WITH latest AS (
+  SELECT DISTINCT ON (e.session_id) e.session_id, e.kind, e.timestamp
+  FROM ${entries} e
+  WHERE e.kind <> 'package_state'
+  ORDER BY e.session_id, e.seq DESC
+)
+UPDATE ${sessions} s SET suspended_at = l.timestamp
+FROM latest l
+WHERE l.session_id = s.id AND l.kind = 'suspended_run';
+CREATE INDEX IF NOT EXISTS prism_sessions_suspended_updated_idx
+  ON ${sessions} (tenant_id, account_id, user_id, updated_at, id)
+  WHERE suspended_at IS NOT NULL;
+`;
+}
+
+/** Reverses migration 020: drops the marker and its index, and the 020 history row, so a schema-19 store opens. */
+export function buildRollback020Ddl(schema: string): string {
+  const sessions = qualifyTable(schema, "prism_sessions");
+  return `BEGIN;
+DROP INDEX IF EXISTS ${quoteIdentifier(schema)}.prism_sessions_suspended_updated_idx;
+ALTER TABLE ${sessions} DROP COLUMN IF EXISTS suspended_at;
+DELETE FROM ${qualifyTable(schema, "prism_migrations")} WHERE name = '020_session_suspended_marker';
+COMMIT;
+`;
+}
+
+/**
+ * Plan 272 Task 4: the chained policy ledger. `record` holds the exact canonical JSON of the chained record; the other
+ * columns only filter. `UNIQUE (tenant_id, sequence)` stops two writers from forking a tenant's chain. `created_at` and
+ * `id` compare byte by byte (`COLLATE "C"`), so a page has the same order in every database.
+ */
+export function buildMigration021Ddl(schema: string): string {
+  const decisions = qualifyTable(schema, "prism_policy_decisions");
+  return `
+CREATE TABLE IF NOT EXISTS ${decisions} (
+  id TEXT COLLATE "C" NOT NULL PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  account_id TEXT,
+  user_id TEXT,
+  sequence BIGINT NOT NULL,
+  digest TEXT NOT NULL,
+  policy_id TEXT NOT NULL,
+  policy_version TEXT NOT NULL,
+  outcome TEXT NOT NULL,
+  created_at TEXT COLLATE "C" NOT NULL,
+  record TEXT NOT NULL,
+  UNIQUE (tenant_id, sequence)
+);
+CREATE INDEX IF NOT EXISTS prism_policy_decisions_tenant_created_idx
+  ON ${decisions} (tenant_id, created_at, id);
+`;
+}
+
+/**
+ * Reverses migration 021, so a schema-20 store opens the schema. **It deletes every audit record in
+ * `prism_policy_decisions`: export the ledger first.** The text is one transaction.
+ */
+export function buildRollback021Ddl(schema: string): string {
+  return `BEGIN;
+DROP TABLE IF EXISTS ${qualifyTable(schema, "prism_policy_decisions")};
+DELETE FROM ${qualifyTable(schema, "prism_migrations")} WHERE name = '021_policy_decisions';
+COMMIT;
+`;
+}
+
+/**
+ * Plan 272 Tasks 6–7: an optional end for a legal hold, the index a retention sweep reads a policy's sessions by, and
+ * the index a hold on a run finds entries by. The sweep compares `prism_sessions.expires_at` as text, so a value an
+ * older store took in another form is rewritten. One that is no time, or is after the year 9999, becomes NULL: that
+ * session does not expire.
+ */
+export function buildMigration022Ddl(schema: string): string {
+  const sessions = qualifyTable(schema, "prism_sessions");
+  return `
+ALTER TABLE ${qualifyTable(schema, "prism_legal_holds")} ADD COLUMN IF NOT EXISTS expires_at TEXT;
+CREATE INDEX IF NOT EXISTS prism_sessions_retention_policy_idx
+  ON ${sessions} (retention_policy_id, updated_at, id)
+  WHERE retention_policy_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS prism_session_entries_run_idx
+  ON ${qualifyTable(schema, "prism_session_entries")} (run_id)
+  WHERE run_id IS NOT NULL;
+DO $$
+DECLARE
+  session RECORD;
+  canonical TEXT;
+  zone TEXT := current_setting('TimeZone');
+BEGIN
+  -- A time without a zone is UTC, whatever the database is set to.
+  PERFORM set_config('TimeZone', 'UTC', true);
+  FOR session IN
+    SELECT id, expires_at FROM ${sessions}
+    WHERE expires_at !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$'
+  LOOP
+    canonical := NULL;
+    IF session.expires_at ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN
+      BEGIN
+        canonical := to_char(session.expires_at::timestamptz, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
+      EXCEPTION WHEN data_exception THEN
+        canonical := NULL;
+      END;
+    END IF;
+    UPDATE ${sessions} SET expires_at = CASE WHEN length(canonical) = 24 THEN canonical END WHERE id = session.id;
+  END LOOP;
+  PERFORM set_config('TimeZone', zone, true);
+END $$;
+`;
+}
+
+/** Reverses migration 022, so a schema-21 store opens the schema. Every hold then has no end date, also an expired one. */
+export function buildRollback022Ddl(schema: string): string {
+  return `BEGIN;
+DROP INDEX IF EXISTS ${quoteIdentifier(schema)}.prism_sessions_retention_policy_idx;
+DROP INDEX IF EXISTS ${quoteIdentifier(schema)}.prism_session_entries_run_idx;
+ALTER TABLE ${qualifyTable(schema, "prism_legal_holds")} DROP COLUMN IF EXISTS expires_at;
+DELETE FROM ${qualifyTable(schema, "prism_migrations")} WHERE name = '022_legal_hold_expiry';
+COMMIT;
+`;
+}
+
+/**
+ * Plan 272 Task 10: per-tenant data keys, wrapped by the host's KMS. The unique index allows one active key per tenant.
+ * Keys that a 023 rollback renamed to `prism_data_keys_backup` come back first.
+ */
+export function buildMigration023Ddl(schema: string): string {
+  const keys = qualifyTable(schema, "prism_data_keys");
+  const backup = qualifyTable(schema, "prism_data_keys_backup");
+  return `
+DO $$
+BEGIN
+  IF to_regclass('${keys}') IS NULL AND to_regclass('${backup}') IS NOT NULL THEN
+    ALTER TABLE ${backup} RENAME TO prism_data_keys;
+  END IF;
+END $$;
+CREATE TABLE IF NOT EXISTS ${keys} (
+  key_id TEXT NOT NULL PRIMARY KEY,
+  tenant_id TEXT,
+  account_id TEXT,
+  user_id TEXT,
+  wrapped_dek TEXT,
+  created_at TEXT NOT NULL,
+  retired_at TEXT,
+  destroyed_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS prism_data_keys_active_tenant_uidx
+  ON ${keys} (COALESCE(tenant_id, ''))
+  WHERE retired_at IS NULL AND destroyed_at IS NULL;
+`;
+}
+
+/**
+ * Reverses migration 023, so a schema-22 store opens the schema. The keys are renamed to `prism_data_keys_backup`, never
+ * dropped: without them no encrypted value can be read again. Re-applying 023 renames the table back.
+ */
+export function buildRollback023Ddl(schema: string): string {
+  return `BEGIN;
+ALTER TABLE ${qualifyTable(schema, "prism_data_keys")} RENAME TO prism_data_keys_backup;
+DELETE FROM ${qualifyTable(schema, "prism_migrations")} WHERE name = '023_data_keys';
+COMMIT;
+`;
+}
+
+/**
+ * Plan 272 Task 16: `position` orders events across runs (`sequence` restarts in each run). Existing rows are numbered
+ * before the identity is attached, and it continues after the highest one. A re-run keeps an attached identity as is.
+ */
+export function buildMigration024Ddl(schema: string): string {
+  const events = qualifyTable(schema, "prism_agent_events");
+  return `
+ALTER TABLE ${events} ADD COLUMN IF NOT EXISTS position BIGINT;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_attribute WHERE attrelid = '${events}'::regclass AND attname = 'position' AND attidentity <> ''
+  ) THEN
+    UPDATE ${events} AS target SET position = ordered.n
+      FROM (
+        SELECT ctid AS row_ctid, row_number() OVER (
+          ORDER BY timestamp COLLATE "C", session_id COLLATE "C", COALESCE(run_id, '') COLLATE "C", sequence, id COLLATE "C"
+        ) AS n FROM ${events}
+      ) AS ordered
+      WHERE target.ctid = ordered.row_ctid;
+    ALTER TABLE ${events} ALTER COLUMN position SET NOT NULL;
+    ALTER TABLE ${events} ALTER COLUMN position ADD GENERATED BY DEFAULT AS IDENTITY;
+    PERFORM setval(pg_get_serial_sequence('${events}', 'position'), COALESCE((SELECT max(position) FROM ${events}), 0) + 1, false);
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS prism_agent_events_tenant_position_idx
+  ON ${events} (tenant_id, position)
+  WHERE redacted = TRUE;
+`;
+}
+
+/**
+ * Reverses migration 024, so a schema-23 store opens the schema. Re-applying 024 numbers the events again, so a tail
+ * cursor saved before the rollback is no longer valid.
+ */
+export function buildRollback024Ddl(schema: string): string {
+  return `BEGIN;
+DROP INDEX IF EXISTS ${quoteIdentifier(schema)}.prism_agent_events_tenant_position_idx;
+ALTER TABLE ${qualifyTable(schema, "prism_agent_events")} DROP COLUMN IF EXISTS position;
+DELETE FROM ${qualifyTable(schema, "prism_migrations")} WHERE name = '024_event_position';
+COMMIT;
+`;
+}
+
+/** The full results of tool calls, one row each. They belong to a session and are deleted with it. */
+export function buildMigration025Ddl(schema: string): string {
+  return `
+CREATE TABLE IF NOT EXISTS ${qualifyTable(schema, "prism_tool_results")} (
+  id TEXT NOT NULL PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES ${qualifyTable(schema, "prism_sessions")}(id) ON DELETE CASCADE,
+  ref TEXT NOT NULL,
+  tool_call_id TEXT NOT NULL,
+  tenant_id TEXT,
+  account_id TEXT,
+  user_id TEXT,
+  content TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (session_id, ref)
+);
+`;
+}
+
+/** Reverses migration 025, so a schema-24 store opens the schema. It deletes every stored tool result. */
+export function buildRollback025Ddl(schema: string): string {
+  return `BEGIN;
+DROP TABLE IF EXISTS ${qualifyTable(schema, "prism_tool_results")};
+DELETE FROM ${qualifyTable(schema, "prism_migrations")} WHERE name = '025_tool_results';
+COMMIT;
+`;
+}
+
 export const ADAPTER_TABLE_NAMES = [
   "prism_sessions",
   "prism_session_entries",
@@ -452,6 +726,9 @@ export const ADAPTER_TABLE_NAMES = [
   "prism_tenant_quotas",
   "prism_leases",
   "prism_checkpoints",
+  "prism_policy_decisions",
+  "prism_data_keys",
+  "prism_tool_results",
   "prism_migrations",
 ] as const;
 
@@ -497,6 +774,8 @@ CREATE INDEX IF NOT EXISTS prism_session_entries_session_seq_idx ON ${entries} (
 export const ADAPTER_INDEX_NAMES = [
   "prism_sessions_tenant_created_idx",
   "prism_sessions_owner_updated_idx",
+  "prism_sessions_suspended_updated_idx",
+  "prism_sessions_retention_policy_idx",
   "prism_sessions_expires_idx",
   "prism_sessions_link_parent_idx",
   "prism_sessions_link_agent_idx",
@@ -506,6 +785,7 @@ export const ADAPTER_INDEX_NAMES = [
   "prism_session_entries_session_parent_idx",
   "prism_session_entries_session_kind_ts_idx",
   "prism_session_entries_session_run_ts_idx",
+  "prism_session_entries_run_idx",
   "prism_session_entries_session_ts_id_idx",
   "prism_session_entries_session_id_idx",
   "prism_session_entries_linear_parent_unique",
@@ -514,9 +794,11 @@ export const ADAPTER_INDEX_NAMES = [
   "prism_runs_session_started_idx",
   "prism_runs_branch_started_idx",
   "prism_runs_tenant_idempotency_unique",
+  "prism_runs_tenant_trace_idx",
   "prism_agent_events_run_sequence_idx",
   "prism_agent_events_session_ts_id_idx",
   "prism_agent_events_owner_timestamp_sequence_idx",
+  "prism_agent_events_tenant_position_idx",
   "prism_tool_calls_session_name_started_idx",
   "prism_tool_calls_run_started_idx",
   "prism_usage_run_recorded_idx",
@@ -540,6 +822,7 @@ export const ADAPTER_INDEX_NAMES = [
   "prism_tenant_quotas_owner_kind_idx",
   "prism_leases_expiry_idx",
   "prism_checkpoints_list_idx",
+  "prism_policy_decisions_tenant_created_idx",
   "prism_migrations_name_version_idx",
 ] as const;
 

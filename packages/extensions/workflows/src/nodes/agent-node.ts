@@ -11,9 +11,12 @@ import {
   type Session,
   SessionContinueError,
 } from "@arnilo/prism";
+import { messageWithoutWire } from "@arnilo/prism/provider-kit";
+import { ignore } from "@arnilo/prism/util";
 import { WorkflowAbortError, WorkflowRuntimeError } from "../errors.js";
 import { WORKFLOW_LOOP_ITERATION_SCHEMA_VERSION } from "../limits.js";
 import { type RuntimeNodeState, suspend } from "../run/main.js";
+import { bindScratchpad } from "../run/scratchpad.js";
 import { WORKFLOWS_SERVICE, type WorkflowRuntime } from "../services.js";
 import type { AgentNodeDefinition, RunWorkflowOptions, WorkflowNodeContext, WorkflowTransitionChannel } from "../types.js";
 import { workflowLoopIterationId } from "../util.js";
@@ -21,28 +24,40 @@ import { toAgentInput } from "./agent-input.js";
 import { baseProblem, branchNameProblem } from "./worktree-ref.js";
 
 /** The `workspace` service members an agent node uses; structural so this package imports no tool package. */
-interface WorkspaceLike {
+export interface WorkspaceLike {
   readonly worktree: {
-    create(request: { sessionId: string; branch?: string; base?: string }): Promise<{
-      readonly path: string;
-      readonly branch: string;
-      dispose(options?: { force?: boolean }): Promise<void>;
-    }>;
+    create(request: { sessionId: string; branch?: string; base?: string }): Promise<WorktreeHandle>;
     /** The active worktree bound to the session, when this process still holds the binding. */
-    bound?(
-      sessionId: string,
-    ): { readonly path: string; readonly branch: string; dispose(options?: { force?: boolean }): Promise<void> } | undefined;
+    bound?(sessionId: string): WorktreeHandle | undefined;
     /** Re-adopts a worktree a killed process left behind; fails closed when it is gone or not the service's. */
-    rebind?(request: { path: string; sessionId: string; branch?: string }): Promise<{
-      readonly path: string;
-      readonly branch: string;
-      dispose(options?: { force?: boolean }): Promise<void>;
-    }>;
+    rebind?(request: { path: string; sessionId: string; branch?: string }): Promise<WorktreeHandle>;
   };
   diff(path: string): Promise<{ changes: readonly object[]; truncated: boolean }>;
+  merge?(
+    path: string,
+    request: { into: string; commit?: { message: string } },
+  ): Promise<{ readonly status: "merged"; readonly commit: string } | { readonly status: "conflict"; readonly files: readonly string[] }>;
 }
 
-type WorktreeHandle = Awaited<ReturnType<WorkspaceLike["worktree"]["create"]>>;
+export interface WorktreeHandle {
+  readonly path: string;
+  readonly branch: string;
+  /** The branch the main tree had checked out; `HEAD` when it had none. */
+  readonly parentBranch?: string;
+  dispose(options?: { force?: boolean }): Promise<void>;
+}
+
+/** The recorded worktree of a session, re-adopted when the process that made it is gone. Rejects as `rebind` does. */
+export async function heldWorktree(
+  workspace: WorkspaceLike,
+  sessionId: string,
+  recorded: { readonly path: string; readonly branch: string },
+): Promise<WorktreeHandle | undefined> {
+  const held =
+    workspace.worktree.bound?.(sessionId) ??
+    (await workspace.worktree.rebind?.({ path: recorded.path, sessionId, branch: recorded.branch }));
+  return held?.path === recorded.path ? held : undefined;
+}
 
 /** What a durable node run gives an agent attempt: its recorded state and the "session is open" checkpoint. */
 export interface AgentNodeDurability {
@@ -103,6 +118,7 @@ export async function executeAgentNode(
         });
   activeSessions.set(ctx.nodeId, session);
   const stopObserve = bus.observeAgentNode({ nodeId: ctx.nodeId, session });
+  const unbindScratchpad = bindScratchpad(session, options);
   let worktree: WorktreeHandle | undefined;
   let createdHere = false;
   let worktreeDisposed = false;
@@ -110,7 +126,7 @@ export async function executeAgentNode(
   const disposeWorktree = async (): Promise<void> => {
     if (!worktree || worktreeDisposed) return;
     worktreeDisposed = true;
-    await worktree.dispose({ force: true }).catch(() => undefined);
+    await worktree.dispose({ force: true }).catch(ignore("worktree disposal is best effort; the node outcome is already decided"));
     if (durable && durable.nodeState.worktree?.path === worktree.path) {
       durable.nodeState.worktree = undefined;
     }
@@ -119,14 +135,10 @@ export async function executeAgentNode(
     if (workspace) {
       if (priorWorktree) {
         // Never fall back to the main tree: a worktree this process cannot bind again is lost.
-        let bound = workspace.worktree.bound?.(session.id);
+        const bound = await heldWorktree(workspace, session.id, priorWorktree).catch(
+          ignore("a failed rebind means the worktree is lost, which fails the node below"),
+        );
         if (!bound) {
-          // A killed process held the binding in memory; re-adopt the recorded worktree if it is still the service's.
-          bound = await workspace.worktree
-            .rebind?.({ path: priorWorktree.path, sessionId: session.id, branch: priorWorktree.branch })
-            .catch(() => undefined);
-        }
-        if (!bound || bound.path !== priorWorktree.path) {
           throw new WorkflowRuntimeError(
             `Agent node "${ctx.nodeId}" cannot resume: its worktree ${priorWorktree.path} is gone or no longer bound to session ${session.id}`,
             "worktree_lost",
@@ -219,7 +231,8 @@ export async function executeAgentNode(
   } finally {
     stopObserve();
     if (activeSessions.get(ctx.nodeId) === session) activeSessions.delete(ctx.nodeId);
-    if (ownedSession) await session.close().catch(() => undefined);
+    if (ownedSession) await session.close().catch(ignore("the node session may already be closed; the node outcome is settled"));
+    unbindScratchpad?.();
     const dispose = typeof node.worktree === "object" ? node.worktree.dispose : "keep";
     if (outcome === "succeeded" && worktree && dispose === "dispose") {
       await disposeWorktree();
@@ -264,13 +277,17 @@ export async function resumeChild(session: Session, ctx: WorkflowNodeContext, ru
   }
   let status: RunResult["status"] = "completed";
   let runId = "";
+  // A refusal without text adds no message, so the branch's last answer is not this run's.
+  let answered = true;
   for await (const event of session.resume(decisions as Decision[], runOptions) as AsyncIterable<AgentEvent>) {
     if ("runId" in event && typeof event.runId === "string") runId = event.runId;
+    if (event.type === "turn.completed") answered = event.metadata.stopReason !== "refusal";
+    else if (event.type === "message.completed" && event.message.role === "assistant") answered = true;
     if (event.type === "run.suspended") status = "suspended";
     else if (event.type === "run.failed") status = "failed";
     else if (event.type === "run.completed") status = event.status;
   }
-  return branchRunResult(session, status, runId);
+  return branchRunResult(session, status, runId, answered ? undefined : []);
 }
 
 /** A `RunResult` read back from the branch: the final assistant message, for a run whose own result was not kept. */
@@ -280,7 +297,11 @@ export async function branchRunResult(
   runId: string,
   prefetchedMessages?: readonly Message[],
 ): Promise<RunResult> {
-  const { message, content, text } = finalAssistantMessage(prefetchedMessages ?? (await session.messages()));
+  const final = finalAssistantMessage(prefetchedMessages ?? (await session.messages()));
+  // As in a live `RunResult`: the raw vendor blocks (`wire`) stay in the session, and out of the workflow's checkpoint.
+  const message = final.message && messageWithoutWire(final.message);
+  const { text } = final;
+  const content = message?.content ?? [];
   return {
     sessionId: session.id,
     runId,

@@ -125,7 +125,19 @@ export const BUILDER_CASES: readonly (readonly [string, (dialect: StoreDialect, 
   [
     "runs",
     (d, t) =>
-      runQuery(d, t, { sessionId: "v-session", branchId: "v-branch", status: ["succeeded", "failed"], tenantId: "v-tenant", cursor }, MAX),
+      runQuery(
+        d,
+        t,
+        {
+          sessionId: "v-session",
+          traceId: "v-trace",
+          branchId: "v-branch",
+          status: ["succeeded", "failed"],
+          tenantId: "v-tenant",
+          cursor,
+        },
+        MAX,
+      ),
   ],
   [
     "events",

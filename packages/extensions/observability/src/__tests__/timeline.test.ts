@@ -489,7 +489,16 @@ test("host turn-policy stop lands on the timeline as stopReason plus bounded det
 
 // ─── Plan 087: per-turn stop reasons + terminal limit attribution ────────────
 
-const STOP_REASONS = ["end_turn", "tool_calls", "max_output_tokens", "content_filter", "abort", "provider_error", "unknown"] as const;
+const STOP_REASONS = [
+  "end_turn",
+  "tool_calls",
+  "max_output_tokens",
+  "content_filter",
+  "refusal",
+  "abort",
+  "provider_error",
+  "unknown",
+] as const;
 
 function providerTurn(turn: number, attempt: number, stopReason: string): AgentEvent[] {
   return [
@@ -861,4 +870,43 @@ test("timeline_suspension_without_tool_call_keeps_one_hitl_step", () => {
       ["approval", "approved"],
     ],
   );
+});
+
+test("held_decision_step_names_its_holders", () => {
+  const pendingDecisions = [
+    { approvalId: "a1", kind: "tool_approval", toolCallId: "c1", scope: { toolName: "deploy" }, reason: "wait", heldBy: ["@acme/quorum"] },
+  ];
+  const events = [
+    agentEvent("run.started"),
+    agentEvent("run.suspended", { version: 1, interruption: { kind: "tool_approval", reason: "wait", pendingDecisions } }),
+  ];
+  const [step] = projectAgentTimeline(events).steps.filter((candidate) => candidate.kind === "hitl");
+  assert.equal(step?.status, "suspended");
+  assert.deepEqual(step?.metadata?.heldBy, ["@acme/quorum"]);
+});
+
+test("held_decision_steps_end", () => {
+  const suspend = (approvalId: string) =>
+    agentEvent("run.suspended", {
+      version: 1,
+      interruption: {
+        kind: "tool_approval",
+        reason: "wait",
+        pendingDecisions: [
+          { approvalId, kind: "tool_approval", toolCallId: "c1", scope: { toolName: "deploy" }, reason: "wait", heldBy: ["host"] },
+        ],
+      },
+    });
+  const steps = (...events: AgentEvent[]) =>
+    projectAgentTimeline([agentEvent("run.started"), suspend("a1"), agentEvent("run.started", { resumed: true }), suspend("a2"), ...events])
+      .steps.filter((step) => step.kind === "hitl")
+      .map((step) => [step.status, step.finishedAt !== undefined]);
+  const settled = (status: string) =>
+    agentEvent("tool.completed", { toolCallId: "c1", name: "deploy", metadata: { durationMs: 0, status }, status });
+  const checked = ["skipped", true];
+  assert.deepEqual(steps(), [checked, ["suspended", false]]);
+  const started = agentEvent("tool.started", { call: { id: "c1", name: "deploy", arguments: {} } });
+  assert.deepEqual(steps(started, settled("finished")), [checked, ["succeeded", true]]);
+  assert.deepEqual(steps(settled("blocked")), [checked, ["denied", true]]);
+  assert.deepEqual(steps(agentEvent("run.failed", { error: { message: "x" } })), [checked, checked]);
 });

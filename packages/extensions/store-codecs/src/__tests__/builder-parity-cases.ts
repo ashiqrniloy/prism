@@ -146,6 +146,9 @@ async function seed(store: BuilderParityStore): Promise<void> {
   await store.feedback.append({ ...A, id: "fb3", runId: "r2", tags: ["good"], createdAt: at(3) });
 }
 
+/** Not for a store that searches labels only. */
+const BODY_SEARCH = "sessions searched by text";
+
 type Pager = (store: BuilderParityStore, page: { limit?: number; cursor?: string }) => Promise<PersistencePage<unknown>>;
 
 /** Each case: a query (paged by the harness) and the ids it returns, in order. */
@@ -186,7 +189,7 @@ export const BUILDER_PARITY_CASES: readonly { readonly name: string; readonly ru
   },
   { name: "sessions listed in a tenant", run: (s, p) => s.listSessions({ ...A, ...p }), ids: ["s2", "s1"] },
   { name: "sessions listed oldest first", run: (s, p) => s.listSessions({ order: "asc", ...p }), ids: ["s1", "s2", "s3"] },
-  { name: "sessions searched by text", run: (s, p) => s.searchSessions!({ query: "pipeline", ...p }), ids: ["s1"] },
+  { name: BODY_SEARCH, run: (s, p) => s.searchSessions!({ query: "pipeline", ...p }), ids: ["s1"] },
   { name: "sessions searched by kind", run: (s, p) => s.searchSessions!({ kind: ["label"], ...p }), ids: ["s1"] },
   { name: "sessions searched by label", run: (s, p) => s.searchSessions!({ label: "release", ...p }), ids: ["s1"] },
   { name: "sessions searched by model", run: (s, p) => s.searchSessions!({ model: "other", ...p }), ids: ["s3"] },
@@ -203,9 +206,10 @@ function idOf(item: unknown): string {
 }
 
 /** Seeds an empty store and checks every case, whole and one row per page. */
-export async function assertStoresAgreeThroughSharedBuilders(store: BuilderParityStore): Promise<void> {
+export async function assertStoresAgreeThroughSharedBuilders(store: BuilderParityStore, search: "full" | "labels" = "full"): Promise<void> {
   await seed(store);
   for (const { name, run, ids } of BUILDER_PARITY_CASES) {
+    if (search === "labels" && name === BODY_SEARCH) continue;
     const whole = await run(store, {});
     assert.deepEqual(whole.items.map(idOf), ids, name);
     const paged: string[] = [];

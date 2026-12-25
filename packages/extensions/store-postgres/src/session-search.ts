@@ -10,11 +10,15 @@ import {
   type SessionSummary,
 } from "@arnilo/prism";
 import {
+  assertSearchable,
   clipSearchSnippet,
   parseSessionMetadata,
   postgresDialect,
+  type SessionSearchText,
   type StoreTables,
   safeSearchMetadata,
+  searchHitMetadata,
+  searchHitSummary,
   sessionLinkSummaryFields,
   sessionListQuery,
   sessionSearchTail,
@@ -24,8 +28,9 @@ import type { Pool } from "pg";
 import { postgresRows } from "./store-context.js";
 
 const { encodeEntryCursor } = postgresRows;
+type Queryable = Pick<Pool, "query">;
 
-export async function findLatestLeafId(pool: Pool, entriesTable: string, sessionId: string): Promise<string | undefined> {
+export async function findLatestLeafId(pool: Queryable, entriesTable: string, sessionId: string): Promise<string | undefined> {
   const result = await pool.query(
     `SELECT e.id FROM ${entriesTable} e
      WHERE e.session_id = $1
@@ -41,7 +46,11 @@ export async function findLatestLeafId(pool: Pool, entriesTable: string, session
 }
 
 /** The latest leaf of each listed session in one query (a listing or search page): `DISTINCT ON` keeps the newest per session. */
-export async function findLatestLeafIds(pool: Pool, entriesTable: string, sessionIds: readonly string[]): Promise<Map<string, string>> {
+export async function findLatestLeafIds(
+  pool: Queryable,
+  entriesTable: string,
+  sessionIds: readonly string[],
+): Promise<Map<string, string>> {
   const leaves = new Map<string, string>();
   if (sessionIds.length === 0) return leaves;
   const result = await pool.query(
@@ -67,7 +76,7 @@ export async function findLatestLeafIds(pool: Pool, entriesTable: string, sessio
  * count onto `prism_sessions` if a host measures it.
  */
 export async function listPostgresSessions(
-  pool: Pool,
+  pool: Queryable,
   tables: StoreTables,
   query: SessionListQuery,
   limits: ResolvedSessionQueryLimits,
@@ -82,6 +91,7 @@ export async function listPostgresSessions(
     session_id: string;
     created_at: string;
     updated_at: string;
+    suspended_at?: string | null;
     metadata: string | null;
     [column: string]: unknown;
   }>;
@@ -113,6 +123,7 @@ export async function listPostgresSessions(
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       messageCount: messageCountBySession.get(row.session_id) ?? 0,
+      ...(row.suspended_at !== null && row.suspended_at !== undefined ? { suspended: true } : {}),
       ...(typeof title === "string" ? { title } : {}),
       ...(typeof workspaceRoot === "string" ? { metadata: { [SESSION_SEARCH_WORKSPACE_METADATA_KEY]: workspaceRoot } } : {}),
       ...sessionLinkSummaryFields(row),
@@ -126,13 +137,15 @@ export async function listPostgresSessions(
 }
 
 export async function searchPostgresSessions(
-  pool: Pool,
+  pool: Queryable,
   tables: StoreTables,
   searchTable: string,
   query: SessionSearchQuery,
   limits: ResolvedSessionQueryLimits,
+  text: SessionSearchText,
 ): Promise<PersistencePage<SessionSearchHit>> {
   const q = resolveSessionSearchQuery(query, limits);
+  assertSearchable(q, text);
   q.signal?.throwIfAborted();
 
   // Text-query parameters come first: the match CTE is written ahead of the WHERE clause.
@@ -143,7 +156,7 @@ export async function searchPostgresSessions(
     ftsParam = params.bind(q.query);
     if (q.kind) kindFilter = `AND e.kind IN (${q.kind.map((kind) => params.bind(kind)).join(", ")})`;
   }
-  const cte = buildPostgresSearchCte(tables.entries, searchTable, ftsParam, kindFilter, limits.ftsCandidates);
+  const cte = buildPostgresSearchCte(tables.entries, searchTable, ftsParam, kindFilter, limits.ftsCandidates, text);
   const select = `SELECT s.id AS session_id, s.updated_at, s.metadata,
        (
          SELECT e.label FROM ${tables.entries} e
@@ -204,14 +217,15 @@ export async function searchPostgresSessions(
   );
   const items: SessionSearchHit[] = [];
   for (const row of pageRows) {
+    const summary = searchHitSummary(row.session_id, row.summary, text);
     items.push({
       sessionId: row.session_id,
       leafId: leafBySession.get(row.session_id),
       updatedAt: row.updated_at,
       label: row.label ?? undefined,
-      summary: row.summary ?? undefined,
-      snippet: clipSearchSnippet(row.match_snippet ?? row.label ?? row.summary ?? undefined, limits.searchSnippetBytes),
-      metadata: safeSearchMetadata(parseSessionMetadata(row.metadata)),
+      summary,
+      snippet: clipSearchSnippet(row.match_snippet ?? row.label ?? summary, limits.searchSnippetBytes),
+      metadata: searchHitMetadata(row.metadata, text),
       entryId: row.entry_id ?? undefined,
       runId: row.run_id ?? undefined,
       turn: row.turn === null || row.turn === undefined ? undefined : Number(row.turn),
@@ -231,11 +245,17 @@ function buildPostgresSearchCte(
   ftsParam: string | undefined,
   kindFilter: string,
   ftsCandidates: number,
+  text: SessionSearchText,
 ): string {
   if (ftsParam === undefined) return "";
+  // A labels search matches and ranks the label alone: rows written before the store was encrypted still hold a summary
+  // and a body. `search_vector` covers the label, so its index still narrows the scan.
+  const label = "to_tsvector('english', coalesce(sr.label, ''))";
+  const rankOf = text === "full" ? "sr.search_vector" : label;
+  const labelOnly = text === "full" ? "" : `AND ${label} @@ plainto_tsquery('english', ${ftsParam})`;
   return `WITH ranked AS (
        SELECT sr.session_id AS session_id, sr.entry_id AS entry_id,
-              ts_rank_cd(sr.search_vector, plainto_tsquery('english', ${ftsParam})) AS score,
+              ts_rank_cd(${rankOf}, plainto_tsquery('english', ${ftsParam})) AS score,
               ts_headline('english',
                 CASE
                   WHEN to_tsvector('english', coalesce(sr.label, '')) @@ plainto_tsquery('english', ${ftsParam}) THEN sr.label
@@ -246,7 +266,7 @@ function buildPostgresSearchCte(
                 'StartSel="", StopSel="", MaxWords=12, MinWords=6') AS snippet
        FROM ${searchTable} sr
        JOIN ${entries} e ON e.id = sr.entry_id
-       WHERE sr.search_vector @@ plainto_tsquery('english', ${ftsParam}) ${kindFilter}
+       WHERE sr.search_vector @@ plainto_tsquery('english', ${ftsParam}) ${labelOnly} ${kindFilter}
        ORDER BY score DESC, sr.entry_id
        LIMIT ${ftsCandidates}
      ),

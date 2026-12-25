@@ -23,6 +23,7 @@ import { type NormalizedText, normalizeForScan, originalSpan } from "./normalize
 import { GuardrailPackError } from "./packs/errors.js";
 import { compilePattern } from "./patterns.js";
 import { boundTexts } from "./scan-bound.js";
+import type { OutputHoldback } from "./stream.js";
 
 /** Content transforms run before every priority-0 handler on the same hook, whatever the load order. */
 export const GUARDRAIL_CONTENT_PRIORITY = 10_000;
@@ -132,7 +133,8 @@ export function resolveContentRule(
   };
 }
 
-function detectorMatchers(where: string, detector: unknown): readonly ContentDetector[] {
+/** Resolves a rule's `detector` name(s) to private copies of the catalog entries (fail closed). */
+export function detectorMatchers(where: string, detector: unknown): readonly ContentDetector[] {
   const names = typeof detector === "string" ? [detector] : detector;
   if (!Array.isArray(names) || names.length === 0 || names.length > MAX_DETECTORS_PER_RULE) {
     throw new GuardrailPackError(`${where} detector must be a detector name or a non-empty array of at most ${MAX_DETECTORS_PER_RULE}`);
@@ -147,6 +149,12 @@ function detectorMatchers(where: string, detector: unknown): readonly ContentDet
     // A private copy per rule: `lastIndex` is per-RegExp state.
     return { ...found, pattern: new RegExp(found.pattern.source, found.pattern.flags) };
   });
+}
+
+/** What an entropy detector found: its id and its highest bits per character, never the matched text. */
+export interface EntropyFinding {
+  readonly detector: string;
+  readonly bits: number;
 }
 
 /** One fired rule on one item, or one rule's record of a truncated scan that found nothing. */
@@ -166,6 +174,8 @@ export interface ContentHit {
   readonly totalChars?: number;
   /** Characters a `redact` rule withheld unscanned. */
   readonly unscannedChars?: number;
+  /** The highest-entropy match of an entropy detector, by detector id and bits per character. */
+  readonly entropy?: EntropyFinding;
   /** A judge rule's answer: never the raw reply, never the content. */
   readonly judge?: Pick<JudgeVerdict, "path" | "probability" | "error">;
 }
@@ -189,6 +199,11 @@ export interface ApplyContentRulesOptions {
 /** `[redacted:<rule id>:unscanned <n> chars]`: what a `redact` rule puts in place of unscanned content. */
 export function unscannedMarker(rule: ContentRule, chars: number): string {
   return `[redacted:${rule.ruleId}:unscanned ${chars} chars]`;
+}
+
+/** The hit of a `deny` rule that fails closed on content past the scan bound. */
+export function boundDenial(rule: ContentRule, maxChars: number): ContentHit {
+  return { rule, count: 0, truncated: true, reason: `content exceeds the guardrail scan bound (maxScanChars ${maxChars})` };
 }
 
 /**
@@ -216,57 +231,45 @@ export function applyContentRules(
   const hits: ContentHit[] = [];
   const denyRules = rules.filter((rule) => rule.action === "deny");
   for (const rule of denyRules) {
-    const count = countAll(rule, normalized);
-    if (count > 0) {
-      const hit: ContentHit = { rule, count, truncated, ...sizes };
+    const found = tallyMatches(rule.matchers, normalized);
+    if (found.count > 0) {
+      const hit: ContentHit = { rule, ...found, truncated, ...sizes };
       return { texts, changed: false, hits: [hit], denied: hit };
     }
   }
   const failClosed = truncated ? denyRules[0] : undefined;
   if (failClosed) {
-    const hit: ContentHit = {
-      rule: failClosed,
-      count: 0,
-      truncated: true,
-      reason: `content exceeds the guardrail scan bound (maxScanChars ${maxChars})`,
-      ...sizes,
-    };
+    const hit: ContentHit = { ...boundDenial(failClosed, maxChars), ...sizes };
     return { texts, changed: false, hits: [hit], denied: hit };
   }
   for (const rule of rules) {
     if (rule.action !== "flag") continue;
-    const count = countAll(rule, normalized);
-    if (count > 0) hits.push({ rule, count, truncated, ...sizes });
+    const found = tallyMatches(rule.matchers, normalized);
+    if (found.count > 0) hits.push({ rule, ...found, truncated, ...sizes });
     else if (truncated) hits.push(nothingFound(rule));
   }
   let changed = false;
   let withheldBy: ContentRule | undefined;
   for (const rule of rules) {
     if (rule.action !== "redact") continue;
-    let count = 0;
+    let found: MatchTally = { count: 0 };
     for (let index = 0; index < scanned.length; index += 1) {
       for (const matcher of rule.matchers) {
         const text = scanned[index] ?? "";
         const view = normalized[index] ?? normalizeForScan(text);
-        const spans = matchSpans(matcher, view);
+        const { spans } = matchSpans(matcher, view);
         if (spans.length === 0) continue;
-        count += spans.length;
-        let out = "";
-        let cursor = 0;
-        for (const [from, to] of spans) {
-          out += text.slice(cursor, from) + rule.marker;
-          cursor = to;
-        }
-        scanned[index] = out + text.slice(cursor);
+        found = addSpans(found, matcher, spans);
+        scanned[index] = replaceSpans(text, spans, rule.marker);
         normalized[index] = normalizeForScan(scanned[index] as string);
       }
     }
     const withholds = truncated && withheldBy === undefined;
     if (withholds) withheldBy = rule;
-    if (count > 0 || withholds) {
+    if (found.count > 0 || withholds) {
       changed = true;
       const unscannedChars = withholds ? bound.totalChars - bound.scannedChars : 0;
-      hits.push({ rule, count, truncated, ...sizes, ...(unscannedChars > 0 ? { unscannedChars } : {}) });
+      hits.push({ rule, ...found, truncated, ...sizes, ...(unscannedChars > 0 ? { unscannedChars } : {}) });
     } else if (truncated) hits.push(nothingFound(rule));
   }
   const out = !changed
@@ -279,34 +282,95 @@ export function applyContentRules(
   return { texts: out, changed, hits, ...(withheldBy ? { withheldBy } : {}) };
 }
 
-/** Accepted, non-empty matches of `matcher` in the normalized view, as original-text spans in order. */
-function matchSpans(matcher: ContentDetector, view: NormalizedText): readonly (readonly [number, number])[] {
-  const spans: (readonly [number, number])[] = [];
+/** One accepted match, as a span of the original text. */
+export interface MatchSpan {
+  readonly from: number;
+  readonly to: number;
+  /** Set by an entropy detector only. */
+  readonly bits?: number;
+}
+
+/** `text` between `from` and `to`, with each span replaced by `marker`. */
+export function replaceSpans(text: string, spans: readonly MatchSpan[], marker: string, from = 0, to = text.length): string {
+  let out = "";
+  let cursor = from;
+  for (const span of spans) {
+    out += text.slice(cursor, span.from) + marker;
+    cursor = span.to;
+  }
+  return out + text.slice(cursor, to);
+}
+
+/** Where a scan of text that is still arriving picks up, and where it must stop. */
+export interface ScanWindow {
+  /** Index in the normalized text the next match may start at. */
+  readonly next: number;
+  /** Original-text index everything before which is decided. */
+  readonly released: number;
+  /** Normalized index from which a match may still be unfinished; absent once the text is complete. */
+  readonly unfinished?: number;
+}
+
+/**
+ * Accepted, non-empty matches of `matcher` in the normalized view, as original-text spans in order.
+ * With a `window`, only the matches no later text can change; `next` is where the following scan
+ * starts, so scanning a text in pieces finds exactly what one scan of the whole finds.
+ */
+export function matchSpans(
+  matcher: ContentDetector,
+  view: NormalizedText,
+  window: ScanWindow = { next: 0, released: 0 },
+): { readonly spans: readonly MatchSpan[]; readonly next: number } {
+  const spans: MatchSpan[] = [];
   const regex = matcher.pattern;
-  regex.lastIndex = 0;
-  let last = 0;
+  regex.lastIndex = window.next;
+  let { next, released: last, unfinished } = window;
   for (let match = regex.exec(view.text); match !== null; match = regex.exec(view.text)) {
-    if (match[0].length === 0) {
-      regex.lastIndex += 1;
-      continue;
+    // A match that reaches the end can still grow, or be refused by what follows.
+    if (unfinished !== undefined && (match.index >= unfinished || regex.lastIndex >= view.text.length)) {
+      unfinished = Math.min(unfinished, match.index);
+      break;
     }
+    if (match[0].length === 0) regex.lastIndex += 1;
+    next = regex.lastIndex;
+    if (match[0].length === 0) continue;
     if (matcher.accept && !matcher.accept(match[0])) continue;
     const [from, to] = originalSpan(view, match.index, match.index + match[0].length);
     // Two normalized matches can share one original character (an NFKC expansion); never overlap.
     if (from < last) continue;
-    spans.push([from, to]);
+    const bits = matcher.entropy?.(match[0]);
+    spans.push({ from, to, ...(bits !== undefined ? { bits } : {}) });
     last = to;
   }
-  return spans;
+  return { spans, next: unfinished === undefined ? view.text.length : Math.max(next, unfinished) };
 }
 
-function countAll(rule: ContentRule, texts: readonly NormalizedText[]): number {
-  let count = 0;
+/** How often a rule's matchers matched, and the highest-entropy match among them. */
+export interface MatchTally {
+  readonly count: number;
+  readonly entropy?: EntropyFinding;
+}
+
+/** `tally` with one matcher's spans added. */
+export function addSpans(tally: MatchTally, matcher: ContentDetector, spans: readonly MatchSpan[]): MatchTally {
+  let { entropy } = tally;
+  for (const { bits } of spans) if (bits !== undefined && bits > (entropy?.bits ?? 0)) entropy = { detector: matcher.id, bits };
+  return { count: tally.count + spans.length, ...(entropy ? { entropy } : {}) };
+}
+
+/** Runs every matcher over every text. */
+export function tallyMatches(matchers: readonly ContentDetector[], texts: readonly NormalizedText[]): MatchTally {
+  let tally: MatchTally = { count: 0 };
   for (const view of texts) {
     if (!view.text) continue;
-    for (const matcher of rule.matchers) count += matchSpans(matcher, view).length;
+    for (const matcher of matchers) tally = addSpans(tally, matcher, matchSpans(matcher, view).spans);
   }
-  return count;
+  return tally;
+}
+
+/** The record fields of an entropy hit: `detector`, and `entropy` rounded to one decimal. */
+export function entropyMetadata(entropy: EntropyFinding | undefined): { readonly detector?: string; readonly entropy?: number } {
+  return entropy ? { detector: entropy.detector, entropy: Math.round(entropy.bits * 10) / 10 } : {};
 }
 
 function hitRecord(hit: ContentHit, version: number): GuardrailRecord {
@@ -324,6 +388,7 @@ function hitRecord(hit: ContentHit, version: number): GuardrailRecord {
       version,
       outcome,
       count: hit.count,
+      ...entropyMetadata(hit.entropy),
       ...(hit.truncated ? { truncated: true } : {}),
       ...(hit.scannedChars !== undefined ? { scannedChars: hit.scannedChars } : {}),
       ...(hit.totalChars !== undefined ? { totalChars: hit.totalChars } : {}),
@@ -413,13 +478,18 @@ function messageTexts(messages: readonly Message[]): string[] {
   return texts;
 }
 
+/** `block` with checked text. Citations point into the text by position, so changed text loses them. */
+function withText(block: Extract<ContentBlock, { type: "text" }>, text: string): ContentBlock {
+  if (text === block.text) return block;
+  const { citations: _citations, ...rest } = block;
+  return { ...rest, text };
+}
+
 function rebuildMessages(messages: readonly Message[], texts: readonly string[]): Message[] {
   let cursor = 0;
   return messages.map((message) => {
     if (!message.content.some((block) => block.type === "text")) return message;
-    const content = message.content.map(
-      (block): ContentBlock => (block.type === "text" ? { ...block, text: texts[cursor++] ?? "" } : block),
-    );
+    const content = message.content.map((block): ContentBlock => (block.type === "text" ? withText(block, texts[cursor++] ?? "") : block));
     return { ...message, content };
   });
 }
@@ -488,11 +558,13 @@ export interface ContentInstallOptions {
   /** Pack id → pack version, for records. */
   readonly versions: ReadonlyMap<string, number>;
   readonly maxScanChars: number;
+  /** Present when `output` rules already ran on the stream (`streaming.mode: "holdback"`). */
+  readonly holdback?: OutputHoldback;
 }
 
 /** Registers one transform per content stage a configured rule uses; nothing for unused stages. */
 export function installContentStages(prism: PackageAPI<unknown>, options: ContentInstallOptions): void {
-  const { versions, maxScanChars, judge } = options;
+  const { versions, maxScanChars, judge, holdback } = options;
   const byStage = (stage: ContentStage) => options.rules.filter((rule) => rule.stage === stage);
   const patternRules = (rules: readonly ContentRule[]) => rules.filter((rule) => rule.judge === undefined);
   const judgeRules = (rules: readonly ContentRule[]) => rules.filter((rule) => rule.judge !== undefined);
@@ -548,9 +620,20 @@ export function installContentStages(prism: PackageAPI<unknown>, options: Conten
       async (message: Message, context: HookContext) => {
         // Text blocks only: tool dispatch reads the provider's calls, not this message, so a rewritten
         // `tool_call` block would only make the transcript disagree with what ran.
+        const held = holdback?.take(context.runId);
+        if (held?.denied) {
+          // Before the text check: a denied turn may have released no text at all.
+          emitHits(context, [held.denied], versions);
+          return context.reject(refusal(held.denied, versions));
+        }
         const texts = messageTexts([message]);
         if (texts.length === 0) return undefined;
-        const scan = applyContentRules(patternRules(outputRules), texts, maxScanChars);
+        // The stream check decided the text it released. Anything else (another handler rewrote the stream) is scanned here.
+        const final = held?.finalTexts ?? texts;
+        const checked = held !== undefined && held.text === texts.join("") && final.length === texts.length;
+        const scan: ContentScanResult = checked
+          ? { texts: final, changed: final.some((text, index) => text !== texts[index]), hits: held.hits }
+          : applyContentRules(patternRules(outputRules), texts, maxScanChars);
         if (scan.denied) {
           emitHits(context, [scan.denied], versions);
           return context.reject(refusal(scan.denied, versions));
@@ -602,7 +685,7 @@ export function installContentStages(prism: PackageAPI<unknown>, options: Conten
         if (!scan.changed) return undefined;
         let cursor = 0;
         const content = result.content?.map(
-          (block): ContentBlock => (block.type === "text" ? { ...block, text: scan.texts[cursor++] ?? "" } : block),
+          (block): ContentBlock => (block.type === "text" ? withText(block, scan.texts[cursor++] ?? "") : block),
         );
         const valueTexts = scan.texts.slice(blockTexts.length, blockTexts.length + walk.out.length);
         const value = rebuildValue(result.value, valueTexts, { index: 0 }, 0, scan.withheldBy);

@@ -21,6 +21,8 @@ export interface AgentIdentity {
   /** Parent principal when this identity is a narrowed delegation. */
   readonly delegatedFrom?: Principal;
   readonly scopes: readonly string[];
+  /** Groups the identity provider reports, filled by the host's verifier. Bounded like `scopes`; may be empty. */
+  readonly groups?: readonly string[];
   /** Late-bound credential resolver keys — never secret material. */
   readonly credentialRefs?: readonly string[];
   readonly issuedAt: string;
@@ -43,6 +45,8 @@ export interface AssertIdentityActiveOptions {
 
 export interface NarrowIdentityOptions {
   readonly scopes: readonly string[];
+  /** Groups to keep; each must be one of the parent's. Omitted means the child has none. */
+  readonly groups?: readonly string[];
   readonly principal?: Principal;
   readonly credentialRefs?: readonly string[];
   readonly expiresAt?: string;
@@ -51,7 +55,9 @@ export interface NarrowIdentityOptions {
 }
 
 export interface IdentityLimits {
+  /** Most scopes, and separately most groups. */
   readonly maxScopes?: number;
+  /** Longest scope or group name, in UTF-8 bytes. */
   readonly maxScopeBytes?: number;
   readonly maxMetadataBytes?: number;
   readonly maxCredentialRefBytes?: number;
@@ -131,7 +137,7 @@ export function assertIdentityActive(identity: AgentIdentity, options: AssertIde
   if (issuedAt > now + 60_000) throw new IdentityError("Identity issuedAt is in the future", "invalid_issued_at");
 }
 
-/** Delegation may only narrow scopes; tenant and ownership ids stay immutable. */
+/** Delegation may only narrow scopes and groups; tenant and ownership ids stay immutable. Groups are not inherited. */
 export function narrowIdentity(parent: AgentIdentity, options: NarrowIdentityOptions): AgentIdentity {
   assertIdentityActive(parent, { limits: options.limits });
   const limits = resolveIdentityLimits(options.limits);
@@ -140,6 +146,7 @@ export function narrowIdentity(parent: AgentIdentity, options: NarrowIdentityOpt
   for (const scope of options.scopes) {
     if (!parentScopes.has(scope)) throw new IdentityError(`Delegation widens scope: ${scope}`, "scope_widen");
   }
+  assertGroupsWithin(options.groups, parent, "Delegation");
   if (options.expiresAt !== undefined) {
     const childExp = Date.parse(options.expiresAt);
     if (!Number.isFinite(childExp)) throw new IdentityError("Delegated expiresAt is invalid", "invalid_expires_at");
@@ -159,6 +166,7 @@ export function narrowIdentity(parent: AgentIdentity, options: NarrowIdentityOpt
     ...(parent.owner !== undefined ? { owner: parent.owner } : {}),
     delegatedFrom: parent.principal,
     scopes: Object.freeze([...options.scopes]),
+    ...(options.groups !== undefined ? { groups: Object.freeze([...options.groups]) } : {}),
     credentialRefs: Object.freeze([...(options.credentialRefs ?? parent.credentialRefs ?? [])]),
     issuedAt: parent.issuedAt,
     ...(options.expiresAt !== undefined
@@ -199,7 +207,7 @@ export function assertIdentityMatchesOwnership(identity: AgentIdentity, ownershi
 }
 
 /**
- * Propagation check: child must share tenant, not widen scopes, and remain active.
+ * Propagation check: child must share tenant, not widen scopes or groups, and remain active.
  * Used by supervisor/A2A/MCP/server when forwarding identity across a boundary.
  */
 export function assertIdentityPropagation(parent: AgentIdentity, child: AgentIdentity, options: AssertIdentityActiveOptions = {}): void {
@@ -215,6 +223,13 @@ export function assertIdentityPropagation(parent: AgentIdentity, child: AgentIde
   const parentScopes = new Set(parent.scopes);
   for (const scope of child.scopes) {
     if (!parentScopes.has(scope)) throw new IdentityError(`Propagated identity widens scope: ${scope}`, "scope_widen");
+  }
+  assertGroupsWithin(child.groups, parent, "Propagated identity");
+}
+
+function assertGroupsWithin(groups: readonly string[] | undefined, parent: AgentIdentity, label: string): void {
+  for (const group of groups ?? []) {
+    if (!parent.groups?.includes(group)) throw new IdentityError(`${label} widens group: ${group}`, "group_widen");
   }
 }
 
@@ -253,6 +268,16 @@ function assertIdentityShape(identity: AgentIdentity, limits: ResolvedIdentityLi
   for (const scope of identity.scopes) {
     if (typeof scope !== "string" || scope.length === 0) throw new IdentityError("Identity scope is invalid", "invalid_scope");
     if (utf8Bytes(scope) > limits.maxScopeBytes) throw new IdentityError("Identity scope exceeds byte limit", "scope_too_large");
+  }
+  if (identity.groups !== undefined) {
+    if (!Array.isArray(identity.groups)) throw new IdentityError("Identity groups must be an array", "invalid_groups");
+    if (identity.groups.length > limits.maxScopes) {
+      throw new IdentityError(`Identity exceeds maxScopes groups (${limits.maxScopes})`, "too_many_groups");
+    }
+    for (const group of identity.groups) {
+      if (typeof group !== "string" || group.length === 0) throw new IdentityError("Identity group is invalid", "invalid_group");
+      if (utf8Bytes(group) > limits.maxScopeBytes) throw new IdentityError("Identity group exceeds byte limit", "group_too_large");
+    }
   }
   if (identity.credentialRefs) {
     for (const ref of identity.credentialRefs) {

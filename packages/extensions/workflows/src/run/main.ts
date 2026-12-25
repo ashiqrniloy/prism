@@ -1,24 +1,30 @@
 /** main (0.2.5 plan 025 Task 1 split). Moved verbatim from run.ts; public surface unchanged behind the barrel. */
 
 import type { JsonObject } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
 import type { CheckpointParts } from "../checkpoint-core.js";
 import { runCheckpointRestoreHooks } from "../checkpoint-restore.js";
 import { buildGraph } from "../define.js";
-import { WorkflowCheckpointError, WorkflowRuntimeError } from "../errors.js";
-import { DEFAULT_MAX_FAN_OUT, validateWorkflowLimit, WORKFLOW_CHECKPOINT_SCHEMA_VERSION } from "../limits.js";
+import { WorkflowCheckpointError, WorkflowDefinitionError, WorkflowRuntimeError } from "../errors.js";
+import { DEFAULT_LEASE_TTL_MS, DEFAULT_MAX_FAN_OUT, validateWorkflowLimit, WORKFLOW_CHECKPOINT_MAX_SCHEMA_VERSION } from "../limits.js";
 import { LeaseConflictError } from "../memory-leases.js";
+import { releaseRun } from "../nodes/speculate.js";
 import { createWorkflowRuntime, storeCheckpoints } from "../services.js";
 import type {
   RunWorkflowOptions,
   WorkflowCheckpointAdapter,
   WorkflowCheckpointRecord,
   WorkflowCheckpointValue,
+  WorkflowCompensationRecord,
+  WorkflowCompletionRecord,
   WorkflowDefinition,
   WorkflowLoopIterationRecord,
   WorkflowNodeCheckpoint,
   WorkflowNodeDefinition,
+  WorkflowNodeItemRecord,
   WorkflowNodeStatus,
   WorkflowResumeRecord,
+  WorkflowResumeRequest,
   WorkflowRunResult,
   WorkflowRunStatus,
   WorkflowSuspension,
@@ -42,7 +48,13 @@ import {
   recordStateHistoryPart,
   resultFromRecord,
 } from "./checkpoint.js";
+import { finalFailure, hasStepsToUndo, isFinished, storedFailure, withCompensation } from "./compensation.js";
+import { type MigratedRecord, migrateRecord } from "./migrate.js";
+import { neverStarted } from "./migrate-graph.js";
 import { executeScheduler } from "./scheduler.js";
+import { dropScratchpad } from "./scratchpad.js";
+import { runSchedulerShell } from "./shell.js";
+import { cancelRemaining, markRemaining } from "./skip.js";
 import { clearOwnedSuspensions, readSuspensions, selectResumeTarget, suspensionOwner } from "./suspensions.js";
 
 export interface RuntimeNodeState {
@@ -66,6 +78,8 @@ export interface RuntimeNodeState {
   lastOutput?: unknown;
   currentIterationStateVersionBefore?: number;
   iterations?: WorkflowLoopIterationRecord[];
+  /** Replaced, never mutated: the checkpoint cache compares the array by reference. */
+  items?: readonly WorkflowNodeItemRecord[];
 }
 
 export interface SchedulerState {
@@ -116,16 +130,41 @@ export interface SchedulerState {
   stateChain: Promise<void>;
   superstep?: number;
   pendingActivations?: Map<string, { from: Set<string>; round: number }>;
+  /** Replaced, never mutated, like `compensation`: a checkpoint being written holds the same objects. */
+  completions: readonly WorkflowCompletionRecord[];
+  compensation?: WorkflowCompensationRecord;
+  /** Set once the run's steps were undone in this process; `again` undoes a step that completed after that. */
+  undo?: { readonly last: Promise<void>; readonly again: () => Promise<void> };
+  /** Without a store: the nested runs of `workflow` nodes that did not succeed, so that their steps can be undone. */
+  liveRuns: { readonly nodeId: string; readonly child: SchedulerState }[];
+  /** Attempts whose records were dropped to make room; the run's end removes their worktrees. */
+  abandonedAttempts: WorkflowNodeItemRecord[];
+  /** This process has read the stored cancel request. */
+  cancelRequested?: boolean;
+  /** Denies the nested run whose step a reviewer denied; it uses the scratchpad of this run. */
+  settleDeny?: (scratchpadScope: string | undefined) => Promise<void>;
 }
 
-/** Return from a workflow node to pause durably before its side effect. */
+/**
+ * Return from a workflow node to pause durably before its side effect. With `timeoutMs`, a resume after the deadline
+ * applies `onTimeout` (default `"fail"`) instead of the given input.
+ */
 export function suspend<ResumeInput = unknown>(input: {
   readonly reason: string;
   readonly data?: unknown;
   readonly resumeSchema?: import("@arnilo/prism").JsonObject;
+  readonly timeoutMs?: number;
+  readonly onTimeout?: "fail" | "pass";
 }): WorkflowSuspension<ResumeInput> {
   if (!input.reason.trim()) {
     throw new WorkflowRuntimeError("Suspension reason is required", "ERR_PRISM_WORKFLOW_SUSPEND");
+  }
+  if (input.timeoutMs !== undefined) validateWorkflowLimit("Suspension timeoutMs", input.timeoutMs);
+  if (input.onTimeout !== undefined) {
+    if (input.timeoutMs === undefined) throw new WorkflowDefinitionError("Suspension onTimeout requires timeoutMs");
+    if (input.onTimeout !== "fail" && input.onTimeout !== "pass") {
+      throw new WorkflowDefinitionError('Suspension onTimeout must be "fail" or "pass"; only a humanGate can route');
+    }
   }
   return Object.freeze({ type: "workflow_suspend", ...input });
 }
@@ -134,6 +173,16 @@ export async function runWorkflow(
   workflow: WorkflowDefinition,
   input: unknown,
   options: RunWorkflowOptions = {},
+): Promise<WorkflowRunResult> {
+  return startRun(workflow, input, options);
+}
+
+/** `runWorkflow`; `started` gets the run's state before its first node runs. */
+export async function startRun(
+  workflow: WorkflowDefinition,
+  input: unknown,
+  options: RunWorkflowOptions,
+  started?: (state: SchedulerState) => void,
 ): Promise<WorkflowRunResult> {
   validateRunOptions(options);
   const checkpoints = options.checkpoints ?? storeCheckpoints(options.prism ?? options.parent?.prism);
@@ -185,12 +234,20 @@ export async function runWorkflow(
     stateChain: Promise.resolve(),
     superstep: workflow.execution === "supersteps" ? 0 : undefined,
     pendingActivations: workflow.execution === "supersteps" ? new Map() : undefined,
+    completions: [],
+    liveRuns: [],
+    abandonedAttempts: [],
   };
+  started?.(state);
 
   return executeScheduler(state, options);
 }
 
-const DEFAULT_LEASE_TTL_MS = 30_000;
+/**
+ * Child-run resumes whose deadline the top-level resume has compared. A second check would read a later clock and
+ * could turn an answer that was accepted in time into a timeout.
+ */
+export const deadlineChecked = new WeakSet<WorkflowResumeRequest>();
 
 /**
  * Resumes a run after a process kill or a review. With `leases` (or `prism`, which resolves the
@@ -242,7 +299,9 @@ export async function resumeWorkflow(
     });
   } finally {
     clearInterval(renew);
-    await leases.releaseLease({ ...key, ownerId, token: lease.token }).catch(() => undefined);
+    await leases
+      .releaseLease({ ...key, ownerId, token: lease.token })
+      .catch(ignore("lease release is best effort; the lease expires on its own"));
   }
 }
 
@@ -251,99 +310,182 @@ async function resumeUnleased(
   ref: { readonly runId: string; readonly workflowId?: string },
   options: RunWorkflowOptions & { readonly checkpoints: WorkflowCheckpointAdapter },
 ): Promise<WorkflowRunResult> {
-  const { workflowId, record, definitionHash } = await loadForResume(workflow, ref, options);
-  if (record.value.status === "succeeded" || record.value.status === "denied") {
-    if (options.resume) {
-      throw new WorkflowCheckpointError(`Workflow run is already ${record.value.status}`);
-    }
-    return resultFromRecord(workflow.id, record);
+  const { workflowId, record, definitionHash, currentId } = await loadForResume(workflow, ref, options);
+  const key = { workflowId, runId: record.runId, ownership: options.ownership, signal: options.signal };
+  const cancelRequested = (await options.checkpoints.isCancelRequested?.(key)) ?? false;
+  const { value } = record;
+  const end = (status: WorkflowCompensationRecord["cause"], from = record) =>
+    endRun({ workflow, record: from, definitionHash, options, status, cancelRequested });
+  if (value.compensation && !value.compensation.done) return end(value.compensation.cause);
+  if (isFinished(value)) {
+    if (cancelRequested) await options.checkpoints.clearCancelRequest?.(key);
+    const result = resultFromRecord(workflow, record);
+    if (options.resume) throw new WorkflowCheckpointError(`Workflow run is already ${result.status}`);
+    if (result.status !== "failed") return result;
+    const { message, code } = storedFailure(value, Object.values(value.nodes));
+    throw withCompensation(new WorkflowRuntimeError(message, code ?? "ERR_PRISM_WORKFLOW_FAILED"), result.compensation);
   }
+  if (cancelRequested) return end("cancelled");
 
-  const interrupted = await checkInterruptedNodes(workflow, workflowId, record, options);
-  const { resumeRecord, owner, resumed, suspensions } = await resolveResumeDecision(workflow, record, options);
+  const { interrupted, refused } = await checkInterruptedNodes(workflow, workflowId, record, definitionHash, options);
+  if (refused) return end("failed", refused);
+  const { resumeRecord, owner, resumed, suspensions } = await resolveResumeDecision(workflow, record, options, currentId);
 
   const graph = buildGraph(workflow);
-  const { nodes, outputs, completed, skipped, remainingIndegree } = rebuildNodeStates({
-    workflow,
-    record,
-    graph,
-    interrupted,
-    owner,
-    resumeRecord,
-  });
-
+  const rebuilt = rebuildNodeStates({ workflow, record, graph, interrupted, owner, resumeRecord });
   const ready = resumeReadySet({
     mode: workflow.execution === "supersteps" ? "supersteps" : "dag",
-    readyNodeIds: record.value.readyNodeIds,
-    saved: record.value.nodes,
-    nodes,
-    remainingIndegree,
-    completed,
+    readyNodeIds: value.readyNodeIds,
+    saved: value.nodes,
+    nodes: rebuilt.nodes,
+    remainingIndegree: rebuilt.remainingIndegree,
+    completed: rebuilt.completed,
     interrupted: interrupted.map(([nodeId]) => nodeId),
     ...(resumeRecord?.decision === "approve" && owner ? { owner: owner.nodeId } : {}),
   });
   ready.sort((a, b) => a.localeCompare(b));
 
   const restore = await runRestoreHooks(workflowId, record, options);
-  const { resumedState, resumedHistory, parts } = restoreStateHistory(record, options.redactor);
-  const resumedStateVersion = record.value.stateVersion ?? 0;
-
+  const denied = resumeRecord?.decision === "deny";
   const state: SchedulerState = {
+    ...resumedState({
+      workflow,
+      record,
+      definitionHash,
+      options,
+      graph,
+      rebuilt,
+      status: denied ? "denied" : "running",
+      ready,
+      suspensions,
+    }),
+    // A deny settles its node now; an approval stays live until the released node settles.
+    resume: denied ? undefined : redactValue(resumed, options.redactor),
+    resumed: redactValue(resumed, options.redactor),
+    ...(restore ? { restore } : {}),
+    resumeInput: resumed?.input,
+    ...(denied && owner
+      ? { settleDeny: (scratchpadScope) => applyNestedDeny(workflow, record, owner, { ...options, scratchpadScope }) }
+      : {}),
+  };
+  return executeScheduler(state, continuedOptions(record, options));
+}
+
+/** The state of a stored run at the start of this process's part of it. */
+function resumedState(input: {
+  readonly workflow: WorkflowDefinition;
+  readonly record: WorkflowCheckpointRecord;
+  readonly definitionHash: string;
+  readonly options: RunWorkflowOptions;
+  readonly graph: ReturnType<typeof buildGraph>;
+  readonly rebuilt: ReturnType<typeof rebuildNodeStates>;
+  readonly status: WorkflowRunStatus;
+  readonly ready: string[];
+  readonly suspensions: Map<string, WorkflowSuspensionDescriptor>;
+}): SchedulerState {
+  const { workflow, record, definitionHash, options, graph, rebuilt, status, ready, suspensions } = input;
+  const { value } = record;
+  const { resumedState: state, resumedHistory, parts } = restoreStateHistory(record, options.redactor);
+  return {
     workflow,
     runId: record.runId,
     definitionHash,
-    status: resumeRecord?.decision === "deny" ? "denied" : "running",
+    status,
     version: record.version,
-    createdAt: record.value.createdAt,
-    workflowInput: record.value.workflowInput,
-    nodes,
-    outputs,
-    remainingIndegree,
+    createdAt: value.createdAt,
+    workflowInput: value.workflowInput,
+    ...rebuilt,
     successors: graph.successors,
     predecessors: graph.predecessors,
     ready,
     running: new Set(),
-    skipped,
-    completed,
     conditionalSkip: new Map(),
     suspensions,
     pacing: new Set(),
     progress: new Set(),
-    // A deny settles its node now; an approval stays live until the released node settles.
-    resume: resumeRecord?.decision === "deny" ? undefined : redactValue(resumed, options.redactor),
-    resumed: redactValue(resumed, options.redactor),
-    ...(restore ? { restore } : {}),
-    resumeInput: resumed?.input,
-    state: resumedState,
-    stateVersion: resumedStateVersion,
+    state,
+    stateVersion: value.stateVersion ?? 0,
     stateHistory: resumedHistory,
     parts,
-    lineage: record.value.lineage,
-    superstep: record.value.execution?.superstep ?? (workflow.execution === "supersteps" ? 0 : undefined),
-    pendingActivations: record.value.execution?.pending
-      ? deserializePendingActivations(record.value.execution.pending)
+    lineage: value.lineage,
+    superstep: value.execution?.superstep ?? (workflow.execution === "supersteps" ? 0 : undefined),
+    pendingActivations: value.execution?.pending
+      ? deserializePendingActivations(value.execution.pending)
       : workflow.execution === "supersteps"
         ? new Map()
         : undefined,
+    completions: value.completions ?? [],
+    ...(value.compensation ? { compensation: value.compensation } : {}),
+    liveRuns: [],
+    abandonedAttempts: [],
     runAbort: new AbortController(),
     checkpointChain: Promise.resolve(),
     stateChain: Promise.resolve(),
   };
+}
 
-  const result = await executeScheduler(state, {
+function continuedOptions(record: WorkflowCheckpointRecord, options: RunWorkflowOptions): RunWorkflowOptions {
+  return {
     ...options,
     // Plan 094 Task 2: the sidecar map survives a resume the host does not re-state, mirroring
     // agent-run records (checkpoint writes would otherwise drop it).
     metadata: options.metadata ?? record.value.metadata,
     fencingToken: options.fencingToken ?? record.fencingToken,
-  });
-  if (resumeRecord?.decision === "deny" && owner) {
-    await applyNestedDeny(workflow, record, owner, options);
-  }
-  return result;
+  };
 }
 
-function initialReadyNodes(
+/** Ends a stored run without running a node: only its steps are undone. A failed run throws its failure again. */
+async function endRun(input: {
+  readonly workflow: WorkflowDefinition;
+  readonly record: WorkflowCheckpointRecord;
+  readonly definitionHash: string;
+  readonly options: RunWorkflowOptions;
+  readonly status: WorkflowCompensationRecord["cause"];
+  readonly cancelRequested: boolean;
+}): Promise<WorkflowRunResult> {
+  const { record, options, status, cancelRequested } = input;
+  const state: SchedulerState = { ...endedState(input), cancelRequested };
+  if (status === "cancelled") cancelRemaining(state);
+  else markRemaining(state, "aborted");
+  return runSchedulerShell(state, continuedOptions(record, options), async () => undefined);
+}
+
+/** The state of a stored run that runs no node again. */
+function endedState(input: {
+  readonly workflow: WorkflowDefinition;
+  readonly record: WorkflowCheckpointRecord;
+  readonly definitionHash: string;
+  readonly options: RunWorkflowOptions;
+  readonly status: WorkflowRunStatus;
+}): SchedulerState {
+  const { workflow, record } = input;
+  const graph = buildGraph(workflow);
+  const rebuilt = rebuildNodeStates({ workflow, record, graph, interrupted: [], owner: undefined, resumeRecord: undefined, ended: true });
+  return resumedState({ ...input, graph, rebuilt, ready: [], suspensions: readSuspensions(record.value) });
+}
+
+/** The stored state of a nested run whose parent is over; rejects when there is no such run. */
+export async function loadEndedRun(
+  workflow: WorkflowDefinition,
+  runId: string,
+  options: RunWorkflowOptions & { readonly checkpoints: WorkflowCheckpointAdapter },
+): Promise<SchedulerState> {
+  const { record, definitionHash } = await loadForResume(workflow, { runId }, options);
+  return endedState({ workflow, record, definitionHash, options, status: record.value.status });
+}
+
+/** Ends a nested run that its parent left unfinished when the parent ended for good. */
+export async function endUnfinishedRun(
+  workflow: WorkflowDefinition,
+  runId: string,
+  options: RunWorkflowOptions & { readonly checkpoints: WorkflowCheckpointAdapter },
+): Promise<void> {
+  const { record, definitionHash } = await loadForResume(workflow, { runId }, options);
+  const status = record.value.compensation?.cause ?? "cancelled";
+  await endRun({ workflow, record, definitionHash, options, status, cancelRequested: false });
+}
+
+export function initialReadyNodes(
   workflow: WorkflowDefinition,
   graph: ReturnType<typeof buildGraph>,
   nodes: Map<string, RuntimeNodeState>,
@@ -389,7 +531,7 @@ async function loadForResume(
   workflow: WorkflowDefinition,
   ref: { readonly runId: string; readonly workflowId?: string },
   options: RunWorkflowOptions & { readonly checkpoints: WorkflowCheckpointAdapter },
-): Promise<{ readonly workflowId: string; readonly record: WorkflowCheckpointRecord; readonly definitionHash: string }> {
+): Promise<{ readonly workflowId: string; readonly definitionHash: string } & MigratedRecord> {
   validateRunOptions(options);
   const workflowId = ref.workflowId ?? workflow.id;
   const record = await options.checkpoints.load({
@@ -404,22 +546,23 @@ async function loadForResume(
   if (!ownershipExactlyMatches(options.ownership, record.ownership)) {
     throw new WorkflowCheckpointError("Checkpoint tenant/ownership mismatch on resume");
   }
-  if (record.value.schemaVersion < 1 || record.value.schemaVersion > WORKFLOW_CHECKPOINT_SCHEMA_VERSION) {
+  if (record.value.schemaVersion < 1 || record.value.schemaVersion > WORKFLOW_CHECKPOINT_MAX_SCHEMA_VERSION) {
     throw new WorkflowCheckpointError(`Unsupported checkpoint schemaVersion ${record.value.schemaVersion}`);
   }
   const definitionHash = hashWorkflowDefinition(workflow);
-  if (record.value.definitionHash !== definitionHash) {
-    throw new WorkflowCheckpointError("Workflow definition hash mismatch on resume");
-  }
-  return { workflowId, record, definitionHash };
+  if (record.value.definitionHash === definitionHash) return { workflowId, record, definitionHash, currentId: (id) => id };
+  const migrated = await migrateRecord(workflow, record, definitionHash, options);
+  if (!migrated) throw new WorkflowCheckpointError("Workflow definition hash mismatch on resume");
+  return { workflowId, definitionHash, ...migrated };
 }
 
 async function checkInterruptedNodes(
   workflow: WorkflowDefinition,
   workflowId: string,
   record: WorkflowCheckpointRecord,
+  definitionHash: string,
   options: RunWorkflowOptions & { readonly checkpoints: WorkflowCheckpointAdapter },
-): Promise<Array<[string, WorkflowNodeCheckpoint]>> {
+): Promise<{ readonly interrupted: Array<[string, WorkflowNodeCheckpoint]>; readonly refused?: WorkflowCheckpointRecord }> {
   // A node left "running" means the process died inside it: its own policy decides what happens.
   const interrupted = Object.entries(record.value.nodes).filter(
     ([nodeId, node]) =>
@@ -427,17 +570,37 @@ async function checkInterruptedNodes(
       workflow.nodes[nodeId] !== undefined &&
       !(workflow.nodes[nodeId]?.kind === "loop" && hasDoneLoopVisit(node)),
   );
-  const refusedBefore = Object.entries(record.value.nodes).find(
-    ([, node]) =>
-      node.status === "failed" && (node.error?.code === "not_idempotent" || node.error?.code === "ERR_PRISM_WORKFLOW_CHECKPOINT_BOUNDS"),
-  );
+  // The run ends here, so its steps are undone. The first write stores that with the failure, also when an abort
+  // of this resume has made the status `aborted` by then.
+  const ending = (value: WorkflowCheckpointValue) =>
+    hasStepsToUndo(workflow, value.completions, Object.values(value.nodes))
+      ? { interrupted, refused: { ...record, value: { ...value, compensation: { cause: "failed", done: false } as const } } }
+      : undefined;
+  // It has no step to undo, so it ends without the scheduler.
+  const release = async (value: WorkflowCheckpointValue) => {
+    const state = endedState({ workflow, record: { ...record, value }, definitionHash, options, status: "failed" });
+    await releaseRun(state, options);
+    await dropScratchpad(state, options);
+  };
+  const refusedBefore = finalFailure(Object.values(record.value.nodes))?.error;
   if (refusedBefore) {
-    throw new WorkflowRuntimeError(refusedBefore[1].error!.message, refusedBefore[1].error!.code);
+    const end = ending(record.value);
+    if (end) return end;
+    await release(record.value);
+    throw new WorkflowRuntimeError(refusedBefore.message, refusedBefore.code);
   }
   const refused = interrupted.find(([nodeId]) => nodeIdempotency(workflow.nodes[nodeId]!) === "fail");
   if (refused) {
     const [nodeId, node] = refused;
     const error = { message: `Node "${nodeId}" was interrupted and is not idempotent`, code: "not_idempotent" };
+    const value: WorkflowCheckpointValue = {
+      ...record.value,
+      status: "failed",
+      updatedAt: nowIso(),
+      nodes: { ...record.value.nodes, [nodeId]: { ...node, status: "failed", error } },
+    };
+    const end = ending(value);
+    if (end) return end;
     await options.checkpoints.save({
       workflowId,
       runId: record.runId,
@@ -445,23 +608,20 @@ async function checkInterruptedNodes(
       expectedVersion: record.version,
       fencingToken: options.fencingToken ?? record.fencingToken,
       ownership: options.ownership,
-      value: {
-        ...record.value,
-        status: "failed",
-        updatedAt: nowIso(),
-        nodes: { ...record.value.nodes, [nodeId]: { ...node, status: "failed", error } },
-      },
+      value,
       signal: options.signal,
     });
+    await release(value);
     throw new WorkflowRuntimeError(error.message, "not_idempotent");
   }
-  return interrupted;
+  return { interrupted };
 }
 
 async function resolveResumeDecision(
   workflow: WorkflowDefinition,
   record: WorkflowCheckpointRecord,
   options: RunWorkflowOptions,
+  currentId: MigratedRecord["currentId"],
 ): Promise<{
   readonly resumeRecord: WorkflowResumeRecord | undefined;
   readonly owner: { readonly nodeId: string; readonly child?: string } | undefined;
@@ -479,23 +639,11 @@ async function resolveResumeDecision(
     throw new WorkflowCheckpointError("Suspended workflow requires resume input");
   }
   if (options.resume && pending.size > 0) {
-    const suspension = selectResumeTarget(pending, options.resume.nodeId);
+    const suspension = selectResumeTarget(pending, options.resume.nodeId === undefined ? undefined : currentId(options.resume.nodeId));
     if (options.resume.expectedVersion !== record.version) {
       throw new WorkflowCheckpointError(`Stale resume version ${options.resume.expectedVersion} (current ${record.version})`);
     }
-    if (suspension.resumeSchema && !options.validateResume) {
-      throw new WorkflowCheckpointError("Suspension resumeSchema requires validateResume");
-    }
-    await options.validateResume?.({
-      value: options.resume.input,
-      schema: suspension.resumeSchema,
-      suspension,
-    });
-    resumeRecord = {
-      ...options.resume,
-      nodeId: suspension.nodeId,
-      resumedAt: nowIso(),
-    };
+    resumeRecord = await resumeRecordFor(suspension, options.resume, options);
   } else if (options.resume) {
     throw new WorkflowCheckpointError("Resume input is only valid for a suspended workflow");
   }
@@ -519,6 +667,42 @@ async function resolveResumeDecision(
   return { resumeRecord, owner, resumed, suspensions };
 }
 
+/** What the resume does: a late approval becomes the step's `onTimeout`, a late denial still denies. */
+async function resumeRecordFor(
+  suspension: WorkflowSuspensionDescriptor,
+  request: WorkflowResumeRequest,
+  options: RunWorkflowOptions,
+): Promise<WorkflowResumeRecord> {
+  const { nodeId, deadlineAt } = suspension;
+  const { decision, input, expectedVersion } = request;
+  if (decision !== "approve" && decision !== "deny" && decision !== "expire") {
+    throw new WorkflowCheckpointError('Resume decision must be "approve", "deny", or "expire"');
+  }
+  const expired = deadlineChecked.has(request)
+    ? decision === "expire"
+    : deadlineAt !== undefined && (options.now?.() ?? Date.now()) >= Date.parse(deadlineAt);
+  if (decision === "expire" && !expired) {
+    throw new WorkflowCheckpointError(
+      `Suspension "${nodeId}" ${deadlineAt === undefined ? "has no deadline" : "has not reached its deadline"}`,
+    );
+  }
+  if (expired && decision !== "deny") {
+    // Stored as an approval, so a reload after a crash releases the node again; `timedOut` says it was no answer.
+    return {
+      nodeId,
+      decision: "approve",
+      expectedVersion,
+      resumedAt: nowIso(),
+      timedOut: suspension.onTimeout ?? "fail",
+    };
+  }
+  if (suspension.resumeSchema && !options.validateResume) {
+    throw new WorkflowCheckpointError("Suspension resumeSchema requires validateResume");
+  }
+  await options.validateResume?.({ value: input, schema: suspension.resumeSchema, suspension });
+  return { nodeId, decision: decision === "deny" ? "deny" : "approve", input, expectedVersion, resumedAt: nowIso() };
+}
+
 function rebuildNodeStates(input: {
   readonly workflow: WorkflowDefinition;
   readonly record: WorkflowCheckpointRecord;
@@ -526,6 +710,8 @@ function rebuildNodeStates(input: {
   readonly interrupted: ReadonlyArray<readonly [string, WorkflowNodeCheckpoint]>;
   readonly owner: { readonly nodeId: string; readonly child?: string } | undefined;
   readonly resumeRecord: WorkflowResumeRecord | undefined;
+  /** The run runs no node again: keep failed and stopped nodes as they are. */
+  readonly ended?: boolean;
 }): {
   readonly nodes: Map<string, RuntimeNodeState>;
   readonly outputs: Map<string, unknown>;
@@ -533,7 +719,7 @@ function rebuildNodeStates(input: {
   readonly skipped: Set<string>;
   readonly remainingIndegree: Map<string, number>;
 } {
-  const { workflow, record, graph, interrupted, owner, resumeRecord } = input;
+  const { workflow, record, graph, interrupted, owner, resumeRecord, ended = false } = input;
   const nodes = new Map<string, RuntimeNodeState>();
   const outputs = new Map<string, unknown>();
   const completed = new Set<string>();
@@ -550,6 +736,8 @@ function rebuildNodeStates(input: {
       wasInterrupted: interruptedIds.has(nodeId),
       released: owner?.nodeId === nodeId,
       resumeDecision: resumeRecord?.decision,
+      ended,
+      unselected: workflow.execution === "supersteps" && neverStarted(saved) && !record.value.readyNodeIds.includes(nodeId),
     });
     nodes.set(nodeId, built);
     if (built.status === "succeeded" && saved?.output !== undefined) outputs.set(nodeId, saved.output);
@@ -571,12 +759,15 @@ function rebuildSingleNodeState(input: {
   readonly wasInterrupted: boolean;
   readonly released: boolean;
   readonly resumeDecision: WorkflowResumeRecord["decision"] | undefined;
+  readonly unselected: boolean;
+  readonly ended: boolean;
 }): RuntimeNodeState {
-  const { nodeId, node, saved, wasInterrupted, released, resumeDecision } = input;
+  const { nodeId, node, saved, wasInterrupted, released, resumeDecision, unselected, ended } = input;
   let status = saved?.status ?? "pending";
   // Resume retries failed/aborted/interrupted nodes; succeeded/skipped stay terminal.
-  if (status === "running" || status === "failed" || status === "aborted") {
-    status = "ready";
+  // One an abort stopped before the run selected it must not read as ready: checkpoints list ready nodes to run.
+  if (!ended && (status === "running" || status === "failed" || status === "aborted")) {
+    status = unselected ? "pending" : "ready";
   }
   // An interrupted agent node continues its own session (and worktree) unless it is marked "rerun";
   // an approved suspended one continues the child's suspended run.
@@ -608,6 +799,8 @@ function rebuildSingleNodeState(input: {
     ...(visitStart !== undefined ? { visitStart } : {}),
     lastOutput: saved?.lastOutput ?? fallbackLastOutput,
     iterations: saved?.iterations?.map((iteration) => ({ ...iteration })),
+    // An ended run keeps its attempts' records, so that their worktrees can be found and removed.
+    ...(saved?.items && (status === "ready" || (ended && node.kind === "speculate")) ? { items: saved.items } : {}),
   };
 }
 
@@ -694,7 +887,8 @@ async function applyNestedDeny(
  * `skipped`, so every node whose predecessors are all done was selected. Superstep mode (routes, gates, cycles)
  * records no `skipped` for an unselected successor, so an indegree rebuild would run branches the run never
  * selected; there the checkpoint's own ready set is authoritative (an aborted wave keeps its selected nodes in
- * it), plus the interrupted nodes, the failed nodes (resume retries them), and the released owner. Pending
+ * it), plus the interrupted nodes, the failed nodes and the ones a failure stopped midway (resume retries them), and
+ * the released owner. Pending
  * activations are restored separately and scheduled by the superstep scheduler.
  */
 export function resumeReadySet(input: {
@@ -719,7 +913,8 @@ export function resumeReadySet(input: {
     }
   } else {
     for (const [nodeId, saved] of Object.entries(input.saved)) {
-      if ((saved.status === "failed" || saved.status === "running") && schedulable(nodeId)) {
+      const stopped = saved.status === "failed" || saved.status === "running" || (saved.status === "aborted" && !neverStarted(saved));
+      if (stopped && schedulable(nodeId)) {
         ready.add(nodeId);
       }
     }
@@ -748,8 +943,9 @@ export function hasDoneLoopVisit(node: {
 }
 
 export function resolveMaxFanOut(workflow: WorkflowDefinition, node: WorkflowNodeDefinition): number {
-  if (node.kind !== "fan_out") return DEFAULT_MAX_FAN_OUT;
+  if (node.kind !== "fan_out" && node.kind !== "speculate") return DEFAULT_MAX_FAN_OUT;
   const workflowLimit = workflow.limits?.maxFanOut ?? DEFAULT_MAX_FAN_OUT;
+  if (node.kind === "speculate") return workflowLimit;
   return Math.min(node.maxFanOut ?? workflowLimit, workflowLimit);
 }
 

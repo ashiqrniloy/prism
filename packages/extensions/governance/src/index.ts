@@ -3,7 +3,8 @@
  * package over `tool.call` (and opt-in `run.input` / `model.request`).
  *
  * Deny by default (roadmap §2.9). An unreachable OPA endpoint, a timeout, a malformed decision, or a
- * required audit append failure is a deny — never an allow. A handler that throws is a deny.
+ * required audit append failure is a deny — never an allow. A handler that throws is a deny. The one
+ * exception is `mode: "observe"`, which records decisions and enforces none.
  *
  * ```ts
  * import governance from "@arnilo/prism-extensions/governance";
@@ -22,8 +23,10 @@
 import { randomUUID } from "node:crypto";
 import {
   definePackage,
+  type EventOrigin,
   type HookContext,
   type JsonObject,
+  type OwnershipScope,
   type PackageAPI,
   PackageLoadError,
   type Principal,
@@ -32,12 +35,26 @@ import {
 } from "@arnilo/prism";
 import manifest from "../../package.json" with { type: "json" };
 
-import { createAudit, type GovernanceAudit } from "./audit.js";
 import {
+  APPROVAL_AUTHORITY_SERVICE,
+  APPROVALS_SERVICE,
+  argumentsRef,
+  createQuorumApprovals,
+  type QuorumApprovals,
+} from "./approvals-service.js";
+import { createAudit, DEFAULT_LEDGER_SERVICE, type GovernanceAudit, type GovernanceAuditService } from "./audit.js";
+import { createMemoryGovernanceBudgetStore, type GovernanceBudgetStore } from "./budget-store.js";
+import { GOVERNANCE_BUDGETS_SERVICE, installBudgets } from "./budgets.js";
+import { invalidRuleCondition } from "./conditions.js";
+import {
+  type GovernanceCedarConfig,
   type GovernanceConfig,
   type GovernanceSecretRef,
   governanceConfigSchema,
+  invalidBudget,
+  invalidInputPointer,
   invalidOpaSsrfEntry,
+  invalidRuleApproval,
   invalidRuleField,
 } from "./config.js";
 import {
@@ -48,36 +65,68 @@ import {
   createAuditFieldRedactor,
   type FieldPolicy,
 } from "./field-policy.js";
-import { createRuleEvaluator, sessionIdentity, toolCallDecision, toolCallRequest } from "./hooks.js";
+import {
+  createRuleEvaluator,
+  INLINE_POLICY,
+  identityFromActor,
+  sessionIdentity,
+  shadowDecision,
+  toolCallDecision,
+  toolCallRef,
+  toolCallRequest,
+} from "./hooks.js";
 import { type AgentIdentity, type IdentityVerifier } from "./identity/index.js";
 import { createGovernanceIdentity, type GovernanceIdentityRuntime, identityServiceName } from "./identity-hooks.js";
+import { loadCedarPolicies, parseCedarJson, readCedarFile } from "./policy/cedar.js";
 import {
+  type ApprovalAuthority,
+  createAuditExporter,
   createOpaPolicyEvaluator,
   DEFAULT_POLICY_LIMITS,
   evaluateAndAppend,
   exportPolicyDecisions,
   type PolicyActorRef,
+  type PolicyDecisionRecord,
+  type PolicyDecisionStore,
   PolicyError,
   type PolicyEvaluateRequest,
   type PolicyEvaluateResult,
   type PolicyEvaluator,
+  policyDecisionAuditSource,
 } from "./policy/index.js";
 import { unmetRequirement } from "./require.js";
 
-export type { CreateAuditOptions, GovernanceAudit } from "./audit.js";
-export { createAudit } from "./audit.js";
+export type {
+  GovernanceApprovalDecideInput,
+  GovernanceApprovalRevokeInput,
+  GovernanceApprovalsService,
+  GovernanceApproverInput,
+} from "./approvals-service.js";
+export type { CreateAuditOptions, GovernanceAudit, GovernanceAuditExporterOptions, GovernanceAuditService } from "./audit.js";
+export { createAudit, DEFAULT_LEDGER_SERVICE } from "./audit.js";
+export type { GovernanceBudgetCounters, GovernanceBudgetDelta, GovernanceBudgetStore, GovernanceBudgetWindow } from "./budget-store.js";
+export { createMemoryGovernanceBudgetStore } from "./budget-store.js";
+export type { GovernanceBudgetStoreFactory } from "./budget-store-conformance.js";
+export { governanceBudgetStoreConformance } from "./budget-store-conformance.js";
+export type { GovernanceBudgetProblem } from "./budgets.js";
+export { GOVERNANCE_BUDGET_CODE, GOVERNANCE_BUDGETS_SERVICE, GovernanceBudgetError } from "./budgets.js";
 // Plan 159 Task 7: the moved governance-adjacent modules stay available as library exports. Field
 // evidence and claim grounding are wired by the host through `tool.call` / `model.response` (their
 // evidence source and tool-results supplier are host functions, which JSON config cannot carry);
 // `readiness` is the `inspectHostComposition` / `assertHostCompositionReadiness` report.
 export * from "./claim-grounding.js";
 export type {
+  GovernanceArgCondition,
   GovernanceAuditConfig,
   GovernanceAuditExportConfig,
+  GovernanceBudget,
+  GovernanceBudgetPeriod,
+  GovernanceCedarConfig,
   GovernanceConfig,
   GovernanceDefault,
   GovernanceHooksConfig,
   GovernanceIdentityConfig,
+  GovernanceMode,
   GovernanceOpaConfig,
   GovernanceOpaSsrfConfig,
   GovernanceOutcome,
@@ -93,7 +142,7 @@ export { createRuleEvaluator, requiredScopes, sessionIdentity, toolCallDecision,
 // Plan 159 Task 8: the moved kernel identity module. `Principal` stays a kernel type (re-exported here
 // for callers that already depend on this package for identity work).
 export * from "./identity/index.js";
-export type { GovernanceIdentityService } from "./identity-hooks.js";
+export type { GovernanceGateDenial, GovernanceIdentityService } from "./identity-hooks.js";
 export {
   createGovernanceIdentity,
   DEFAULT_IDENTITY_SERVICE,
@@ -180,10 +229,49 @@ async function resolveHeaders(
   return resolved;
 }
 
-/** Build the one evaluator this instance uses: OPA when configured, else inline rules. */
-function buildEvaluator(prism: PackageAPI<GovernanceConfig>): PolicyEvaluator {
+/** The evaluator, and whether its results may carry a quorum (`PolicyEvaluateResult.approval`). */
+interface BuiltEvaluator {
+  readonly evaluator: PolicyEvaluator;
+  readonly quorum: boolean;
+}
+
+/** Cedar as configured. Whatever is wrong with it fails the load: with no evaluator, every call would be allowed. */
+async function buildCedarEvaluator(cedar: GovernanceCedarConfig, hasIdentity: boolean): Promise<BuiltEvaluator> {
+  const { schemaPath, entitiesPath, ...options } = cedar;
+  try {
+    const schema = schemaPath !== undefined ? await readCedarFile("schemaPath", schemaPath) : undefined;
+    const entities =
+      entitiesPath !== undefined
+        ? (parseCedarJson("entitiesPath", await readCedarFile("entitiesPath", entitiesPath)) as readonly JsonObject[])
+        : undefined;
+    const { evaluator: base, hasRequirements } = await loadCedarPolicies({
+      ...options,
+      ...(schema !== undefined ? { schema } : {}),
+      ...(entities !== undefined ? { entities } : {}),
+    });
+    if (hasRequirements && !hasIdentity) throw configInvalid("/cedar", "has a policy with @requirements, which needs identity");
+    return {
+      evaluator: {
+        policyId: base.policyId,
+        policyVersion: base.policyVersion,
+        // Only a verified identity puts `scopes` on the context; the session fallback's own scope is not a grant.
+        evaluate: (request) => base.evaluate({ ...request, context: { scopes: [], ...request.context } }),
+      },
+      quorum: hasRequirements,
+    };
+  } catch (error) {
+    throw error instanceof PolicyError ? configInvalid("/cedar", error.message) : error;
+  }
+}
+
+/** Build the one evaluator this instance uses: OPA or Cedar when configured, else inline rules. */
+async function buildEvaluator(prism: PackageAPI<GovernanceConfig>): Promise<BuiltEvaluator> {
+  if (prism.config.cedar) return buildCedarEvaluator(prism.config.cedar, prism.config.identity !== undefined);
   const opa = prism.config.opa;
-  if (!opa) return createRuleEvaluator(prism.config);
+  if (!opa) {
+    const quorum = (prism.config.rules ?? []).some((rule) => rule.approval !== undefined && !rule.observe);
+    return { evaluator: createRuleEvaluator(prism.config), quorum };
+  }
   const headers = opa.headers && Object.keys(opa.headers).length > 0 ? opa.headers : undefined;
   // The adapter's default fetch is the DNS-pinned one; headers ride on it, never on the global fetch.
   const base = createOpaPolicyEvaluator({
@@ -192,11 +280,12 @@ function buildEvaluator(prism: PackageAPI<GovernanceConfig>): PolicyEvaluator {
     policyVersion: opa.policyVersion ?? "1",
     ...(opa.timeoutMs !== undefined ? { timeoutMs: opa.timeoutMs } : {}),
     ...(opa.ssrf ? { ssrf: opa.ssrf } : {}),
+    ...(opa.input ? { input: opa.input } : {}),
     ...(opa.cacheMaxEntries !== undefined ? { cacheMaxEntries: opa.cacheMaxEntries } : {}),
     ...(opa.cacheMaxAgeMs !== undefined ? { cacheMaxAgeMs: opa.cacheMaxAgeMs } : {}),
     ...(headers ? { headers: () => resolveHeaders(prism, headers) } : {}),
   });
-  return {
+  const evaluator: PolicyEvaluator = {
     policyId: base.policyId,
     policyVersion: base.policyVersion,
     async evaluate(request) {
@@ -205,53 +294,64 @@ function buildEvaluator(prism: PackageAPI<GovernanceConfig>): PolicyEvaluator {
       return code ? { ...result, reason: `${code}: ${result.reason}` } : result;
     },
   };
+  return { evaluator, quorum: false };
 }
 
-/** The rule context of a run or model request: the session principal, never tool effects. */
-function principalContext(context: HookContext): JsonObject {
+/** The rule context of a run or model request: the session principal and any verified scopes, never tool effects. */
+function principalContext(context: HookContext, verified: AgentIdentity | undefined): JsonObject {
   const principal = context.session?.principal;
   return {
     ...(principal?.kind !== undefined ? { principalKind: principal.kind } : {}),
     ...(principal?.id !== undefined ? { principalId: principal.id } : {}),
+    ...(verified !== undefined ? { scopes: [...verified.scopes] } : {}),
   };
 }
 
-function onceEvaluator(base: PolicyEvaluator, result: PolicyEvaluateResult): PolicyEvaluator {
+type PolicyRef = Pick<PolicyEvaluator, "policyId" | "policyVersion">;
+
+function onceEvaluator(base: PolicyRef, result: PolicyEvaluateResult): PolicyEvaluator {
   return { policyId: base.policyId, policyVersion: base.policyVersion, evaluate: () => result };
 }
 
-/**
- * The evidence ref that links every ledger record of one tool call. Kernel call ids are unique within a
- * session only (plan 243), so the ref is session-qualified.
- */
-function toolCallRef(sessionId: string, callId: string): string {
-  return `tool_call:${sessionId}/${callId}`;
-}
+/** The policy that budget refusals are recorded under. */
+const BUDGET_POLICY: PolicyRef = { policyId: "governance.budgets", policyVersion: "1" };
+
+/** On the evaluation record of a call that needs a quorum: a host's answer does not resolve it. */
+const QUORUM_REF = "approval_quorum:required";
 
 /**
- * Evaluate once, then append the decision when `audit` is set. A required append failure denies.
+ * Append one decision when `audit` is set, and return the record's id. A required append failure throws,
+ * which denies; a shadow record (`enforced: false`) only warns, because observing never changes a call.
  * Each evaluation is its own record with a fresh id: the kernel evaluates one call more than once by
  * design (a rewrite's second gate round, the re-gate on resume), so the call is linked by `refs`.
  */
-async function evaluateWithAudit(
+async function recordDecision(
   prism: PackageAPI<GovernanceConfig>,
-  evaluator: PolicyEvaluator,
+  policy: PolicyRef,
   audit: GovernanceAudit | undefined,
   request: PolicyEvaluateRequest,
-  refs: readonly string[] = [],
-): Promise<PolicyEvaluateResult> {
-  const result = await evaluator.evaluate(request);
-  if (!audit) return result;
+  result: PolicyEvaluateResult,
+  refs: readonly string[],
+  enforced: boolean,
+): Promise<string | undefined> {
+  if (!audit) return undefined;
   const recorded = refs.length
     ? { ...result, evidenceRefs: [...refs, ...(result.evidenceRefs ?? [])].slice(0, DEFAULT_POLICY_LIMITS.maxEvidenceRefs) }
     : result;
+  const id = randomUUID();
   try {
-    await evaluateAndAppend(request, { store: audit.store, evaluator: onceEvaluator(evaluator, recorded), id: randomUUID() });
+    await evaluateAndAppend(request, {
+      store: audit.store,
+      evaluator: onceEvaluator(policy, recorded),
+      id,
+      ...(enforced ? {} : { enforced }),
+    });
+    return id;
   } catch (error) {
-    if (audit.required) throw new GovernanceAuditUnavailableError(error);
+    if (audit.required && enforced) throw new GovernanceAuditUnavailableError(error);
     prism.status.note("warn", `governance audit append failed: ${error instanceof Error ? error.message : String(error)}`);
+    return undefined;
   }
-  return result;
 }
 
 function actorSnapshot(identity: AgentIdentity): PolicyActorRef {
@@ -265,30 +365,17 @@ function actorSnapshot(identity: AgentIdentity): PolicyActorRef {
   });
 }
 
-function identityFromActor(actor: PolicyActorRef, now = Date.now()): AgentIdentity {
-  return {
-    tenantId: actor.tenantId,
-    ...(actor.accountId !== undefined ? { accountId: actor.accountId } : {}),
-    ...(actor.userId !== undefined ? { userId: actor.userId } : {}),
-    principal: { kind: actor.principalKind, id: actor.principalId },
-    ...(actor.sponsorId !== undefined ? { sponsor: { kind: "user", id: actor.sponsorId } } : {}),
-    scopes: ["prism.session"],
-    issuedAt: new Date(now).toISOString(),
-    verified: true,
-  };
-}
-
 /**
- * Recover the session actor recorded when governance originally asked for approval of `ref`
- * (used after a process restart when in-memory `pendingApprovals` is empty).
+ * Recover the record governance wrote when it originally asked for approval of `ref`, for its actor and
+ * its arguments digest (used after a process restart when in-memory `pendingApprovals` is empty).
  */
-async function recoverPendingActor(
+async function recoverPendingApproval(
   prism: PackageAPI<GovernanceConfig>,
   audit: GovernanceAudit | undefined,
   identity: GovernanceIdentityRuntime | undefined,
   context: HookContext,
   ref: string,
-): Promise<PolicyActorRef | undefined> {
+): Promise<PolicyDecisionRecord | undefined> {
   if (!audit) return undefined;
   const sessionTenant = context.session?.ownership?.tenantId?.trim() ? context.session.ownership.tenantId : undefined;
   const tenantId = sessionTenant ?? identity?.active(context.sessionId, context.session?.principal?.id)?.tenantId ?? "local";
@@ -303,8 +390,11 @@ async function recoverPendingActor(
         ...(cursor !== undefined ? { cursor } : {}),
         ...(audit.pageSize !== undefined ? { limit: audit.pageSize } : {}),
       });
-      const match = page.items.find((record) => record.target.kind === "tool" && record.evidenceRefs.includes(ref));
-      if (match) return match.actor;
+      // A shadow `approval` never asked anyone, so it is not a pending approval.
+      const match = page.items.find(
+        (record) => record.enforced !== false && record.target.kind === "tool" && record.evidenceRefs.includes(ref),
+      );
+      if (match) return match;
       if (!page.nextCursor) return undefined;
       cursor = page.nextCursor;
     }
@@ -322,9 +412,9 @@ async function closeApproval(
   evaluator: PolicyEvaluator,
   callId: string,
   outcome: "allow" | "deny",
-  context: HookContext,
   reason: string,
   actor: AgentIdentity,
+  evidenceRefs: readonly string[],
   resolvedBy?: Principal,
 ): Promise<void> {
   if (!audit) return;
@@ -338,7 +428,7 @@ async function closeApproval(
       ...(resolvedBy !== undefined ? { resolvedBy } : {}),
       target: { kind: "tool_approval", id: callId },
       reason,
-      evidenceRefs: [toolCallRef(context.sessionId, callId)],
+      evidenceRefs,
     });
   } catch (error) {
     if (audit.required) throw new GovernanceAuditUnavailableError(error);
@@ -352,6 +442,10 @@ function install(
   audit: GovernanceAudit | undefined,
   identity: GovernanceIdentityRuntime | undefined,
   tokenKey: string | undefined,
+  /** Set when a policy can ask for a quorum: who verifies approvers, and who holds which role. */
+  approvers: { readonly verifier: IdentityVerifier; readonly authority: ApprovalAuthority } | undefined,
+  /** Set when `budgets` is not empty. */
+  budgetStore: GovernanceBudgetStore | undefined,
 ): void {
   prism.services.provide("governance.policy", evaluator);
   const fieldPolicyService: GovernanceFieldPolicyService = {
@@ -383,82 +477,178 @@ function install(
     });
   }
   if (audit) {
-    prism.services.provide("governance.audit", {
+    const service: GovernanceAuditService = {
       store: audit.store,
-      export: (options: Omit<Parameters<typeof exportPolicyDecisions>[0], "store">) =>
+      export: (options) =>
         exportPolicyDecisions({ ...options, store: audit.store, ...(audit.pageSize !== undefined ? { limit: audit.pageSize } : {}) }),
-    });
+      exporter: ({ isHeld, ...options }) =>
+        createAuditExporter({
+          ...options,
+          source: policyDecisionAuditSource(audit.store, {
+            ...(audit.pageSize !== undefined ? { pageSize: audit.pageSize } : {}),
+            ...(isHeld ? { isHeld } : {}),
+          }),
+        }),
+    };
+    prism.services.provide("governance.audit", service);
   }
 
   /** Calls this package answered with `ask`, keyed by `toolCallRef` (call ids are unique per session only). */
   const pending = prism.state.agent<Record<string, string>>("pendingApprovals", {});
-  /** Session actor snapshot captured when `tool.call` asked, independent of any later approver principal. */
-  const pendingActors = prism.state.agent<Record<string, PolicyActorRef>>("pendingApprovalActors", {});
+  /** Session actor and arguments digest captured when `tool.call` asked, independent of any later approver principal. */
+  const pendingDetails = prism.state.agent<Record<string, { readonly actor: PolicyActorRef; readonly argumentsRef: string }>>(
+    "pendingApprovalDetails",
+    {},
+  );
 
-  /** The verified identity when `identity` is configured, else the session's ownership (or local fallback). */
-  const actorFor = (context: HookContext): AgentIdentity =>
-    identity?.active(context.sessionId, context.session?.principal?.id) ?? sessionIdentity(context.session);
+  /** The verified identity, when `identity` is configured. `run.input` has no `context.sessionId`, only the session view. */
+  const verifiedFor = (context: HookContext): AgentIdentity | undefined =>
+    identity?.active(context.session?.id ?? context.sessionId, context.session?.principal?.id);
+  /** The verified identity, else the session's ownership (or local fallback). */
+  const actorFor = (context: HookContext): AgentIdentity => verifiedFor(context) ?? sessionIdentity(context.session);
+
+  const observing = prism.config.mode === "observe";
+  const rules = prism.config.rules ?? [];
+
+  const quorum: QuorumApprovals | undefined =
+    approvers &&
+    createQuorumApprovals({
+      prism,
+      ...approvers,
+      verifiedFor,
+      close: (callId, outcome, reason, actor, refs, resolvedBy) =>
+        closeApproval(prism, audit, evaluator, callId, outcome, reason, actor, refs, resolvedBy),
+    });
+  /** Who rejected a call, by call ref, until its `tool.completed` closes it. */
+  const rejectedBy = new Map<string, Principal>();
+
+  /** Without a ledger, a shadow decision is a package event. */
+  const emitShadow = (request: PolicyEvaluateRequest, context: HookContext, wouldBe: string, enforced: string, rule?: string): void => {
+    if (audit) return;
+    context.emit("governance.shadow", {
+      [request.resource.kind]: request.resource.id,
+      enforced,
+      wouldBe,
+      ...(rule !== undefined ? { rule } : {}),
+    });
+  };
+
+  /**
+   * The outcome to act on: evaluated and recorded, then the first matching observe rule recorded beside
+   * it. In observe mode that is always `allow`; what policy would have decided is only recorded, and no
+   * failure on the way changes the call. `refused` is a denial found before the evaluation. A tool call's
+   * approval record names the digest of `args`, the arguments someone is asked about.
+   */
+  const decide = async (
+    request: PolicyEvaluateRequest,
+    context: HookContext,
+    refs: readonly string[] = [],
+    refused?: string,
+    args?: JsonObject,
+  ): Promise<PolicyEvaluateResult> => {
+    let result: PolicyEvaluateResult;
+    try {
+      result = refused !== undefined ? { outcome: "deny", reason: refused } : await evaluator.evaluate(request);
+    } catch (error) {
+      if (!observing) throw error;
+      if (request.signal?.aborted) return { outcome: "allow" };
+      result = { outcome: "deny", reason: "policy evaluation failed" };
+    }
+    const approvalRefs =
+      args && !observing && result.outcome === "approval" ? [argumentsRef(args), ...(result.approval ? [QUORUM_REF] : [])] : [];
+    const recordId = await recordDecision(prism, evaluator, audit, request, result, [...refs, ...approvalRefs], !observing);
+    const enforced: PolicyEvaluateResult = observing ? { outcome: "allow" } : result;
+    try {
+      if (observing) emitShadow(request, context, result.outcome, enforced.outcome);
+      const shadow = shadowDecision(rules, request);
+      if (shadow) {
+        const shadowRefs = [...refs, ...(recordId !== undefined ? [`shadow_of:${recordId}`] : []), `shadow_rule:${shadow.rule}`];
+        await recordDecision(prism, INLINE_POLICY, audit, request, shadow.result, shadowRefs, false);
+        emitShadow(request, context, shadow.result.outcome, enforced.outcome, shadow.rule);
+      }
+    } catch (error) {
+      prism.status.note("warn", `governance shadow decision failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return enforced;
+  };
 
   prism.hooks.on("tool.call", async (payload, context): Promise<ToolCallDecision | undefined> => {
     const unmet = unmetRequirement(require, context.session);
     if (unmet) return { deny: unmet };
-    if (identity) {
-      const denial = identity.gate(payload.name, payload.effects, context);
-      if (denial) return { deny: denial };
-    }
-    const actor = actorFor(context);
-    const request = toolCallRequest(actor, payload, context.session?.principal, context.signal);
+    const denial = identity?.gate(payload, context);
+    if (denial && (denial.precondition || !observing)) return { deny: denial.reason };
+    // Only a verified identity's scopes and groups can match a rule; the session fallback has none.
+    const verified = verifiedFor(context);
+    if (identity && !verified) return { deny: `${payload.name} denied: identity is no longer active` };
+    const actor = verified ?? sessionIdentity(context.session);
+    const request = toolCallRequest(actor, payload, context.session?.principal, context.signal, verified);
     let result: PolicyEvaluateResult;
     try {
-      result = await evaluateWithAudit(prism, evaluator, audit, request, [toolCallRef(context.sessionId, payload.callId)]);
+      result = await decide(request, context, [toolCallRef(context.sessionId, payload.callId)], denial?.reason, payload.args);
     } catch {
       return { deny: `${payload.name} denied: policy evaluation failed` };
+    }
+    if (result.outcome === "approval" && result.approval) {
+      if (!quorum || !verified) return { deny: `${payload.name} denied: approval by a quorum is not available` };
+      return quorum.gate(payload, result.approval, result.reason ?? `${payload.name} requires approval`, verified, context);
     }
     const decision = toolCallDecision(result, payload.name);
     if (decision !== "allow" && "ask" in decision) {
       const ref = toolCallRef(context.sessionId, payload.callId);
       pending.set({ ...pending.get(), [ref]: payload.callId });
-      pendingActors.set({ ...pendingActors.get(), [ref]: actorSnapshot(actor) });
+      pendingDetails.set({
+        ...pendingDetails.get(),
+        [ref]: { actor: actorSnapshot(actor), argumentsRef: argumentsRef(payload.args) },
+      });
     }
     return decision === "allow" ? undefined : decision;
   });
 
+  // Registered only when a policy can ask for a quorum: hook ids are part of what a suspended run resumes under.
+  if (quorum) {
+    prism.services.provide(APPROVALS_SERVICE, quorum.service);
+    prism.hooks.on("tool.execute", quorum.execute);
+  }
+
   prism.hooks.on("decision.resolved", async (payload, context) => {
+    // Before the first await: the rejected call's `tool.completed` may follow at once.
+    for (const { toolCallId, outcome } of payload.decisions) {
+      if (quorum && outcome === "deny" && payload.principal) rejectedBy.set(toolCallRef(context.sessionId, toolCallId), payload.principal);
+    }
     const tracked = pending.get();
-    const trackedActors = pendingActors.get();
+    const trackedDetails = pendingDetails.get();
     let changed = false;
     const nextPending = { ...tracked };
-    const nextActors = { ...trackedActors };
+    const nextDetails = { ...trackedDetails };
     for (const decision of payload.decisions) {
       const ref = toolCallRef(context.sessionId, decision.toolCallId);
-      let actorRef: PolicyActorRef | undefined;
-      let shouldClose = false;
+      let asked = trackedDetails[ref];
       if (tracked[ref] !== undefined) {
-        shouldClose = true;
-        actorRef = trackedActors[ref];
         delete nextPending[ref];
-        delete nextActors[ref];
+        delete nextDetails[ref];
         changed = true;
       } else if (audit) {
-        actorRef = await recoverPendingActor(prism, audit, identity, context, ref);
-        shouldClose = actorRef !== undefined;
-      }
-      if (!shouldClose) continue;
+        const record = await recoverPendingApproval(prism, audit, identity, context, ref);
+        // A host's answer does not settle a quorum: the call is still held, or `tool.completed` closes it.
+        if (!record || record.evidenceRefs.includes(QUORUM_REF)) continue;
+        asked = { actor: record.actor, argumentsRef: record.evidenceRefs.find((entry) => entry.startsWith("args_sha256:")) ?? "" };
+      } else continue;
+      const approver = decision.outcome === "allow" ? payload.principal : undefined;
       await closeApproval(
         prism,
         audit,
         evaluator,
         decision.toolCallId,
         decision.outcome,
-        context,
         `approval resolved: ${decision.outcome}`,
-        actorRef ? identityFromActor(actorRef) : actorFor(context),
+        asked ? identityFromActor(asked.actor) : actorFor(context),
+        [ref, ...(asked?.argumentsRef ? [asked.argumentsRef] : []), ...(approver ? [`approver:${approver.kind}:${approver.id}`] : [])],
         payload.principal,
       );
     }
     if (changed) {
       pending.set(nextPending);
-      pendingActors.set(nextActors);
+      pendingDetails.set(nextDetails);
     }
   });
 
@@ -466,16 +656,28 @@ function install(
     const callId = payload.toolCallId ?? payload.result.toolCallId;
     if (callId === undefined) return;
     const key = toolCallRef(context.sessionId, callId);
-    if (pending.get()[key] === undefined) return;
+    const rejector = rejectedBy.get(key);
+    rejectedBy.delete(key);
+    if (pending.get()[key] === undefined) {
+      // An external agent reports its own refused calls as blocked, also one that is only waiting.
+      const external = (payload as { readonly origin?: EventOrigin }).origin?.kind === "external";
+      if (quorum && payload.status === "blocked" && !external) {
+        await quorum.settleBlocked(context, payload.runId, callId, payload.reason ?? "blocked before dispatch", rejector);
+      } else if (quorum && (payload.status === "finished" || !external)) {
+        // It may also report a waiting call as failed, so only a finished one certainly ran.
+        await quorum.withdraw(context, payload.runId, callId);
+      }
+      return;
+    }
     // The call is done whatever its status: drop the pending entry (a resumed call's re-gate re-adds it).
     // Only a call blocked before dispatch gets a closing record; the others were closed by `decision.resolved`.
-    const trackedActor = pendingActors.get()[key];
+    const asked = pendingDetails.get()[key];
     const next = { ...pending.get() };
     delete next[key];
     pending.set(next);
-    const nextActors = { ...pendingActors.get() };
-    delete nextActors[key];
-    pendingActors.set(nextActors);
+    const nextDetails = { ...pendingDetails.get() };
+    delete nextDetails[key];
+    pendingDetails.set(nextDetails);
     if (payload.status !== "blocked") return;
     await closeApproval(
       prism,
@@ -483,9 +685,9 @@ function install(
       evaluator,
       callId,
       "deny",
-      context,
       payload.reason ?? "blocked before dispatch",
-      trackedActor ? identityFromActor(trackedActor) : actorFor(context),
+      asked ? identityFromActor(asked.actor) : actorFor(context),
+      [key, ...(asked ? [asked.argumentsRef] : [])],
     );
   });
 
@@ -495,10 +697,10 @@ function install(
         identity: actorFor(context),
         action: "run.input",
         resource: { kind: "run", id: context.runId || "run" },
-        context: principalContext(context),
+        context: principalContext(context, verifiedFor(context)),
         signal: context.signal,
       };
-      const result = await evaluateWithAudit(prism, evaluator, audit, request);
+      const result = await decide(request, context);
       if (result.outcome === "allow") return undefined;
       return context.reject(result.reason ?? "run input denied by policy");
     });
@@ -510,21 +712,74 @@ function install(
         identity: actorFor(context),
         action: "model.request",
         resource: { kind: "model", id: request.model.model || "model" },
-        context: principalContext(context),
+        context: principalContext(context, verifiedFor(context)),
         signal: context.signal,
       };
-      const result = await evaluateWithAudit(prism, evaluator, audit, evaluateRequest);
+      const result = await decide(evaluateRequest, context);
       if (result.outcome === "allow") return undefined;
       return context.reject(result.reason ?? "model request denied by policy");
     });
   }
+
+  if (budgetStore) {
+    installBudgets(prism, {
+      budgets: prism.config.budgets ?? [],
+      store: budgetStore,
+      observing,
+      scopeFor: (context) => {
+        const verified = identity?.lastVerified(context.session?.id ?? context.sessionId, context.session?.principal?.id);
+        return budgetOwner(context.session?.ownership, verified);
+      },
+      recordRefusal: async (target, context, budget) => {
+        const request: PolicyEvaluateRequest = {
+          identity: actorFor(context),
+          action: target.kind === "run" ? "run.input" : "model.request",
+          resource: target,
+        };
+        await recordDecision(prism, BUDGET_POLICY, audit, request, { outcome: "deny", reason: `budget:${budget.id}` }, [], !observing);
+        if (observing) emitShadow(request, context, "deny", "allow", `/budgets/${budget.index}`);
+      },
+    });
+  }
+}
+
+/** The session's owner ids, completed from the verified identity unless the two name different owners. */
+function budgetOwner(own: OwnershipScope | undefined, verified: AgentIdentity | undefined): OwnershipScope | undefined {
+  if (!own || !verified) return own ?? verified;
+  const ids = ["tenantId", "accountId", "userId"] as const;
+  if (ids.some((id) => own[id] !== undefined && verified[id] !== undefined && own[id] !== verified[id])) return own;
+  return Object.fromEntries(ids.map((id) => [id, own[id] ?? verified[id]]));
+}
+
+/** Where `budgets` count. A store named in config must exist, or a shared cap would silently become one per agent. */
+function resolveBudgetStore(prism: PackageAPI<GovernanceConfig>): GovernanceBudgetStore | undefined {
+  if (!prism.config.budgets?.length) return undefined;
+  if (prism.config.budgetStore === "service") return prism.services.require<GovernanceBudgetStore>(GOVERNANCE_BUDGETS_SERVICE);
+  const provided =
+    prism.config.budgetStore === undefined ? prism.services.consume<GovernanceBudgetStore>(GOVERNANCE_BUDGETS_SERVICE) : undefined;
+  if (provided) return provided;
+  prism.status.note(
+    "warn",
+    `governance budgets are counted in this agent's memory: a reload or restart starts them at zero, and other agents and processes count apart. Provide the ${GOVERNANCE_BUDGETS_SERVICE} service, listed before governance, to share them`,
+  );
+  return createMemoryGovernanceBudgetStore();
+}
+
+/** A config the schema accepts but that cannot mean what it says: `<path> <problem>`. */
+function configInvalid(path: string, problem: string): PackageLoadError {
+  return new PackageLoadError("config_invalid", `Package ${PACKAGE}: ${path} ${problem}`, { package: PACKAGE, path });
+}
+
+function assertBudgets(budgets: GovernanceConfig["budgets"]): void {
+  const invalid = invalidBudget(budgets ?? []);
+  if (invalid) throw configInvalid(invalid.path, invalid.problem);
 }
 
 function createDefinition() {
   return definePackage<GovernanceConfig>({
     name: PACKAGE,
     version: manifest.version,
-    description: "Deny-by-default policy engine, OPA adapter, approvals, and audit ledger.",
+    description: "Deny-by-default policy engine, OPA and Cedar adapters, approvals, and audit ledger.",
     requires: { api: 2 },
     capabilities: ["credentials"],
     config: governanceConfigSchema,
@@ -532,36 +787,61 @@ function createDefinition() {
       // Plan 259 Task 1: a rule field that cannot apply to the rule's kind is a load error, not a rule
       // that silently never matches.
       const invalidField = invalidRuleField(prism.config.rules ?? []);
-      if (invalidField) {
-        throw new PackageLoadError("config_invalid", `Package ${PACKAGE}: ${invalidField} does not apply to the rule's "on" kind`, {
-          package: PACKAGE,
-          path: invalidField,
-        });
+      if (invalidField) throw configInvalid(invalidField, 'does not apply to the rule\'s "on" kind');
+      // Compiled at load, so a condition that can never match is not found out at the first call.
+      const invalidCondition = invalidRuleCondition(prism.config);
+      if (invalidCondition) throw configInvalid(invalidCondition.path, invalidCondition.problem);
+      if (prism.config.opa && prism.config.cedar) throw configInvalid("/cedar", "cannot be combined with /opa");
+      const invalidApproval = invalidRuleApproval(prism.config);
+      if (invalidApproval) throw configInvalid(invalidApproval.path, invalidApproval.problem);
+      assertBudgets(prism.config.budgets);
+      for (const engine of ["opa", "cedar"] as const) {
+        const invalidPointer = invalidInputPointer(prism.config[engine]?.input);
+        if (invalidPointer) throw configInvalid(`/${engine}/input/arguments/${invalidPointer.index}`, invalidPointer.problem);
       }
       // Plan 259 Task 2: `opa.ssrf` names hosts the host trusts; a cloud metadata name is never one.
       const invalidSsrf = invalidOpaSsrfEntry(prism.config.opa);
-      if (invalidSsrf) {
-        throw new PackageLoadError("config_invalid", `Package ${PACKAGE}: ${invalidSsrf} names a metadata endpoint`, {
-          package: PACKAGE,
-          path: invalidSsrf,
-        });
-      }
+      if (invalidSsrf) throw configInvalid(invalidSsrf, "names a metadata endpoint");
       // Fail closed before anything else: a configured verifier that no package provides is
       // `missing_service` at `createAgent`, never a silently unverified run.
       const identityConfig = prism.config.identity;
-      const identity = identityConfig
-        ? createGovernanceIdentity(prism, identityConfig, prism.services.require<IdentityVerifier>(identityServiceName(identityConfig)))
-        : undefined;
-      const evaluator = buildEvaluator(prism);
+      const verifier = identityConfig && prism.services.require<IdentityVerifier>(identityServiceName(identityConfig));
+      const identity = identityConfig && verifier ? createGovernanceIdentity(prism, identityConfig, verifier) : undefined;
+      const auditConfig = prism.config.audit;
+      // The same for a ledger service: never a run whose decisions are kept in memory instead.
+      const ledgerStore =
+        auditConfig?.store === "service"
+          ? prism.services.require<PolicyDecisionStore>(auditConfig.service ?? DEFAULT_LEDGER_SERVICE)
+          : undefined;
+      const budgetStore = resolveBudgetStore(prism);
+      const { evaluator, quorum } = await buildEvaluator(prism);
+      const observing = prism.config.mode === "observe";
+      // Observing holds nothing, so it needs nobody who could approve.
+      const approvers =
+        quorum && verifier && !observing
+          ? { verifier, authority: prism.services.require<ApprovalAuthority>(APPROVAL_AUTHORITY_SERVICE) }
+          : undefined;
       const tokenKey = await resolveTokenKey(prism);
-      const audit = prism.config.audit
-        ? createAudit(prism.config.audit, {
-            onWarning: (warning) => prism.log.warn(`governance audit ledger: ${warning.message}`, { code: warning.code, bytes: warning.bytes }),
+      const ledger = auditConfig
+        ? createAudit(auditConfig, {
+            ...(ledgerStore ? { store: ledgerStore } : {}),
+            onWarning: (warning) =>
+              prism.log.warn(`governance audit ledger: ${warning.message}`, {
+                code: warning.code,
+                bytes: warning.bytes,
+                records: warning.records,
+              }),
           })
         : undefined;
-      install(prism, evaluator, audit, identity, tokenKey);
+      // Observing changes no call, so no append may be required for one either.
+      install(prism, evaluator, ledger && observing ? { ...ledger, required: false } : ledger, identity, tokenKey, approvers, budgetStore);
       // The `tool-policy` marker: a tool package's unsandboxed default gate leaves the decision to this
-      // package. `approval` provides the same marker; whichever is set up first holds it.
+      // package. `approval` provides the same marker; whichever is set up first holds it. An observing
+      // instance decides nothing, so it must not make that gate stand down.
+      if (observing) {
+        prism.status.note("warn", 'governance runs in mode "observe": decisions are recorded, and no call is denied or held for approval');
+        return;
+      }
       if (prism.services.consume("tool-policy") === undefined) prism.services.provide("tool-policy", Object.freeze({ package: PACKAGE }));
     },
   });

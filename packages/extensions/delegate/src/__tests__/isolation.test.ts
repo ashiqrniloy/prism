@@ -324,6 +324,51 @@ describe("delegate worktree isolation", () => {
     await run.agent.dispose();
   });
 
+  it("delegate_runtime_failed_child_commit_keeps_worktree_and_says_so", async () => {
+    // Plan 267 Task 6: a failed record of the child's edits used to be dropped, and the worktree
+    // holding the only copy of them was then disposed.
+    const repo = await fixture();
+    let disposed = false;
+    const failingRecord = definePackage({
+      name: "@prism-test/failing-record-workspace",
+      version: "0.0.0",
+      requires: { api: 2 },
+      setup: ({ services }) => {
+        services.provide("workspace", {
+          worktree: {
+            async create() {
+              return {
+                path: join(repo, "child-tree"),
+                branch: "prism/child",
+                base: "0".repeat(40),
+                parentBranch: "main",
+                async dispose() {
+                  disposed = true;
+                },
+              };
+            },
+          },
+          async merge() {
+            return { status: "conflict", files: ["a.txt"] };
+          },
+          async commit() {
+            throw new Error("index.lock exists");
+          },
+        });
+      },
+    });
+    const run = await harness({
+      repo,
+      coding: false,
+      packages: [failingRecord()],
+      children: { coder: { inherit: ["@prism-test/failing-record-workspace"], isolation: "worktree" } },
+    });
+    const text = run.toolText();
+    assert.match(text, /could not be recorded on the branch \(index\.lock exists\), worktree .*child-tree kept/, text);
+    assert.equal(disposed, false, "the worktree holding the unrecorded edits is kept");
+    await run.agent.dispose();
+  });
+
   it("isolation_under_sandbox_fails_closed", async () => {
     const repo = await fixture();
     let ranChild = false;

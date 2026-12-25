@@ -1,5 +1,6 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
+import { tallyMatches } from "../content.js";
 import { CONTENT_DETECTORS, resolveGuardrailPacks } from "../index.js";
 import { normalizeForScan } from "../normalize.js";
 
@@ -29,6 +30,19 @@ const UNITS = [
   "a://",
   "a://b:",
   "a://b:c",
+  // entropy: a mixed-class run of 24 and of 256, the same run in a URL path, and cues
+  "Zx81qLk0vW9-aB3dE5fG7hJ2 ",
+  "Zx81qLk0vW9-aB3dE5fG7hJ2!",
+  `${"Zx81qLk0".repeat(32)} `,
+  "https://a.b/Zx81qLk0vW9-aB3dE5fG7hJ2.",
+  "key ",
+  "key: ",
+  "api_key",
+  'token = "Zx81qLk0vW9-aB3dE5fG7hJ2" ',
+  "=",
+  // injection markers: gaps between words have no limit
+  `ignore${" ".repeat(4096)}`,
+  `send system${" ".repeat(4096)}`,
   // pii
   "a",
   "a.b@",
@@ -96,10 +110,14 @@ function catalog(): ReadonlyMap<string, (input: string) => unknown> {
   }
   for (const pack of resolveGuardrailPacks(["secrets-hygiene", "coding-standard", "destructive-commands"])) {
     for (const resolved of pack.rules) {
-      const { regex } = resolved;
+      const { regex, matchers } = resolved;
       const deny = resolved.rule.deny;
       scans.set(`rule:${pack.id}/${resolved.rule.id}`, (input) =>
-        regex ? regex.test(normalizeForScan(input).text) : deny?.({ command: input, path: input }, CONTEXT),
+        regex
+          ? regex.test(normalizeForScan(input).text)
+          : matchers
+            ? tallyMatches(matchers, [normalizeForScan(input)])
+            : deny?.({ command: input, path: input }, CONTEXT),
       );
     }
   }

@@ -34,6 +34,10 @@ Claims the `store` slot with `createJsonlSessionStore({ dir })`. Every session i
 `suspended_run` records, `package_state` snapshots, titles, and labels all land in the file and are
 read back on the next process.
 
+Tool results the kernel stores in full (the `toolResults` capability) are files beside the session:
+`<dir>/<sessionId>.results/<32 hex digits>.json`, one per result, with the session file's mode. Back up or move
+that directory together with the session file.
+
 Named exports: `createJsonlSessionStore`, `readJsonlSessionEntries`, `JsonlSessionStoreError`,
 `JSONL_FILE_READS`/`JSONL_BYTES_READ` (test-only counters), `jsonlStore({ dir })` (the instance
 shorthand), and the default package definition.
@@ -46,8 +50,14 @@ Exact-retry dedup (`idempotencyKey` with the same `expectedParentId`) is persist
 `slot:store` — the package provides the agent's session store and asks for nothing else. It registers
 no tools, skills, commands, providers, hooks, or services, and writes no session state of its own.
 
+`putToolResult` and `readToolResult` are implemented, so the store has the `toolResults` capability. Both check the
+ownership scope against every entry of the session, not only the sampled lines.
+
 `listSessions`, `deleteSession`, and `searchSessions` are implemented, so `agent.sessions.list()`,
-`.delete()`, and `.search()` are available. The store declares `tipCheck` (plan 230 Task 2): a `tip: true`
+`.delete()`, and `.search()` are available. It does **not** declare `listSuspended`: there is no persisted
+session index, so `listSessions({ suspended: true })` (and `agent.sessions.list({ suspended: true })`)
+throws `UnsupportedStoreCapabilityError("listSuspended")` rather than sampling two lines and guessing. The
+store declares `tipCheck` (plan 230 Task 2): a `tip: true`
 append whose parent already has a tip-checked child fails with `SessionAppendConflictError`. The mark is a
 store-private `_prismLinear` field on the line, stripped on read and kept across a reopen. The check is
 serialized by the instance's append chain, so it holds within one store instance only and does not
@@ -74,7 +84,10 @@ Cost per call:
   (0–2), and the scope filter and title come from those same two lines.
 - `searchSessions` reads and parses the whole directory (O(corpus) per query, no index), then applies
   the kernel's linear matcher so JSONL and memory results are identical.
-- `deleteSession` removes one file (`false` for an absent session or one outside the scope).
+- `deleteSession` removes one file and the session's results directory (`false` for an absent session or one
+  outside the scope). It waits for writes already queued on this instance.
+- `putToolResult` writes one file per result (write-temp-and-rename). `readToolResult` reads that whole file. Both
+  use the session's cached parse for the owner check, and parse the session file when the cache is cold.
 
 Fail-closed behavior:
 
@@ -90,6 +103,14 @@ Fail-closed behavior:
   session never silently gains entries. The store does not guess at mid-file corruption.
 - `listSessions` and `deleteSession` apply the ownership scope from the sampled first and last lines;
   a session whose stamps do not match is invisible and cannot be deleted.
+- A tool result ref that is not `prism-result:` and 32 lowercase hex digits never reaches a path: `readToolResult`
+  returns `undefined` and `putToolResult` throws. An unknown ref, another session's ref, and a session outside the
+  scope also read as `undefined`. A second put of a ref in the same session throws and keeps the first body.
+- `deleteSession` removes the results before the session file, so a crash in between leaves a session with missing
+  results, never results without a session.
+- `append` checks `SessionAppendOptions.signal` when its turn in the instance's queue comes and again right
+  before the line is written. An aborted append rejects with the signal's reason and writes no entry. A torn
+  last line it found before the second check stays repaired.
 - A corrupt or missing `.idempotency.json` costs dedup only; it never blocks an append.
 - If the entry write fails before it lands, the same idempotency key can be retried. A crash or
   key-file write failure after the entry lands can leave the entry without a durable key. A retry

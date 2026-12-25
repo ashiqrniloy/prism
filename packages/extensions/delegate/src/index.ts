@@ -4,6 +4,7 @@
  * The `delegate` tool runs a named child as a session of the parent's own agent, linked to the parent session and
  * limited to the tools of the packages it inherits. Child activity is reported as `delegate.step` package events, and
  * under `report: "stream"` as bounded `delegate.activity` events. A child sees `delegate` only below `maxDepth`.
+ * With `scratchpad` on, a session and all children under it share the `scratchpad` tool's notes.
  *
  * ```ts
  * import delegate from "@arnilo/prism-extensions/delegate";
@@ -19,6 +20,7 @@ import { createAgentRegistry, DELEGATE_AGENTS_SERVICE, type DelegateAgentRegistr
 import { DEFAULT_MAX_CONCURRENT, type DelegateConfig, delegateConfigSchema } from "./config.js";
 import { assertChildWithinCeilings, resolveDelegateCeilings } from "./limits.js";
 import { createDelegateRuntime, DELEGATE_PACKAGE, DelegateError, MAX_ANNOUNCED_DELEGATIONS } from "./runtime.js";
+import { createScratchpads, registerScratchpadTool, SCRATCHPAD_SERVICE, type ScratchpadService } from "./scratchpad.js";
 import { createDelegateService, DELEGATE_SERVICE, type DelegateService } from "./service.js";
 import { createDelegateTools } from "./tools.js";
 
@@ -41,6 +43,7 @@ export {
   type DelegateConfig,
   type DelegateContextConfig,
   type DelegateReport,
+  type DelegateScratchpadConfig,
   delegateConfigSchema,
   HARD_MAX_DEPTH,
 } from "./config.js";
@@ -50,7 +53,13 @@ export {
   resolveChildContext,
   SUMMARY_INSTRUCTION,
 } from "./context.js";
-export { type DelegationMerge, type IsolatedWorktree, type IsolationWorkspace, mergeMessage } from "./isolation.js";
+export {
+  type DelegationMerge,
+  type DelegationUnrecorded,
+  type IsolatedWorktree,
+  type IsolationWorkspace,
+  mergeMessage,
+} from "./isolation.js";
 export {
   assertChildWithinCeilings,
   DEFAULT_CHILD_CEILINGS,
@@ -74,6 +83,13 @@ export {
   type DelegationStatus,
   MAX_ANNOUNCED_DELEGATIONS,
 } from "./runtime.js";
+export {
+  SCRATCHPAD_SERVICE,
+  type Scratchpad,
+  ScratchpadError,
+  type ScratchpadErrorCode,
+  type ScratchpadService,
+} from "./scratchpad.js";
 export { createDelegateService, DELEGATE_SERVICE, type DelegateService } from "./service.js";
 export {
   DelegateStepError,
@@ -112,6 +128,11 @@ function definitionFor(supplied: Readonly<Record<string, DelegateAgentSource>>) 
       const agents = createAgentRegistry((message) => new DelegateError(message));
       prism.services.provide<DelegateAgentRegistry>(DELEGATE_AGENTS_SERVICE, agents.registry);
       for (const [name, agent] of Object.entries(supplied)) agents.registry.register(name, agent);
+      const { scratchpad = false } = config;
+      const pads = createScratchpads(prism, typeof scratchpad === "object" ? scratchpad : {});
+      prism.services.provide<ScratchpadService>(SCRATCHPAD_SERVICE, pads.service);
+      prism.onDispose(pads.dispose);
+      if (scratchpad !== false) registerScratchpadTool(prism, pads);
       const { children, notes } = resolveAgentChildren(config);
       for (const note of notes) prism.status.note(note.level, note.text);
       const ceilings = resolveDelegateCeilings(config.ceilings);
@@ -139,7 +160,7 @@ function definitionFor(supplied: Readonly<Record<string, DelegateAgentSource>>) 
         prism.status.note("warn", "No delegate children are configured, so the delegate tool is not registered.");
         return;
       }
-      const runtime = createDelegateRuntime(prism, children, ceilings, agents);
+      const runtime = createDelegateRuntime(prism, children, ceilings, agents, pads);
       // The service is always provided: a hidden child is reachable only through it.
       prism.services.provide<DelegateService>(DELEGATE_SERVICE, createDelegateService(runtime));
       prism.onDispose(() => runtime.abortAll());

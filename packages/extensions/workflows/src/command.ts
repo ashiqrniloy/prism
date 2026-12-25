@@ -1,4 +1,5 @@
 import type { JsonObject, JsonSchema, PackageAPI, PackageCommand } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
 import { WorkflowDefinitionError } from "./errors.js";
 import type { WorkflowRun } from "./parent-session.js";
 import { startWorkflow } from "./parent-session.js";
@@ -58,7 +59,7 @@ export function workflowCommand(
           await options.onRun(run);
         } catch (error) {
           run.abort(error);
-          await run.result().catch(() => undefined);
+          await run.result().catch(ignore("the onRun error is rethrown; the aborted run's own result is moot"));
           throw error;
         }
       }

@@ -64,16 +64,16 @@ export async function deriveKey(passphrase: string, salt: Buffer, params: Scrypt
   });
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
+export function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
+export function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
   const actual = Object.keys(value).sort();
   return actual.length === keys.length && actual.every((key, index) => key === [...keys].sort()[index]);
 }
 
-function decodeBase64(value: unknown, name: string, maxBytes: number, exactBytes?: number): Buffer {
+export function decodeBase64(value: unknown, name: string, maxBytes: number, exactBytes?: number): Buffer {
   if (
     typeof value !== "string" ||
     value.length > Math.ceil(maxBytes / 3) * 4 ||

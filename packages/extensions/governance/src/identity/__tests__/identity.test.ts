@@ -54,6 +54,27 @@ describe("identity contracts", () => {
     assertIdentityActive(verifiedIdentity());
   });
 
+  it("groups are bounded like scopes, may be empty, and are never inherited or widened", () => {
+    const reason = (code: string) => (error: unknown) => error instanceof IdentityError && error.reason === code;
+    const parent = verifiedIdentity({ groups: ["sre", "leads"] });
+    assertIdentityActive(parent);
+    assertIdentityActive(verifiedIdentity({ groups: [] }));
+    assert.throws(() => assertIdentityActive(verifiedIdentity({ groups: "sre" as never })), reason("invalid_groups"));
+    assert.throws(() => assertIdentityActive(verifiedIdentity({ groups: [""] })), reason("invalid_group"));
+    assert.throws(() => assertIdentityActive(verifiedIdentity({ groups: ["g".repeat(129)] })), reason("group_too_large"));
+    const many = Array.from({ length: 65 }, (_, index) => `g${index}`);
+    assert.throws(() => assertIdentityActive(verifiedIdentity({ groups: many })), reason("too_many_groups"));
+
+    assert.equal(narrowIdentity(parent, { scopes: ["mail.read"] }).groups, undefined, "a delegate has no group unless one is listed");
+    const child = narrowIdentity(parent, { scopes: ["mail.read"], groups: ["sre"] });
+    assert.deepEqual(child.groups, ["sre"]);
+    assert.throws(() => narrowIdentity(parent, { scopes: ["mail.read"], groups: ["admin"] }), reason("group_widen"));
+    assertIdentityPropagation(parent, child);
+    assert.throws(() => assertIdentityPropagation(child, parent), reason("scope_widen"));
+    assert.throws(() => assertIdentityPropagation(parent, { ...child, groups: ["admin"] }), reason("group_widen"));
+    assert.throws(() => assertIdentityPropagation(verifiedIdentity(), { ...child }), reason("group_widen"));
+  });
+
   it("narrowIdentity only narrows scopes and keeps tenant immutable", () => {
     const parent = verifiedIdentity();
     const child = narrowIdentity(parent, { scopes: ["mail.read"] });

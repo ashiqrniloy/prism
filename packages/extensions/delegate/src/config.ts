@@ -78,6 +78,18 @@ export interface DelegateCeilings {
   readonly retainedResultChars?: number;
 }
 
+/** The shared scratchpad's bounds and persistence. The host's values are the caps. */
+export interface DelegateScratchpadConfig {
+  /** Keys per scratchpad. Default 256. */
+  readonly maxKeys?: number;
+  /** Bytes of JSON per value. Default 65,536. */
+  readonly maxValueBytes?: number;
+  /** Bytes of keys and values per scratchpad. Default 1,048,576. */
+  readonly maxScopeBytes?: number;
+  /** Save a scratchpad in the `checkpoints` service when its root session closes, and read it back. Default `false`. */
+  readonly persist?: boolean;
+}
+
 export interface DelegateConfig {
   readonly children: Readonly<Record<string, DelegateChildConfig>>;
   /**
@@ -109,6 +121,11 @@ export interface DelegateConfig {
   readonly activityFlushMs?: number;
   /** Host-only ceilings over the children's limits and answer sizes. */
   readonly ceilings?: DelegateCeilings;
+  /**
+   * `true` or an object registers the `scratchpad` tool: keyed notes one session shares with every child under it.
+   * Default `false`. The `scratchpad` service is provided either way.
+   */
+  readonly scratchpad?: boolean | DelegateScratchpadConfig;
 }
 
 export const DEFAULT_MAX_CONCURRENT = 4;
@@ -157,12 +174,18 @@ export const delegateConfigSchema = {
               maxTotalTokens: nullablePositive,
               maxCost: {
                 type: "object",
-                properties: { amount: { type: "number", minimum: 0 }, currency: { type: "string", minLength: 1 } },
+                properties: {
+                  amount: { type: "number", minimum: 0 },
+                  currency: { type: "string", minLength: 1 },
+                  unpriced: { type: "string", enum: ["fail", "warn"] },
+                },
                 required: ["amount", "currency"],
                 additionalProperties: false,
               },
               maxContinuations: { anyOf: [{ type: "integer", minimum: 0 }, { type: "null" }] },
               maxToolTimeMs: nullablePositive,
+              maxHookTimeMs: nullablePositive,
+              maxToolResultBytes: { anyOf: [{ type: "integer", minimum: 4_096 }, { type: "null" }] },
               bufferOutput: { type: "boolean" },
               maxRunStateBytes: positive,
             },
@@ -214,6 +237,18 @@ export const delegateConfigSchema = {
         retainedResultChars: positive,
       },
       additionalProperties: false,
+    },
+    scratchpad: {
+      "x-prism-authority": true,
+      examples: [true],
+      anyOf: [
+        { type: "boolean" },
+        {
+          type: "object",
+          properties: { maxKeys: positive, maxValueBytes: positive, maxScopeBytes: positive, persist: { type: "boolean" } },
+          additionalProperties: false,
+        },
+      ],
     },
   },
   additionalProperties: false,

@@ -107,6 +107,38 @@ describe("workflowLoop", () => {
     await allowed.agent.dispose();
   });
 
+  it("a_refusal_without_text_is_an_empty_node_output", async () => {
+    let turn = 0;
+    const provider: ModelProvider = {
+      id: "mock",
+      async *generate() {
+        turn += 1;
+        if (turn === 1) yield providerTextDelta("final answer");
+        yield providerDone(undefined, turn === 1 ? "end_turn" : "refusal");
+      },
+    };
+    const outputs: string[] = [];
+    const workflow = defineWorkflow({
+      id: "refusing",
+      revision: "1",
+      nodes: {
+        generate: loopAgentNode({ input: () => "Draft." }),
+        note: functionNode({ execute: (ctx) => void outputs.push(String(ctx.upstream.generate)) }),
+      },
+      edges: [["generate", "note"]],
+    });
+    const agent = await createAgent({
+      model: { provider: "mock", model: "demo" },
+      slots: { store: createMemorySessionStore() },
+      packages: [providerPackage("test-provider", [provider]), workflowLoop(workflow)],
+    });
+    const session = await agent.session();
+    await session.run("go");
+    await session.run("again");
+    assert.deepEqual(outputs, ["final answer", ""]);
+    await agent.dispose();
+  });
+
   it("workflow_loop_revises_through_gate", async () => {
     const { agent, turns } = await agentWith({ deny: true });
     const result = await (await agent.session()).run("go");

@@ -105,18 +105,29 @@ describe("PostgreSQL event source wakes (offline)", () => {
   it("sweep_stops_on_abort_and_pages_by_limit", async () => {
     const controller = new AbortController();
     const batches: number[] = [];
+    const statements: string[] = [];
     const pool = {
-      async query(_sql: string, params: [number, number]) {
-        batches.push(params[1]);
-        if (batches.length === 2) controller.abort();
-        return { rowCount: 2 };
+      async connect() {
+        return {
+          async query(sql: string, params: [number, number]) {
+            statements.push(sql.split(" ").slice(0, 2).join(" "));
+            if (!sql.startsWith("DELETE")) return { rowCount: 1, rows: [] };
+            batches.push(params[1]);
+            if (batches.length === 2) controller.abort();
+            return { rowCount: 2, rows: [] };
+          },
+          release() {},
+        };
       },
     } as unknown as Pool;
     const source = createPostgresAgentEventSource({ pool, schema: "public" });
     await assert.rejects(source.sweep({ limit: 0 }), { code: "ERR_PRISM_AGENT_EVENT_SOURCE_INPUT" });
-    assert.deepEqual(await source.sweep({ limit: 2, signal: controller.signal }), { deleted: 4 });
-    assert.deepEqual(await source.sweep({ signal: controller.signal }), { deleted: 0 });
+    assert.deepEqual(await source.sweep({ limit: 2, signal: controller.signal }), { deleted: 4, skippedHeld: 0 });
+    assert.deepEqual(await source.sweep({ signal: controller.signal }), { deleted: 0, skippedHeld: 0 });
     assert.deepEqual(batches, [2, 2]);
+    // Each batch is one transaction that switches the timeouts off and then takes the shared hold lock.
+    const batch = ["BEGIN ISOLATION", "SELECT pg_advisory_xact_lock_shared($1,", "DELETE FROM", "COMMIT"];
+    assert.deepEqual(statements, [...batch, ...batch]);
     await source.close();
   });
 

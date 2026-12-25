@@ -1,4 +1,5 @@
 import type { ContentBlock, ErrorInfo } from "@arnilo/prism";
+import { clipUtf8 } from "@arnilo/prism/util";
 import { validateMcpLimit } from "./limits.js";
 import { McpBridgeError } from "./types.js";
 
@@ -58,7 +59,7 @@ export function mapMcpContentToBlocks(content: readonly McpContentBlock[] | unde
 
     switch (block.type) {
       case "text": {
-        const text = truncateUtf8(block.text, remaining);
+        const text = clipUtf8(block.text, remaining);
         if (!text) {
           truncated = true;
           break;
@@ -85,7 +86,7 @@ export function mapMcpContentToBlocks(content: readonly McpContentBlock[] | unde
       }
       case "audio": {
         const summary = `[audio content ${block.mimeType}, ${estimateBase64DecodedBytes(block.data)} bytes]`;
-        const text = truncateUtf8(summary, remaining);
+        const text = clipUtf8(summary, remaining);
         if (!text) {
           truncated = true;
           break;
@@ -97,7 +98,7 @@ export function mapMcpContentToBlocks(content: readonly McpContentBlock[] | unde
       case "resource": {
         const resource = block.resource;
         const body = resource.text ?? (resource.blob ? `[blob ${resource.mimeType ?? "application/octet-stream"}]` : "");
-        const text = truncateUtf8(`Resource ${resource.uri}${resource.mimeType ? ` (${resource.mimeType})` : ""}: ${body}`, remaining);
+        const text = clipUtf8(`Resource ${resource.uri}${resource.mimeType ? ` (${resource.mimeType})` : ""}: ${body}`, remaining);
         if (!text) {
           truncated = true;
           break;
@@ -113,7 +114,7 @@ export function mapMcpContentToBlocks(content: readonly McpContentBlock[] | unde
           block.mimeType ? `mime=${block.mimeType}` : undefined,
           block.size !== undefined ? `size=${block.size}` : undefined,
         ].filter(Boolean);
-        const text = truncateUtf8(parts.join(" — "), remaining);
+        const text = clipUtf8(parts.join(" — "), remaining);
         if (!text) {
           truncated = true;
           break;
@@ -132,7 +133,7 @@ export function mapMcpContentToBlocks(content: readonly McpContentBlock[] | unde
 
 export function summarizeMcpContent(content: readonly McpContentBlock[] | undefined, maxBytes = 8 * 1024): string {
   const limit = validateMcpLimit("maxErrorBytes", maxBytes);
-  if (!content?.length) return truncateUtf8("MCP tool returned no content", limit);
+  if (!content?.length) return clipUtf8("MCP tool returned no content", limit);
   let summary = "";
   for (const block of content) {
     const part =
@@ -140,18 +141,18 @@ export function summarizeMcpContent(content: readonly McpContentBlock[] | undefi
     const separator = summary ? "\n" : "";
     const remaining = limit - estimateUtf8Bytes(summary) - estimateUtf8Bytes(separator);
     if (remaining <= 0) break;
-    const next = truncateUtf8(part, remaining);
+    const next = clipUtf8(part, remaining);
     summary += separator + next;
     if (next.length < part.length || estimateUtf8Bytes(summary) >= limit) break;
   }
-  return summary.trim() || truncateUtf8("MCP tool returned empty content", limit);
+  return summary.trim() || clipUtf8("MCP tool returned empty content", limit);
 }
 
 export function boundedMcpErrorMessage(error: unknown, maxBytes: number): string {
   const limit = validateMcpLimit("maxErrorBytes", maxBytes);
-  const fallback = truncateUtf8("MCP tool call failed", limit);
+  const fallback = clipUtf8("MCP tool call failed", limit);
   const message = error instanceof Error ? error.message : fallback;
-  return truncateUtf8(message, limit) || fallback;
+  return clipUtf8(message, limit) || fallback;
 }
 
 export function mcpCallError(message: string, code = "ERR_PRISM_MCP_TOOL"): ErrorInfo {
@@ -161,22 +162,6 @@ export function mcpCallError(message: string, code = "ERR_PRISM_MCP_TOOL"): Erro
 function estimateBase64DecodedBytes(data: string): number {
   const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
   return Math.max(0, Math.floor((data.length * 3) / 4) - padding);
-}
-
-function truncateUtf8(text: string, maxBytes: number): string {
-  if (maxBytes <= 0) return "";
-  if (estimateUtf8Bytes(text) <= maxBytes) return text;
-  let low = 0;
-  let high = text.length;
-  while (low < high) {
-    const mid = Math.ceil((low + high) / 2);
-    if (estimateUtf8Bytes(text.slice(0, mid)) <= maxBytes) {
-      low = mid;
-    } else {
-      high = mid - 1;
-    }
-  }
-  return text.slice(0, low);
 }
 
 export function assertMcpContentWithinLimit(content: readonly McpContentBlock[] | undefined, maxResultBytes: number): void {

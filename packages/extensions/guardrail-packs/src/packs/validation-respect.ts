@@ -1,8 +1,8 @@
 import type { ToolResult } from "@arnilo/prism";
 import { GuardrailPackError } from "./errors.js";
+import { MUTATING_TOOLS } from "./options.js";
 import type { GuardrailPackDefinition } from "./types.js";
 
-const MUTATING_TOOLS = ["write", "edit", "delete", "move"] as const;
 /** Validation-style tool names. `shell` is opt-in (`validationTools`): a non-zero shell exit is a failure signal too. */
 const DEFAULT_VALIDATION_TOOLS = ["test", "run_tests", "validate", "validation", "lint", "typecheck", "check"] as const;
 const MAX_VALIDATION_TOOLS = 16;
@@ -63,7 +63,7 @@ export const validationRespectPack: GuardrailPackDefinition = {
       rules: [
         {
           id: "no-mutation-after-failed-validation",
-          tool: MUTATING_TOOLS,
+          tool: [...MUTATING_TOOLS, "apply_patch"],
           reason: "A previous validation result failed; fix it before mutating files",
           deny: (_args, context) => context.state.validationFailed !== undefined,
         },

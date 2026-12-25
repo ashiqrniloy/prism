@@ -1,4 +1,5 @@
 import type { PackageAPI } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
 import type { McpPackageConfig } from "./config.js";
 import type { McpConnector } from "./connect.js";
 import { type InternalServerEntry, redactMcpError, toServerStatus } from "./status.js";
@@ -60,7 +61,7 @@ export function createReconnector(deps: {
   const closeEntryBridge = async (entry: InternalServerEntry): Promise<void> => {
     const bridge = entry.bridge;
     entry.bridge = undefined;
-    if (bridge) await bridge.close().catch(() => undefined);
+    if (bridge) await bridge.close().catch(ignore("the replaced bridge may already be closed"));
   };
 
   const cancelPending = async (entry: InternalServerEntry): Promise<void> => {

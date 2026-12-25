@@ -1,7 +1,8 @@
 import type { JsonObject, ToolDefinition, ToolResult } from "@arnilo/prism";
 import type { McpServerConfig } from "./config.js";
 import { mcpCallError } from "./content.js";
-import type { McpToolBridge } from "./types.js";
+import { filterServerTools } from "./tool-filter.js";
+import { McpBridgeError, type McpCapabilityBridge, type McpToolBridge } from "./types.js";
 
 export type McpServerState = "connected" | "reconnecting" | "failed" | "disabled" | "closed";
 
@@ -20,12 +21,22 @@ export interface McpServerStatus {
   readonly attempts?: number;
 }
 
+interface OfferedTools {
+  readonly tools: readonly ToolDefinition[];
+  /** Pinned remote tools withheld because their definition differs from the pin. */
+  readonly changedPins: readonly string[];
+}
+
+const NOTHING_OFFERED: OfferedTools = { tools: [], changedPins: [] };
+
 export interface InternalServerEntry {
   readonly config: McpServerConfig;
   state: McpServerState;
-  bridge?: McpToolBridge;
-  /** The last mapping of `bridge.tools`, reused while the bridge answers the same list. */
-  mapped?: { readonly from: readonly ToolDefinition[]; readonly tools: readonly ToolDefinition[] };
+  bridge?: McpToolBridge | McpCapabilityBridge;
+  /** The last filtered mapping of `bridge.tools`, reused while the bridge answers the same list. */
+  mapped?: OfferedTools & { readonly from: readonly ToolDefinition[] };
+  /** The changed pinned tools of the last note, with their digests, so a standing change is noted once. */
+  notedPins?: string;
   /** Tool names at the last connect, so a reconnect can count what it added. */
   connectedNames?: readonly string[];
   signingIn?: boolean;
@@ -56,21 +67,46 @@ export function redactMcpError(server: McpServerConfig, error: unknown): string 
 }
 
 /**
- * The server's model-visible tools now, each with `effects` from the server's `readOnly` setting (never from the
+ * The server's model-visible tools now (past its `tools` lists and `pins`), each with `effects` from the server's `readOnly` setting (never from the
  * server's own annotations). Empty unless connected; a closed bridge's `tools` getter throws, which reads as empty.
  */
 export function currentServerTools(entry: InternalServerEntry): readonly ToolDefinition[] {
-  if (entry.state !== "connected" || !entry.bridge) return [];
+  return offeredTools(entry).tools;
+}
+
+/** Notes the pinned tools withheld because the server changed them: once per change, by name only. */
+export function noteChangedPins(entry: InternalServerEntry, warn: (message: string) => void): void {
+  if (entry.state !== "connected") return;
+  const { changedPins } = offeredTools(entry);
+  const digests = entry.bridge?.toolDigests;
+  const noted = JSON.stringify(changedPins.map((name) => [name, digests?.get(name)]));
+  if (noted === (entry.notedPins ?? "[]")) return;
+  entry.notedPins = noted;
+  if (changedPins.length === 0) return;
+  warn(
+    `MCP server "${entry.config.id}" changed pinned tools, which are withheld: ${changedPins.join(", ")}; review them, then update pins from mcp:pins`,
+  );
+}
+
+/** The live bridge of a server connected with `resources` or `prompts` on; throws, naming the state, when there is none. */
+export function capabilityBridgeOf(entry: InternalServerEntry): McpCapabilityBridge {
+  if (entry.state === "connected" && entry.bridge && "getPrompt" in entry.bridge) return entry.bridge;
+  throw new McpBridgeError(`MCP server "${entry.config.id}" is ${entry.state}`);
+}
+
+function offeredTools(entry: InternalServerEntry): OfferedTools {
+  if (entry.state !== "connected" || !entry.bridge) return NOTHING_OFFERED;
   let tools: readonly ToolDefinition[];
   try {
     tools = entry.bridge.tools;
   } catch {
-    return [];
+    return NOTHING_OFFERED;
   }
-  if (entry.mapped?.from === tools) return entry.mapped.tools;
+  if (entry.mapped?.from === tools) return entry.mapped;
   const effects = entry.config.readOnly ? (["read"] as const) : (["external"] as const);
   const bridge = entry.bridge;
-  const mapped = tools.map(
+  const { tools: offered, changedPins } = filterServerTools(entry.config, tools, bridge.toolDigests);
+  const mapped = offered.map(
     (tool): ToolDefinition => ({
       ...tool,
       effects: [...effects],
@@ -85,8 +121,8 @@ export function currentServerTools(entry: InternalServerEntry): readonly ToolDef
       },
     }),
   );
-  entry.mapped = { from: tools, tools: mapped };
-  return mapped;
+  entry.mapped = { from: tools, tools: mapped, changedPins };
+  return entry.mapped;
 }
 
 export function toServerStatus(entry: InternalServerEntry): McpServerStatus & JsonObject {

@@ -320,7 +320,7 @@ const coverageActive = process.execArgv.some(
     /^--test-coverage-(?:lines|functions|branches)=([1-9]\d*)$/.test(a),
 );
 (coverageActive ? describe.skip : describe)("field policy microbenchmark vs frozen representative payload sizes", () => {
-  // classificationFixtureBytes from scripts/phase27-freeze-manifest.json
+  // classificationFixtureBytes from the 0.2.7 freeze (retired manifest, plan 027)
   const fixtures = {
     prompt: 4164,
     toolArguments: 2114,

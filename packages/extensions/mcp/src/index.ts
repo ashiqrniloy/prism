@@ -10,8 +10,16 @@ export type {
   McpPackageConfig,
   McpRawServerConfig,
   McpReconnectConfig,
+  McpRegistryConfig,
+  McpRegistryEntry,
+  McpRegistryPackage,
+  McpRegistryRemote,
+  McpRegistryRuntime,
+  McpResourceLists,
   McpServerConfig,
+  McpServerPolicy,
   McpStdioServerConfig,
+  McpToolLists,
 } from "./config.js";
 export { mcpConfigSchema } from "./config.js";
 export { createConnectedAppSession } from "./connected-apps.js";
@@ -76,6 +84,7 @@ export type {
   McpAppsBridge,
   McpAppTool,
   McpCapabilityBridge,
+  McpCapabilityRequestOptions,
   McpProtectedResource,
   McpProtocolNegotiation,
   McpRoot,

@@ -51,6 +51,27 @@ describe("MCP server trust", () => {
     assert.equal(mcpServerFingerprint(again), mcpServerFingerprint(stdio));
   });
 
+  it("host_limits_change_the_fingerprint_only_when_set", () => {
+    // Fingerprints that hosts stored for servers without limits stay valid.
+    assert.equal(
+      mcpServerFingerprint({ id: "a", transport: "stdio", command: "npx", args: ["x"] }),
+      "04da3768681211c4a7cc12771024449014bf9ec4a65759d2276224607b87ee72",
+    );
+    const base = mcpServerFingerprint(stdio);
+    const pin = `sha256:${"a".repeat(64)}`;
+    const limited = [
+      { ...stdio, tools: { deny: ["delete_*"] } },
+      { ...stdio, pins: { get: pin } },
+      { ...stdio, pinMode: "strict" as const },
+    ].map(mcpServerFingerprint);
+    assert.equal(new Set([base, ...limited]).size, 4);
+    assert.equal(mcpServerFingerprint({ ...stdio, registryName: "io.github.acme/fs" }), base, "naming an entry grants nothing");
+    assert.equal(
+      mcpServerFingerprint({ ...stdio, pins: { a: pin, b: pin } }),
+      mcpServerFingerprint({ ...stdio, pins: { b: pin, a: pin } }),
+    );
+  });
+
   it("prompt_shows_env_values_and_ref_names_not_secrets", async () => {
     const { prism, prompts } = projectPrism(true);
     assert.equal(await checkServerTrust(stdio, prism, new Set(), new Set()), true);

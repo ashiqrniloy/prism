@@ -10,12 +10,10 @@
  * an identity that cannot be re-validated denies the call. Denial text carries the frozen
  * `IdentityError.reason` only — never the error message, which could echo a token.
  */
-import type { HookContext, HookRejection, PackageAPI, Principal } from "@arnilo/prism";
-
-import type { GovernanceCallContext } from "./hooks.js";
-import { requiredScopes } from "./hooks.js";
+import type { HookContext, HookRejection, JsonObject, PackageAPI, Principal } from "@arnilo/prism";
 import type { GovernanceConfig, GovernanceIdentityConfig } from "./config.js";
-import { assertIdentityActive, type AgentIdentity, type IdentityVerifier } from "./identity/index.js";
+import { requiredScopes, toolCallContext } from "./hooks.js";
+import { type AgentIdentity, assertIdentityActive, type IdentityVerifier } from "./identity/index.js";
 
 /** Service name for `verifier: "service"`. */
 export const DEFAULT_IDENTITY_SERVICE = "identity.verifier";
@@ -51,14 +49,26 @@ export interface GovernanceIdentityService {
   readonly get: (sessionId: string) => AgentIdentity | undefined;
 }
 
+/** Why the `tool.call` gate refuses a call. */
+export interface GovernanceGateDenial {
+  readonly reason: string;
+  /** `true`: there is no usable identity. `false`: the identity is fine, but a rule's scope is missing. */
+  readonly precondition: boolean;
+}
+
 export interface GovernanceIdentityRuntime {
   readonly service: GovernanceIdentityService;
   /** `run.input` handler: verify, or reuse a cached result that is still active. */
   readonly verify: (context: HookContext) => Promise<HookRejection | undefined>;
-  /** `tool.call` gate: `undefined` allows, otherwise the deny reason. */
-  readonly gate: (toolName: string, effects: readonly string[], context: HookContext) => string | undefined;
+  /** `tool.call` gate: `undefined` allows, otherwise why the call is denied. */
+  readonly gate: (
+    payload: { readonly name: string; readonly effects: readonly string[]; readonly args?: JsonObject },
+    context: HookContext,
+  ) => GovernanceGateDenial | undefined;
   /** The active verified identity for a session, when there is one. */
   readonly active: (sessionId: string, principalId?: string) => AgentIdentity | undefined;
+  /** The same identity after it expired too. It says whose run this is, never what the run may do. */
+  readonly lastVerified: (sessionId: string, principalId?: string) => AgentIdentity | undefined;
 }
 
 interface CachedVerification {
@@ -84,29 +94,25 @@ export function createGovernanceIdentity(
   const cache = prism.state.agent<Record<string, CachedVerification>>("verifiedIdentities", {});
   const rules = prism.config.rules ?? [];
 
-  const active = (sessionId: string, principalId?: string): AgentIdentity | undefined => {
+  const lastVerified = (sessionId: string, principalId?: string): AgentIdentity | undefined => {
     const entry = cache.get()[sessionId];
-    if (!entry) return undefined;
-    if (entry.principalId !== principalId) return undefined;
+    return entry?.principalId === principalId ? entry?.identity : undefined;
+  };
+
+  const active = (sessionId: string, principalId?: string): AgentIdentity | undefined => {
+    const identity = lastVerified(sessionId, principalId);
+    if (!identity) return undefined;
     try {
-      assertIdentityActive(entry.identity, { now: now() });
-      return entry.identity;
+      assertIdentityActive(identity, { now: now() });
+      return identity;
     } catch {
       return undefined; // expired or revoked: the next run verifies again
     }
   };
 
-  const callContext = (effects: readonly string[], context: HookContext): GovernanceCallContext => {
-    const principal = context.session?.principal;
-    return {
-      effects,
-      ...(principal?.kind !== undefined ? { principalKind: principal.kind } : {}),
-      ...(principal?.id !== undefined ? { principalId: principal.id } : {}),
-    };
-  };
-
   return {
     active,
+    lastVerified,
     service: {
       // The service has no context to compare a principal against, so it answers on expiry alone.
       get: (sessionId) => {
@@ -140,21 +146,23 @@ export function createGovernanceIdentity(
         return context.reject(identityDenialReason(error));
       }
     },
-    gate(toolName, effects, context) {
+    gate(payload, context) {
+      const toolName = payload.name;
+      const unverified = (reason: string): GovernanceGateDenial => ({ reason: `${toolName} denied: ${reason}`, precondition: true });
       const entry = cache.get()[sessionKey(context)];
-      if (!entry) return `${toolName} denied: identity was not verified for this run`;
+      if (!entry) return unverified("identity was not verified for this run");
       try {
         assertIdentityActive(entry.identity, { now: now() });
       } catch (error) {
-        return `${toolName} denied: ${identityDenialReason(error)}`;
+        return unverified(identityDenialReason(error));
       }
       if (entry.principalId !== context.session?.principal?.id) {
-        return `${toolName} denied: identity principal changed since verification`;
+        return unverified("identity principal changed since verification");
       }
-      const missing = requiredScopes(rules, toolName, callContext(effects, context)).filter(
+      const missing = requiredScopes(rules, toolName, toolCallContext(payload, context.session?.principal, entry.identity)).filter(
         (scope) => !entry.identity.scopes.includes(scope),
       );
-      return missing.length > 0 ? `${toolName} denied: identity lacks scope ${missing[0]}` : undefined;
+      return missing.length > 0 ? { reason: `${toolName} denied: identity lacks scope ${missing[0]}`, precondition: false } : undefined;
     },
   };
 }

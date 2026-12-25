@@ -344,3 +344,9 @@ test("summary turns split model vs deterministic turns", () => {
   );
   assert.deepEqual(orphan.turns, { model: 0, deterministic: 1 });
 });
+
+test("a_cancelled_run_makes_the_session_cancelled", () => {
+  const status = (...runs: string[]) => summarizeSession(runs.map((run) => makeTimeline([], { status: run }))).status;
+  assert.equal(status("succeeded", "cancelled", "running"), "cancelled");
+  assert.equal(status("cancelled", "denied"), "denied");
+});

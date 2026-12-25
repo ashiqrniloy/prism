@@ -4,7 +4,6 @@ import { chmodSync, existsSync } from "node:fs";
 import {
   type AppliedPersistenceMigration,
   assertAppliedPersistenceMigrations,
-  assertMigrationUpAndReopen,
   assertPersistenceSchemaShape,
   createPersistenceMigrationContract,
   createPersistenceSchemaModel,
@@ -33,6 +32,14 @@ import {
   MIGRATION_016_QUOTA_UNIQUE_INDEX_DDL,
   MIGRATION_017_UNWRITTEN_TABLES,
   MIGRATION_018_SESSION_SEARCH_ROWID,
+  MIGRATION_019_RUN_TRACE_ID,
+  MIGRATION_020_SESSION_SUSPENDED_MARKER,
+  MIGRATION_021_POLICY_DECISIONS,
+  MIGRATION_022_LEGAL_HOLD_EXPIRY,
+  MIGRATION_023_DATA_KEYS,
+  MIGRATION_023_RESTORE_DATA_KEYS,
+  MIGRATION_024_EVENT_POSITION,
+  MIGRATION_025_TOOL_RESULTS,
 } from "./ddl.js";
 import { ensureSqliteLeasesSchema } from "./leases.js";
 import type { SqlitePersistenceOptions } from "./types.js";
@@ -40,10 +47,17 @@ import { DEFAULT_BUSY_TIMEOUT_MS } from "./types.js";
 
 const MIGRATION_CONTRACT = createPersistenceMigrationContract();
 
+/** SQLite keeps the busy timeout in 32 bits: a larger one becomes 0, which is no wait at all. */
+export const LONGEST_BUSY_TIMEOUT_MS = 2_147_483_647;
+
 export function configureSqliteDatabase(db: Database, options: Pick<SqlitePersistenceOptions, "wal" | "busyTimeoutMs">): void {
+  const { busyTimeoutMs = DEFAULT_BUSY_TIMEOUT_MS } = options;
+  if (!Number.isInteger(busyTimeoutMs) || busyTimeoutMs < 0 || busyTimeoutMs > LONGEST_BUSY_TIMEOUT_MS) {
+    throw new RangeError(`busyTimeoutMs must be an integer between 0 and ${LONGEST_BUSY_TIMEOUT_MS}`);
+  }
   // The busy timeout comes first: two connections opening the same file at once race on the journal
   // mode (and on `foreign_keys`), and with no timeout yet the loser fails with "database is locked".
-  db.exec(`PRAGMA busy_timeout = ${options.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS}`);
+  db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`);
   db.exec("PRAGMA foreign_keys = ON");
   if (options.wal !== false) setWalJournalMode(db);
 }
@@ -92,7 +106,38 @@ const SQLITE_MIGRATION_STEPS: Readonly<Record<string, string | ((db: Database) =
   "016_store_services": (db) => applyMigration016(db),
   "017_drop_unwritten_tables": (db) => applyMigration017(db),
   "018_session_search_rowid": MIGRATION_018_SESSION_SEARCH_ROWID,
+  "019_run_trace_id": MIGRATION_019_RUN_TRACE_ID,
+  "020_session_suspended_marker": MIGRATION_020_SESSION_SUSPENDED_MARKER,
+  "021_policy_decisions": MIGRATION_021_POLICY_DECISIONS,
+  "022_legal_hold_expiry": (db) => applyMigration022(db),
+  "023_data_keys": (db) => applyMigration023(db),
+  "024_event_position": MIGRATION_024_EVENT_POSITION,
+  "025_tool_results": MIGRATION_025_TOOL_RESULTS,
 };
+
+/**
+ * The sweep compares `prism_sessions.expires_at` as text, so a value an older store took in another form is rewritten.
+ * One that is no time, or is after the year 9999, becomes NULL: that session does not expire. This is not SQL, because
+ * SQLite reads no offset without a colon (`-0800`), which Postgres and JavaScript do read.
+ */
+function applyMigration022(db: Database): void {
+  db.exec(MIGRATION_022_LEGAL_HOLD_EXPIRY);
+  const update = db.prepare("UPDATE prism_sessions SET expires_at = ? WHERE id = ?");
+  const rows = db.prepare(
+    "SELECT id, expires_at FROM prism_sessions WHERE expires_at IS NOT NULL AND expires_at NOT GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'",
+  );
+  for (const row of rows.all() as { id: string; expires_at: unknown }[]) update.run(oldExpiry(String(row.expires_at)), row.id);
+}
+
+/** An old expiry as canonical UTC text; a time without a zone is UTC. */
+function oldExpiry(text: string): string | null {
+  const match = /^(\d{4}-\d{2}-\d{2})(?:[Tt ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?) ?(?:[Zz]|([+-]\d{2}):?(\d{2})?)?)?$/.exec(text.trim());
+  if (!match) return null;
+  const [, date, time = "00:00", hours, minutes = "00"] = match;
+  const parsed = Date.parse(`${date}T${time}${hours === undefined ? "Z" : `${hours}:${minutes}`}`);
+  const canonical = Number.isFinite(parsed) ? new Date(parsed).toISOString() : "";
+  return canonical.length === 24 ? canonical : null;
+}
 
 /** Runs one migration step by name; a name with no step throws, so a contract step never applies silently. */
 export function runSqliteMigrationStep(db: Database, name: string): void {
@@ -139,12 +184,6 @@ export function applySqliteMigrations(db: Database): readonly AppliedPersistence
 
 export function assertSqliteSchemaReady(db: Database): void {
   assertPersistenceSchemaShape(readSqliteSchemaShape(db), "sqlite", createPersistenceSchemaModel());
-}
-
-export function verifyMigrationIdempotency(db: Database): void {
-  const first = listAppliedMigrations(db);
-  const second = listAppliedMigrations(db);
-  assertMigrationUpAndReopen(MIGRATION_CONTRACT, first, second);
 }
 
 interface QuotaRow {
@@ -208,8 +247,9 @@ function applyMigration016(db: Database): void {
         );
       }
       const byOldest = [...bucket].sort((a, b) => compareCodePoint(a.updated_at, b.updated_at) || compareCodePoint(a.id, b.id));
-      const survivor = byOldest[0]!;
-      const latest = [...bucket].sort((a, b) => compareCodePoint(b.updated_at, a.updated_at) || compareCodePoint(b.id, a.id))[0]!;
+      const [survivor] = byOldest;
+      const [latest] = [...bucket].sort((a, b) => compareCodePoint(b.updated_at, a.updated_at) || compareCodePoint(b.id, a.id));
+      if (survivor === undefined || latest === undefined) continue;
       const maxUsed = bucket.reduce((max, row) => Math.max(max, Number(row.used_count)), Number(survivor.used_count));
       updateSurvivor.run(maxUsed, latest.limit_count, latest.updated_at, survivor.id);
       for (const duplicate of byOldest.slice(1)) {
@@ -243,6 +283,13 @@ function applyMigration017(db: Database): void {
   for (const table of MIGRATION_017_UNWRITTEN_TABLES) {
     db.exec(`DROP TABLE IF EXISTS ${quote(table)}`);
   }
+}
+
+/** Migration 023: takes back the data keys a rollback renamed to the backup table, else creates an empty table. */
+function applyMigration023(db: Database): void {
+  const tableExists = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?");
+  if (!tableExists.get("prism_data_keys") && tableExists.get("prism_data_keys_backup")) db.exec(MIGRATION_023_RESTORE_DATA_KEYS);
+  db.exec(MIGRATION_023_DATA_KEYS);
 }
 
 function listAppliedMigrations(db: Database): AppliedPersistenceMigration[] {

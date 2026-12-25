@@ -2,6 +2,7 @@ import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { PackageAPI, TrustPolicy } from "@arnilo/prism";
 import { isTrusted, parseSkillFile } from "@arnilo/prism";
+import { errorMessage } from "@arnilo/prism/util";
 import type { ContextFilesConfig } from "./config.js";
 
 /** One configured skill root. Project roots pass the file trust policy; global roots are user-owned. */
@@ -133,8 +134,4 @@ async function resolveExisting(path: string): Promise<string | undefined> {
 
 function isNodeErrorCode(error: unknown, code: string): boolean {
   return error instanceof Error && "code" in error && (error as { readonly code?: unknown }).code === code;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

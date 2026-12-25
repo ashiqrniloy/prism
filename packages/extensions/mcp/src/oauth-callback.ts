@@ -1,3 +1,4 @@
+import { ignore } from "@arnilo/prism/util";
 import { McpOAuthError } from "./auth.js";
 
 /** The path every loopback redirect URI uses. */
@@ -103,8 +104,7 @@ export async function openMcpOAuthCallbackListener(preferredPort: number | undef
   const result = new Promise<URLSearchParams>((resolve, reject) => {
     settle = { resolve, reject };
   });
-  // A caller that closes before awaiting must not leave an unhandled rejection behind.
-  result.catch(() => undefined);
+  result.catch(ignore("unhandled-rejection guard: a caller may close before awaiting the callback"));
   let closed = false;
   const close = () => {
     if (closed) return;

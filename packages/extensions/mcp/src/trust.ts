@@ -1,6 +1,16 @@
 import { createHash } from "node:crypto";
 import type { PackageAPI } from "@arnilo/prism";
-import type { McpPackageConfig, McpServerConfig, McpStdioServerConfig } from "./config.js";
+import { canonicalizeJsonSchema } from "@arnilo/prism/provider-kit";
+import {
+  HOST_OWNED_SERVER_FIELDS,
+  type McpHttpServerConfig,
+  type McpPackageConfig,
+  type McpRegistryConfig,
+  type McpRegistryPackage,
+  type McpRegistryRemote,
+  type McpServerConfig,
+  type McpStdioServerConfig,
+} from "./config.js";
 
 const MAX_URL_LENGTH = 2048;
 const AMBIGUOUS_PATH_PATTERN = /\/\.\.(?:\/|$)|(?:\/|^)\.\.(?:\/|$)/;
@@ -77,11 +87,24 @@ export function mcpServerFingerprint(server: McpServerConfig): string {
         ? ["raw", server.id]
         : // An `auth` entry is part of what the person trusted, so adding one asks again.
           ["url", server.url ?? "", ...(server.auth ? ["oauth", server.auth.tokens] : [])];
-  return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+  // The host's limits count when set: a project manifest that redefines a user's server without them asks again.
+  // They wrap `parts`, so no argument, cwd or env value can spell them.
+  const limits = HOST_OWNED_SERVER_FIELDS.filter((field) => server[field] !== undefined).map((field) => [
+    field,
+    canonicalizeJsonSchema(server[field]),
+  ]);
+  return createHash("sha256")
+    .update(JSON.stringify(limits.length > 0 ? [parts, limits] : parts))
+    .digest("hex");
 }
 
 /** The trust prompt detail: everything the fingerprint covers, with env refs by name (never a resolved secret). */
 function mcpTrustDetail(server: McpServerConfig): string {
+  // The one limit field a project may set (its lists never reach this prompt).
+  return [mcpRunDetail(server), ...(server.resources ? ["Resources: the model may read them"] : [])].join("\n");
+}
+
+function mcpRunDetail(server: McpServerConfig): string {
   if (server.transport === "raw") return `Raw transport for server "${server.id}"`;
   if (server.transport !== "stdio") {
     return [`URL: ${server.url}`, ...(server.auth ? [`OAuth: yes (tokens ${server.auth.tokens})`] : [])].join("\n");
@@ -153,6 +176,57 @@ export function isServerAllowed(
   }
 
   return { allowed: true };
+}
+
+const sameArgs = (left: readonly string[] = [], right: readonly string[] = []): boolean =>
+  left.length === right.length && left.every((arg, index) => arg === right[index]);
+
+/** The command line a registry package approves: its `runtime`, or the usual runner for its type. */
+function registryRunLine(pkg: McpRegistryPackage): { readonly command: string; readonly args?: readonly string[] } {
+  if (pkg.runtime) return pkg.runtime;
+  if (pkg.registryType === "npm") return { command: "npx", args: ["-y", `${pkg.identifier}@${pkg.version}`] };
+  if (pkg.registryType === "pypi") return { command: "uvx", args: [`${pkg.identifier}==${pkg.version}`] };
+  // An OCI identifier already carries its tag or digest.
+  return { command: "docker", args: ["run", "--rm", "-i", pkg.identifier] };
+}
+
+/** `cwd` and `env` can make the same command line run other code, so neither may go past what the package names. */
+function matchesRegistryPackage(server: McpStdioServerConfig, pkg: McpRegistryPackage): boolean {
+  if (server.cwd !== undefined) return false;
+  const line = registryRunLine(pkg);
+  if (server.command !== line.command || !sameArgs(server.args, line.args)) return false;
+  const named = new Set((pkg.environmentVariables ?? []).map((variable) => variable.name));
+  return Object.keys(server.env ?? {}).every((key) => named.has(key));
+}
+
+/** Same origin and same path. A URL with a query, credentials, `..` never matches, nor does a remote with unfilled `{variables}`. */
+function matchesRegistryRemote(server: McpHttpServerConfig, remote: McpRegistryRemote): boolean {
+  if (/[{}]/.test(remote.url)) return false;
+  const wanted = parseAllowDestination(remote.url);
+  const actual = parseAllowDestination(server.url);
+  return wanted?.kind === "url" && actual?.kind === "url" && wanted.origin === actual.origin && wanted.path === actual.path;
+}
+
+/**
+ * Whether a server is one of the organisation's approved ones: it names an entry, and its URL or command line is
+ * one that entry lists. Several entries may share a name (one per version). A raw server has nothing to compare.
+ */
+export function matchRegistry(
+  server: McpServerConfig,
+  registry: McpRegistryConfig,
+): { readonly allowed: boolean; readonly reason?: string } {
+  if (server.transport === "raw") return { allowed: false, reason: "a raw transport cannot match a registry entry" };
+  if (server.registryName === undefined) return { allowed: false, reason: "it sets no registryName" };
+  const entries = registry.allow.filter((entry) => entry.name === server.registryName);
+  if (entries.length === 0) return { allowed: false, reason: `the registry has no entry "${server.registryName}"` };
+  if (server.transport === "stdio") {
+    return entries.some((entry) => entry.packages?.some((pkg) => matchesRegistryPackage(server, pkg)))
+      ? { allowed: true }
+      : { allowed: false, reason: `its command, args, cwd or env do not match a package of "${server.registryName}"` };
+  }
+  return entries.some((entry) => entry.remotes?.some((remote) => matchesRegistryRemote(server, remote)))
+    ? { allowed: true }
+    : { allowed: false, reason: `its URL is not a remote of "${server.registryName}"` };
 }
 
 export async function checkServerTrust(

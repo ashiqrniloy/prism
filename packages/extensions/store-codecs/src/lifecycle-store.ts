@@ -1,14 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { OwnershipScope } from "@arnilo/prism";
+import { createArchivingDelete, type RetentionArchives } from "./archive.js";
 import { type SqlParams, sqlParams } from "./dialect.js";
 import type { StoreDriver } from "./driver.js";
+import { activeHoldSql, assertHoldResourceId } from "./holds.js";
 import {
-  type ApplyRetentionInput,
   assertHoldReason,
   assertLifecycleOwnership as assertOwnership,
-  assertSupportedRetentionPolicy,
-  decodeRetentionCursor,
-  encodeRetentionCursor,
   type LegalHoldExportItem,
   type LegalHoldRecord,
   lifecyclePageLimit,
@@ -16,27 +14,41 @@ import {
   type PersistenceLifecycleStore,
   rowToTenantQuota,
 } from "./lifecycle.js";
-import { assertOwnershipScope } from "./ownership.js";
+import { assertOwnershipScope, ownershipScope as ownership } from "./ownership.js";
+import type { StoreTables } from "./query-builders.js";
+import { createSqlRetention } from "./retention.js";
+import { createRetentionSweep } from "./retention-sweep.js";
+import type { StoredSessionState } from "./session-state.js";
+import { canonicalSessionTimestamp } from "./timestamps.js";
 
-/** What one store-side session delete did; `"held"` and `"missing"` wrote nothing (plan 241 Task 8). */
-export type SqlSessionDeleteOutcome = "deleted" | "missing" | "held";
+/** What one store-side session delete did; every outcome but `"deleted"` wrote nothing (plan 241 Task 8). */
+export type SqlSessionDeleteOutcome = "deleted" | "missing" | "held" | "changed";
 
 /** Options of {@link createSqlLifecycleStore}: the tables and the two store-specific steps. */
 export interface SqlLifecycleStoreOptions {
-  readonly tables: { readonly sessions: string; readonly holds: string; readonly quotas: string };
+  /** `tables.holds` is what the hold checks read. */
+  readonly tables: StoreTables;
+  /** The legal-hold table `putLegalHold`, `releaseLegalHold` and the listings use. */
+  readonly holdsTable: string;
+  readonly quotasTable: string;
   /** The largest listing page (default 500). */
   readonly maxPageSize?: number;
-  /** The store's one session delete, which `deleteSession` also uses (scope check, hold check, row deletes). */
+  /** The host's archives. A policy that names one that is not here deletes nothing. */
+  readonly archives?: RetentionArchives;
+  /**
+   * The store's one session delete, which `deleteSession` also uses (scope check, hold check, row deletes). With
+   * `expected`, it compares the session's state in the same transaction and answers `"changed"` when it differs.
+   */
   deleteSession(
     sessionId: string,
-    options: { readonly scope: OwnershipScope; readonly checkScope: boolean },
+    options: { readonly scope: OwnershipScope; readonly checkScope: boolean; readonly expected?: StoredSessionState },
   ): Promise<SqlSessionDeleteOutcome>;
   /**
-   * Takes the session row lock the store's delete takes, inside the hold insert's transaction, so a hold and a
-   * delete of the same session serialize. A store whose writers are already serialized (SQLite) passes none,
-   * and the hold is one autocommit insert.
+   * Runs first in the hold insert's transaction and waits for every delete in progress, whatever it deletes, so a
+   * hold either blocks a delete or is placed after it. A store whose writers are already serialized (SQLite)
+   * passes none, and the hold is one autocommit insert.
    */
-  lockSession?(tx: StoreDriver, sessionId: string): Promise<void>;
+  lockHolds?(tx: StoreDriver): Promise<void>;
 }
 
 /**
@@ -45,7 +57,7 @@ export interface SqlLifecycleStoreOptions {
  */
 export function createSqlLifecycleStore(driver: StoreDriver, options: SqlLifecycleStoreOptions): PersistenceLifecycleStore {
   const { dialect } = driver;
-  const { sessions, holds, quotas } = options.tables;
+  const { holdsTable: holds, quotasTable: quotas } = options;
   const maxPageSize = options.maxPageSize;
   const postgres = dialect.name === "postgres";
   // `pg` cannot infer a type for a parameter that appears only in `$n IS NULL`.
@@ -57,20 +69,18 @@ export function createSqlLifecycleStore(driver: StoreDriver, options: SqlLifecyc
      AND COALESCE(account_id, '') = COALESCE(${text(params.bind(input.accountId ?? null))}, '')
      AND COALESCE(user_id, '') = COALESCE(${text(params.bind(input.userId ?? null))}, '')
      AND resource_kind = ${params.bind(input.resourceKind)}`;
-  const ownership = (input: OwnershipScope): OwnershipScope => ({
-    ...(input.tenantId === undefined ? {} : { tenantId: input.tenantId }),
-    ...(input.accountId === undefined ? {} : { accountId: input.accountId }),
-    ...(input.userId === undefined ? {} : { userId: input.userId }),
-  });
 
+  const archiveAndDelete = createArchivingDelete(driver, options);
   const store: PersistenceLifecycleStore = {
     async putLegalHold(input) {
       assertOwnership(input);
       const reason = assertHoldReason(input.reason);
+      assertHoldResourceId(input.resourceKind, input.resourceId);
+      const expiresAt = input.expiresAt === undefined ? undefined : holdEnd(input.expiresAt);
       const id = input.id ?? randomUUID();
       const createdAt = new Date().toISOString();
       const params = sqlParams(dialect);
-      const insert = `INSERT INTO ${holds} (id, tenant_id, account_id, user_id, resource_kind, resource_id, reason, created_at, created_by, metadata)
+      const insert = `INSERT INTO ${holds} (id, tenant_id, account_id, user_id, resource_kind, resource_id, reason, created_at, created_by, metadata, expires_at)
          VALUES (${[
            id,
            ...ownerParams(input),
@@ -80,14 +90,14 @@ export function createSqlLifecycleStore(driver: StoreDriver, options: SqlLifecyc
            createdAt,
            input.createdBy ?? null,
            input.metadata ? JSON.stringify(input.metadata) : null,
+           expiresAt ?? null,
          ]
            .map((value) => params.bind(value))
            .join(", ")})`;
-      const lockSession = options.lockSession;
-      if (input.resourceKind === "session" && lockSession) {
-        // A session hold takes the session row lock a delete takes (plan 241 Task 8), so the two serialize.
+      const { lockHolds } = options;
+      if (lockHolds) {
         await driver.transaction(async (tx) => {
-          await lockSession(tx, input.resourceId);
+          await lockHolds(tx);
           await tx.run(insert, params.values);
         });
       } else {
@@ -100,6 +110,7 @@ export function createSqlLifecycleStore(driver: StoreDriver, options: SqlLifecyc
         reason,
         createdAt,
         ...(input.createdBy === undefined ? {} : { createdBy: input.createdBy }),
+        ...(expiresAt === undefined ? {} : { expiresAt }),
         ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
         ...ownership(input),
       };
@@ -135,7 +146,7 @@ export function createSqlLifecycleStore(driver: StoreDriver, options: SqlLifecyc
         return `(${param} IS NULL OR ${column} = ${postgres ? param : params.bind(value ?? null)})`;
       };
       const rows = await driver.all(
-        `SELECT * FROM ${holds}
+        `SELECT h.*, ${activeHoldSql(dialect, "h")} AS active FROM ${holds} h
          WHERE COALESCE(tenant_id,'') = COALESCE(${text(params.bind(query.tenantId ?? null))}, '')
            AND COALESCE(account_id,'') = COALESCE(${text(params.bind(query.accountId ?? null))}, '')
            AND COALESCE(user_id,'') = COALESCE(${text(params.bind(query.userId ?? null))}, '')
@@ -151,28 +162,8 @@ export function createSqlLifecycleStore(driver: StoreDriver, options: SqlLifecyc
       return { items: slice, ...(next === undefined ? {} : { nextCursor: next }) };
     },
 
-    async applyRetention(input) {
-      assertOwnership(input);
-      assertSupportedRetentionPolicy(input.policy);
-      const limit = lifecyclePageLimit(input.limit, maxPageSize);
-      const discovered = input.candidates ? undefined : await discoverSessions(input, limit);
-      const page = input.candidates ? input.candidates.slice(0, limit) : (discovered?.items ?? []).map((row) => row.id);
-      const deleted: string[] = [];
-      const skippedHeld: string[] = [];
-      // The delete `deleteSession` uses (plan 241 Task 8): caller-named candidates pass its entry-scope
-      // check, and an out-of-scope or absent one lands in no output field; discovered ids are already
-      // owner-column-scoped and exclude held sessions in SQL, while keeping the deletion-time hold check
-      // for holds placed concurrently between discovery and delete.
-      const scope = ownership(input);
-      for (const id of page) {
-        const outcome = await options.deleteSession(id, { scope, checkScope: input.candidates !== undefined });
-        if (outcome === "deleted") deleted.push(id);
-        else if (outcome === "held") skippedHeld.push(id);
-      }
-      const lastDiscovered = discovered?.hasMore ? discovered.items.at(-1) : undefined;
-      const nextCursor = lastDiscovered ? encodeRetentionCursor(lastDiscovered.updatedAt, lastDiscovered.id) : undefined;
-      return { deleted, skippedHeld, ...(nextCursor === undefined ? {} : { nextCursor }) };
-    },
+    ...createSqlRetention(driver, options, archiveAndDelete),
+    sweep: createRetentionSweep(driver, options, archiveAndDelete),
 
     async exportUnderHold(input) {
       const page = await store.listLegalHolds({
@@ -191,6 +182,8 @@ export function createSqlLifecycleStore(driver: StoreDriver, options: SqlLifecyc
             resourceId: hold.resourceId,
             reason: hold.reason,
             createdAt: hold.createdAt,
+            ...(hold.expiresAt === undefined ? {} : { expiresAt: hold.expiresAt }),
+            ...(hold.expired === undefined ? {} : { expired: hold.expired }),
             redacted: true,
           }),
         ),
@@ -276,39 +269,6 @@ export function createSqlLifecycleStore(driver: StoreDriver, options: SqlLifecyc
     },
   };
   return store;
-
-  /** Expired, unheld sessions of exactly the caller's owner columns, oldest activity first, after the keyset cursor. */
-  async function discoverSessions(
-    input: ApplyRetentionInput,
-    limit: number,
-  ): Promise<{ readonly items: readonly { readonly id: string; readonly updatedAt: string }[]; readonly hasMore: boolean }> {
-    const cursor = input.cursor === undefined ? undefined : decodeRetentionCursor(input.cursor);
-    const maxAgeDays = input.policy.maxAgeDays;
-    if (maxAgeDays === undefined) return { items: [], hasMore: false };
-    const cutoff = new Date(Date.now() - maxAgeDays * 86_400_000).toISOString();
-    const params = sqlParams(dialect);
-    const clauses: string[] = [];
-    for (const [column, value] of [
-      ["tenant_id", input.tenantId],
-      ["account_id", input.accountId],
-      ["user_id", input.userId],
-    ] as const) {
-      clauses.push(value === undefined ? `s.${column} IS NULL` : `s.${column} = ${params.bind(value)}`);
-    }
-    clauses.push(`((s.expires_at IS NOT NULL AND s.expires_at <= ${params.bind(cutoff)}) OR s.updated_at <= ${params.bind(cutoff)})`);
-    clauses.push(`NOT EXISTS (SELECT 1 FROM ${holds} h WHERE h.resource_kind = 'session' AND h.resource_id = s.id)`);
-    if (cursor) clauses.push(`(s.updated_at, s.id) > (${params.bind(cursor.updatedAt)}, ${params.bind(cursor.id)})`);
-    const rows = await driver.all(
-      `SELECT s.id, s.updated_at FROM ${sessions} s
-       WHERE ${clauses.join(" AND ")}
-       ORDER BY s.updated_at ASC, s.id ASC
-       LIMIT ${params.bind(limit + 1)}`,
-      params.values,
-    );
-    const hasMore = rows.length > limit;
-    const items = (hasMore ? rows.slice(0, limit) : rows).map((row) => ({ id: String(row.id), updatedAt: String(row.updated_at) }));
-    return { items, hasMore };
-  }
 }
 
 function rowToHold(row: Record<string, unknown>): LegalHoldRecord {
@@ -319,9 +279,26 @@ function rowToHold(row: Record<string, unknown>): LegalHoldRecord {
     reason: String(row.reason),
     createdAt: String(row.created_at),
     ...(row.created_by == null ? {} : { createdBy: String(row.created_by) }),
+    ...(row.expires_at == null ? {} : { expiresAt: String(row.expires_at) }),
+    // SQLite answers 0 or 1, Postgres a boolean.
+    ...(row.active ? {} : { expired: true as const }),
     ...(row.metadata == null ? {} : { metadata: typeof row.metadata === "string" ? JSON.parse(row.metadata) : (row.metadata as object) }),
     ...(row.tenant_id == null ? {} : { tenantId: String(row.tenant_id) }),
     ...(row.account_id == null ? {} : { accountId: String(row.account_id) }),
     ...(row.user_id == null ? {} : { userId: String(row.user_id) }),
   };
+}
+
+/** The canonical end date of a hold. A past date is refused: the hold would protect nothing. */
+function holdEnd(value: string): string {
+  let end: string | undefined;
+  try {
+    end = canonicalSessionTimestamp(value);
+  } catch {
+    end = undefined;
+  }
+  if (end === undefined || Date.parse(end) <= Date.now()) {
+    throw new PersistenceLifecycleError("expiresAt must be a future ISO 8601 timestamp with a time zone", "ERR_PRISM_LIFECYCLE_HOLD");
+  }
+  return end;
 }

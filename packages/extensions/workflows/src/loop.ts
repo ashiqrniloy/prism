@@ -1,4 +1,3 @@
-import manifest from "../../package.json" with { type: "json" };
 import {
   definePackage,
   finalAssistantMessage,
@@ -7,6 +6,8 @@ import {
   type PackageDefinition,
   type RunController,
 } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
+import manifest from "../../package.json" with { type: "json" };
 import { defineWorkflow } from "./define.js";
 import { WorkflowDefinitionError, WorkflowRuntimeError } from "./errors.js";
 import { validateWorkflowLimit } from "./limits.js";
@@ -51,9 +52,9 @@ export function loopAgentNode(config: LoopAgentStepConfig = {}): FunctionNodeDef
 
 function assertNoForeignAgents(workflow: WorkflowDefinition, path: string): void {
   for (const [id, node] of Object.entries(workflow.nodes)) {
-    if (node.kind === "agent") {
+    if (node.kind === "agent" || node.kind === "speculate") {
       throw new WorkflowDefinitionError(
-        `workflowLoop node "${path}${id}" is an agentNode: a loop is one agent, one session. Use loopAgentNode, or run the agent with workflowCommand`,
+        `workflowLoop node "${path}${id}" is ${node.kind === "agent" ? "an agentNode" : "a speculate node"}: a loop is one agent, one session. Use loopAgentNode, or run the agent with workflowCommand`,
       );
     }
     if (node.kind === "workflow") assertNoForeignAgents(node.workflow, `${path}${id}/`);
@@ -79,6 +80,7 @@ async function agentStep(
     if (turn.stopped) throw new WorkflowRuntimeError("The run stopped during a workflow loop step", "loop_stopped");
     if (turn.toolCalls.length === 0) {
       if (turn.steered) continue;
+      if (turn.refused) return "";
       break;
     }
     if (round >= maxRounds) throw new WorkflowRuntimeError(`Loop step exceeded ${maxRounds} tool rounds`, "loop_tool_rounds");
@@ -137,7 +139,7 @@ export function workflowLoopStrategy(definition: WorkflowDefinition, options: { 
                   const text = await agentStep(run, config, ctx, loopMaxRounds);
                   return config.output ? config.output(text, ctx) : text;
                 });
-                queue = next.catch(() => undefined);
+                queue = next.catch(ignore("the node awaits its step itself; this tail only keeps the queue alive"));
                 return next;
               },
             }

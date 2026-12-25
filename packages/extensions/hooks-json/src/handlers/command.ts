@@ -11,7 +11,7 @@
  * expansion, no pipes, no substitution) and spawned as an argv array.
  */
 import { type ChildProcess, spawn } from "node:child_process";
-
+import { ignore } from "@arnilo/prism/util";
 import type { CommandHookHandler } from "../schema.js";
 
 /** Event-scoped payload handed to a handler, in the shape both references send. */
@@ -230,8 +230,8 @@ function killTree(child: ChildProcess): void {
   } catch {
     try {
       child.kill("SIGKILL");
-    } catch {
-      // already gone
+    } catch (error) {
+      ignore("the hook process is already gone")(error);
     }
   }
 }

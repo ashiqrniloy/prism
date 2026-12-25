@@ -40,10 +40,13 @@ import {
   buildRollback016Ddl,
   buildRollback017Ddl,
   buildRollback018Ddl,
+  buildRollback019Ddl,
+  buildRollback020Ddl,
   MIGRATION_017_UNWRITTEN_TABLES,
 } from "../ddl.js";
-import { qualifyTable, quoteIdentifier } from "../identifiers.js";
+import { HOLD_LOCK_NAMESPACE, qualifyTable, quoteIdentifier, schemaAdvisoryLockKey } from "../identifiers.js";
 import { createPostgresPersistence } from "../persistence.js";
+import { rewindToSchema20 } from "./rewind.js";
 
 const postgresUrl = process.env.PRISM_TEST_POSTGRES_URL;
 const describeIntegration = postgresUrl ? describe : describe.skip;
@@ -239,6 +242,34 @@ describeIntegration("createPostgresPersistence integration", () => {
     );
   });
 
+  it("queries runs by trace id", async () => {
+    const pool = createPool();
+    const schema = uniqueSchema();
+    const store = await createPostgresPersistence({ pool, schema });
+    await store.appendRun({
+      id: "run-trace-a",
+      sessionId: "trace-session",
+      traceId: "trace-a",
+      startedAt: "2026-01-01T00:00:00.000Z",
+      tenantId: "tenant-a",
+    });
+    await store.appendRun({
+      id: "run-trace-b",
+      sessionId: "trace-session",
+      traceId: "trace-b",
+      startedAt: "2026-01-01T00:00:01.000Z",
+      tenantId: "tenant-a",
+    });
+    const page = await store.queryRuns({ tenantId: "tenant-a", traceId: "trace-a" });
+    assert.deepEqual(
+      page.items.map((row) => row.id),
+      ["run-trace-a"],
+    );
+    assert.equal(page.items[0]?.traceId, "trace-a");
+    assert.equal((await store.queryRuns({ tenantId: "tenant-b", traceId: "trace-a" })).items.length, 0);
+    await store.close();
+  });
+
   it("migration_upgrades_existing_database_with_evaluations", async () => {
     const pool = createPool();
     const schema = uniqueSchema();
@@ -247,7 +278,7 @@ describeIntegration("createPostgresPersistence integration", () => {
       DROP INDEX ${quoteIdentifier(schema)}.prism_legal_holds_resource_idx;
       DROP INDEX ${quoteIdentifier(schema)}.prism_tenant_quotas_owner_kind_uidx;
       DROP TABLE ${qualifyTable(schema, "prism_tenant_quota_backup")};
-      DELETE FROM ${qualifyTable(schema, "prism_migrations")} WHERE name IN ('011_evaluations', '012_session_entry_linear', '013_session_entry_seq', '014_legal_hold_resource_index', '015_session_owner_columns', '016_store_services', '017_drop_unwritten_tables', '018_session_search_rowid')`);
+      DELETE FROM ${qualifyTable(schema, "prism_migrations")} WHERE name IN ('011_evaluations', '012_session_entry_linear', '013_session_entry_seq', '014_legal_hold_resource_index', '015_session_owner_columns', '016_store_services', '017_drop_unwritten_tables', '018_session_search_rowid', '019_run_trace_id', '020_session_suspended_marker', '021_policy_decisions', '022_legal_hold_expiry', '023_data_keys', '024_event_position', '025_tool_results')`);
     await pool.query(
       `INSERT INTO ${qualifyTable(schema, "prism_sessions")} (id, created_at, updated_at) VALUES ('old', '2026-01-01', '2026-01-01')`,
     );
@@ -257,7 +288,7 @@ describeIntegration("createPostgresPersistence integration", () => {
     assert.deepEqual(
       (
         await pool.query(
-          `SELECT name, checksum FROM ${qualifyTable(schema, "prism_migrations")} WHERE name NOT IN ('011_evaluations', '012_session_entry_linear', '013_session_entry_seq', '014_legal_hold_resource_index', '015_session_owner_columns', '016_store_services', '017_drop_unwritten_tables', '018_session_search_rowid') ORDER BY version`,
+          `SELECT name, checksum FROM ${qualifyTable(schema, "prism_migrations")} WHERE name NOT IN ('011_evaluations', '012_session_entry_linear', '013_session_entry_seq', '014_legal_hold_resource_index', '015_session_owner_columns', '016_store_services', '017_drop_unwritten_tables', '018_session_search_rowid', '019_run_trace_id', '020_session_suspended_marker', '021_policy_decisions', '022_legal_hold_expiry', '023_data_keys', '024_event_position', '025_tool_results') ORDER BY version`,
         )
       ).rows,
       before.rows,
@@ -285,7 +316,7 @@ describeIntegration("createPostgresPersistence integration", () => {
     await pool.query(`DROP INDEX ${quoteIdentifier(schema)}.prism_session_entries_linear_parent_unique;
       ALTER TABLE ${entries} DROP COLUMN linear;
       DROP INDEX ${quoteIdentifier(schema)}.prism_legal_holds_resource_idx;
-      DELETE FROM ${qualifyTable(schema, "prism_migrations")} WHERE name IN ('012_session_entry_linear', '013_session_entry_seq', '014_legal_hold_resource_index', '015_session_owner_columns', '016_store_services', '017_drop_unwritten_tables', '018_session_search_rowid')`);
+      DELETE FROM ${qualifyTable(schema, "prism_migrations")} WHERE name IN ('012_session_entry_linear', '013_session_entry_seq', '014_legal_hold_resource_index', '015_session_owner_columns', '016_store_services', '017_drop_unwritten_tables', '018_session_search_rowid', '019_run_trace_id', '020_session_suspended_marker', '021_policy_decisions', '022_legal_hold_expiry', '023_data_keys', '024_event_position', '025_tool_results')`);
     await pool.query(
       `INSERT INTO ${qualifyTable(schema, "prism_sessions")} (id, created_at, updated_at) VALUES ('legacy', '2026-01-01', '2026-01-01')`,
     );
@@ -405,10 +436,33 @@ describeIntegration("createPostgresPersistence integration", () => {
     for (const table of ["prism_runs", "prism_tool_calls", "prism_usage", "prism_agent_events", "prism_agent_event_streams"]) {
       rows.push((await pool.query({ text: `SELECT * FROM ${qualifyTable(schema, table)}`, rowMode: "array" })).rows[0]);
     }
+    // Columns added later come last: `trace_id` (019) on all four ledger tables, then `position` (024) on events.
     assert.deepEqual(rows, [
-      ["r", "s", null, null, null, null, startedAt, null, null, null, null, null, null, null, null, null, null, null],
-      ["c", "s", "r", null, "call", "read", '{"n":2}', null, null, null, null, null, null, startedAt, null, true, null, null, null, null],
-      ["u", "s", "r", null, '{"totalTokens":1}', startedAt, null, null, null, null, "run_total", null, null],
+      ["r", "s", null, null, null, null, startedAt, null, null, null, null, null, null, null, null, null, null, null, null],
+      [
+        "c",
+        "s",
+        "r",
+        null,
+        "call",
+        "read",
+        '{"n":2}',
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        startedAt,
+        null,
+        true,
+        null,
+        null,
+        null,
+        null,
+        null,
+      ],
+      ["u", "s", "r", null, '{"totalTokens":1}', startedAt, null, null, null, null, "run_total", null, null, null],
       [
         "e",
         "s",
@@ -423,6 +477,8 @@ describeIntegration("createPostgresPersistence integration", () => {
         null,
         null,
         null,
+        null,
+        "1",
       ],
       ["s", "r", 2, startedAt],
     ]);
@@ -635,7 +691,7 @@ describeIntegration("createPostgresPersistence integration", () => {
     await (await createPostgresPersistence({ pool, schema })).close();
     await pool.query(`ALTER TABLE ${entries} DROP COLUMN seq;
       DROP INDEX ${quoteIdentifier(schema)}.prism_legal_holds_resource_idx;
-      DELETE FROM ${qualifyTable(schema, "prism_migrations")} WHERE name IN ('013_session_entry_seq', '014_legal_hold_resource_index', '015_session_owner_columns', '016_store_services', '017_drop_unwritten_tables', '018_session_search_rowid')`);
+      DELETE FROM ${qualifyTable(schema, "prism_migrations")} WHERE name IN ('013_session_entry_seq', '014_legal_hold_resource_index', '015_session_owner_columns', '016_store_services', '017_drop_unwritten_tables', '018_session_search_rowid', '019_run_trace_id', '020_session_suspended_marker', '021_policy_decisions', '022_legal_hold_expiry', '023_data_keys', '024_event_position', '025_tool_results')`);
     await pool.query(
       `INSERT INTO ${qualifyTable(schema, "prism_sessions")} (id, created_at, updated_at) VALUES ('legacy', '2026-01-01', '2026-01-01')`,
     );
@@ -673,7 +729,7 @@ describeIntegration("createPostgresPersistence integration", () => {
     assert.equal(Number((await pool.query(`SELECT seq FROM ${entries} WHERE id = 'next'`)).rows[0]?.seq), 5);
     // Re-running 013 (its history row removed, and 014's after it) keeps the attached identity and every seq.
     await pool.query(
-      `DELETE FROM ${qualifyTable(schema, "prism_migrations")} WHERE name IN ('013_session_entry_seq', '014_legal_hold_resource_index', '015_session_owner_columns', '016_store_services', '017_drop_unwritten_tables', '018_session_search_rowid')`,
+      `DELETE FROM ${qualifyTable(schema, "prism_migrations")} WHERE name IN ('013_session_entry_seq', '014_legal_hold_resource_index', '015_session_owner_columns', '016_store_services', '017_drop_unwritten_tables', '018_session_search_rowid', '019_run_trace_id', '020_session_suspended_marker', '021_policy_decisions', '022_legal_hold_expiry', '023_data_keys', '024_event_position', '025_tool_results')`,
     );
     await (await createPostgresPersistence({ pool, schema })).close();
     assert.deepEqual(
@@ -938,6 +994,13 @@ describeIntegration("createPostgresPersistence integration", () => {
       "016_store_services",
       "017_drop_unwritten_tables",
       "018_session_search_rowid",
+      "019_run_trace_id",
+      "020_session_suspended_marker",
+      "021_policy_decisions",
+      "022_legal_hold_expiry",
+      "023_data_keys",
+      "024_event_position",
+      "025_tool_results",
     ]);
 
     const reopened = await createPostgresPersistence({ pool, schema });
@@ -1493,6 +1556,9 @@ describeIntegration("createPostgresPersistence integration", () => {
       }
       await persistence.close();
       // The 0.14.x state: only appendSession wrote owner values; no 015/016/017 objects or history rows.
+      await rewindToSchema20(pool, schema);
+      await pool.query(buildRollback020Ddl(schema));
+      await pool.query(buildRollback019Ddl(schema));
       await pool.query(buildRollback018Ddl(schema));
       await pool.query(buildRollback017Ddl(schema));
       await pool.query(buildRollback016Ddl(schema));
@@ -1549,6 +1615,9 @@ describeIntegration("createPostgresPersistence integration", () => {
       await (await createPostgresPersistence({ pool, schema })).close();
       const migrated = await sessionRows();
       assert.notDeepEqual(migrated, before);
+      await rewindToSchema20(pool, schema);
+      await pool.query(buildRollback020Ddl(schema));
+      await pool.query(buildRollback019Ddl(schema));
       await pool.query(buildRollback018Ddl(schema));
       await pool.query(buildRollback017Ddl(schema));
       await pool.query(buildRollback016Ddl(schema));
@@ -1590,6 +1659,9 @@ describeIntegration("createPostgresPersistence integration", () => {
         "pg",
       );
       await persistence.close();
+      await rewindToSchema20(pool, schema);
+      await pool.query(buildRollback020Ddl(schema));
+      await pool.query(buildRollback019Ddl(schema));
       await pool.query(buildRollback018Ddl(schema));
       await pool.query(buildRollback017Ddl(schema));
       await pool.query(buildRollback016Ddl(schema));
@@ -1815,11 +1887,11 @@ describeIntegration("deletion respects scope and every legal hold", () => {
 
   it("hold_and_delete_serialize", async () => {
     const { pool, schema, store } = await open();
-    const sessions = qualifyTable(schema, "prism_sessions");
-    // A hold placed while a delete holds the row lock waits for it, and lands after the delete commits.
+    const lock = (mode: string) => `SELECT pg_advisory_xact_lock${mode}(${HOLD_LOCK_NAMESPACE}, ${schemaAdvisoryLockKey(schema)})`;
+    // A hold placed while a delete is in progress waits for it, and lands after the delete commits.
     const blocker = await pool.connect();
     await blocker.query("BEGIN");
-    await blocker.query(`SELECT 1 FROM ${sessions} WHERE id = 'sess-B' FOR UPDATE`);
+    await blocker.query(lock("_shared"));
     let holdDone = false;
     const hold = store.lifecycle
       .putLegalHold({ tenantId: "tenantB", resourceKind: "session", resourceId: "sess-B", reason: "late" })
@@ -1827,19 +1899,20 @@ describeIntegration("deletion respects scope and every legal hold", () => {
         holdDone = true;
       });
     await new Promise((resolve) => setTimeout(resolve, 150));
-    assert.equal(holdDone, false, "the hold waits for the delete's row lock");
+    assert.equal(holdDone, false, "the hold waits for the delete's lock");
     await blocker.query("ROLLBACK");
     blocker.release();
     await hold;
-    // Now a hold in flight blocks a delete: the delete waits on the hold's row lock and then sees it.
+    // Now a hold in flight blocks a delete: the delete waits on the hold's lock and then sees it.
     const holdTx = await pool.connect();
     await holdTx.query("BEGIN");
-    await holdTx.query(`SELECT 1 FROM ${sessions} WHERE id = 'sess-A' FOR UPDATE`);
+    await holdTx.query(lock(""));
     await holdTx.query(
       `INSERT INTO ${qualifyTable(schema, "prism_legal_holds")} (id, user_id, resource_kind, resource_id, reason, created_at)
        VALUES ('h-race', 'ops', 'session', 'sess-A', 'race', now()::text)`,
     );
     const deletion = store.deleteSession("sess-A", { tenantId: "tenantA" });
+    deletion.catch(() => undefined); // asserted below; the hold commits first
     await new Promise((resolve) => setTimeout(resolve, 150));
     await holdTx.query("COMMIT");
     holdTx.release();
@@ -1978,7 +2051,6 @@ describeIntegration("deletion respects scope and every legal hold", () => {
     const cases: [string, Record<string, unknown>][] = [
       ["maxEntriesPerSession", { maxEntriesPerSession: 100 }],
       ["maxTotalBytes", { maxTotalBytes: 1e9 }],
-      ["archiveStore", { archiveStore: "s3://bucket" }],
       ["appliedKinds", { appliedKinds: ["message"] }],
     ];
     for (const [field, extra] of cases) {
@@ -1990,6 +2062,10 @@ describeIntegration("deletion respects scope and every legal hold", () => {
           error.message.includes(field),
       );
     }
+    await assert.rejects(
+      () => store.lifecycle.applyRetention({ tenantId: "t-pol", policy: { ...base, archiveStore: "s3://bucket" } }),
+      (error: unknown) => error instanceof PersistenceLifecycleError && error.code === "ERR_PRISM_LIFECYCLE_ARCHIVE_UNKNOWN",
+    );
     assert.equal((await store.querySessions({ tenantId: "t-pol" })).items.length, 1);
     await store.close();
   });
@@ -2235,6 +2311,9 @@ describeIntegration("Postgres ledger query page limits (plan 261 Task 3)", () =>
       const quotas = qualifyTable(schema, "prism_tenant_quotas");
       const backup = qualifyTable(schema, "prism_tenant_quota_backup");
       await (await createPostgresPersistence({ pool, schema })).close();
+      await rewindToSchema20(pool, schema);
+      await pool.query(buildRollback020Ddl(schema));
+      await pool.query(buildRollback019Ddl(schema));
       await pool.query(buildRollback018Ddl(schema));
       await pool.query(buildRollback017Ddl(schema));
       await pool.query(buildRollback016Ddl(schema));
@@ -2308,6 +2387,9 @@ describeIntegration("Postgres ledger query page limits (plan 261 Task 3)", () =>
       assert.ok(indexDef);
       assert.match(indexDef, /CREATE UNIQUE INDEX prism_tenant_quotas_owner_kind_uidx/i);
 
+      await rewindToSchema20(pool, schema);
+      await pool.query(buildRollback020Ddl(schema));
+      await pool.query(buildRollback019Ddl(schema));
       await pool.query(buildRollback018Ddl(schema));
 
       await pool.query(buildRollback017Ddl(schema));
@@ -2342,6 +2424,9 @@ describeIntegration("Postgres ledger query page limits (plan 261 Task 3)", () =>
       const checkpoints = qualifyTable(schema, "prism_checkpoints");
       const leases = qualifyTable(schema, "prism_leases");
       await (await createPostgresPersistence({ pool, schema })).close();
+      await rewindToSchema20(pool, schema);
+      await pool.query(buildRollback020Ddl(schema));
+      await pool.query(buildRollback019Ddl(schema));
       await pool.query(buildRollback018Ddl(schema));
       await pool.query(buildRollback017Ddl(schema));
       await pool.query(buildRollback016Ddl(schema));
@@ -2407,6 +2492,9 @@ describeIntegration("Postgres ledger query page limits (plan 261 Task 3)", () =>
       assert.deepEqual(await existingObjects(pool, schema, ["prism_retention_policies"]), ["prism_retention_policies"]);
 
       // Upgrade from schema 16 drops all five tables and their indexes cleanly.
+      await rewindToSchema20(pool, schema);
+      await pool.query(buildRollback020Ddl(schema));
+      await pool.query(buildRollback019Ddl(schema));
       await pool.query(buildRollback018Ddl(schema));
       await pool.query(buildRollback017Ddl(schema));
       assert.equal((await existingObjects(pool, schema, MIGRATION_017_UNWRITTEN_TABLES)).length, 5);
@@ -2419,6 +2507,9 @@ describeIntegration("Postgres ledger query page limits (plan 261 Task 3)", () =>
       const pool = createPool();
       const schema = uniqueSchema();
       await (await createPostgresPersistence({ pool, schema })).close();
+      await rewindToSchema20(pool, schema);
+      await pool.query(buildRollback020Ddl(schema));
+      await pool.query(buildRollback019Ddl(schema));
       await pool.query(buildRollback018Ddl(schema));
       await pool.query(buildRollback017Ddl(schema));
 
@@ -2465,6 +2556,9 @@ describeIntegration("Postgres ledger query page limits (plan 261 Task 3)", () =>
       const pool = createPool();
       const schema = uniqueSchema();
       await (await createPostgresPersistence({ pool, schema })).close();
+      await rewindToSchema20(pool, schema);
+      await pool.query(buildRollback020Ddl(schema));
+      await pool.query(buildRollback019Ddl(schema));
       await pool.query(buildRollback018Ddl(schema));
       await pool.query(buildRollback017Ddl(schema));
 

@@ -64,9 +64,13 @@ A tool call is matched against its Prism name and its Claude Code name, so a hoo
 | `read` | `Read` |
 | `write` | `Write` |
 | `edit` | `Edit`, `MultiEdit` |
+| `apply_patch` | `Edit`, `MultiEdit`, `Write` (its paths are in `.tool_input.patch`, not `.tool_input.path`) |
+| `rename_symbol` | `Edit` (`.tool_input.path` is the file the symbol is in; the rename can change others) |
+| `notebook_edit` | `NotebookEdit` |
 | `glob` | `Glob` |
 | `grep` | `Grep` |
 | `web_fetch` | `WebFetch` |
+| `web_crawl` | `WebFetch` (one call reads several pages of the site in `.tool_input.url`) |
 | `web_search` | `WebSearch` |
 | `delegate` | `Task` |
 

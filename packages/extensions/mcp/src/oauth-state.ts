@@ -1,4 +1,5 @@
 import type { Secret } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
 import type { OAuthDiscoveryState, StoredOAuthClientInformation, StoredOAuthTokens } from "@modelcontextprotocol/client";
 import { type McpClientAuthState, McpOAuthError } from "./auth.js";
 
@@ -82,7 +83,9 @@ export async function loadMcpOAuthSessionState(
   // Writes are ordered, so a later save never lands before an earlier one. A failed write rejects
   // only its own caller: the next write still runs, and it carries the newer record anyway.
   const chain = (write: () => void | Promise<void>): Promise<void> => {
-    const next = writes.catch(() => undefined).then(write);
+    const next = writes
+      .catch(ignore("a failed earlier write rejected its own caller; the next write carries the newer record"))
+      .then(write);
     next.catch(() => onWriteError?.());
     writes = next;
     return next;

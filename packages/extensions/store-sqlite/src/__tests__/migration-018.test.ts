@@ -1,8 +1,9 @@
 import { Database } from "bun:sqlite";
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { ROLLBACK_018_SESSION_SEARCH_ROWID } from "../ddl.js";
+import { ROLLBACK_018_SESSION_SEARCH_ROWID, ROLLBACK_019_RUN_TRACE_ID, ROLLBACK_020_SESSION_SUSPENDED_MARKER } from "../ddl.js";
 import { createSqlitePersistence } from "../persistence.js";
+import { rewindToSchema20 } from "./rewind.js";
 
 // Plan 261 Task 10: migration 018 maps each FTS5 search row to its session, so a session delete removes its
 // search rows by rowid instead of scanning the table (FTS5 cannot index `session_id`).
@@ -38,6 +39,9 @@ describe("SQLite migration 018_session_search_rowid (plan 261 Task 10)", () => {
       const persistence = open(db);
       await seed(persistence, "kept", 2);
       // Schema 17: no map. A 0.15.x store keeps writing FTS rows without one.
+      rewindToSchema20(db);
+      db.exec(ROLLBACK_020_SESSION_SUSPENDED_MARKER);
+      db.exec(ROLLBACK_019_RUN_TRACE_ID);
       db.exec(ROLLBACK_018_SESSION_SEARCH_ROWID);
       assert.equal(count(db, "SELECT count(*) AS n FROM sqlite_master WHERE name = 'prism_session_search_rowid'"), 0);
       assert.equal(count(db, "SELECT count(*) AS n FROM prism_migrations WHERE name = '018_session_search_rowid'"), 0);
@@ -68,10 +72,13 @@ describe("SQLite migration 018_session_search_rowid (plan 261 Task 10)", () => {
     const db = new Database(":memory:");
     try {
       await seed(open(db), "s", 2);
+      rewindToSchema20(db);
+      db.exec(ROLLBACK_020_SESSION_SUSPENDED_MARKER);
+      db.exec(ROLLBACK_019_RUN_TRACE_ID);
       db.exec(ROLLBACK_018_SESSION_SEARCH_ROWID);
       assert.equal(count(db, "SELECT count(*) AS n FROM prism_migrations"), 17);
       const reopened = open(db);
-      assert.equal(count(db, "SELECT count(*) AS n FROM prism_migrations"), 18);
+      assert.equal(count(db, "SELECT count(*) AS n FROM prism_migrations"), 25);
       assert.equal(count(db, "SELECT count(*) AS n FROM prism_session_search_rowid WHERE session_id = 's'"), 2);
       assert.equal((await reopened.searchSessions?.({ query: "budget", limit: 10 }))?.items[0]?.sessionId, "s");
     } finally {

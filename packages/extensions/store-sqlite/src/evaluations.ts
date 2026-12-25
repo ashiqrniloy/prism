@@ -8,29 +8,33 @@ import {
 } from "@arnilo/prism";
 import {
   EvaluationStoreError,
+  encodeRow,
   evaluationQuery,
   experimentReportQuery,
+  heldError,
   rowToRunFeedbackRecord as mapFeedbackRow,
   type PageSql,
+  plainRow,
   prepareEvaluationRecord,
   prepareExperimentReportRecord,
   prepareRunFeedback,
   RunFeedbackError,
   requireRunFeedbackOwnership,
   runFeedbackDeleteSql,
+  runFeedbackHeldSql,
   runFeedbackQuery,
   runFeedbackRunSql,
   sqliteDialect,
 } from "@arnilo/prism-extensions/store-codecs";
 import type { SqlitePersistence } from "./persistence.js";
-import { readPageOn } from "./queries.js";
+import { readContentPageOn, readPageOn } from "./queries.js";
 import { type SqliteStoreContext } from "./store-context.js";
 
 /** Evaluations, experiment reports and run feedback. */
 export type SqliteEvaluationStores = Pick<SqlitePersistence, "evaluations" | "experiments" | "feedback">;
 
 export function createSqliteEvaluationStores(ctx: SqliteStoreContext): SqliteEvaluationStores {
-  const { db, tables, maxPageSize, options } = ctx;
+  const { db, tables, maxPageSize, options, codec } = ctx;
   const readPage = <T>(page: PageSql, mapRow: (row: Record<string, unknown>) => T) => readPageOn(ctx.driver, page, mapRow);
   const insertFeedback = db.prepare(
     `INSERT INTO prism_run_feedback (
@@ -42,6 +46,8 @@ export function createSqliteEvaluationStores(ctx: SqliteStoreContext): SqliteEva
   const evaluations: EvaluationStore = {
     async append(input) {
       const record = prepareEvaluationRecord(input, { redactor: options.evaluationRedactor });
+      const plain = { id: record.id, tenant_id: record.tenantId ?? null, record: JSON.stringify(record) };
+      const row = codec ? await encodeRow(codec, "prism_evaluations", plain) : plain;
       db.query(
         `INSERT INTO prism_evaluations (id, tenant_id, account_id, user_id, scorer_id, session_id, run_id, experiment_id, dataset_id, item_id, status, created_at, record) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
@@ -57,12 +63,14 @@ export function createSqliteEvaluationStores(ctx: SqliteStoreContext): SqliteEva
         record.itemId ?? null,
         record.status,
         new Date(record.createdAt).toISOString(),
-        JSON.stringify(record),
+        row.record,
       );
     },
     async query(query: EvaluationQuery = {}) {
       query.signal?.throwIfAborted();
-      return readPage(evaluationQuery(sqliteDialect, tables, query), (row) => prepareEvaluationRecord(JSON.parse(String(row.record))));
+      return readContentPageOn(ctx, "prism_evaluations", evaluationQuery(sqliteDialect, tables, query), (row) =>
+        prepareEvaluationRecord(JSON.parse(String(row.record))),
+      );
     },
   };
 
@@ -111,6 +119,7 @@ export function createSqliteEvaluationStores(ctx: SqliteStoreContext): SqliteEva
             ? {
                 runId: String(row.id),
                 sessionId: String(row.session_id),
+                ...(row.trace_id === null || row.trace_id === undefined ? {} : { traceId: String(row.trace_id) }),
                 tenantId: String(row.tenant_id),
                 accountId: row.account_id === null ? undefined : String(row.account_id),
                 userId: row.user_id === null ? undefined : String(row.user_id),
@@ -118,13 +127,20 @@ export function createSqliteEvaluationStores(ctx: SqliteStoreContext): SqliteEva
             : false;
         },
       });
+      const plain = {
+        id: record.id,
+        tenant_id: record.tenantId ?? null,
+        comment: record.comment ?? null,
+        metadata: record.metadata === undefined ? null : JSON.stringify(record.metadata),
+      };
+      const content = codec ? await encodeRow(codec, "prism_run_feedback", plain) : plainRow("prism_run_feedback", plain);
       insertFeedback.run(
         record.id,
         record.runId,
         record.sessionId,
         record.traceId ?? null,
         record.rating ?? null,
-        record.comment ?? null,
+        content.comment,
         JSON.stringify(record.tags),
         JSON.stringify(record.scorerIds),
         JSON.stringify(record.evaluationIds),
@@ -133,23 +149,22 @@ export function createSqliteEvaluationStores(ctx: SqliteStoreContext): SqliteEva
         record.tenantId,
         record.accountId ?? null,
         record.userId ?? null,
-        record.metadata === undefined ? null : JSON.stringify(record.metadata),
+        content.metadata,
       );
       return record;
     },
     async query(query: RunFeedbackQuery) {
       requireRunFeedbackOwnership(query);
       query.signal?.throwIfAborted();
-      return readPage(runFeedbackQuery(sqliteDialect, tables, query, maxPageSize), mapFeedbackRow);
+      return readContentPageOn(ctx, "prism_run_feedback", runFeedbackQuery(sqliteDialect, tables, query, maxPageSize), mapFeedbackRow);
     },
     async delete(input) {
       input.signal?.throwIfAborted();
       const ownership = requireRunFeedbackOwnership(input);
-      return (
-        db
-          .query(runFeedbackDeleteSql(sqliteDialect, tables))
-          .run(input.id, ownership.tenantId, ownership.accountId ?? null, ownership.userId ?? null).changes > 0
-      );
+      const params = [input.id, ownership.tenantId, ownership.accountId ?? null, ownership.userId ?? null];
+      if (db.query(runFeedbackDeleteSql(sqliteDialect, tables)).run(...params).changes > 0) return true;
+      if (db.query(runFeedbackHeldSql(sqliteDialect, tables)).get(...params)) throw heldError("feedback", input.id);
+      return false;
     },
   };
 

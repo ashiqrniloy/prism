@@ -1,10 +1,11 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAgent, PackageLoadError, providerDone } from "@arnilo/prism";
 import { mockProvider } from "@arnilo/prism/testing";
+import { privateSpillDir } from "../async-queue.js";
 import {
   compileMatcher,
   createContextQueue,
@@ -123,7 +124,24 @@ describe("command tokenization and trust hashing", () => {
 });
 
 describe("context queue", () => {
-  it("delivers once, in order, and spills per item over the inline limit", () => {
+  it("hooks_json_spill_failure_rejects_the_drain", async () => {
+    const queue = createContextQueue(1, join(tmpdir(), `prism-hooks-missing-${process.pid}-${Date.now()}`, "nested"));
+    queue.add("z".repeat(40));
+    await assert.rejects(() => queue.drain(), /ENOENT/);
+    assert.equal(await queue.drain(), "", "a failed item is not delivered twice");
+  });
+
+  it("hooks_json_private_spill_dir_is_made_once_and_removed_on_dispose", async () => {
+    const spill = privateSpillDir();
+    const [first, second] = await Promise.all([spill.path(), spill.path()]);
+    assert.equal(first, second, "concurrent first spills share one directory");
+    if (process.platform !== "win32") assert.equal(statSync(first).mode & 0o777, 0o700);
+    await spill.dispose();
+    assert.equal(existsSync(first), false);
+    await spill.dispose();
+  });
+
+  it("delivers once, in order, and spills per item over the inline limit", async () => {
     const dir = mkdtempSync(join(tmpdir(), "prism-hooks-"));
     try {
       // Codex applies the cap per handler, so a small item next to a large one stays inline.
@@ -132,29 +150,29 @@ describe("context queue", () => {
       queue.add("");
       queue.add(oversized);
       queue.add("ok");
-      const drained = queue.drain();
+      const drained = await queue.drain();
       assert.match(drained, /exceeded the inline context limit and was written to /);
       const file = drained.match(/(\S+\.txt)/)?.[1];
       assert.ok(file);
       assert.equal(readFileSync(file, "utf8"), oversized);
       assert.match(drained, /\n\nok$/, "the small item is still inlined");
-      assert.equal(queue.drain(), "");
+      assert.equal(await queue.drain(), "");
 
       const inline = createContextQueue(100, dir);
       inline.add("small");
-      assert.equal(inline.drain(), "small");
+      assert.equal(await inline.drain(), "small");
 
       // A per-item limit beats the queue default in both directions.
       const overridden = createContextQueue(1, dir);
       overridden.add("x".repeat(400), 0);
-      assert.equal(overridden.drain(), "x".repeat(400));
+      assert.equal(await overridden.drain(), "x".repeat(400));
       const tightened = createContextQueue(100, dir);
       tightened.add("y".repeat(400), 1);
-      assert.match(tightened.drain(), /exceeded the inline context limit/);
+      assert.match(await tightened.drain(), /exceeded the inline context limit/);
 
       const unlimited = createContextQueue(0, dir);
       unlimited.add("x".repeat(12));
-      assert.equal(unlimited.drain(), "x".repeat(12));
+      assert.equal(await unlimited.drain(), "x".repeat(12));
       assert.equal(estimateContextTokens("x".repeat(12)), 3);
     } finally {
       rmSync(dir, { recursive: true, force: true });

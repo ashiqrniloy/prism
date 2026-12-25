@@ -1,3 +1,4 @@
+import { isRecord } from "@arnilo/prism/util";
 /**
  * `hooks.json` schema: the declarative config shapes this adapter accepts, and
  * the validation that rejects everything else loudly (`ERR_PRISM_HOOKS_CONFIG`).
@@ -88,10 +89,6 @@ function fail(message: string): never {
   throw new HooksConfigError(message);
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function parseTimeout(value: unknown, where: string): number | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
@@ -118,7 +115,7 @@ function parseOnFailure(value: Record<string, unknown>, where: string): { readon
 }
 
 function parseHandler(value: unknown, where: string): HookHandler {
-  if (!isPlainObject(value)) fail(`${where}: handler must be an object`);
+  if (!isRecord(value)) fail(`${where}: handler must be an object`);
   const type = value.type;
   if (type === "command") {
     const command = value.command;
@@ -155,7 +152,7 @@ function parseHandler(value: unknown, where: string): HookHandler {
     const { server, tool, input } = value;
     if (typeof server !== "string" || server === "") fail(`${where}: mcp_tool.server must be a non-empty string`);
     if (typeof tool !== "string" || tool === "") fail(`${where}: mcp_tool.tool must be a non-empty string`);
-    if (input !== undefined && !isPlainObject(input)) fail(`${where}: mcp_tool.input must be an object`);
+    if (input !== undefined && !isRecord(input)) fail(`${where}: mcp_tool.input must be an object`);
     if (value.async !== undefined && typeof value.async !== "boolean") fail(`${where}: async must be a boolean`);
     return {
       type: "mcp_tool",
@@ -175,7 +172,7 @@ function parseHandler(value: unknown, where: string): HookHandler {
 
 /** Claude shape wraps handlers in `{ matcher, hooks }`; Codex lists bare handlers. Both normalize here. */
 function parseDefinition(value: unknown, where: string): HookDefinition {
-  if (!isPlainObject(value)) fail(`${where}: entry must be an object`);
+  if (!isRecord(value)) fail(`${where}: entry must be an object`);
   if (value.hooks !== undefined) {
     if (!Array.isArray(value.hooks) || value.hooks.length === 0) fail(`${where}: hooks must be a non-empty array`);
     const matcher = value.matcher;
@@ -213,9 +210,9 @@ export function parseHooksConfig(input: string | object): HooksConfig {
       fail(`hooks config is not valid JSON: ${(error as Error).message}`);
     }
   }
-  if (!isPlainObject(raw)) fail("hooks config must be a JSON object");
+  if (!isRecord(raw)) fail("hooks config must be a JSON object");
 
-  const wrapped = isPlainObject(raw.hooks) ? (raw.hooks as Record<string, unknown>) : raw;
+  const wrapped = isRecord(raw.hooks) ? (raw.hooks as Record<string, unknown>) : raw;
   const limit = parseAdditionalContextLimit(raw.additionalContextLimit ?? wrapped.additionalContextLimit);
   const events: Partial<Record<HookEventName, readonly HookDefinition[]>> = {};
 

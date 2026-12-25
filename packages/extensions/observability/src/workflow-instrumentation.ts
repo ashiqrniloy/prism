@@ -1,12 +1,13 @@
 import type { AgentEvent } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
+import type { WorkflowEvent } from "@arnilo/prism-extensions/workflows";
 import {
   createInstrumentationParts,
+  spanKey as key,
   type OpenTelemetryInstrumentation,
   type OpenTelemetryInstrumentationOptions,
   type PrismSpan,
-  spanKey as key,
 } from "./instrumentation.js";
-import type { WorkflowEvent } from "@arnilo/prism-extensions/workflows";
 
 /** Workflow spans built on the agent instrumentation in `./instrumentation.js`. */
 export interface WorkflowInstrumentation extends OpenTelemetryInstrumentation {
@@ -136,7 +137,9 @@ export function createWorkflowInstrumentation(options: OpenTelemetryInstrumentat
             if (!attached || next.done) break;
             handleWorkflowEvent(next.value);
           }
-        } catch {}
+        } catch (error) {
+          ignore("a failed event subscription must not break the observed workflow")(error);
+        }
       })();
       return () => {
         attached = false;

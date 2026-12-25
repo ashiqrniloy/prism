@@ -7,7 +7,8 @@ import {
   createAgent,
   createMemorySessionStore,
   createSessionEntry,
-  isSessionAppendConflict,
+  SessionAppendConflictError,
+  SessionNotFoundError,
   type OwnershipScope,
   rebuildSessionContext,
   type SessionEntry,
@@ -40,6 +41,12 @@ const searchAll = (store: SessionStore, query: SessionSearchQuery) => {
   const search = store.searchSessions;
   assert.ok(search, "the JSONL store implements searchSessions");
   return search.call(store, query);
+};
+
+const toolResults = (store: SessionStore) => {
+  const { putToolResult, readToolResult } = store;
+  assert.ok(putToolResult && readToolResult, "the JSONL store implements toolResults");
+  return { put: putToolResult.bind(store), read: readToolResult.bind(store) };
 };
 
 let stamp = 0;
@@ -484,14 +491,14 @@ describe("jsonl session store", () => {
       const single = entry("single", "z1");
       const batch = entry("batch", "z2");
       await store.append(single);
-      await store.appendMany!([batch]);
+      await store.appendMany?.([batch]);
       await mkdir(join(dir, "a.jsonl"));
       const before = fileReads(store);
-      assert.deepEqual(await store.get!("single"), single);
-      assert.deepEqual(await store.get!("batch"), batch);
+      assert.deepEqual(await store.get?.("single"), single);
+      assert.deepEqual(await store.get?.("batch"), batch);
       assert.equal(fileReads(store), before);
       await appendFile(join(dir, "z1.jsonl"), `${JSON.stringify(entry("next", "z1"))}\n`);
-      assert.deepEqual(await store.get!("single"), single);
+      assert.deepEqual(await store.get?.("single"), single);
       assert.equal(fileReads(store), before + 1);
     });
 
@@ -502,11 +509,11 @@ describe("jsonl session store", () => {
       await writer.append(entry("first", "b1"));
       await writer.append(last);
       const store = createJsonlSessionStore({ dir });
-      assert.deepEqual(await store.get!("last"), last);
+      assert.deepEqual(await store.get?.("last"), last);
       assert.equal(fileReads(store), 2);
       await mkdir(join(dir, "a.jsonl"));
-      assert.equal((await store.get!("first"))?.sessionId, "b1");
-      assert.deepEqual(await store.get!("last"), last);
+      assert.equal((await store.get?.("first"))?.sessionId, "b1");
+      assert.deepEqual(await store.get?.("last"), last);
       assert.equal(fileReads(store), 2);
     });
 
@@ -516,18 +523,18 @@ describe("jsonl session store", () => {
       for (let index = 0; index < 70; index++) {
         const sessionId = `s${String(index).padStart(2, "0")}`;
         await store.append(entry(sessionId, sessionId));
-        if (index === 63) assert.equal((await store.get!("s00"))?.id, "s00");
+        if (index === 63) assert.equal((await store.get?.("s00"))?.id, "s00");
       }
       for (let index = 7; index < 70; index++) {
         const id = `s${String(index).padStart(2, "0")}`;
-        assert.equal((await store.get!(id))?.id, id);
+        assert.equal((await store.get?.(id))?.id, id);
       }
-      assert.equal((await store.get!("s00"))?.id, "s00");
+      assert.equal((await store.get?.("s00"))?.id, "s00");
       assert.equal(fileReads(store), 0);
       // The evicted IDs take the cold path, which encounters the earlier unreadable session.
       await mkdir(join(dir, "a.jsonl"));
       for (const id of ["s01", "s02", "s03", "s04", "s05", "s06"]) {
-        await assert.rejects(() => store.get!(id), /a\.jsonl/);
+        await assert.rejects(async () => store.get?.(id), /a\.jsonl/);
       }
     });
 
@@ -540,10 +547,10 @@ describe("jsonl session store", () => {
       await writeFile(join(dir, "z1.jsonl"), `${JSON.stringify(updated)}\n`);
       const other = entry("old", "z2");
       await writeFile(join(dir, "z2.jsonl"), `${JSON.stringify(other)}\n`);
-      assert.deepEqual(await store.get!("old"), other);
+      assert.deepEqual(await store.get?.("old"), other);
       assert.equal(await deleteOne(store, "z1"), true);
-      assert.equal(await store.get!("updated"), undefined);
-      assert.deepEqual(await store.get!("old"), other);
+      assert.equal(await store.get?.("updated"), undefined);
+      assert.deepEqual(await store.get?.("old"), other);
     });
 
     it("validates the cache size at the factory boundary", async () => {
@@ -632,7 +639,7 @@ describe("jsonl session store", () => {
     const reopened = createJsonlSessionStore({ dir });
     await assert.rejects(
       () => reopened.append(entry("e2", "s1"), { idempotencyKey: "k1" }),
-      (error: unknown) => isSessionAppendConflict(error) && error.conflict.idempotencyDuplicate === true,
+      (error: unknown) => error instanceof SessionAppendConflictError && error.conflict.idempotencyDuplicate === true,
     );
     await reopened.append(entry("e2", "s1"), { idempotencyKey: "k2" });
   });
@@ -662,7 +669,7 @@ describe("jsonl session store", () => {
     assert.deepEqual(await store.list("s1"), [parent, child]);
     await assert.rejects(
       () => store.append(child, options),
-      (error: unknown) => isSessionAppendConflict(error) && error.conflict.idempotencyDuplicate === true,
+      (error: unknown) => error instanceof SessionAppendConflictError && error.conflict.idempotencyDuplicate === true,
     );
   });
 
@@ -671,7 +678,7 @@ describe("jsonl session store", () => {
     const store = createJsonlSessionStore({ dir });
     await assert.rejects(
       () => store.append(entry("e1", "s1"), { expectedParentId: "missing" }),
-      (error: unknown) => isSessionAppendConflict(error) && error.conflict.expectedParentId === "missing",
+      (error: unknown) => error instanceof SessionAppendConflictError && error.conflict.expectedParentId === "missing",
     );
     assert.equal((await readJsonlSessionEntries(join(dir, "s1.jsonl"))).entries.length, 0);
   });
@@ -681,12 +688,47 @@ describe("jsonl session store", () => {
     const store = createJsonlSessionStore({ dir });
     await assert.rejects(
       () => store.append(entry("e1", "s1"), { expectedParentId: "missing" }),
-      (error: unknown) => isSessionAppendConflict(error),
+      (error: unknown) => error instanceof SessionAppendConflictError,
     );
     await store.append(entry("e2", "s1"));
     assert.deepEqual(
       (await store.list("s1")).map((row) => row.id),
       ["e2"],
+    );
+  });
+
+  it("aborted_append_writes_nothing", async () => {
+    const dir = await tempDir();
+    const store = createJsonlSessionStore({ dir });
+    const reason = new Error("stop");
+    await assert.rejects(store.append(entry("e1", "s1"), { signal: AbortSignal.abort(reason) }), (error) => error === reason);
+    assert.deepEqual(await readdir(dir), [], "an aborted first append creates no file");
+
+    // Aborted while it waits behind another append: the first one lands, the queued one does not.
+    const queued = new AbortController();
+    const first = store.append(entry("e2", "s1"));
+    const second = store.append(entry("e3", "s1"), { signal: queued.signal, idempotencyKey: "k1" });
+    queued.abort(reason);
+    await first;
+    await assert.rejects(second, (error) => error === reason);
+    assert.deepEqual(
+      (await store.list("s1")).map((row) => row.id),
+      ["e2"],
+    );
+
+    // Aborted after the job started and before its line is written.
+    const late = new AbortController();
+    const lateSignal = late.signal;
+    const check = lateSignal.throwIfAborted.bind(lateSignal);
+    lateSignal.throwIfAborted = () => {
+      check();
+      late.abort(reason);
+    };
+    await assert.rejects(store.append(entry("e4", "s1"), { signal: lateSignal }), (error) => error === reason);
+    await store.append(entry("e3", "s1"), { idempotencyKey: "k1" });
+    assert.deepEqual(
+      (await createJsonlSessionStore({ dir }).list("s1")).map((row) => row.id),
+      ["e2", "e3"],
     );
   });
 
@@ -696,7 +738,7 @@ describe("jsonl session store", () => {
     await store.append(entry("e1", "s1"), { idempotencyKey: "k1" });
     await assert.rejects(
       () => store.append(entry("dup", "s1"), { idempotencyKey: "k1" }),
-      (error: unknown) => isSessionAppendConflict(error) && error.conflict.idempotencyDuplicate === true,
+      (error: unknown) => error instanceof SessionAppendConflictError && error.conflict.idempotencyDuplicate === true,
     );
     assert.equal((await readJsonlSessionEntries(join(dir, "s1.jsonl"))).entries.length, 1);
   });
@@ -1024,6 +1066,86 @@ describe("jsonl session store", () => {
     assert.equal((await store.list("mine")).length, 1);
   });
 
+  describe("tool results", () => {
+    const hex = "0123456789abcdef".repeat(2);
+    const ref = `prism-result:${hex}`;
+    const body = JSON.stringify({ toolCallId: "call-1", name: "big", value: "é漢" });
+
+    it("tool_result_lives_beside_the_session_and_goes_with_it", async () => {
+      const dir = await tempDir();
+      const store = createJsonlSessionStore({ dir });
+      await store.append(entry("e1", "s1"));
+      await chmod(join(dir, "s1.jsonl"), 0o600);
+      await toolResults(store).put({ ref, sessionId: "s1", toolCallId: "call-1", body });
+
+      const file = join(dir, "s1.results", `${hex}.json`);
+      assert.equal(await readFile(file, "utf8"), body);
+      assert.equal((await stat(file)).mode & 0o777, 0o600, "the result is no more readable than its session");
+      assert.deepEqual(await readdir(join(dir, "s1.results")), [`${hex}.json`], "no temp file is left");
+      assert.deepEqual(
+        (await listAll(store)).items.map((item) => item.sessionId),
+        ["s1"],
+      );
+      assert.equal(await toolResults(createJsonlSessionStore({ dir })).read({ ref, sessionId: "s1" }), body);
+
+      assert.equal(await deleteOne(store, "s1", { tenantId: "someone-else" }), false);
+      assert.equal(await toolResults(store).read({ ref, sessionId: "s1" }), body, "a refused delete keeps the results");
+      assert.equal(await deleteOne(store, "s1"), true);
+      assert.deepEqual((await readdir(dir)).sort(), []);
+    });
+
+    it("tool_result_ref_traversal_fails_closed", async () => {
+      const dir = await tempDir();
+      const store = createJsonlSessionStore({ dir });
+      await store.append(entry("e1", "s1"));
+      await mkdir(join(dir, "s1.results"));
+      await writeFile(join(dir, "secret.json"), "secret", "utf8");
+      const refs = ["prism-result:../secret", "../secret", hex, `${ref}\n`, `prism-result:${hex.toUpperCase()}`, `${ref}/../../secret`];
+      for (const bad of refs) {
+        assert.equal(await toolResults(store).read({ ref: bad, sessionId: "s1" }), undefined, `read must miss ${JSON.stringify(bad)}`);
+        await assert.rejects(
+          () => toolResults(store).put({ ref: bad, sessionId: "s1", toolCallId: "call-1", body }),
+          /Invalid tool result ref/,
+          `put must refuse ${JSON.stringify(bad)}`,
+        );
+      }
+      assert.equal(await readFile(join(dir, "secret.json"), "utf8"), "secret");
+      assert.deepEqual(await readdir(join(dir, "s1.results")), []);
+      await assert.rejects(
+        () => toolResults(store).put({ ref, sessionId: "../s1", toolCallId: "call-1", body }),
+        (error: unknown) => error instanceof JsonlSessionStoreError && error.code === "invalid_session_id",
+      );
+    });
+
+    it("a_refused_tool_result_writes_nothing", async () => {
+      const dir = await tempDir();
+      const store = createJsonlSessionStore({ dir });
+      const put = (sessionId: string, tenantId: string) =>
+        toolResults(store).put({ ref, sessionId, toolCallId: "call-1", body, ownership: { tenantId } });
+      await assert.rejects(() => put("absent", "a"), SessionNotFoundError);
+      // The owner of an entry between the first and the last one counts too.
+      for (const [id, tenantId] of [
+        ["e1", "a"],
+        ["e2", "b"],
+        ["e3", "a"],
+      ] as const) {
+        await store.append(entry(id, "mixed", { metadata: { tenantId } }));
+      }
+      await assert.rejects(() => put("mixed", "a"), SessionNotFoundError);
+      assert.deepEqual((await readdir(dir)).sort(), ["mixed.jsonl"]);
+    });
+
+    it("tool_result_put_racing_a_delete_leaves_no_orphan", async () => {
+      const dir = await tempDir();
+      const store = createJsonlSessionStore({ dir });
+      for (let round = 0; round < 20; round += 1) {
+        await store.append(entry(`e${round}`, "s1"));
+        await Promise.all([toolResults(store).put({ ref, sessionId: "s1", toolCallId: "call-1", body }), deleteOne(store, "s1")]);
+        assert.deepEqual(await readdir(dir), []);
+      }
+    });
+  });
+
   it("jsonl_store_passes_store_conformance_with_reopen", async () => {
     const dir = await tempDir();
     let opens = 0;
@@ -1063,7 +1185,9 @@ describe("jsonl session store", () => {
     await assert.rejects(
       () => store.append(at("b", "root"), { expectedParentId: "root", tip: true }),
       (error: unknown) =>
-        isSessionAppendConflict(error) && error.conflict.expectedParentId === "root" && error.conflict.currentLeafId === "side",
+        error instanceof SessionAppendConflictError &&
+        error.conflict.expectedParentId === "root" &&
+        error.conflict.currentLeafId === "side",
     );
     const text = await readFile(join(dir, "tip.jsonl"), "utf8");
     assert.equal(text.split("\n").filter((line) => line.includes('"_prismLinear":true')).length, 1, "only the tip append is marked");
@@ -1075,7 +1199,7 @@ describe("jsonl session store", () => {
     assert.ok((await reopened.list("tip")).every((entry) => !("_prismLinear" in entry)));
     await assert.rejects(
       () => reopened.append(at("c", "root"), { expectedParentId: "root", tip: true }),
-      (error: unknown) => isSessionAppendConflict(error),
+      (error: unknown) => error instanceof SessionAppendConflictError,
       "a new instance reads the marker from the file",
     );
     await reopened.append(at("a2", "a"), { expectedParentId: "a", tip: true });

@@ -272,6 +272,8 @@ export function summarizeSession(timelines: readonly ExecutionTimeline[], option
     compositeStatus = "aborted";
   } else if (runs.some((r) => r.status === "denied")) {
     compositeStatus = "denied";
+  } else if (runs.some((r) => r.status === "cancelled")) {
+    compositeStatus = "cancelled";
   } else if (runs.some((r) => r.status === "running")) {
     compositeStatus = "running";
   } else if (runs.length === 0) {

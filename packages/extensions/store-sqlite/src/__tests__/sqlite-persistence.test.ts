@@ -28,10 +28,13 @@ import {
   ROLLBACK_016_STORE_SERVICES,
   ROLLBACK_017_DROP_UNWRITTEN_TABLES,
   ROLLBACK_018_SESSION_SEARCH_ROWID,
+  ROLLBACK_019_RUN_TRACE_ID,
+  ROLLBACK_020_SESSION_SUSPENDED_MARKER,
 } from "../ddl.js";
 import { applySqliteMigrations, configureSqliteDatabase } from "../migrations.js";
 import { createSqlitePersistence } from "../persistence.js";
 import { DEFAULT_BUSY_TIMEOUT_MS } from "../types.js";
+import { rewindToSchema20 } from "./rewind.js";
 
 const tempDirs: string[] = [];
 
@@ -120,6 +123,33 @@ describe("createSqlitePersistence", () => {
       },
       { exerciseReopen: true, exerciseTenantIsolation: true },
     );
+  });
+
+  it("queries runs by trace id", async () => {
+    const filename = tempDbPath("trace-id");
+    const persistence = createSqlitePersistence({ filename });
+    persistence.appendRun({
+      id: "run-trace-a",
+      sessionId: "trace-session",
+      traceId: "trace-a",
+      startedAt: "2026-01-01T00:00:00.000Z",
+      tenantId: "tenant-a",
+    });
+    persistence.appendRun({
+      id: "run-trace-b",
+      sessionId: "trace-session",
+      traceId: "trace-b",
+      startedAt: "2026-01-01T00:00:01.000Z",
+      tenantId: "tenant-a",
+    });
+    const page = await persistence.queryRuns({ tenantId: "tenant-a", traceId: "trace-a" });
+    assert.deepEqual(
+      page.items.map((row) => row.id),
+      ["run-trace-a"],
+    );
+    assert.equal(page.items[0]?.traceId, "trace-a");
+    assert.equal((await persistence.queryRuns({ tenantId: "tenant-b", traceId: "trace-a" })).items.length, 0);
+    persistence.close();
   });
 
   it("persists ownership-scoped run feedback with shared conformance", async () => {
@@ -324,6 +354,13 @@ describe("createSqlitePersistence", () => {
       "016_store_services",
       "017_drop_unwritten_tables",
       "018_session_search_rowid",
+      "019_run_trace_id",
+      "020_session_suspended_marker",
+      "021_policy_decisions",
+      "022_legal_hold_expiry",
+      "023_data_keys",
+      "024_event_position",
+      "025_tool_results",
     ]);
     first.close();
 
@@ -389,6 +426,9 @@ describe("createSqlitePersistence", () => {
     const db = new Database(filename);
     applySqliteMigrations(db);
     // Rewind to the schema before migration 010, with one session written the old way.
+    rewindToSchema20(db);
+    db.exec(ROLLBACK_020_SESSION_SUSPENDED_MARKER);
+    db.exec(ROLLBACK_019_RUN_TRACE_ID);
     db.exec("DROP INDEX prism_session_entries_linear_parent_unique; ALTER TABLE prism_session_entries DROP COLUMN linear");
     for (const index of ["parent", "agent", "workflow", "delegation", "actor"]) db.exec(`DROP INDEX prism_sessions_link_${index}_idx`);
     for (const column of ["agent_id", "workflow_run_id", "delegation_id", "actor_kind", "actor_agent", "actor_vendor"]) {
@@ -434,6 +474,9 @@ describe("createSqlitePersistence", () => {
     const filename = tempDbPath("linear-migration");
     const db = new Database(filename);
     applySqliteMigrations(db);
+    rewindToSchema20(db);
+    db.exec(ROLLBACK_020_SESSION_SUSPENDED_MARKER);
+    db.exec(ROLLBACK_019_RUN_TRACE_ID);
     db.exec(ROLLBACK_018_SESSION_SEARCH_ROWID);
     db.exec(ROLLBACK_017_DROP_UNWRITTEN_TABLES);
     db.exec(ROLLBACK_016_STORE_SERVICES);
@@ -507,7 +550,7 @@ describe("createSqlitePersistence", () => {
     assert.throws(() => createSqlitePersistence({ filename, database: db }), /missing required index/);
     assert.equal(
       (db.prepare("SELECT COUNT(*) AS count FROM prism_migrations WHERE checksum IS NULL").get() as { count: number }).count,
-      18,
+      25,
     );
     db.close();
   });

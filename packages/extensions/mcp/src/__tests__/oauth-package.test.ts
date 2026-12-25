@@ -139,6 +139,9 @@ async function startOAuthFixture() {
     server.registerTool("echo", { inputSchema: z.object({ text: z.string() }) }, async (args) => ({
       content: [{ type: "text", text: String(args.text) }],
     }));
+    server.registerPrompt("triage", { description: "Triage" }, async () => ({
+      messages: [{ role: "user", content: { type: "text", text: "Triage" } }],
+    }));
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     await server.connect(transport);
     const headers = new Headers();
@@ -631,6 +634,25 @@ describe("@arnilo/prism-extensions/mcp OAuth sign-in (plan 234 Task 3)", () => {
     );
     assert.equal(echoed.length, 1);
     assert.equal((echoed[0] as { error?: unknown }).error, undefined);
+    await agent.dispose();
+  });
+
+  it("late_sign_in_registers_prompts_once", async () => {
+    const fixture = await startOAuthFixture();
+    const config = oauthConfig(fixture);
+    const servers = (config.servers ?? []).map((server) => ({ ...server, prompts: true }));
+    const { agent, status } = await startAgent({ ...config, servers }, memorySlot().resolver, signingInUi(fixture));
+    const prompts = () => agent.commands.list().filter((command) => command.name.startsWith("mcp:tracker:"));
+    assert.equal((await status()).state, "connected");
+    // The prompts are listed right after the late connect.
+    for (let i = 0; i < 200 && prompts().length === 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(
+      prompts().map((command) => command.name),
+      ["mcp:tracker:triage"],
+    );
+    await agent.commands.run("mcp:reconnect", { id: "tracker" });
+    assert.equal(prompts().length, 1);
+    assert.equal(((await agent.commands.run("mcp:tracker:triage")) as { messages: unknown[] }).messages.length, 1);
     await agent.dispose();
   });
 

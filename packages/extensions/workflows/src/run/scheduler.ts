@@ -4,7 +4,7 @@ import { isCheckpointFailure } from "./checkpoint.js";
 import type { SchedulerState } from "./main.js";
 import { notifyProgress, runNode } from "./node-execution.js";
 import { runSchedulerShell, type SchedulerShellContext } from "./shell.js";
-import { markRemaining, skipNode } from "./skip.js";
+import { cancelRemaining, markRemaining, skipNode } from "./skip.js";
 import { executeSuperstepScheduler } from "./superstep.js";
 
 export async function executeScheduler(state: SchedulerState, options: RunWorkflowOptions): Promise<WorkflowRunResult> {
@@ -72,7 +72,9 @@ async function dagReadyLoop(shell: SchedulerShellContext): Promise<void> {
 
 async function finalizeDagState(shell: SchedulerShellContext): Promise<void> {
   const { state, options, emit } = shell;
-  if (options.signal?.aborted || state.status === "aborted") {
+  if (state.status === "cancelled") {
+    cancelRemaining(state);
+  } else if (state.status !== "denied" && (options.signal?.aborted || state.status === "aborted")) {
     state.status = "aborted";
     markRemaining(state, "aborted");
   } else if (shell.fatalError) {

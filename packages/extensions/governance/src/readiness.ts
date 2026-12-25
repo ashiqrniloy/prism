@@ -246,6 +246,15 @@ export function inspectHostComposition(options: HostCompositionOptions): HostCom
   const errors: string[] = [];
   const warnings: string[] = [];
 
+  // An observing governance package evaluates every call and refuses none.
+  const packages = (config?.packages ?? []) as readonly {
+    readonly definition?: { readonly name?: string };
+    readonly config?: { readonly mode?: unknown };
+  }[];
+  if (packages.some((entry) => entry.definition?.name === "@arnilo/prism-extensions/governance" && entry.config?.mode === "observe")) {
+    warnings.push('Governance runs in mode "observe": policy decisions are recorded, not enforced');
+  }
+
   // Required redactor check
   if (!governance.redactor) {
     errors.push("Missing required secret redactor");

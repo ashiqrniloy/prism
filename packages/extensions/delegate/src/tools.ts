@@ -33,9 +33,14 @@ function mergeNote(merge: DelegationMerge | undefined): string {
     const files = merge.files.length === 1 ? "1 file" : `${merge.files.length} files`;
     return `, merged ${merge.commit.slice(0, 7)}${merge.files.length === 0 ? "" : ` (${files})`}`;
   }
-  if (merge.status === "conflict") return `, merge conflict: ${merge.files.join(", ") || "unknown files"} (branch ${merge.branch} kept)`;
-  if (merge.status === "refused") return `, merge refused: ${merge.reason.slice(0, 160)} (branch ${merge.branch} kept)`;
-  return `, branch ${merge.branch} kept`;
+  const unrecorded =
+    merge.unrecorded === undefined
+      ? ""
+      : `; the child's uncommitted edits could not be recorded on the branch (${merge.unrecorded.error.slice(0, 160)}), worktree ${merge.unrecorded.worktree} kept`;
+  if (merge.status === "conflict")
+    return `, merge conflict: ${merge.files.join(", ") || "unknown files"} (branch ${merge.branch} kept)${unrecorded}`;
+  if (merge.status === "refused") return `, merge refused: ${merge.reason.slice(0, 160)} (branch ${merge.branch} kept)${unrecorded}`;
+  return `, branch ${merge.branch} kept${unrecorded}`;
 }
 
 /** What the child was given from the parent's conversation: the mode and how much of it survived the cut. */

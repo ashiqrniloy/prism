@@ -4,8 +4,10 @@ import {
   SESSION_TITLE_METADATA_KEY,
   type SessionEntry,
   type SessionLinkFilter,
+  type SessionSearchQuery,
   type SessionSummary,
   sessionLinksOfEntry,
+  UnsupportedStoreCapabilityError,
 } from "@arnilo/prism";
 
 export function entrySearchFields(entry: SessionEntry): { label: string; summary: string; body: string } {
@@ -22,6 +24,24 @@ export function entrySearchFields(entry: SessionEntry): { label: string; summary
       .slice(0, 64 * 1024)
       .replaceAll("\0", ""),
   };
+}
+
+/** What the search tables hold and match: everything, entry labels only, or nothing (the last two for an encrypted store). */
+export type SessionSearchText = "full" | "labels" | "off";
+
+/** Set to `"labels"` in the `metadata` of a hit when the store searched labels only. */
+export const SESSION_SEARCH_TEXT_METADATA_KEY = "search";
+
+/** The search row of an entry, or `undefined` when it gets none. The search tables keep it as plaintext. */
+export function searchIndexFields(entry: SessionEntry, text: SessionSearchText): ReturnType<typeof entrySearchFields> | undefined {
+  if (text === "full") return entrySearchFields(entry);
+  const label = text === "labels" ? entry.label?.replaceAll("\0", "") : undefined;
+  return label ? { label, summary: "", body: "" } : undefined;
+}
+
+/** Refuses a filter on an encrypted column: it would match nothing and look like an empty result. */
+export function assertSearchable(query: SessionSearchQuery, text: SessionSearchText): void {
+  if (text !== "full" && query.summary !== undefined) throw new UnsupportedStoreCapabilityError("searchSessions");
 }
 
 /** A hit's snippet cut to `maxBytes` UTF-8 bytes (a store's `queryLimits.searchSnippetBytes`). */
@@ -43,6 +63,12 @@ export function parseSessionMetadata(raw: string | null): Readonly<Record<string
   } catch {
     return undefined;
   }
+}
+
+/** A hit's `metadata`: the safe session metadata, and that only labels were searched when so. */
+export function searchHitMetadata(raw: string | null, text: SessionSearchText): Readonly<Record<string, unknown>> | undefined {
+  const safe = safeSearchMetadata(parseSessionMetadata(raw));
+  return text === "full" ? safe : { ...safe, [SESSION_SEARCH_TEXT_METADATA_KEY]: text };
 }
 
 export function safeSearchMetadata(metadata: Readonly<Record<string, unknown>> | undefined): Readonly<Record<string, unknown>> | undefined {

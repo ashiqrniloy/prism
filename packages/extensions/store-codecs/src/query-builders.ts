@@ -29,6 +29,7 @@ import {
 import { type SqlParams, type StoreDialect, sqlParams } from "./dialect.js";
 import { decodeKeysetCursor, encodeKeysetCursor } from "./entry-cursor.js";
 import { EvaluationStoreError } from "./evaluations.js";
+import { feedbackHoldKeys, heldSql, notHeldSql } from "./holds.js";
 import { storePageLimit } from "./lifecycle.js";
 import { ownershipColumns } from "./query-semantics.js";
 import { runFeedbackPageLimit } from "./run-feedback.js";
@@ -57,11 +58,14 @@ export interface StoreTables {
   readonly runs: string;
   readonly events: string;
   readonly toolCalls: string;
+  readonly toolResults: string;
   readonly usage: string;
   readonly feedback: string;
   readonly evaluations: string;
   readonly experiments: string;
   readonly retentionPolicies: string;
+  /** What the hold checks read: the legal-hold table, or a view with its kind, id and end-date columns. */
+  readonly holds: string;
   readonly migrations: string;
 }
 
@@ -71,11 +75,13 @@ const STORE_TABLE_NAMES = {
   runs: "prism_runs",
   events: "prism_agent_events",
   toolCalls: "prism_tool_calls",
+  toolResults: "prism_tool_results",
   usage: "prism_usage",
   feedback: "prism_run_feedback",
   evaluations: "prism_evaluations",
   experiments: "prism_experiment_reports",
   retentionPolicies: "prism_retention_policies",
+  holds: "prism_legal_holds",
   migrations: "prism_migrations",
 } as const satisfies StoreTables;
 
@@ -243,13 +249,24 @@ export function runFeedbackQuery(dialect: StoreDialect, tables: StoreTables, que
 /** The run a feedback append points at, matched on its exact owner: parameters `[runId, tenantId, accountId|null, userId|null]`. */
 export function runFeedbackRunSql(dialect: StoreDialect, tables: StoreTables): string {
   const p = dialect.param;
-  return `SELECT id, session_id, tenant_id, account_id, user_id FROM ${tables.runs} WHERE id = ${p(1)} AND tenant_id = ${p(2)} AND ${dialect.nullSafeEq("account_id", p(3))} AND ${dialect.nullSafeEq("user_id", p(4))} LIMIT 1`;
+  return `SELECT id, session_id, trace_id, tenant_id, account_id, user_id FROM ${tables.runs} WHERE id = ${p(1)} AND tenant_id = ${p(2)} AND ${dialect.nullSafeEq("account_id", p(3))} AND ${dialect.nullSafeEq("user_id", p(4))} LIMIT 1`;
 }
 
-/** Delete one feedback record on its exact owner: parameters `[id, tenantId, accountId|null, userId|null]`. */
+const feedbackOwnerWhere = ({ param: p, nullSafeEq }: StoreDialect) =>
+  `id = ${p(1)} AND tenant_id = ${p(2)} AND ${nullSafeEq("account_id", p(3))} AND ${nullSafeEq("user_id", p(4))}`;
+
+/**
+ * Delete one feedback record on its exact owner, unless a legal hold covers it, its run or its session: parameters
+ * `[id, tenantId, accountId|null, userId|null]`. When it removes no row, {@link runFeedbackHeldSql} (same
+ * parameters) tells a held record from an absent one.
+ */
 export function runFeedbackDeleteSql(dialect: StoreDialect, tables: StoreTables): string {
-  const p = dialect.param;
-  return `DELETE FROM ${tables.feedback} WHERE id = ${p(1)} AND tenant_id = ${p(2)} AND ${dialect.nullSafeEq("account_id", p(3))} AND ${dialect.nullSafeEq("user_id", p(4))}`;
+  return `DELETE FROM ${tables.feedback} WHERE ${feedbackOwnerWhere(dialect)} AND ${notHeldSql(dialect, tables.holds, feedbackHoldKeys(tables.feedback))}`;
+}
+
+/** Selects one row when the feedback record exists on its exact owner and a legal hold covers it. */
+export function runFeedbackHeldSql(dialect: StoreDialect, tables: StoreTables): string {
+  return `SELECT 1 FROM ${tables.feedback} WHERE ${feedbackOwnerWhere(dialect)} AND ${heldSql(dialect, tables.holds, feedbackHoldKeys(tables.feedback))}`;
 }
 
 /** `querySessions`: session records by id and metadata key, oldest first by `created_at`. */
@@ -266,6 +283,7 @@ export function runQuery(dialect: StoreDialect, tables: StoreTables, query: RunQ
   const params = sqlParams(dialect);
   const filters: string[] = [];
   if (query.sessionId) filters.push(`session_id = ${params.bind(query.sessionId)}`);
+  if (query.traceId) filters.push(`trace_id = ${params.bind(query.traceId)}`);
   if (query.branchId) filters.push(`branch_id = ${params.bind(query.branchId)}`);
   if (query.status) filters.push(inList(params, "status", Array.isArray(query.status) ? query.status : [query.status]));
   return tablePageQuery(params, tables.runs, query, filters, { sortColumn: "started_at", maxPageSize });
@@ -385,10 +403,11 @@ export function sessionListQuery(
     `EXISTS (SELECT 1 FROM ${tables.entries} present WHERE present.session_id = s.id)`,
     ...ownerFilters(params, query, "s."),
   ];
+  if (query.suspended === true) filters.push("s.suspended_at IS NOT NULL");
   for (const [column, value] of sessionLinkFilterColumns(query)) filters.push(`s.${column} = ${params.bind(value)}`);
   if (query.cursor !== undefined) filters.push(keysetAfter(params, order, "s.updated_at", "s.id", query.cursor));
   const direction = order === "asc" ? "ASC" : "DESC";
-  const sql = `SELECT s.id AS session_id, s.created_at, s.updated_at, s.metadata, ${SESSION_LINK_COLUMN_NAMES.map((column) => `s.${column}`).join(", ")}
+  const sql = `SELECT s.id AS session_id, s.created_at, s.updated_at, s.suspended_at, s.metadata, ${SESSION_LINK_COLUMN_NAMES.map((column) => `s.${column}`).join(", ")}
        FROM ${tables.sessions} s
        WHERE ${filters.join(" AND ")}
        ORDER BY s.updated_at ${direction}, s.id ${direction}

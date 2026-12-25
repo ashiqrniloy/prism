@@ -1,6 +1,12 @@
 import type { Database } from "bun:sqlite";
 import type { ResolvedSessionQueryLimits } from "@arnilo/prism";
-import { createSessionRowMappers, type StoreDriver, type StoreTables, storeTables } from "@arnilo/prism-extensions/store-codecs";
+import {
+  createSessionRowMappers,
+  type StoreContentOptions,
+  type StoreDriver,
+  type StoreTables,
+  storeTables,
+} from "@arnilo/prism-extensions/store-codecs";
 import type { SqlitePersistenceOptions } from "./types.js";
 
 /** SQLite's table names: unqualified, one database per store. */
@@ -12,8 +18,8 @@ export const sqliteRows = createSessionRowMappers<number>({
   decode: (redacted) => redacted === 1,
 });
 
-/** What each store module is built from: the connection, its {@link StoreDriver}, the tables and the host's limits. */
-export interface SqliteStoreContext {
+/** What each store module is built from: the connection, its {@link StoreDriver}, the tables and the host's limits. `codec` and `search` come from `encryption`. */
+export interface SqliteStoreContext extends StoreContentOptions {
   readonly db: Database;
   readonly driver: StoreDriver;
   readonly tables: StoreTables;

@@ -1,4 +1,5 @@
 import { type AgentEvent, type JsonObject, type JsonValue, type PackageAPI, type SessionContext } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
 import { WorkflowRuntimeError } from "./errors.js";
 import { createWorkflowTransitionChannel } from "./events.js";
 import type { SchedulerState } from "./run/main.js";
@@ -76,8 +77,7 @@ export function startWorkflow(workflow: WorkflowDefinition, input: unknown, opti
   const controller = new AbortController();
   const signal = combineSignals([options.signal, controller.signal]);
   const result = runWorkflow(workflow, input, { ...options, signal, runId, transitions, parent }).finally(() => transitions.close());
-  // A stream-only consumer may attach to result after completion; preserve rejection for that caller.
-  void result.catch(() => undefined);
+  void result.catch(ignore("unhandled-rejection guard: a stream-only consumer may attach to result() later"));
   return {
     id: runId,
     parentSessionId: options.session.id,
@@ -187,10 +187,7 @@ export function createWorkflowEmitter(state: SchedulerState, options: RunWorkflo
         });
       }
     });
-    parentWrites.set(
-      parent.session,
-      writes.catch(() => undefined),
-    );
+    parentWrites.set(parent.session, writes.catch(ignore("the caller awaits writes itself; this tail only keeps the chain alive")));
     await writes;
   };
 }

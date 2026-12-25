@@ -8,7 +8,7 @@ import { BUILDER_CASES } from "./query-builder-cases.js";
 
 // The snapshot is the SQL both stores ran before plan 261 Task 15, captured from the stores' own statements, with
 // two intended differences recorded in the plan's task note (evaluation owner `IS NULL`/`= ?` on SQLite, the
-// search kind filter `IN (…)` on Postgres). Whitespace is not part of a query's meaning, so it is normalized.
+// search kind filter `IN (…)` on Postgres) and, since plan 272, the legal-hold check of the feedback delete. Whitespace is not part of a query's meaning, so it is normalized.
 const normalize = (sql: string) => sql.replace(/\s+/g, " ").replace(/\( /g, "(").replace(/ \)/g, ")").trim();
 const dialects = [
   ["sqlite", sqliteDialect, storeTables()],

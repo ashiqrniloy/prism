@@ -1,8 +1,10 @@
 import { assertSsrfAllowedUrl, MediaContentError, type SecretRedactor, type SsrfPolicy } from "@arnilo/prism";
 import { isLoopbackHostname, pinnedFetch } from "@arnilo/prism/net";
+import { ignore } from "@arnilo/prism/util";
 import { canonicalJson } from "./canonical.js";
 import { PolicyError } from "./errors.js";
 import { createPolicyEvaluator } from "./evaluator.js";
+import { createPolicyInputReader, type PolicyInputOptions, pointerProblem } from "./input.js";
 import { DEFAULT_POLICY_LIMITS } from "./limits.js";
 import { assertNoUnrestrictedPayload } from "./prepare.js";
 import type { PolicyEvaluateRequest, PolicyEvaluateResult, PolicyEvaluator } from "./types.js";
@@ -20,7 +22,8 @@ import type { PolicyEvaluateRequest, PolicyEvaluateResult, PolicyEvaluator } fro
  *   `ERR_PRISM_OPA_CREDENTIAL_UNAVAILABLE` and never carries a header value.
  * - Default input carries only redacted actor refs (tenant/account/user/
  *   principal/sponsor/scopes + action + resource) — never prompts, tool args,
- *   JWTs, or credentials. Hosts opt into bounded context via `mapInput`;
+ *   JWTs, or credentials. Hosts opt into the effects, listed arguments, and
+ *   identity groups with `input`, or build the document with `mapInput`;
  *   top-level payload-like keys are rejected (`ERR_PRISM_POLICY_PAYLOAD`).
  * - Timeout/transport/parse/bounds/version/mapping failures fail closed:
  *   `onFailure: "deny"` (default) returns a deny result (recorded by
@@ -101,6 +104,20 @@ function defaultOpaMapInput(request: PolicyEvaluateRequest): OpaDecisionDocument
   });
 }
 
+/** The default document plus the facts `input` lists. An unset or inapplicable fact adds no key. */
+function mapInputWith(options: PolicyInputOptions): (request: PolicyEvaluateRequest) => OpaDecisionDocument {
+  for (const pointer of options.arguments ?? []) {
+    const problem = pointerProblem(pointer);
+    if (problem) throw new PolicyError(`input.arguments entry ${problem}`, "ERR_PRISM_POLICY_VALIDATION");
+  }
+  const read = createPolicyInputReader(options);
+  return (request) => {
+    const base = defaultOpaMapInput(request);
+    const { groups, ...facts } = read(request);
+    return { ...base, ...(groups ? { identity: { ...(base.identity as object), groups } } : {}), ...facts };
+  };
+}
+
 function mappingError(message: string): PolicyError {
   return new PolicyError(message, "ERR_PRISM_OPA_DECISION_MAPPING");
 }
@@ -144,6 +161,11 @@ export interface OpaPolicyEvaluatorOptions {
   readonly policyVersion: string;
   /** Bounded input builder; default is `defaultOpaMapInput` (redacted refs only). */
   readonly mapInput?: (request: PolicyEvaluateRequest) => OpaDecisionDocument | Promise<OpaDecisionDocument>;
+  /**
+   * Adds call facts to the default document: top-level `effects` and `arguments` (tool calls only), and
+   * `identity.groups`. The one way `arguments` may be sent. Cannot be combined with `mapInput`.
+   */
+  readonly input?: PolicyInputOptions;
   /** Decision mapper; default is `defaultOpaMapDecision`. */
   readonly mapDecision?: (decision: unknown) => PolicyEvaluateResult | Promise<PolicyEvaluateResult>;
   /** Applied to mapped reason/evidenceRefs before the result leaves the adapter. */
@@ -278,7 +300,7 @@ async function readBoundedBody(response: Response, maxBytes: number): Promise<st
     if (done) break;
     total += value.byteLength;
     if (total > maxBytes) {
-      await reader.cancel().catch(() => undefined);
+      await reader.cancel().catch(ignore("the oversized response is rejected below; cancelling the body is cleanup"));
       throw new PolicyError(`OPA response exceeds ${maxBytes} bytes`, "ERR_PRISM_OPA_RESPONSE_BOUNDS");
     }
     out += decoder.decode(value, { stream: true });
@@ -369,7 +391,10 @@ export function createOpaPolicyEvaluator(options: OpaPolicyEvaluatorOptions): Po
       ? createDecisionCache(cacheMaxEntries, cacheSetting("cacheMaxAgeMs", options.cacheMaxAgeMs, DEFAULT_CACHE_MAX_AGE_MS))
       : undefined;
   const onFailure = options.onFailure ?? "deny";
-  const mapInput = options.mapInput ?? defaultOpaMapInput;
+  if (options.input && options.mapInput) {
+    throw new PolicyError("input and mapInput cannot be combined", "ERR_PRISM_POLICY_VALIDATION");
+  }
+  const mapInput = options.input ? mapInputWith(options.input) : (options.mapInput ?? defaultOpaMapInput);
   const mapDecision = options.mapDecision ?? defaultOpaMapDecision;
   // A loopback endpoint the host names in `ssrf` (a sidecar) is reached over plaintext and must
   // resolve to loopback; `callOpa` has already checked the URL against that allow-list.
@@ -403,7 +428,8 @@ export function createOpaPolicyEvaluator(options: OpaPolicyEvaluatorOptions): Po
         if (typeof doc !== "object" || doc === null) {
           throw new PolicyError("mapInput must return an object", "ERR_PRISM_POLICY_VALIDATION");
         }
-        assertNoUnrestrictedPayload(doc);
+        // `input` builds its own document and holds only listed arguments; a host-built one is checked.
+        if (!options.input) assertNoUnrestrictedPayload(doc);
         // Before the headers resolve: a fresh hit costs no credentials resolve and no request.
         key = cache ? cacheKey(doc) : undefined;
         const cached = key !== undefined ? cache?.get(key) : undefined;

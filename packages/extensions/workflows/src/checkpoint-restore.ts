@@ -129,7 +129,7 @@ function truncateUtf8Bytes(text: string, maxBytes: number): string {
 }
 
 /** Redacted, byte-bounded operator hint; hook arguments are never copied into it. */
-function compensationReason(error: unknown, redactor: SecretRedactor | undefined): string {
+export function compensationReason(error: unknown, redactor: SecretRedactor | undefined): string {
   const message = error instanceof Error ? error.message : String(error);
   return truncateUtf8Bytes(redactor ? redactor.redact(message) : message, MAX_COMPENSATION_REASON_BYTES);
 }

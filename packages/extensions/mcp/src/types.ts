@@ -229,19 +229,31 @@ export interface ConnectMcpCapabilitiesOptions extends ConnectMcpToolsOptions {
   /** Maximum multi-round-trip (MRTR) fulfilment rounds per operation when a modern server answers `input_required`. Default 10. */
   readonly maxMrtrRounds?: number;
   readonly maxCapabilityBytes?: number;
-  /** Pages one `resources/list` or `prompts/list` may take. Default 20. */
+  /** Pages one `resources/list`, `resources/templates/list` or `prompts/list` may take. Default 20. */
   readonly maxCapabilityPages?: number;
-  /** Items one `resources/list` or `prompts/list` may return in all. Default 500. */
+  /** Items one of those lists may return in all. Default 500. */
   readonly maxCapabilityItems?: number;
 }
 
+/** Options of one resource or prompt request. */
+export interface McpCapabilityRequestOptions {
+  /** Ends the wait. A listing other callers share keeps going for them. */
+  readonly signal?: AbortSignal;
+}
+
+/**
+ * Resources and prompts beside the tools. The three lists are kept for `listCacheTtlMs`, and dropped by the
+ * server's list-changed notification or `refresh()`. Each request is bounded by `callTimeoutMs`.
+ */
 export interface McpCapabilityBridge extends McpToolBridge {
   readonly serverVersion?: Readonly<{ name: string; version: string }>;
   readonly serverCapabilities: Readonly<Record<string, unknown>>;
-  listResources(): Promise<readonly unknown[]>;
-  readResource(uri: string): Promise<unknown>;
-  listPrompts(): Promise<readonly unknown[]>;
-  getPrompt(name: string, args?: Readonly<Record<string, string>>): Promise<unknown>;
+  listResources(options?: McpCapabilityRequestOptions): Promise<readonly unknown[]>;
+  /** The server's `resources/templates/list`; empty when the server does not implement it. */
+  listResourceTemplates(options?: McpCapabilityRequestOptions): Promise<readonly unknown[]>;
+  readResource(uri: string, options?: McpCapabilityRequestOptions): Promise<unknown>;
+  listPrompts(options?: McpCapabilityRequestOptions): Promise<readonly unknown[]>;
+  getPrompt(name: string, args?: Readonly<Record<string, string>>, options?: McpCapabilityRequestOptions): Promise<unknown>;
 }
 
 export interface McpToolBridge {
@@ -253,6 +265,11 @@ export interface McpToolBridge {
   /** Present only when `mcpApps: true` negotiated the MCP Apps extension. */
   readonly apps?: McpAppsBridge;
   readonly isClosed?: boolean;
+  /**
+   * `sha256:<hex>` over each listed tool's definition, by remote name, from the last listing. The same definition
+   * gives the same digest after a restart, whatever order the server writes its schema keys in.
+   */
+  readonly toolDigests?: ReadonlyMap<string, string>;
   refresh(): Promise<void>;
   close(): Promise<void>;
 }

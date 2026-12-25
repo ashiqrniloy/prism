@@ -324,9 +324,7 @@ console.log(JSON.stringify({ ok, exhausted }));
       try {
         const baseMs = Date.now() - 30 * 86_400_000;
         const db = new Database(filename);
-        const insert = db.prepare(
-          "INSERT INTO prism_sessions (id, tenant_id, created_at, updated_at) VALUES (?, 't1', ?, ?)",
-        );
+        const insert = db.prepare("INSERT INTO prism_sessions (id, tenant_id, created_at, updated_at) VALUES (?, 't1', ?, ?)");
         for (let i = 0; i < 5; i++) {
           const ts = new Date(baseMs + i * 1_000).toISOString();
           insert.run(`held-${i}`, ts, ts);
@@ -392,9 +390,7 @@ console.log(JSON.stringify({ ok, exhausted }));
       try {
         const baseMs = Date.now() - 20 * 86_400_000;
         const db = new Database(filename);
-        const insert = db.prepare(
-          "INSERT INTO prism_sessions (id, tenant_id, created_at, updated_at) VALUES (?, 't1', ?, ?)",
-        );
+        const insert = db.prepare("INSERT INTO prism_sessions (id, tenant_id, created_at, updated_at) VALUES (?, 't1', ?, ?)");
         // Seven sessions, with an intentional updated_at tie between s-2 and s-3 to exercise the id tie-breaker.
         const fixtures: [string, number][] = [
           ["s-1", 1000],
@@ -453,7 +449,6 @@ console.log(JSON.stringify({ ok, exhausted }));
         const cases: [string, Record<string, unknown>][] = [
           ["maxEntriesPerSession", { maxEntriesPerSession: 100 }],
           ["maxTotalBytes", { maxTotalBytes: 1e9 }],
-          ["archiveStore", { archiveStore: "s3://bucket" }],
           ["appliedKinds", { appliedKinds: ["message"] }],
         ];
         for (const [field, extra] of cases) {
@@ -465,6 +460,10 @@ console.log(JSON.stringify({ ok, exhausted }));
               error.message.includes(field),
           );
         }
+        await assert.rejects(
+          () => store.lifecycle.applyRetention({ tenantId: "t1", policy: { ...base, archiveStore: "s3://bucket" } }),
+          (error: unknown) => error instanceof PersistenceLifecycleError && error.code === "ERR_PRISM_LIFECYCLE_ARCHIVE_UNKNOWN",
+        );
         // Must refuse before reading or deleting anything (even after the DB handle is closed).
         assert.equal((await store.querySessions({ tenantId: "t1" })).items.length, 1);
         store.close();

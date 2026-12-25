@@ -190,6 +190,7 @@ export function preparePolicyDecision(input: AppendPolicyDecisionInput, options:
     evidenceRefs,
     createdAt,
     ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
+    ...(input.enforced === false ? { enforced: false } : {}),
     ...ownership,
   });
   if (utf8Bytes(record) > limits.maxDecisionBytes) {
@@ -198,10 +199,7 @@ export function preparePolicyDecision(input: AppendPolicyDecisionInput, options:
   return record;
 }
 
-export function ownershipMatches(
-  query: OwnershipScope & { readonly scope?: PolicyDecisionQueryScope },
-  record: OwnershipScope,
-): boolean {
+export function ownershipMatches(query: OwnershipScope & { readonly scope?: PolicyDecisionQueryScope }, record: OwnershipScope): boolean {
   const ownership = requireOwnership(query, { scope: query.scope });
   if (query.scope === "tenant") {
     if (record.tenantId !== ownership.tenantId) return false;

@@ -1,6 +1,8 @@
 /** Plan 230 Tasks 4–5: the one-statement Postgres `append` and `appendMany`, and the owner-column updates they share. */
 import { type SessionEntry } from "@arnilo/prism";
 import { SESSION_LINK_COLUMN_NAMES } from "@arnilo/prism-extensions/store-codecs";
+import type { Pool } from "pg";
+import { inTransaction, transactionScope } from "./driver.js";
 
 /** A `pg` unique violation (`23505`) on the named constraint or index. */
 export function isUniqueViolation(error: unknown, constraint: string): boolean {
@@ -12,10 +14,50 @@ export function isUniqueViolation(error: unknown, constraint: string): boolean {
   );
 }
 
+/** The session row a first append creates: id, creation time, tenant, account, user. */
+type SessionSeed = readonly unknown[];
+
+/**
+ * Sends an insert that also creates or updates its session row, and answers its rows. Without row-level security it is
+ * one statement. With it, the policy of the child table looks for the session, and a statement does not see its own
+ * inserts, so the session row is inserted first, in the same transaction. `wrote` answers whether the insert did
+ * something; when it did not, the session row is rolled back too.
+ */
+export async function insertAfterSession<Row>(
+  pool: Pool,
+  sessions: string,
+  session: SessionSeed,
+  statement: string,
+  params: unknown[],
+  wrote: (rows: readonly Row[]) => boolean = () => true,
+): Promise<readonly Row[]> {
+  if (!transactionScope(pool)) return (await pool.query(statement, params)).rows as Row[];
+  let refused: readonly Row[] | undefined;
+  try {
+    return await inTransaction(pool, async (client) => {
+      await client.query(
+        `INSERT INTO ${sessions} (id, created_at, updated_at, tenant_id, account_id, user_id) VALUES ($1, $2, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING`,
+        [...session],
+      );
+      const rows = (await client.query(statement, params)).rows as Row[];
+      if (!wrote(rows)) {
+        refused = rows;
+        throw new Error("the insert wrote nothing");
+      }
+      return rows;
+    });
+  } catch (error) {
+    if (refused) return refused;
+    throw error;
+  }
+}
+
 export interface AppendStatementRow {
   readonly inserted: boolean;
   readonly parent_found: boolean;
   readonly key_found: boolean;
+  /** With `visibleParent` only: the entry has no parent, or one that the statement can see. */
+  readonly entry_parent_found?: boolean;
 }
 
 /** Default PostgreSQL primary-key constraint names (`<table>_pkey`); the append maps their violations. */
@@ -30,12 +72,25 @@ export const idempotencyPrimaryKey = "prism_session_append_idempotency_pkey";
  * statement. Foreign keys are checked at the end of the statement, after the session row exists.
  *
  * Parameters: $1-$15 entry columns, $16 linear, $17 now, $18 expected parent (or null), $19 idempotency
- * parent key, $20 idempotency key (or null), $21 links present, $22-$28 link columns, $29-$31 search fields,
+ * parent key, $20 idempotency key (or null), $21 links present, $22-$28 link columns, $29-$31 search fields (a
+ * NULL label writes no search row),
  * $32-$34 the entry's owner stamps (tenant, account, user; see {@link ownerColumnUpdates}).
+ *
+ * `visibleParent` is for row-level security, whose policies do not apply to a foreign key: it also refuses a parent that
+ * the tenant cannot see. A parent of another tenant would keep that tenant from deleting its session.
  */
-export function buildAppendStatement(sessions: string, entries: string, idempotency: string, searchTable: string): string {
+export function buildAppendStatement(
+  sessions: string,
+  entries: string,
+  idempotency: string,
+  searchTable: string,
+  visibleParent: boolean,
+): string {
   const linkParams = SESSION_LINK_COLUMN_NAMES.map((_, index) => `$${22 + index}::text`);
   const owner = ownerColumnUpdates(entries, "$2::text", (index) => `$${32 + index}::text`);
+  const entryParent = `($3::text IS NULL OR EXISTS (SELECT 1 FROM ${entries} WHERE id = $3::text))`;
+  const insertMarker = `CASE WHEN $6::text = 'suspended_run' THEN $5::text ELSE NULL END`;
+  const updateMarker = `CASE WHEN $6::text = 'suspended_run' THEN $5::text WHEN $6::text <> 'package_state' THEN NULL ELSE s.suspended_at END`;
   return `WITH
   parent AS (
     SELECT 1 FROM ${entries} WHERE $18::text IS NOT NULL AND id = $18::text AND session_id = $2::text LIMIT 1
@@ -46,17 +101,20 @@ export function buildAppendStatement(sessions: string, entries: string, idempote
   ),
   ok AS (
     SELECT 1 WHERE ($18::text IS NULL OR EXISTS (SELECT 1 FROM parent))
+      ${visibleParent ? `AND ${entryParent}` : ""}
       AND NOT EXISTS (SELECT 1 FROM prior_key)
       AND NOT EXISTS (SELECT 1 FROM ${entries} WHERE id = $1::text)
   ),
   session_row AS (
-    INSERT INTO ${sessions} AS s (id, created_at, updated_at, ${SESSION_LINK_COLUMN_NAMES.join(", ")}, ${OWNER_COLUMN_NAMES.join(", ")})
-    SELECT $2::text, $17::text, $17::text, ${linkParams.join(", ")}, ${owner.map(({ initial }) => initial).join(", ")} FROM ok
+    INSERT INTO ${sessions} AS s (id, created_at, updated_at, suspended_at, ${SESSION_LINK_COLUMN_NAMES.join(", ")}, ${OWNER_COLUMN_NAMES.join(", ")})
+    SELECT $2::text, $17::text, $17::text, ${insertMarker}, ${linkParams.join(", ")}, ${owner.map(({ initial }) => initial).join(", ")} FROM ok
     ON CONFLICT (id) DO UPDATE SET
       updated_at = CASE WHEN EXCLUDED.updated_at::timestamptz > s.updated_at::timestamptz THEN EXCLUDED.updated_at ELSE s.updated_at END,
+      suspended_at = ${updateMarker},
       ${owner.map(({ column, next }) => `${column} = ${next}`).join(",\n      ")},
       ${SESSION_LINK_COLUMN_NAMES.map((column) => `${column} = CASE WHEN $21::boolean THEN EXCLUDED.${column} ELSE s.${column} END`).join(",\n      ")}
     WHERE EXCLUDED.updated_at::timestamptz > s.updated_at::timestamptz OR $21::boolean
+      OR (${updateMarker}) IS DISTINCT FROM s.suspended_at
       ${owner.map(({ column, next }) => `OR (${next}) IS DISTINCT FROM s.${column}`).join("\n      ")}
     RETURNING s.id
   ),
@@ -72,7 +130,7 @@ export function buildAppendStatement(sessions: string, entries: string, idempote
   ),
   search AS (
     INSERT INTO ${searchTable} (entry_id, session_id, label, summary, body)
-    SELECT entry.id, $2::text, $29::text, $30::text, $31::text FROM entry
+    SELECT entry.id, $2::text, $29::text, $30::text, $31::text FROM entry WHERE $29::text IS NOT NULL
     ON CONFLICT (entry_id) DO UPDATE SET label = EXCLUDED.label, summary = EXCLUDED.summary, body = EXCLUDED.body
     RETURNING entry_id
   ),
@@ -83,7 +141,7 @@ export function buildAppendStatement(sessions: string, entries: string, idempote
   )
 SELECT EXISTS (SELECT 1 FROM entry) AS inserted,
   EXISTS (SELECT 1 FROM parent) AS parent_found,
-  EXISTS (SELECT 1 FROM prior_key) AS key_found`;
+  EXISTS (SELECT 1 FROM prior_key) AS key_found${visibleParent ? `,\n  ${entryParent} AS entry_parent_found` : ""}`;
 }
 
 export interface AppendManyStatementRow {
@@ -119,7 +177,7 @@ export const APPEND_MANY_COLUMNS = [
  * parent outside the batch is in the session and no batch id is taken; every write selects from it. Rows are
  * inserted in batch order, so `seq` follows branch order. Copies are not linear.
  *
- * Parameters: $1-$17 column arrays ({@link APPEND_MANY_COLUMNS}), $18 session id, $19 now, $20 external parent
+ * Parameters: $1-$17 column arrays ({@link APPEND_MANY_COLUMNS}; a NULL search label writes no search row), $18 session id, $19 now, $20 external parent
  * ids, $21 links present, $22-$28 link columns, $29-$31 the batch's common owner stamps, $32-$34 whether the
  * batch agrees on each key ({@link commonOwner}).
  */
@@ -132,6 +190,8 @@ export function buildAppendManyStatement(sessions: string, entries: string, sear
     (index) => `$${29 + index}::text`,
     (index) => `$${32 + index}::boolean`,
   );
+  const insertMarker = `(SELECT CASE WHEN m.kind = 'suspended_run' THEN m.timestamp ELSE NULL END FROM marker m)`;
+  const updateMarker = `CASE WHEN EXISTS (SELECT 1 FROM marker) THEN (SELECT CASE WHEN m.kind = 'suspended_run' THEN m.timestamp ELSE NULL END FROM marker m) ELSE s.suspended_at END`;
   return `WITH
   input AS (
     SELECT * FROM unnest(${arrays.join(", ")}) WITH ORDINALITY AS t(${APPEND_MANY_COLUMNS.join(", ")}, ord)
@@ -147,14 +207,19 @@ export function buildAppendManyStatement(sessions: string, entries: string, sear
   ok AS (
     SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM missing_parent) AND NOT EXISTS (SELECT 1 FROM taken)
   ),
+  marker AS (
+    SELECT kind, timestamp FROM input WHERE kind <> 'package_state' ORDER BY ord DESC LIMIT 1
+  ),
   session_row AS (
-    INSERT INTO ${sessions} AS s (id, created_at, updated_at, ${SESSION_LINK_COLUMN_NAMES.join(", ")}, ${OWNER_COLUMN_NAMES.join(", ")})
-    SELECT $18::text, $19::text, $19::text, ${linkParams.join(", ")}, ${owner.map(({ initial }) => initial).join(", ")} FROM ok
+    INSERT INTO ${sessions} AS s (id, created_at, updated_at, suspended_at, ${SESSION_LINK_COLUMN_NAMES.join(", ")}, ${OWNER_COLUMN_NAMES.join(", ")})
+    SELECT $18::text, $19::text, $19::text, ${insertMarker}, ${linkParams.join(", ")}, ${owner.map(({ initial }) => initial).join(", ")} FROM ok
     ON CONFLICT (id) DO UPDATE SET
       updated_at = CASE WHEN EXCLUDED.updated_at::timestamptz > s.updated_at::timestamptz THEN EXCLUDED.updated_at ELSE s.updated_at END,
+      suspended_at = ${updateMarker},
       ${owner.map(({ column, next }) => `${column} = ${next}`).join(",\n      ")},
       ${SESSION_LINK_COLUMN_NAMES.map((column) => `${column} = CASE WHEN $21::boolean THEN EXCLUDED.${column} ELSE s.${column} END`).join(",\n      ")}
     WHERE EXCLUDED.updated_at::timestamptz > s.updated_at::timestamptz OR $21::boolean
+      OR (${updateMarker}) IS DISTINCT FROM s.suspended_at
       ${owner.map(({ column, next }) => `OR (${next}) IS DISTINCT FROM s.${column}`).join("\n      ")}
     RETURNING s.id
   ),
@@ -172,6 +237,7 @@ export function buildAppendManyStatement(sessions: string, entries: string, sear
   search AS (
     INSERT INTO ${searchTable} (entry_id, session_id, label, summary, body)
     SELECT i.id, $18::text, i.search_label, i.search_summary, i.search_body FROM input i JOIN entry ON entry.id = i.id
+    WHERE i.search_label IS NOT NULL
     ON CONFLICT (entry_id) DO UPDATE SET label = EXCLUDED.label, summary = EXCLUDED.summary, body = EXCLUDED.body
     RETURNING entry_id
   )

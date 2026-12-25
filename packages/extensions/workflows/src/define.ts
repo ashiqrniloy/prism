@@ -1,6 +1,16 @@
 import { WorkflowDefinitionError } from "./errors.js";
 import { DEFAULT_MAX_NODES, validateWorkflowLimit, validateWorkflowLimits } from "./limits.js";
-import type { WorkflowDefinition, WorkflowLimits, WorkflowNodeDefinition, WorkflowNodeKind } from "./types.js";
+import { assertSpeculate } from "./nodes.js";
+import type {
+  FanOutNodeDefinition,
+  HumanGateNodeDefinition,
+  WorkflowDefinition,
+  WorkflowLimits,
+  WorkflowNodeDefinition,
+  WorkflowNodeKind,
+} from "./types.js";
+
+const COMPENSABLE_KINDS: ReadonlySet<string> = new Set<WorkflowNodeKind>(["agent", "function", "workflow", "fan_out", "speculate", "loop"]);
 
 /** Node kinds the 0.13 engine executes. `tool` was retired with `toolNode` (Phase 16). */
 const WORKFLOW_NODE_KINDS: ReadonlySet<string> = new Set<WorkflowNodeKind>([
@@ -8,6 +18,7 @@ const WORKFLOW_NODE_KINDS: ReadonlySet<string> = new Set<WorkflowNodeKind>([
   "function",
   "conditional",
   "fan_out",
+  "speculate",
   "join",
   "workflow",
   "loop",
@@ -25,6 +36,7 @@ export interface DefineWorkflowInput {
   readonly state?: WorkflowDefinition["state"];
   readonly metadata?: Readonly<Record<string, unknown>>;
   readonly execution?: "supersteps";
+  readonly migrations?: WorkflowDefinition["migrations"];
 }
 
 export function defineWorkflow(input: DefineWorkflowInput): WorkflowDefinition {
@@ -34,6 +46,7 @@ export function defineWorkflow(input: DefineWorkflowInput): WorkflowDefinition {
   if (!revision) throw new WorkflowDefinitionError("Workflow revision is required");
 
   validateWorkflowLimits(input.limits);
+  validateMigrations(input.migrations, revision);
   const nodeIds = Object.keys(input.nodes);
   if (nodeIds.length === 0) throw new WorkflowDefinitionError("Workflow must declare at least one node");
 
@@ -86,6 +99,7 @@ export function defineWorkflow(input: DefineWorkflowInput): WorkflowDefinition {
         validateWorkflowLimit(`Node "${nodeId}" maxIterations`, node.maxIterations);
       }
     }
+    if (node.kind === "human_gate") validateHumanDeadline(nodeId, node, edges);
     if (node.kind === "conditional") {
       for (const target of [...(node.then ?? []), ...(node.else ?? [])]) {
         if (!nodeSet.has(target)) {
@@ -119,6 +133,9 @@ export function defineWorkflow(input: DefineWorkflowInput): WorkflowDefinition {
     if (node.kind === "fan_out" && node.maxFanOut !== undefined) {
       validateWorkflowLimit(`Node "${nodeId}" maxFanOut`, node.maxFanOut);
     }
+    if (node.kind === "fan_out") validateFanOutPolicy(nodeId, node);
+    if (node.kind === "speculate") assertSpeculate(`Node "${nodeId}"`, node);
+    validateCompensate(nodeId, node, input.limits);
     if (node.kind === "loop") {
       if (node.maxIterations === undefined) {
         throw new WorkflowDefinitionError(`Loop node "${nodeId}" maxIterations is required`);
@@ -158,6 +175,7 @@ export function defineWorkflow(input: DefineWorkflowInput): WorkflowDefinition {
       : undefined,
     metadata: input.metadata ? Object.freeze({ ...input.metadata }) : undefined,
     ...(execution ? { execution } : {}),
+    ...(input.migrations ? { migrations: Object.freeze({ ...input.migrations }) } : {}),
   });
 }
 
@@ -221,4 +239,52 @@ export function buildGraph(workflow: WorkflowDefinition): {
     predecessors.set(id, list);
   }
   return { successors, predecessors, indegree };
+}
+
+function validateFanOutPolicy(nodeId: string, node: FanOutNodeDefinition): void {
+  if (node.settle !== undefined && node.settle !== "failFast" && node.settle !== "all") {
+    throw new WorkflowDefinitionError(`Node "${nodeId}" settle must be "failFast" or "all"`);
+  }
+  if (node.itemRetries !== undefined && (!Number.isSafeInteger(node.itemRetries) || node.itemRetries < 0)) {
+    throw new WorkflowDefinitionError(`Node "${nodeId}" itemRetries must be a non-negative safe integer`);
+  }
+  if (node.checkpointItems !== undefined && typeof node.checkpointItems !== "boolean") {
+    throw new WorkflowDefinitionError(`Node "${nodeId}" checkpointItems must be a boolean`);
+  }
+}
+
+function validateCompensate(nodeId: string, node: WorkflowNodeDefinition, limits: WorkflowLimits | undefined): void {
+  const own: unknown = (node as { compensate?: unknown }).compensate;
+  const body: unknown = node.kind === "loop" ? node.body?.compensate : undefined;
+  if (own === undefined && body === undefined) return;
+  if (!COMPENSABLE_KINDS.has(node.kind))
+    throw new WorkflowDefinitionError(`Node "${nodeId}" of kind "${node.kind}" cannot have compensate()`);
+  if (node.kind === "loop" && node.body && own !== undefined) {
+    throw new WorkflowDefinitionError(`Loop node "${nodeId}" has a body: set compensate() on the body`);
+  }
+  if (typeof (own ?? body) !== "function") throw new WorkflowDefinitionError(`Node "${nodeId}" compensate must be a function`);
+  if (limits?.maxIterationRecords !== undefined) {
+    throw new WorkflowDefinitionError(`Node "${nodeId}" compensate() needs every output, so limits.maxIterationRecords cannot be set`);
+  }
+}
+
+function validateHumanDeadline(nodeId: string, node: HumanGateNodeDefinition, edges: readonly (readonly [string, string])[]): void {
+  const { onTimeout } = node;
+  if (onTimeout === undefined) return;
+  if (node.timeoutMs === undefined) throw new WorkflowDefinitionError(`Gate node "${nodeId}" onTimeout requires timeoutMs`);
+  if (onTimeout === "fail" || onTimeout === "pass") return;
+  if (typeof onTimeout !== "object" || onTimeout === null || typeof onTimeout.route !== "string") {
+    throw new WorkflowDefinitionError(`Gate node "${nodeId}" onTimeout must be "fail", "pass", or { route }`);
+  }
+  if (!edges.some(([from, to]) => from === nodeId && to === onTimeout.route)) {
+    throw new WorkflowDefinitionError(`Gate node "${nodeId}" onTimeout route "${onTimeout.route}" is not a declared successor`);
+  }
+}
+
+function validateMigrations(migrations: WorkflowDefinition["migrations"], revision: string): void {
+  for (const [from, migrate] of Object.entries(migrations ?? {})) {
+    if (!from || from !== from.trim()) throw new WorkflowDefinitionError(`Migration revision "${from}" is empty or has outer spaces`);
+    if (from === revision) throw new WorkflowDefinitionError(`Migration from "${from}" is the current revision`);
+    if (typeof migrate !== "function") throw new WorkflowDefinitionError(`Migration from "${from}" must be a function`);
+  }
 }

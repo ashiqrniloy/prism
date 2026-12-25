@@ -8,10 +8,13 @@ import {
 } from "@arnilo/prism";
 import {
   EvaluationStoreError,
+  encodeRow,
   evaluationQuery,
   experimentReportQuery,
+  heldError,
   rowToRunFeedbackRecord as mapFeedbackRow,
   type PageSql,
+  plainRow,
   postgresDialect,
   prepareEvaluationRecord,
   prepareExperimentReportRecord,
@@ -19,25 +22,29 @@ import {
   RunFeedbackError,
   requireRunFeedbackOwnership,
   runFeedbackDeleteSql,
+  runFeedbackHeldSql,
   runFeedbackQuery,
   runFeedbackRunSql,
 } from "@arnilo/prism-extensions/store-codecs";
+import { lockPostgresHolds } from "./hold-lock.js";
 import { qualifyTable } from "./identifiers.js";
 import type { PostgresPersistence } from "./persistence.js";
-import { readPageOn } from "./queries.js";
+import { readContentPageOn, readPageOn } from "./queries.js";
 import { type PostgresStoreContext } from "./store-context.js";
 
 /** Evaluations, experiment reports and run feedback. */
 export type PostgresEvaluationStores = Pick<PostgresPersistence, "evaluations" | "experiments" | "feedback">;
 
 export function createPostgresEvaluationStores(ctx: PostgresStoreContext): PostgresEvaluationStores {
-  const { pool, schema, tables, maxPageSize, options } = ctx;
+  const { pool, schema, tables, maxPageSize, options, codec } = ctx;
   const feedbackTable = tables.feedback;
   const readPage = <T>(page: PageSql, mapRow: (row: Record<string, unknown>) => T) => readPageOn(ctx.driver, page, mapRow);
 
   const evaluations: EvaluationStore = {
     async append(input) {
       const record = prepareEvaluationRecord(input, { redactor: options.evaluationRedactor });
+      const plain = { id: record.id, tenant_id: record.tenantId ?? null, record: JSON.stringify(record) };
+      const row = codec ? await encodeRow(codec, "prism_evaluations", plain) : plain;
       await pool.query(
         `INSERT INTO ${qualifyTable(schema, "prism_evaluations")} (id, tenant_id, account_id, user_id, scorer_id, session_id, run_id, experiment_id, dataset_id, item_id, status, created_at, record) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
         [
@@ -53,13 +60,13 @@ export function createPostgresEvaluationStores(ctx: PostgresStoreContext): Postg
           record.itemId ?? null,
           record.status,
           new Date(record.createdAt).toISOString(),
-          JSON.stringify(record),
+          row.record,
         ],
       );
     },
     async query(query: EvaluationQuery = {}) {
       query.signal?.throwIfAborted();
-      return await readPage(evaluationQuery(postgresDialect, tables, query), (row) =>
+      return await readContentPageOn(ctx, "prism_evaluations", evaluationQuery(postgresDialect, tables, query), (row) =>
         prepareEvaluationRecord(JSON.parse(String(row.record))),
       );
     },
@@ -114,6 +121,7 @@ export function createPostgresEvaluationStores(ctx: PostgresStoreContext): Postg
             ? {
                 runId: String(row.id),
                 sessionId: String(row.session_id),
+                ...(row.trace_id === null || row.trace_id === undefined ? {} : { traceId: String(row.trace_id) }),
                 tenantId: String(row.tenant_id),
                 accountId: row.account_id === null ? undefined : String(row.account_id),
                 userId: row.user_id === null ? undefined : String(row.user_id),
@@ -121,6 +129,13 @@ export function createPostgresEvaluationStores(ctx: PostgresStoreContext): Postg
             : false;
         },
       });
+      const plain = {
+        id: record.id,
+        tenant_id: record.tenantId ?? null,
+        comment: record.comment ?? null,
+        metadata: record.metadata === undefined ? null : JSON.stringify(record.metadata),
+      };
+      const content = codec ? await encodeRow(codec, "prism_run_feedback", plain) : plainRow("prism_run_feedback", plain);
       await pool.query(
         `INSERT INTO ${feedbackTable} (
           id, run_id, session_id, trace_id, rating, comment, tags, scorer_ids, evaluation_ids,
@@ -132,7 +147,7 @@ export function createPostgresEvaluationStores(ctx: PostgresStoreContext): Postg
           record.sessionId,
           record.traceId ?? null,
           record.rating ?? null,
-          record.comment ?? null,
+          content.comment,
           JSON.stringify(record.tags),
           JSON.stringify(record.scorerIds),
           JSON.stringify(record.evaluationIds),
@@ -141,7 +156,7 @@ export function createPostgresEvaluationStores(ctx: PostgresStoreContext): Postg
           record.tenantId,
           record.accountId ?? null,
           record.userId ?? null,
-          record.metadata === undefined ? null : JSON.stringify(record.metadata),
+          content.metadata,
         ],
       );
       return record;
@@ -149,18 +164,18 @@ export function createPostgresEvaluationStores(ctx: PostgresStoreContext): Postg
     async query(query: RunFeedbackQuery) {
       requireRunFeedbackOwnership(query);
       query.signal?.throwIfAborted();
-      return readPage(runFeedbackQuery(postgresDialect, tables, query, maxPageSize), mapFeedbackRow);
+      return readContentPageOn(ctx, "prism_run_feedback", runFeedbackQuery(postgresDialect, tables, query, maxPageSize), mapFeedbackRow);
     },
     async delete(input) {
       input.signal?.throwIfAborted();
       const ownership = requireRunFeedbackOwnership(input);
-      const result = await pool.query(runFeedbackDeleteSql(postgresDialect, tables), [
-        input.id,
-        ownership.tenantId,
-        ownership.accountId ?? null,
-        ownership.userId ?? null,
-      ]);
-      return Boolean(result.rowCount);
+      const params = [input.id, ownership.tenantId, ownership.accountId ?? null, ownership.userId ?? null];
+      return ctx.driver.transaction(async (tx) => {
+        await lockPostgresHolds(tx, schema, "shared");
+        if ((await tx.run(runFeedbackDeleteSql(postgresDialect, tables), params)).changes > 0) return true;
+        if (await tx.get(runFeedbackHeldSql(postgresDialect, tables), params)) throw heldError("feedback", input.id);
+        return false;
+      });
     },
   };
 

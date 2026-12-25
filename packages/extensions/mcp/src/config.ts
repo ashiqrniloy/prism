@@ -7,7 +7,53 @@ export interface McpHeaderSecretRef {
 
 export type McpEnvValue = string | { readonly ref: string };
 
-export interface McpStdioServerConfig {
+/** Which of a server's tools the agent is offered, by remote name. `*` matches any run of characters. */
+export interface McpToolLists {
+  /** Only these tools are offered. An empty list offers none; absent means every tool. */
+  readonly allow?: readonly string[];
+  /** Never offered; wins over `allow`. */
+  readonly deny?: readonly string[];
+}
+
+/** Which of a server's resources the model may list and read, by absolute URI prefix. */
+export interface McpResourceLists {
+  /** Only these. A prefix ends at a path segment: `file:///docs` does not cover `file:///docs-old`. An empty list allows none. */
+  readonly allow?: readonly string[];
+  /** Never these, whatever follows the prefix; wins over `allow`. */
+  readonly deny?: readonly string[];
+}
+
+/**
+ * Settings of one server, whatever its transport. A project manifest never sets `tools`, `pins`, `pinMode` or
+ * `resources` lists.
+ */
+export interface McpServerPolicy {
+  readonly tools?: McpToolLists;
+  /** Remote tool name to `sha256:<hex>`, as `mcp:pins` prints it. A pinned tool whose definition differs is not offered. */
+  readonly pins?: Readonly<Record<string, string>>;
+  /** `"listed"` (default) checks the pinned tools; `"strict"` also withholds every tool without a pin. */
+  readonly pinMode?: "listed" | "strict";
+  /** The `registry.allow` entry this server claims to be. It must also match that entry's remote or package. */
+  readonly registryName?: string;
+  /** Lets the model list and read this server's resources (default `false`). An object turns it on within its lists. */
+  readonly resources?: boolean | McpResourceLists;
+  /** Registers each of the server's prompts as the command `mcp:<id>:<prompt>` (default `false`). */
+  readonly prompts?: boolean;
+}
+
+/**
+ * The per-server fields the trust fingerprint covers. They are also the ones a project manifest may not set, except
+ * that it may ask for `resources: true`.
+ */
+export const HOST_OWNED_SERVER_FIELDS = ["tools", "pins", "pinMode", "resources"] as const;
+
+/** The server's resource lists, or `undefined` when the model gets no resources from it. */
+export function resourceListsOf(server: McpServerPolicy): McpResourceLists | undefined {
+  if (server.resources === true) return {};
+  return server.resources || undefined;
+}
+
+export interface McpStdioServerConfig extends McpServerPolicy {
   readonly id: string;
   readonly transport: "stdio";
   readonly command: string;
@@ -37,7 +83,7 @@ export interface McpOAuthConfig {
   readonly callback?: "listen" | "paste";
 }
 
-export interface McpHttpServerConfig {
+export interface McpHttpServerConfig extends McpServerPolicy {
   readonly id: string;
   readonly transport: "http" | "streamable-http" | "sse";
   readonly url: string;
@@ -53,7 +99,7 @@ export interface McpHttpServerConfig {
   readonly enabled?: boolean;
 }
 
-export interface McpRawServerConfig {
+export interface McpRawServerConfig extends McpServerPolicy {
   readonly id: string;
   readonly transport: "raw";
   readonly allow?: string | readonly string[];
@@ -74,10 +120,52 @@ export interface McpReconnectConfig {
   readonly maxDelayMs?: number;
 }
 
+/** One HTTP endpoint of a registry entry (`remotes[]` in `server.json`). */
+export interface McpRegistryRemote {
+  readonly type: "streamable-http" | "sse";
+  readonly url: string;
+}
+
+/** An exact command line. This is a Prism field, not part of `server.json`. */
+export interface McpRegistryRuntime {
+  readonly command: string;
+  readonly args?: readonly string[];
+}
+
+/** One package of a registry entry (`packages[]` in `server.json`), and the command line it approves. */
+export interface McpRegistryPackage {
+  readonly registryType: "npm" | "pypi" | "oci";
+  /** The package name; for `oci`, the image with its tag or digest. */
+  readonly identifier: string;
+  /** An exact version. Required for `npm` and `pypi` without `runtime`; not allowed for `oci`. */
+  readonly version?: string;
+  /** Replaces the derived command line. */
+  readonly runtime?: McpRegistryRuntime;
+  /** The only `env` keys a matching server may set. */
+  readonly environmentVariables?: readonly { readonly name: string }[];
+}
+
+/** An approved server: a subset of one MCP Registry `server.json` record. */
+export interface McpRegistryEntry {
+  readonly name: string;
+  readonly version?: string;
+  readonly remotes?: readonly McpRegistryRemote[];
+  readonly packages?: readonly McpRegistryPackage[];
+}
+
+/** The organisation's approved servers. */
+export interface McpRegistryConfig {
+  readonly allow: readonly McpRegistryEntry[];
+}
+
 export interface McpPackageConfig {
   readonly servers?: readonly McpServerConfig[];
   readonly allow?: string | readonly string[];
   readonly trusted?: readonly string[];
+  /** With this set, only a server that matches an entry connects. Host or code scope only. */
+  readonly registry?: McpRegistryConfig;
+  /** `"enforce"` (default) disables a server outside `registry`; `"warn"` connects it with a note. Host or code scope only. */
+  readonly registryMode?: "enforce" | "warn";
   /** Bounds connect and the first `tools/list` only (default 15 000). */
   readonly connectTimeoutMs?: number;
   /** Bounds one tool call without progress (default 60 000); each progress notification resets it. */
@@ -103,6 +191,8 @@ export interface McpPackageLimits {
   readonly maxJsonDepth?: number;
   readonly maxJsonProperties?: number;
   readonly maxResultBytes?: number;
+  /** Items one list of resources, resource templates or prompts may hold, and prompt commands per server (default 500). */
+  readonly maxCapabilityItems?: number;
   readonly listCacheTtlMs?: number;
 }
 
@@ -149,6 +239,64 @@ const envValueSchema: JsonSchema = {
   ],
 };
 
+const stringListSchema: JsonSchema = { type: "array", items: { type: "string", minLength: 1 } };
+
+/** `tools` and `resources` share the shape. */
+const allowDenySchema: JsonSchema = {
+  type: "object",
+  properties: { allow: stringListSchema, deny: stringListSchema },
+  additionalProperties: false,
+};
+
+const REGISTRY_NAME_PATTERN = "^[a-zA-Z0-9.-]+/[a-zA-Z0-9._-]+$";
+
+const registryEntrySchema: JsonSchema = {
+  type: "object",
+  properties: {
+    name: { type: "string", pattern: REGISTRY_NAME_PATTERN },
+    version: { type: "string", minLength: 1 },
+    remotes: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { type: { enum: ["streamable-http", "sse"] }, url: { type: "string", minLength: 1 } },
+        required: ["type", "url"],
+        additionalProperties: false,
+      },
+    },
+    packages: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          registryType: { enum: ["npm", "pypi", "oci"] },
+          identifier: { type: "string", minLength: 1 },
+          version: { type: "string", minLength: 1 },
+          runtime: {
+            type: "object",
+            properties: { command: { type: "string", minLength: 1 }, args: { type: "array", items: { type: "string" } } },
+            required: ["command"],
+            additionalProperties: false,
+          },
+          environmentVariables: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: { name: { type: "string", minLength: 1 } },
+              required: ["name"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["registryType", "identifier"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["name"],
+  additionalProperties: false,
+};
+
 const serverSchema: JsonSchema = {
   type: "object",
   properties: {
@@ -171,6 +319,12 @@ const serverSchema: JsonSchema = {
     maxCallTimeMs: timeoutSchema,
     readOnly: { type: "boolean" },
     enabled: { type: "boolean" },
+    tools: allowDenySchema,
+    pins: { type: "object", additionalProperties: { type: "string", pattern: "^sha256:[a-f0-9]{64}$" } },
+    pinMode: { enum: ["listed", "strict"] },
+    registryName: { type: "string", pattern: REGISTRY_NAME_PATTERN },
+    resources: { oneOf: [{ type: "boolean" }, allowDenySchema] },
+    prompts: { type: "boolean" },
   },
   required: ["id", "transport"],
   additionalProperties: false,
@@ -186,6 +340,16 @@ export const mcpConfigSchema: JsonSchema = {
       "x-prism-authority": true,
     },
     trusted: { type: "array", items: { type: "string" }, examples: [[]], "x-prism-authority": true },
+    registry: {
+      type: "object",
+      properties: { allow: { type: "array", items: registryEntrySchema } },
+      required: ["allow"],
+      additionalProperties: false,
+      examples: [{ allow: [] }],
+      "x-prism-authority": true,
+    },
+    // Its own key, not `registry.mode`: object layers merge, so a user file could turn a host's registry into a warning.
+    registryMode: { enum: ["enforce", "warn"], examples: ["enforce"], "x-prism-authority": true },
     connectTimeoutMs: timeoutSchema,
     callTimeoutMs: timeoutSchema,
     maxCallTimeMs: timeoutSchema,
@@ -212,6 +376,7 @@ export const mcpConfigSchema: JsonSchema = {
           "maxJsonDepth",
           "maxJsonProperties",
           "maxResultBytes",
+          "maxCapabilityItems",
           "listCacheTtlMs",
         ].map((key) => [key, { type: "integer", minimum: 1 }]),
       ),

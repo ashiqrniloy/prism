@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { createRequire } from "node:module";
 import { assertAdapterSchemaMatchesModel, createPersistenceSchemaModel } from "@arnilo/prism-extensions/store-codecs";
+// Loaded before a test replaces `pg.Pool`: the module copies its exports at the first import, for every later test file.
+import "pg";
 import type { Pool } from "pg";
 import {
   ADAPTER_INDEX_NAMES,
@@ -24,6 +26,13 @@ import {
   buildMigration014Ddl,
   buildMigration015Ddl,
   buildMigration016Ddl,
+  buildMigration019Ddl,
+  buildMigration020Ddl,
+  buildMigration021Ddl,
+  buildMigration022Ddl,
+  buildMigration023Ddl,
+  buildMigration024Ddl,
+  buildMigration025Ddl,
 } from "../ddl.js";
 import { MIGRATION_LOCK_NAMESPACE, quoteIdentifier, schemaAdvisoryLockKey, validateIdentifier } from "../identifiers.js";
 import { createPostgresPersistence } from "../persistence.js";
@@ -71,7 +80,14 @@ describe("postgres ddl", () => {
       buildMigration013Ddl("prism") +
       buildMigration014Ddl("prism") +
       buildMigration015Ddl("prism") +
-      buildMigration016Ddl("prism");
+      buildMigration016Ddl("prism") +
+      buildMigration019Ddl("prism") +
+      buildMigration020Ddl("prism") +
+      buildMigration021Ddl("prism") +
+      buildMigration022Ddl("prism") +
+      buildMigration023Ddl("prism") +
+      buildMigration024Ddl("prism") +
+      buildMigration025Ddl("prism");
     for (const table of ADAPTER_TABLE_NAMES) {
       assert.match(ddl, new RegExp(`CREATE TABLE IF NOT EXISTS "prism"."${table}"`, "m"));
     }
@@ -121,7 +137,12 @@ describe("postgres pool error listener (plan 246 Task 5)", () => {
   it("failed_migration_ends_the_owned_pool", async () => {
     const realPool = pg.Pool;
     const pool = new FakePool();
-    pg.Pool = function () { return pool; };
+    pg.Pool = class {
+      constructor() {
+        // biome-ignore lint/correctness/noConstructorReturn: the fake replaces pg.Pool, so `new pg.Pool()` must yield it.
+        return pool;
+      }
+    };
     try {
       await assert.rejects(createPostgresPersistence({ connectionString: "postgres://localhost/test" }), /migration connection failed/);
       assert.equal(pool.ends, 1);

@@ -1,4 +1,3 @@
-import { createRequire } from "node:module";
 import {
   type EvaluationStore,
   type ExperimentReportStore,
@@ -7,16 +6,26 @@ import {
   type ProductionPersistenceStore,
   type RunFeedbackStore,
   type RunLedger,
-  redactSecrets,
   resolveSessionQueryLimits,
   type SessionListQuery,
   type SessionStore,
   type SessionSummary,
 } from "@arnilo/prism";
-import { DEFAULT_MAX_STORE_PAGE_SIZE, storePageLimit, storeTables } from "@arnilo/prism-extensions/store-codecs";
+import type { ChainedPolicyDecisionStore } from "@arnilo/prism-extensions/governance";
+import {
+  createStoreCallCounter,
+  DEFAULT_MAX_STORE_PAGE_SIZE,
+  PersistenceMigrationError,
+  resolveStoreEncryption,
+  type StoreMetrics,
+  storePageLimit,
+  storeTables,
+  type TenantDataKeys,
+} from "@arnilo/prism-extensions/store-codecs";
 import type { CheckpointStore, LeaseStore } from "@arnilo/prism-extensions/workflows";
-import type { Pool, PoolConfig } from "pg";
+import type { Pool } from "pg";
 import { createPostgresCheckpointStoreOnMigratedDb } from "./checkpoints.js";
+import { createPostgresDataKeys } from "./data-keys.js";
 import { createPostgresDriver } from "./driver.js";
 import { createPostgresEvaluationStores } from "./evaluations.js";
 import { createPostgresAgentEventSource, type PostgresAgentEventSource } from "./event-source.js";
@@ -24,26 +33,15 @@ import { qualifyTable } from "./identifiers.js";
 import { createPostgresLeaseStoreOnMigratedDb } from "./leases.js";
 import { createPostgresLedger } from "./ledger.js";
 import { createPostgresPersistenceLifecycle } from "./lifecycle.js";
-import { applyPostgresMigrations, assertPostgresSchemaReady, verifyMigrationIdempotency } from "./migrations.js";
+import { applyPostgresMigrations, assertPostgresMigrated, assertPostgresSchemaReady } from "./migrations.js";
+import { createPostgresPolicyDecisionStoreOnMigratedDb } from "./policy-decisions.js";
+import { assertPoolOptions, openOwnedPool } from "./pools.js";
 import { createPostgresQueries } from "./queries.js";
+import { assertAdminRole, assertRowLevelSecurity, PostgresRowLevelSecurityError } from "./rls.js";
 import { createPostgresSessionStore } from "./session-store.js";
-import type { PostgresStoreContext } from "./store-context.js";
+import { type PostgresStoreContext, postgresTables } from "./store-context.js";
+import { createTenantAccess } from "./tenant-pool.js";
 import { DEFAULT_POOL_MAX, DEFAULT_SCHEMA, type PostgresPersistenceOptions } from "./types.js";
-
-const require = createRequire(import.meta.url);
-
-function getPgPoolConstructor(): new (config?: PoolConfig) => Pool {
-  try {
-    const mod = require("pg");
-    return mod.Pool ?? (mod.default ? mod.default.Pool : undefined);
-  } catch (error) {
-    throw new Error(
-      "@arnilo/prism-extensions/store-postgres: dependency 'pg' is not installed. " +
-        "Install it (npm i pg) to use PostgreSQL persistence.",
-      { cause: error },
-    );
-  }
-}
 
 export interface PostgresPersistence extends SessionStore, RunLedger, ProductionPersistenceStore {
   readonly name: "postgres";
@@ -54,6 +52,10 @@ export interface PostgresPersistence extends SessionStore, RunLedger, Production
   readonly evaluations: EvaluationStore;
   readonly experiments: ExperimentReportStore;
   readonly lifecycle: import("@arnilo/prism-extensions/store-codecs").PersistenceLifecycleStore;
+  /** The governance ledger (`prism_policy_decisions`): one hash chain per tenant, safe for several processes. */
+  readonly policyDecisions: ChainedPolicyDecisionStore;
+  /** The data keys of the tenants: rotation, re-encryption and destruction. Only with `encryption: { kms }`. */
+  readonly dataKeys?: TenantDataKeys;
   readonly metadata: Readonly<{
     readonly kind: "postgres";
     readonly multiProcess: true;
@@ -72,44 +74,22 @@ export interface PostgresPersistence extends SessionStore, RunLedger, Production
     patch: Readonly<Record<string, unknown>>,
     options?: { readonly onlyIfMissing?: readonly string[] },
   ): Promise<{ readonly version: number } | undefined>;
+  /**
+   * This store for one tenant, whatever the current tenant of the host is: the store to give to one agent. Calls that
+   * cross tenants are refused. It shares the connections, so close only the store it came from. Only with
+   * `rowLevelSecurity`.
+   */
+  scoped?(input: { readonly tenantId: string }): PostgresTenantPersistence;
+  /** Pool sizes now, and the calls, errors and times of every method since the store was opened. Reads no database. */
+  metrics(): StoreMetrics;
   close(): Promise<void>;
 }
 
-/**
- * The owned pool's `error` listener: one `warn` with the error code and a message with the connection string and
- * password replaced. It does nothing else; `pg` removes the failed client and opens a new one on the next query.
- */
-export function poolErrorLogger(
-  options: Pick<PostgresPersistenceOptions, "connectionString" | "poolConfig" | "logger">,
-): (error: Error) => void {
-  const secrets: string[] = [];
-  const add = (value: unknown) => {
-    if (typeof value === "string" && value.length > 0) secrets.push(value);
-  };
-  add(options.connectionString);
-  add(options.poolConfig?.password);
-  if (options.connectionString) {
-    try {
-      const url = new URL(options.connectionString);
-      add(url.password);
-      add(decodeURIComponent(url.password));
-    } catch {
-      // Not a URL (key=value form): the whole string is still replaced.
-    }
-  }
-  return function onPostgresPoolError(error: Error): void {
-    // The kernel rule: longest secret first, short secrets only as whole tokens.
-    const message = redactSecrets(typeof error?.message === "string" ? error.message : String(error), secrets);
-    const code = (error as { code?: unknown } | undefined)?.code;
-    options.logger?.warn("store-postgres: an idle pool connection failed; pg replaces it", {
-      ...(typeof code === "string" ? { code } : {}),
-      message,
-    });
-  };
-}
+/** A {@link PostgresPersistence} that is bound to one tenant. */
+export type PostgresTenantPersistence = Omit<PostgresPersistence, "scoped" | "metrics" | "close">;
 
 /**
- * Plan 261 Task 16: the store is a composition of its modules over one pool: sessions (`session-store.ts`,
+ * Plan 261 Task 16: the store is a composition of its modules over one pool (and an optional read pool): sessions (`session-store.ts`,
  * `session-search.ts`, `append-statements.ts`), the run ledger (`ledger.ts`, `event-source.ts`), evaluations and
  * feedback (`evaluations.ts`), the `query*` pages (`queries.ts`), and the lease, checkpoint and lifecycle stores
  * shared with SQLite (`store-codecs`).
@@ -118,80 +98,120 @@ export async function createPostgresPersistence(options: PostgresPersistenceOpti
   const queryLimits = resolveSessionQueryLimits(options.queryLimits);
   const maxPageSize = options.maxPageSize ?? DEFAULT_MAX_STORE_PAGE_SIZE;
   storePageLimit(1, maxPageSize);
-  if (!options.pool && !options.connectionString) {
-    throw new Error("PostgresPersistenceOptions requires pool or connectionString");
-  }
+  const { keys, ...encryption } = resolveStoreEncryption(options.encryption);
+  assertPoolOptions(options);
   const schema = options.schema ?? DEFAULT_SCHEMA;
-  const ownsPool = !options.pool;
-  const pool =
-    options.pool ??
-    new (getPgPoolConstructor())({
-      connectionString: options.connectionString,
-      max: options.poolMax ?? DEFAULT_POOL_MAX,
-      ...options.poolConfig,
-    });
-  // An idle client that loses its backend emits `error` through the pool; with no listener the process crashes.
-  // `pg` drops the dead client itself, so an owned pool only logs. A caller's pool is the caller's to handle.
-  const onPoolError = ownsPool ? poolErrorLogger(options) : undefined;
-  if (onPoolError) {
-    pool.on("error", onPoolError);
-  } else if (pool.listenerCount("error") === 0) {
+  const { pool: basePool, close: closePool }: { pool: Pool; close?: () => Promise<void> } = options.pool
+    ? { pool: options.pool }
+    : openOwnedPool(options, options.connectionString);
+  const readOnly = options.readConnectionString === undefined ? undefined : openOwnedPool(options, options.readConnectionString);
+  const admin = options.adminConnectionString === undefined ? undefined : openOwnedPool(options, options.adminConnectionString);
+  const tenants = options.rowLevelSecurity && createTenantAccess(options.rowLevelSecurity.tenant, admin?.pool);
+  // The modules below know one pool. With row-level security it is the one that sets the tenant.
+  const pool = tenants?.pool(basePool) ?? basePool;
+  const readPool = readOnly ? (tenants?.pool(readOnly.pool) ?? readOnly.pool) : pool;
+  const tables = postgresTables(pool, schema);
+  // A caller's pool is the caller's to guard.
+  if (!closePool && basePool.listenerCount("error") === 0) {
     options.logger?.warn(
       "store-postgres: the caller-owned pool has no 'error' listener; an idle connection failure will crash the process",
       {},
     );
   }
 
-  async function closeOwnedPool(): Promise<void> {
-    if (!onPoolError) return;
-    pool.off("error", onPoolError);
-    await pool.end();
+  async function closeOwnedPools(): Promise<void> {
+    await Promise.all([closePool?.(), readOnly?.close(), admin?.close()]);
   }
 
+  const driver = createPostgresDriver(pool);
+  // Nothing reads the key table before the first encode or decode, so this can come before the migrations.
+  // Key destruction asks for the tenant of a hold, which only the table itself has.
+  const ownTables = storeTables((table) => qualifyTable(schema, table));
+  const dataKeys = keys && createPostgresDataKeys({ pool, driver, tables: ownTables, schema }, keys, encryption.search);
+  const content = dataKeys ? { ...encryption, codec: dataKeys.codec } : encryption;
   let eventSource: ReturnType<typeof createPostgresAgentEventSource>;
   try {
+    if (admin) await assertAdminRole(admin.pool);
     if (!options.skipMigrations) {
-      await applyPostgresMigrations(pool, schema);
-      await assertPostgresSchemaReady(pool, schema);
-      await verifyMigrationIdempotency(pool, schema);
+      if (tenants && !admin) await assertMigratedByAdmin(basePool, schema);
+      else await applyPostgresMigrations(admin?.pool ?? basePool, schema);
+      await assertPostgresSchemaReady(basePool, schema);
     }
+    if (tenants) await Promise.all([basePool, ...(readOnly ? [readOnly.pool] : [])].map((each) => assertRowLevelSecurity(each, schema)));
 
     eventSource = createPostgresAgentEventSource({
       pool,
       schema,
       limits: options.eventSource,
       cursorSecret: options.eventCursorSecret,
+      codec: content.codec,
     });
   } catch (error) {
-    await closeOwnedPool();
+    await closeOwnedPools();
     throw error;
   }
 
   const ctx: PostgresStoreContext = {
     pool,
-    driver: createPostgresDriver(pool),
+    driver,
+    readPool,
+    readDriver: readOnly ? createPostgresDriver(readPool) : driver,
     schema,
-    tables: storeTables((table) => qualifyTable(schema, table)),
+    tables,
     maxPageSize,
     queryLimits,
     options,
+    ...content,
   };
-  return {
+  // Closing the source ends the events of every tenant, so it stays in here.
+  const { close: closeEvents, appendLedger: _ledger, ...events } = eventSource;
+  const calls = createStoreCallCounter();
+  const store: PostgresTenantPersistence = {
     name: "postgres",
-    checkpoints: createPostgresCheckpointStoreOnMigratedDb(pool, schema, maxPageSize),
-    events: eventSource,
+    checkpoints: createPostgresCheckpointStoreOnMigratedDb(pool, schema, maxPageSize, content.codec),
+    events,
     leases: createPostgresLeaseStoreOnMigratedDb(pool, schema),
     ...createPostgresEvaluationStores(ctx),
-    lifecycle: createPostgresPersistenceLifecycle(pool, schema, maxPageSize),
+    lifecycle: createPostgresPersistenceLifecycle(pool, schema, maxPageSize, options.archives),
+    policyDecisions: createPostgresPolicyDecisionStoreOnMigratedDb(ctx.driver, schema),
+    ...(dataKeys && { dataKeys }),
     metadata: { kind: "postgres", multiProcess: true, driver: "pg", schema },
     ...createPostgresSessionStore(ctx),
     ...createPostgresLedger(ctx, eventSource),
     ...createPostgresQueries(ctx),
+  };
+  return {
+    ...calls.wrap(tenants?.guard(store) ?? store),
+    ...(tenants && { scoped: ({ tenantId }) => calls.wrap(tenants.scoped(store, tenantId)) }),
+    metrics: () => ({
+      pool: poolMetrics(basePool),
+      ...(readOnly && { readPool: poolMetrics(readOnly.pool) }),
+      queries: calls.read(),
+    }),
     async close(): Promise<void> {
-      await eventSource.close();
-      await closeOwnedPool();
+      await closeEvents();
+      dataKeys?.evict();
+      await closeOwnedPools();
     },
   };
+}
+
+/** Without an admin connection the store may not migrate: it opens only on a current schema. */
+async function assertMigratedByAdmin(pool: Pool, schema: string): Promise<void> {
+  try {
+    await assertPostgresMigrated(pool, schema);
+  } catch (error) {
+    // An unreachable database or a missing right is not an old schema.
+    if (!(error instanceof PersistenceMigrationError)) throw error;
+    throw new PostgresRowLevelSecurityError(
+      `the schema is not current and migrations need adminConnectionString (${error.message})`,
+      "ERR_PRISM_PERSISTENCE_RLS_ADMIN",
+    );
+  }
+}
+
+function poolMetrics(pool: Pool): StoreMetrics["pool"] {
+  return { total: pool.totalCount, idle: pool.idleCount, waiting: pool.waitingCount };
 }
 
 export async function reopenPostgresPersistence(options: PostgresPersistenceOptions): Promise<PostgresPersistence> {

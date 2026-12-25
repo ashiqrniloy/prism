@@ -1,11 +1,20 @@
 import type { PackageAPI } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
 import { connectMcpTools } from "./bridge.js";
-import type { McpHttpServerConfig, McpOAuthConfig, McpPackageConfig, McpServerConfig } from "./config.js";
+import { connectMcpCapabilities } from "./capabilities.js";
+import { type McpHttpServerConfig, type McpOAuthConfig, type McpPackageConfig, type McpServerConfig, resourceListsOf } from "./config.js";
 import { DEFAULT_CALL_TIMEOUT_MS, DEFAULT_MAX_CALL_TIME_MS } from "./constants.js";
+import type { McpPromptCommands } from "./prompt-commands.js";
 import { McpAuthRequiredError, type McpSignIn, McpSignInDeferred, type OAuthAttempt, oauthOf } from "./sign-in.js";
-import { currentServerTools, type InternalServerEntry, redactMcpError, toServerStatus } from "./status.js";
+import { currentServerTools, type InternalServerEntry, noteChangedPins, redactMcpError, toServerStatus } from "./status.js";
 import type { McpTrustResolution } from "./trust-resolution.js";
-import type { McpStreamableHttpTransport, McpToolBridge, McpTransportConfig } from "./types.js";
+import type {
+  ConnectMcpCapabilitiesOptions,
+  ConnectMcpToolsOptions,
+  McpStreamableHttpTransport,
+  McpToolBridge,
+  McpTransportConfig,
+} from "./types.js";
 
 const DEFAULT_CONNECT_TIMEOUT_MS = 15000;
 
@@ -46,16 +55,31 @@ export interface McpConnector {
   settled(): Promise<void>;
 }
 
+/** Resources and prompts need the capability bridge; a server without them keeps the tools-only one. */
+const needsCapabilities = (server: McpServerConfig): boolean => resourceListsOf(server) !== undefined || server.prompts === true;
+
+/** The package's limits on resources and prompts: the host's own when set, else the bridge's defaults. */
+function capabilityLimits(
+  limits: McpPackageConfig["limits"],
+): Pick<ConnectMcpCapabilitiesOptions, "maxCapabilityBytes" | "maxCapabilityPages" | "maxCapabilityItems"> {
+  return {
+    ...(limits?.maxResultBytes === undefined ? {} : { maxCapabilityBytes: limits.maxResultBytes }),
+    ...(limits?.maxListPages === undefined ? {} : { maxCapabilityPages: limits.maxListPages }),
+    ...(limits?.maxCapabilityItems === undefined ? {} : { maxCapabilityItems: limits.maxCapabilityItems }),
+  };
+}
+
 export function createConnector(deps: {
   readonly prism: PackageAPI<McpPackageConfig>;
   readonly trust: McpTrustResolution;
   readonly signIn: McpSignIn;
+  readonly prompts: McpPromptCommands;
   /** Aborted on dispose: ends every background sign-in. */
   readonly disposal: AbortSignal;
   /** A bridge this entry holds reported a drop. */
   readonly onConnectionLost: (entry: InternalServerEntry, error: unknown) => void;
 }): McpConnector {
-  const { prism, trust, signIn, disposal, onConnectionLost } = deps;
+  const { prism, trust, signIn, prompts, disposal, onConnectionLost } = deps;
   const config = prism.config;
   /** Sign-ins started during setup, per server; aborted by dispose or by `mcp:login`. */
   const backgroundSignIns = new Map<InternalServerEntry, { readonly abort: AbortController; readonly done: Promise<void> }>();
@@ -73,7 +97,14 @@ export function createConnector(deps: {
     entry.connectedNames = names;
     entry.error = undefined;
     entry.reason = undefined;
+    noteChangedPins(entry, (message) => prism.status.note("warn", message));
     prism.events.emit("mcp.status", toServerStatus(entry));
+  };
+
+  /** The server's prompts, listed within one connect timeout of their own. */
+  const registerPrompts = (entry: InternalServerEntry, outer?: AbortSignal): Promise<void> => {
+    const timeout = AbortSignal.timeout(mcpServerTimeouts(config, entry.config).connectTimeoutMs);
+    return prompts.register(entry, AbortSignal.any([timeout, disposal, ...(outer ? [outer] : [])]));
   };
 
   /** `retrying`: a reconnect attempt failed and another follows, so a plain connect error is not reported yet. */
@@ -111,7 +142,7 @@ export function createConnector(deps: {
     const signal = outer ? AbortSignal.any([controller.signal, outer]) : controller.signal;
     let bridge: McpToolBridge | undefined;
     try {
-      bridge = await connectMcpTools({
+      const options: ConnectMcpToolsOptions = {
         serverId: entry.config.id,
         transport,
         namePrefix: entry.config.namePrefix,
@@ -127,8 +158,12 @@ export function createConnector(deps: {
             "warn",
             `MCP server "${entry.config.id}" changed tool definitions after listing: ${names.join(", ")}; calls through the old definitions are refused`,
           );
+          noteChangedPins(entry, (message) => prism.status.note("warn", message));
         },
-      });
+      };
+      bridge = needsCapabilities(entry.config)
+        ? await connectMcpCapabilities({ ...options, ...capabilityLimits(config.limits) })
+        : await connectMcpTools(options);
     } finally {
       clearTimeout(timer);
     }
@@ -186,11 +221,12 @@ export function createConnector(deps: {
       try {
         const bridge = await finishSignIn(entry, auth, base, deferred.attempt, options.signal, signal);
         if (signal.aborted) {
-          await bridge.close().catch(() => undefined);
+          await bridge.close().catch(ignore("the sign-in was aborted; the unused bridge may already be closed"));
           return;
         }
         entry.signingIn = false;
         markConnected(entry, bridge, options.reconnect === true);
+        await registerPrompts(entry, signal);
       } catch (failure) {
         entry.signingIn = false;
         if (!disposal.aborted) markFailed(entry, failure);
@@ -212,6 +248,7 @@ export function createConnector(deps: {
         ? await connectWithOAuth(entry, oauth, transportConfig, options)
         : await connectOnce(entry, transportConfig, options.signal);
       markConnected(entry, bridge, options.reconnect === true);
+      await registerPrompts(entry, options.signal);
     } catch (error) {
       if (!(error instanceof McpSignInDeferred) || !isOAuth) {
         markFailed(entry, error, options.retrying === true);

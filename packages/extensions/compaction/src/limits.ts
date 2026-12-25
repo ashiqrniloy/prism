@@ -11,16 +11,3 @@ export function validateCompactionLimit(name: string, value: number): number {
   }
   return value;
 }
-
-export function truncateUtf8(text: string, maxBytes: number): string {
-  if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
-  let low = 0;
-  let high = text.length;
-  while (low < high) {
-    const middle = Math.ceil((low + high) / 2);
-    if (Buffer.byteLength(text.slice(0, middle), "utf8") <= maxBytes) low = middle;
-    else high = middle - 1;
-  }
-  if (low > 0 && /[\uD800-\uDBFF]/.test(text[low - 1]!)) low -= 1;
-  return text.slice(0, low);
-}

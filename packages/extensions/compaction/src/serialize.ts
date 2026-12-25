@@ -53,7 +53,16 @@ function serializeBlock(role: Message["role"], block: ContentBlock, caps: BlockC
     return `[Assistant tool call delta]\n${block.name ?? "tool"} ${truncate(block.argumentsText ?? "", caps.text)}`;
   if (block.type === "tool_result")
     return `[Tool result]\n${block.name}: ${truncate(JSON.stringify(block.error ?? block.result ?? null), caps.toolResult)}`;
-  return role === "user" ? "[User image]" : "[Image]";
+  if (block.type === "server_tool") {
+    const input = block.input ? ` ${truncate(JSON.stringify(block.input), caps.text)}` : "";
+    const result = block.result === undefined ? "" : `: ${truncate(JSON.stringify(block.result), caps.toolResult)}`;
+    return `[Server tool]\n${block.name} ${block.status}${input}${result}`;
+  }
+  const media = role === "user" ? "[User image]" : "[Image]";
+  if (block.type === "image" || block.type === "audio" || block.type === "file" || block.type === "document" || block.type === "video")
+    return media;
+  block satisfies never;
+  return media;
 }
 
 function label(role: Message["role"]): string {

@@ -1,4 +1,5 @@
 import { type ModelConfig, type ModelProvider, type ProviderRequest } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
 import { type AgentIdentity, assertIdentityActive } from "@arnilo/prism-extensions/governance";
 import { ModelRouterError } from "./errors.js";
 import { DEFAULT_CIRCUIT_COOLDOWN_MS, DEFAULT_CIRCUIT_FAILURE_THRESHOLD, resolveModelRouterLimits } from "./limits.js";
@@ -362,7 +363,7 @@ export function createModelRouter(options: CreateModelRouterOptions): ModelRoute
         windowMs: budgetWindowMs,
         now: now(),
       }),
-    ).catch(() => undefined);
+    ).catch(ignore("ttl expiry is the fail-closed backstop for a failed budget release"));
   }
 
   async function emit(diagnostics: ModelRouterDiagnostics): Promise<ModelRouterDiagnostics> {

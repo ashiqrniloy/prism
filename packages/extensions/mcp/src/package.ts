@@ -4,14 +4,18 @@ import {
   createMcpCloseCommand,
   createMcpLoginCommand,
   createMcpLogoutCommand,
+  createMcpPinsCommand,
   createMcpReconnectCommand,
   createMcpStatusCommand,
 } from "./commands.js";
-import { type McpPackageConfig, mcpConfigSchema } from "./config.js";
+import { type McpPackageConfig, mcpConfigSchema, resourceListsOf } from "./config.js";
+import { assertRegistryConfig, assertResourceLists, assertServerAuthority } from "./config-checks.js";
 import { createConnector, mcpServerTimeouts } from "./connect.js";
+import { createPromptCommands } from "./prompt-commands.js";
 import { createReconnector } from "./reconnect.js";
+import { createResourceTools } from "./resources-tools.js";
 import { createSignIn, oauthOf } from "./sign-in.js";
-import { currentServerTools, type InternalServerEntry } from "./status.js";
+import { currentServerTools, type InternalServerEntry, noteChangedPins } from "./status.js";
 import { createTrustResolution } from "./trust-resolution.js";
 
 const PACKAGE_NAME = "@arnilo/prism-extensions/mcp";
@@ -32,6 +36,9 @@ export const mcpPackageDefinition = definePackage<McpPackageConfig>({
   setup: async (prism) => {
     const config = prism.config;
     const servers = config.servers ?? [];
+    assertRegistryConfig(prism, PACKAGE_NAME);
+    assertServerAuthority(prism, PACKAGE_NAME);
+    assertResourceLists(prism, PACKAGE_NAME);
 
     if (servers.length === 0) {
       return;
@@ -100,6 +107,7 @@ export const mcpPackageDefinition = definePackage<McpPackageConfig>({
       prism,
       trust,
       signIn,
+      prompts: createPromptCommands(prism),
       disposal: disposal.signal,
       // No bridge exists before the first connect below, so `reconnector` is always set when this runs.
       onConnectionLost: (entry, error) => reconnector.onConnectionLost(entry, error),
@@ -113,10 +121,21 @@ export const mcpPackageDefinition = definePackage<McpPackageConfig>({
 
     // One tool source per server: the kernel reads the server's current tools at each run start, so a
     // `tools/list_changed`, a reconnect, or a late sign-in reaches the next run, and a run keeps its set.
-    for (const entry of entries) prism.tools.source(() => currentServerTools(entry));
+    for (const entry of entries) {
+      prism.tools.source(() => {
+        noteChangedPins(entry, (message) => prism.status.note("warn", message));
+        return currentServerTools(entry);
+      });
+    }
+
+    // Registered whatever the servers' state: tools cannot be added after setup, and both look the server up when called.
+    if (entries.some((entry) => resourceListsOf(entry.config) !== undefined)) {
+      for (const tool of createResourceTools(entries)) prism.tools.register(tool);
+    }
 
     // Register package commands
     prism.commands.register(createMcpStatusCommand(entries, (data) => prism.events.emit("mcp.status", data)));
+    prism.commands.register(createMcpPinsCommand(entries));
     prism.commands.register(
       createMcpReconnectCommand(
         entries,

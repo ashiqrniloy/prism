@@ -10,7 +10,7 @@ import { isCheckpointFailure, persistCheckpoint } from "./checkpoint.js";
 import type { SchedulerState } from "./main.js";
 import { runNode } from "./node-execution.js";
 import { runSchedulerShell, type SchedulerShellContext } from "./shell.js";
-import { markRemaining, skipNode } from "./skip.js";
+import { cancelRemaining, markRemaining, skipNode } from "./skip.js";
 
 export async function executeSuperstepScheduler(state: SchedulerState, options: RunWorkflowOptions): Promise<WorkflowRunResult> {
   state.superstep ??= 0;
@@ -59,7 +59,7 @@ async function superstepWaves(shell: SchedulerShellContext): Promise<void> {
     }
 
     const currentStatus = state.status as WorkflowRunStatus;
-    if (currentStatus === "suspended" || currentStatus === "denied") break;
+    if (currentStatus === "suspended" || currentStatus === "denied" || currentStatus === "cancelled") break;
     if (options.signal?.aborted || currentStatus === "aborted") {
       state.status = "aborted";
       abortRemaining(state);
@@ -79,7 +79,9 @@ async function superstepWaves(shell: SchedulerShellContext): Promise<void> {
     await emitWaveFinished(shell, currentWave);
   }
 
-  if (options.signal?.aborted || state.status === "aborted") {
+  if (state.status === "cancelled") {
+    cancelRemaining(state);
+  } else if (state.status !== "denied" && (options.signal?.aborted || state.status === "aborted")) {
     state.status = "aborted";
     abortRemaining(state);
   } else if (shell.fatalError) {

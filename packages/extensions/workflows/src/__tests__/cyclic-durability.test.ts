@@ -374,7 +374,7 @@ describe("cyclic workflow durability and checkpoint schema v2 (Plan 130 Task 5)"
     assert.deepEqual(resumed.outputs.step2, { received: { v1Output: "hello" } });
   });
 
-  it("schemaVersion 3 fixture fails closed with WorkflowCheckpointError", async () => {
+  it("schemaVersion 4 fixture fails closed with WorkflowCheckpointError", async () => {
     const checkpoints = createMemoryWorkflowCheckpoints();
     const wf = defineWorkflow({
       id: "future-schema",
@@ -386,15 +386,15 @@ describe("cyclic workflow durability and checkpoint schema v2 (Plan 130 Task 5)"
     });
 
     const now = new Date().toISOString();
-    const v3Record: WorkflowCheckpointRecord = {
+    const v4Record: WorkflowCheckpointRecord = {
       workflowId: wf.id,
-      runId: "run-v3-test",
+      runId: "run-v4-test",
       version: 1,
       updatedAt: now,
       value: {
-        schemaVersion: 3,
+        schemaVersion: 4,
         workflowId: wf.id,
-        runId: "run-v3-test",
+        runId: "run-v4-test",
         definitionHash: hashWorkflowDefinition(wf),
         status: "suspended",
         readyNodeIds: [],
@@ -407,47 +407,47 @@ describe("cyclic workflow durability and checkpoint schema v2 (Plan 130 Task 5)"
       },
     };
 
-    // prepareCheckpointRecord fails closed on schemaVersion: 3
+    // prepareCheckpointRecord fails closed on schemaVersion: 4
     assert.throws(
       () => {
         prepareCheckpointRecord(
           {
             workflowId: wf.id,
-            runId: "run-v3-test",
+            runId: "run-v4-test",
             version: 1,
-            value: v3Record.value,
+            value: v4Record.value,
           },
           { maxCheckpointBytes: 1024 * 1024, maxNodeOutputBytes: 1024 * 1024 },
         );
       },
       (error: unknown) => {
         assert.ok(error instanceof WorkflowCheckpointError);
-        assert.match(error.message, /Unsupported checkpoint schemaVersion 3/);
+        assert.match(error.message, /Unsupported checkpoint schemaVersion 4/);
         return true;
       },
     );
 
-    // resumeWorkflow fails closed on schemaVersion: 3
+    // resumeWorkflow fails closed on schemaVersion: 4
     await checkpoints.save({
       workflowId: wf.id,
-      runId: "run-v3-test",
+      runId: "run-v4-test",
       version: 1,
       expectedVersion: 0,
-      value: { ...v3Record.value, schemaVersion: 2 }, // bypass adapter save to store record
+      value: { ...v4Record.value, schemaVersion: 2 }, // bypass adapter save to store record
     });
 
-    // Mutate underlying store to schemaVersion 3
-    const loaded = await checkpoints.load({ workflowId: wf.id, runId: "run-v3-test" });
+    // Mutate underlying store to schemaVersion 4
+    const loaded = await checkpoints.load({ workflowId: wf.id, runId: "run-v4-test" });
     assert.ok(loaded);
-    (loaded.value as { schemaVersion: number }).schemaVersion = 3;
+    (loaded.value as { schemaVersion: number }).schemaVersion = 4;
 
     await assert.rejects(
       async () => {
-        await resumeWorkflow(wf, { runId: "run-v3-test" }, { checkpoints, resume: { decision: "approve", expectedVersion: 1 } });
+        await resumeWorkflow(wf, { runId: "run-v4-test" }, { checkpoints, resume: { decision: "approve", expectedVersion: 1 } });
       },
       (error: unknown) => {
         assert.ok(error instanceof WorkflowCheckpointError);
-        assert.match(error.message, /Unsupported checkpoint schemaVersion 3/);
+        assert.match(error.message, /Unsupported checkpoint schemaVersion 4/);
         return true;
       },
     );

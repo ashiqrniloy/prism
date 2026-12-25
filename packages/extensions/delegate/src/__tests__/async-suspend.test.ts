@@ -14,7 +14,7 @@ import {
 import { providerPackage } from "@arnilo/prism/provider-kit";
 import delegate, { type DelegateService } from "../index.js";
 
-for (const scenario of ["through_service_delivers_answer", "isolated", "directly_keeps_old_behavior"]) {
+for (const scenario of ["through_service_delivers_answer", "isolated", "directly_keeps_old_behavior", "refused"]) {
   it(scenario === "isolated" ? "async_isolated_child_resume_settles_branch" : `async_child_resumed_${scenario}`, async () => {
     let service: DelegateService | undefined;
     let session: SessionContext | undefined;
@@ -32,8 +32,13 @@ for (const scenario of ["through_service_delivers_answer", "isolated", "directly
             delegationId ||= /dlg_\w+/.exec(text)?.[0] ?? "missing";
             yield providerToolCall(toolCallContent(`wait-${request.messages.length}`, "delegate_wait", { delegationId }));
           } else yield providerTextDelta(text);
-        } else if (last?.role === "user") yield providerToolCall(toolCallContent("edit", "edit", {}));
-        else yield providerTextDelta("child answer");
+        } else if (last?.role === "user") {
+          yield providerTextDelta("Let me edit.");
+          yield providerToolCall(toolCallContent("edit", "edit", {}));
+        } else if (scenario === "refused") {
+          yield providerDone(undefined, "refusal");
+          return;
+        } else yield providerTextDelta("child answer");
         yield providerDone();
       },
     };
@@ -126,7 +131,8 @@ for (const scenario of ["through_service_delivers_answer", "isolated", "directly
       assert.equal(outcome.status, "completed", outcome.error);
       assert.equal(outcome.delegationId, delegationId);
       const answer = await parent.run("wait");
-      assert.match(answer.text, /child answer/);
+      if (scenario === "refused") assert.doesNotMatch(answer.text, /Let me edit/);
+      else assert.match(answer.text, /child answer/);
       if (scenario === "isolated") {
         assert.match(answer.text, /merged abcd123/);
         assert.deepEqual(effects, ["edit", "merge /child into main", "dispose"]);

@@ -15,14 +15,22 @@ import {
   type SessionContext,
   type Usage,
 } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
 import { createActivityReporter } from "./activity.js";
 import { createAgentRegistry } from "./agents.js";
 import type { DelegateChildConfig, DelegateConfig } from "./config.js";
 import { DEFAULT_MAX_CONCURRENT, DEFAULT_MAX_DEPTH, DEFAULT_QUEUE_TIMEOUT_MS } from "./config.js";
 import { buildSeededContext, type ContextUsed, resolveChildContext } from "./context.js";
-import { type DelegationMerge, type IsolatedWorktree, type IsolationWorkspace, mergeMessage } from "./isolation.js";
+import {
+  type DelegationMerge,
+  type DelegationUnrecorded,
+  type IsolatedWorktree,
+  type IsolationWorkspace,
+  mergeMessage,
+} from "./isolation.js";
 import { type ResolvedDelegateCeilings, resolveChildLimits, resolveDelegateCeilings, resolveResultMaxChars } from "./limits.js";
 import { createSlotQueue } from "./queue.js";
+import { SCRATCHPAD_TOOL, type Scratchpads } from "./scratchpad.js";
 import { type DelegateStepInput, delegateStepData, MAX_DELEGATE_STEP_APPROVALS } from "./step.js";
 
 export const DELEGATE_PACKAGE = "@arnilo/prism-extensions/delegate";
@@ -165,18 +173,20 @@ async function settle(
   worktree: IsolatedWorktree,
   status: DelegationStatus,
 ): Promise<DelegationMerge> {
-  const record = async (): Promise<void> => {
+  const record = async (): Promise<{ unrecorded?: DelegationUnrecorded }> => {
     // A kept branch that has none of the child's work is useless, and a skipped child would lose its
-    // uncommitted edits with the worktree; record them on the branch first.
-    await workspace.commit?.(worktree.path, { message: mergeMessage(child, input) }).catch(() => undefined);
+    // uncommitted edits with the worktree; record them on the branch first. A failed record keeps the
+    // worktree, which then holds the only copy of the edits (plan 267 Task 6).
+    try {
+      await workspace.commit?.(worktree.path, { message: mergeMessage(child, input) });
+      return {};
+    } catch (error) {
+      return { unrecorded: { error: error instanceof Error ? error.message : String(error), worktree: worktree.path } };
+    }
   };
-  if (status !== "completed") {
-    await record();
-    return { status: "skipped", branch: worktree.branch };
-  }
+  if (status !== "completed") return { status: "skipped", branch: worktree.branch, ...(await record()) };
   if (worktree.parentBranch === "HEAD") {
-    await record();
-    return { status: "refused", reason: "the parent repository is on a detached HEAD", branch: worktree.branch };
+    return { status: "refused", reason: "the parent repository is on a detached HEAD", branch: worktree.branch, ...(await record()) };
   }
   const files = await workspace
     .diff?.(worktree.path)
@@ -190,11 +200,10 @@ async function settle(
     if (merged.status === "merged" && merged.commit !== undefined) {
       return { status: "merged", commit: merged.commit, files: files ?? [] };
     }
-    await record();
-    return { status: "conflict", files: merged.files ?? [], branch: worktree.branch };
+    return { status: "conflict", files: merged.files ?? [], branch: worktree.branch, ...(await record()) };
   } catch (error) {
-    await record();
-    return { status: "refused", reason: error instanceof Error ? error.message : String(error), branch: worktree.branch };
+    const reason = error instanceof Error ? error.message : String(error);
+    return { status: "refused", reason, branch: worktree.branch, ...(await record()) };
   }
 }
 
@@ -224,6 +233,7 @@ export function createDelegateRuntime(
   resolved?: Readonly<Record<string, DelegateChildConfig>>,
   ceilings: ResolvedDelegateCeilings = resolveDelegateCeilings(prism.config.ceilings),
   agents: ReturnType<typeof createAgentRegistry> = createAgentRegistry((message) => new DelegateError(message)),
+  scratchpads?: Pick<Scratchpads, "track">,
 ) {
   const config = prism.config;
   const children = resolved ?? config.children ?? {};
@@ -241,21 +251,20 @@ export function createDelegateRuntime(
   const allowListFor = (name: string, child: DelegateChildConfig, childDepth: number): readonly string[] => {
     const inherit = child.inherit ?? [];
     prism.packages.instances(inherit);
-    // This package is never inherited, so a child that may delegate again gets its tools here (Task 5).
-    const delegating =
-      childDepth < maxDepth
-        ? prism.tools
-            .list()
-            .filter((tool) => tool.package === DELEGATE_PACKAGE && (DELEGATE_TOOL_NAMES as readonly string[]).includes(tool.name))
-            .map((tool) => tool.name)
-        : [];
+    // This package is never inherited, so its own tools are added here: the scratchpad for every child, the delegate
+    // tools only for a child that may delegate again.
+    const granted: readonly string[] = childDepth < maxDepth ? [SCRATCHPAD_TOOL, ...DELEGATE_TOOL_NAMES] : [SCRATCHPAD_TOOL];
+    const packageTools = prism.tools
+      .list()
+      .filter((tool) => tool.package === DELEGATE_PACKAGE && granted.includes(tool.name))
+      .map((tool) => tool.name);
     const inherited = new Set(inherit);
     const own = prism.tools
       .list()
       .filter((tool) => inherited.has(tool.package))
       .map((tool) => tool.name);
     const only = child.tools?.only;
-    if (only === undefined) return [...own, ...delegating];
+    if (only === undefined) return [...own, ...packageTools];
     const available = new Set(own);
     const kept = only.filter((tool) => available.has(tool));
     const dropped = only.filter((tool) => !available.has(tool));
@@ -266,7 +275,7 @@ export function createDelegateRuntime(
         `Delegate child ${name} asks for tools its inherited packages do not register and they were dropped: ${dropped.join(", ")}.`,
       );
     }
-    return [...kept, ...delegating];
+    return [...kept, ...packageTools];
   };
   /**
    * The parent's skills the child gets. `inherit` keeps every skill whose `requiresTools` the child's allow-list holds
@@ -462,7 +471,7 @@ export function createDelegateRuntime(
         }
       }
     })()
-      .catch(() => undefined)
+      .catch(ignore("the activity watcher only counts turns; the child run reports its own failure"))
       .finally(() => activity?.end());
     return {
       get turns() {
@@ -521,7 +530,9 @@ export function createDelegateRuntime(
         });
       } else {
         merge = await serialized(() => settle(workspace, leg.name, leg.brief, worktree, status));
-        await worktree.dispose({ force: true }).catch(() => undefined);
+        if (merge.status === "merged" || merge.unrecorded === undefined) {
+          await worktree.dispose({ force: true }).catch(ignore("a merged or recorded worktree holds nothing the branch lacks"));
+        }
       }
     }
     await recordSuspended(
@@ -630,6 +641,8 @@ export function createDelegateRuntime(
         ? agentRunOptions(child, agent, input, controller.signal, kind)
         : childRunOptions(name, child, input, controller.signal, kind);
       const parent = { sessionId: input.parentSessionId, delegationId: id };
+      // No hook reported a parent that opened while the agent reloaded.
+      if (input.session) scratchpads?.track(input.session);
       if ("decisions" in input) {
         session = agent
           ? await agent.session({ id: input.childSessionId })
@@ -644,18 +657,25 @@ export function createDelegateRuntime(
       }
       watcher = watch(session, origin, child.report ?? "on-complete", input.parentSessionId);
       let end: ChildEnd;
+      let text = "";
       if ("decisions" in input) {
         end = { status: "failed", error: "The child's resume ended without a result" };
+        let answered = true;
         for await (const event of session.resume(input.decisions, options)) {
-          if (event.type === "run.completed")
+          // A refusal without text adds no message, so the last one in the session is not this leg's answer.
+          if (event.type === "turn.completed") answered = event.metadata.stopReason !== "refusal";
+          else if (event.type === "message.completed" && event.message.role === "assistant") answered = true;
+          else if (event.type === "run.completed")
             end = { status: event.status, runId: event.runId, ...(event.usage === undefined ? {} : { usage: event.usage }) };
           else if (event.type === "run.suspended")
             end = { status: "suspended", runId: event.runId, pending: event.interruption.pendingDecisions ?? [] };
           else if (event.type === "run.failed")
             end = { status: "failed", ...(event.runId === undefined ? {} : { runId: event.runId }), error: event.error.message };
         }
+        if (answered) text = finalAssistantMessage(await session.messages()).text;
       } else {
         const result = await session.run(input.input, options);
+        text = result.text;
         end = {
           status: result.status,
           runId: result.runId,
@@ -664,7 +684,7 @@ export function createDelegateRuntime(
           ...(result.error && { error: result.error.message }),
         };
       }
-      const text = end.status === "suspended" ? "" : finalAssistantMessage(await session.messages()).text;
+      if (end.status === "suspended") text = "";
       await session.close();
       await watcher.done;
       settled = true;
@@ -686,11 +706,14 @@ export function createDelegateRuntime(
       });
     } catch (error) {
       emit({ origin, phase: "error" });
-      if (!settled && !held && isolation) await isolation.worktree.dispose({ force: true }).catch(() => undefined);
+      if (!settled && !held && isolation)
+        await isolation.worktree
+          .dispose({ force: true })
+          .catch(ignore("the child already failed; its outcome carries that error, worktree cleanup is secondary"));
       return failedOutcome(id, name, controller, watcher?.turns ?? 0, error);
     } finally {
       slots.release();
-      await session?.close().catch(() => undefined);
+      await session?.close().catch(ignore("the child session may already be closed; its outcome is settled"));
     }
   };
 
@@ -762,8 +785,15 @@ export function createDelegateRuntime(
       if (held.parentSessionId !== event.sessionId) continue;
       heldWorktrees.delete(childSessionId);
       if (held.resumable) continue;
-      await serialized(() => settle(held.workspace, held.child, held.brief, held.worktree, "suspended")).catch(() => undefined);
-      await held.worktree.dispose({ force: true }).catch(() => undefined);
+      const settled = await serialized(() => settle(held.workspace, held.child, held.brief, held.worktree, "suspended"));
+      if (settled.status !== "merged" && settled.unrecorded !== undefined) {
+        prism.status.note(
+          "warn",
+          `Delegate child ${held.child}'s uncommitted edits could not be recorded on ${held.worktree.branch} (${settled.unrecorded.error}); its worktree ${held.worktree.path} was kept.`,
+        );
+        continue;
+      }
+      await held.worktree.dispose({ force: true }).catch(ignore("a recorded worktree holds nothing the branch lacks"));
     }
   });
 

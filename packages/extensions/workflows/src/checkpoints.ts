@@ -153,6 +153,8 @@ export function createWorkflowCheckpoints(options: GenericWorkflowCheckpointOpti
           signal: input.signal,
         });
       } catch (error) {
+        // A legal hold on the request keeps it: the run stays cancelled, and housekeeping goes on.
+        if ((error as { code?: unknown } | undefined)?.code === "ERR_PRISM_LIFECYCLE_HELD") return;
         throw asWorkflowCheckpointError(error);
       }
     },
@@ -227,12 +229,24 @@ export function redactCheckpointOutputs(
               ...(iteration.worktree === undefined ? {} : { worktree: redactValue(iteration.worktree, redactor) }),
             })),
           }),
+      ...(node.items === undefined
+        ? {}
+        : {
+            items: node.items.map((item) => ({
+              ...item,
+              ...(item.output === undefined ? {} : { output: redactValue(item.output, redactor) }),
+              ...(item.error === undefined ? {} : { error: redactValue(item.error, redactor) }),
+              ...(item.worktree === undefined ? {} : { worktree: redactValue(item.worktree, redactor) }),
+            })),
+          }),
     };
   }
   return {
     ...value,
     nodes,
     workflowInput: value.workflowInput === undefined ? value.workflowInput : redactValue(value.workflowInput, redactor),
+    ...(value.completions === undefined ? {} : { completions: redactValue(value.completions, redactor) }),
+    ...(value.compensation === undefined ? {} : { compensation: redactValue(value.compensation, redactor) }),
     redacted: true,
   };
 }

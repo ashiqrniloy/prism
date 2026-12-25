@@ -30,7 +30,7 @@ export interface GuardrailRuleContext {
 
 export interface GuardrailRule {
   readonly id: string;
-  /** Defaults to `tool_call`. A content stage takes a `pattern` or a `detector`, never `deny` or `argPath`. */
+  /** Defaults to `tool_call`. A content stage takes a `pattern`, a `detector`, or a `judge`, never `deny` or `argPath`. */
   readonly stage?: GuardrailRuleStage;
   /** Tool names this rule applies to (`tool_call` and `tool_result` only); omitted matches every tool. */
   readonly tool?: string | readonly string[];
@@ -45,7 +45,7 @@ export interface GuardrailRule {
    * declares only when a judge rule is configured; one model call per item, cached per run.
    */
   readonly judge?: GuardrailJudge;
-  /** Content stages only: built-in detector name(s), e.g. `email`, `payment-card`, `instruction-override`. */
+  /** Built-in detector name(s), on any stage, e.g. `email`, `payment-card`, `instruction-override`. */
   readonly detector?: string | readonly string[];
   /** Dot path(s) of arguments to test (e.g. `command`, `["from", "to"]`); omitted deep-scans argument strings. */
   readonly argPath?: string | readonly string[];
@@ -62,7 +62,7 @@ export interface GuardrailRule {
    * Defaults to `deny`. On `tool_call`: `tripwire` denies the call as `deny` does (the hook bus scopes a
    * `tool.call` deny to the call; the run goes on) and records the decision as `tripwire`, and `ask` suspends a
    * durable run before the call dispatches (the pending decision names this rule) and blocks the call
-   * in a run that cannot suspend; it requires `pattern` — an opaque predicate cannot raise an approval
+   * in a run that cannot suspend; it requires `pattern` or `detector`: an opaque predicate cannot raise an approval
    * (plan 104 Task 3). On a content stage: `deny` refuses the content (the run fails, a steer is
    * dropped, or a tool result becomes an error), `redact` replaces each match with
    * `[redacted:<rule id>]`, and `flag` only records the decision.

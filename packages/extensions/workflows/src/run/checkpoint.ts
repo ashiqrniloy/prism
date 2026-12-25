@@ -1,33 +1,45 @@
 /** checkpoint (0.2.5 plan 025 Task 1 split). Moved verbatim from run.ts; public surface unchanged behind the barrel. */
 import type { JsonObject, SecretRedactor } from "@arnilo/prism";
+import { ignore, utf8ByteLength } from "@arnilo/prism/util";
 import {
   arrayByteLength,
   attachPreparedCheckpoint,
+  type CachedItemPart,
   type CachedIterationPart,
   type CachedNodePart,
   type CheckpointParts,
   entryByteLength,
-  getAdapterMaxCheckpointBytes,
+  getAdapterLimits,
   measureEnvelopeBytes,
   objectByteLength,
   type SerializedPart,
   serializePart,
 } from "../checkpoint-core.js";
 import { WorkflowCheckpointError } from "../errors.js";
-import { DEFAULT_MAX_CHECKPOINT_BYTES, WORKFLOW_CHECKPOINT_SCHEMA_VERSION, WORKFLOW_LOOP_ITERATION_SCHEMA_VERSION } from "../limits.js";
+import {
+  DEFAULT_MAX_CHECKPOINT_BYTES,
+  DEFAULT_MAX_NODE_OUTPUT_BYTES,
+  WORKFLOW_CHECKPOINT_MAX_SCHEMA_VERSION,
+  WORKFLOW_CHECKPOINT_SCHEMA_VERSION,
+  WORKFLOW_LOOP_ITERATION_SCHEMA_VERSION,
+} from "../limits.js";
 import type {
   RunWorkflowOptions,
   WorkflowCheckpointRecord,
   WorkflowCheckpointValue,
+  WorkflowDefinition,
   WorkflowEventInput,
   WorkflowExecutionCheckpoint,
   WorkflowExecutionPendingActivation,
   WorkflowLoopIterationRecord,
   WorkflowNodeCheckpoint,
+  WorkflowNodeItemRecord,
   WorkflowRunResult,
   WorkflowSuspension,
 } from "../types.js";
-import { type MeasuredNodeOutput, measureJsonBytes, nowIso, redactValue, utf8ByteLength, workflowLoopIterationId } from "../util.js";
+import { type MeasuredNodeOutput, measureJsonBytes, nowIso, redactValue, workflowLoopIterationId } from "../util.js";
+import { checkCancel } from "./cancel.js";
+import { compensableOf, compensationReport, declaresCompensation, openCompensation } from "./compensation.js";
 import type { RuntimeNodeState, SchedulerState } from "./main.js";
 import { firstSuspension, readSuspensions, suspensionOwner, suspensionsRecord } from "./suspensions.js";
 
@@ -37,6 +49,7 @@ export function createCheckpointParts(redactor?: SecretRedactor): CheckpointPart
     outputs: new Map(),
     lastOutputs: new Map(),
     iterations: new Map(),
+    items: new Map(),
     history: new Map(),
     historyEntriesBytes: 0,
     nodes: new Map(),
@@ -144,7 +157,8 @@ function nodeMatchesCached(node: RuntimeNodeState, prev: CachedNodePart): boolea
     node.stateVersionBefore !== c.stateVersionBefore ||
     node.iteration !== c.iteration ||
     node.visitStart !== c.visitStart ||
-    node.lastOutput !== prev.sourceLastOutput
+    node.lastOutput !== prev.sourceLastOutput ||
+    node.items !== prev.sourceItems
   ) {
     return false;
   }
@@ -261,6 +275,45 @@ function syncNodeIterations(
   };
 }
 
+function serializeItemRecord(item: WorkflowNodeItemRecord, redactor: SecretRedactor | undefined): CachedItemPart {
+  const base: WorkflowNodeItemRecord = {
+    ...item,
+    ...(item.error === undefined ? {} : { error: redactValue(item.error, redactor) }),
+    ...(item.sessionId === undefined ? {} : { sessionId: redactValue(item.sessionId, redactor) }),
+    ...(item.worktree === undefined ? {} : { worktree: redactValue(item.worktree, redactor) }),
+  };
+  const outputPart = serializePart(redactValue(item.output, redactor));
+  if (!outputPart) return { source: item, record: base, bytes: measureJsonBytes(base), outputBytes: 0 };
+  return {
+    source: item,
+    record: { ...base, output: outputPart.value },
+    bytes: measureJsonBytes({ ...base, output: 0 }) + (outputPart.bytes - 1),
+    outputBytes: outputPart.bytes,
+  };
+}
+
+function syncNodeItems(
+  state: SchedulerState,
+  nodeId: string,
+  items: readonly WorkflowNodeItemRecord[] | undefined,
+  redactor: SecretRedactor | undefined,
+): { readonly records?: readonly WorkflowNodeItemRecord[]; readonly arrayBytes?: number; readonly maxOutputBytes: number } {
+  if (items === undefined) {
+    state.parts.items.delete(nodeId);
+    return { maxOutputBytes: 0 };
+  }
+  const bySource = new Map(state.parts.items.get(nodeId)?.map((part) => [part.source, part]));
+  const parts = items.map((item) => bySource.get(item) ?? serializeItemRecord(item, redactor));
+  state.parts.items.set(nodeId, parts);
+  let sumBytes = 0;
+  let maxOutputBytes = 0;
+  for (const part of parts) {
+    sumBytes += part.bytes;
+    maxOutputBytes = Math.max(maxOutputBytes, part.outputBytes);
+  }
+  return { records: parts.map((part) => part.record), arrayBytes: arrayByteLength(sumBytes, parts.length), maxOutputBytes };
+}
+
 function resolveNodeOutputPart(
   state: SchedulerState,
   nodeId: string,
@@ -337,6 +390,7 @@ export function syncNodeCheckpoint(
     resolvedLast.part,
     node.lastOutput,
   );
+  const syncedItems = syncNodeItems(state, nodeId, node.items, redactor);
 
   const checkpoint: WorkflowNodeCheckpoint = {
     nodeId,
@@ -353,12 +407,14 @@ export function syncNodeCheckpoint(
     ...(node.visitStart !== undefined ? { visitStart: node.visitStart } : {}),
     lastOutput: resolvedLast.value,
     iterations: syncedIterations.records,
+    ...(syncedItems.records ? { items: syncedItems.records } : {}),
   };
 
   let delta = 0;
   if (resolvedOutput.part) delta += resolvedOutput.part.bytes - 1;
   if (resolvedLast.part) delta += resolvedLast.part.bytes - 1;
   if (syncedIterations.arrayBytes !== undefined) delta += syncedIterations.arrayBytes - 1;
+  if (syncedItems.arrayBytes !== undefined) delta += syncedItems.arrayBytes - 1;
 
   const nodeSkeleton: Record<string, unknown> = {
     nodeId,
@@ -375,6 +431,7 @@ export function syncNodeCheckpoint(
     ...(node.visitStart !== undefined ? { visitStart: node.visitStart } : {}),
     lastOutput: resolvedLast.part ? 0 : undefined,
     iterations: syncedIterations.arrayBytes !== undefined ? 0 : undefined,
+    ...(syncedItems.records ? { items: 0 } : {}),
   };
   const bytes = measureJsonBytes(nodeSkeleton) + delta;
   const entryBytes = entryByteLength(nodeId, bytes);
@@ -394,6 +451,8 @@ export function syncNodeCheckpoint(
     iterationCount: iterLen,
     firstIterationRef: iterLen > 0 ? node.iterations![0] : undefined,
     lastIterationRef: iterLen > 0 ? node.iterations![iterLen - 1] : undefined,
+    sourceItems: node.items,
+    maxItemOutputBytes: syncedItems.maxOutputBytes,
   };
   state.parts.nodes.set(nodeId, nextCached);
   return nextCached;
@@ -408,7 +467,13 @@ function syncAllNodes(
   for (const [nodeId, node] of state.nodes) {
     const cached = syncNodeCheckpoint(state, nodeId, node, redactor);
     nodes[nodeId] = cached.checkpoint;
-    maxNodeOutputBytes = Math.max(maxNodeOutputBytes, cached.outputBytes, cached.lastOutputBytes, cached.maxIterationOutputBytes);
+    maxNodeOutputBytes = Math.max(
+      maxNodeOutputBytes,
+      cached.outputBytes,
+      cached.lastOutputBytes,
+      cached.maxIterationOutputBytes,
+      cached.maxItemOutputBytes,
+    );
   }
   return { nodes, maxNodeOutputBytes };
 }
@@ -477,7 +542,9 @@ export async function persistCheckpoint(
   options: RunWorkflowOptions,
   emit: (event: WorkflowEventInput) => Promise<void>,
 ): Promise<void> {
-  if (!options.checkpoints) return;
+  if (!options.checkpoints) return openCompensation(state, options);
+  await checkCancel(state, options);
+  openCompensation(state, options);
   try {
     await saveCheckpoint(state, options, emit);
   } catch (error) {
@@ -488,10 +555,24 @@ export async function persistCheckpoint(
 }
 
 export function resolveMaxCheckpointBytes(state: SchedulerState, options: RunWorkflowOptions): number {
-  const wfLimit = state.workflow.limits?.maxCheckpointBytes;
-  const adapterLimit = options.checkpoints ? getAdapterMaxCheckpointBytes(options.checkpoints) : undefined;
+  return resolveByteLimit("maxCheckpointBytes", DEFAULT_MAX_CHECKPOINT_BYTES, state, options);
+}
+
+export function resolveMaxNodeOutputBytes(state: SchedulerState, options: RunWorkflowOptions): number {
+  return resolveByteLimit("maxNodeOutputBytes", DEFAULT_MAX_NODE_OUTPUT_BYTES, state, options);
+}
+
+/** The lower of the workflow's limit and the checkpoint adapter's own. */
+function resolveByteLimit(
+  name: "maxCheckpointBytes" | "maxNodeOutputBytes",
+  fallback: number,
+  state: SchedulerState,
+  options: RunWorkflowOptions,
+): number {
+  const wfLimit = state.workflow.limits?.[name];
+  const adapterLimit = options.checkpoints ? getAdapterLimits(options.checkpoints)?.[name] : undefined;
   if (wfLimit !== undefined && adapterLimit !== undefined) return Math.min(wfLimit, adapterLimit);
-  return wfLimit ?? adapterLimit ?? DEFAULT_MAX_CHECKPOINT_BYTES;
+  return wfLimit ?? adapterLimit ?? fallback;
 }
 
 function measureCandidateIterationBytes(record: WorkflowLoopIterationRecord, outputPart?: SerializedPart): number {
@@ -654,14 +735,20 @@ export function projectCheckpointBytes(
   const currentStatePart = resolveCurrentStatePart(state, options.redactor);
   const stateHistoryBytes = objectByteLength(state.parts.historyEntriesBytes, state.parts.history.size);
   const execution = buildExecutionCheckpoint(state);
+  const node = state.workflow.nodes[nodeId];
+  const completions = [...state.completions];
+  if (compensableOf(node) && (isLoopStep || node?.kind !== "loop")) {
+    completions.push({ nodeId, iteration: extra?.loopIteration?.iteration ?? state.nodes.get(nodeId)?.iteration ?? 0 });
+  }
   const projectedResume =
     !isLoopStep && state.resume && suspensionOwner(state.workflow, state.resume.nodeId)?.nodeId === nodeId ? undefined : state.resume;
 
   const envelope: WorkflowCheckpointValue = {
-    schemaVersion: WORKFLOW_CHECKPOINT_SCHEMA_VERSION,
+    schemaVersion: checkpointSchemaVersion(state),
     workflowId: state.workflow.id,
     runId: state.runId,
     definitionHash: state.definitionHash,
+    revision: state.workflow.revision,
     status: state.status,
     readyNodeIds: [...new Set([...state.ready, ...[...state.nodes].filter(([, n]) => n.status === "ready").map(([id]) => id)])].sort(
       (a, b) => a.localeCompare(b),
@@ -681,9 +768,11 @@ export function projectCheckpointBytes(
     lineage: state.lineage,
     metadata: state.parts.metadataPart?.value,
     ...(execution ? { execution } : {}),
+    ...(completions.length > 0 ? { completions } : {}),
+    ...(state.compensation ? { compensation: state.compensation } : {}),
   };
 
-  return measureEnvelopeBytes(envelope, {
+  const bytes = measureEnvelopeBytes(envelope, {
     nodesBytes: projectedNodesBytes,
     stateHistoryBytes,
     stateBytes: currentStatePart.bytes,
@@ -691,16 +780,33 @@ export function projectCheckpointBytes(
     workflowInputBytes: state.parts.workflowInput?.bytes,
     metadataBytes: state.parts.metadataPart?.bytes,
   });
+  return bytes + compensationRoom(state, completions.length);
 }
 
-async function saveCheckpoint(
+/** Room for one completion's mark, with a short error. */
+const UNDO_MARK_BYTES = 80;
+/** Room for the compensation record, and as much again for the failure that ends the run. */
+const UNDO_RECORD_BYTES = 256;
+
+/** Bytes kept free so that a full checkpoint can still store the run's failure and that `count` completions were undone. */
+function compensationRoom(state: SchedulerState, count: number): number {
+  return declaresCompensation(state.workflow) ? 2 * UNDO_RECORD_BYTES + UNDO_MARK_BYTES * count : 0;
+}
+
+/** Whether the checkpoint as it stands leaves room to mark every step still to undo, and for the record if asked. */
+export function fitsWithUndoMarks(state: SchedulerState, options: RunWorkflowOptions, room?: "record"): boolean {
+  const open = state.completions.filter((entry) => !entry.compensated).length;
+  return checkpointFits(state, options, UNDO_MARK_BYTES * open + (room ? UNDO_RECORD_BYTES : 0));
+}
+
+function checkpointSchemaVersion(state: SchedulerState): number {
+  return state.status === "cancelled" || state.compensation ? WORKFLOW_CHECKPOINT_MAX_SCHEMA_VERSION : WORKFLOW_CHECKPOINT_SCHEMA_VERSION;
+}
+
+function buildCheckpointValue(
   state: SchedulerState,
   options: RunWorkflowOptions,
-  emit: (event: WorkflowEventInput) => Promise<void>,
-): Promise<void> {
-  if (options.checkpointGuard && !options.checkpointGuard()) {
-    throw new WorkflowCheckpointError("Workflow lease lost; checkpoint write fenced");
-  }
+): { readonly value: WorkflowCheckpointValue; readonly totalBytes: number; readonly maxNodeOutputBytes: number } {
   const { nodes, maxNodeOutputBytes } = syncAllNodes(state, options.redactor);
   const execution = buildExecutionCheckpoint(state);
   syncStaticParts(state, options);
@@ -712,10 +818,11 @@ async function saveCheckpoint(
   const stateHistoryBytes = objectByteLength(state.parts.historyEntriesBytes, state.parts.history.size);
 
   const value: WorkflowCheckpointValue = {
-    schemaVersion: WORKFLOW_CHECKPOINT_SCHEMA_VERSION,
+    schemaVersion: checkpointSchemaVersion(state),
     workflowId: state.workflow.id,
     runId: state.runId,
     definitionHash: state.definitionHash,
+    revision: state.workflow.revision,
     status: state.status,
     // A superstep wave empties `state.ready` while its nodes wait for a worker; they stay "ready" until started.
     readyNodeIds: [...new Set([...state.ready, ...[...state.nodes].filter(([, node]) => node.status === "ready").map(([id]) => id)])].sort(
@@ -736,6 +843,8 @@ async function saveCheckpoint(
     lineage: state.lineage,
     metadata: state.parts.metadataPart?.value,
     ...(execution ? { execution } : {}),
+    ...(state.completions.length > 0 ? { completions: state.completions } : {}),
+    ...(state.compensation ? { compensation: state.compensation } : {}),
   };
 
   const totalBytes = measureEnvelopeBytes(value, {
@@ -746,6 +855,42 @@ async function saveCheckpoint(
     workflowInputBytes: state.parts.workflowInput?.bytes,
     metadataBytes: state.parts.metadataPart?.bytes,
   });
+  return { value, totalBytes, maxNodeOutputBytes };
+}
+
+/** Whether the checkpoint as it stands, plus `reserve` bytes, is within its size limit. */
+export function checkpointFits(state: SchedulerState, options: RunWorkflowOptions, reserve = 0): boolean {
+  if (!options.checkpoints) return true;
+  return buildCheckpointValue(state, options).totalBytes + reserve <= resolveMaxCheckpointBytes(state, options);
+}
+
+/**
+ * Adds or replaces the record of one item on its node. False, with the node unchanged, when the checkpoint would
+ * then be over its size limit. The caller writes the checkpoint.
+ */
+export function recordNodeItem(
+  state: SchedulerState,
+  nodeState: RuntimeNodeState,
+  record: WorkflowNodeItemRecord,
+  options: RunWorkflowOptions,
+): boolean {
+  const previous = nodeState.items;
+  nodeState.items = [...(previous ?? []).filter((item) => item.index !== record.index), record].sort((a, b) => a.index - b.index);
+  if (checkpointFits(state, options, compensationRoom(state, state.completions.length))) return true;
+  nodeState.items = previous;
+  syncNodeCheckpoint(state, nodeState.nodeId, nodeState, options.redactor);
+  return false;
+}
+
+async function saveCheckpoint(
+  state: SchedulerState,
+  options: RunWorkflowOptions,
+  emit: (event: WorkflowEventInput) => Promise<void>,
+): Promise<void> {
+  if (options.checkpointGuard && !options.checkpointGuard()) {
+    throw new WorkflowCheckpointError("Workflow lease lost; checkpoint write fenced");
+  }
+  const { value, totalBytes, maxNodeOutputBytes } = buildCheckpointValue(state, options);
   const wfMaxCheckpointBytes = state.workflow.limits?.maxCheckpointBytes;
   if (wfMaxCheckpointBytes !== undefined && totalBytes > wfMaxCheckpointBytes) {
     throw new WorkflowCheckpointError(`Checkpoint exceeds max bytes (${totalBytes} > ${wfMaxCheckpointBytes})`);
@@ -761,9 +906,9 @@ async function saveCheckpoint(
   });
   // Terminal writes must land even when the run signal is already aborted
   // (cancel finalization / durable aborted status for resume).
-  const terminal = state.status === "succeeded" || state.status === "failed" || state.status === "aborted";
+  const terminal = state.status !== "running" && state.status !== "suspended" && state.status !== "queued";
   const operation = state.checkpointChain
-    .catch(() => undefined)
+    .catch(ignore("an earlier checkpoint save rejected its own caller; this save still runs"))
     .then(async () => {
       try {
         await options.checkpoints!.save({
@@ -788,7 +933,7 @@ async function saveCheckpoint(
         timestamp: nowIso(),
       });
     });
-  state.checkpointChain = operation.catch(() => undefined);
+  state.checkpointChain = operation.catch(ignore("the caller awaits the save itself; this tail only keeps the chain alive"));
   await operation;
 }
 
@@ -803,15 +948,17 @@ export function isWorkflowSuspension(value: unknown): value is WorkflowSuspensio
   );
 }
 
-export function resultFromRecord(workflowId: string, record: WorkflowCheckpointRecord): WorkflowRunResult {
+export function resultFromRecord(workflow: WorkflowDefinition, record: WorkflowCheckpointRecord): WorkflowRunResult {
   const outputs: Record<string, unknown> = {};
   for (const [nodeId, node] of Object.entries(record.value.nodes)) {
     if (node.status === "succeeded" && node.output !== undefined) outputs[nodeId] = node.output;
   }
+  const compensation = compensationReport(workflow, record.runId, record.value, record.ownership?.tenantId);
   return {
-    workflowId,
+    workflowId: workflow.id,
     runId: record.runId,
-    status: record.value.status,
+    // An abort while the steps were undone stores `aborted`; the cause is how the run ended.
+    status: record.value.compensation?.cause ?? record.value.status,
     version: record.version,
     outputs,
     suspension: firstSuspension(readSuspensions(record.value)),
@@ -819,6 +966,7 @@ export function resultFromRecord(workflowId: string, record: WorkflowCheckpointR
     resume: record.value.resume,
     state: cloneState(record.value.state ?? {}),
     lineage: record.value.lineage,
+    ...(compensation ? { compensation } : {}),
   };
 }
 

@@ -19,6 +19,7 @@ Import only the subpaths your host lists. Each default export is a Prism package
 | `@arnilo/prism-extensions/mcp` | [mcp](mcp/README.md) |
 | `@arnilo/prism-extensions/observability` | [observability](observability/README.md) |
 | `@arnilo/prism-extensions/workflows` | [workflows](workflows/README.md) |
+| `@arnilo/prism-extensions/schedules` | [schedules](schedules/README.md) |
 | `@arnilo/prism-extensions/approval` | [approval](approval/README.md) |
 | `@arnilo/prism-extensions/governance` | [governance](governance/README.md) |
 | `@arnilo/prism-extensions/guardrail-packs` | [guardrail-packs](guardrail-packs/README.md) |
@@ -37,9 +38,12 @@ Install these only for the subpath you use:
 
 | Subpath | Install |
 | --- | --- |
+| `governance` (Cedar policies) | `bun add @cedar-policy/cedar-wasm` |
 | `keyring` (OS backend) | `bun add @napi-rs/keyring` |
+| `keyring` (AWS Secrets Manager) | `bun add @aws-sdk/client-secrets-manager` |
+| `keyring` (Google Secret Manager) | `bun add google-auth-library` |
 | `mcp` | `bun add @modelcontextprotocol/client zod` |
-| `observability` | `bun add @opentelemetry/api` |
+| `observability` | `bun add @opentelemetry/api`; `export` also needs the five SDK packages in [Exporting with OTLP](observability/README.md#exporting-with-otlp) |
 | `store-postgres` | `bun add pg` |
 
-Without the peer, package setup records a status note and registers no integration. Keyring preserves its fail-closed resolver: `keyring:` reads return undefined, writes refuse, and `env:` refs still delegate. Its encrypted-file backend needs no native peer. A supplied Postgres pool needs no `pg` peer. Observability also needs a host-owned telemetry SDK to export data.
+Without the peer, package setup records a status note and registers no integration. Governance is the exception: with `cedar` configured and the peer missing, `createAgent` fails. Keyring preserves its fail-closed resolver: `keyring:` reads return undefined, writes refuse, and `env:` refs still delegate. Its encrypted-file backend needs no native peer, and its Vault backend needs no peer at all. The AWS and Google peers are loaded on the first read, so a missing one is noted then, not at setup. A supplied Postgres pool needs no `pg` peer. Observability also needs a host-owned telemetry SDK to export data.

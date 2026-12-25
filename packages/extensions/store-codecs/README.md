@@ -38,9 +38,13 @@ Nothing on an agent. It now also owns `prepareRunFeedback`, the in-memory feedba
 | Row codecs | `createSessionRowMappers`, `canonicalSessionTimestamp`, `SessionEntryRow`, `RunRow`, `AgentEventRow`, `ToolCallRow`, `UsageRow`, `SessionRowMappers`, `RedactedCodec` | Session/run/event/tool-call/usage row encoding, with the dialect's `redacted` representation injected. |
 | Cursors | `encodeBranchCursor`, `decodeBranchCursor` (entry cursors ride on the mappers) | Opaque keyset-pagination cursors used by entry, branch, and session pages. |
 | Ownership | `ownershipColumns`, `ownershipScopeMatches`, `assertOwnershipScope`, `assertOwnershipRequired`, `ownershipScope` | The single ownership-scope comparison both SQL adapters route through. |
-| Search | `entrySearchFields`, `clipSearchSnippet`, `parseSessionMetadata`, `safeSearchMetadata` | FTS dual-write fields and the safe (title/workspace-only) metadata subset in search hits. |
+| Search | `entrySearchFields`, `clipSearchSnippet`, `parseSessionMetadata`, `safeSearchMetadata`, `searchIndexFields`, `searchHitMetadata`, `assertSearchable`, `SESSION_SEARCH_TEXT_METADATA_KEY` | FTS dual-write fields, what an encrypted store indexes, and the safe (title/workspace-only) metadata subset in search hits. |
 | Query builders | `StoreDialect`, `sqliteDialect`, `postgresDialect`, `sqlParams`, `storeTables`, `tablePageQuery`, `toKeysetPage`, `sessionEntryQuery`, `sessionListQuery`, `sessionSearchTail`, `runQuery`, `agentEventQuery`, `toolCallQuery`, `usageQuery`, `sessionRecordQuery`, `evaluationQuery`, `experimentReportQuery`, `runFeedbackQuery`, … | The query text both SQL stores run, written once; see [Store dialect and query builders](#store-dialect-and-query-builders). |
+| Content encryption | `ContentCodec`, `ContentAad`, `StoreEncryptionOptions`, `CONTENT_COLUMNS`, `encodeRow`, `decodeRow`, `decodeRows`, `plainRow`, `contentPage`, `contentAadText`, `formatContentEnvelope`, `parseContentEnvelope`, `isContentEnvelope`, `PersistenceEncryptionError`, `isPermanentEncryptionError`, `resolveStoreEncryption`, `createSqlDataKeys`, `TenantDataKeys`, `SqlDataKeyStore`, `configuredEncryption`, `STORE_ENCRYPTION_CONFIG_SCHEMA`, `PERSISTENCE_KMS_SERVICE` | Encryption at rest: which columns are encrypted, the seam for a host's codec, and the data keys per tenant; see [Content encryption](#content-encryption). |
 | Shared stores | `StoreDriver`, `createSqlLeaseStore`, `createSqlCheckpointStore`, `createSqlLifecycleStore`, `SqlLeaseStoreOptions`, `SqlCheckpointStoreOptions`, `SqlLifecycleStoreOptions`, `SqlSessionDeleteOutcome` | The lease, checkpoint and lifecycle stores both SQL stores run, over a small driver; see [Store driver and shared stores](#store-driver-and-shared-stores). |
+| Tool results | `createSqlToolResults` | `putToolResult` and `readToolResult` of both SQL stores: full tool results, one row each, encrypted when the store is, and deleted with their session. |
+| Event source | `createSqlAgentEventSource`, `SqlAgentEventSourceOptions`, `SqlAgentEventSource`, `TenantEventTail`, `TenantEventTailRead`, `HeldEventDeletion`, `resolveEventSourceLimits`, `AgentEventSourceLimits`, `EventWakeHub`, `EventWakeSubscription`, `EVERY_EVENT_WAKE` | The durable event source both SQL stores run: append, page, subscribe, tenant tail, cleanup and sweep. Each store brings its insert, its delete transaction and its wakes. |
+| Policy ledger | `createSqlPolicyDecisionStore`, `SqlPolicyDecisionStoreOptions`, `PolicyDecisionAppend`, `PolicyDecisionRow` | The governance ledger both SQL stores run. Each store brings the transaction an append runs in. Governance is loaded at the first append or query. |
 | Companion rows | `assertCheckpointInput`, `assertLeaseInput`, `encodeCheckpointJson`, `decodeCheckpointCursor`, `parseStringArray`, `deepFreeze`, `throwIfAborted`, … | Checkpoint, lease, feedback, and lifecycle row helpers. |
 
 ## Store dialect and query builders
@@ -89,9 +93,49 @@ const leases = createSqlLeaseStore(driver, { table: '"app"."prism_leases"' });
 
 The table names are the store's own constants, already qualified. `ready` (lease and checkpoint stores) is
 awaited before each statement; a standalone store uses it for its table setup. The lifecycle store takes the
-store's session delete (`deleteSession`) and, where a hold and a delete must serialize, `lockSession`, which
-runs inside the hold insert's `transaction` (Postgres takes the session row lock; SQLite passes none, since its
-writers are already serialized). The time arithmetic of a lease is the database's own clock in both dialects.
+store's session delete (`deleteSession`), the store tables (`tables`, from `storeTables`), its hold and quota tables
+(`holdsTable`, `quotasTable`) and, where a hold and a delete must serialize, `lockHolds`, which runs first in the
+hold insert's `transaction` (Postgres takes one advisory lock for the schema; SQLite passes none, since its
+writers are already serialized). The checkpoint store checks legal holds only when it gets `holds` (the relation to
+read).
+
+`holds.ts` has the one legal-hold rule: `activeHoldSql`, `notHeldSql` / `heldSql` (with `eventHoldKeys` or
+`feedbackHoldKeys`) and `heldSessionsSql`. They return SQL text without parameters and read the relation the caller
+names, by `resource_kind`, `resource_id` and `expires_at` only. `retention.ts` has the one rule for which stored
+policy governs a session (`effectivePolicyIdSql`) and when a session is due (`retentionDueSql`).
+
+`retention-sweep.ts` is the host-called sweep and `archive.ts` is archive before delete. The lifecycle store takes the
+host's `archives` (a record by name, or a function that looks one up). Its `deleteSession` can get `expected`, the
+session's state when retention found it due: compare it in the delete's own transaction (`sessionStateSql`,
+`sameSessionState`) and answer `"changed"` without deleting when it differs. `readSessionArchive(bytes, { codec? })`
+reads a `prism-session-archive-v2` file, and the older `v1`, which has no stored tool results. An archive with encrypted values needs the store's codec.
+
+The time arithmetic of a lease is the database's own clock in both dialects.
+
+## Content encryption
+
+`codec.ts` is the encryption seam of both SQL stores. `CONTENT_COLUMNS` is the one map of table to encrypted columns. The
+row mappers do not know it: a store calls `encodeRow` before its statement or transaction, and `decodeRows` after a read.
+A store without a codec calls `plainRow`, which returns the row or throws `ERR_PRISM_PERSISTENCE_ENCRYPTED` when a
+content column holds an encrypted value. A value that starts like an envelope but is damaged is never content:
+`plainRow` throws the same, and `decodeRow` throws `ERR_PRISM_PERSISTENCE_DECRYPT`. `contentPage` does this for a keyset page.
+
+A `ContentCodec` gets each value with its `ContentAad` (table, column, row id, tenant) and must bind it to the ciphertext:
+use `contentAadText(aad)` as the additional authenticated data. `encode` must answer an envelope. The store checks that,
+so a codec that answers its input cannot store plaintext. The store READMEs list what stays plaintext.
+
+`createSqlCheckpointStore`, `createSqlAgentEventSource` and `readSessionArchive` take a `codec` too. The tenant of an
+entry is the `tenantId` in the entry's own metadata; every other table uses its `tenant_id` column.
+
+`createSqlDataKeys(store, options)` builds the codec that both stores use for `encryption: { kms }`. It keeps one
+AES-256-GCM key per tenant in `prism_data_keys`, wrapped by the host's `HostKms` (the type comes from
+`@arnilo/prism-extensions/keyring`). A store brings its driver, its tables, one transaction for each change
+(`SqlDataKeyStore.write`) and the statements that clear a search row. The change must be committed when `write`
+resolves, because content is encrypted with a key as soon as its row is there. The store READMEs describe rotation,
+`reencrypt` and `destroyTenantKeys`.
+
+Both packages use `STORE_ENCRYPTION_CONFIG_SCHEMA` and `configuredEncryption(config, prism.services)` for the
+`encryption` key of their config. The key service is the service `persistence.kms` (`PERSISTENCE_KMS_SERVICE`).
 
 ## Cost, security, and failure behavior
 

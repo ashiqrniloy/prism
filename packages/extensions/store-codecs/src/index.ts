@@ -9,14 +9,7 @@ import type {
   UsageRecord,
 } from "@arnilo/prism";
 import { decodeKeysetCursor, encodeKeysetCursor } from "./entry-cursor.js";
-
-export function canonicalSessionTimestamp(value: string): string {
-  const parsed = typeof value === "string" ? Date.parse(value) : NaN;
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) || !Number.isFinite(parsed)) {
-    throw new RangeError("Invalid session activity timestamp");
-  }
-  return new Date(parsed).toISOString();
-}
+import { rowToRetentionPolicy } from "./retention.js";
 
 /** How a store represents the boolean `redacted` flag in a row (SQLite INTEGER vs Postgres BOOLEAN). */
 export interface RedactedCodec<R> {
@@ -45,6 +38,7 @@ export interface SessionEntryRow {
 export interface RunRow {
   readonly id: string;
   readonly session_id: string;
+  readonly trace_id: string | null;
   readonly branch_id: string | null;
   readonly agent_definition_id: string | null;
   readonly agent_definition_version: string | null;
@@ -67,6 +61,7 @@ export interface AgentEventRow<R = boolean> {
   readonly id: string;
   readonly session_id: string;
   readonly run_id: string | null;
+  readonly trace_id: string | null;
   readonly entry_id: string | null;
   readonly sequence: number;
   readonly type: string;
@@ -83,6 +78,7 @@ export interface ToolCallRow<R = boolean> {
   readonly id: string;
   readonly session_id: string;
   readonly run_id: string | null;
+  readonly trace_id: string | null;
   readonly entry_id: string | null;
   readonly tool_call_id: string;
   readonly name: string;
@@ -106,6 +102,7 @@ export interface UsageRow {
   readonly id: string;
   readonly session_id: string;
   readonly run_id: string | null;
+  readonly trace_id: string | null;
   readonly entry_id: string | null;
   readonly scope: string;
   readonly turn: number | null;
@@ -192,6 +189,7 @@ export function createSessionRowMappers<R>(redacted: RedactedCodec<R>): SessionR
       return {
         id: record.id,
         session_id: record.sessionId,
+        trace_id: record.traceId ?? null,
         branch_id: record.branchId ?? null,
         agent_definition_id: record.agentDefinitionId ?? null,
         agent_definition_version: record.agentDefinitionVersion ?? null,
@@ -214,6 +212,7 @@ export function createSessionRowMappers<R>(redacted: RedactedCodec<R>): SessionR
       return {
         id: row.id,
         sessionId: row.session_id,
+        traceId: row.trace_id ?? undefined,
         branchId: row.branch_id ?? undefined,
         agentDefinitionId: row.agent_definition_id ?? undefined,
         agentDefinitionVersion: row.agent_definition_version ?? undefined,
@@ -237,6 +236,7 @@ export function createSessionRowMappers<R>(redacted: RedactedCodec<R>): SessionR
         id: record.id,
         session_id: record.sessionId,
         run_id: record.runId ?? null,
+        trace_id: record.traceId ?? null,
         entry_id: record.entryId ?? null,
         sequence,
         type: record.type,
@@ -254,6 +254,7 @@ export function createSessionRowMappers<R>(redacted: RedactedCodec<R>): SessionR
         id: row.id,
         sessionId: row.session_id,
         runId: row.run_id ?? undefined,
+        traceId: row.trace_id ?? undefined,
         entryId: row.entry_id ?? undefined,
         sequence: row.sequence,
         type: row.type as AgentEventRecord["type"],
@@ -271,6 +272,7 @@ export function createSessionRowMappers<R>(redacted: RedactedCodec<R>): SessionR
         id: record.id,
         session_id: record.sessionId,
         run_id: record.runId ?? null,
+        trace_id: record.traceId ?? null,
         entry_id: record.entryId ?? null,
         tool_call_id: record.toolCallId,
         name: record.name,
@@ -295,6 +297,7 @@ export function createSessionRowMappers<R>(redacted: RedactedCodec<R>): SessionR
         id: row.id,
         sessionId: row.session_id,
         runId: row.run_id ?? undefined,
+        traceId: row.trace_id ?? undefined,
         entryId: row.entry_id ?? undefined,
         toolCallId: row.tool_call_id,
         name: row.name,
@@ -319,6 +322,7 @@ export function createSessionRowMappers<R>(redacted: RedactedCodec<R>): SessionR
         id: record.id,
         session_id: record.sessionId,
         run_id: record.runId ?? null,
+        trace_id: record.traceId ?? null,
         entry_id: record.entryId ?? null,
         scope: record.scope,
         turn: record.turn ?? null,
@@ -336,6 +340,7 @@ export function createSessionRowMappers<R>(redacted: RedactedCodec<R>): SessionR
         id: row.id,
         sessionId: row.session_id,
         runId: row.run_id ?? undefined,
+        traceId: row.trace_id ?? undefined,
         entryId: row.entry_id ?? undefined,
         scope: row.scope as UsageRecord["scope"],
         turn: row.turn ?? undefined,
@@ -365,22 +370,7 @@ export function createSessionRowMappers<R>(redacted: RedactedCodec<R>): SessionR
         version: row.version === null || row.version === undefined ? undefined : Number(row.version),
       };
     },
-    rowToRetentionPolicy(row: Record<string, unknown>): RetentionPolicy {
-      return {
-        id: String(row.id),
-        tenantId: row.tenant_id ? String(row.tenant_id) : undefined,
-        accountId: row.account_id ? String(row.account_id) : undefined,
-        userId: row.user_id ? String(row.user_id) : undefined,
-        name: row.name ? String(row.name) : undefined,
-        maxAgeDays: row.max_age_days == null ? undefined : Number(row.max_age_days),
-        maxEntriesPerSession: row.max_entries_per_session == null ? undefined : Number(row.max_entries_per_session),
-        maxTotalBytes: row.max_total_bytes == null ? undefined : Number(row.max_total_bytes),
-        archiveStore: row.archive_store ? String(row.archive_store) : undefined,
-        appliedKinds: parseJson(row.applied_kinds as string | null),
-        createdAt: String(row.created_at),
-        metadata: parseJson(row.metadata as string | null),
-      };
-    },
+    rowToRetentionPolicy,
     rowToMigrationRecord(row: Record<string, unknown>): MigrationRecord {
       return {
         id: String(row.id),
@@ -400,27 +390,42 @@ export function createSessionRowMappers<R>(redacted: RedactedCodec<R>): SessionR
   };
 }
 
+export * from "./archive.js";
 export * from "./branch-tail.js";
 export * from "./checkpoint.js";
 export * from "./checkpoint-store.js";
+export * from "./codec.js";
 export * from "./cursor.js";
+export * from "./data-keys.js";
 export * from "./dialect.js";
 export * from "./driver.js";
+export * from "./encryption-config.js";
 export * from "./evaluation-conformance.js";
 export * from "./evaluations.js";
+export { type AgentEventSourceLimits, resolveEventSourceLimits } from "./event-records.js";
+export * from "./event-source.js";
+export { EVERY_EVENT_WAKE, EventWakeHub, EventWakeSubscription } from "./event-wakes.js";
 export * from "./feedback.js";
 export * from "./feedback-conformance.js";
+export * from "./holds.js";
 export * from "./lease.js";
 export * from "./lease-store.js";
 export * from "./lifecycle.js";
 export * from "./lifecycle-store.js";
+export * from "./metrics.js";
 // Shared ownership/cursor/checkpoint/lifecycle/search/util/feedback helpers extracted
 // from the Postgres and SQLite adapters (plan 025 Task 2 / plan 059). Pure and
 // dependency-free; each adapter imports these and supplies its own dialect SQL.
 export * from "./ownership.js";
 export * from "./persistence-schema.js";
+export * from "./policy-decisions.js";
 export * from "./query-builders.js";
 export * from "./query-semantics.js";
+export { DEFAULT_REENCRYPT_LIMIT } from "./reencrypt.js";
+export * from "./retention.js";
 export * from "./run-feedback.js";
 export * from "./search.js";
+export * from "./session-state.js";
+export { canonicalSessionTimestamp } from "./timestamps.js";
+export { createSqlToolResults } from "./tool-results.js";
 export * from "./util.js";

@@ -2,12 +2,22 @@ import type { JsonSchema } from "@arnilo/prism";
 import { DEFAULT_MAX_SCAN_CHARS } from "./content.js";
 import type { GuardrailPackInput } from "./contracts.js";
 import { CONTENT_DETECTOR_IDS } from "./detectors/index.js";
+import { DEFAULT_HOLDBACK_CHARS } from "./stream.js";
 
 /** `guardrailPacks({ packs })` config. An entry is a built-in pack id or an inline/built-in input. */
 export interface GuardrailPacksConfig {
   readonly packs?: readonly (string | GuardrailPackInput)[];
   /** Characters a content rule scans per item (default 262,144); the rest passes through, and records say `truncated`. */
   readonly maxScanChars?: number;
+  /** When `output` rules check streamed text (default `live`: deltas are shown before the rules run). */
+  readonly streaming?: GuardrailStreamingConfig;
+}
+
+export interface GuardrailStreamingConfig {
+  /** `holdback` shows text only once no `deny` or `redact` rule can still match in it. */
+  readonly mode: "live" | "holdback";
+  /** Longest match a rule with a config `pattern` is held back for (default 512, at most `maxScanChars`). */
+  readonly holdbackChars?: number;
 }
 
 const toolNameSchema: JsonSchema = { type: "string", minLength: 1, maxLength: 128 };
@@ -83,5 +93,16 @@ export const guardrailPacksConfigSchema: JsonSchema = {
       default: [],
     },
     maxScanChars: { type: "integer", minimum: 1024, default: DEFAULT_MAX_SCAN_CHARS },
+    streaming: {
+      "x-prism-authority": true,
+      type: "object",
+      additionalProperties: false,
+      required: ["mode"],
+      properties: {
+        mode: { type: "string", enum: ["live", "holdback"] },
+        holdbackChars: { type: "integer", minimum: 1, default: DEFAULT_HOLDBACK_CHARS },
+      },
+      default: { mode: "live" },
+    },
   },
 };

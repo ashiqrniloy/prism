@@ -7,8 +7,19 @@
  */
 import type { Guardrail, JsonObject, ToolResult } from "@arnilo/prism";
 import { GuardrailError, guardrailRefusalText, runGuardrailList } from "@arnilo/prism";
-import { type ContentRule, DEFAULT_MAX_SCAN_CHARS, isContentStage, resolveContentRule } from "./content.js";
+import { utf8ByteLength } from "@arnilo/prism/util";
+import {
+  type ContentRule,
+  DEFAULT_MAX_SCAN_CHARS,
+  detectorMatchers,
+  type EntropyFinding,
+  entropyMetadata,
+  isContentStage,
+  resolveContentRule,
+  tallyMatches,
+} from "./content.js";
 import type { GuardrailPackInput, GuardrailPackRef, GuardrailRule, GuardrailRuleAction, GuardrailRuleContext } from "./contracts.js";
+import type { ContentDetector } from "./detectors/index.js";
 import { normalizeForScan } from "./normalize.js";
 import { GuardrailPackError } from "./packs/errors.js";
 import { BUILT_IN_GUARDRAIL_PACKS } from "./packs/index.js";
@@ -48,6 +59,7 @@ interface ResolvedRule {
   readonly reason: string;
   readonly tools?: readonly string[];
   readonly regex?: RegExp;
+  readonly matchers?: readonly ContentDetector[];
 }
 
 /** A validated pack: pure data plus compiled patterns and the pack-owned state codec. */
@@ -104,7 +116,7 @@ export function resolveGuardrailPacks(
   const seenPacks = new Set<string>();
   return refs.map((ref) => {
     const input: GuardrailPackInput = (typeof ref === "string" ? { id: ref } : ref) ?? {};
-    if (typeof input.id !== "string" || !input.id.trim() || byteLength(input.id) > MAX_PACK_ID_BYTES) {
+    if (typeof input.id !== "string" || !input.id.trim() || utf8ByteLength(input.id) > MAX_PACK_ID_BYTES) {
       throw new GuardrailPackError(`guardrail pack ids must be non-empty strings of at most ${MAX_PACK_ID_BYTES} bytes`);
     }
     if (seenPacks.has(input.id)) throw new GuardrailPackError(`duplicate guardrail pack id "${input.id}"`);
@@ -144,7 +156,7 @@ export function resolveGuardrailPacks(
       if ("stage" in resolved) contentRules.push(resolved);
       else rules.push(resolved);
     }
-    if (built.observe && byteLength(packRuleName(input.id, OBSERVE_RULE_ID)) > MAX_PACK_NAME_BYTES) {
+    if (built.observe && utf8ByteLength(packRuleName(input.id, OBSERVE_RULE_ID)) > MAX_PACK_NAME_BYTES) {
       throw new GuardrailPackError(`guardrail pack "${input.id}" name exceeds ${MAX_PACK_NAME_BYTES} bytes`);
     }
     const version = input.version ?? definition?.version ?? 1;
@@ -167,7 +179,7 @@ function unknownGuardrailPack(id: string, registry: ReadonlyMap<string, unknown>
 
 function resolveRule(packId: string, rule: GuardrailRule, seenRules: Set<string>): ResolvedRule | ContentRule {
   const where = `guardrail pack "${packId}"`;
-  if (!rule || typeof rule.id !== "string" || !rule.id.trim() || byteLength(rule.id) > MAX_RULE_ID_BYTES) {
+  if (!rule || typeof rule.id !== "string" || !rule.id.trim() || utf8ByteLength(rule.id) > MAX_RULE_ID_BYTES) {
     throw new GuardrailPackError(`${where} rule ids must be non-empty strings of at most ${MAX_RULE_ID_BYTES} bytes`);
   }
   if (seenRules.has(rule.id)) throw new GuardrailPackError(`${where} has a duplicate rule id "${rule.id}"`);
@@ -176,10 +188,10 @@ function resolveRule(packId: string, rule: GuardrailRule, seenRules: Set<string>
   if (stage !== "tool_call" && !isContentStage(stage)) {
     throw new GuardrailPackError(`${where} rule "${rule.id}" stage must be "tool_call", "input", "output", or "tool_result"`);
   }
-  if (rule.reason !== undefined && (typeof rule.reason !== "string" || byteLength(rule.reason) > MAX_RULE_REASON_BYTES)) {
+  if (rule.reason !== undefined && (typeof rule.reason !== "string" || utf8ByteLength(rule.reason) > MAX_RULE_REASON_BYTES)) {
     throw new GuardrailPackError(`${where} rule "${rule.id}" reason must be a string of at most ${MAX_RULE_REASON_BYTES} bytes`);
   }
-  if (byteLength(packRuleName(packId, rule.id)) > MAX_PACK_NAME_BYTES) {
+  if (utf8ByteLength(packRuleName(packId, rule.id)) > MAX_PACK_NAME_BYTES) {
     throw new GuardrailPackError(`${where} rule "${rule.id}" name exceeds ${MAX_PACK_NAME_BYTES} bytes`);
   }
   const tools = resolveTools(where, rule);
@@ -189,20 +201,19 @@ function resolveRule(packId: string, rule: GuardrailRule, seenRules: Set<string>
   if (action !== "deny" && action !== "tripwire" && action !== "ask") {
     throw new GuardrailPackError(`${where} rule "${rule.id}" action must be "deny", "tripwire", or "ask" on stage "tool_call"`);
   }
-  if (rule.detector !== undefined || rule.untrustedOnly !== undefined || rule.alsoScanTools !== undefined || rule.judge !== undefined) {
-    throw new GuardrailPackError(
-      `${where} rule "${rule.id}" detector, judge, untrustedOnly, and alsoScanTools apply to content stages only`,
-    );
+  if (rule.untrustedOnly !== undefined || rule.alsoScanTools !== undefined || rule.judge !== undefined) {
+    throw new GuardrailPackError(`${where} rule "${rule.id}" judge, untrustedOnly, and alsoScanTools apply to content stages only`);
   }
   if (action === "ask" && rule.deny !== undefined) {
     throw new GuardrailPackError(
-      `${where} rule "${rule.id}" action "ask" requires "pattern": an opaque deny predicate cannot raise an approval`,
+      `${where} rule "${rule.id}" action "ask" requires "pattern" or "detector": an opaque deny predicate cannot raise an approval`,
     );
   }
   const hasPattern = rule.pattern !== undefined;
   const hasDeny = rule.deny !== undefined;
-  if (hasPattern === hasDeny) {
-    throw new GuardrailPackError(`${where} rule "${rule.id}" requires exactly one of "pattern" or "deny"`);
+  const hasDetector = rule.detector !== undefined;
+  if (Number(hasPattern) + Number(hasDetector) + Number(hasDeny) !== 1) {
+    throw new GuardrailPackError(`${where} rule "${rule.id}" requires exactly one of "pattern", "detector", or "deny"`);
   }
   if (hasDeny && typeof rule.deny !== "function") throw new GuardrailPackError(`${where} rule "${rule.id}" deny must be a function`);
   if (rule.argPath !== undefined) {
@@ -217,6 +228,7 @@ function resolveRule(packId: string, rule: GuardrailRule, seenRules: Set<string>
     reason,
     ...(tools ? { tools } : {}),
     ...(hasPattern ? { regex: compilePattern(`guardrail pack "${packId}" rule "${rule.id}"`, rule.pattern, false) } : {}),
+    ...(hasDetector ? { matchers: detectorMatchers(`guardrail pack "${packId}" rule "${rule.id}"`, rule.detector) } : {}),
   };
 }
 
@@ -233,7 +245,7 @@ function resolveTools(where: string, rule: GuardrailRule): readonly string[] | u
  * One `tool_input` guardrail per rule. `deny` maps to the core `block`, `ask` to `interrupt` (the
  * kernel turns it into an inline confirm or a suspension), and `tripwire` to `tripwire`.
  *
- * A pattern rule scans every object key and string value of the arguments (or of its `argPath`), up
+ * A pattern or detector rule scans every object key and string value of the arguments (or of its `argPath`), up
  * to `maxScanChars` characters in total and 8 levels deep. Arguments past that bound fail closed: the
  * rule applies its action with a reason naming the bound (plan 244 Task 5).
  */
@@ -252,12 +264,17 @@ export function ruleGuardrail(
       const args = context.value.arguments;
       let matched: boolean;
       let overBound = false;
+      let entropy: EntropyFinding | undefined;
       if (resolved.rule.deny) matched = Boolean(resolved.rule.deny(args, ruleContext(context, state)));
-      else if (resolved.regex === undefined) matched = false;
       else {
         const collected = argumentStrings(args, resolved.rule.argPath);
         const bound = boundTexts(collected.strings, maxScanChars, collected.truncated);
-        matched = patternMatches(resolved.regex, bound.scanned);
+        if (resolved.regex) matched = patternMatches(resolved.regex, bound.scanned);
+        else {
+          const found = tallyMatches(resolved.matchers ?? [], bound.scanned.map(normalizeForScan));
+          matched = found.count > 0;
+          entropy = found.entropy;
+        }
         overBound = !matched && bound.truncated;
       }
       if (!matched && !overBound) return { action: "allow" };
@@ -265,7 +282,13 @@ export function ruleGuardrail(
         // Pack vocabulary is `deny`/`ask`; the core guardrail actions are `block`/`interrupt`.
         action: resolved.action === "deny" ? "block" : resolved.action === "ask" ? "interrupt" : "tripwire",
         reason: overBound ? `arguments exceed the guardrail scan bound (maxScanChars ${maxScanChars})` : resolved.reason,
-        metadata: { pack: pack.id, rule: resolved.rule.id, version: pack.version, ...(overBound ? { truncated: true } : {}) },
+        metadata: {
+          pack: pack.id,
+          rule: resolved.rule.id,
+          version: pack.version,
+          ...entropyMetadata(entropy),
+          ...(overBound ? { truncated: true } : {}),
+        },
       };
     },
   };
@@ -397,8 +420,4 @@ function pushStrings(value: unknown, out: ArgumentStrings, depth: number): void 
       pushStrings(item, out, depth + 1);
     }
   }
-}
-
-function byteLength(value: string): number {
-  return new TextEncoder().encode(value).length;
 }

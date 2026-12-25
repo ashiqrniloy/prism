@@ -1,5 +1,4 @@
 import type { CredentialRecord, CredentialRequest, OAuthCredentials, Secret } from "@arnilo/prism";
-import { fileStamp } from "./file-io.js";
 import type { CredentialVault } from "./types.js";
 import {
   createEmptyVault,
@@ -23,6 +22,8 @@ type MaybePromise<T> = T | Promise<T>;
  */
 export interface VaultBackend<Async extends boolean> {
   readonly path: string;
+  /** The identity of the file's current contents (`fileStamp`); `undefined` when it does not exist. */
+  stamp(): Out<string | undefined, Async>;
   /** Reads and decodes the file; `undefined` when it does not exist. */
   load(): Out<CredentialVault | undefined, Async>;
   /** Encodes and writes `vault` atomically. */
@@ -66,6 +67,7 @@ function deleted(result: { vault: CredentialVault; deleted: boolean }): Credenti
 export function createVaultStoreBody<Async extends boolean>(backend: VaultBackend<Async>): VaultStoreBody<Async> {
   // The backend's `Out<T, Async>` is a `MaybePromise<T>`; the body works on that and casts once per method.
   const io = backend as unknown as {
+    stamp(): MaybePromise<string | undefined>;
     load(): MaybePromise<CredentialVault | undefined>;
     persist(vault: CredentialVault): MaybePromise<void>;
     lock<T>(fn: () => MaybePromise<T>): MaybePromise<T>;
@@ -77,14 +79,15 @@ export function createVaultStoreBody<Async extends boolean>(backend: VaultBacken
 
   const load = (): MaybePromise<void> => {
     // Stamp before reading: a write landing in between makes the next check reload again, never miss it.
-    const nextStamp = fileStamp(backend.path);
-    return then(io.load(), (loaded) => {
-      vault = loaded ?? createEmptyVault();
-      stamp = loaded ? nextStamp : undefined;
-    });
+    return then(io.stamp(), (nextStamp) =>
+      then(io.load(), (loaded) => {
+        vault = loaded ?? createEmptyVault();
+        stamp = loaded ? nextStamp : undefined;
+      }),
+    );
   };
 
-  const refresh = (): MaybePromise<void> => (fileStamp(backend.path) !== stamp ? load() : undefined);
+  const refresh = (): MaybePromise<void> => then(io.stamp(), (current) => (current !== stamp ? load() : undefined));
 
   const read = <T>(fn: (current: CredentialVault) => T): MaybePromise<T> => io.serialize(() => then(refresh(), () => fn(vault)));
 
@@ -97,8 +100,10 @@ export function createVaultStoreBody<Async extends boolean>(backend: VaultBacken
           if (next === undefined) return false;
           return then(io.persist(next), () => {
             vault = next;
-            stamp = fileStamp(backend.path);
-            return true;
+            return then(io.stamp(), (written) => {
+              stamp = written;
+              return true;
+            });
           });
         }),
       ),

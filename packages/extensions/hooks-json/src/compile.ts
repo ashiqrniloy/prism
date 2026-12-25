@@ -13,10 +13,12 @@
  */
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
 import type { JsonObject, Message, PackageAPI, RunEndPayload, ToolCallDecision, ToolResult } from "@arnilo/prism";
 import { PackageLoadError } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
 
 import { type ContextQueue, createContextQueue, hostSpillDir, privateSpillDir, type SpillDir } from "./async-queue.js";
 import {
@@ -114,26 +116,53 @@ function digestOf(algorithm: string, data: string | Uint8Array): string {
   }
 }
 
-/** Bytes of an argv entry that names a regular file inside `cwd` (lexically), else undefined. */
-function workspaceFileBytes(entry: string, cwd: string, handler: CommandHookHandler): Uint8Array | undefined {
+/** The path of an argv entry that resolves inside `cwd` (lexically), else undefined. */
+function workspaceEntryPath(entry: string, cwd: string): string | undefined {
   if (entry === "") return undefined;
   const path = resolve(cwd, entry);
   const rel = relative(cwd, path);
   if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return undefined;
-  let size: number;
-  try {
-    const stat = statSync(path);
-    if (!stat.isFile()) return undefined;
-    size = stat.size;
-  } catch {
-    return undefined;
-  }
-  if (size > MAX_PINNED_FILE_BYTES) {
+  return path;
+}
+
+/** `size` of a regular file, `undefined` for anything else or a stat failure (the entry is not pinned). */
+function pinnedFileSize(
+  info: { isFile(): boolean; size: number } | undefined,
+  entry: string,
+  handler: CommandHookHandler,
+): number | undefined {
+  if (info === undefined || !info.isFile()) return undefined;
+  if (info.size > MAX_PINNED_FILE_BYTES) {
     throw new HooksConfigError(
       `hook ${JSON.stringify(handler.command)}: ${entry} is over ${MAX_PINNED_FILE_BYTES} bytes and cannot be pinned`,
     );
   }
-  return readFileSync(path);
+  return info.size;
+}
+
+/** Bytes of an argv entry that names a regular file inside `cwd` (lexically), else undefined. Load-time pin check. */
+function workspaceFileBytes(entry: string, cwd: string, handler: CommandHookHandler): Uint8Array | undefined {
+  const path = workspaceEntryPath(entry, cwd);
+  if (path === undefined) return undefined;
+  let info: ReturnType<typeof statSync> | undefined;
+  try {
+    info = statSync(path);
+  } catch (error) {
+    info = ignore("an argv entry that is not a readable file is not pinned")(error);
+  }
+  return pinnedFileSize(info, entry, handler) === undefined ? undefined : readFileSync(path);
+}
+
+/** {@link workspaceFileBytes} without blocking the event loop: the per-spawn re-check. */
+async function workspaceFileBytesAsync(entry: string, cwd: string, handler: CommandHookHandler): Promise<Uint8Array | undefined> {
+  const path = workspaceEntryPath(entry, cwd);
+  if (path === undefined) return undefined;
+  const info = await stat(path).catch(ignore("an argv entry that is not a readable file is not pinned"));
+  return pinnedFileSize(info, entry, handler) === undefined ? undefined : await readFile(path);
+}
+
+function pinDigest(algorithm: string, argv: readonly string[], files: readonly (readonly [number, string])[]): string {
+  return `${algorithm}-${digestOf(algorithm, JSON.stringify({ v: 2, argv, files }))}`;
 }
 
 /**
@@ -151,7 +180,19 @@ export function hookCommandHash(handler: CommandHookHandler, options: { readonly
     const bytes = workspaceFileBytes(entry, cwd, handler);
     if (bytes !== undefined) files.push([index, digestOf(algorithm, bytes)]);
   });
-  return `${algorithm}-${digestOf(algorithm, JSON.stringify({ v: 2, argv, files }))}`;
+  return pinDigest(algorithm, argv, files);
+}
+
+/** {@link hookCommandHash} with asynchronous file reads, for the re-check before every spawn. Same result. */
+async function hookCommandHashAsync(handler: CommandHookHandler, algorithm: string, cwdOption: string | undefined): Promise<string> {
+  const cwd = resolve(cwdOption ?? process.cwd());
+  const argv = handlerArgv(handler);
+  const files: [number, string][] = [];
+  for (const [index, entry] of argv.entries()) {
+    const bytes = await workspaceFileBytesAsync(entry, cwd, handler);
+    if (bytes !== undefined) files.push([index, digestOf(algorithm, bytes)]);
+  }
+  return pinDigest(algorithm, argv, files);
 }
 
 /** The 0.14.x pin (argv only), recognised so a stale pin fails with a re-pin message. */
@@ -320,11 +361,13 @@ export async function compileHooks(prism: PackageAPI<HooksJsonConfig>, options: 
   const pins = options.allowCommands === "all" ? undefined : (options.allowCommands ?? {});
   const algorithm = options.hashAlgorithm ?? "sha256";
   /** Re-hash before each spawn: a pinned script that changed since load does not run. */
-  const stillPinned = (handler: CommandHookHandler): boolean => {
+  const stillPinned = async (handler: CommandHookHandler): Promise<boolean> => {
     if (pins === undefined) return true;
     try {
-      return pins[handler.command] === hookCommandHash(handler, { algorithm, cwd: options.cwd });
-    } catch {
+      return pins[handler.command] === (await hookCommandHashAsync(handler, algorithm, options.cwd));
+    } catch (error) {
+      // An unhashable handler (now over the size cap, unknown algorithm) counts as changed: it does not run.
+      ignore("an unhashable pinned handler is treated as changed and refused")(error);
       return false;
     }
   };
@@ -440,7 +483,7 @@ export async function compileHooks(prism: PackageAPI<HooksJsonConfig>, options: 
       if (candidates !== undefined && !candidates.some((candidate) => matches(candidate))) continue;
       for (const handler of definition.hooks) {
         const label = handlerLabel(handler);
-        if (handler.type === "command" && !stillPinned(handler)) {
+        if (handler.type === "command" && !(await stillPinned(handler))) {
           warn(event, label, "untrusted_handler", `${label} changed since it was pinned; not run`);
           if (event === "PreToolUse") {
             blocked = true;
@@ -680,7 +723,7 @@ export async function compileHooks(prism: PackageAPI<HooksJsonConfig>, options: 
     prism.hooks.on(
       "context.build",
       async (draft, context) => {
-        const instructions = sessions.get(context.sessionId)?.queue.drain() ?? "";
+        const instructions = (await sessions.get(context.sessionId)?.queue.drain()) ?? "";
         if (instructions === "") return undefined;
         const boundary = draft.messages.findIndex((message) => message.role !== "system");
         const at = boundary === -1 ? draft.messages.length : boundary;

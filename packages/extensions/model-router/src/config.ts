@@ -1,4 +1,4 @@
-import type { ModelRef } from "@arnilo/prism";
+import type { ModelRef, ModelSpec } from "@arnilo/prism";
 import type { ModelRouterBudgets, ModelRouterRateLimit } from "./router/types.js";
 
 export interface ModelRouterCircuitConfig {
@@ -7,9 +7,14 @@ export interface ModelRouterCircuitConfig {
   readonly coolDownMs?: number;
 }
 
+/** A model to route to. `tier` (higher is better) orders candidates under `select: "tier"` and is never sent to a provider. */
+export type RouterCandidate = string | (ModelSpec & { readonly tier?: number });
+
 export interface ModelRouterConfig {
-  readonly candidates: readonly ModelRef[];
-  readonly select?: "ordered" | "cost-latency";
+  readonly candidates: readonly RouterCandidate[];
+  readonly select?: "ordered" | "cost-latency" | "tier";
+  /** Keep a session on the model that last answered it while its circuit, rate limit and budget admit it. */
+  readonly sticky?: boolean;
   readonly allow?: readonly ModelRef[];
   readonly budgets?: ModelRouterBudgets;
   readonly rateLimit?: ModelRouterRateLimit;
@@ -33,6 +38,7 @@ export const modelRouterConfigSchema = {
             properties: {
               provider: { type: "string" },
               model: { type: "string" },
+              tier: { type: "integer" },
             },
             required: ["provider", "model"],
           },
@@ -42,7 +48,10 @@ export const modelRouterConfigSchema = {
     },
     select: {
       type: "string",
-      enum: ["ordered", "cost-latency"],
+      enum: ["ordered", "cost-latency", "tier"],
+    },
+    sticky: {
+      type: "boolean",
     },
     allow: {
       "x-prism-authority": true,

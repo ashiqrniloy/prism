@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { ignore } from "@arnilo/prism/util";
 import { type StoreDriver, sqliteDialect } from "@arnilo/prism-extensions/store-codecs";
 
 /**
@@ -32,7 +33,7 @@ export function createSqliteDriver(db: Database): StoreDriver {
           throw error;
         }
       });
-      tail = result.catch(() => undefined);
+      tail = result.catch(ignore("the caller awaits the transaction itself; this tail only keeps the queue alive"));
       return result;
     },
   };

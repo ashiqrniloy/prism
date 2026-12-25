@@ -1,17 +1,23 @@
-import { SECRET_PATTERN } from "../detectors/secrets.js";
+import { assertKnownOptions, readSecretDetectors } from "./options.js";
 import type { GuardrailPackDefinition } from "./types.js";
 
-/** Canned secret hygiene: any tool argument carrying credential-shaped material is denied. */
+const PACK = "secrets-hygiene";
+
+/**
+ * Canned secret hygiene: any tool argument carrying credential-shaped material is denied. Option:
+ * `entropy` (default `off`), which also refuses keys with no known prefix.
+ */
 export const secretsHygienePack: GuardrailPackDefinition = {
-  id: "secrets-hygiene",
+  id: PACK,
   version: 1,
   description: "Blocks tool calls whose arguments carry secret-shaped material (API keys, tokens, private keys).",
-  build() {
+  build(options) {
+    assertKnownOptions(PACK, options, ["entropy"]);
     return {
       rules: [
         {
           id: "no-secret-material-in-arguments",
-          pattern: SECRET_PATTERN,
+          detector: readSecretDetectors(PACK, options.entropy),
           reason: "Tool arguments contain secret-shaped material",
         },
       ],

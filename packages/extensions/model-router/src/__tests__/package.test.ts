@@ -57,6 +57,51 @@ describe("model router package", () => {
     assert.equal(result.ok, true);
   });
 
+  it("a_request_stopped_by_the_native_count_is_no_provider_attempt", async () => {
+    const model = { provider: "mock", model: "m", limits: { contextWindow: 10_000, maxOutputTokens: 1_000 } };
+    for (const config of [
+      { rateLimit: { maxRequests: 2, windowMs: 60_000 } },
+      { circuit: { failureThreshold: 1 } },
+      { budgets: { maxTokens: 1_200, windowMs: 60_000 } },
+    ]) {
+      const served: string[] = [];
+      const counts = [100, 9_500, 500];
+      const provider = (id: string): ModelProvider => ({
+        id,
+        models: async () => [{ ...model, provider: id }],
+        countTokens: async () => ({ inputTokens: counts.shift() ?? 500 }),
+        async *generate() {
+          served.push(id);
+          yield providerTextDelta("ok");
+          yield providerDone({ inputTokens: 10, outputTokens: 5 });
+        },
+      });
+      const agent = await createAgent({
+        model,
+        models: { countTokens: "native" },
+        compaction: { keepRecentEntries: 1, thresholdEntries: 1_000 },
+        packages: [
+          providerPackage("two", [provider("mock"), provider("backup")]),
+          modelRouter({ candidates: ["mock/m", "backup/m"], select: "ordered", ...config }),
+        ],
+      });
+      const session = await agent.session();
+      const events: AgentEvent[] = [];
+      for (const prompt of ["first", "second"]) {
+        const reading = (async () => {
+          for await (const event of session.subscribe()) events.push(event);
+        })();
+        const result = await session.run(prompt);
+        await reading;
+        assert.equal(result.status, "completed", `${JSON.stringify(config)} ${result.error?.message}`);
+      }
+      assert.deepEqual(served, ["mock", "mock"], JSON.stringify(config));
+      const stopped = events.filter((event) => event.type === "turn.completed" && event.error?.code === "request_not_sent");
+      assert.equal(stopped.length, 1);
+      await agent.dispose();
+    }
+  });
+
   it("model_router_same_provider_uses_next", async () => {
     const _nextCalled = false;
     const providerA = mockProvider("mock-same", { text: "from next" });

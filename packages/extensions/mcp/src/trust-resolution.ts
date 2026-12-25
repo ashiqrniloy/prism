@@ -1,14 +1,14 @@
 import type { PackageAPI } from "@arnilo/prism";
 import { isLoopbackHostname } from "@arnilo/prism/net";
 import type { Transport } from "@modelcontextprotocol/client";
-import type { McpPackageConfig } from "./config.js";
+import type { McpPackageConfig, McpServerConfig } from "./config.js";
 import { type InternalServerEntry, toServerStatus } from "./status.js";
-import { checkServerTrust, isServerAllowed } from "./trust.js";
+import { checkServerTrust, isServerAllowed, matchRegistry } from "./trust.js";
 import type { McpTransportConfig } from "./types.js";
 
 export interface McpTrustResolution {
   /**
-   * Checks that a server is enabled, allowed, and trusted (asking through the trust prompt when needed),
+   * Checks that a server is enabled, allowed, in the registry, and trusted (asking through the trust prompt when needed),
    * then resolves its credentials into a transport config. `undefined` means the server does not connect:
    * the entry's state and reason are already set (and reported when it failed).
    */
@@ -30,6 +30,24 @@ export function createTrustResolution(prism: PackageAPI<McpPackageConfig>): McpT
     return undefined;
   };
 
+  /** A server's registry note is written once: its config does not change, and every reconnect checks again. */
+  const registryNoted = new Set<string>();
+  /** True when the server may go on: it matches the registry, there is none, or the registry only warns. */
+  const passesRegistry = (server: McpServerConfig): boolean => {
+    if (config.registry === undefined) return true;
+    const match = matchRegistry(server, config.registry);
+    if (match.allowed) return true;
+    const warnOnly = config.registryMode === "warn";
+    if (!registryNoted.has(server.id)) {
+      registryNoted.add(server.id);
+      prism.status.note(
+        "warn",
+        `MCP server "${server.id}" is outside the registry and ${warnOnly ? "would be disabled" : "is disabled"}: ${match.reason}`,
+      );
+    }
+    return warnOnly;
+  };
+
   const unresolvedRef = (entry: InternalServerEntry, ref: string): undefined =>
     fail(
       entry,
@@ -49,6 +67,12 @@ export function createTrustResolution(prism: PackageAPI<McpPackageConfig>): McpT
     if (!allowCheck.allowed) {
       entry.state = "disabled";
       entry.reason = allowCheck.reason ?? "outside_allow";
+      return undefined;
+    }
+
+    if (!passesRegistry(entry.config)) {
+      entry.state = "disabled";
+      entry.reason = "outside_registry";
       return undefined;
     }
 

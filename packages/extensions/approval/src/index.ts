@@ -38,7 +38,12 @@ type CodingTargetsService = (
   name: string,
   args: { readonly [key: string]: unknown },
   context?: { readonly sessionId?: string },
-) => { readonly paths: readonly string[]; readonly roots: readonly string[] } | undefined;
+) => CodingTargetsReport | undefined | Promise<CodingTargetsReport | undefined>;
+
+interface CodingTargetsReport {
+  readonly paths: readonly string[];
+  readonly roots: readonly string[];
+}
 
 export interface ApprovalControls {
   getMode(): ApprovalMode;
@@ -208,7 +213,7 @@ function install(prism: PackageAPI<ApprovalConfig>, gate: LiveGate): void {
   prism.hooks.on("tool.call", async (payload, context: HookContext) => {
     const service = prism.services.consume<CodingTargetsService>("coding.targets");
     // A session bound to a worktree reports it as its root, so "inside roots" follows the session.
-    const reported = service?.(payload.name, payload.args, { sessionId: payload.sessionId });
+    const reported = await service?.(payload.name, payload.args, { sessionId: payload.sessionId });
     const roots = [...(reported?.roots ?? []), ...extraRoots];
     const inside = reported !== undefined && (reported.paths.length === 0 || reported.paths.every((path) => pathInside(path, roots)));
     const sessionId = context.session?.id;

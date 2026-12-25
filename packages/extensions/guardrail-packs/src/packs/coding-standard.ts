@@ -1,13 +1,58 @@
 import { resolve as resolvePath, sep } from "node:path";
 import type { JsonObject } from "@arnilo/prism";
 import { GuardrailPackError } from "./errors.js";
+import { MUTATING_TOOLS } from "./options.js";
 import type { GuardrailPackDefinition } from "./types.js";
 
-/** File-mutating prism coding tool names (plan 092 Task 1: `shell`/`read` are not mutations). */
-const MUTATING_TOOLS = ["write", "edit", "delete", "move"] as const;
 const PATH_ARGS = ["path", "paths", "from", "to"] as const;
 const TEST_FILE_PATTERN = /(^|[\\/])(?:__tests__|tests?|specs?)[\\/]|\.(?:test|spec)\.[cm]?[jt]sx?$/;
+const NULL_FILE = "/dev/null";
 const MAX_ROOTS = 16;
+
+/** The path in a `---`/`+++` header, or `undefined` for one with escapes, which this pack does not decode. */
+function headerName(line: string): string | undefined {
+  const name = line.slice(3).trim().split("\t", 1)[0] ?? "";
+  if (!name.startsWith('"')) return name.replaceAll("\\\\", "\\");
+  return name.includes("\\") ? undefined : name.slice(1, -1);
+}
+
+/**
+ * The files an `apply_patch` diff names, or `undefined` when one cannot be read. Over-inclusive: a changed line that
+ * looks like a header pair counts too, so the pack can refuse a patch the tool would accept, never the reverse.
+ */
+function patchNames(patch: string): readonly string[] | undefined {
+  const names: string[] = [];
+  let pending: { readonly kind: string; readonly line: string } | undefined;
+  for (const line of patch.split("\n")) {
+    const git = /^diff --git\s+(.*)$/.exec(line)?.[1]?.trim();
+    // An empty file is named only here. Every ` b/` could start the second name.
+    if (git?.includes('"')) return undefined;
+    if (git !== undefined) for (const match of git.matchAll(/ (?=b\/)/g)) names.push(git.slice(match.index + 3));
+    const kind = /^(---|\+\+\+)\s/.exec(line)?.[1];
+    if (kind === undefined) continue;
+    if (pending === undefined || pending.kind === kind) {
+      pending = { kind, line };
+      continue;
+    }
+    let from = headerName(kind === "+++" ? pending.line : line);
+    let to = headerName(kind === "+++" ? line : pending.line);
+    pending = undefined;
+    if (from === undefined || to === undefined) return undefined;
+    // As git and `apply_patch` do: the prefixes go together or not at all.
+    if ((from === NULL_FILE || from.startsWith("a/")) && (to === NULL_FILE || to.startsWith("b/"))) {
+      if (from !== NULL_FILE) from = from.slice(2);
+      if (to !== NULL_FILE) to = to.slice(2);
+    }
+    names.push(...[from, to].filter((name) => name !== NULL_FILE));
+  }
+  return names;
+}
+
+/** Whether an `apply_patch` call names a file `refuse` matches, or one that cannot be read. */
+function patchTouches(args: JsonObject, refuse: (name: string) => boolean): boolean {
+  const names = typeof args.patch === "string" ? patchNames(args.patch) : [];
+  return names === undefined || names.some(refuse);
+}
 
 function pathStrings(args: JsonObject): readonly string[] {
   const paths: string[] = [];
@@ -59,6 +104,18 @@ export const codingStandardPack: GuardrailPackDefinition = {
           pattern: TEST_FILE_PATTERN,
           argPath: PATH_ARGS,
           reason: "Test files are read-only under this pack",
+        },
+        {
+          id: "no-unrelated-patches",
+          tool: "apply_patch",
+          reason: "File edits are restricted to the configured workspace roots",
+          deny: (args) => patchTouches(args, (name) => outsideRoots(name, roots, cwd)),
+        },
+        {
+          id: "no-test-patches",
+          tool: "apply_patch",
+          reason: "Test files are read-only under this pack",
+          deny: (args) => patchTouches(args, (name) => TEST_FILE_PATTERN.test(name)),
         },
       ],
     };

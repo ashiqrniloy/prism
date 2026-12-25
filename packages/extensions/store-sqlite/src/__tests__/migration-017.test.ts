@@ -7,8 +7,15 @@ import {
   createPersistenceMigrationContract,
   PersistenceMigrationError,
 } from "@arnilo/prism-extensions/store-codecs";
-import { MIGRATION_017_UNWRITTEN_TABLES, ROLLBACK_017_DROP_UNWRITTEN_TABLES, ROLLBACK_018_SESSION_SEARCH_ROWID } from "../ddl.js";
+import {
+  MIGRATION_017_UNWRITTEN_TABLES,
+  ROLLBACK_017_DROP_UNWRITTEN_TABLES,
+  ROLLBACK_018_SESSION_SEARCH_ROWID,
+  ROLLBACK_019_RUN_TRACE_ID,
+  ROLLBACK_020_SESSION_SUSPENDED_MARKER,
+} from "../ddl.js";
 import { createSqlitePersistence } from "../persistence.js";
+import { rewindToSchema20 } from "./rewind.js";
 
 // Phase 21 Part I Task 5: migration 017 verifies the five never-written tables are empty and drops them.
 
@@ -37,6 +44,9 @@ describe("SQLite migration 017_drop_unwritten_tables (Phase 21 Part I Task 5)", 
       assert.equal(objectExists(db, "table", "prism_retention_policies"), true, "prism_retention_policies stays for plan 272");
 
       // Upgrade from schema 16 drops all five tables and their indexes cleanly.
+      rewindToSchema20(db);
+      db.exec(ROLLBACK_020_SESSION_SUSPENDED_MARKER);
+      db.exec(ROLLBACK_019_RUN_TRACE_ID);
       db.exec(ROLLBACK_018_SESSION_SEARCH_ROWID);
       db.exec(ROLLBACK_017_DROP_UNWRITTEN_TABLES);
       for (const table of MIGRATION_017_UNWRITTEN_TABLES) {
@@ -58,6 +68,9 @@ describe("SQLite migration 017_drop_unwritten_tables (Phase 21 Part I Task 5)", 
     const db = new Database(":memory:");
     try {
       open(db);
+      rewindToSchema20(db);
+      db.exec(ROLLBACK_020_SESSION_SUSPENDED_MARKER);
+      db.exec(ROLLBACK_019_RUN_TRACE_ID);
       db.exec(ROLLBACK_018_SESSION_SEARCH_ROWID);
       db.exec(ROLLBACK_017_DROP_UNWRITTEN_TABLES);
 
@@ -100,6 +113,9 @@ describe("SQLite migration 017_drop_unwritten_tables (Phase 21 Part I Task 5)", 
     const db = new Database(":memory:");
     try {
       open(db);
+      rewindToSchema20(db);
+      db.exec(ROLLBACK_020_SESSION_SUSPENDED_MARKER);
+      db.exec(ROLLBACK_019_RUN_TRACE_ID);
       db.exec(ROLLBACK_018_SESSION_SEARCH_ROWID);
       db.exec(ROLLBACK_017_DROP_UNWRITTEN_TABLES);
 

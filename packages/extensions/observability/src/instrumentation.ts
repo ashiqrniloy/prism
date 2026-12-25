@@ -1,19 +1,25 @@
-import type { AgentEvent, EventOrigin, Session } from "@arnilo/prism";
+import type { AgentEvent, EventOrigin, JsonObject, JsonValue, Message, Session, Usage } from "@arnilo/prism";
+import { ignore } from "@arnilo/prism/util";
+import { boundContent, boundMessages, messageContent, storedToolResult, toolResultContent } from "./content.js";
 import { originAttributes } from "./origin.js";
 
 export type PrismSpanStatus = "ok" | "error";
 export type PrismSpanKind = "internal" | "client";
 export type PrismContext = unknown;
 
-/** A span attribute value: a scalar, or a string array (OpenTelemetry `string[]`, e.g. `gen_ai.response.finish_reasons`). */
-export type PrismAttributeValue = string | number | boolean | readonly string[];
+/**
+ * A span attribute value: a scalar, a string array (OpenTelemetry `string[]`, e.g. `gen_ai.response.finish_reasons`),
+ * or, for exported content on an SDK that takes it, a JSON object or array.
+ */
+export type PrismAttributeValue = string | number | boolean | readonly JsonValue[] | JsonObject;
 
 export interface PrismSpan {
   setAttribute(key: string, value: PrismAttributeValue): void;
   setStatus(code: PrismSpanStatus, message?: string): void;
   addEvent?(name: string, attributes?: Readonly<Record<string, string | number | boolean>>): void;
   spanContext?(): { readonly traceId: string; readonly spanId: string };
-  end(): void;
+  /** `endTime` (epoch milliseconds) is set when the span ended before this call. */
+  end(endTime?: number): void;
 }
 
 export interface PrismTracer {
@@ -24,6 +30,8 @@ export interface PrismTracer {
       readonly kind?: PrismSpanKind;
       readonly parent?: PrismSpan;
       readonly parentContext?: PrismContext;
+      /** A W3C trace id (32 lowercase hex, not all zeros) for the new root span. */
+      readonly traceId?: string;
     },
   ): PrismSpan;
 }
@@ -71,10 +79,32 @@ export interface OpenTelemetryInstrumentationOptions {
   readonly onExporterError?: (error: unknown) => void;
   /** Field policy applied to exported span attributes/events; deny drops, redact masks, tokenize hashes. */
   readonly fieldPolicy?: TelemetryFieldPolicy;
-  /** Adds token counts and the stop reason to chat spans. Never message text. */
+  /** Adds token counts, cost, the stop reason, and what the provider's response named to chat spans. Never message text. */
   readonly includeUsage?: boolean;
+  /**
+   * Exports the run's input, its last assistant message, and tool arguments and results as span attributes. The caller
+   * hands over events that are already redacted. Input and tool results need {@link AgentEventContext.runMessages}. Off
+   * when absent.
+   */
+  readonly content?: InstrumentationContentOptions;
+  /** Opt-in labels of the `prism.cost` metric. */
+  readonly metricLabels?: { readonly tenant?: boolean };
   /** Dotted `Usage.metadata` paths exported as `prism.usage.<path>` (allowlist, plan 214 Task 4). */
   readonly usageMetadata?: readonly string[];
+}
+
+export interface InstrumentationContentOptions {
+  /** The most JSON bytes one content attribute carries. */
+  readonly maxBytes: number;
+  /** Sends objects and arrays as they are, for an SDK that accepts them; otherwise as a JSON string. Default `false`. */
+  readonly structured?: boolean;
+}
+
+/** What the caller knows about an event besides the event. */
+export interface AgentEventContext {
+  readonly tenantId?: string;
+  /** The messages the run has stored so far, redacted. Read only when `content` is on: at the first turn, and after each tool round. */
+  readonly runMessages?: () => Promise<readonly Message[]>;
 }
 
 export interface RunFeedbackTelemetry {
@@ -106,7 +136,7 @@ export type DelegationTelemetry =
 
 export interface OpenTelemetryInstrumentation {
   readonly enabled: boolean;
-  handleAgentEvent(event: AgentEvent): void;
+  handleAgentEvent(event: AgentEvent, context?: AgentEventContext): void;
   handleDelegation(event: DelegationTelemetry): void;
   handleRunFeedback(feedback: RunFeedbackTelemetry): void;
   handleEvaluation(evaluation: EvaluationTelemetry): void;
@@ -147,6 +177,10 @@ export interface InMemoryTelemetry {
 
 let memoryId = 0;
 const hex = (length: number) => (++memoryId).toString(16).padStart(length, "0").slice(-length);
+const W3C_TRACE_ID = /^[0-9a-f]{32}$/;
+const ZERO_TRACE_ID = "00000000000000000000000000000000";
+const isW3cTraceId = (value: string | undefined): value is string =>
+  value !== undefined && W3C_TRACE_ID.test(value) && value !== ZERO_TRACE_ID;
 export function createInMemoryTelemetry(): InMemoryTelemetry {
   const spans: MutableRecordedSpan[] = [];
   const metrics: RecordedMetric[] = [];
@@ -156,7 +190,7 @@ export function createInMemoryTelemetry(): InMemoryTelemetry {
       const record: MutableRecordedSpan = {
         name,
         kind: options?.kind,
-        traceId: parent?.traceId ?? hex(32),
+        traceId: parent?.traceId ?? (isW3cTraceId(options?.traceId) ? options.traceId : hex(32)),
         spanId: hex(16),
         parentSpanId: parent?.spanId,
         attributes: { ...(options?.attributes ?? {}) },
@@ -233,6 +267,18 @@ function policyAttrs<V extends PrismAttributeValue>(
   return out;
 }
 
+/** The policy for metric labels. A token is unique per value, so as a label it would open a new series per sample. */
+function labelPolicy(policy: TelemetryFieldPolicy | undefined): TelemetryFieldPolicy | undefined {
+  if (!policy) return undefined;
+  return (input) => {
+    const decision = policy(input);
+    return decision.action === "tokenize" ? { action: "deny" } : decision;
+  };
+}
+
+/** How long a dispose waits for a store read that a tool result needs. */
+const FLUSH_TIMEOUT_MS = 5_000;
+
 /** Longest allowlisted path; anything longer is ignored rather than exported. */
 const USAGE_PATH_LIMIT = 128;
 
@@ -244,6 +290,30 @@ function usagePath(metadata: unknown, path: string): string | number | boolean |
     current = (current as Record<string, unknown>)[part];
   }
   return typeof current === "string" || typeof current === "number" || typeof current === "boolean" ? current : undefined;
+}
+
+/** What a finished turn adds to its chat span. Names follow the OpenTelemetry GenAI conventions, v0.1.0. */
+function chatResultAttributes(
+  { metadata, usage }: Extract<AgentEvent, { type: "turn.completed" }>,
+  usageMetadata: readonly string[] = [],
+): Record<string, PrismAttributeValue> {
+  const requestId = metadata.response?.requestId;
+  const known: Record<string, PrismAttributeValue | undefined> = {
+    "gen_ai.response.model": metadata.responseModel,
+    // The provider's HTTP request id, which is not the completion id that `gen_ai.response.id` names.
+    "prism.response.request_id": typeof requestId === "string" ? requestId : undefined,
+    "gen_ai.response.finish_reasons": metadata.stopReason ? [String(metadata.stopReason)] : undefined,
+    "gen_ai.usage.input_tokens": usage?.inputTokens,
+    "gen_ai.usage.output_tokens": usage?.outputTokens,
+    "gen_ai.usage.cache_read.input_tokens": usage?.cacheReadTokens || undefined,
+    "gen_ai.usage.cache_write.input_tokens": usage?.cacheWriteTokens || undefined,
+    "prism.cost": usage?.cost,
+    "prism.cost.currency": usage?.cost === undefined ? undefined : usage.currency,
+  };
+  for (const path of usageMetadata) {
+    if (path !== "" && path.length <= USAGE_PATH_LIMIT) known[`prism.usage.${path}`] = usagePath(usage?.metadata, path);
+  }
+  return Object.fromEntries(Object.entries(known).filter((entry): entry is [string, PrismAttributeValue] => entry[1] !== undefined));
 }
 
 let tokenSeq = 0;
@@ -295,6 +365,8 @@ export interface SpanTracker {
 export interface InstrumentationParts {
   readonly instrumentation: OpenTelemetryInstrumentation;
   readonly tracker: SpanTracker;
+  /** Ends the spans that still wait for their tool result. Waits at most 5 seconds for a read under way. */
+  readonly flush: () => Promise<void>;
 }
 
 /** Agent-event OpenTelemetry instrumentation (spans and metrics over `AgentEvent`s). */
@@ -319,6 +391,9 @@ export function createInstrumentationParts(options: OpenTelemetryInstrumentation
   const agentDuration = meter?.createHistogram("gen_ai.invoke_agent.duration", { description: "Agent invocation duration", unit: "s" });
   const feedbackCounter = meter?.createCounter("prism.run.feedback", { description: "Run feedback count" });
   const evaluationCounter = meter?.createCounter("prism.run.evaluation", { description: "Run evaluation count" });
+  // No unit: an instrument has one, and the currency is known only per call.
+  const costCounter = meter?.createCounter("prism.cost", { description: "Cost of model calls, in prism.cost.currency" });
+  const probeCounter = meter?.createCounter("prism.router.probe", { description: "Half-open circuit probes of the model router" });
   const startedAt = new Map<string, number>();
 
   const safe = (fn: () => void) => {
@@ -328,7 +403,9 @@ export function createInstrumentationParts(options: OpenTelemetryInstrumentation
       } catch (error) {
         try {
           onExporterError(error);
-        } catch {}
+        } catch (cleanupError) {
+          ignore("a throwing exporter error handler must not break the instrumented call")(cleanupError);
+        }
       }
   };
   const finish = (
@@ -374,6 +451,115 @@ export function createInstrumentationParts(options: OpenTelemetryInstrumentation
   };
   // Origin attributes of the event being handled; events are handled synchronously, so one slot is safe.
   let currentOrigin: Record<string, string> = {};
+  let currentContext: AgentEventContext | undefined;
+
+  const { content } = options;
+  /** Runs whose input is not on their span yet. */
+  const awaitingInput = new Set<string>();
+  const setContent = (span: PrismSpan | undefined, name: string, value: unknown, bound = boundContent) => {
+    const bounded = content && span ? bound(value, content.maxBytes) : undefined;
+    if (bounded === undefined || bounded === null) return;
+    for (const [path, allowed] of Object.entries(policyAttrs({ [name]: bounded }, options.fieldPolicy, "telemetry")))
+      span?.setAttribute(path, typeof allowed === "object" && !content?.structured ? JSON.stringify(allowed) : allowed);
+  };
+  const setMessages = (span: PrismSpan | undefined, name: string, messages: readonly Message[]) => {
+    const value = messageContent(messages);
+    if (value) setContent(span, name, value, (_value, maxBytes) => boundMessages(value, maxBytes) as unknown as JsonValue | undefined);
+  };
+
+  /** A finished tool call whose span is still open: the event has the result from before the `tool.result` hooks. */
+  interface HeldToolSpan {
+    readonly span: PrismSpan;
+    readonly callId: string;
+    readonly status: PrismSpanStatus;
+    readonly message?: string;
+    readonly endedAt: number;
+  }
+  const held = new Map<string, HeldToolSpan[]>();
+  const reads = new Set<{ readonly done: Promise<void>; readonly giveUp: () => void }>();
+  const endHeld = (spans: readonly HeldToolSpan[], messages: readonly Message[]) => {
+    for (const { span, callId, status, message, endedAt } of spans)
+      safe(() => {
+        try {
+          setContent(span, "gen_ai.tool.call.result", storedToolResult(messages, callId));
+          span.setStatus(status, message);
+        } finally {
+          span.end(endedAt);
+        }
+      });
+  };
+  /** Exports what the run has stored: its input, once, and the results of the tool round before this event. */
+  const exportStored = (runId: string) => {
+    const wantsInput = awaitingInput.delete(runId);
+    const spans = held.get(runId) ?? [];
+    held.delete(runId);
+    if (!wantsInput && spans.length === 0) return;
+    const spanKey = key("agent", runId);
+    const run = active.get(spanKey);
+    let ended = false;
+    const endOnce = (messages: readonly Message[]) => {
+      if (!ended) endHeld(spans, messages);
+      ended = true;
+    };
+    const done = (currentContext?.runMessages?.() ?? Promise.resolve([])).then(
+      (messages) => {
+        endOnce(messages);
+        // The run may have ended, or been resumed on another span, while its input was read.
+        if (wantsInput && active.get(spanKey) === run)
+          safe(() =>
+            setMessages(
+              run?.span,
+              "gen_ai.input.messages",
+              messages.filter(({ role }) => role === "user"),
+            ),
+          );
+      },
+      (error) => {
+        ignore("a failed read must not break the instrumented run")(error);
+        endOnce([]);
+      },
+    );
+    const read = { done, giveUp: () => endOnce([]) };
+    reads.add(read);
+    void done.finally(() => reads.delete(read));
+  };
+  const flush = async () => {
+    for (const spans of held.values()) endHeld(spans, []);
+    held.clear();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, FLUSH_TIMEOUT_MS);
+    });
+    await Promise.race([Promise.all([...reads].map(({ done }) => done)), late]);
+    clearTimeout(timer);
+    for (const { giveUp } of reads) giveUp();
+  };
+
+  const metricLabelPolicy = labelPolicy(options.fieldPolicy);
+  /** Called for `turn.completed` and the kernel's `model.call` only: `run.completed` sums both and would count twice. */
+  const recordCost = (usage: Usage | undefined, provider: string, model: string) => {
+    if (usage?.cost === undefined || !Number.isFinite(usage.cost) || usage.cost <= 0) return;
+    const tenantId = options.metricLabels?.tenant ? currentContext?.tenantId : undefined;
+    const labels = {
+      "gen_ai.provider.name": provider,
+      "gen_ai.request.model": model,
+      "prism.cost.currency": usage.currency ?? "unknown",
+      ...(tenantId ? { "prism.tenant": tenantId } : {}),
+    };
+    costCounter?.add(usage.cost, policyAttrs(labels, metricLabelPolicy, "telemetry"));
+  };
+  /** The router's own events only: another package cannot report a probe. */
+  const recordProbe = (data: unknown) => {
+    const { candidate, probe, outcome } = (data ?? {}) as {
+      readonly candidate?: { readonly provider?: unknown; readonly model?: unknown };
+      readonly probe?: unknown;
+      readonly outcome?: unknown;
+    };
+    if (probe !== true || typeof candidate?.provider !== "string" || typeof candidate.model !== "string") return;
+    if (typeof outcome !== "string") return;
+    const labels = { "gen_ai.provider.name": candidate.provider, "gen_ai.request.model": candidate.model, outcome };
+    probeCounter?.add(1, policyAttrs(labels, metricLabelPolicy, "telemetry"));
+  };
   const startChild = (
     spanKey: string,
     runId: string,
@@ -415,16 +601,23 @@ export function createInstrumentationParts(options: OpenTelemetryInstrumentation
       finish(spanKey, "error", "Duplicate agent start");
       const parentContext = typeof options.parentContext === "function" ? options.parentContext(event) : options.parentContext;
       const linked = sessionLinks.get(event.sessionId);
+      const kernelTraceId = event.traceId;
+      const forcedTraceId = isW3cTraceId(kernelTraceId) ? kernelTraceId : undefined;
+      const traceAttribute: Record<string, string> =
+        kernelTraceId !== undefined && forcedTraceId === undefined ? { "prism.trace_id": kernelTraceId } : {};
       const span = tracer.startSpan("invoke_agent prism", {
         kind: "internal",
         parentContext,
         ...(linked && parentContext === undefined ? { parent: linked } : {}),
+        ...(forcedTraceId !== undefined ? { traceId: forcedTraceId } : {}),
         attributes: policyAttrs(
           {
             "gen_ai.operation.name": "invoke_agent",
             "gen_ai.agent.name": "prism",
+            "gen_ai.conversation.id": event.sessionId,
             "prism.session_id": event.sessionId,
             "prism.run_id": event.runId,
+            ...traceAttribute,
             ...currentOrigin,
           },
           options.fieldPolicy,
@@ -433,9 +626,13 @@ export function createInstrumentationParts(options: OpenTelemetryInstrumentation
       });
       active.set(spanKey, { span, sessionId: event.sessionId, runId: event.runId });
       startedAt.set(event.runId, Date.now());
+      // A resumed run repeats no input: the span of the run it continues has it.
+      if (content && event.resumed !== true) awaitingInput.add(event.runId);
       rememberTrace(event.runId, span);
     },
     "run.completed": (event) => {
+      awaitingInput.delete(event.runId);
+      exportStored(event.runId);
       finishWhere(
         (item) => item.runId === event.runId && item !== active.get(key("agent", event.runId)),
         "error",
@@ -448,11 +645,15 @@ export function createInstrumentationParts(options: OpenTelemetryInstrumentation
     // A suspension is an expected stop, not a failure: every span of the run ends `ok` and says so.
     // The resumed run opens its own agent span.
     "run.suspended": (event) => {
+      awaitingInput.delete(event.runId);
+      exportStored(event.runId);
       finishWhere((item) => item.runId === event.runId, "ok", undefined, { "prism.run.suspended": true });
       endRun(event.runId, "suspended");
     },
     "run.failed": (event) => {
       if (event.runId) {
+        awaitingInput.delete(event.runId);
+        exportStored(event.runId);
         finishWhere((item) => item.runId === event.runId, "error", event.error.message);
         startedAt.delete(event.runId);
       } else if (event.sessionId) finishWhere((item) => item.sessionId === event.sessionId, "error", event.error.message);
@@ -472,12 +673,14 @@ export function createInstrumentationParts(options: OpenTelemetryInstrumentation
         "client",
         {
           "gen_ai.operation.name": "chat",
+          "gen_ai.conversation.id": event.sessionId,
           "gen_ai.provider.name": metadata.providerId,
           "gen_ai.request.model": metadata.model.model,
           "prism.turn": event.turn,
           ...(metadata.attempt ? { "prism.attempt": metadata.attempt } : {}),
         },
       );
+      exportStored(event.runId);
     },
     "turn.completed": (event) => {
       const metadata = event.metadata;
@@ -486,17 +689,7 @@ export function createInstrumentationParts(options: OpenTelemetryInstrumentation
       const item = active.get(spanKey);
       if (item && metadata.httpStatus !== undefined) item.span.setAttribute("http.response.status_code", metadata.httpStatus);
       if (item && options.includeUsage) {
-        const usage = event.usage;
-        const known: Record<string, PrismAttributeValue> = {};
-        if (usage?.inputTokens !== undefined) known["gen_ai.usage.input_tokens"] = usage.inputTokens;
-        if (usage?.outputTokens !== undefined) known["gen_ai.usage.output_tokens"] = usage.outputTokens;
-        // OpenTelemetry GenAI defines `gen_ai.response.finish_reasons` as `string[]`.
-        if (metadata.stopReason) known["gen_ai.response.finish_reasons"] = [String(metadata.stopReason)];
-        for (const path of options.usageMetadata ?? []) {
-          if (path === "" || path.length > USAGE_PATH_LIMIT) continue;
-          const value = usagePath(usage?.metadata, path);
-          if (value !== undefined) known[`prism.usage.${path}`] = value;
-        }
+        const known = chatResultAttributes(event, options.usageMetadata);
         for (const [name, value] of Object.entries(policyAttrs(known, options.fieldPolicy, "telemetry")))
           item.span.setAttribute(name, value);
       }
@@ -520,23 +713,43 @@ export function createInstrumentationParts(options: OpenTelemetryInstrumentation
           usage.outputTokens,
           attrs({ "gen_ai.operation.name": "chat", "gen_ai.provider.name": metadata.providerId, "gen_ai.token.type": "output" }),
         );
+      recordCost(usage, metadata.providerId, metadata.model.model);
+    },
+    // The chat span has ended by now, so the answer goes on the run's span; the last one stays.
+    "message.completed": (event) => {
+      // A subagent of an external driver reports under the same run.
+      if (event.message.role !== "assistant" || event.origin?.subagentId !== undefined) return;
+      setMessages(active.get(key("agent", event.runId))?.span, "gen_ai.output.messages", [event.message]);
     },
   };
 
   // Tool family: one span per tool call.
   const toolHandlers: HandlerTable = {
-    "tool.started": (event) =>
-      startChild(key("tool", event.runId, event.call.id), event.runId, event.sessionId, `execute_tool ${event.call.name}`, "internal", {
+    "tool.started": (event) => {
+      const spanKey = key("tool", event.runId, event.call.id);
+      startChild(spanKey, event.runId, event.sessionId, `execute_tool ${event.call.name}`, "internal", {
         "gen_ai.operation.name": "execute_tool",
+        "gen_ai.conversation.id": event.sessionId,
         "gen_ai.tool.name": event.call.name,
         "gen_ai.tool.call.id": event.call.id,
-      }),
+      });
+      setContent(active.get(spanKey)?.span, "gen_ai.tool.call.arguments", event.call.arguments);
+    },
     "tool.completed": (event) => {
-      finish(
-        key("tool", event.runId, event.toolCallId || event.result?.toolCallId),
-        event.status === "finished" ? "ok" : "error",
-        event.status === "finished" ? undefined : event.error?.message,
-      );
+      const spanKey = key("tool", event.runId, event.toolCallId || event.result?.toolCallId);
+      const [status, message] = event.status === "finished" ? (["ok"] as const) : (["error", event.error?.message] as const);
+      const item = active.get(spanKey);
+      // No `tool.result` hook runs on a call an external agent executed, so its event has all there is.
+      const external = event.origin?.executedBy === "external";
+      if (content && item && !external && event.status !== "blocked" && currentContext?.runMessages) {
+        active.delete(spanKey);
+        const callId = event.toolCallId || event.result?.toolCallId;
+        const waiting = { span: item.span, callId, status, ...(message !== undefined ? { message } : {}), endedAt: Date.now() };
+        held.set(event.runId, [...(held.get(event.runId) ?? []), waiting]);
+      } else {
+        if (external) setContent(item?.span, "gen_ai.tool.call.result", toolResultContent(event.result));
+        finish(spanKey, status, message);
+      }
       toolDuration?.record(
         event.metadata.durationMs / 1000,
         attrs({ "gen_ai.operation.name": "execute_tool", outcome: event.metadata.status }),
@@ -551,6 +764,12 @@ export function createInstrumentationParts(options: OpenTelemetryInstrumentation
   // Package events: bounded span events and guardrail spans.
   const packageHandlers: HandlerTable = {
     "package.event": (event) => {
+      if (event.package === "kernel" && event.name === "model.call") {
+        const call = event.data as unknown as { readonly provider: string; readonly model: string; readonly usage?: Usage };
+        recordCost(call.usage, call.provider, call.model);
+        return;
+      }
+      if (event.package === "@arnilo/prism-extensions/model-router" && event.name === "router.decision") recordProbe(event.data);
       if (!tracer) return;
       if (
         event.name === "delegate.step" ||
@@ -561,7 +780,7 @@ export function createInstrumentationParts(options: OpenTelemetryInstrumentation
         // Bounded scalar fields only; never the event's free-form data.
         const data = event.data && typeof event.data === "object" && !Array.isArray(event.data) ? event.data : {};
         const picked: Record<string, string | number | boolean> = { "prism.package": event.package };
-        for (const field of ["outcome", "attempt", "status", "phase", "server"] as const) {
+        for (const field of ["outcome", "attempt", "probe", "status", "phase", "server"] as const) {
           const value = (data as Record<string, unknown>)[field];
           if (typeof value === "number" || typeof value === "boolean") picked[`prism.event.${field}`] = value;
           else if (typeof value === "string") picked[`prism.event.${field}`] = value.slice(0, 128);
@@ -606,11 +825,12 @@ export function createInstrumentationParts(options: OpenTelemetryInstrumentation
 
   const handlers: HandlerTable = { ...runHandlers, ...turnHandlers, ...toolHandlers, ...decisionHandlers, ...packageHandlers };
 
-  const handleAgentEvent = (event: AgentEvent) => {
+  const handleAgentEvent = (event: AgentEvent, context?: AgentEventContext) => {
     if (!enabled) return;
     const handler = handlers[event.type] as Handler<AgentEvent["type"]> | undefined;
     if (!handler) return;
     currentOrigin = originAttributes(event.origin);
+    currentContext = context;
     safe(() => handler(event as never));
   };
 
@@ -683,7 +903,9 @@ export function createInstrumentationParts(options: OpenTelemetryInstrumentation
             if (!attached || next.done) break;
             handleAgentEvent(next.value);
           }
-        } catch {}
+        } catch (error) {
+          ignore("a failed event subscription must not break the observed session")(error);
+        }
       })();
       return () => {
         attached = false;
@@ -695,6 +917,7 @@ export function createInstrumentationParts(options: OpenTelemetryInstrumentation
   return {
     instrumentation,
     tracker: { enabled, tracer, meter, options, active, startedAt, safe, finish, finishWhere, rememberTrace, linkSession, startChild },
+    flush,
   };
 }
 
@@ -707,11 +930,11 @@ function finiteLimit(value: number | undefined, fallback: number, hard: number, 
 }
 
 interface OpenTelemetrySpan {
-  setAttribute(key: string, value: string | number | boolean | string[]): void;
+  setAttribute(key: string, value: string | number | boolean | string[] | JsonValue): void;
   setStatus(status: { code: number; message?: string }): void;
   addEvent?(name: string, attributes?: Record<string, string | number | boolean>): void;
   spanContext?(): { traceId: string; spanId: string };
-  end(): void;
+  end(endTime?: number): void;
 }
 interface OpenTelemetryTracer {
   startSpan(
@@ -735,6 +958,10 @@ export interface OpenTelemetryContextApi {
 }
 export interface OpenTelemetryTraceApi {
   setSpan(context: unknown, span: OpenTelemetrySpan): unknown;
+  setSpanContext?(
+    context: unknown,
+    spanContext: { readonly traceId: string; readonly spanId: string; readonly traceFlags: number },
+  ): unknown;
 }
 const rawSpan = Symbol("prism.otel.span");
 type WrappedSpan = PrismSpan & { [rawSpan]?: OpenTelemetrySpan };
@@ -747,6 +974,9 @@ export function rawOpenTelemetrySpan(span: PrismSpan): unknown {
   return (span as Partial<WrappedSpan>)[rawSpan];
 }
 
+let syntheticParentSpan = 0;
+const syntheticSpanId = () => (++syntheticParentSpan).toString(16).padStart(16, "0").slice(-16);
+
 export function wrapOpenTelemetryApi(
   tracer: OpenTelemetryTracer,
   meter?: OpenTelemetryMeter,
@@ -756,7 +986,14 @@ export function wrapOpenTelemetryApi(
     tracer: {
       startSpan(name, options) {
         const parent = (options?.parent as WrappedSpan | undefined)?.[rawSpan];
-        const parentContext = options?.parentContext ?? (parent && api ? api.trace.setSpan(api.context.active(), parent) : undefined);
+        const forcedTraceId = !parent && isW3cTraceId(options?.traceId) && api?.trace.setSpanContext ? options.traceId : undefined;
+        const parentContext = forcedTraceId
+          ? api?.trace.setSpanContext?.(api.context.active(), {
+              traceId: forcedTraceId,
+              spanId: syntheticSpanId(),
+              traceFlags: 1,
+            })
+          : (options?.parentContext ?? (parent && api ? api.trace.setSpan(api.context.active(), parent) : undefined));
         const span = tracer.startSpan(
           name,
           { attributes: options?.attributes ? { ...options.attributes } : undefined, kind: options?.kind === "client" ? 2 : 0 },
@@ -764,11 +1001,11 @@ export function wrapOpenTelemetryApi(
         );
         const wrapped: WrappedSpan = {
           [rawSpan]: span,
-          setAttribute: (key, value) => span.setAttribute(key, typeof value === "object" ? [...value] : value),
+          setAttribute: (key, value) => span.setAttribute(key, Array.isArray(value) ? [...value] : (value as JsonValue)),
           setStatus: (code, message) => span.setStatus({ code: code === "ok" ? 1 : 2, message }),
           addEvent: (eventName, attributes) => span.addEvent?.(eventName, attributes ? { ...attributes } : undefined),
           spanContext: () => span.spanContext?.() ?? { traceId: "", spanId: "" },
-          end: () => span.end(),
+          end: (endTime) => span.end(endTime),
         };
         return wrapped;
       },

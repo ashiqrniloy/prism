@@ -1,6 +1,13 @@
 import { createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } from "node:crypto";
-import { CredentialDecryptError, CredentialStoreTimeoutError } from "./errors.js";
-import { DEFAULT_MAX_VAULT_BYTES, DEFAULT_KMS_TIMEOUT_MS, resolveEncryptedCredentialStoreLimits } from "./limits.js";
+import { decodeBase64, hasExactKeys, isObject } from "./envelope.js";
+import { CredentialDecryptError, CredentialStoreError, CredentialStoreTimeoutError } from "./errors.js";
+import {
+  DEFAULT_KMS_TIMEOUT_MS,
+  DEFAULT_MAX_ENVELOPE_FILE_BYTES,
+  DEFAULT_MAX_VAULT_BYTES,
+  type ResolvedEncryptedCredentialStoreLimits,
+  validateCredentialLimit,
+} from "./limits.js";
 
 const IV_BYTES = 12;
 const AUTH_TAG_BYTES = 16;
@@ -23,6 +30,12 @@ export interface HostKms {
   unwrapKey(wrappedDek: Uint8Array, signal?: AbortSignal): Promise<Uint8Array>;
 }
 
+/** Whether a value handed over untyped (a package service) has the two `HostKms` functions. */
+export function isHostKms(value: unknown): value is HostKms {
+  const kms = value as Partial<HostKms> | null | undefined;
+  return typeof kms?.wrapKey === "function" && typeof kms.unwrapKey === "function";
+}
+
 export interface KmsEnvelope {
   /** `KMS_ENVELOPE_VERSION` (2) when written; 1 is read for envelopes written before associated data. */
   readonly version: typeof KMS_ENVELOPE_VERSION | 1;
@@ -35,6 +48,8 @@ export interface KmsEnvelope {
 
 export interface HostKmsCryptoOptions {
   readonly maxPlaintextBytes?: number;
+  /** Largest serialized envelope `encryptWithHostKms` returns. Default 4 MiB (`DEFAULT_MAX_ENVELOPE_FILE_BYTES`). */
+  readonly maxEnvelopeBytes?: number;
   /** Wrap/unwrap timeout. Default 60s (`DEFAULT_KMS_TIMEOUT_MS`). */
   readonly timeoutMs?: number;
 }
@@ -42,14 +57,19 @@ export interface HostKmsCryptoOptions {
 /** Encrypt with a random DEK; host KMS wraps the DEK. Reuses envelope size caps. */
 export async function encryptWithHostKms(plaintext: Uint8Array, kms: HostKms, options: HostKmsCryptoOptions = {}): Promise<KmsEnvelope> {
   const maxPlaintext = options.maxPlaintextBytes ?? DEFAULT_MAX_VAULT_BYTES;
-  const fileCap = resolveEncryptedCredentialStoreLimits().maxFileBytes;
+  const fileCap = validateCredentialLimit("maxEnvelopeBytes", options.maxEnvelopeBytes ?? DEFAULT_MAX_ENVELOPE_FILE_BYTES);
   if (!Number.isSafeInteger(maxPlaintext) || maxPlaintext < 1) throw new RangeError("maxPlaintextBytes must be a positive safe integer");
   if (plaintext.byteLength > maxPlaintext) throw new RangeError(`Plaintext exceeds ${maxPlaintext} byte limit`);
   const dek = randomBytes(DEK_BYTES);
   let envelope: KmsEnvelope;
   try {
     // Wrap first: the wrapped DEK is part of the associated data.
-    const wrappedDek = Buffer.from(await withTimeout(kms.wrapKey(dek, undefined), options.timeoutMs)).toString("base64");
+    const wrapped: unknown = await withTimeout(kms.wrapKey(dek, undefined), options.timeoutMs);
+    // This key is the only way back to the plaintext: without one, the envelope could never be opened.
+    if (!(wrapped instanceof Uint8Array) || wrapped.byteLength === 0) {
+      throw new CredentialStoreError("credential_kms_failed", "Host KMS returned no wrapped key");
+    }
+    const wrappedDek = Buffer.from(wrapped).toString("base64");
     const iv = randomBytes(IV_BYTES);
     const cipher = createCipheriv("aes-256-gcm", dek, iv);
     cipher.setAAD(kmsAad(wrappedDek));
@@ -70,6 +90,24 @@ export async function encryptWithHostKms(plaintext: Uint8Array, kms: HostKms, op
     throw new RangeError(`KMS envelope exceeds ${fileCap} byte limit`);
   }
   return envelope;
+}
+
+/** Checks an untrusted KMS envelope before any KMS call: exact keys, strict base64, and sizes within `limits`. */
+export function parseKmsEnvelope(value: unknown, limits: ResolvedEncryptedCredentialStoreLimits): KmsEnvelope {
+  if (
+    !isObject(value) ||
+    !hasExactKeys(value, ["version", "algorithm", "iv", "tag", "wrappedDek", "ciphertext"]) ||
+    (value.version !== KMS_ENVELOPE_VERSION && value.version !== 1) ||
+    value.algorithm !== "aes-256-gcm"
+  ) {
+    throw new CredentialDecryptError("Invalid KMS credential envelope");
+  }
+  decodeBase64(value.iv, "cipher IV", IV_BYTES, IV_BYTES);
+  decodeBase64(value.tag, "cipher tag", AUTH_TAG_BYTES, AUTH_TAG_BYTES);
+  if (decodeBase64(value.wrappedDek, "wrapped key", limits.maxFileBytes).length === 0)
+    throw new CredentialDecryptError("Invalid wrapped key");
+  decodeBase64(value.ciphertext, "ciphertext", limits.maxVaultBytes);
+  return value as unknown as KmsEnvelope;
 }
 
 export async function decryptWithHostKms(envelope: KmsEnvelope, kms: HostKms, options: HostKmsCryptoOptions = {}): Promise<Buffer> {
