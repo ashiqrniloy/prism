@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- **Changed (plan 278 Task 3):** `./store-sqlite`: a value SQLite cannot bind (an object, array, `Date`, function or `DataView`) is refused with a `TypeError` that names its position and type, before the statement runs.
 - **Added (plan 277 Task 9):** `./hooks-json`: the Claude name `WebFetch` also matches the new `web_crawl` tool, so a hook that denies `WebFetch` denies a crawl.
 - **Added (plan 276 Task 7):** `./workflows`: `fanOut({ settle: "all" })` runs every item and returns one `{ ok: true, value }` or `{ ok: false, error: { message, code? } }` per item (type `FanOutItemOutcome`); `settle: "failFast"` stays the default. `itemRetries` runs a failed item again in its own slot with the node's `retryBackoff`. With `checkpoints`, each finished item is recorded (type `WorkflowNodeItemRecord`), so a resume runs only the rest; `checkpointItems: false` turns that off. Cost: one checkpoint write per finished item.
 - **Added (plan 276 Task 8):** `./workflows`: `speculate({ attempts, node, check, select?, merge? })` runs one `agentNode` several times, each in its own worktree, checks every attempt with host code, merges the one host code picks and removes the others. With `checkpoints`, a resume runs only unfinished attempts and never picks again. Codes: `ERR_PRISM_WORKFLOW_NO_ATTEMPT_PASSED`, `ERR_PRISM_WORKFLOW_ATTEMPT_CONFLICT`, `merge_target_missing`. Cost: `attempts` times the node's model calls, and two checkpoint writes per attempt plus two.

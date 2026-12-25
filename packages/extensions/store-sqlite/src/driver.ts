@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { ignore } from "@arnilo/prism/util";
 import { type StoreDriver, sqliteDialect } from "@arnilo/prism-extensions/store-codecs";
+import { sqliteBinds } from "./binds.js";
 
 /**
  * Plan 261 Task 16: the {@link StoreDriver} over one `bun:sqlite` connection. Statements run synchronously and
@@ -9,17 +10,16 @@ import { type StoreDriver, sqliteDialect } from "@arnilo/prism-extensions/store-
  */
 export function createSqliteDriver(db: Database): StoreDriver {
   let tail: Promise<unknown> = Promise.resolve();
-  const bind = (params: readonly unknown[] = []) => params as unknown[];
   const driver: StoreDriver = {
     dialect: sqliteDialect,
     async run(sql, params) {
-      return { changes: db.query(sql).run(...bind(params)).changes };
+      return { changes: db.query(sql).run(...sqliteBinds(params)).changes };
     },
     async all<T>(sql: string, params?: readonly unknown[]) {
-      return db.query(sql).all(...bind(params)) as T[];
+      return db.query(sql).all(...sqliteBinds(params)) as T[];
     },
     async get<T>(sql: string, params?: readonly unknown[]) {
-      return (db.query(sql).get(...bind(params)) ?? undefined) as T | undefined;
+      return (db.query(sql).get(...sqliteBinds(params)) ?? undefined) as T | undefined;
     },
     transaction(fn) {
       const result = tail.then(async () => {

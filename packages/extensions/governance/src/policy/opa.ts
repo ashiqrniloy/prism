@@ -411,7 +411,7 @@ export function createOpaPolicyEvaluator(options: OpaPolicyEvaluatorOptions): Po
       ssrf: options.ssrf,
     });
   };
-  const fetchImpl = options.fetch ?? pinnedEvaluateFetch;
+  const fetchImpl = options.fetch ?? (pinnedEvaluateFetch as typeof fetch);
   if (options.requirePolicyVersion !== undefined && !options.requirePolicyVersion.trim()) {
     throw new PolicyError("requirePolicyVersion must be a non-empty string", "ERR_PRISM_POLICY_VALIDATION");
   }

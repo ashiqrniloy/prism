@@ -68,10 +68,10 @@ export async function demo() {
               grantRevision: "demo-1",
             }
           : false,
-      fetch: async (_url, init) => {
+      fetch: (async (_url, init) => {
         sent.push(JSON.parse(String(init?.body)));
         return Response.json({ ok: true, result: { message_id: sent.length } });
-      },
+      }) as typeof fetch,
     });
     const routes = [
       { name: "client", ui: remoteHostUi() },

@@ -6,7 +6,7 @@ const pdf = Buffer.from("%PDF-1.7\n%", "latin1");
 let pagesProcessed = 0;
 const ocr = createMistralOcrParser({
   apiKey: "demo",
-  fetch: async () =>
+  fetch: (async () =>
     new Response(
       JSON.stringify({
         pages: [{ index: 1, markdown: "Recheck policy before side effects." }],
@@ -14,7 +14,7 @@ const ocr = createMistralOcrParser({
         usage_info: { pages_processed: 1 },
       }),
       { status: 200 },
-    ),
+    )) as unknown as typeof fetch,
   recordUsage: (usage) => {
     pagesProcessed = usage.pagesProcessed;
   },

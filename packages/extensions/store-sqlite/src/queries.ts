@@ -28,6 +28,7 @@ import {
   toolCallQuery,
   usageQuery,
 } from "@arnilo/prism-extensions/store-codecs";
+import { sqliteBinds } from "./binds.js";
 import type { SqlitePersistence } from "./persistence.js";
 import { type SqliteStoreContext, sqliteRows } from "./store-context.js";
 
@@ -68,7 +69,7 @@ export function createSqliteQueries(ctx: SqliteStoreContext): SqliteQueries {
     async queryEntries(query: SessionEntryQuery): Promise<PersistencePage<SessionEntry>> {
       // Entry pages vary their text with the filter, so they are prepared per call rather than cached by `db.query`.
       const page = sessionEntryQuery(sqliteDialect, tables, query, maxPageSize);
-      const rows = db.prepare(page.sql).all(...page.params) as SessionEntryRow[];
+      const rows = db.prepare(page.sql).all(...sqliteBinds(page.params)) as SessionEntryRow[];
       return contentPage(codec, "prism_session_entries", page, rows, rowToSessionEntry);
     },
 

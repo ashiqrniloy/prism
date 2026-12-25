@@ -292,7 +292,7 @@ describe("governance package", () => {
         url: "https://opa.example.internal/v1/data/prism/allow",
         policyId: "p",
         policyVersion: "1",
-        fetch: async () => new Response(JSON.stringify({ result: testCase.result }), { status: 200 }),
+        fetch: (async () => new Response(JSON.stringify({ result: testCase.result }), { status: 200 })) as unknown as typeof fetch,
       });
       const request: PolicyEvaluateRequest = { identity: identity(), action: "write_file", resource: { kind: "tool", id: "write_file" } };
       const decision = toolCallDecision(await evaluator.evaluate(request), "write_file");

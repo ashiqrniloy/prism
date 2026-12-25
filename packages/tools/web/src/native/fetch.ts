@@ -566,7 +566,7 @@ async function readDecoded(
   signal: AbortSignal,
   cut: boolean,
 ): Promise<Uint8Array> {
-  const input = Readable.fromWeb(body as NodeReadableStream<Uint8Array>);
+  const input = Readable.fromWeb(body as unknown as NodeReadableStream<Uint8Array>);
   let decoder: Transform | undefined;
   let inputError: unknown;
   const chunks: Uint8Array[] = [];

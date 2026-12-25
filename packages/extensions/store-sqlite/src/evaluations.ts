@@ -114,7 +114,9 @@ export function createSqliteEvaluationStores(ctx: SqliteStoreContext): SqliteEva
         resolveRun: ({ runId, ownership }) => {
           const row = db
             .query(runFeedbackRunSql(sqliteDialect, tables))
-            .get(runId, ownership.tenantId, ownership.accountId ?? null, ownership.userId ?? null) as Record<string, unknown> | undefined;
+            .get(runId, ownership.tenantId ?? null, ownership.accountId ?? null, ownership.userId ?? null) as
+            | Record<string, unknown>
+            | undefined;
           return row
             ? {
                 runId: String(row.id),
@@ -146,7 +148,7 @@ export function createSqliteEvaluationStores(ctx: SqliteStoreContext): SqliteEva
         JSON.stringify(record.evaluationIds),
         record.createdAt,
         record.createdBy ?? null,
-        record.tenantId,
+        record.tenantId ?? null,
         record.accountId ?? null,
         record.userId ?? null,
         content.metadata,

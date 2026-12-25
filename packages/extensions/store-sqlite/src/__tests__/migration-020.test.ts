@@ -43,7 +43,7 @@ describe("SQLite migration 020_session_suspended_marker (plan 269 Task 5)", () =
 
       await reopened.append(entry("cleared", "c-4", "suspended_run", 4));
       assert.ok((await reopened.listSessions({ suspended: true, limit: 100 })).items.some((item) => item.sessionId === "cleared"));
-      await reopened.appendMany([entry("cleared", "c-5", "package_state", 5), entry("cleared", "c-6", "label", 6)]);
+      await reopened.appendMany?.([entry("cleared", "c-5", "package_state", 5), entry("cleared", "c-6", "label", 6)]);
       assert.equal(
         (await reopened.listSessions({ suspended: true, limit: 100 })).items.some((item) => item.sessionId === "cleared"),
         false,

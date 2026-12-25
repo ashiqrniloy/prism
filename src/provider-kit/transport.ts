@@ -371,7 +371,7 @@ function idleTimedBody(
     async pull(controller) {
       pending = true;
       arm();
-      let result: ReadableStreamReadResult<Uint8Array>;
+      let result: Awaited<ReturnType<typeof reader.read>>;
       try {
         result = await reader.read();
       } catch (error) {

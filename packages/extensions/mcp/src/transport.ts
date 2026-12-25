@@ -76,11 +76,11 @@ export function createMcpOAuthFetch(
   const secureFetch = createSecureMcpFetch(config);
   const allowLoopback = config.allowLoopbackHttp === true;
 
-  return async (input, init) => {
+  return (async (input, init) => {
     const url = input instanceof URL ? new URL(input.href) : new URL(typeof input === "string" ? input : input.url);
     if (allowedOrigins.has(url.origin)) return secureFetch(url, init);
     return oauthDiscoveryFetch(url, init, { resolver: config.resolveHostname, allowLoopback, limits });
-  };
+  }) as typeof globalThis.fetch;
 }
 
 async function oauthDiscoveryFetch(
@@ -149,7 +149,7 @@ export function createSecureMcpFetch(config: McpStreamableHttpTransport): typeof
   const endpoint = validateEndpoint(config);
   const allowedOrigins = resolveAllowedOrigins(config.allowedOrigins, config.allowLoopbackHttp === true);
   const maxResponseBytes = validateMcpLimit("maxResponseBytes", config.maxResponseBytes ?? DEFAULT_MAX_HTTP_RESPONSE_BYTES);
-  return async (input, init) => {
+  return (async (input, init) => {
     const url = input instanceof URL ? new URL(input.href) : new URL(typeof input === "string" ? input : input.url);
     validateRequestUrl(url, allowedOrigins, config.allowLoopbackHttp === true);
     if (url.origin !== endpoint.origin) {
@@ -175,7 +175,7 @@ export function createSecureMcpFetch(config: McpStreamableHttpTransport): typeof
       if (error instanceof MediaContentError) throw new McpBridgeError(error.message, { cause: error });
       throw error;
     }
-  };
+  }) as typeof globalThis.fetch;
 }
 
 function validateEndpoint(config: McpStreamableHttpTransport): URL {

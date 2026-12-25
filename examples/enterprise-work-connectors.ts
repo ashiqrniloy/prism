@@ -28,20 +28,20 @@ export async function demo(): Promise<Record<string, unknown>> {
     checkpoints,
     tokenProvider: { tokenEnv: () => ({ M365_ACCESSTOKEN: "demo-token" }) },
     accessEnvVar: "M365_ACCESSTOKEN",
-    fetch: async (input) => {
+    fetch: (async (input) => {
       const url = new URL(input instanceof URL ? input.href : typeof input === "string" ? input : input.url);
       return Response.json(url.pathname.includes("messages") ? { value: [{ id: "m1", bodyPreview: "hi" }] } : {});
-    },
+    }) as typeof fetch,
   });
   const googleWorkspace = createGoogleWorkspaceHttpAdapter({
     identity,
     checkpoints,
     tokenProvider: { tokenEnv: () => ({ GOOGLE_ACCESS_TOKEN: "demo-token" }) },
     accessEnvVar: "GOOGLE_ACCESS_TOKEN",
-    fetch: async (input) => {
+    fetch: (async (input) => {
       const url = new URL(input instanceof URL ? input.href : typeof input === "string" ? input : input.url);
       return Response.json(url.hostname === "gmail.googleapis.com" ? { messages: [{ id: "m1", snippet: "hi" }] } : {});
-    },
+    }) as typeof fetch,
   });
 
   // 1. Create a draft in Microsoft 365
@@ -67,10 +67,10 @@ export async function demo(): Promise<Record<string, unknown>> {
     checkpoints,
     tokenProvider: { tokenEnv: () => ({ M365_ACCESSTOKEN: "demo-token" }) },
     accessEnvVar: "M365_ACCESSTOKEN",
-    fetch: async (input) => {
+    fetch: (async (input) => {
       const url = new URL(input instanceof URL ? input.href : typeof input === "string" ? input : input.url);
       return Response.json(url.pathname.includes("messages") ? { value: [{ id: "m1", bodyPreview: "hi" }] } : {});
-    },
+    }) as typeof fetch,
   });
 
   const tools = createWorkTools({
