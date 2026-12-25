@@ -162,7 +162,7 @@ test("research_worker_loads_memory_rag_only_with_embeddings", async () => {
   }
 });
 
-test("memory_option_rejects_unknown_value", () => {
+test("memory_option_rejects_unknown_value", async () => {
   const root = mkdtempSync(join(tmpdir(), "pa-memory-config-"));
   const path = join(root, "prism-agent.json");
   try {
@@ -177,13 +177,13 @@ test("memory_option_rejects_unknown_value", () => {
         memory: "unknown",
       }),
     );
-    assert.throws(() => loadHostConfig(path), /memory must be conversational or coding/);
+    await assert.rejects(() => loadHostConfig(path), /memory must be conversational or coding/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("memory_option_accepts_coding", () => {
+test("memory_option_accepts_coding", async () => {
   const root = mkdtempSync(join(tmpdir(), "pa-memory-config-"));
   const path = join(root, "prism-agent.json");
   try {
@@ -198,7 +198,7 @@ test("memory_option_accepts_coding", () => {
         memory: "coding",
       }),
     );
-    assert.equal(loadHostConfig(path).memory, "coding");
+    assert.equal((await loadHostConfig(path)).memory, "coding");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -251,7 +251,7 @@ test("reference_host_ontology_off_by_default", async () => {
   }
 });
 
-test("ontology_option_is_validated_in_the_config_file", () => {
+test("ontology_option_is_validated_in_the_config_file", async () => {
   const root = mkdtempSync(join(tmpdir(), "pa-ontology-config-"));
   const path = join(root, "prism-agent.json");
   const base = {
@@ -266,17 +266,17 @@ test("ontology_option_is_validated_in_the_config_file", () => {
     return loadHostConfig(path);
   };
   try {
-    assert.equal(load({ memory: "coding", ontology: true, ontologyModel: "openai/gpt-5-mini" }).ontology, true);
-    assert.equal(load({ memory: "coding" }).ontology, undefined);
-    assert.equal(load({ ontology: true }).ontology, true, "the wiki needs no memory");
-    assert.throws(() => load({ memory: "coding", ontology: "yes" }), /ontology must be a boolean/);
-    assert.throws(() => load({ memory: "coding", ontologyModel: "openai/gpt-5-mini" }), /ontologyModel needs ontology/);
+    assert.equal((await load({ memory: "coding", ontology: true, ontologyModel: "openai/gpt-5-mini" })).ontology, true);
+    assert.equal((await load({ memory: "coding" })).ontology, undefined);
+    assert.equal((await load({ ontology: true })).ontology, true, "the wiki needs no memory");
+    await assert.rejects(() => load({ memory: "coding", ontology: "yes" }), /ontology must be a boolean/);
+    await assert.rejects(() => load({ memory: "coding", ontologyModel: "openai/gpt-5-mini" }), /ontologyModel needs ontology/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("compaction_option_picks_one_system_and_defaults_to_session_memory", () => {
+test("compaction_option_picks_one_system_and_defaults_to_session_memory", async () => {
   const root = mkdtempSync(join(tmpdir(), "pa-compaction-config-"));
   const path = join(root, "prism-agent.json");
   const write = (extra: Record<string, unknown>) =>
@@ -293,14 +293,14 @@ test("compaction_option_picks_one_system_and_defaults_to_session_memory", () => 
     );
   try {
     write({ compaction: "fold" });
-    assert.throws(() => loadHostConfig(path), /compaction must be llm or session-memory/);
+    await assert.rejects(() => loadHostConfig(path), /compaction must be llm or session-memory/);
     // Plan 240 Task 6: session memory needs no long-term memory opt-in.
     write({ compaction: "session-memory" });
-    assert.equal(loadHostConfig(path).compaction, "session-memory");
+    assert.equal((await loadHostConfig(path)).compaction, "session-memory");
     write({ compaction: "llm" });
-    assert.equal(loadHostConfig(path).compaction, "llm");
+    assert.equal((await loadHostConfig(path)).compaction, "llm");
     write({ memory: "conversational" });
-    assert.equal(loadHostConfig(path).compaction, undefined, "unset means session memory");
+    assert.equal((await loadHostConfig(path)).compaction, undefined, "unset means session memory");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

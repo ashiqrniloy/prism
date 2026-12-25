@@ -8,13 +8,14 @@ import { contextFiles } from "@arnilo/prism-extensions/context-files";
 import { type HooksJsonConfig, hookCommandHash, hooksJson, parseHooksConfig } from "@arnilo/prism-extensions/hooks-json";
 import { type ToolsCodingConfig, toolsCoding } from "@arnilo/prism-tools/coding";
 import type { HostConfig, HostDeps } from "./config.js";
-import { hostPortOf, sessionLimitsConfig } from "./config.js";
+import { hostOwnership, hostPortOf, hostPrincipal, loadHostManifest, sessionLimitsConfig } from "./config.js";
 import { compactionTriggerFor, contextBudgetNotice, foldClearAtLeastTokensFor } from "./context-budgets.js";
 import { memoryPackagesFor, sessionMemoryCompacts } from "./memory.js";
 import { ontologyPackages } from "./ontology.js";
+import { assertEnterpriseSandbox, profileHooks, profilePackages } from "./profile.js";
 import { skillGraduationHost } from "./skills.js";
 import { HostStartError } from "./start.js";
-import { runLedgerConfig, sqlitePackage } from "./store.js";
+import { auditLedger, runLedgerConfig, sqlitePackage } from "./store.js";
 
 const COMPACTION = "@arnilo/prism-extensions/compaction";
 
@@ -67,6 +68,7 @@ export function hooksFromWorkspace(config: HostConfig) {
  */
 export function codingSandboxConfig(config: HostConfig): Pick<ToolsCodingConfig, "sandbox" | "e2b"> {
   const sandbox = config.sandbox ?? "none";
+  assertEnterpriseSandbox(config);
   if (config.approval === "auto" && sandbox === "none" && config.allowUnsandboxedAuto !== true) {
     throw new HostStartError(
       'approval "auto" runs every tool without a prompt; set sandbox, or set allowUnsandboxedAuto: true to accept that',
@@ -78,50 +80,55 @@ export function codingSandboxConfig(config: HostConfig): Pick<ToolsCodingConfig,
 export async function createCodingWorker(config: HostConfig, deps: HostDeps = {}): Promise<Agent> {
   const sandbox = codingSandboxConfig(config);
   const host = hostPortOf(deps);
+  const ownership = hostOwnership(deps);
+  const principal = hostPrincipal(deps);
+  const hooks = profileHooks(config, deps);
   // One compaction system per agent (plan 218.3 Task 2): session memory, or LLM compaction with tool-result folding.
   const sessionCompaction = sessionMemoryCompacts(config);
   // Skill graduation (plan 220 Task 3): with long-term memory on, an accepted procedure is written as a skill into
   // `<workspace>/.prism/skills`, which the agent lists and reloads at the next idle point.
   const graduation = config.memory === undefined ? undefined : skillGraduationHost(config.workspace);
+  const coded = [
+    sqlitePackage(config.storePath, auditLedger(config)),
+    toolsCoding({ root: config.workspace, ...(principal === undefined ? {} : { principal: { id: principal.id } }), ...sandbox }),
+    approvalPackage({ mode: config.approval }),
+    // Session memory is the default compaction system (plan 240 Task 6); `memory` adds long-term memory.
+    ...memoryPackagesFor(config, config.models.coding),
+    ...(graduation === undefined ? [] : [graduation.package]),
+    ...ontologyPackages(config, config.workspace),
+    contextFiles({ root: config.workspace }),
+    hooksFromWorkspace(config),
+    ...(sessionCompaction ? [] : [compaction({ profile: "coding", trigger: compactionTriggerFor(config.models.coding) })]),
+    contextEngineering({
+      ...(sessionCompaction
+        ? {}
+        : {
+            fold: {
+              minAgeTurns: 2,
+              minBytes: 2_048,
+              keepLast: 3,
+              clearAtLeastTokens: foldClearAtLeastTokensFor(config.models.coding),
+            },
+          }),
+      accounting: true,
+    }),
+    contextBudgetNotice(config.models.coding),
+    ...profilePackages(config),
+  ];
+  const manifest = await loadHostManifest(config, deps, coded);
   const agent = await createAgent({
     name: "coding",
     model: config.models.coding,
-    principal: { kind: "user", id: "prism-agent" },
-    ownership: { tenantId: "prism-agent", userId: "prism-agent" },
+    ...(principal === undefined ? {} : { principal }),
+    ...(ownership === undefined ? {} : { ownership }),
     ...(host === undefined ? {} : { host }),
     ...runLedgerConfig(config),
     ...sessionLimitsConfig(config),
     ...(deps.limits === undefined ? {} : { limits: deps.limits }),
-    ...(deps.hooks === undefined ? {} : { hooks: deps.hooks }),
+    ...(hooks === undefined ? {} : { hooks }),
     ...(sessionCompaction ? {} : { slots: { compaction: COMPACTION } }),
     ...(graduation === undefined ? {} : { skills: { dirs: [graduation.dir] } }),
-    packages: [
-      sqlitePackage(config.storePath),
-      toolsCoding({ root: config.workspace, principal: { id: "prism-agent" }, ...sandbox }),
-      approvalPackage({ mode: config.approval }),
-      // Session memory is the default compaction system (plan 240 Task 6); `memory` adds long-term memory.
-      ...memoryPackagesFor(config, config.models.coding),
-      ...(graduation === undefined ? [] : [graduation.package]),
-      ...ontologyPackages(config, config.workspace),
-      contextFiles({ root: config.workspace }),
-      hooksFromWorkspace(config),
-      ...(sessionCompaction ? [] : [compaction({ profile: "coding", trigger: compactionTriggerFor(config.models.coding) })]),
-      contextEngineering({
-        ...(sessionCompaction
-          ? {}
-          : {
-              fold: {
-                minAgeTurns: 2,
-                minBytes: 2_048,
-                keepLast: 3,
-                clearAtLeastTokens: foldClearAtLeastTokensFor(config.models.coding),
-              },
-            }),
-        accounting: true,
-      }),
-      contextBudgetNotice(config.models.coding),
-      ...(deps.packages ?? []),
-    ],
+    packages: [...coded, ...manifest, ...(deps.packages ?? [])],
   });
   graduation?.bind(agent);
   return agent;

@@ -167,7 +167,19 @@ async function storeAgent(storePath: string): Promise<Agent> {
 const capture = () => {
   const lines: string[] = [];
   const errors: string[] = [];
-  return { lines, errors, io: { write: (line: string) => lines.push(line), writeError: (text: string) => errors.push(text) } };
+  return {
+    lines,
+    errors,
+    io: {
+      out: {
+        async write(value: unknown) {
+          lines.push(`${JSON.stringify(value)}\n`);
+        },
+        async end() {},
+      },
+      writeError: (text: string) => errors.push(text),
+    },
+  };
 };
 
 test("resume_finds_the_21st_newest_session", async () => {
@@ -259,6 +271,24 @@ test("research_and_external_get_deps_ui", async () => {
       assert.equal(external.config.host?.ui, ui);
     } finally {
       await external.dispose();
+    }
+  });
+});
+
+test("research_browser_and_web_get_the_same_egress", async () => {
+  await withRoot(async (root) => {
+    const web = {
+      backend: "native",
+      egress: { allow: ["*.corp.example"], proxies: { default: { url: "http://egress.test:3128" } } },
+    } as const;
+    const research = await createResearchWorker(hostConfig(root, { web }), { packages: [mockProvider([])] });
+    try {
+      for (const name of ["@arnilo/prism-tools/web", "@arnilo/prism-tools/browser"]) {
+        const entry = research.inspect().packages.find((item) => item.name === name);
+        assert.deepEqual((entry?.config as { egress?: unknown } | undefined)?.egress, web.egress, name);
+      }
+    } finally {
+      await research.dispose();
     }
   });
 });

@@ -8,6 +8,10 @@ Scaffold inputs shipped with the kernel.
 | --- | --- | --- |
 | `package` | Package scaffold used by `prism new package` | `@arnilo/prism` |
 | `provider` | Provider-package scaffold: package manifest, provider, models, cache, conformance test, and docs stub | `@arnilo/prism` |
+| `host-cli` | JSONL CLI with resumable approvals and SQLite sessions | `@arnilo/prism`, `@arnilo/prism-hosts`, `@arnilo/prism-extensions` |
+| `host-worker` | Scheduled agent job with SQLite persistence and graceful shutdown | `@arnilo/prism`, `@arnilo/prism-hosts`, `@arnilo/prism-extensions` |
+| `host-server` | Bearer-authenticated AG-UI over HTTP | `@arnilo/prism`, `@arnilo/prism-hosts`, `@arnilo/prism-extensions` |
+| `host-slack` | Slack Socket Mode bot with threaded replies and approvals | `@arnilo/prism`, `@arnilo/prism-hosts`, `@arnilo/prism-extensions` |
 
 ## Host skills
 
@@ -20,4 +24,14 @@ A host writes its own product rules as `skills.dirs` entries (`SKILL.md` directo
 prism new package my-package --dir packages/my-package
 ```
 
-The `provider` tree is a checked-in scaffold that no command installs; the kernel CLI scaffolds only `templates/package` (`prism new package`). Host scaffolds are not shipped here: `prism new host` (Phase 22, plan 268) will write tested host templates.
+Use `prism new package --provider <name>` for a provider package.
+
+```bash
+prism new host cli support-bot
+prism new host worker daily-report --dir ./jobs/daily-report
+prism new host server my-api
+prism new host slack my-bot
+```
+
+Use `--no-install` to write a host scaffold without running Bun's installer. The generated
+README describes configuration, launch, and verification.

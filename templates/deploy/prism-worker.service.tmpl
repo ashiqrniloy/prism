@@ -1,0 +1,19 @@
+[Unit]
+Description=Prism scheduled job worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=prism-worker
+WorkingDirectory=/opt/prism-worker
+ExecStart=/usr/bin/bun src/main.ts
+EnvironmentFile=/etc/prism-worker.env
+StateDirectory=prism-worker
+Restart=on-failure
+RestartSec=5s
+KillSignal=SIGTERM
+TimeoutStopSec=16min
+
+[Install]
+WantedBy=multi-user.target

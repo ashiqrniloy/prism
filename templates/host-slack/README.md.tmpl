@@ -1,0 +1,22 @@
+# {{name}}
+
+Create a Slack app with Socket Mode and Interactivity enabled. Give its app-level token
+the `connections:write` scope. Add the bot scopes `app_mentions:read`, `chat:write`, and
+`im:history`, subscribe to the `app_mention` and `message.im` bot events, and install the app.
+
+Set `OPENAI_API_KEY`, `SLACK_BOT_TOKEN`, and `SLACK_APP_TOKEN` in the environment or a local
+`.env` file. Keep their `env:` references in `host.json` and choose a model available to your
+account. Replace `teamId` and `userId` with the Slack IDs of the workspace and member who may
+use the bot.
+
+After cloning an installed project, restore its dependencies with `bun install --ignore-scripts`.
+
+```bash
+bun src/main.ts
+bun test
+bunx tsc --noEmit
+```
+
+Mention the app in a channel it has joined, or send it a direct message. Tool approvals
+appear as Allow once and Deny buttons. The channel stores pending approvals and sessions in
+SQLite. The channels library also supports the Slack Events API over HTTP.

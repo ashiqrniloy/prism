@@ -1,0 +1,19 @@
+# {{name}}
+
+Set `OPENAI_API_KEY` in the environment or in a local `.env` file. Leave its `env:` reference in
+`host.json` and set `model` to a model available to your account. This host has no sandbox and
+rejects `approval: "auto"`.
+
+After cloning an installed project, run `bun install --ignore-scripts` to restore its dependencies.
+
+Set the job's `cron`, `tz`, and `prompt` in `host.json` before starting the worker.
+
+```bash
+bun src/main.ts
+bun test
+bunx tsc --noEmit
+```
+
+The worker keeps its schedule and sessions in SQLite across restarts. Use a new `storePath`
+when changing the schedule. SIGTERM or SIGINT stops the timer, lets an in-flight turn settle,
+and writes a JSONL `host.exit` record.

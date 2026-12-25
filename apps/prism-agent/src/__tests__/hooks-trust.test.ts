@@ -106,17 +106,17 @@ test("reference_host_pins_from_host_config", async () => {
   }
 });
 
-test("host_config_hooks_field_is_validated", () => {
+test("host_config_hooks_field_is_validated", async () => {
   const { root, config } = scratch("deny");
   const path = join(root, "prism-agent.json");
   const write = (hooks: unknown) => writeFileSync(path, JSON.stringify({ ...config, hooks }));
   try {
     write({ allowCommands: { "./hook.sh": "sha256-ab" }, env: { TOKEN: "env:TOKEN" } });
-    assert.deepEqual(loadHostConfig(path).hooks, { allowCommands: { "./hook.sh": "sha256-ab" }, env: { TOKEN: "env:TOKEN" } });
+    assert.deepEqual((await loadHostConfig(path)).hooks, { allowCommands: { "./hook.sh": "sha256-ab" }, env: { TOKEN: "env:TOKEN" } });
     write({ allowCommands: "all" });
-    assert.throws(() => loadHostConfig(path), /hooks.allowCommands must be an object of strings/);
+    await assert.rejects(() => loadHostConfig(path), /hooks.allowCommands must be an object of strings/);
     write({ trusted: {} });
-    assert.throws(() => loadHostConfig(path), /hooks has unknown key trusted/);
+    await assert.rejects(() => loadHostConfig(path), /hooks has unknown key trusted/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

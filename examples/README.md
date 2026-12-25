@@ -20,11 +20,17 @@ Host and package examples come first. Each runs offline on the mock provider.
 - [`headless-host.ts`](headless-host.ts): a headless host with approval suspend and resume.
 - [`external-agent.ts`](external-agent.ts) and [`custom-adapter.ts`](custom-adapter.ts): drive an external agent through `@arnilo/prism/driver-kit`.
 - [`build-workflow.ts`](build-workflow.ts): the `/build` orchestration over external agents, offline. The execution gate runs it.
-- Host libraries: [`a2a-server.ts`](a2a-server.ts), [`a2a-client.ts`](a2a-client.ts), [`channel-slack.ts`](channel-slack.ts), [`channel-discord.ts`](channel-discord.ts), [`acp.ts`](acp.ts), [`ag-ui-server.ts`](ag-ui-server.ts), [`mcp-server.ts`](mcp-server.ts), [`remote-agent.ts`](remote-agent.ts).
+- [`long-task-limits.ts`](long-task-limits.ts): limits for long tasks: a 2 MiB tool result read in part, a per-tool budget, a hook time limit.
+- [`workflow-saga.ts`](workflow-saga.ts): a workflow that keeps good items, gives up on an unanswered human step, and undoes its steps after a failure or a cancel.
+- Host libraries: [`a2a-server.ts`](a2a-server.ts), [`a2a-client.ts`](a2a-client.ts), [`channel-slack.ts`](channel-slack.ts), [`channel-discord.ts`](channel-discord.ts), [`channel-teams.ts`](channel-teams.ts), [`channel-google-chat.ts`](channel-google-chat.ts), [`channel-twilio.ts`](channel-twilio.ts), [`channel-email.ts`](channel-email.ts), [`acp.ts`](acp.ts), [`ag-ui-server.ts`](ag-ui-server.ts), [`ag-ui-widget.ts`](ag-ui-widget.ts), [`mcp-server.ts`](mcp-server.ts), [`openai-endpoint.ts`](openai-endpoint.ts), [`remote-agent.ts`](remote-agent.ts).
 - [`host-kit-http.ts`](host-kit-http.ts): a custom HTTP/SSE host from `@arnilo/prism-hosts/kit`: Host gate, `env:` bearer, bounded body, session registry, SSE writer.
+- [`event-reducer.ts`](event-reducer.ts): fold a mock-provider run into a UI view with `@arnilo/prism-hosts/reducer`.
+- [`migrate-sessions.ts`](migrate-sessions.ts): copy sessions from JSONL to SQLite with `copySessions`, skip `.jsonl.torn`/`.idempotency.json` sidecars, report parse errors, and resume a migrated session on the mock provider.
 
 Examples import only `@arnilo/prism`, its public subpaths, and published packages
 (`examples/adapters/` is host code on `prism-driver-process`).
+
+The [deployment recipes](deploy/README.md) cover container builds, Compose with PostgreSQL, and a systemd worker.
 
 ## Execution gate
 
@@ -64,12 +70,14 @@ bun examples/define-package.ts
 bun examples/manifest.ts
 bun examples/evals.ts
 bun examples/evaluation-gate.ts
+bun examples/evals-ci.ts
 bun examples/execution-timeline.ts
 bun examples/host-step-loop-timeline.ts
 bun examples/behavior-evaluation.ts
 bun examples/guardrail-packs.ts
 bun examples/guardrail-content.ts
 bun examples/governance-deny.ts
+bun examples/governance-quorum.ts
 bun examples/coding-browser-evaluation.ts
 bun examples/web-research.ts
 bun examples/run-feedback.ts
@@ -89,6 +97,7 @@ bun examples/connected-slack-mcp.ts
 bun examples/mcp-oauth.ts
 bun examples/workflow-research-and-review.ts
 bun examples/workflow-multimodal-document.ts
+bun examples/workflow-saga.ts
 bun examples/workflow-postgres-resume.ts # skips unless PRISM_TEST_POSTGRES_URL is set
 bun examples/coding-goal-verify.ts
 bun examples/autonomous-coding-loop.ts
@@ -98,6 +107,7 @@ bun examples/agent-durable-approval.ts
 bun examples/durable-loops-and-approvals.ts
 bun examples/continue-after-failure.ts
 bun examples/long-running-job.ts
+bun examples/long-task-limits.ts
 bun examples/custom-loop.ts
 bun examples/define-package.ts
 bun examples/manifest.ts
@@ -105,7 +115,10 @@ bun examples/session.ts
 bun examples/parallel-tools.ts
 bun examples/approval.ts
 bun examples/coding-approval.ts
+bun examples/coding-edit-loop.ts
 bun examples/sqlite-resume.ts
+bun examples/encrypted-store.ts
+bun examples/migrate-sessions.ts
 bun examples/durable-approval.ts
 bun examples/host-hooks.ts
 bun examples/openai-compatible.ts # Bun-only (Bun.serve fake endpoint)
@@ -118,7 +131,14 @@ bun examples/a2a-server.ts
 bun examples/a2a-client.ts # Bun-only (Bun.serve loopback peer)
 bun examples/channel-slack.ts
 bun examples/channel-discord.ts
+bun examples/channel-teams.ts
+bun examples/channel-google-chat.ts
+bun examples/channel-twilio.ts
+bun examples/channel-email.ts
+bun examples/ag-ui-widget.ts # Bun-only (Bun.build); add --serve to open the chat in a browser
+bun examples/openai-endpoint.ts
 bun examples/ag-ui-a2ui.ts
+bun examples/event-reducer.ts
 bun examples/ag-ui-mcp-apps.ts
 bun examples/secure-agent.ts
 bun examples/enterprise-identity.ts
@@ -151,11 +171,15 @@ Each demo prints a single JSON line with its result.
 - `durable-loops-and-approvals.ts` — **demo**: durable custom-loop snapshot + parallel batch approvals (network-free).
 - `continue-after-failure.ts` — **demo** (plan 231): a run fails after a tool round when its provider goes down; a second agent over the same store calls `session.continue()` with no new input, the tool is not run again, and a second `continue()` rejects with `nothing_to_continue` (network-free).
 - `long-running-job.ts` — **demo** (plan 239): a 30-run job through `runAgentJob` with session limits (`sessionLimits`) as the spend guard and the stall axis at its default; the process "dies" inside run 12, after its tool round, and a fresh agent over the same JSONL session directory resumes it with `resumeAgentJob`, which continues the in-flight run (its tool is not run again) and runs to `done` (network-free).
+- `long-task-limits.ts` — **demo**: a tool returns 2 MiB; the model sees a cut result with a ref and reads one line from the middle with `read_tool_result`. `tools.budgets` blocks the second `web_search` with `tool_budget_exhausted` while the run goes on, and `limits.maxHookTimeMs` ends a hook that never settles (network-free).
+- `workflow-saga.ts` — **demo**: `fanOut({ settle: "all" })` with one failed item; a `humanGate` whose deadline passes, found with `listPendingHumanSteps` and resumed by `expireHumanSteps`; and an order whose `compensate` functions run newest first, once after a failed step and once after `cancelWorkflow` from a caller that has only the store and the ids (network-free).
 - `session.ts` — **demo** (Phase 3): `agent.session()`, a streamed run, the `RunResult` status and the messages it appended, then the same session reopened by id through the `store` slot and listed through `agent.sessions` (imports only `@arnilo/prism` and `@arnilo/prism/testing`, network-free).
 - `parallel-tools.ts` — **demo** (plan 226): four tool calls of one model turn run at once under the default `tools.concurrency`, `concurrency: 1` restores serial dispatch, and one `exclusive` tool keeps its round serial; results append in call order (imports only `@arnilo/prism` and `@arnilo/prism/testing`, network-free).
 - `coding-approval.ts` — **demo**: `toolsCoding` + `approval` in `ask` mode + `contextFiles` on one agent (a scripted host answers, the file changes), then `disable: { tools: ["shell"] }` removes the shell and a scripted call is blocked as an unknown tool (network-free).
+- `coding-edit-loop.ts` — **demo**: the coding package's edit loop. `apply_patch` changes two files in one call, a `write` to a file someone else changed is refused (`staleWrites: "refuse"`), the host command `coding:rewind` undoes the patch, and `repo_map` lists the declarations.
 - `approval.ts` — **demo** (Phase 3): a tool gated by a host `tool.call` hook returning `{ ask }`, resolved inline by a scripted `HostUi`, then with no UI: the run suspends (`status: "suspended"`, `pending`) and a new agent over the same store finishes it with `agent.session({ id })` and `session.resume(decisions)` (network-free).
 - `sqlite-resume.ts` — **demo** (Phase 6): a session survives a process restart on `sqliteStore({ path })` — process A runs two turns and bumps a counter kept in `prism.state.session`, then spawns process B, which reopens the session with `agent.session({ id })` and reads the same messages and counter; A asserts B's output (imports only `@arnilo/prism`, `@arnilo/prism/testing`, and `@arnilo/prism-extensions/store-sqlite`, network-free).
+- `encrypted-store.ts` — **demo**: encryption at rest on `sqliteStore({ path, encryption: { enabled: true } })` with an in-memory `HostKms` as the `persistence.kms` service — the prompt is not in the database file, the tenant key is rotated and `reencrypt` moves the rows, and after `destroyTenantKeys` a read fails with `ERR_PRISM_PERSISTENCE_KEY_DESTROYED` (network-free).
 - `durable-approval.ts` — **demo** (Phase 6): a tool gated by an `ask` hook with no `host.ui` suspends into SQLite, process B reopens the session and calls `session.resume([{ approvalId, outcome: "allow_once" }])` (the id comes from `RunResult.pending` only), and the side effect happens only after the approval (network-free).
 - `host-hooks.ts` — **demo** (Phase 3): host hooks as an inline package — a `tool.call` deny on `network` effects, a `turn.before` budget stop, a `disable` of one tool — and `agent.inspect().hooks` (network-free).
 - `openai-compatible.ts` — **demo** (Phase 5): the kernel's built-in `openai-compatible` provider against a local `Bun.serve` fake endpoint that requires a bearer token; the `ModelSpec` object carries `baseUrl` and an `env:` credential ref, one streamed turn plus a second `RunResult`, and the endpoint asserting the token arrived (imports only `@arnilo/prism`, network-free).
@@ -167,6 +191,12 @@ Each demo prints a single JSON line with its result.
 - `a2a-server.ts` — **demo**: `serveA2A` serves an approval-gated agent to A2A 1.0 peers over JSON-RPC: the Agent Card, a blocking `SendMessage` that stops at `TASK_STATE_INPUT_REQUIRED`, a decision through the Prism decisions extension, and a streamed second task (network-free).
 - `channel-slack.ts` — **demo**: `connectSlack` binds an approval-gated agent to a Slack app over the Events API on a scripted Web API: a signed `app_mention` runs a turn that posts Allow/Deny buttons in the thread, an unsigned request answers 401, and the signed button click resumes the run once (network-free).
 - `channel-discord.ts` — **demo**: `connectDiscord` binds an approval-gated agent to a Discord bot on a scripted Gateway and REST API: the client identifies with the message-content intents and becomes ready, a guild mention runs a turn that posts Allow/Deny buttons, another user's click is refused, and the bound user's click resumes the run once (network-free).
+- `channel-teams.ts` — **demo**: `connectTeams` binds an approval-gated agent to a Microsoft Teams bot on scripted signing keys, token endpoint and connector: an unsigned activity answers 401, a signed channel mention posts an Adaptive Card with Allow/Deny, and the button's activity resumes the run in the same thread (network-free).
+- `channel-google-chat.ts` — **demo**: `connectGoogleChat` binds an approval-gated agent to a Google Chat app on scripted signing keys, token endpoint and Chat API: an unsigned event answers 401, a signed mention posts a card with Allow/Deny, and the button's event resumes the run in the same thread (network-free).
+- `channel-twilio.ts` — **demo**: `connectTwilio` binds an approval-gated agent to a WhatsApp number on a scripted Twilio API: an unsigned webhook answers 403, a signed message asks for approval, the `/approve <token>` reply resumes the run, and a signed delivery report marks the answer `delivery_failed` (network-free).
+- `channel-email.ts` — **demo**: `connectEmail` binds an approval-gated agent to an email address with a recording transport: a forged mail is denied, an authenticated one gets an approval card in its thread, and replying with the card's `/approve` line resumes the run (network-free).
+- `ag-ui-widget.ts` — **demo**: a page with `mountPrismChat` and the `createAgUiHandler` it talks to, under a CSP without `unsafe-inline`: the module is bundled and measured, and an approval interrupt carries the arguments the chat shows; `--serve` opens it in a browser (network-free).
+- `openai-endpoint.ts` — **demo**: `createOpenAIHandler` serves an approval-gated agent to OpenAI API clients: a wrong key answers 401, a chat completion and a streamed one answer, a run that needs an approval ends in 409 `approval_required` without running its tool, through the Responses API a stored conversation continues by id, waits for an approval, runs the tool once it is allowed, and is deleted, and no session is left behind (network-free).
 - `a2a-client.ts` — **demo**: `connectA2A` reads a loopback `serveA2A` peer's Agent Card and returns an `Agent` proxy; the peer's `TASK_STATE_INPUT_REQUIRED` becomes a suspended run that `session.resume` answers, and streamed events carry `origin.kind: "external"` (Bun-only, loopback).
 - `ag-ui-server.ts` — authorized Web `Request` → bounded AG-UI SSE run with a host-owned mock session.
 - `ag-ui-a2ui.ts` — opt-in A2UI painting middleware: tool-result `a2ui_operations` → `a2ui-surface` ACTIVITY_SNAPSHOT.
@@ -175,6 +205,7 @@ Each demo prints a single JSON line with its result.
 - `eval-injection.ts` — **demo**: sandboxed prompt-injection suite with three rates and Wilson intervals; scripted model falls for one attack (network-free).
 - `eval-judges.ts` — **demo**: reference rubric grading, distinct-model panel, five-item calibration, and position-swapped comparison with a Bradley–Terry ranking (mock providers, network-free).
 - `evaluation-gate.ts` — network-free experiment threshold that exits non-zero on regression.
+- `evals-ci.ts` — **demo**: evals in CI with a baseline file. It writes a baseline, compares two candidates with `maximumRegression` and `maximumCostRegression`, and writes JUnit XML and Markdown to a temporary folder. The second candidate fails both gates (mock provider, network-free).
 - `execution-timeline.ts` — **demo**: offline workflow execution timeline projection, cockpit summary, and Mermaid diagram export (network-free).
 - `host-step-loop-timeline.ts` — **demo**: eight-step host loop correlating host action/attempt ids with Prism session/run ids, incremental per-step `ExecutionTimeline` projection, metadata-only NDJSON host ledger with `sha256:` tool-arg hashes, display-only legacy prose beside structural fields, and external host commit evidence kept out of Prism effects (network-free).
 - `guardrail-packs.ts` — **demo**: guardrail packs end to end — two built-in packs refusing a `shell`/`write` call with the rule named, `createGuardrailPackScorer()` grading the denial, a durable `ask` rule suspending and being approved, and a `secrets-hygiene` refusal that never echoes the token (network-free).
@@ -183,6 +214,7 @@ Each demo prints a single JSON line with its result.
 - `serve-tools.ts` — **demo** (Phase 14): serving a run's tools to an external agent's own loop, offline. Inside one `session.run` an inline `defineDriver` driver binds a `workspace` worktree for the run's session, materializes the vendor's MCP config into it with `excludeOverlay`, and serves `read`, `edit`, and the permission tool with `serveTools` over `loopback-http` and then `stdio-relay`, driving the scripted `jsonl-stream` CLI as the vendor binary. It shows an allowed `edit` that changes the file in the worktree, a declined `edit` under `@arnilo/prism-extensions/approval` in `ask` mode, permission-tool deny and allow, an unserved name as a JSON-RPC error, a call after `close()` refused, the served calls' `origin` on the run's events, the worktree diff with the overlay excluded, and a conflicting `merge` reported unresolved (network-free).
 - `custom-adapter.ts` — **demo** (Phase 15 Part B): extending a reference adapter with `extendAdapter`. A host derives a new adapter from `adapters/rpc-server.ts` — one extra launch flag, one bound-worktree overlay, a decoder that turns the base's `agent.raw` frame into `agent.file`, and a policy narrowed to the base's api-key modes — then runs it through `processDriver` with `@arnilo/prism-tools/coding` and `@arnilo/prism-extensions/approval` (`ask`). The rpc-server dialect calls the served `edit` twice (one allowed, one declined by a scripted `HostUi`) and emits the custom frame, and the example prints the captured activity with its `origin`, both decisions, the worktree diff with the overlay excluded, the materialized skill, and `agent.inspect()` notes naming the base and the extension (network-free).
 - `governance-deny.ts` — **demo**: deny-by-default `@arnilo/prism-extensions/governance` — the allow-listed `read_file` runs, the unlisted `write_file` is blocked with a `hook_denied` naming the policy, and the audit ledger holds both decisions (network-free).
+- `governance-quorum.ts` — **demo**: a `deploy` call that needs two leads (`rules[].approval`). The requester's own yes only checks again, one lead is not enough, and after the second lead approves through the `governance.approvals` service the resumed call runs once. The audit record names both leads and the digest of the approved arguments (network-free).
 - `behavior-evaluation.ts` — **demo**: host-journey packs that execute `trials: 3` (`sampleCount`, per-scorer statistics), a `write_record` call gated by a `tool.call` `ask` and approved inline (graded by `createApprovalBeforeEffectScorer({ tools })`), `runScenario` clarify/refuse, denyTools/unknownEffect/failStore injection, Task 8 stale draft revision, revoked-ACL citations, and `validateReleaseEvalManifest` (network-free).
 - `coding-browser-evaluation.ts` — network-free coding/browser adversarial dataset + scorers + CI threshold, plus a test-oracle `toEnvironment` file-hash gate (no Docker/Playwright binary).
 - `web-research.ts` — network-free host-selected Brave search → Firecrawl Markdown route with fake fetch, stable citation, untrusted marker, and fixed host extraction schema.
@@ -198,7 +230,7 @@ Each demo prints a single JSON line with its result.
 - `rag.ts` — optional bounded Markdown chunk/index/retrieve/citation flow using Phase 7 in-memory vector primitives.
 - `drive-rag-sync.ts` — **demo**: fake Drive connector through `syncKnowledge` (checkpointed cursor, ACL grants, hash skip; network-free).
 - `scanned-document-rag.ts` — **demo**: fake Mistral OCR `fetch` through `createMistralOcrParser` into `replaceDocument` (no default parser, usage hook; network-free).
-- `memory-and-wiki.ts` — **demo** (plan 216 Task 3; plan 207 wrote its first form): memory and the wiki as separate packages in one deterministic run — `@arnilo/prism-memory-system`'s session tiers observe and its long-term memory (`ltm`) keeps fact notes and verbatim exchanges (read by the wiki only through the read-only `memory.ltm` port), and `@arnilo/prism-knowledge/wiki` keeps concepts in its own store. Three sessions write facts; `wiki:consolidate` creates a `payments` concept whose claims each cite an LTM note id, and memory gains no concept; a fourth session's note is bound by the wiki's next pass and cited; `wiki.search` returns the concept with the ids its claims cite and `wiki.read` drills down to cited memory notes; `memory.forget` on a cited note removes the claim that rested on it (the wiki reads memory's deletion feed). The main, observer and curator models are scripted in one inline provider (network-free, no credential).
+- `memory-and-wiki.ts` — **demo** (plan 216 Task 3; plan 207 wrote its first form): memory and the wiki as separate packages in one deterministic run — `@arnilo/prism-memory-system`'s session tiers observe and its long-term memory (`ltm`) keeps fact notes and verbatim exchanges (read by the wiki only through the read-only `memory.ltm` port), and `@arnilo/prism-knowledge/wiki` keeps concepts in its own store. Three sessions write facts; `wiki:consolidate` creates a `payments` concept whose claims each cite an LTM note id, and memory gains no concept; a fourth session's note is bound by the wiki's next pass and cited; `wiki.search` returns the concept with the ids its claims cite and `wiki.read` drills down to cited memory notes; `memory.forget` on a cited note removes the claim that rested on it (the wiki reads memory's deletion feed); then the nightly schedule (plan 222 Task 1): a `@arnilo/prism-hosts/headless` scheduler on a fake clock fires `memory:sleep` and then `wiki:consolidate { scopes, maxSubjects }`, whose lineage reconcile applies Sleep's changes before the curator plans (nothing is due, so the night makes no model call). The main, observer, curator and Sleep models are scripted in one inline provider (network-free, no credential).
 - `revocation-propagation.ts` — **demo**: cross-layer revocation proof — grant loss vs. deletion, lineage-closed `createDeletionPropagator` with the RAG handler, the `listInvalidatedIds` read path (the same tombstones retire the observational-memory projection), a mid-rerank revoke withheld by the post-rerank gate, and a redacted fail-closed denial (network-free).
 - `mcp-server.ts` — **demo**: serve a Prism agent over MCP as one `prompt` tool with `serveMcp` + `mcpHost`; runs over in-memory (default) or stdio (`--stdio`), with a commented modern HTTP wiring through `createPrismMcpWebHandler`.
 - `host-builder-agent.ts` — **demo** (plan 215 Task 19): a Prism agent as the builder of a host. `prism-host-builder install --target prism` copies the skill into a temp project, then an agent with `tools-coding`, `contextFiles` (which discovers the skill under `.agents/skills`) and `@arnilo/prism-extensions/mcp` (stdio to `prism-host-builder mcp --root <project> --entry src/agent.ts#createInspectionAgent`, started by the host) runs a scripted turn: `load_skill`, `prism_api({ symbol: "createAgent" })` and `prism_inspect_host`. Mock provider, no credential, no network; one MCP server and one check child.
@@ -207,7 +239,9 @@ Each demo prints a single JSON line with its result.
 - `mcp-trust.ts` — **demo**: an untrusted project stdio server never spawns (host.ui `confirm` denied) and a `env:` header ref is never echoed into events, `inspect()`, or command results (network-free).
 - `open-connector-sidecar.ts` — **demo**: network-free Open Connector sidecar admission — loopback `streamable-http` transport, exact `allowTools`, unclassified `execute_action`, and a denied `select` (recipe in [`open-connector-sidecar/`](open-connector-sidecar/README.md)).
 - `minimal-host-app.ts` — **demo**: canonical minimal host embed; stream events while a prompt runs via concurrent `Promise.all([drain, session.run])`.
+- `event-reducer.ts` — **demo**: fold a mock-provider run (one tool call, streamed answer) into an `AgentView` with `@arnilo/prism-hosts/reducer`; messages, tool call summary/status, usage, trace id, and sequence gaps (network-free).
 - `custom-builders.ts` — **demo**: compose host context through a `context.build` hook and rewrite assembled input through a `run.input` hook.
+- `migrate-sessions.ts` — **demo** (plan 269 Task 6): JSONL → SQLite session migration through `copySessions`; skips `.jsonl.torn` and `.idempotency.json` sidecars, reports a corrupt JSONL line in `failed`, and reopens the migrated session on a mock agent for another turn (network-free).
 - `custom-session-store.ts` — **demo**: implement the `SessionStore` contract (append + list) and assign it as the `store` slot; observe the entry kinds the runtime appends.
 - `custom-tools-skills-context.ts` — **demo**: host-owned tool + skill + context provider in one agent, with a tool-call loop (no filesystem/shell/browser coding tools).
 - `define-package.ts` — **demo**: two packages on one agent. Listing a package is the wiring.

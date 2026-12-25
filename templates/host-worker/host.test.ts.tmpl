@@ -1,0 +1,60 @@
+import { expect, test } from "bun:test";
+import { EventEmitter } from "node:events";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { providerDone, providerTextDelta } from "@arnilo/prism";
+import { createMockProvider } from "@arnilo/prism/testing";
+import { createSqlitePersistence } from "@arnilo/prism-extensions/store-sqlite";
+import { createScheduler } from "@arnilo/prism-hosts/headless";
+import { loadHostConfig } from "@arnilo/prism-hosts/kit";
+import { Config } from "../config.js";
+import { main } from "../main.js";
+
+test("the scheduled turn completes and SIGTERM flushes the exit line", async () => {
+  const root = await mkdtemp(join(tmpdir(), "prism-worker-"));
+  try {
+    const configFile = join(root, "host.json");
+    await writeFile(configFile, await readFile(new URL("../../host.json", import.meta.url)));
+    const { config } = await loadHostConfig(Config, configFile);
+    expect(config.apiKey).toBe("env:OPENAI_API_KEY");
+    await writeFile(configFile, JSON.stringify({ ...config, apiKey: "not-a-reference" }));
+    await expect(loadHostConfig(Config, configFile)).rejects.toMatchObject({ code: "ERR_PRISM_HOST_CONFIG" });
+    await writeFile(configFile, JSON.stringify(config));
+
+    const signals = new EventEmitter();
+    let time = Date.UTC(2026, 0, 1);
+    const provider = createMockProvider([providerTextDelta("report ready"), providerDone()], {
+      onRequest: () => signals.emit("SIGTERM"),
+    });
+    const lines: unknown[] = [];
+    const code = await main(configFile, {
+      model: { provider, model: { provider: provider.id, model: "mock" } },
+      signalSource: signals,
+      clock: {
+        now: () => time,
+        async sleep(ms) {
+          time += ms;
+        },
+      },
+      out: {
+        async write(line) {
+          lines.push(line);
+        },
+        async end() {},
+      },
+    });
+    expect(code).toBe(0);
+    expect(lines.at(-1)).toEqual({ type: "host.exit", code: 0 });
+
+    const db = createSqlitePersistence({ filename: config.storePath });
+    try {
+      const scheduler = createScheduler({ checkpoints: db.checkpoints, leases: false, ownership: {}, targets: {} });
+      expect((await scheduler.list())[0]?.lastFiring?.status).toBe("completed");
+    } finally {
+      db.close();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

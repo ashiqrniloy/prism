@@ -51,7 +51,7 @@ test("literal_secret_in_host_config_rejected_by_package", async () => {
   try {
     const path = join(root, "prism-agent.json");
     writeFileSync(path, JSON.stringify(base(root, { backend: "brave", apiKey: LITERAL })));
-    const loaded = loadHostConfig(path);
+    const loaded = await loadHostConfig(path);
     assert.equal(loaded.web.apiKey, LITERAL, "the host passes a literal through");
     await assert.rejects(
       () => startAgent(() => createResearchWorker(loaded, { packages: [mockProvider([[providerDone()]])] })),

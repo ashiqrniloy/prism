@@ -47,7 +47,12 @@ function capture() {
     lines,
     errors,
     io: {
-      write: (line: string) => lines.push(line),
+      out: {
+        async write(value: unknown) {
+          lines.push(`${JSON.stringify(value)}\n`);
+        },
+        async end() {},
+      },
       writeError: (text: string) => errors.push(text),
     },
   };

@@ -43,7 +43,15 @@ export async function oneShotGolden(root: string): Promise<readonly string[]> {
   try {
     await runCommand(
       { command: "run", agent: "orchestrator", config: path, session: GOLDEN_SESSION, prompt: "say ok" },
-      { write: (line) => lines.push(line), writeError: () => undefined },
+      {
+        out: {
+          async write(value: unknown) {
+            lines.push(`${JSON.stringify(value)}\n`);
+          },
+          async end() {},
+        },
+        writeError: () => undefined,
+      },
       { packages: mockPackages("text") },
     );
   } finally {

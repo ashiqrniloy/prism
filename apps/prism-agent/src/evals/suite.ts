@@ -370,8 +370,12 @@ async function caseEnvironment(
 }
 
 async function disposeSuite(state: HostEvalSuiteState): Promise<void> {
-  await state.codingAgent?.dispose().catch(() => undefined);
-  await state.researchAgent?.dispose().catch(() => undefined);
+  await state.codingAgent?.dispose().catch(() => {
+    // Eval teardown: a failed dispose must not skip the temp root cleanup.
+  });
+  await state.researchAgent?.dispose().catch(() => {
+    // Eval teardown: a failed dispose must not skip the temp root cleanup.
+  });
   rmSync(state.root, { recursive: true, force: true });
 }
 

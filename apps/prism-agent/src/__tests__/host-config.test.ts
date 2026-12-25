@@ -5,10 +5,11 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync,
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { HostConfigError, writeHostConfigSchema } from "@arnilo/prism-hosts/kit";
 import { toolsWebConfigSchema } from "@arnilo/prism-tools/web";
-import { hostConfigSchemaFile, WEB_BACKENDS } from "../host/config-schema.js";
+import { hostConfigDefinition, WEB_BACKENDS } from "../host/config-schema.js";
 import type { HostConfig } from "../host/index.js";
-import { loadHostConfig } from "../host/index.js";
+import { HostStartError, loadHostConfig } from "../host/index.js";
 import { createResearchWorker } from "../host/research.js";
 
 const MODEL = { provider: "mock", model: "m", limits: { contextWindow: 64_000, maxOutputTokens: 0 } };
@@ -95,22 +96,28 @@ test("linked_config_into_workspace_is_refused", () => {
   }
 });
 
-test("host_config_accepts_web_fetch_domains_cache", () => {
+test("host_config_accepts_web_fetch_egress_cache", async () => {
+  const egress = {
+    allow: ["*.mozilla.org", "bun.sh"],
+    block: ["ads.example.com"],
+    denyCidrs: ["93.184.216.0/24"],
+    proxies: { byTenant: { acme: { url: "http://acme-egress.test:3128", auth: "env:ACME_PROXY" } } },
+  };
   const { path, root } = configFile({
     backend: "brave",
     apiKey: `env:${KEY_ENV}`,
     searxngOrigin: "https://search.example.org",
     fetch: { backend: "native" },
-    domains: { allow: ["*.mozilla.org", "bun.sh"], block: ["ads.example.com"] },
+    egress,
     cache: { ttlSeconds: 900, maxEntries: 16, maxBytes: 1048576 },
   });
   try {
-    assert.deepEqual(loadHostConfig(path).web, {
+    assert.deepEqual((await loadHostConfig(path)).web, {
       backend: "brave",
       apiKey: `env:${KEY_ENV}`,
       searxngOrigin: "https://search.example.org",
       fetch: { backend: "native" },
-      domains: { allow: ["*.mozilla.org", "bun.sh"], block: ["ads.example.com"] },
+      egress,
       cache: { ttlSeconds: 900, maxEntries: 16, maxBytes: 1048576 },
     });
   } finally {
@@ -118,22 +125,53 @@ test("host_config_accepts_web_fetch_domains_cache", () => {
   }
 });
 
-test("host_config_rejects_unknown_web_keys", () => {
+test("host_config_rejects_unknown_web_keys", async () => {
   for (const web of [
     { backend: "brave", fetch: { backend: "native", prompt: {} } },
-    { backend: "brave", domains: { allow: ["a.test"], deny: ["b.test"] } },
+    { backend: "brave", egress: { allow: ["a.test"], deny: ["b.test"] } },
+    // Replaced by `egress`.
+    { backend: "brave", domains: { allow: ["a.test"] } },
     { backend: "brave", cache: { ttlSeconds: 60, ttl: 60 } },
   ]) {
     const { path, root } = configFile(web);
     try {
-      assert.throws(() => loadHostConfig(path), /unknown key/);
+      await assert.rejects(() => loadHostConfig(path), /unknown key/);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   }
   const { path, root } = configFile({ backend: "brave", fetch: { backend: "bogus" } });
   try {
-    assert.throws(() => loadHostConfig(path), /fetch\.backend must be native, firecrawl, or off/);
+    await assert.rejects(() => loadHostConfig(path), /fetch\.backend must be native, firecrawl, or off/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("research_worker_applies_web_egress", async () => {
+  process.env[KEY_ENV] = "brave-canary";
+  const root = mkdtempSync(join(tmpdir(), "prism-agent-egress-"));
+  const received = new Map<string, unknown>();
+  const worker = async (egress: HostConfig["web"]["egress"]) => {
+    const agent = await createResearchWorker({
+      models: { orchestrator: MODEL, coding: MODEL, research: MODEL },
+      storePath: join(root, "sessions.db"),
+      workspace: join(root, "workspace"),
+      approval: "ask",
+      web: { backend: "brave", apiKey: `env:${KEY_ENV}`, ...(egress === undefined ? {} : { egress }) },
+    });
+    try {
+      for (const { name, config } of agent.inspect().packages) received.set(name, (config as { egress?: unknown } | undefined)?.egress);
+      return agent.tools.find((tool) => tool.name === "web_search")?.description ?? "";
+    } finally {
+      await agent.dispose();
+    }
+  };
+  try {
+    assert.match(await worker({ allow: ["bun.sh"] }), /limited to host-approved domains/u);
+    for (const name of ["web", "browser"]) assert.deepEqual(received.get(`@arnilo/prism-tools/${name}`), { allow: ["bun.sh"] }, name);
+    assert.doesNotMatch(await worker(undefined), /limited to host-approved domains/u);
+    await assert.rejects(worker({ denyCidrs: ["10.0.0.0"] }), /egress\.denyCidrs\[0\]/u);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -166,7 +204,7 @@ test("research_worker_registers_web_fetch_with_search_backend", async () => {
   }
 });
 
-test("host_config_keeps_model_compat_and_cache", () => {
+test("host_config_keeps_model_compat_and_cache", async () => {
   // Command Code picks its wire from compat.route and places cache_control only when cache.kind says so; a host
   // that dropped them ran those models on the default wire with no prompt cache (plan 215 Task 24 finding).
   const root = mkdtempSync(join(tmpdir(), "prism-agent-config-"));
@@ -190,33 +228,33 @@ test("host_config_keeps_model_compat_and_cache", () => {
         web: { backend: "brave", apiKey: `env:${KEY_ENV}` },
       }),
     );
-    const config = loadHostConfig(path);
+    const config = await loadHostConfig(path);
     assert.deepEqual(config.models.coding, model);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("native_web_backend_is_accepted", () => {
+test("native_web_backend_is_accepted", async () => {
   const { path, root } = configFile({ backend: "native" });
   try {
-    assert.equal(loadHostConfig(path).web.backend, "native");
+    assert.equal((await loadHostConfig(path)).web.backend, "native");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("web_backends_follow_the_tools_web_schema", () => {
+test("web_backends_follow_the_tools_web_schema", async () => {
   assert.deepEqual(WEB_BACKENDS, toolsWebConfigSchema.properties?.backend?.enum);
   const { path, root } = configFile({ backend: "bogus" });
   try {
-    assert.throws(() => loadHostConfig(path), new RegExp(`web\\.backend must be ${WEB_BACKENDS.slice(0, -1).join(", ")}, or kagi`));
+    await assert.rejects(() => loadHostConfig(path), new RegExp(`web\\.backend must be ${WEB_BACKENDS.slice(0, -1).join(", ")}, or kagi`));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("relative_paths_resolve_against_the_config_file", () => {
+test("relative_paths_resolve_against_the_config_file", async () => {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "prism-agent-config-"));
   const other = mkdtempSync(join(realpathSync(tmpdir()), "prism-agent-cwd-"));
   const before = process.cwd();
@@ -235,7 +273,7 @@ test("relative_paths_resolve_against_the_config_file", () => {
       }),
     );
     process.chdir(other);
-    const config = loadHostConfig(relative(other, path));
+    const config = await loadHostConfig(relative(other, path));
     assert.equal(config.storePath, join(root, "s.db"));
     assert.equal(config.workspace, join(root, "..", "repo"));
     assert.equal(config.web.obscuraBinary, join(root, "bin", "obscura"));
@@ -243,7 +281,9 @@ test("relative_paths_resolve_against_the_config_file", () => {
     assert.equal(config.external?.profilesRoot, join(root, "profiles"));
     assert.equal("$schema" in config, false, "the editor hint is dropped");
     writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), storePath: "/abs/s.db" }));
-    assert.equal(loadHostConfig(path).storePath, "/abs/s.db", "absolute paths are unchanged");
+    assert.equal((await loadHostConfig(path)).storePath, "/abs/s.db", "absolute paths are unchanged");
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), storePath: ":memory:" }));
+    assert.equal((await loadHostConfig(path)).storePath, ":memory:", ":memory: stays unchanged");
   } finally {
     process.chdir(before);
     rmSync(root, { recursive: true, force: true });
@@ -251,7 +291,7 @@ test("relative_paths_resolve_against_the_config_file", () => {
   }
 });
 
-test("unknown_key_is_refused", () => {
+test("unknown_key_is_refused", async () => {
   const { path, root } = configFile({ backend: "obscura" });
   try {
     const base = JSON.parse(readFileSync(path, "utf8"));
@@ -266,14 +306,32 @@ test("unknown_key_is_refused", () => {
       [{ ontologyModel: "mock/m" }, "prism-agent config ontologyModel needs ontology: true"],
     ] as const) {
       writeFileSync(path, JSON.stringify({ ...base, ...extra }));
-      assert.throws(() => loadHostConfig(path), { message });
+      await assert.rejects(
+        () => loadHostConfig(path),
+        (error: unknown) => {
+          assert.ok(error instanceof HostStartError);
+          assert.equal(error.message, message);
+          if (message !== "prism-agent config ontologyModel needs ontology: true") {
+            assert.ok(error.cause instanceof HostConfigError);
+            assert.equal(error.cause.code, "ERR_PRISM_HOST_CONFIG");
+          }
+          return true;
+        },
+      );
     }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("schema_file_is_current", () => {
+test("schema_file_is_current", async () => {
   const file = fileURLToPath(new URL("../../prism-agent.schema.json", import.meta.url));
-  assert.equal(readFileSync(file, "utf8"), hostConfigSchemaFile(), "run bun apps/prism-agent/scripts/write-config-schema.ts");
+  const root = mkdtempSync(join(tmpdir(), "prism-agent-schema-test-"));
+  try {
+    const generated = join(root, "prism-agent.schema.json");
+    await writeHostConfigSchema(hostConfigDefinition, generated);
+    assert.equal(readFileSync(file, "utf8"), readFileSync(generated, "utf8"), "run bun apps/prism-agent/scripts/write-config-schema.ts");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

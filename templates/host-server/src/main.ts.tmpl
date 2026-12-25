@@ -1,0 +1,76 @@
+import { type BunServer, serve } from "bun";
+import type { ResolvedModel } from "@arnilo/prism";
+import { type AgUiHandler, createAgUiHandler } from "@arnilo/prism-hosts/ag-ui";
+import { bearerMatches, createHostLifecycle, hostOriginGate, loadHostConfig, resolveTokenRef } from "@arnilo/prism-hosts/kit";
+import { configuredModel, createHostAgent } from "./agent.js";
+import { Config } from "./config.js";
+
+export async function startServer(configFile = "./host.json", model?: ResolvedModel) {
+  const loaded = await loadHostConfig(Config, configFile);
+  const { hostname, port, tenantId, userId, allowedHosts, allowedOrigins, bearerToken } = loaded.config;
+  const token = await resolveTokenRef(bearerToken);
+  if (!token.trim()) throw new Error("The bearer token must be non-blank.");
+
+  const agent = await createHostAgent(loaded.config, model ?? configuredModel(loaded));
+  const lifecycle = createHostLifecycle();
+  let server: BunServer | undefined;
+  let handler: AgUiHandler | undefined;
+  async function close() {
+    try {
+      await lifecycle.drain();
+    } finally {
+      try {
+        await server?.stop(true);
+      } finally {
+        try {
+          await handler?.close();
+        } finally {
+          await agent.dispose();
+        }
+      }
+    }
+  }
+
+  try {
+    const handle = createAgUiHandler(agent, { authorize: () => ({ ownership: { tenantId, userId } }), lifecycle });
+    handler = handle;
+    server = serve({
+      hostname,
+      port,
+      async fetch(request) {
+        if (gate(request)) return new Response("Forbidden", { status: 403 });
+        const probe = await lifecycle.respond(request);
+        if (probe !== undefined) return probe;
+        const { pathname } = new URL(request.url);
+        if (!bearerMatches(request.headers.get("authorization"), token)) {
+          return new Response("Unauthorized", { status: 401, headers: { "www-authenticate": "Bearer" } });
+        }
+        if (pathname !== "/ag-ui") return new Response("Not found", { status: 404 });
+        return handle(request);
+      },
+    });
+    const gate = hostOriginGate({ loopback: { port: server.port }, allowedHosts, allowedOrigins });
+    return { server, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+if ((import.meta as ImportMeta & { main?: boolean }).main) {
+  const host = await startServer();
+  try {
+    await new Promise<void>((resolve) => {
+      function shutdown() {
+        process.off("SIGTERM", shutdown);
+        process.off("SIGINT", shutdown);
+        resolve();
+      }
+      process.once("SIGTERM", shutdown);
+      process.once("SIGINT", shutdown);
+      console.log(`AG-UI listening on ${host.server.hostname}:${host.server.port}/ag-ui`);
+    });
+  } finally {
+    await host.close();
+  }
+}

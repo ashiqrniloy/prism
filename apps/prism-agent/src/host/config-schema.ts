@@ -1,14 +1,20 @@
 import type { JsonSchema } from "@arnilo/prism";
+import { governanceConfigSchema } from "@arnilo/prism-extensions/governance";
+import { mcpConfigSchema } from "@arnilo/prism-extensions/mcp";
+import { modelRouterConfigSchema } from "@arnilo/prism-extensions/model-router";
+import { defineHostConfig } from "@arnilo/prism-hosts/kit";
 import { toolsCodingConfigSchema } from "@arnilo/prism-tools/coding";
 import { toolsWebConfigSchema } from "@arnilo/prism-tools/web";
+import type { HostConfig } from "./config.js";
 
 /**
  * The reference host's `prism-agent.json` as a JSON Schema in the kernel's supported subset, checked by
- * `validateJsonSchema` in `loadHostConfig`. `prism-agent.schema.json` is written from this module
+ * `loadHostConfig` through `@arnilo/prism-hosts/kit`. `prism-agent.schema.json` is written from this module
  * (`bun apps/prism-agent/scripts/write-config-schema.ts`) for editors. Every object node is closed
  * explicitly (`additionalProperties: false`), so the kernel and a standard JSON Schema editor read it alike.
  *
- * No defaults are declared: each consumer applies its own, and the loaded config keeps unset keys absent.
+ * No defaults are declared: each consumer applies its own, and the loaded config keeps unset keys absent. Package
+ * schemas reused here have their `default` keywords stripped for the same reason.
  */
 
 type Props = Readonly<Record<string, JsonSchema>>;
@@ -19,7 +25,7 @@ const webProps = toolsWebConfigSchema.properties as Props;
 function closed(schema: JsonSchema): JsonSchema {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(schema)) {
-    if (key.startsWith("x-prism-") || key === "examples") continue;
+    if (key.startsWith("x-prism-") || key === "examples" || key === "default") continue;
     out[key] = value;
   }
   if (schema.properties !== undefined) {
@@ -94,6 +100,30 @@ export const WEB_BACKENDS = webSub("backend").enum as readonly string[];
 
 const fetchProps = webSub("fetch").properties as Props;
 
+const enterpriseGovernanceSchema = closed(governanceConfigSchema);
+const enterpriseMcpSchema = closed(mcpConfigSchema);
+const enterpriseRouterSchema = closed(modelRouterConfigSchema);
+
+const devtoolsSchema: JsonSchema = object(
+  {
+    agent: {
+      type: "string",
+      enum: ["orchestrator", "coding", "research"],
+      description: "The served agent to inspect. Default coding.",
+    },
+    hostname: { ...nonEmpty, description: "Bind address. Default 127.0.0.1." },
+    port: { type: "integer", minimum: 0, maximum: 65535, description: "Default 4311; 0 picks a free port." },
+    token: { ...text, description: "An env:NAME ref for a bearer token; a literal token is refused." },
+    allowedHosts: { type: "array", items: text, title: "an array of strings" },
+    allowedOrigins: { type: "array", items: text, title: "an array of strings" },
+    keepAliveMs: { type: "integer", minimum: 0 },
+    maxStalledMs: { type: "integer", minimum: 0 },
+    maxPageSize: { type: "integer", minimum: 1 },
+  },
+  [],
+  "Optional developer inspector started under serve.",
+);
+
 /** The tools-coding sandbox backends, read from the package; `loadHostConfig` refuses `docker` (no runner wired). */
 export const CODING_SANDBOXES = codingSub("sandbox").enum as readonly string[];
 
@@ -105,6 +135,24 @@ export const hostConfigSchema: JsonSchema = closed(
       storePath: { ...nonEmpty, description: "SQLite session store. Relative to this file." },
       workspace: { ...nonEmpty, description: "The workers' workspace. Relative to this file." },
       approval: { type: "string", enum: ["deny", "ask", "edits", "auto"] },
+      profile: {
+        type: "string",
+        enum: ["default", "enterprise"],
+        description: 'Opt-in host profile. Default "default"; "enterprise" adds governance, observability and guardrails.',
+      },
+      governance: {
+        ...enterpriseGovernanceSchema,
+        description: "Enterprise inline policy (real governance config shape) and audit settings; host config only.",
+      },
+      mcp: {
+        ...enterpriseMcpSchema,
+        description: "Optional enterprise MCP package config; off unless present.",
+      },
+      router: {
+        ...enterpriseRouterSchema,
+        description: "Optional enterprise model-router package config; off unless present.",
+      },
+      devtools: devtoolsSchema,
       sandbox: {
         type: "string",
         enum: CODING_SANDBOXES,
@@ -123,7 +171,11 @@ export const hostConfigSchema: JsonSchema = closed(
           obscuraBinary: { ...text, description: "A bare name resolves on PATH; a path is relative to this file." },
           searxngOrigin: { ...text, description: 'Exact origin of the SearXNG instance; required when backend is "searxng".' },
           fetch: object({ backend: { type: "string", enum: fetchProps.backend?.enum ?? [] }, apiKey: text }, ["backend"]),
-          domains: webSub("domains"),
+          egress: {
+            ...webSub("egress"),
+            description:
+              "Egress policy for web search, fetches and the browser: hosts, address ranges, loopback, and proxies (auth is an env: or keyring: ref).",
+          },
           cache: webSub("cache"),
         },
         ["backend"],
@@ -176,12 +228,69 @@ export const hostConfigSchema: JsonSchema = closed(
       // Shape only: `createAgent` validates every axis and fails closed.
       sessionLimits: object({ maxCost: {}, maxTotalTokens: {}, maxRuns: {}, deadline: {} }),
       hooks: object({ allowCommands: stringMap, env: stringMap }),
+      serve: object(
+        {
+          hostname: { ...nonEmpty, description: "Bind address. Default 127.0.0.1." },
+          port: {
+            type: "integer",
+            minimum: 0,
+            maximum: 65535,
+            description: "Default 8787; --port overrides it.",
+          },
+          keys: {
+            type: "array",
+            minItems: 1,
+            items: object(
+              {
+                key: {
+                  ...nonEmpty,
+                  description: "An env:NAME or keyring:name ref. A literal token is refused.",
+                },
+                tenantId: nonEmpty,
+                userId: nonEmpty,
+                agents: {
+                  type: "array",
+                  items: { type: "string", enum: ["orchestrator", "coding", "research"] },
+                  title: "an array of agent names",
+                  description: "Agent routes this key may use. Omitted: all three.",
+                },
+              },
+              ["key", "tenantId", "userId"],
+            ),
+            title: "a non-empty array of keys",
+          },
+        },
+        ["keys"],
+        "AG-UI routes: keys resolve to ownership scope and principal per request.",
+      ),
+      manifest: object(
+        {
+          project: {
+            type: "string",
+            enum: ["ask", "skip", "trust"],
+            description:
+              'Project manifest trust: "ask" asks the host UI and remembers the answer (default), "skip" skips the project scope, "trust" loads it without asking. Host config only.',
+          },
+        },
+        [],
+        "How workers treat <workspace>/.prism/packages.json.",
+      ),
     },
     ["models", "storePath", "workspace", "approval", "web"],
   ),
 );
 
-/** The text of `prism-agent.schema.json`: the schema with a `$schema` draft marker, for editors. */
-export function hostConfigSchemaFile(): string {
-  return `${JSON.stringify({ $schema: "http://json-schema.org/draft-07/schema#", title: "prism-agent.json", ...hostConfigSchema }, null, 2)}\n`;
-}
+/** The kit definition for `prism-agent.json`; bare binary names stay outside `paths` so they remain `PATH` lookups. */
+export const hostConfigDefinition = defineHostConfig<HostConfig>({
+  schema: hostConfigSchema,
+  paths: [
+    "/storePath",
+    "/workspace",
+    "/external/profilesRoot",
+    "/governance/audit/path",
+    "/governance/cedar/policiesPath",
+    "/governance/cedar/schemaPath",
+    "/governance/cedar/entitiesPath",
+  ],
+  title: "prism-agent.json",
+});

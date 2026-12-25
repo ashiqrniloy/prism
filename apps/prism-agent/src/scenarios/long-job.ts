@@ -133,7 +133,9 @@ export async function longJob(config: HostConfig): Promise<LongJobResult> {
   } finally {
     // Process A is gone: its abandoned run is released only after B has finished the job.
     abortA.abort("process A is gone");
-    await jobA.catch(() => undefined);
+    await jobA.catch(() => {
+      // Process A's run was aborted on purpose; its failure is expected.
+    });
     await agentA.dispose();
     await agentB.dispose();
   }

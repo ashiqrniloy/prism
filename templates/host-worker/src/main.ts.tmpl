@@ -1,0 +1,58 @@
+import type { ResolvedModel } from "@arnilo/prism";
+import { createSqlitePersistence } from "@arnilo/prism-extensions/store-sqlite";
+import { type RunHostCommandOptions, runHostCommand } from "@arnilo/prism-hosts/cli";
+import { createScheduler, HeadlessError, type SchedulerClock } from "@arnilo/prism-hosts/headless";
+import { loadHostConfig } from "@arnilo/prism-hosts/kit";
+import { configuredModel, createHostAgent } from "./agent.js";
+import { Config, type HostConfig } from "./config.js";
+
+type WorkerOptions = Pick<RunHostCommandOptions, "out" | "signalSource"> & {
+  model?: ResolvedModel;
+  clock?: SchedulerClock;
+};
+
+export function main(configFile = "./host.json", { model, clock, ...io }: WorkerOptions = {}) {
+  let config: HostConfig;
+  return runHostCommand({
+    ...io,
+    onSignal: "stop",
+    exitLine: (code) => ({ type: "host.exit", code }),
+    open: async () => {
+      const loaded = await loadHostConfig(Config, configFile);
+      config = loaded.config;
+      return createHostAgent(config, model ?? configuredModel(loaded));
+    },
+    body: async ({ agent, signal, defer }) => {
+      if (signal.aborted) return 0;
+      const { cron, tz, prompt } = config.schedule;
+      const persistence = createSqlitePersistence({ filename: config.storePath });
+      defer(() => persistence.close());
+      const scheduler = createScheduler({
+        checkpoints: persistence.checkpoints,
+        leases: persistence.leases,
+        ownership: {},
+        targets: { job: { kind: "agent", agent, input: prompt } },
+        ...(clock === undefined ? {} : { clock }),
+        onError: (_error, { phase }) => process.stderr.write(`Scheduler error (${phase})\n`),
+      });
+      const spec = { id: "job", target: "job", cron, tz };
+      try {
+        await scheduler.schedule(spec);
+      } catch (error) {
+        if (!(error instanceof HeadlessError && error.code === "duplicate_schedule")) throw error;
+        const existing = (await scheduler.list()).find(({ id }) => id === spec.id);
+        // shortcut: changed schedules need a new store, use an update API when the scheduler provides one.
+        if (existing?.cron !== cron || existing.tz !== tz || existing.input !== prompt) {
+          throw new Error("The stored schedule differs from host.json. Use a new storePath for the edited schedule.");
+        }
+      }
+      if (signal.aborted) return 0;
+      scheduler.start();
+      await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      await scheduler.stop();
+      return 0;
+    },
+  });
+}
+
+if ((import.meta as ImportMeta & { main?: boolean }).main) process.exitCode = await main();

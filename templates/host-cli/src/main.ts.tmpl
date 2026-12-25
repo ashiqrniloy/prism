@@ -1,0 +1,48 @@
+import { parseArgs } from "node:util";
+import type { ResolvedModel } from "@arnilo/prism";
+import { exitCodeFor, type JsonlWriter, parseDecisionArgs, runHostCommand, streamRun, UsageError } from "@arnilo/prism-hosts/cli";
+import { loadHostConfig } from "@arnilo/prism-hosts/kit";
+import { configuredModel, createHostAgent } from "./agent.js";
+import { Config } from "./config.js";
+
+function parseCommand(args: string[]) {
+  const [command, ...rest] = args;
+  if (command === "run" && rest.length === 1 && rest[0]?.trim()) return { command, prompt: rest[0] } as const;
+  if (command === "resume") {
+    let values: { session?: string; decision?: string[] };
+    try {
+      ({ values } = parseArgs({
+        args: rest,
+        options: { session: { type: "string" }, decision: { type: "string", multiple: true } },
+      }));
+    } catch {
+      throw new UsageError("Usage: resume --session <id> --decision <approvalId>=<outcome>");
+    }
+    if (values.session?.trim() && values.decision?.length) {
+      return { command, session: values.session, decisions: parseDecisionArgs(values.decision) } as const;
+    }
+  }
+  throw new UsageError("Usage: run <prompt> or resume --session <id> --decision <approvalId>=<outcome>");
+}
+
+export function main(args: string[], configFile = "./host.json", out?: JsonlWriter, model?: ResolvedModel) {
+  let command: ReturnType<typeof parseCommand>;
+  return runHostCommand({
+    ...(out === undefined ? {} : { out }),
+    exitLine: (code) => ({ type: "host.exit", code }),
+    open: async () => {
+      command = parseCommand(args);
+      const loaded = await loadHostConfig(Config, configFile);
+      return createHostAgent(loaded.config, model ?? configuredModel(loaded));
+    },
+    body: async ({ agent, signal, out }) => {
+      const session = await agent.session(
+        command.command === "resume" ? { id: command.session } : { actor: { kind: "prism", agent: agent.id } },
+      );
+      const events = command.command === "run" ? session.stream(command.prompt, { signal }) : session.resume(command.decisions, { signal });
+      return exitCodeFor(await streamRun(out, events));
+    },
+  });
+}
+
+if ((import.meta as ImportMeta & { main?: boolean }).main) process.exitCode = await main(process.argv.slice(2));

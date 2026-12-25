@@ -91,12 +91,12 @@ test("sandbox_fields_load_from_the_config_file", async () => {
       );
       return path;
     };
-    const loaded = loadHostConfig(write({ sandbox: "e2b", e2b: { apiKey: "env:E2B_API_KEY" }, allowUnsandboxedAuto: false }));
+    const loaded = await loadHostConfig(write({ sandbox: "e2b", e2b: { apiKey: "env:E2B_API_KEY" }, allowUnsandboxedAuto: false }));
     assert.equal(loaded.sandbox, "e2b");
     assert.deepEqual(loaded.e2b, { apiKey: "env:E2B_API_KEY" });
-    assert.throws(() => loadHostConfig(write({ sandbox: "docker" })), /sandbox "docker" needs a host-built runner/);
-    assert.throws(() => loadHostConfig(write({ sandbox: "chroot" })), /sandbox must be none, native, docker, or e2b/);
-    assert.throws(() => loadHostConfig(write({ allowUnsandboxedAuto: "yes" })), /allowUnsandboxedAuto must be a boolean/);
-    assert.throws(() => loadHostConfig(write({ e2b: { apiKey: "env:K", region: "x" } })), /e2b has unknown key region/);
+    await assert.rejects(() => loadHostConfig(write({ sandbox: "docker" })), /sandbox "docker" needs a host-built runner/);
+    await assert.rejects(() => loadHostConfig(write({ sandbox: "chroot" })), /sandbox must be none, local, native, docker, or e2b/);
+    await assert.rejects(() => loadHostConfig(write({ allowUnsandboxedAuto: "yes" })), /allowUnsandboxedAuto must be a boolean/);
+    await assert.rejects(() => loadHostConfig(write({ e2b: { apiKey: "env:K", region: "x" } })), /e2b has unknown key region/);
   });
 });

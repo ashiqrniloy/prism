@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import type { Agent, OwnershipScope } from "@arnilo/prism";
-import { createScheduler, HeadlessError, type Scheduler, type SchedulerClock, type SchedulerTarget } from "@arnilo/prism-hosts/headless";
 import { createSqlitePersistence } from "@arnilo/prism-extensions/store-sqlite";
+import { createScheduler, HeadlessError, type Scheduler, type SchedulerClock, type SchedulerTarget } from "@arnilo/prism-hosts/headless";
+import type { HostLifecycle } from "@arnilo/prism-hosts/kit";
 import type { HostConfig } from "./config.js";
 
 /** Scheduler and target agents share one scope; the scheduler refuses a target in another. */
@@ -15,6 +16,8 @@ export interface HostSchedulerDeps {
   /** Present only when the build schedule is configured; its `build` command needs the four workers. */
   readonly orchestrator?: Agent;
   readonly clock?: SchedulerClock;
+  /** Shared host lifecycle: stops new claims and drains running firings. */
+  readonly lifecycle?: HostLifecycle;
   /** Called when a stored schedule is replaced because the config's cron or zone changed. */
   readonly onUpdate?: (note: string) => void;
 }
@@ -44,6 +47,7 @@ export async function createHostScheduler(config: HostConfig, deps: HostSchedule
     targets,
     ...(spec?.missed === undefined ? {} : { missed: spec.missed }),
     ...(deps.clock === undefined ? {} : { clock: deps.clock }),
+    ...(deps.lifecycle === undefined ? {} : { lifecycle: deps.lifecycle }),
   });
   const tz = spec?.tz ?? "UTC";
   const declared: [string, string | undefined][] = [

@@ -1,8 +1,18 @@
-import { test } from "bun:test";
+import { mock, test } from "bun:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { toExperimentReportRecord } from "@arnilo/prism-hosts/evals";
 import { runHostEvalSuite } from "../evals/suite.js";
+
+// `cli.test.ts` mocks this module for the whole process. Without the same mock here the research worker's browser
+// tools, and with them the token estimates, depend on which file ran first.
+mock.module("playwright-core", () => ({
+  chromium: {
+    launch: async (): Promise<never> => {
+      throw new Error("playwright-core is not installed");
+    },
+  },
+}));
 
 // Plan 266 Task 5: pins the mock-dataset report so splitting `runHostEvalSuite` cannot change it.
 // Only run-specific values are masked: generated ids, timestamps, timings and the temp workspace root.
@@ -14,6 +24,7 @@ const TEMP_ROOT_RE = /\/[^"\s]*prism-agent-eval-suite-[A-Za-z0-9]+/g;
 function normalize(value: unknown, key?: string): unknown {
   if (typeof value === "number" && key !== undefined && TIMING_KEYS.has(key)) return "<ms>";
   if (typeof value === "string") {
+    if (key === "traceId" && /^[a-f0-9]{32}$/.test(value)) return "<trace-id>";
     if (ID_RE.test(value)) return `<${value.slice(0, value.indexOf("_"))}-id>`;
     if (ISO_RE.test(value)) return "<time>";
     return value.replace(TEMP_ROOT_RE, "<root>");
@@ -31,8 +42,8 @@ function digest(value: unknown): string {
     .digest("hex");
 }
 
-const PINNED_REPORT = "39218d2656f12993eb763d2ab6b9bf066710f3dcae281d78644cdbb02ba9c989";
-const PINNED_RECORD = "8a70401c911bf9a5f76bdd6fb330f92b39ebc1ee49776357e32308e46030b6c6";
+const PINNED_REPORT = "2d5eddcb0abb0a642aa1d161136f170496d08e1f325342358f110afdc6d42175";
+const PINNED_RECORD = "ed4f3c09feb4640d7190794d3631a2ac16c0e46f6b6462ea812a37312827c1da";
 
 test("host_eval_report_bytes_unchanged", async () => {
   const report = await runHostEvalSuite();

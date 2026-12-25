@@ -48,7 +48,19 @@ function layout(extra: Record<string, unknown> = {}) {
 function capture() {
   const lines: string[] = [];
   const errors: string[] = [];
-  return { lines, errors, io: { write: (line: string) => lines.push(line), writeError: (text: string) => errors.push(text) } };
+  return {
+    lines,
+    errors,
+    io: {
+      out: {
+        async write(value: unknown) {
+          lines.push(`${JSON.stringify(value)}\n`);
+        },
+        async end() {},
+      },
+      writeError: (text: string) => errors.push(text),
+    },
+  };
 }
 
 const parsed = (lines: readonly string[]) => lines.map((line) => JSON.parse(line) as { type?: string; code?: number });
@@ -247,7 +259,7 @@ test("resumed_research_run_is_verified", async () => {
     assert.ok(approvalId);
     const second = capture();
     const code = await resumeCommand(
-      { command: "resume", agent: "research", config: host.config, session: "cite-resume", decisions: [{ approvalId, outcome: "allow" }] },
+      { command: "resume", agent: "research", config: host.config, session: "cite-resume", decisions: [{ approvalId, outcome: "allow_once" }] },
       second.io,
       { packages: [save(), ...mockPackages("cite-fail")] },
     );

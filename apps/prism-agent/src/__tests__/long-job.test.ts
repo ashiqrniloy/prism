@@ -50,7 +50,7 @@ test("the_host_session_limits_count_runs_across_the_crash", () => {
   expect(result.result.usage.totalTokens).toBe((2 * LONG_JOB_RUNS - 1) * 50);
 });
 
-test("host_config_session_limits_are_unset_by_default_and_reject_unknown_keys", () => {
+test("host_config_session_limits_are_unset_by_default_and_reject_unknown_keys", async () => {
   const base = {
     models: { orchestrator: MODEL, coding: MODEL, research: MODEL },
     storePath: "s.db",
@@ -61,9 +61,9 @@ test("host_config_session_limits_are_unset_by_default_and_reject_unknown_keys", 
   };
   const path = join(root, "prism-agent.json");
   writeFileSync(path, JSON.stringify(base));
-  expect(loadHostConfig(path).sessionLimits).toBeUndefined();
+  expect((await loadHostConfig(path)).sessionLimits).toBeUndefined();
   writeFileSync(path, JSON.stringify({ ...base, sessionLimits: { maxRuns: 5, deadline: null } }));
-  expect(loadHostConfig(path).sessionLimits).toEqual({ maxRuns: 5, deadline: null });
+  expect((await loadHostConfig(path)).sessionLimits).toEqual({ maxRuns: 5, deadline: null });
   writeFileSync(path, JSON.stringify({ ...base, sessionLimits: { maxSteps: 5 } }));
-  expect(() => loadHostConfig(path)).toThrow("sessionLimits has unknown key maxSteps");
+  await expect(loadHostConfig(path)).rejects.toThrow("sessionLimits has unknown key maxSteps");
 });

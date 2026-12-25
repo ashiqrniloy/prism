@@ -1,0 +1,23 @@
+# {{name}}
+
+Set `OPENAI_API_KEY` and `PRISM_HOST_TOKEN` in the environment or a local `.env` file.
+Keep their references in `host.json` and choose a model available to your account.
+Use a strong, randomly generated bearer token.
+
+After cloning an installed project, restore its dependencies with `bun install --ignore-scripts`.
+
+```bash
+bun src/main.ts
+bun test
+bunx tsc --noEmit
+```
+
+The server listens on `127.0.0.1:8787` by default. Send an AG-UI run as JSON to
+`POST /ag-ui` with `Authorization: Bearer <token>` and read the server-sent event stream.
+The token maps to the `tenantId` and `userId` in `host.json`, which own the SQLite sessions.
+SIGTERM or SIGINT drains in-flight runs, then closes the listener. `GET /healthz` answers while the process runs; `GET /readyz` answers `503` once draining starts.
+
+To use a different address, set `hostname` and `port`. Set `allowedHosts` to the exact HTTP
+Host values the server should accept, including the port when present. Set `allowedOrigins`
+to the exact origins to accept when a client sends an Origin header. Both lists default to
+loopback on the listener's port.

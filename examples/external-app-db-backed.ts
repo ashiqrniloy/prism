@@ -117,6 +117,8 @@ function createDbBackedReferenceStore(): SessionStore & RunLedger & ProductionPe
 
     // --- SessionStore: atomic append + DB-friendly branch read ---
     async append(entry: SessionEntry, options?: SessionAppendOptions): Promise<void> {
+      // 0. an aborted signal rejects before the write; once the write is sent, it finishes.
+      options?.signal?.throwIfAborted();
       // 1. expectedParentId existence check (mirrors the conditional-append transaction pattern).
       if (options?.expectedParentId && !entries.has(options.expectedParentId)) {
         throw new SessionAppendConflictError({ code: "session_append_conflict", expectedParentId: options.expectedParentId });

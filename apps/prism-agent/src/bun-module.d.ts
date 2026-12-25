@@ -37,3 +37,22 @@ declare module "bun" {
     get(options: { readonly service: string; readonly name: string }): Promise<string | undefined>;
   };
 }
+
+// devtools (imported for the optional enterprise entry) uses two Bun globals; declare just those here.
+declare const Bun: {
+  serve(options: {
+    readonly hostname?: string;
+    readonly port?: number;
+    readonly fetch: (request: Request) => Response | Promise<Response>;
+  }): {
+    readonly hostname: string;
+    readonly port: number;
+    stop(closeActiveConnections?: boolean): Promise<void> | void;
+  };
+  readonly Transpiler: new (options: {
+    readonly loader: "ts" | "tsx" | "js" | "jsx";
+    readonly target: "browser" | "bun" | "node";
+  }) => {
+    transformSync(source: string): string;
+  };
+};

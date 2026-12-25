@@ -1,0 +1,45 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { providerDone, providerTextDelta } from "@arnilo/prism";
+import { createMockProvider } from "@arnilo/prism/testing";
+import { loadHostConfig } from "@arnilo/prism-hosts/kit";
+import { Config } from "../config.js";
+import { main } from "../main.js";
+
+test("a scripted turn completes and flushes the exit line", async () => {
+  const root = await mkdtemp(join(tmpdir(), "prism-host-"));
+  try {
+    const configFile = join(root, "host.json");
+    const source = await readFile(new URL("../../host.json", import.meta.url), "utf8");
+    await writeFile(configFile, source);
+    const { config } = await loadHostConfig(Config, configFile);
+    expect(config.apiKey).toBe("env:OPENAI_API_KEY");
+    await writeFile(configFile, JSON.stringify({ ...config, apiKey: "not-a-reference" }));
+    await expect(loadHostConfig(Config, configFile)).rejects.toMatchObject({ code: "ERR_PRISM_HOST_CONFIG" });
+    await writeFile(configFile, JSON.stringify(config));
+
+    const provider = createMockProvider([providerTextDelta("hello"), providerDone()]);
+    const lines: unknown[] = [];
+    const code = await main(
+      ["run", "Say hello"],
+      configFile,
+      {
+        async write(line) {
+          lines.push(line);
+        },
+        async end() {},
+      },
+      { provider, model: { provider: provider.id, model: "mock" } },
+    );
+    expect(code).toBe(0);
+    expect(lines).toContainEqual(expect.objectContaining({ type: "run.completed", status: "completed" }));
+    expect(lines.at(-1)).toEqual({ type: "host.exit", code: 0 });
+
+    await writeFile(configFile, JSON.stringify({ ...config, approval: "auto" }));
+    await expect(loadHostConfig(Config, configFile)).rejects.toMatchObject({ code: "ERR_PRISM_HOST_CONFIG" });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

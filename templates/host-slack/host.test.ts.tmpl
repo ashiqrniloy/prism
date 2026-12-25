@@ -1,0 +1,122 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { EventEmitter, once } from "node:events";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { providerDone, providerTextDelta } from "@arnilo/prism";
+import { createMockProvider } from "@arnilo/prism/testing";
+import { loadHostConfig } from "@arnilo/prism-hosts/kit";
+import { configuredModel, createHostAgent } from "../agent.js";
+import { Config } from "../config.js";
+import { main } from "../main.js";
+
+let root: string;
+let configFile: string;
+let config: Record<string, unknown>;
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "prism-slack-"));
+  configFile = join(root, "host.json");
+  config = JSON.parse(await readFile(new URL("../../host.json", import.meta.url), "utf8"));
+  await writeFile(
+    configFile,
+    JSON.stringify({
+      ...config,
+      teamId: "T1",
+      userId: "U1",
+      botToken: "env:PRISM_TEMPLATE_TEST_BOT",
+      appToken: "env:PRISM_TEMPLATE_TEST_APP",
+    }),
+  );
+});
+
+afterEach(async () => {
+  delete process.env.PRISM_TEMPLATE_TEST_BOT;
+  delete process.env.PRISM_TEMPLATE_TEST_APP;
+  await rm(root, { recursive: true, force: true });
+});
+
+test("Slack credentials must be references", async () => {
+  for (const key of ["botToken", "appToken"]) {
+    await writeFile(configFile, JSON.stringify({ ...config, [key]: "literal-token" }));
+    await expect(loadHostConfig(Config, configFile)).rejects.toMatchObject({ code: "ERR_PRISM_HOST_CONFIG" });
+  }
+});
+
+test("the configured provider registers during startup", async () => {
+  const loaded = await loadHostConfig(Config, configFile);
+  const agent = await createHostAgent(loaded.config, configuredModel(loaded));
+  await agent.dispose();
+});
+
+test("a Socket Mode message is acknowledged and gets one threaded reply", async () => {
+  process.env.PRISM_TEMPLATE_TEST_BOT = "bot-test-token";
+  process.env.PRISM_TEMPLATE_TEST_APP = "app-test-token";
+  const provider = createMockProvider([providerTextDelta("hello from Prism"), providerDone()]);
+  const signalSource = new EventEmitter();
+  const socket = new EventEmitter();
+  const sent: string[] = [];
+  const calls: Array<{ path: string; authorization: string | null; body?: Record<string, unknown> }> = [];
+  const thread = "1700000000.000100";
+  const reply = once(socket, "reply", { signal: AbortSignal.timeout(3000) });
+  const run = main(configFile, {
+    model: { provider, model: { provider: provider.id, model: "mock" } },
+    signalSource,
+    out: { async write() {}, async end() {} },
+    fetch: (async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      const authorization = new Headers(init?.headers).get("authorization");
+      if (path === "/api/apps.connections.open") {
+        calls.push({ path, authorization });
+        return Response.json({ ok: true, url: "wss://slack.example.test/socket" });
+      }
+      calls.push({ path, authorization, body: JSON.parse(String(init?.body)) });
+      socket.emit("reply");
+      return Response.json({ ok: true, channel: "C1", ts: "1700000000.000200" });
+    }) as typeof globalThis.fetch,
+    webSocket: () => {
+      queueMicrotask(() => {
+        socket.emit("open", {});
+        socket.emit("message", { data: JSON.stringify({ type: "hello" }) });
+        socket.emit("message", {
+          data: JSON.stringify({
+            type: "events_api",
+            envelope_id: "envelope-1",
+            payload: {
+              type: "event_callback",
+              team_id: "T1",
+              event_id: "Ev1",
+              event: { type: "app_mention", user: "U1", channel: "C1", ts: thread, text: "<@UBOT> Say hello" },
+            },
+          }),
+        });
+      });
+      return {
+        addEventListener: (type, listener) => {
+          socket.on(type, listener);
+        },
+        send: (value) => {
+          sent.push(value);
+        },
+        close: () => {
+          socket.emit("close", {});
+        },
+      };
+    },
+  });
+  try {
+    await reply;
+    expect(sent.map((value) => JSON.parse(value))).toEqual([{ envelope_id: "envelope-1" }]);
+    expect(calls).toEqual([
+      { path: "/api/apps.connections.open", authorization: "Bearer app-test-token" },
+      {
+        path: "/api/chat.postMessage",
+        authorization: "Bearer bot-test-token",
+        body: expect.objectContaining({ channel: "C1", thread_ts: thread, text: "hello from Prism" }),
+      },
+    ]);
+  } finally {
+    signalSource.emit("SIGTERM");
+    expect(await run).toBe(0);
+  }
+});

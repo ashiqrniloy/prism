@@ -111,7 +111,7 @@ async function scriptedChannel(agent: Agent, checkpoints: CheckpointStore): Prom
  * suspends durably. Exit code 3 is the CLI's one-shot suspension code.
  */
 export async function headlessApprovalOneShot(configPath: string, sessionId: string): Promise<number> {
-  const config = loadHostConfig(configPath);
+  const config = await loadHostConfig(configPath);
   const persistence = createSqlitePersistence({ filename: config.storePath });
   let coding: Agent | undefined;
   let channelAgent: Agent | undefined;

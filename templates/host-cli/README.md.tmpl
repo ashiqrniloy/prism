@@ -1,0 +1,18 @@
+# {{name}}
+
+Set `OPENAI_API_KEY` in the environment or in a local `.env` file. Leave its `env:` reference in
+`host.json` and set `model` to a model available to your account. This host has no sandbox and
+rejects `approval: "auto"`.
+
+After cloning an installed project, run `bun install --ignore-scripts` to restore its dependencies.
+
+```bash
+bun src/main.ts run "Say hello"
+bun src/main.ts resume --session SESSION_ID --decision APPROVAL_ID=allow
+bun test
+bunx tsc --noEmit
+```
+
+Runs print JSONL events and finish with a `host.exit` record. A suspended run exits with code 3.
+Use its session ID and approval IDs to resume it against the same SQLite database. Decisions
+are `allow`, `deny`, `allow-run`, or `deny-run`.

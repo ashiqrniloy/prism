@@ -1,0 +1,31 @@
+import { defineHostConfig } from "@arnilo/prism-hosts/kit";
+
+export interface HostConfig {
+  approval: "ask" | "deny" | "edits";
+  storePath: string;
+  model: string;
+  apiKey: string;
+  botToken: string;
+  appToken: string;
+  teamId: string;
+  userId: string;
+}
+
+export const Config = defineHostConfig<HostConfig>({
+  schema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["approval", "storePath", "model", "apiKey", "botToken", "appToken", "teamId", "userId"],
+    properties: {
+      approval: { enum: ["ask", "deny", "edits"] },
+      storePath: { type: "string", minLength: 1 },
+      model: { type: "string", minLength: 1 },
+      apiKey: { type: "string", "x-prism-secret": true },
+      botToken: { type: "string", "x-prism-secret": true },
+      appToken: { type: "string", "x-prism-secret": true },
+      teamId: { type: "string", minLength: 1 },
+      userId: { type: "string", minLength: 1 },
+    },
+  },
+  paths: ["/storePath"],
+});

@@ -1,0 +1,29 @@
+import { createAgent, type ResolvedModel } from "@arnilo/prism";
+import { createOpenAICompatibleProvider, providerPackage } from "@arnilo/prism/provider-kit";
+import { approvalPackage } from "@arnilo/prism-extensions/approval";
+import { sqliteStore } from "@arnilo/prism-extensions/store-sqlite";
+import type { loadHostConfig } from "@arnilo/prism-hosts/kit";
+import type { HostConfig } from "./config.js";
+
+export async function createHostAgent(config: HostConfig, { model, provider }: ResolvedModel) {
+  const store = config.databaseUrl === undefined
+    ? sqliteStore({ path: config.storePath })
+    : (await import("@arnilo/prism-extensions/store-postgres")).postgresStore({ url: config.databaseUrl });
+  return createAgent({
+    model,
+    packages: [
+      providerPackage("host-model", [provider]),
+      approvalPackage({ mode: config.approval }),
+      store,
+    ],
+  });
+}
+
+export function configuredModel({ config, secrets }: Awaited<ReturnType<typeof loadHostConfig<HostConfig>>>): ResolvedModel {
+  const provider = createOpenAICompatibleProvider({
+    id: "host-openai",
+    baseUrl: "https://api.openai.com/v1",
+    apiKey: () => secrets.resolve("/apiKey"),
+  });
+  return { provider, model: { provider: provider.id, model: config.model } };
+}

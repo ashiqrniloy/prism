@@ -29,7 +29,7 @@ function killGroup(pid: number | undefined): void {
   try {
     process.kill(process.platform === "win32" ? pid : -pid, "SIGKILL");
   } catch {
-    // Already gone.
+    // The process group may already be gone.
   }
 }
 

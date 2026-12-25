@@ -10,7 +10,7 @@ import { oneShotGolden } from "../scenarios/one-shot-golden.js";
  * Kernel-minted ids the host cannot inject. The session id is injected. The scenario pins `Date`,
  * which does not cover `latencyMs` (not a `Date` read). Replacement is by key, never a regex over the line.
  */
-const VOLATILE_KEYS = new Set(["runId", "latencyMs"]);
+const VOLATILE_KEYS = new Set(["runId", "traceId", "latencyMs"]);
 
 function normalize(line: string): string {
   return JSON.stringify(walk(JSON.parse(line) as unknown));

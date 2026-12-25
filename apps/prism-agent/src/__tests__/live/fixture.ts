@@ -241,7 +241,17 @@ export interface JourneyAgentOptions {
 
 export const JOURNEY_PRINCIPAL = { kind: "user", id: "journey" } as const;
 
-export const UNUSED_CODING_TOOLS = ["edit", "grep", "glob", "delete", "move", "ask_user_decision"] as const;
+export const UNUSED_CODING_TOOLS = [
+  "edit",
+  "apply_patch",
+  "notebook_edit",
+  "grep",
+  "glob",
+  "repo_map",
+  "delete",
+  "move",
+  "ask_user_decision",
+] as const;
 
 /** Every per-run ceiling the journey uses unless a scenario narrows it further. */
 export const RUN_LIMITS = { maxTurns: 6, maxInputTokens: 20_000 } as const;

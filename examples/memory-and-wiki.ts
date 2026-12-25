@@ -17,8 +17,10 @@ import {
   type Session,
   toolCallContent,
 } from "@arnilo/prism";
-import memorySystem, { MEMORY_LTM_SERVICE, type MemoryLtmPort } from "@arnilo/prism-memory-system";
+import { createMemoryCheckpointStore } from "@arnilo/prism-extensions/workflows";
+import { createScheduler, type SchedulerClock } from "@arnilo/prism-hosts/headless";
 import { createMarkdownWikiStore, parseConceptBody, wiki } from "@arnilo/prism-knowledge/wiki";
+import memorySystem, { MEMORY_LTM_SERVICE, type MemoryLtmPort } from "@arnilo/prism-memory-system";
 
 /**
  * Memory and the wiki in one deterministic run (plan 216 Task 3; plan 207 Task 9 first wrote it as the three-tier
@@ -42,9 +44,13 @@ import { createMarkdownWikiStore, parseConceptBody, wiki } from "@arnilo/prism-k
  *    `wiki.read` drills down to a cited memory note.
  * 4. `memory.forget` on a cited note removes the claim that rested on it: the wiki reads memory's deletion feed, with no
  *    model call, so a forgotten fact cannot survive in the summary.
+ * 5. The nightly schedule (plan 222 Task 1): a `@arnilo/prism-hosts/headless` scheduler on a fake clock fires `memory:sleep`
+ *    at 03:00 and `wiki:consolidate { scopes, maxSubjects }` at 03:30. The wiki pass first reads every cited note back, so
+ *    whatever Sleep superseded, merged or archived reaches the claims before the curator plans; here nothing is due, so
+ *    the night makes no model call.
  *
- * The three models are scripted in one inline mock provider: `mock/main` runs the turns, `mock/observer` is the
- * observation worker, `mock/curator` is the concept pass. No credential, no network; the fixture text carries no
+ * The four models are scripted in one inline mock provider: `mock/main` runs the turns, `mock/observer` is the
+ * observation worker, `mock/curator` is the concept pass, `mock/sleep` is Sleep's judge (asked nothing here). No credential, no network; the fixture text carries no
  * secret. Run: `bun examples/memory-and-wiki.ts`
  */
 
@@ -127,7 +133,7 @@ function observe(request: ProviderRequest): ProviderEvent[] {
   ];
 }
 
-const requests = { main: 0, curator: 0, observer: 0 };
+const requests = { main: 0, curator: 0, observer: 0, sleep: 0 };
 const provider: ModelProvider = {
   id: "mock",
   async *generate(request) {
@@ -135,6 +141,7 @@ const provider: ModelProvider = {
     requests[model] = (requests[model] ?? 0) + 1;
     if (model === "curator") return yield* curate(request);
     if (model === "observer") return yield* observe(request);
+    if (model === "sleep") return yield* [providerTextDelta(JSON.stringify({ pairs: [] })), providerDone()];
     const step = script.shift();
     if (step === undefined) throw new Error("the scripted main model has no step left");
     yield* typeof step === "function" ? step(request) : step;
@@ -190,7 +197,12 @@ try {
       // One memory system. Session memory is inert until a session turns `memory:session` on; `triggerTokens: 1` makes the
       // first turn cross the threshold. Long-term memory (`ltm`) is the store of record; `exchanges: {}` archives every
       // completed turn verbatim.
-      memorySystem({ stm: { model: "mock/observer", triggerTokens: 1 }, ltm: { tools: { root }, exchanges: {} } }),
+      memorySystem({
+        stm: { model: "mock/observer", triggerTokens: 1 },
+        ltm: { tools: { root }, exchanges: {} },
+        // Sleep runs only when the host fires `memory:sleep` (step 5).
+        sleep: { model: "mock/sleep" },
+      }),
       // The wiki: its own store under `root`. The concept pass runs on the curator model. `minNotes: 50` keeps the
       // automatic accumulation check quiet, so the only passes are the ones run with `wiki:consolidate`.
       wiki({ workspaceRoot: root, root: knowledgeRoot, consolidate: { model: "mock/curator", triggers: ["accumulation"], minNotes: 50 } }),
@@ -294,6 +306,40 @@ try {
   assert.equal(after.length, grown.length - 1);
   assert.ok(!after.some((claim) => claim.text.includes("exponential backoff")));
   await fifth.close();
+
+  // 5. The nightly schedule: Sleep at 03:00, then the wiki pass at 03:30 on what Sleep left.
+  let now = Date.parse("2026-12-01T12:00:00Z");
+  const clock: SchedulerClock = {
+    now: () => now,
+    sleep: (_ms, signal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true })),
+  };
+  const scheduler = createScheduler({
+    checkpoints: createMemoryCheckpointStore(),
+    leases: false,
+    ownership: {},
+    clock,
+    targets: {
+      sleep: { kind: "command", agent, command: "memory:sleep", input: { jobs: ["forget", "conflicts"] } },
+      wiki: { kind: "command", agent, command: "wiki:consolidate", input: { scopes: ["project"], maxSubjects: 4 } },
+    },
+  });
+  await scheduler.schedule({ id: "memory-sleep", target: "sleep", cron: "0 3 * * *", tz: "UTC" });
+  await scheduler.schedule({ id: "wiki", target: "wiki", cron: "30 3 * * *", tz: "UTC" });
+  try {
+    const before = { ...requests };
+    now += 24 * 60 * 60 * 1000;
+    assert.equal((await scheduler.trigger("sleep")).status, "completed");
+    const night = await scheduler.trigger("wiki");
+    assert.equal(night.status, "completed");
+    const claimsAfterNight = await conceptClaims();
+    console.log(
+      `night: memory:sleep then wiki:consolidate; ${claimsAfterNight.length} claims, ${requests.curator - before.curator + requests.sleep - before.sleep} model calls`,
+    );
+    assert.equal(claimsAfterNight.length, after.length, "Sleep changed nothing the claims cite, so the night changes no claim");
+    assert.equal(requests.curator, before.curator, "nothing was due: the scheduled pass made no model call");
+  } finally {
+    await scheduler.stop();
+  }
 
   const facts = (await kinds()).filter((kind) => kind === "fact").length;
   const status = (await agent.commands.run("memory:session:status", {}, { session: await agent.session({ id: "session-1" }) })) as {

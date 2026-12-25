@@ -45,6 +45,8 @@ export async function runTurn(session: Session, text: string): Promise<AgentEven
   // The forget is a write, so the research worker's approval policy asks. This scenario is its approver.
   let pending: readonly PendingDecision[] | undefined = result.pending;
   while (pending !== undefined && pending.length > 0) {
+    // Allowing a held call only checks again, so this approver would loop on one.
+    if (pending.some((item) => item.heldBy !== undefined)) throw new Error("a held call needs its holder, not this approver");
     const decisions: Decision[] = pending.map((item) => ({ approvalId: item.approvalId, outcome: "allow_once" }));
     let next: readonly PendingDecision[] | undefined;
     for await (const event of session.resume(decisions)) {

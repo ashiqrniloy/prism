@@ -1,6 +1,9 @@
-export type AgentName = "orchestrator" | "coding" | "research";
+import { HARD_MAX_SESSION_LIST_LIMIT, type Decision } from "@arnilo/prism";
+import { parseDecisionArgs, UsageError } from "@arnilo/prism-hosts/cli";
 
-export type DecisionArg = { readonly approvalId: string; readonly outcome: "allow" | "deny" };
+export { UsageError };
+
+export type AgentName = "orchestrator" | "coding" | "research";
 
 export type RunArgs = {
   readonly command: "run";
@@ -15,7 +18,7 @@ export type ResumeArgs = {
   readonly agent?: AgentName;
   readonly config?: string;
   readonly session: string;
-  readonly decisions: readonly DecisionArg[];
+  readonly decisions: readonly Decision[];
 };
 
 export type AcpArgs = {
@@ -35,15 +38,27 @@ export type RecoverArgs = {
   readonly config?: string;
 };
 
-export type CliArgs = RunArgs | ResumeArgs | AcpArgs | ScheduleArgs | RecoverArgs;
+export type ServeArgs = {
+  readonly command: "serve";
+  readonly config?: string;
+  readonly port?: number;
+};
 
-export class UsageError extends Error {
-  readonly exitCode = 2;
-  constructor(message = "usage") {
-    super(message);
-    this.name = "UsageError";
-  }
-}
+export type SessionsArgs = {
+  readonly command: "sessions";
+  readonly agent?: AgentName;
+  readonly config?: string;
+  readonly suspended?: boolean;
+  readonly limit?: number;
+};
+
+export type PendingArgs = {
+  readonly command: "pending";
+  readonly config?: string;
+  readonly session?: string;
+};
+
+export type CliArgs = RunArgs | ResumeArgs | AcpArgs | ScheduleArgs | RecoverArgs | ServeArgs | SessionsArgs | PendingArgs;
 
 const AGENTS = new Set<AgentName>(["orchestrator", "coding", "research"]);
 
@@ -52,10 +67,13 @@ export function formatUsage(): string {
 
 Usage:
   prism-agent run [--agent orchestrator|coding|research] [--config <file>] [--session <id>] <prompt>
-  prism-agent resume --session <id> [--config <file>] [--agent orchestrator|coding|research] [--decision <approvalId>=allow|deny]...
+  prism-agent resume --session <id> [--config <file>] [--agent orchestrator|coding|research] [--decision <approvalId>=allow|deny|allow-run|deny-run]...
   prism-agent acp [--agent orchestrator|coding|research] [--config <file>]
   prism-agent schedule [--config <file>]
   prism-agent recover [--agent orchestrator|coding|research] [--config <file>]
+  prism-agent sessions [--agent orchestrator|coding|research] [--config <file>] [--suspended] [--limit <n>]
+  prism-agent pending [--session <id>] [--config <file>]
+  prism-agent serve [--config <file>] [--port <n>]
 
 Exit codes: 0 completed, 1 run failed, 2 usage or config, 3 suspended, 4 research citations failed, 130 SIGINT, 143 SIGTERM.
 Precedence: 2 > 3 > 1 > 4 > 0.
@@ -68,24 +86,44 @@ function agentName(value: string | undefined, fallback: AgentName | undefined): 
   return name as AgentName;
 }
 
-function decision(value: string): DecisionArg {
-  const eq = value.indexOf("=");
-  const approvalId = eq === -1 ? "" : value.slice(0, eq);
-  const outcome = eq === -1 ? "" : value.slice(eq + 1);
-  if (approvalId.length === 0 || (outcome !== "allow" && outcome !== "deny")) throw new UsageError("bad --decision");
-  return { approvalId, outcome };
+function parsePort(value: string): number {
+  if (!/^\d+$/.test(value)) throw new UsageError("--port must be an integer from 0 to 65535");
+  const port = Number(value);
+  if (!Number.isSafeInteger(port) || port < 0 || port > 65535) throw new UsageError("--port must be an integer from 0 to 65535");
+  return port;
+}
+
+function parseLimit(value: string): number {
+  if (!/^\d+$/.test(value)) throw new UsageError(`--limit must be an integer from 1 to ${HARD_MAX_SESSION_LIST_LIMIT}`);
+  const limit = Number(value);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > HARD_MAX_SESSION_LIST_LIMIT) {
+    throw new UsageError(`--limit must be an integer from 1 to ${HARD_MAX_SESSION_LIST_LIMIT}`);
+  }
+  return limit;
 }
 
 /** Hand-written flag parser. One positional prompt for `run`. No CLI dependency. */
 export function parseArgs(argv: readonly string[]): CliArgs {
   const command = argv[0];
-  if (command !== "run" && command !== "resume" && command !== "acp" && command !== "schedule" && command !== "recover") {
+  if (
+    command !== "run" &&
+    command !== "resume" &&
+    command !== "acp" &&
+    command !== "schedule" &&
+    command !== "recover" &&
+    command !== "serve" &&
+    command !== "sessions" &&
+    command !== "pending"
+  ) {
     throw new UsageError();
   }
   let agent: string | undefined;
   let config: string | undefined;
   let session: string | undefined;
-  const decisions: DecisionArg[] = [];
+  let port: number | undefined;
+  let limit: number | undefined;
+  let suspended = false;
+  const rawDecisions: string[] = [];
   const positionals: string[] = [];
   for (let i = 1; i < argv.length; i += 1) {
     const token = argv[i] ?? "";
@@ -98,23 +136,69 @@ export function parseArgs(argv: readonly string[]): CliArgs {
     if (token === "--agent") agent = take(token);
     else if (token === "--config") config = take(token);
     else if (token === "--session") session = take(token);
-    else if (token === "--decision") decisions.push(decision(take(token)));
+    else if (token === "--decision") rawDecisions.push(take(token));
+    else if (token === "--port") port = parsePort(take(token));
+    else if (token === "--suspended") suspended = true;
+    else if (token === "--limit") limit = parseLimit(take(token));
     else if (token.startsWith("--")) throw new UsageError(`unknown flag ${token}`);
     else positionals.push(token);
   }
+  if (command !== "serve" && port !== undefined) throw new UsageError(`${command} does not take --port`);
   if (command === "run") {
+    if (rawDecisions.length > 0) throw new UsageError("run does not take --decision");
+    if (suspended || limit !== undefined) throw new UsageError("run does not take --suspended or --limit");
     if (positionals.length !== 1 || positionals[0]?.length === 0) throw new UsageError("run needs one prompt");
     return { command, agent: agentName(agent, "orchestrator"), config, session, prompt: positionals[0] };
   }
   if (positionals.length !== 0) throw new UsageError();
   if (command === "resume") {
     if (session === undefined || session.length === 0) throw new UsageError("resume needs --session");
-    return { command, agent: agent === undefined ? undefined : agentName(agent, undefined), config, session, decisions };
+    if (suspended || limit !== undefined) throw new UsageError("resume does not take --suspended or --limit");
+    return {
+      command,
+      agent: agent === undefined ? undefined : agentName(agent, undefined),
+      config,
+      session,
+      decisions: parseDecisionArgs(rawDecisions),
+    };
+  }
+  if (command === "sessions") {
+    if (positionals.length !== 0 || session !== undefined || rawDecisions.length > 0) throw new UsageError();
+    return {
+      command,
+      ...(agent === undefined ? {} : { agent: agentName(agent, undefined) }),
+      config,
+      ...(suspended ? { suspended: true } : {}),
+      ...(limit === undefined ? {} : { limit }),
+    };
+  }
+  if (command === "pending") {
+    if (
+      positionals.length !== 0 ||
+      agent !== undefined ||
+      suspended ||
+      limit !== undefined ||
+      rawDecisions.length > 0 ||
+      (session !== undefined && session.length === 0)
+    ) {
+      throw new UsageError("pending takes only --session and --config");
+    }
+    return { command, config, ...(session === undefined ? {} : { session }) };
   }
   if (command === "schedule") {
-    if (agent !== undefined || session !== undefined || decisions.length > 0) throw new UsageError("schedule takes only --config");
+    if (agent !== undefined || session !== undefined || rawDecisions.length > 0 || suspended || limit !== undefined) {
+      throw new UsageError("schedule takes only --config");
+    }
     return { command, config };
   }
-  if (session !== undefined || decisions.length > 0) throw new UsageError(`${command} takes only --agent and --config`);
+  if (command === "serve") {
+    if (agent !== undefined || session !== undefined || rawDecisions.length > 0 || suspended || limit !== undefined) {
+      throw new UsageError("serve takes only --config and --port");
+    }
+    return { command, config, port };
+  }
+  if (session !== undefined || rawDecisions.length > 0 || suspended || limit !== undefined) {
+    throw new UsageError(`${command} takes only --agent and --config`);
+  }
   return { command, agent: agentName(agent, "orchestrator"), config };
 }

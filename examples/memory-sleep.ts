@@ -99,6 +99,7 @@ export async function runSleepDemo(): Promise<SleepDemoReport> {
   const clock = fakeClock("2026-12-01T12:00:00Z");
   const scheduler = createScheduler({
     checkpoints: createMemoryCheckpointStore(),
+    leases: false,
     ownership: {},
     clock,
     targets: { sleep: { kind: "command", agent, command: "memory:sleep", input: {} } },

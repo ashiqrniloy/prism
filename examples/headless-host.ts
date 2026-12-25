@@ -197,6 +197,7 @@ export async function demo() {
     agents.push(host);
     scheduler = createScheduler({
       checkpoints: store.checkpoints,
+      leases: false,
       ownership,
       clock,
       targets: { report: { kind: "workflow", agent: host, command: "report", input: {} } },
