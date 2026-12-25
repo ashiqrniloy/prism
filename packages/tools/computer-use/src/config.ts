@@ -47,16 +47,21 @@ export interface ToolsComputerUseConfig {
  * The config schema. `device` and `runLimits` are deliberately not declared `required`: a required
  * field with no default would fail package conformance, so `setup` checks them and names the field
  * instead. `runLimits` accepts any JSON object and is passed through to device admission.
+ *
+ * Every key is `x-prism-authority`: the package controls the user's own desktop, so a project manifest may
+ * not enable it, waive its approval, raise its call caps, expose the setup tools or point it at a display.
  */
 export const toolsComputerUseConfigSchema: JsonSchema = {
   type: "object",
   properties: {
     command: { "x-prism-authority": true, examples: ["/usr/local/bin/computer-use-server"], type: "string", minLength: 1, maxLength: 4096 },
     args: { "x-prism-authority": true, examples: [[]], type: "array", items: { type: "string" } },
-    display: { type: "string", minLength: 1, maxLength: 256 },
-    includeSetupTools: { type: "boolean", default: false },
+    display: { "x-prism-authority": true, examples: [":0"], type: "string", minLength: 1, maxLength: 256 },
+    includeSetupTools: { "x-prism-authority": true, type: "boolean", default: false },
     approved: { "x-prism-authority": true, type: "boolean", default: false },
     device: {
+      "x-prism-authority": true,
+      examples: [{ enabled: true, sandbox: "linux-desktop" }],
       type: "object",
       properties: {
         enabled: { type: "boolean", default: false },
@@ -73,6 +78,6 @@ export const toolsComputerUseConfigSchema: JsonSchema = {
         },
       },
     },
-    runLimits: { type: "object", additionalProperties: true },
+    runLimits: { "x-prism-authority": true, examples: [{ maxToolCalls: 200 }], type: "object", additionalProperties: true },
   },
 };

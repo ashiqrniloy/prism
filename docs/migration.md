@@ -222,6 +222,13 @@
 - **Observability.** Move `content`, `fieldPolicy` and `usageMetadata` out of a project manifest; the load now fails with `config_scope_denied`. The package now declares two capabilities: a manifest that recorded it before fails with `capabilities_drift` until you run `prism add @arnilo/prism-extensions/observability` again. Turning `content: "redacted"` on or off changes the agent's hooks, as budgets do. `export` needs `@opentelemetry/api` 1.10 and SDK 3; without it, SDK 2 still works.
 - **Evals.** Injection suites without an `attacks` list now run 27 attacks. Pass `attacks: BUILTIN_INJECTION_ATTACKS.slice(0, 4)` to keep the earlier run counts and dataset content hash. Attack success rates can drop, because a refusal that quotes a built-in attack no longer counts as success. Reports have the new field `passThreshold` in the scorer statistics.
 
+### Computer use: configuration from the user or the host only
+
+`@arnilo/prism-tools/computer-use` refuses every config key from a project's `.prism/packages.json`, now including
+`device`, `runLimits`, `includeSetupTools` and `display`. The load fails with `config_scope_denied` and names the key.
+Move the `config` of this entry to the user manifest (`prism config @arnilo/prism-tools/computer-use --user …`) or pass
+it in host code.
+
 ## 0.16.0 → 0.16.1
 
 Additive patch: nothing to change. Upgrade `@arnilo/prism`, `@arnilo/prism-hosts` and `@arnilo/prism-memory-system` to `0.16.1`; AI, extensions and tools stay at `0.16.0`, and knowledge at `0.16.0-experimental.0`. Peers stay `^0.16.0` and the API level stays 3. A session with no linked sessions and no recorded events behaves exactly as in 0.16.0. The new memory-system surface is opt-in: see [Linked sessions](../packages/memory/system/README.md#linked-sessions).

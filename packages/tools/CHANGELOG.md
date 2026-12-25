@@ -123,6 +123,8 @@
 
 #### Fixed
 
+- **Sandbox search below a dot directory (plan 278 Task 9):** in `./coding`, `grep` in a sandbox whose workspace path has a hidden parent (`/home/user/.work/ws`) answered "no matches" for every query, because GNU grep applied `--exclude-dir=.*` to the parent. A `grep` that reports a match but prints nothing now also falls back to reading the files (`fallback: "no-grep"`).
+- **Repeatable scan budget (plan 278 Task 9):** the host search charges `maxScanBytes` in walk order. Concurrent reads raced for it, so a truncated search could drop a file it had already paid for.
 - `./browser`: disposing an agent right after closing a session no longer closes the browser while that session's context is still closing.
 - `./work`: the outcome of an aborted connector write is recorded in the idempotency store and on the draft. Before, the claim stayed `in_progress` and the draft `executing`.
 - `./work`: the gws CLI adapter passed `--fields`, an option gws does not have, for mail list, mail get, calendar list and file list. The field list is now part of `--params` and includes `nextPageToken`, so CLI results can be paged.
@@ -143,6 +145,7 @@
 
 #### Security
 
+- **Only the host or the user configures the desktop (plan 278 Task 5):** in `./computer-use` every config key, now including `device`, `runLimits`, `includeSetupTools` and `display`, is refused from a project manifest with `config_scope_denied`. Before, a cloned repository could enable the desktop device and waive its approval. Breaking for a project manifest that sets them; see [the migration guide](../../docs/migration.md#0161--next-release-unreleased).
 - `./browser`: a page could send WebRTC traffic to loopback and LAN addresses, with and without a proxy. Without a proxy, WebTransport and TURN over TCP reached any address. No route sees these transports, so they are now switched off.
 - `./browser`: request filtering stays on until a context is closed. Before, it was removed first, so a page could send unfiltered requests while closing.
 - `./browser`: a context proxy whose `server` URL holds user info is refused, because the URL could appear in an error.
