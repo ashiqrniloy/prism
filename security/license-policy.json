@@ -1,6 +1,7 @@
 {
   "allowed": [
     "MIT",
+    "MIT-0",
     "MIT OR Apache-2.0",
     "ISC",
     "Apache-2.0",
