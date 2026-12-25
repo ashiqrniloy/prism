@@ -319,7 +319,7 @@ process.exit(0);
     const probe = definePackage<Record<string, never>>({
       name: "test-pdf-dispose-probe",
       version: "0.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup: (prism) => {
         service = prism.services.consume<WebFetchService>("web.fetch");
       },

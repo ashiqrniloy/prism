@@ -62,7 +62,7 @@ async function start(config: Partial<ToolsCodingConfig> = {}, env?: Record<strin
   const probe = definePackage({
     name: "nav-probe",
     version: "1.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       checkpoints = prism.services.consume<CodingCheckpointService>("coding.checkpoints");
       prism.hooks.on("package.event", (event) => {
@@ -407,7 +407,7 @@ test("rename in a session bound to a worktree changes the worktree", async () =>
   const probe = definePackage({
     name: "workspace-probe",
     version: "1.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       workspace = prism.services.consume("workspace") as typeof workspace;
       prism.hooks.on("tool.completed", (event) => void completed.push(event.result as ToolResult));
@@ -599,7 +599,7 @@ test("the_hook_checks_the_starting_file", async () => {
   const probe = definePackage({
     name: "deny-probe",
     version: "1.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.hooks.on("tool.completed", (event) => void results.push(JSON.stringify(event)));
     },
@@ -928,7 +928,7 @@ test("a_worktree's_servers_stop_once_no_open_session_uses_it", async () => {
       definePackage({
         name: "workspace-probe",
         version: "1.0.0",
-        requires: { api: 2 },
+        requires: { api: 3 },
         setup(prism) {
           workspace = prism.services.consume("workspace") as typeof workspace;
           prism.hooks.on("tool.completed", (event) => void completed.push(event.result as ToolResult));

@@ -13,6 +13,7 @@ import {
 } from "@arnilo/prism-memory-system/core";
 import { DEFAULT_MAX_RECALL_PAGE_LIMIT, DEFAULT_RECALL_PAGE_BYTES, DEFAULT_RECALL_PAGE_LIMIT, MIN_RECALL_PAGE_BYTES } from "./limits.js";
 import { DEFAULT_SCOPE_MAX_BYTES, type EpisodeScope, prepareScope } from "./scope.js";
+import { DEFAULT_SOURCE_SETTINGS, type MemorySessionSourcesConfig } from "./sources.js";
 
 /** `recallLimits`: `memory.recall`'s session-tier host bounds. */
 export interface RecallLimitsConfig {
@@ -209,6 +210,11 @@ export interface MemorySessionConfig {
     /** Bytes one scope may take. Longer text fails with `scope_too_large`. Default 32_768, at most 49_152. */
     readonly maxBytes?: number;
   };
+  /**
+   * Bounds on linked sessions and recorded host events (plan 260.2). Needs `stm`. A session with no links and no
+   * recorded events is unchanged by them.
+   */
+  readonly sources?: MemorySessionSourcesConfig;
 }
 
 const memorySystemSchema: JsonSchema = {
@@ -459,6 +465,46 @@ const memorySystemSchema: JsonSchema = {
         },
       },
     },
+    sources: {
+      type: "object",
+      additionalProperties: false,
+      // No field declares a `default`: the kernel would then materialise the section, and `sources` with `stm: false` fails.
+      description: "Bounds on linked sessions and recorded host events. Needs stm.",
+      properties: {
+        maxLinks: {
+          type: "integer",
+          minimum: 1,
+          description: "Sessions one session may link; past it, a link is refused with too_many_links. Default 64.",
+        },
+        maxEntriesPerPass: {
+          type: "integer",
+          minimum: 1,
+          description: "Linked entries one source pass reads; the rest wait for the next pass. Default 200.",
+        },
+        maxBytesPerPass: {
+          type: "integer",
+          minimum: 1,
+          description:
+            "Bytes of linked text one source pass sends; the rest wait, and an entry over the budget is cut and counted. Default 262144.",
+        },
+        labelBytes: {
+          type: "integer",
+          minimum: 1,
+          maximum: DEFAULT_SOURCE_SETTINGS.labelBytes,
+          description: "Bytes a source label may take (at most 64). Default 64.",
+        },
+        eventTextBytes: {
+          type: "integer",
+          minimum: 1,
+          description: "Bytes a recorded event's text may take. Default 2048.",
+        },
+        maxPendingEvents: {
+          type: "integer",
+          minimum: 1,
+          description: "Recorded events waiting for a pass; past it, a record call is refused with backlog_full. Default 256.",
+        },
+      },
+    },
   },
 };
 
@@ -525,6 +571,12 @@ const TUNING_CONFIG_FIELDS: ReadonlySet<string> = new Set([
   "worker.maxMessageBytes",
   "worker.maxErrorBytes",
   "scope.maxBytes",
+  "sources.maxLinks",
+  "sources.maxEntriesPerPass",
+  "sources.maxBytesPerPass",
+  "sources.labelBytes",
+  "sources.eventTextBytes",
+  "sources.maxPendingEvents",
 ]);
 
 /** Tag every field with its stability tier; `validateJsonSchema` ignores the extension keyword. */

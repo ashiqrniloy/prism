@@ -37,7 +37,7 @@ const gatePackage = (name: string, gate: Gate) =>
   definePackage({
     name,
     version: "1.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup: (prism) => prism.hooks.on("tool.call", (payload) => gate(payload)),
   });
 

@@ -94,7 +94,7 @@ async function openAgent(config: KeyringConfig & KeyringPackageOptions) {
   const consumer = definePackage({
     name: "@test/consumer",
     version: "1.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     capabilities: ["credentials"],
     setup(prism) {
       resolve = async (ref) => prism.credentials.resolve(ref);
@@ -262,7 +262,7 @@ describe("remote secrets: AWS and Google Cloud", () => {
       const { createAgent, definePackage } = await import("@arnilo/prism");
       const { keyring } = await import("@arnilo/prism-extensions/keyring");
       let credentials;
-      const consumer = definePackage({ name: "@test/consumer", version: "1.0.0", requires: { api: 2 }, capabilities: ["credentials"],
+      const consumer = definePackage({ name: "@test/consumer", version: "1.0.0", requires: { api: 3 }, capabilities: ["credentials"],
         setup(prism) { credentials = prism.credentials; } });
       const agent = await createAgent({ model: "mock/demo", packages: [keyring(${JSON.stringify(REMOTE)}), consumer] });
       const atSetup = [...loaded];

@@ -7,9 +7,21 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { parseBunLock } from "./bun-lock.mjs";
 import { classifyChange, extractPackageSurface, normalizeDeclaration } from "./compat-shape.mjs";
-import { publishableWorkspaceDirs } from "./package-truth.mjs";
 import { CONSOLIDATION_SPEC } from "./package-map.mjs";
-import { loadRelease, publishArgs, satisfiesInternalRange, tarballName, validateRelease } from "./release.mjs";
+import { publishableWorkspaceDirs } from "./package-truth.mjs";
+import {
+  bumpPackage,
+  changedPackages,
+  incrementVersion,
+  loadRelease,
+  parseArgs,
+  publishArgs,
+  runRelease,
+  satisfiesInternalRange,
+  tarballName,
+  validateRelease,
+  validateReleaseIndependent,
+} from "./release.mjs";
 import {
   assertTarballAllowDeny,
   BASELINE_DIR,
@@ -796,6 +808,92 @@ export * as ns from "./mod.js";
     }
   });
 
+  it("budget_overrun_rejected", () => {
+    const root = mkdtempSync(join(tmpdir(), "prism-budget-overrun-"));
+    try {
+      mkdirSync(join(root, "src"), { recursive: true });
+      mkdirSync(join(root, "scripts"), { recursive: true });
+      mkdirSync(join(root, "packages", "extensions"), { recursive: true });
+      writeFileSync(join(root, "src", "index.ts"), "export const alpha = 1;\nexport const beta = 2;\n");
+      writeFileSync(join(root, "package.json"), `${JSON.stringify({ name: "@arnilo/prism", version: "1.0.0", files: ["src"] })}\n`);
+      writeFileSync(
+        join(root, "packages", "extensions", "package.json"),
+        `${JSON.stringify({ name: "@arnilo/prism-extensions", version: "1.0.0" })}\n`,
+      );
+      writeFileSync(
+        join(root, "scripts", "bundles.json"),
+        `${JSON.stringify({
+          bundles: [{ name: "@arnilo/prism-extensions", dir: "packages/extensions", line: "independent", subpaths: [] }],
+        })}\n`,
+      );
+      const kernelPkg = { path: ".", manifest: JSON.parse(readFileSync(join(root, "package.json"), "utf8")) };
+      const extPkg = {
+        path: "packages/extensions",
+        manifest: JSON.parse(readFileSync(join(root, "packages", "extensions", "package.json"), "utf8")),
+      };
+      const release = {
+        root,
+        packages: [kernelPkg, extPkg],
+        byName: new Map([
+          [kernelPkg.manifest.name, kernelPkg],
+          [extPkg.manifest.name, extPkg],
+        ]),
+        validate: () => {},
+        validateIndependent: () => {},
+      };
+      const looseKernel = {
+        packedBytes: { ceiling: 1e9 },
+        unpackedBytes: { ceiling: 1e9 },
+        fileCount: { ceiling: 1e6 },
+        rootExports: { ceiling: 1e6 },
+        sourceLines: { ceiling: 1e6 },
+      };
+      const looseBundles = {
+        extensions: {
+          packedBytes: { baseline: 1e9, tolerance: 0.05 },
+          unpackedBytes: { baseline: 1e9, tolerance: 0.05 },
+        },
+      };
+      // Positive control: within every enforced bound passes.
+      assert.ok(runGates({ release, version: "1.0.0", kernelBudget: looseKernel, bundleBudgets: looseBundles }));
+      // Every one of the five kernel bounds fails closed when exceeded by 1.
+      for (const metric of ["packedBytes", "unpackedBytes", "fileCount", "rootExports", "sourceLines"]) {
+        assert.throws(
+          () =>
+            runGates({
+              release,
+              version: "1.0.0",
+              kernelBudget: { ...looseKernel, [metric]: { ceiling: 1 } },
+              bundleBudgets: looseBundles,
+            }),
+          new RegExp(`kernel ${metric} grew: measured \\d+ vs ceiling 1 \\(\\+\\d+\\)`),
+          `kernel ${metric} overrun must fail runGates`,
+        );
+      }
+      // Both bundle tarball bounds fail closed when exceeded past baseline * (1 + tolerance).
+      for (const field of ["packedBytes", "unpackedBytes"]) {
+        assert.throws(
+          () =>
+            runGates({
+              release,
+              version: "1.0.0",
+              kernelBudget: looseKernel,
+              bundleBudgets: {
+                extensions: {
+                  ...looseBundles.extensions,
+                  [field]: { baseline: 1, tolerance: 0.05 },
+                },
+              },
+            }),
+          new RegExp(`tarball: @arnilo/prism-extensions: ${field} \\d+ exceeds bundle budget`),
+          `bundle ${field} overrun must fail runGates`,
+        );
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("release_gate_reaches_the_kernel_budget_and_constraint_tests", () => {
     assert.match(repoScripts()["release:gate"], /release\.mjs gate/, "release:gate must reach runGates, whose step 4 is the kernel budget");
     const kernel = JSON.parse(readFileSync(join(REPO, "scripts", "budgets.json"), "utf8")).kernel;
@@ -840,5 +938,360 @@ describe("per-bundle versioning after 0.13", () => {
       if (name === kernel || name === hosts || independent.has(name) || experimental.has(name)) continue;
       assert.fail(`${name} has no versioning decision: list it in scripts/independent-packages.json or keep it on the kernel line`);
     }
+  });
+});
+
+// Plan 260.2 Task 9 (owner decision, Task 1): a package whose only change since the baseline tag is
+// its own CHANGELOG.md (the release closure's dated sections) is unchanged and needs no bump.
+describe("changelog-only package diffs", () => {
+  it("changelog_only_diff_is_unchanged", () => {
+    const { dir } = lockstepFixture();
+    const git = (...args) => {
+      const result = spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+      assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
+    };
+    try {
+      writeFileSync(join(dir, "packages/core/CHANGELOG.md"), "# Changelog\n");
+      git("init", "-q");
+      git("add", "-A");
+      git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "base");
+      git("tag", "v0.5.7");
+      writeFileSync(join(dir, "packages/core/CHANGELOG.md"), "# Changelog\n\n## [0.5.7] - 2026-12-20\n");
+      // The root package spans the whole tree, so it changes and is bumped; that is not under test.
+      const rootManifest = join(dir, "package.json");
+      writeFileSync(rootManifest, readFileSync(rootManifest, "utf8").replace('"version": "0.5.7"', '"version": "0.5.8"'));
+      const names = (release) => changedPackages(release, { baseline: "v0.5.7" }).map((pkg) => pkg.manifest.name);
+      assert.deepEqual(names(loadRelease(dir)), ["@arnilo/prism"]);
+      assert.doesNotThrow(() => validateReleaseIndependent(loadRelease(dir), { baseline: "v0.5.7" }));
+      writeFileSync(join(dir, "packages/core/index.js"), "export {};\n");
+      git("add", "-A"); // git diff sees tracked files only; a release runs on a committed tree
+      assert.deepEqual(names(loadRelease(dir)).sort(), ["@arnilo/prism", "@arnilo/prism-sample"]);
+      assert.throws(
+        () => validateReleaseIndependent(loadRelease(dir), { baseline: "v0.5.7" }),
+        /@arnilo\/prism-sample changed since v0\.5\.7 .*bump required/,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // Plan 260.2 Task 10 (owner decision, 2026-12-21): `__tests__/` files are not packed either, so a
+  // package whose changes are only its changelog and tests is unchanged too.
+  it("tests_only_diff_is_unchanged", () => {
+    const { dir } = lockstepFixture();
+    const git = (...args) => {
+      const result = spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+      assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
+    };
+    try {
+      mkdirSync(join(dir, "packages/core/src/__tests__"), { recursive: true });
+      writeFileSync(join(dir, "packages/core/src/__tests__/a.test.js"), "// base\n");
+      git("init", "-q");
+      git("add", "-A");
+      git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "base");
+      git("tag", "v0.5.7");
+      writeFileSync(join(dir, "packages/core/src/__tests__/a.test.js"), "// fixed\n");
+      writeFileSync(join(dir, "packages/core/CHANGELOG.md"), "# Changelog\n");
+      git("add", "-A");
+      const rootManifest = join(dir, "package.json");
+      writeFileSync(rootManifest, readFileSync(rootManifest, "utf8").replace('"version": "0.5.7"', '"version": "0.5.8"'));
+      const names = (release) => changedPackages(release, { baseline: "v0.5.7" }).map((pkg) => pkg.manifest.name);
+      assert.deepEqual(names(loadRelease(dir)), ["@arnilo/prism"]);
+      assert.doesNotThrow(() => validateReleaseIndependent(loadRelease(dir), { baseline: "v0.5.7" }));
+      writeFileSync(join(dir, "packages/core/src/__tests__.js"), "export {};\n");
+      git("add", "-A"); // a shipped file whose name only starts like a test directory still counts
+      assert.deepEqual(names(loadRelease(dir)).sort(), ["@arnilo/prism", "@arnilo/prism-sample"]);
+      assert.throws(
+        () => validateReleaseIndependent(loadRelease(dir), { baseline: "v0.5.7" }),
+        /@arnilo\/prism-sample changed since v0\.5\.7 .*bump required/,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+// Versioning and publish machinery on tmp fixtures: injected git/baseline seams, a fake registry, no network.
+// From the retired phase30-release gate, which 0.16.0 repaired: the only cover of a resumed or mismatched publish.
+function writeGraph(dir, pkgs) {
+  const byPath = {};
+  // Independent-line membership lives in release tooling data (scripts/independent-packages.json),
+  // not in a manifest field, exactly as the real repository does it.
+  const independent = new Set();
+  for (const p of pkgs) {
+    const manifest = {
+      name: p.name,
+      version: p.version,
+      publishConfig: { access: "public" },
+      ...(p.deps ? { dependencies: p.deps } : {}),
+    };
+    if (p.independent) independent.add(p.name);
+    const rel = p.path === "." ? "package.json" : `${p.path}/package.json`;
+    mkdirSync(join(dir, p.path), { recursive: true });
+    writeFileSync(join(dir, rel), `${JSON.stringify(manifest, null, 2)}\n`);
+    byPath[p.path === "." ? "" : p.path] = manifest;
+  }
+  // Bun lockfile shape (scripts/bun-lock.mjs): the root entry (`""`) carries no version.
+  const workspaces = {};
+  for (const [path, manifest] of Object.entries(byPath)) {
+    workspaces[path] = path === "" ? { name: manifest.name } : { name: manifest.name, version: manifest.version };
+  }
+  const lock = { lockfileVersion: 1, workspaces };
+  writeFileSync(join(dir, "bun.lock"), `${JSON.stringify(lock, null, 2)}\n`);
+  mkdirSync(join(dir, "scripts"), { recursive: true });
+  writeFileSync(join(dir, "scripts", "independent-packages.json"), `${JSON.stringify({ packages: [...independent] })}\n`);
+  return loadRelease(dir);
+}
+
+const CORE = "@arnilo/prism-core";
+const CODING = "@arnilo/prism-coding-agent";
+const ROOT = "@arnilo/prism";
+
+function three(dir, { coreV, codingV, rootV, coreRange = "^0.3.0", codingRange = "^0.3.0" }) {
+  return writeGraph(dir, [
+    { path: "packages/core", name: CORE, version: coreV },
+    { path: "packages/coding-agent", name: CODING, version: codingV, deps: { [CORE]: coreRange } },
+    { path: ".", name: ROOT, version: rootV, deps: { [CORE]: coreRange, [CODING]: codingRange } },
+  ]);
+}
+
+// Injectables: per-package changed flag + baseline version. No git required.
+function seams(changedSet, baseline) {
+  const gitDiff = (_root, _tag, path) => changedSet.has(path);
+  const baselineVersion = () => baseline;
+  return { gitDiff, baselineVersion, baseline: "v0.3.0" };
+}
+
+describe("release machinery: semver helpers", () => {
+  it("satisfiesInternalRange: exact, caret, tilde on 0.x", () => {
+    assert.ok(satisfiesInternalRange("^0.3.0", "0.3.0"));
+    assert.ok(satisfiesInternalRange("^0.3.0", "0.3.9"));
+    assert.ok(!satisfiesInternalRange("^0.3.0", "0.4.0"));
+    assert.ok(!satisfiesInternalRange("^0.3.0", "0.2.9"));
+    assert.ok(satisfiesInternalRange("~0.3.5", "0.3.9"));
+    assert.ok(!satisfiesInternalRange("~0.3.5", "0.4.0"));
+    assert.ok(satisfiesInternalRange("0.3.0", "0.3.0"));
+    assert.ok(!satisfiesInternalRange("0.3.0", "0.3.1"));
+    assert.ok(!satisfiesInternalRange("0.2.9", "0.3.0"), "exact 0.2.9 must not satisfy 0.3.0");
+  });
+
+  it("incrementVersion: patch/minor/major", () => {
+    assert.equal(incrementVersion("0.3.0", "patch"), "0.3.1");
+    assert.equal(incrementVersion("0.3.9", "minor"), "0.4.0");
+    assert.equal(incrementVersion("0.3.0", "major"), "1.0.0");
+    assert.throws(() => incrementVersion("not-a-version", "patch"));
+    assert.throws(() => incrementVersion("0.3.0", "bogus"));
+  });
+});
+
+describe("release machinery: explicit lockstep mode", () => {
+  it("all-at-0.2.9 validates; mixed fails lockstep", () => {
+    const dir = mkdtempSync(join(tmpdir(), "prism-rel-"));
+    const release = three(dir, { coreV: "0.2.9", codingV: "0.2.9", rootV: "0.2.9", coreRange: "0.2.9", codingRange: "0.2.9" });
+    const order = validateRelease(release, "0.2.9");
+    assert.deepEqual(order.map((p) => p.manifest.name).sort(), [CODING, CORE, ROOT].sort());
+    const mixed = three(mkdtempSync(join(tmpdir(), "prism-rel-")), {
+      coreV: "0.2.9",
+      codingV: "0.3.0",
+      rootV: "0.2.9",
+      coreRange: "0.2.9",
+      codingRange: "0.2.9",
+    });
+    assert.throws(() => validateRelease(mixed, "0.2.9"), /version is 0\.3\.0, expected 0\.2\.9/);
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("release machinery: independent version lines (plan 140)", () => {
+  it("a lockstep cut validates and orders without the independent-line package", () => {
+    const dir = mkdtempSync(join(tmpdir(), "prism-rel-"));
+    const release = writeGraph(dir, [
+      { path: "packages/core", name: CORE, version: "0.3.1" },
+      // The app owns its own line: 0.4.0 here, and it is not a 0.3.x participant.
+      { path: "packages/app", name: "@arnilo/prism-app", version: "0.4.0", independent: true, deps: { [CORE]: "^0.3.0" } },
+      { path: ".", name: ROOT, version: "0.3.1", deps: { [CORE]: "^0.3.1", "@arnilo/prism-app": "^0.4.0" } },
+    ]);
+    const order = validateRelease(release, "0.3.1").map((pkg) => pkg.manifest.name);
+    assert.ok(!order.includes("@arnilo/prism-app"), "an independent package never ships with a lockstep cut");
+    assert.deepEqual(order.slice(-1), [ROOT], "the root still publishes last");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("a lockstep cut still fails on a real lockstep drift", () => {
+    const dir = mkdtempSync(join(tmpdir(), "prism-rel-"));
+    const release = writeGraph(dir, [
+      { path: "packages/core", name: CORE, version: "0.3.0" },
+      { path: "packages/app", name: "@arnilo/prism-app", version: "0.4.0", independent: true },
+      { path: ".", name: ROOT, version: "0.3.0", deps: { [CORE]: "^0.3.0" } },
+    ]);
+    assert.throws(() => validateRelease(release, "0.3.1"), /expected 0\.3\.1/);
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("release machinery: independent validate", () => {
+  it("mixed versions with ^0.3.0 peers validate when changed package bumped", () => {
+    const dir = mkdtempSync(join(tmpdir(), "prism-rel-"));
+    const release = three(dir, { coreV: "0.3.0", codingV: "0.3.1", rootV: "0.3.0" });
+    // coding-agent changed (0.3.1 is a bump from baseline 0.3.0); core + root unchanged at 0.3.0.
+    const order = validateReleaseIndependent(release, seams(new Set(["packages/coding-agent"]), "0.3.0"));
+    assert.deepEqual(order.map((p) => p.manifest.name).sort(), [CODING, CORE, ROOT].sort());
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("unsatisfied peer range (^0.3.0 vs core 0.4.0) fails", () => {
+    const dir = mkdtempSync(join(tmpdir(), "prism-rel-"));
+    const release = three(dir, { coreV: "0.4.0", codingV: "0.3.1", rootV: "0.3.0" });
+    // core + coding changed (valid bumps from 0.3.0 baseline); ranges still fail vs core 0.4.0.
+    assert.throws(
+      () => validateReleaseIndependent(release, seams(new Set(["packages/core", "packages/coding-agent"]), "0.3.0")),
+      /does not satisfy/,
+    );
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("changed package without a bump fails", () => {
+    const dir = mkdtempSync(join(tmpdir(), "prism-rel-"));
+    const release = three(dir, { coreV: "0.3.0", codingV: "0.3.0", rootV: "0.3.0" });
+    // coding-agent changed but version still 0.3.0 == baseline.
+    assert.throws(
+      () => validateReleaseIndependent(release, seams(new Set(["packages/coding-agent"]), "0.3.0")),
+      /changed since.*but version is still 0\.3\.0 \(bump required\)/,
+    );
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("unchanged package with a new version fails", () => {
+    const dir = mkdtempSync(join(tmpdir(), "prism-rel-"));
+    const release = three(dir, { coreV: "0.3.0", codingV: "0.3.1", rootV: "0.3.0" });
+    // coding-agent unchanged but version 0.3.1 != baseline 0.3.0.
+    assert.throws(
+      () => validateReleaseIndependent(release, seams(new Set(), "0.3.0")),
+      /unchanged since.*but version is 0\.3\.1 \(was 0\.3\.0\)/,
+    );
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("release machinery: independent publish", () => {
+  function fakeRegistry(published) {
+    // published: Map<`${name}@${version}`, manifest | undefined>
+    return async (url) => {
+      const m = url.match(/\/([^/]+)\/([^/]+)$/);
+      const name = decodeURIComponent(m[1]);
+      const version = decodeURIComponent(m[2]);
+      const key = `${name}@${version}`;
+      const entry = published.get(key);
+      if (!entry) return { status: 404 };
+      return { status: 200, ok: true, json: async () => entry };
+    };
+  }
+
+  it("publishes unpublished only; resume skips same manifest; different fields throw", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "prism-rel-"));
+    const release = three(dir, { coreV: "0.3.0", codingV: "0.3.1", rootV: "0.3.0" });
+    const opts = seams(new Set(["packages/coding-agent"]), "0.3.0"); // only coding-agent changed and bumped
+
+    const published = new Map();
+    const publishedNames = [];
+    const report = await runRelease({
+      release,
+      independent: true,
+      independentOptions: opts,
+      mode: "publish",
+      dryRun: true,
+      fetcher: fakeRegistry(published),
+      publisher: (pkg) => {
+        publishedNames.push(pkg.manifest.name);
+        published.set(`${pkg.manifest.name}@${pkg.manifest.version}`, {
+          name: pkg.manifest.name,
+          version: pkg.manifest.version,
+          dependencies: pkg.manifest.dependencies,
+        });
+      },
+    });
+    assert.deepEqual(publishedNames, [CODING]);
+    assert.deepEqual(
+      report.packages.map((p) => p.name),
+      [CODING],
+    );
+    assert.equal(
+      report.packages.every((p) => p.status === "dry-run" || p.status === "published"),
+      true,
+    );
+
+    // Resume: every package already published with same fields -> all skipped, nothing republished.
+    publishedNames.length = 0;
+    const resume = await runRelease({
+      release,
+      independent: true,
+      independentOptions: opts,
+      mode: "publish",
+      resume: true,
+      dryRun: true,
+      fetcher: fakeRegistry(published),
+      publisher: (pkg) => {
+        publishedNames.push(pkg.manifest.name);
+      },
+    });
+    assert.equal(publishedNames.length, 0, "resume must not republish same-manifest packages");
+    const codingStatus = resume.packages.find((p) => p.name === CODING).status;
+    assert.equal(codingStatus, "skipped", "resume must skip already-published same-manifest package");
+
+    // Different release fields -> throw (cannot republish with different deps).
+    const tampered = new Map(published);
+    tampered.set(`${CODING}@0.3.1`, { name: CODING, version: "0.3.1", dependencies: { [CORE]: "^0.2.9" } });
+    await assert.rejects(
+      () =>
+        runRelease({
+          release,
+          independent: true,
+          independentOptions: opts,
+          mode: "publish",
+          resume: true,
+          dryRun: true,
+          fetcher: fakeRegistry(tampered),
+          publisher: () => {},
+        }),
+      /already exists on the registry/,
+    );
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("release machinery: independent default", () => {
+  it("defaults check/publish/gate to independent and requires explicit lockstep", () => {
+    assert.equal(parseArgs(["check"]).independent, true);
+    assert.equal(parseArgs(["publish"]).independent, true);
+    assert.equal(parseArgs(["gate"]).independent, true);
+    assert.equal(parseArgs(["check", "--lockstep", "--version", "0.3.0"]).independent, undefined);
+    assert.throws(() => parseArgs(["check", "--version", "0.3.0"]), /--independent and --version are mutually exclusive/);
+    assert.throws(() => parseArgs(["check", "--lockstep"]), /--lockstep requires --version/);
+  });
+
+  it("accepts caret ranges in explicit lockstep validation", () => {
+    const dir = mkdtempSync(join(tmpdir(), "prism-rel-"));
+    three(dir, { coreV: "0.3.0", codingV: "0.3.0", rootV: "0.3.0" });
+    const manifest = JSON.parse(readFileSync(join(dir, "packages/coding-agent/package.json"), "utf8"));
+    manifest.dependencies[CORE] = "^0.3.0";
+    writeFileSync(join(dir, "packages/coding-agent/package.json"), JSON.stringify(manifest));
+    assert.doesNotThrow(() => validateRelease(loadRelease(dir), "0.3.0"));
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("release machinery: single-package bump", () => {
+  it("bumpPackage increments only the named manifest", () => {
+    const dir = mkdtempSync(join(tmpdir(), "prism-rel-"));
+    const release = three(dir, { coreV: "0.3.0", codingV: "0.3.0", rootV: "0.3.0" });
+    const result = bumpPackage(release, CODING, "patch");
+    assert.equal(result.from, "0.3.0");
+    assert.equal(result.to, "0.3.1");
+    const coding = JSON.parse(readFileSync(join(dir, "packages/coding-agent/package.json"), "utf8"));
+    const core = JSON.parse(readFileSync(join(dir, "packages/core/package.json"), "utf8"));
+    assert.equal(coding.version, "0.3.1");
+    assert.equal(core.version, "0.3.0", "untouched manifest must not change");
+    assert.throws(() => bumpPackage(release, "@arnilo/nope", "patch"), /unknown package/);
+    rmSync(dir, { recursive: true, force: true });
   });
 });

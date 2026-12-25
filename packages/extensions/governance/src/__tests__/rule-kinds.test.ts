@@ -48,7 +48,7 @@ function providerPackageFor(provider: ModelProvider) {
   return definePackage({
     name: "@test/governance-rule-kinds-provider",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.providers.register(provider);
     },

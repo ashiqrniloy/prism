@@ -57,7 +57,7 @@ async function runShell(config: GovernanceConfig, ui?: HostUi) {
       definePackage({
         name: "@test/shell-host",
         version: "0.0.0",
-        requires: { api: 2 },
+        requires: { api: 3 },
         setup(prism) {
           prism.providers.register(provider);
           ledger = prism.services.consume<{ store: PolicyDecisionStore }>("governance.audit");

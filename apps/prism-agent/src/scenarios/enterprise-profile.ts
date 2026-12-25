@@ -58,7 +58,7 @@ function fixtureToolsPackage(): PackageInstance {
   return definePackage({
     name: TOOLS_PACKAGE,
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.tools.register({
         name: ENTERPRISE_RESTRICTED_TOOL,
@@ -91,7 +91,7 @@ function auditCapturePackage(onService: (service: { readonly store: PolicyDecisi
   return definePackage({
     name: CAPTURE_PACKAGE,
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       const audit = prism.services.consume<{ readonly store: PolicyDecisionStore }>("governance.audit");
       if (audit !== undefined) onService(audit);

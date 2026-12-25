@@ -256,7 +256,7 @@ export function createObservabilityDefinition(load: OpenTelemetryApiLoader = loa
     version: manifest.version,
     description:
       "OpenTelemetry spans and metrics over the agent event catalog. Exports nothing itself unless export is set: the host registers the SDK.",
-    requires: { api: 2 },
+    requires: { api: 3 },
     capabilities: ["credentials", "session-state"],
     capabilitiesFor: (config): Capability[] => [
       ...(config.export ? (["credentials"] as const) : []),

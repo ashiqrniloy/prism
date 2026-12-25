@@ -126,7 +126,7 @@ export async function harness(place: Workplace, options: HarnessOptions = {}) {
   const host = definePackage({
     name: "test-host-services",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup: (prism) => {
       for (const [name, service] of Object.entries(options.services ?? { "work.recipients": CORP_ONLY }))
         prism.services.provide(name, service);

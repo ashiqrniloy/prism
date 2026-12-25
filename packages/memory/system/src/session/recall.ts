@@ -1,6 +1,6 @@
 import type { SessionEntry } from "@arnilo/prism";
 import { redactSecrets } from "@arnilo/prism";
-import { lexicalCoverage, analyzeLexical, truncateWorkerText } from "@arnilo/prism-memory-system/core";
+import { analyzeLexical, lexicalCoverage, truncateWorkerText } from "@arnilo/prism-memory-system/core";
 import { entriesById, isEligibleObservationSourceEntry } from "./coverage-helpers.js";
 import { foldObservationalMemoryLedger, type ObservationalMemoryLedger } from "./ledger.js";
 import {
@@ -64,7 +64,23 @@ export interface RecallMemoryOptions {
   readonly ledger?: ObservationalMemoryLedger;
   /** Bytes the answer's text may take; source evidence past it names the `memory.recall { entry, offset }` to read on. Default 16_384. */
   readonly pageBytes?: number;
+  /** Originals off this branch: linked-session entries and recorded events (plan 260.2 Task 6). */
+  readonly originals?: RecallSourceOriginals;
 }
+
+/**
+ * Originals a record with a `source` cites (plan 260.2 Task 6): linked-session entries read through the host's reader,
+ * and recorded events as in-memory entries built from the ledger. Built from ledger records only, never from the caller.
+ */
+export interface RecallSourceOriginals {
+  /** By id: the linked entries read for this call, and the session's recorded events. */
+  readonly entries: ReadonlyMap<string, SessionEntry>;
+  /** Linked entry ids whose original could not be read (no reader, or the read failed), with the source's label. */
+  readonly unavailable: ReadonlyMap<string, string>;
+}
+
+/** The text an original that could not be read shows in place of "not found". */
+export const linkedUnavailable = (label: string): string => `in linked session "${label}", unavailable`;
 
 /** `memory.recall { entry, offset, limit }`: one page of one original entry (plan 218.3 Task 4). */
 export interface RecallEntryPageRequest {
@@ -132,6 +148,17 @@ export function recallObservationalMemory(
     }
     const state: RecallRecordState = dropped.has(id) ? "dropped" : "active";
     const stateReason = state === "dropped" ? (ledger.dropReasons?.[id] ?? "dropped") : undefined;
+    if (observation.source)
+      return recallSourceObservation(
+        id,
+        observation,
+        state,
+        stateReason,
+        secrets,
+        options?.detail === "full",
+        pageBytes,
+        options?.originals,
+      );
     return recallObservation(id, observation, entryById, state, stateReason, secrets, options?.detail === "full", pageBytes);
   }
 
@@ -265,8 +292,11 @@ export function recallObservationalMemoryQuery(
   return result;
 }
 
-/** The query scorer of `memory.recall { query }`: the share of the query's terms a description holds. */
-function recordCoverage(queryTerms: ReadonlySet<string>, description: string): number {
+/**
+ * The query scorer of `memory.recall { query }`: the share of the query's terms a description holds. `memory:session:view`
+ * ranks with it too (plan 260.2 Task 7).
+ */
+export function recordCoverage(queryTerms: ReadonlySet<string>, description: string): number {
   return lexicalCoverage(queryTerms, analyzeLexical(description));
 }
 
@@ -361,7 +391,7 @@ export function recallObservationalMemoryEntryPage(
   entries: readonly SessionEntry[],
   request: RecallEntryPageRequest,
   secrets: readonly (string | undefined)[] = [],
-  options?: { readonly pageBytes?: number },
+  options?: { readonly pageBytes?: number; readonly originals?: RecallSourceOriginals },
 ): RecallEntryPageResult {
   const requested = typeof request.entry === "string" ? request.entry.trim() : "";
   const offset = request.offset ?? 0;
@@ -379,9 +409,14 @@ export function recallObservationalMemoryEntryPage(
       text: `Entry page limit must be a safe integer from ${MIN_RECALL_PAGE_BYTES} to ${pageBytes} bytes.`,
     };
   }
-  const entry = entriesById(entries).get(requested);
+  const own = entriesById(entries).get(requested);
+  // Off the branch: a linked entry or a recorded event a ledger record cites (plan 260.2 Task 6).
+  const entry = own ?? options?.originals?.entries.get(requested);
+  const unavailable = options?.originals?.unavailable.get(requested);
+  if (!entry && unavailable !== undefined)
+    return { ...empty, found: false, reason: "entry_not_found", text: `Entry ${requested} ${linkedUnavailable(unavailable)}.` };
   if (!entry) return { ...empty, found: false, reason: "entry_not_found", text: `Entry ${requested} was not found on the current branch.` };
-  if (!isEligibleObservationSourceEntry(entry)) {
+  if (own && !isEligibleObservationSourceEntry(own)) {
     return {
       ...empty,
       found: false,
@@ -456,6 +491,53 @@ function recallObservation(
     missingSourceEntryIds,
     dropped: state === "dropped",
     text: full ? withEvidence(head, sourceEntries, secrets, pageBytes) : redactSecrets(head, secrets),
+  };
+}
+
+/** A record from a linked session or a recorded event: its sources live off this branch (plan 260.2 Task 6). */
+function recallSourceObservation(
+  id: string,
+  observation: MemoryObservation,
+  state: RecallRecordState,
+  stateReason: string | undefined,
+  secrets: readonly (string | undefined)[],
+  full: boolean,
+  pageBytes: number,
+  originals: RecallSourceOriginals | undefined,
+): MemoryRecallResult {
+  const source = observation.source;
+  const label = source?.label ?? "";
+  const where = source?.kind === "event" ? `recorded event "${label}"` : `linked session "${label}"`;
+  const ids = observation.sourceEntryIds;
+  const sourceEntries = ids.flatMap((sourceId) => originals?.entries.get(sourceId) ?? []);
+  const unavailable = ids.filter((sourceId) => originals?.unavailable.has(sourceId) === true);
+  // A summary reads no linked original, so only `full` knows which ones are missing.
+  const missing = full ? ids.filter((sourceId) => !originals?.entries.has(sourceId) && !originals?.unavailable.has(sourceId)) : [];
+  const count = observation.count ?? 1;
+  const stateLabel = state === "dropped" ? ` (dropped${stateReason && stateReason !== "dropped" ? `: ${stateReason}` : ""})` : "";
+  const head = [
+    `Observation [${id}]${stateLabel}: ${observation.kind}${count > 1 ? ` ×${count}` : ""}: [${label}] ${observation.description}`,
+    `time: ${observation.observedAt ?? observation.timestamp}${count > 1 && observation.lastAt ? `; last seen ${observation.lastAt}` : ""}${observation.referencedAt ? `; refers to ${observation.referencedAt}` : ""}`,
+    `sources (${where}): ${ids.join(", ") || "none"}${unavailable.length ? `; ${linkedUnavailable(label)}: ${unavailable.join(", ")}` : ""}${missing.length ? `; not found: ${missing.join(", ")}` : ""}`,
+  ].join("\n");
+  let text = redactSecrets(head, secrets);
+  if (full) {
+    const top = redactSecrets(`${head}\n\nSource evidence:`, secrets);
+    const room = Math.max(MIN_RECALL_PAGE_BYTES, pageBytes - Buffer.byteLength(top, "utf8") - 1);
+    const evidence = boundedOriginals(sourceEntries, secrets, room) || (unavailable.length ? linkedUnavailable(label) : "none");
+    text = `${top}\n${evidence}`;
+  }
+  return {
+    found: true,
+    id,
+    kind: "observation",
+    observation,
+    state,
+    ...(stateReason === undefined ? {} : { stateReason }),
+    ...(full ? { sourceEntries } : {}),
+    missingSourceEntryIds: [...unavailable, ...missing],
+    dropped: state === "dropped",
+    text,
   };
 }
 

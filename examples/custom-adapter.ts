@@ -110,7 +110,7 @@ function workspaceProbe(adapter: string): {
   const instance = definePackage({
     name: "custom-adapter-workspace-probe",
     version: "1.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup: ({ services }) => {
       service = services.consume<WorkspaceService>("workspace");
       inspector = services.consume<{ inspect(): ProcessDriverInspection }>(`driver-process:${adapter}`);
@@ -180,6 +180,10 @@ export async function demo(): Promise<Record<string, unknown>> {
           profile: "custom",
           profilesRoot,
           principal: "u1",
+          // Raise both caps together for coding agents that emit large command-output frames.
+          // `maxBufferedFrameBytes` bounds aggregate queued frames while an opening reply or stdin drain is awaited.
+          maxLineBytes: 16_777_216,
+          maxBufferedFrameBytes: 16_777_216,
           systemPrompt: { replace: "You are the custom agent." },
           prismTools: ["edit"],
           skills: ["review-notes"],

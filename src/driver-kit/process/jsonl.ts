@@ -14,9 +14,15 @@ export interface ReadJsonlOptions {
   readonly maxLines?: number;
   /** Applied to the raw text of an invalid line before it is reported. */
   readonly redact?: (text: string) => string;
+  /**
+   * Formats the `jsonl_line_too_long` error message in `"fail"` mode from a bounded prefix of the oversized line.
+   * Defaults to `a line exceeded <maxLineBytes> bytes`. Callers must never include raw payload or secrets.
+   */
+  readonly formatOversizeError?: (prefix: string) => string;
 }
 
 const RAW_PREVIEW_CHARS = 256;
+const OVERSIZE_PREFIX_CHARS = 512;
 
 /**
  * Parses a byte or string stream as JSONL. Holds at most one line plus the current chunk. A malformed
@@ -30,8 +36,15 @@ export async function* readJsonl(
   let pending = "";
   let pendingBytes = 0;
   let lines = 0;
-  const tooLong = (): never => {
-    throw new DriverError("jsonl_line_too_long", `a line exceeded ${options.maxLineBytes} bytes`);
+  const boundedPrefix = (head: string, extra: string): string => {
+    if (head.length >= OVERSIZE_PREFIX_CHARS) return head.slice(0, OVERSIZE_PREFIX_CHARS);
+    return (head + extra.slice(0, OVERSIZE_PREFIX_CHARS - head.length)).slice(0, OVERSIZE_PREFIX_CHARS);
+  };
+  const tooLong = (prefix: string): never => {
+    const message = options.formatOversizeError
+      ? options.formatOversizeError(prefix.slice(0, OVERSIZE_PREFIX_CHARS))
+      : `a line exceeded ${options.maxLineBytes} bytes`;
+    throw new DriverError("jsonl_line_too_long", message);
   };
   const parse = (line: string): JsonlItem | undefined => {
     const text = line.endsWith("\r") ? line.slice(0, -1) : line;
@@ -51,8 +64,8 @@ export async function* readJsonl(
   };
   const emit = (line: string): JsonlItem | undefined => count(parse(line));
   const skip = options.oversize === "skip";
-  const over = (): JsonlItem => {
-    if (!skip) tooLong();
+  const over = (prefix = ""): JsonlItem => {
+    if (!skip) tooLong(prefix);
     return count({ kind: "invalid", raw: `<line over ${options.maxLineBytes} bytes>` });
   };
   // In skip mode, true while the rest of an oversize line is being discarded.
@@ -72,9 +85,10 @@ export async function* readJsonl(
       }
       // Size is checked before the line is built, so an oversize line is never concatenated.
       if (pendingBytes + Buffer.byteLength(segment) > options.maxLineBytes) {
+        const prefix = skip ? "" : boundedPrefix(pending, segment);
         pending = "";
         pendingBytes = 0;
-        yield over();
+        yield over(prefix);
         continue;
       }
       const line = pending + segment;
@@ -87,7 +101,7 @@ export async function* readJsonl(
     const rest = text.slice(start);
     pendingBytes += Buffer.byteLength(rest);
     if (pendingBytes > options.maxLineBytes) {
-      if (!skip) tooLong();
+      if (!skip) tooLong(boundedPrefix(pending, rest));
       skipping = true;
       pending = "";
       pendingBytes = 0;
@@ -101,11 +115,11 @@ export async function* readJsonl(
     return;
   }
   const tail = pending + flushed;
+  if (Buffer.byteLength(tail) > options.maxLineBytes) {
+    yield over(tail.slice(0, OVERSIZE_PREFIX_CHARS));
+    return;
+  }
   if (tail.trim() !== "") {
-    if (Buffer.byteLength(tail) > options.maxLineBytes) {
-      yield over();
-      return;
-    }
     const item = emit(tail);
     if (item) yield item;
   }

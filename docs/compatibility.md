@@ -8,8 +8,8 @@ hosts, packages, and stores follow so that code written today keeps working agai
 
 **Versioning.** Before 1.0.0, Prism follows semver for 0.x. A `0.Y.0` release may break a stable surface and
 ships a migration note ([migration.md](migration.md)); a `0.Y.Z` patch release only adds or fixes, so a host or
-package that works on 0.14.0 works on every 0.14.x. Every first-party package peers the kernel's minor (`^0.14.0`)
-and declares the kernel API level it was written against (`requires: { api: 2 }`). The kernel exports that level
+package that works on 0.14.0 works on every 0.14.x. Every first-party package peers the kernel's minor (`^0.16.0` for this candidate)
+and declares the kernel API level it was written against (`requires: { api: 3 }`). The kernel exports that level
 as `KERNEL_API_LEVEL`, and a breaking `0.Y.0` raises it, so a package written for an older level fails to load
 with `kernel_api` instead of breaking at an import. Each bundle still has its own version line; a breaking kernel
 release moves every bundle to the new minor.
@@ -77,7 +77,7 @@ The unions the kernel only produces are listed in `PRODUCER_ONLY_TYPES` in `scri
 
 **Package rules.**
 
-- Declare `requires: { api: 2 }`. Add `requires.prism` only when the package needs a fix from a specific release.
+- Declare `requires: { api: 3 }`. Add `requires.prism` only when the package needs a fix from a specific release.
 - Never `switch` exhaustively on a producer-only union (`AgentEvent["type"]`, `AgentFinishReason`,
   `HostUiRequest["kind"]`, `SessionEntryKind`) without a `default` branch.
 - Treat a `HostUi` answer of `unavailable` as a deny and fail closed.

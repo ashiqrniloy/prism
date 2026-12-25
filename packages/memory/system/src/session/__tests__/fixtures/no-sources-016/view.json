@@ -1,0 +1,4 @@
+{
+  "observations": 3,
+  "text": "# Session Memory\nUse these source-backed memories when relevant and cite the ids you rely on as [id].\n\n## Observations\n### 2026-12-01\n- [<mem#1>] 10:00 (medium) result ×10: Recall exchange\n- [<mem#3>] 10:00 (medium) result ×3: Build passed with 35 tests\n- [<mem#5>] 10:00 (medium) result: Deploy of release 7 passed\n\n## Current task\n- [<mem#6>] Goal: Ship release 7\nNext steps:\n- Deploy release 7"
+}

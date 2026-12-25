@@ -13,13 +13,15 @@ import {
   type ProviderRequest,
   type SessionContext,
 } from "@arnilo/prism";
+import { createHashEmbedder, createMemoryVectorStore, type Embedder, type RagAccessConstraint } from "@arnilo/prism-memory-system/core";
 import {
-  createHashEmbedder,
-  createMemoryVectorStore,
-  type Embedder,
-  type RagAccessConstraint,
-} from "@arnilo/prism-memory-system/core";
-import { bindManifestInstance, mockProvider, providerDone, providerTextDelta, providerToolCall, toolCallContent } from "@arnilo/prism/testing";
+  bindManifestInstance,
+  mockProvider,
+  providerDone,
+  providerTextDelta,
+  providerToolCall,
+  toolCallContent,
+} from "@arnilo/prism/testing";
 
 import ragDefinition, { chunkText, indexChunks, memoryRag, type RagConfig, type TransactionalVectorStore } from "../index.js";
 
@@ -93,13 +95,10 @@ describe("@arnilo/prism-knowledge/rag session scoping and host ACL (plan 254 Tas
     const agent = await createAgent({
       model: { provider: "mock", model: "main" },
       packages: [
-        mockProvider(
-          [
-            ...searchScript("quarterly bonus policy"),
-            ...searchScript("quarterly bonus policy"),
-          ],
-          { embeddings: provider, onRequest: (request) => requests.push(request) },
-        ),
+        mockProvider([...searchScript("quarterly bonus policy"), ...searchScript("quarterly bonus policy")], {
+          embeddings: provider,
+          onRequest: (request) => requests.push(request),
+        }),
         memoryRag(
           baseConfig({
             context: true,
@@ -147,13 +146,10 @@ describe("@arnilo/prism-knowledge/rag session scoping and host ACL (plan 254 Tas
     const agent = await createAgent({
       model: { provider: "mock", model: "main" },
       packages: [
-        mockProvider(
-          [
-            ...searchScript("handbook entry"),
-            ...searchScript("handbook entry"),
-          ],
-          { embeddings: provider, onRequest: (request) => requests.push(request) },
-        ),
+        mockProvider([...searchScript("handbook entry"), ...searchScript("handbook entry")], {
+          embeddings: provider,
+          onRequest: (request) => requests.push(request),
+        }),
         memoryRag(
           baseConfig({
             context: true,
@@ -198,13 +194,10 @@ describe("@arnilo/prism-knowledge/rag session scoping and host ACL (plan 254 Tas
       store: baseStore,
       scope,
     });
-    await baseStore.setSourceAccess(
-      { tenantId: scope.tenantId, resourceId: scope.resourceId, threadId: scope.corpusId },
-      [
-        { sourceId: "doc:eng", groupIds: ["eng"], accessVersion: 1 },
-        { sourceId: "doc:exec", principalIds: ["ceo"], accessVersion: 1 },
-      ],
-    );
+    await baseStore.setSourceAccess({ tenantId: scope.tenantId, resourceId: scope.resourceId, threadId: scope.corpusId }, [
+      { sourceId: "doc:eng", groupIds: ["eng"], accessVersion: 1 },
+      { sourceId: "doc:exec", principalIds: ["ceo"], accessVersion: 1 },
+    ]);
 
     const seenConstraints: RagAccessConstraint[] = [];
     const spiedStore: TransactionalVectorStore = {
@@ -231,10 +224,7 @@ describe("@arnilo/prism-knowledge/rag session scoping and host ACL (plan 254 Tas
       model: { provider: "mock", model: "main" },
       packages: [
         mockProvider(
-          [
-            ...searchScript("deployment checklist compensation plan"),
-            ...searchScript("deployment checklist compensation plan"),
-          ],
+          [...searchScript("deployment checklist compensation plan"), ...searchScript("deployment checklist compensation plan")],
           { embeddings: provider, onRequest: (request) => requests.push(request) },
         ),
         memoryRag(
@@ -288,21 +278,16 @@ describe("@arnilo/prism-knowledge/rag session scoping and host ACL (plan 254 Tas
       store,
       scope,
     });
-    await store.setSourceAccess(
-      { tenantId: scope.tenantId, resourceId: scope.resourceId, threadId: scope.corpusId },
-      [{ sourceId: "doc:acme", principalIds: ["alice", "mallory"], accessVersion: 1 }],
-    );
+    await store.setSourceAccess({ tenantId: scope.tenantId, resourceId: scope.resourceId, threadId: scope.corpusId }, [
+      { sourceId: "doc:acme", principalIds: ["alice", "mallory"], accessVersion: 1 },
+    ]);
 
     const requests: ProviderRequest[] = [];
     const agent = await createAgent({
       model: { provider: "mock", model: "main" },
       packages: [
         mockProvider(
-          [
-            ...searchScript("restricted runbook"),
-            ...searchScript("restricted runbook"),
-            ...searchScript("restricted runbook"),
-          ],
+          [...searchScript("restricted runbook"), ...searchScript("restricted runbook"), ...searchScript("restricted runbook")],
           { embeddings: provider, onRequest: (request) => requests.push(request) },
         ),
         memoryRag(
@@ -433,10 +418,7 @@ describe("@arnilo/prism-knowledge/rag session scoping and host ACL (plan 254 Tas
       () =>
         createAgent({
           model: { provider: "mock", model: "main" },
-          packages: [
-            mockProvider([[providerTextDelta("ok"), providerDone()]], { embeddings: provider }),
-            projectInstance,
-          ],
+          packages: [mockProvider([[providerTextDelta("ok"), providerDone()]], { embeddings: provider }), projectInstance],
         }),
       (error: unknown) => {
         assert.ok(error instanceof PackageLoadError);
@@ -457,10 +439,9 @@ describe("@arnilo/prism-knowledge/rag session scoping and host ACL (plan 254 Tas
       store,
       scope,
     });
-    await store.setSourceAccess(
-      { tenantId: scope.tenantId, resourceId: scope.resourceId, threadId: scope.corpusId },
-      [{ sourceId: "doc:cfg", principalIds: ["alice"], accessVersion: 1 }],
-    );
+    await store.setSourceAccess({ tenantId: scope.tenantId, resourceId: scope.resourceId, threadId: scope.corpusId }, [
+      { sourceId: "doc:cfg", principalIds: ["alice"], accessVersion: 1 },
+    ]);
 
     const requests: ProviderRequest[] = [];
     const agent = await createAgent({

@@ -315,7 +315,7 @@ describe("priced model.call events", () => {
     const side = definePackage<any>({
       name: "@acme/side",
       version: "1.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       capabilities: ["models"],
       setup: ({ models, tools }: any) => {
         tools.register({
@@ -470,7 +470,7 @@ describe("priced model.call events", () => {
         definePackage({
           name: "@test/side",
           version: "1.0.0",
-          requires: { api: 2 },
+          requires: { api: 3 },
           capabilities: ["models"],
           setup(prism) {
             prism.hooks.on("package.event", (event) => void (priced = event.data));
@@ -514,7 +514,7 @@ describe("priced model.call events", () => {
         definePackage({
           name: "@test/capture",
           version: "1.0.0",
-          requires: { api: 2 },
+          requires: { api: 3 },
           setup(prism) {
             prism.commands.register({ name: "capture", description: "test", run: (_args, context) => void (view = context.session) });
           },
@@ -602,7 +602,7 @@ describe("priced model.call events", () => {
         definePackage({
           name: "@test/side",
           version: "1.0.0",
-          requires: { api: 2 },
+          requires: { api: 3 },
           capabilities: ["models"],
           setup(prism) {
             prism.hooks.on("run.end", async (_event, context) => {

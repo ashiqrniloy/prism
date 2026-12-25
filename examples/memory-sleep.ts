@@ -79,7 +79,7 @@ export async function runSleepDemo(): Promise<SleepDemoReport> {
     name: "@example/memory-sleep-host",
     version: "0.0.0",
     description: "The demo's scripted provider and a listener for memory.sleep.completed.",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.providers.register(provider);
       prism.hooks.on("package.event", (event) => {

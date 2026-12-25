@@ -394,7 +394,8 @@ describe("source lifecycle and document adapters", () => {
     const web = createWebFetchDocumentLoader({
       fetcher: createNativeFetch({
         userAgent: "Prism-Web-Fetch/test",
-        request: async () => new Response("<html><body>Page not found</body></html>", { status: 404, headers: { "content-type": "text/html" } }),
+        request: async () =>
+          new Response("<html><body>Page not found</body></html>", { status: 404, headers: { "content-type": "text/html" } }),
       }),
     });
     const store = createMemoryVectorStore();

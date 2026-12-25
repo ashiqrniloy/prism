@@ -83,7 +83,7 @@ export async function demo(): Promise<Record<string, unknown>> {
       definePackage({
         name: "@prism-example/governance-quorum-host",
         version: "0.0.0",
-        requires: { api: 2 },
+        requires: { api: 3 },
         setup(prism) {
           prism.providers.register({
             id: "mock",
@@ -106,7 +106,7 @@ export async function demo(): Promise<Record<string, unknown>> {
       definePackage({
         name: "@prism-example/governance-quorum-approvals",
         version: "0.0.0",
-        requires: { api: 2 },
+        requires: { api: 3 },
         setup(prism) {
           approvals = prism.services.require<GovernanceApprovalsService>("governance.approvals");
           audit = prism.services.consume<{ store: PolicyDecisionStore }>("governance.audit");

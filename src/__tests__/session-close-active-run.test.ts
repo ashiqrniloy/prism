@@ -213,7 +213,7 @@ describe("session.close() ends the live run (plan 255 Task 4)", () => {
         definePackage<any>({
           name: "@acme/bg",
           version: "1.0.0",
-          requires: { api: 2 },
+          requires: { api: 3 },
           capabilities: ["background"] as never,
           setup(prism) {
             api = prism;
@@ -290,7 +290,7 @@ describe("session.close() ends the live run (plan 255 Task 4)", () => {
         definePackage<any>({
           name: "@acme/delegate-like",
           version: "1.0.0",
-          requires: { api: 2 },
+          requires: { api: 3 },
           capabilities: ["sessions", "background"] as never,
           setup(prism) {
             prism.commands.register({

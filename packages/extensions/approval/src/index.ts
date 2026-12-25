@@ -267,7 +267,7 @@ function createDefinition(gate: LiveGate) {
     name: PACKAGE,
     version: manifest.version,
     description: "Approval modes over tool effects and roots.",
-    requires: { api: 2 },
+    requires: { api: 3 },
     capabilities: ["host-ui"],
     config: approvalConfigSchema,
     setup(prism) {

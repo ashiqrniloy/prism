@@ -238,8 +238,9 @@ Limits to know:
 - **Bounds.** Each package tree is bounded by 20,000 files and 256 MiB. The closure is bounded by 512
   packages (`MAX_CLOSURE_PACKAGES`).
 - **Optional dependencies.** Packages recorded before optional dependencies joined the hash keep their
-  hash unless they have an installed optional dependency; those report `integrity_mismatch` once. Run
-  `prism add <name>` again to record the new hash.
+  hash unless they have an installed optional dependency or optional peer; those report `integrity_mismatch`
+  once. Follow the [upgrade guide](migration.md#package-activation-authority-and-trust) to review the install,
+  then run `prism add <name>@<reviewed-version>` again to record the new hash.
 - **One load, one hash per tree.** `loadManifest` (and `prism verify`) share one memo per call, keyed by
   the package directory: a dependency reached from several roots is hashed once. `loadManifest`
   verifies up to four roots at a time, then imports them one by one in manifest order. Nothing is cached

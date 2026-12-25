@@ -2,15 +2,6 @@
 
 ## [Unreleased]
 
-### Added
-
-- `./rag` (plan 254 Task 9): `scope.tenantFrom: "config" | "session"` (default `"config"`) scopes `rag_search` and `context.build` to `SessionContext.ownership.tenantId` (failing closed with `"no knowledge scope for this session"` when absent), and `memoryRag(config, options)` accepts code-only `RagPackageOptions` (`authorizationFor` for verified per-retrieval `RagAccessConstraint` ACL enforcement and optional `store`). Setup fails closed when `authorizationFor` is used with a store that does not declare `authorization: "acl"` and `checkSourceAccess`; missing, throwing, invalid, or cross-tenant ACL constraints deny retrieval.
-
-### Security
-
-- `./rag` (**Behavior-changing**, plan 253 Task 9): `reranker`, `sources`, `store` and `scope` are `x-prism-authority` keys, refused from a project manifest (`config_scope_denied`).
-- `./wiki` (**Behavior-changing**): the markdown store reads only its own source extracts (plan 253 Task 8). A `source.json` whose `path` is not `sources/<dir>/extract.md` for its own directory is skipped with one `warn` per load, `putSource` refuses the same shapes, and `sourceText` reads through the kernel's `resolveContainedPath`, so a linked extract outside the wiki root is not read. `createMarkdownWikiStore` gains an optional `warn` callback.
-
 ### Changed
 
 - `./wiki` (plan 277 Task 5): `url` ingest stages what `web.fetch` returns as Markdown when the URL ends in anything but `.md`, `.txt`, `.html`, `.htm` or `.csv`. URLs ending in `.pdf`, `.js` or `.yaml` work now, and a `.json` URL is staged as `.md`.
@@ -73,6 +64,19 @@
 
 - `./rag`: status notes and `rag:status` show a source URL without credentials, query and fragment, and index failures as error codes, never the embedder's message.
 - `./rag`: connector tokens are refs only. Google Drive and Confluence requests go over https to public addresses, without following redirects or server-supplied links, and reported errors carry a code or HTTP status, never a response body.
+
+## [0.16.0-experimental.0] (2026-12-15)
+
+- **Breaking (plan 260.1 Task 5):** `./rag` and `./wiki` now target kernel API level **3** (`requires: { api: 3 }`).
+
+### Added
+
+- `./rag` (plan 254 Task 9): `scope.tenantFrom: "config" | "session"` (default `"config"`) scopes `rag_search` and `context.build` to `SessionContext.ownership.tenantId` (failing closed with `"no knowledge scope for this session"` when absent), and `memoryRag(config, options)` accepts code-only `RagPackageOptions` (`authorizationFor` for verified per-retrieval `RagAccessConstraint` ACL enforcement and optional `store`). Setup fails closed when `authorizationFor` is used with a store that does not declare `authorization: "acl"` and `checkSourceAccess`; missing, throwing, invalid, or cross-tenant ACL constraints deny retrieval.
+
+### Security
+
+- `./rag` (**Behavior-changing**, plan 253 Task 9): `reranker`, `sources`, `store` and `scope` are `x-prism-authority` keys, refused from a project manifest (`config_scope_denied`).
+- `./wiki` (**Behavior-changing**): the markdown store reads only its own source extracts (plan 253 Task 8). A `source.json` whose `path` is not `sources/<dir>/extract.md` for its own directory is skipped with one `warn` per load, `putSource` refuses the same shapes, and `sourceText` reads through the kernel's `resolveContainedPath`, so a linked extract outside the wiki root is not read. `createMarkdownWikiStore` gains an optional `warn` callback.
 
 ## [0.15.0-experimental.0] - 2026-12-09
 

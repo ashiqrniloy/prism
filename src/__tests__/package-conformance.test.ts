@@ -16,7 +16,7 @@ describe("packageConformance", () => {
       definePackage<{ apiKey: string; level: "info" | "warn" }>({
         name: "@acme/well-behaved",
         version: "1.0.0",
-        requires: { api: 2 },
+        requires: { api: 3 },
         capabilities: ["credentials", "session-state"],
         config: {
           type: "object",
@@ -53,7 +53,7 @@ describe("packageConformance", () => {
       definePackage({
         name: "@acme/tool-source",
         version: "1.0.0",
-        requires: { api: 2 },
+        requires: { api: 3 },
         setup(prism) {
           prism.tools.source(() => [
             {
@@ -98,7 +98,7 @@ describe("packageConformance", () => {
       definePackage({
         name: "@acme/leaky",
         version: "1.0.0",
-        requires: { api: 2 },
+        requires: { api: 3 },
         setup(prism) {
           const hooks = prism.hooks;
           // Keeps the registrar and registers a hook after teardown has run.
@@ -118,7 +118,7 @@ describe("packageConformance", () => {
       definePackage({
         name: "@acme/undeclared-slot",
         version: "1.0.0",
-        requires: { api: 2 },
+        requires: { api: 3 },
         setup(prism) {
           prism.slots.loop.provide(prism.slots.loop.default);
         },
@@ -135,7 +135,7 @@ describe("packageConformance", () => {
       definePackage({
         name: "@acme/undeclared-store",
         version: "1.0.0",
-        requires: { api: 2 },
+        requires: { api: 3 },
         capabilities: ["credentials"],
         setup(prism) {
           void prism.credentials.store;
@@ -155,7 +155,7 @@ describe("packageConformance", () => {
       definePackage({
         name: "@acme/undeclared-log",
         version: "1.0.0",
-        requires: { api: 2 },
+        requires: { api: 3 },
         setup(prism) {
           void prism.state.log;
         },
@@ -173,7 +173,7 @@ describe("packageConformance", () => {
       definePackage({
         name: "@acme/untyped-command",
         version: "1.0.0",
-        requires: { api: 2 },
+        requires: { api: 3 },
         setup(prism) {
           setups++;
           prism.onDispose(() => {
@@ -201,7 +201,7 @@ describe("packageConformance", () => {
       definePackage<{ ui: boolean }>({
         name: "@acme/narrowed",
         version: "1.0.0",
-        requires: { api: 2 },
+        requires: { api: 3 },
         capabilities: ["credentials", "host-ui"],
         capabilitiesFor: (config) => (config.ui ? ["credentials", "host-ui"] : ["credentials"]),
         config: { type: "object", properties: { ui: { type: "boolean", default: false } } },
@@ -221,7 +221,7 @@ describe("packageConformance", () => {
     const definition = definePackage<{ greeting: string }>({
       name: "@acme/sourced",
       version: "1.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       config: { type: "object", properties: { greeting: { type: "string", default: "hello" } } },
       setup(prism) {
         seen.push({ ...prism.configSources });
@@ -239,7 +239,7 @@ describe("packageConformance", () => {
       definePackage<{ apiKey: string }>({
         name: "@acme/secret-leaker",
         version: "1.0.0",
-        requires: { api: 2 },
+        requires: { api: 3 },
         capabilities: ["credentials"],
         config: {
           type: "object",

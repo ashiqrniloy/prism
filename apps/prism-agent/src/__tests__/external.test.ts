@@ -46,7 +46,7 @@ test("external_events_are_attributed_external", async () => {
 });
 
 test("no_external_process_outlives_run", async () => {
-  const root = mkdtempSync(join(tmpdir(), "pa-ext-exit-"));
+  const root = mkdtempSync(join(tmpdir(), "pa-ext-"));
   try {
     const { exited } = await externalWorkerAttribution(config(root));
     assert.equal(exited, true, "the scripted CLI must exit before the run returns");

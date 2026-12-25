@@ -780,7 +780,7 @@ function createDefinition() {
     name: PACKAGE,
     version: manifest.version,
     description: "Deny-by-default policy engine, OPA and Cedar adapters, approvals, and audit ledger.",
-    requires: { api: 2 },
+    requires: { api: 3 },
     capabilities: ["credentials"],
     config: governanceConfigSchema,
     async setup(prism) {

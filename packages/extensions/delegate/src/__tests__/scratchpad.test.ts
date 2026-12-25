@@ -79,7 +79,7 @@ async function build(scripts: Record<string, readonly Step[]>, options: BuildOpt
   const probe = definePackage({
     name: "probe",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       if (options.checkpoints) prism.services.provide("checkpoints", options.checkpoints);
       prism.hooks.on("package.event", (event) => void events.push(event));

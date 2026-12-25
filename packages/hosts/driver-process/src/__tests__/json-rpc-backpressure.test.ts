@@ -138,7 +138,7 @@ test("flood_past_open_byte_bound_fails_the_run", async () => {
 test("host_set_buffered_frame_bytes_lowers_the_open_bound", async () => {
   const h = await harness({
     adapter: rpcAdapter,
-    config: { maxBufferedFrameBytes: 16_384 },
+    config: { maxBufferedFrameBytes: 16_384, maxLineBytes: 16_384 },
     source: `import {createInterface} from 'node:readline';const pad='x'.repeat(1024);createInterface({input:process.stdin}).once('line',()=>{for(let i=0;i<100;i++)console.log(JSON.stringify({jsonrpc:'2.0',method:'activity',params:{kind:'notice',level:'info',code:'flood',message:pad}}));});`,
   });
   try {

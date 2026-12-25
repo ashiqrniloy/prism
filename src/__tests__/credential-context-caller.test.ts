@@ -18,7 +18,7 @@ import { resolveProviderApiKey } from "../provider-kit/routed-provider.js";
 
 type Loose = PackageDefinitionInput<any>;
 const pkg = (name: string, setup: Loose["setup"], extra: Partial<Loose> = {}) =>
-  definePackage<any>({ name, version: "1.0.0", requires: { api: 2 }, setup, ...extra });
+  definePackage<any>({ name, version: "1.0.0", requires: { api: 3 }, setup, ...extra });
 
 const OWNER: Principal = { kind: "user", id: "u-1" };
 const sse = (body: string) => new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });

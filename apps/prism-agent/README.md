@@ -62,7 +62,7 @@ const orchestrator = await createAgent({
     definePackage({
       name: "@prism-agent/build-command",
       version: "0.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup: (prism) => {
         prism.commands.register(workflowCommand(prism, "build", () => buildWorkflow(config, workers)));
       },
@@ -166,8 +166,8 @@ tools as every other backend.
 > and `embeddings` load `@arnilo/prism-knowledge` (experimental): the wiki, and `memory-rag` with `rag_search` on the
 > research worker.
 
-`memory: "conversational"` (off by default) installs `@arnilo/prism-memory-system` on the research and
-coding workers with long-term memory on the conversational preset (`ltm: { preset }`). The preset archives each completed exchange verbatim,
+`memory: "conversational"` (off by default) enables the conversational long-term memory preset on the
+research and coding workers (`ltm: { preset }`). The preset archives each completed exchange verbatim,
 injects recalled exchanges for the turn's task, enables `memory.recall`/`memory.read`, and makes no
 write-path model or embedding call; retrieval is lexical. `memory.recall` and `memory.read` join the
 research worker's prompt-free allow-list; `memory.forget` and the other writes still ask.

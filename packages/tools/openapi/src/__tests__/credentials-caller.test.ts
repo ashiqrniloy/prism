@@ -1,7 +1,7 @@
-import { it } from "bun:test";
+import { it, spyOn } from "bun:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { type CredentialContext, createAgent } from "@arnilo/prism";
+import { createAgent, type CredentialContext } from "@arnilo/prism";
 import { mockProvider, providerDone, providerToolCall, toolCallContent } from "@arnilo/prism/testing";
 import toolsOpenapi from "../index.js";
 
@@ -9,12 +9,11 @@ it("resolves OpenAPI header credentials with the live tool caller", async () => 
   const source = fileURLToPath(new URL("./fixtures/petstore.json", import.meta.url));
   const principal = { kind: "user", id: "alice" };
   const calls: Array<{ ref: string; context: CredentialContext }> = [];
-  const original = globalThis.fetch;
   const headers: Array<string | null> = [];
-  globalThis.fetch = async (_input, init) => {
+  const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (_input: RequestInfo | URL, init?: RequestInit) => {
     headers.push(new Headers(init?.headers).get("authorization"));
     return Response.json([{ id: 42, name: "fixture-pet" }]);
-  };
+  }) as unknown as typeof fetch);
   let agent: Awaited<ReturnType<typeof createAgent>> | undefined;
   try {
     agent = await createAgent({
@@ -56,7 +55,7 @@ it("resolves OpenAPI header credentials with the live tool caller", async () => 
     assert.deepEqual(headers, ["fixture-auth"]);
     assert.match(JSON.stringify(await session.entries()), /unresolved credential ref for header Authorization/);
   } finally {
-    globalThis.fetch = original;
+    fetchSpy.mockRestore();
     await agent?.dispose();
   }
 });

@@ -301,3 +301,45 @@ test("stdin_writer_close_is_idempotent_after_stream_destruction", async () => {
   await writer.close();
   expect(sink.destroyed).toBe(true);
 });
+
+test("read_jsonl_fail_mode_formats_bounded_prefix_and_counts_split_utf8", async () => {
+  const seen: string[] = [];
+  await expect(
+    collect(
+      readJsonl([`{"method":"activity","pad":"${"x".repeat(2048)}"}\n`], {
+        maxLineBytes: 64,
+        formatOversizeError: (prefix) => {
+          seen.push(prefix);
+          return `custom oversize (${prefix.length})`;
+        },
+      }),
+    ),
+  ).rejects.toThrow("jsonl_line_too_long: custom oversize");
+  expect(seen.length).toBe(1);
+  expect(seen[0]?.length).toBeLessThanOrEqual(512);
+
+  // Split 4-byte emoji across chunks: exact cap passes, cap+1 fails.
+  const exact = Buffer.from('{"a":"😀"}\n', "utf8"); // 12 bytes before \n
+  expect(await collect(readJsonl([exact.subarray(0, 8), exact.subarray(8)], { maxLineBytes: 12 }))).toEqual([
+    { kind: "value", value: { a: "😀" } },
+  ]);
+  await expect(collect(readJsonl([exact.subarray(0, 8), exact.subarray(8)], { maxLineBytes: 11 }))).rejects.toThrow("jsonl_line_too_long");
+});
+
+test("json_rpc_peer_oversize_fail_propagates_original_cause_to_waiters_and_closed", async () => {
+  const readable = new PassThrough();
+  const writable = new PassThrough();
+  writable.resume();
+  const peer = createJsonRpcPeer({
+    readable,
+    writable,
+    maxLineBytes: 64,
+    oversize: "fail",
+    formatOversizeError: () => "a json-rpc line exceeded 64 bytes (raise maxLineBytes)",
+  });
+  const pending = peer.request("initialize");
+  readable.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, result: { pad: "x".repeat(200) } })}\n`);
+  await expect(pending).rejects.toThrow("jsonl_line_too_long: a json-rpc line exceeded 64 bytes (raise maxLineBytes)");
+  await expect(peer.closed).rejects.toThrow("jsonl_line_too_long: a json-rpc line exceeded 64 bytes (raise maxLineBytes)");
+  await expect(peer.request("later")).rejects.toThrow("jsonl_line_too_long: a json-rpc line exceeded 64 bytes (raise maxLineBytes)");
+});

@@ -87,7 +87,7 @@ async function harness(budgets: readonly GovernanceBudget[], options: Options = 
       definePackage({
         name: "@test/budget-host",
         version: "0.0.0",
-        requires: { api: 2 },
+        requires: { api: 3 },
         setup(prism) {
           prism.providers.register(provider);
           if (options.store) prism.services.provide("governance.budgets", options.store);
@@ -104,7 +104,7 @@ async function harness(budgets: readonly GovernanceBudget[], options: Options = 
       definePackage<any>({
         name: "@test/budget-guest",
         version: "0.0.0",
-        requires: { api: 2 },
+        requires: { api: 3 },
         capabilities: options.capabilities ?? [],
         setup(prism) {
           ledger = prism.services.consume<{ store: PolicyDecisionStore }>("governance.audit")?.store;

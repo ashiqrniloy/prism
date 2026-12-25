@@ -61,7 +61,7 @@ const kmsPackage = (kms: unknown) =>
   definePackage({
     name: "@test/kms",
     version: "1.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup: (prism) => {
       prism.services.provide(KEYRING_KMS_SERVICE, kms);
     },
@@ -73,7 +73,7 @@ async function load(packages: readonly PackageInput[]): Promise<{ secret: Secret
   const probe = definePackage({
     name: "@test/probe",
     version: "1.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     capabilities: ["credentials"],
     setup: async (prism) => {
       secret = await prism.credentials.resolve("keyring:demo");

@@ -314,7 +314,7 @@ const store = createMemoryGovernanceBudgetStore(); // one process; use your data
 const sharedBudgets = definePackage({
   name: "budget-store",
   version: "1.0.0",
-  requires: { api: 2 },
+  requires: { api: 3 },
   setup: (prism) => prism.services.provide(GOVERNANCE_BUDGETS_SERVICE, store),
 });
 createAgent({ model, packages: [sharedBudgets, governance({ budgets, budgetStore: "service" })] });

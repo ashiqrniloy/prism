@@ -71,7 +71,7 @@ async function runAgent(options: {
       definePackage({
         name: "@test/stream-provider",
         version: "0.0.0",
-        requires: { api: 2 },
+        requires: { api: 3 },
         capabilities: [...(options.capabilities ?? [])],
         setup(prism) {
           prism.providers.register(provider(options.turns, requests));

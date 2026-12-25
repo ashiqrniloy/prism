@@ -205,7 +205,7 @@ export function memoryFilePackage({ path, maxChars = MEMORY_FILE.maxChars, stats
   return definePackage({
     name: "memory-bench-memory-file",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.tools.register(tool);
       prism.hooks.on("context.build", async (draft) => {
@@ -262,7 +262,7 @@ export function fullHistoryPackage({ log, budgetTokens, instance = randomUUID(),
   return definePackage({
     name: "memory-bench-full-history",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.hooks.on("context.build", async (draft) => {
         const earlier = (await log.entries()).filter((entry) => entry.instance !== instance);
@@ -299,7 +299,7 @@ export function mem0Package({ client, stats = emptyBaselineStats() }) {
   return definePackage({
     name: "memory-bench-mem0",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       let key;
       let block = null;

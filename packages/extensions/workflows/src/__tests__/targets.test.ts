@@ -39,14 +39,14 @@ async function registry() {
       definePackage({
         name: "test-store",
         version: "1.0.0",
-        requires: { api: 2 },
+        requires: { api: 3 },
         setup: (prism: PackageAPI) => prism.services.provide(CHECKPOINTS_SERVICE, store),
       }),
       workflows,
       definePackage({
         name: "test-host",
         version: "1.0.0",
-        requires: { api: 2 },
+        requires: { api: 3 },
         setup(prism: PackageAPI) {
           targets = prism.services.require<WorkflowTargets>(WORKFLOW_TARGETS_SERVICE);
         },

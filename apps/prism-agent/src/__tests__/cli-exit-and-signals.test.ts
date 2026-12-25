@@ -82,7 +82,7 @@ function waitProbe(options: { ignoreAbort?: boolean } = {}) {
   const probe = definePackage({
     name: "@acme/wait-probe",
     version: "1.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.onDispose(() => {
         state.disposed = true;
@@ -235,7 +235,7 @@ test("resumed_research_run_is_verified", async () => {
   const save = definePackage({
     name: "@acme/save-probe",
     version: "1.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.tools.register({
         name: "probe_save",

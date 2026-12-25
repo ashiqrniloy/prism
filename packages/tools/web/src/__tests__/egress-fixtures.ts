@@ -102,7 +102,7 @@ export async function webAgent(config: Omit<ToolsWebConfig, "backend">) {
       definePackage({
         name: "@test/scripted-model",
         version: "0.0.0",
-        requires: { api: 2 },
+        requires: { api: 3 },
         setup(prism) {
           prism.providers.register({
             id: "mock",

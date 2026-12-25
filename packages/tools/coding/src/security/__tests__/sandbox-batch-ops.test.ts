@@ -185,7 +185,7 @@ test("search stops at the scan budget like the host walk", async () => {
   const root = await tempRoot();
   for (let i = 0; i < 5; i++) await put(root, `f${i}.txt`, `needle ${"y".repeat(40)}\n`);
   const sandbox = createSandboxRepositoryOperations(createLocalSandbox(), { workspaceRoot: root, limits: { maxScanBytes: 120 } });
-  const host = createLocalRepositoryOperations({ maxScanBytes: 120 });
+  const host = createLocalRepositoryOperations({ maxScanBytes: 120, maxConcurrency: 1 });
   const expected = await host.search({ root, query: "needle" });
   const actual = await sandbox.search({ root, query: "needle" });
   assert.equal(actual.truncatedBy, "scan");

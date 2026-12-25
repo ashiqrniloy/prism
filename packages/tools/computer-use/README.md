@@ -112,7 +112,7 @@ Config cannot hold a function, so with the package form a host package provides 
 const imageCodec = definePackage({
   name: "host-image-codec",
   version: "1.0.0",
-  requires: { api: 2 },
+  requires: { api: 3 },
   setup: (prism) => prism.services.provide("computer-use.downscale", downscale),
 });
 ```

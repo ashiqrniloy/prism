@@ -34,7 +34,7 @@ describe("HookContext.signal", () => {
       model: MODEL,
       packages: [
         providerPackage("test-provider", [twoTurnProvider({ id: "call_1", name: "echo" })]),
-        definePackage<any>({ name: "signal-probe", version: "1.0.0", requires: { api: 2 }, setup }),
+        definePackage<any>({ name: "signal-probe", version: "1.0.0", requires: { api: 3 }, setup }),
       ],
       tools: { add: [echo] },
     });

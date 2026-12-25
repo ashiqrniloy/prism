@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ExternalActivity } from "@arnilo/prism";
 import { jsonlStreamDialect } from "@arnilo/prism/testing";
-import { type AgentAdapter, extendAdapter } from "@arnilo/prism-hosts/driver-process";
+import { type AgentAdapter, extendAdapter, processDriver } from "@arnilo/prism-hosts/driver-process";
 import { adapterConformance } from "@arnilo/prism-hosts/driver-process/testing";
 
 /**
@@ -81,7 +81,16 @@ const runConformance = () =>
     fixtures: { config: (cli) => ({ binary: cli.command[0], args: [...cli.command.slice(1)] }) },
   });
 
+const configuredForLargeRpc = () =>
+  processDriver(extended)({
+    name: "worker",
+    profile: "me",
+    maxLineBytes: 16_777_216,
+    maxBufferedFrameBytes: 16_777_216,
+  });
+
 test("guide_samples_typecheck", () => {
   expect(extended.name).toBe("my-extended-adapter");
   expect(typeof runConformance).toBe("function");
+  expect(configuredForLargeRpc().config).toMatchObject({ maxLineBytes: 16_777_216, maxBufferedFrameBytes: 16_777_216 });
 });

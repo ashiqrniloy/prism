@@ -6,6 +6,9 @@ import { spawnSync } from "node:child_process";
 //   bun scripts/post-publish-smoke.mjs                    # from the registry (after publish)
 //   bun scripts/post-publish-smoke.mjs --local            # from local tarballs (pre-publish parity)
 //   bun scripts/post-publish-smoke.mjs --version 0.11.0   # pin the version
+//   bun scripts/post-publish-smoke.mjs --local --baseline v0.16.0
+//                                                         # a patch: pack only the packages changed since the
+//                                                         # baseline, install the others at their published versions
 //
 // Registry mode is the post-publish gate: it proves the published artifacts (not the working
 // tree) resolve memory-system, knowledge, the hooks adapter, and work/document-extraction
@@ -15,12 +18,12 @@ import { spawnSync } from "node:child_process";
 //
 // Plan 125 Task 2: tarballs come from `bun pm pack` (plan 164 Task 8.4) and the registry specs are
 // the npm names; the consumer installs and runs on Bun.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createPackedConsumer } from "./fixtures/packed-consumer.mjs";
-import { loadRelease } from "./release.mjs";
+import { changedPackages, loadRelease } from "./release.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const argv = process.argv.slice(2);
@@ -28,14 +31,12 @@ const local = argv.includes("--local");
 const versionIndex = argv.indexOf("--version");
 const version = versionIndex === -1 ? null : argv[versionIndex + 1];
 if (versionIndex !== -1 && !version) throw new Error("--version requires a value");
+const baselineIndex = argv.indexOf("--baseline");
+const baseline = baselineIndex === -1 ? null : argv[baselineIndex + 1];
+if (baselineIndex !== -1 && (!baseline || !local)) throw new Error("--baseline requires a tag and --local");
 
-const PACKAGES = [
-  "@arnilo/prism",
-  "@arnilo/prism-memory-system",
-  "@arnilo/prism-knowledge",
-  "@arnilo/prism-extensions",
-  "@arnilo/prism-tools",
-];
+const release = loadRelease(root);
+const packages = release.packages;
 const resolvedVersion = version ?? JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
 const anydocPin = JSON.parse(readFileSync(join(root, "packages/tools/package.json"), "utf8")).peerDependencies["@firecrawl/anydoc"];
 const odtFixture = join(root, "packages/tools/work/src/document-extraction/__tests__/fixtures/hello.odt");
@@ -56,8 +57,18 @@ process.on("exit", () => rmSync(workdir, { recursive: true, force: true }));
 
 let specs;
 if (local) {
-  const release = loadRelease(root);
-  const fixture = createPackedConsumer(PACKAGES.map((name) => ({ name, dir: release.byName.get(name).path })));
+  // Plan 260.2 Task 9: with --baseline, the unchanged bundles come from the registry at their published versions.
+  const packed = baseline ? new Set(changedPackages(release, { baseline }).map((pkg) => pkg.manifest.name)) : null;
+  const fromRegistry = packed ? packages.filter((pkg) => !packed.has(pkg.manifest.name)) : [];
+  const fixture = createPackedConsumer(
+    packages.filter((pkg) => !packed || packed.has(pkg.manifest.name)).map(({ manifest, path }) => ({ name: manifest.name, dir: path })),
+    Object.fromEntries(fromRegistry.map(({ manifest }) => [manifest.name, manifest.version])),
+    { closure: !packed },
+  );
+  if (packed)
+    console.log(
+      `post-publish smoke: packed ${[...packed].join(" ")}; registry ${fromRegistry.map(({ manifest }) => `${manifest.name}@${manifest.version}`).join(" ")}`,
+    );
   if (fixture.installStatus !== 0) {
     fixture.cleanup();
     throw new Error(fixture.installOut);
@@ -65,23 +76,22 @@ if (local) {
   // Reuse the closure-pinned consumer so unpublished peers never resolve from the registry.
   consumer = fixture.consumer;
   process.on("exit", fixture.cleanup);
-  specs = [];
+  specs = packages.map(({ manifest }) => `${manifest.name}@${manifest.version}`);
 } else {
   consumer = join(workdir, "consumer");
   mkdirSync(consumer);
   writeFileSync(join(consumer, "package.json"), JSON.stringify({ name: "prism-post-publish-smoke", private: true, type: "module" }));
-  const byName = loadRelease(root).byName;
   // An independent-line bundle installs its own manifest version; `--version` pins the kernel line.
-  const specFor = (pkg) => {
-    const entry = byName.get(pkg);
+  const specFor = (entry) => {
     if (entry.experimental) return "experimental";
     return entry.independent ? entry.manifest.version : resolvedVersion;
   };
-  specs = PACKAGES.map((pkg) => `${pkg}@${specFor(pkg)}`);
+  specs = packages.map((pkg) => `${pkg.manifest.name}@${specFor(pkg)}`);
 }
 console.log(`post-publish smoke: ${local ? "local tarballs" : "registry"} — ${specs.join(" ")}`);
 
 if (!local) run("bun", ["install", ...specs, "--ignore-scripts", "--no-audit", "--no-fund"], { cwd: consumer });
+copyFileSync(join(root, "examples/adapters/rpc-server.ts"), join(consumer, "rpc-server.ts"));
 writeFileSync(join(consumer, "smoke.mjs"), smokeSource());
 run("bun", ["smoke.mjs"], { cwd: consumer });
 
@@ -109,10 +119,35 @@ console.log(`post-publish smoke: PASS (${local ? "local tarballs" : `registry @$
 
 // The consumer-side checks: one import per headline surface plus one real behavior each.
 function smokeSource() {
-  return `import { createAgent, definePackage, providerTextDelta, providerDone } from "@arnilo/prism";
+  return `import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createAgent, createMemorySessionStore, definePackage, providerTextDelta, providerDone, providerToolCall, toolCallContent } from "@arnilo/prism";
+import { createProfiles } from "@arnilo/prism/driver-kit";
 import { providerPackage } from "@arnilo/prism/provider-kit";
-import { createMemory, createLongTermMemory } from "@arnilo/prism-memory-system";
+import { adapterDriver, processDriver } from "@arnilo/prism-hosts/driver-process";
+import memorySystem, { createMemory, createLongTermMemory, MEMORY_SESSION_READER_SERVICE } from "@arnilo/prism-memory-system";
 import hooksJson, { hookCommandHash } from "@arnilo/prism-extensions/hooks-json";
+import { rpcServer } from "./rpc-server.ts";
+
+for (const [name, version] of ${JSON.stringify(packages.map(({ manifest }) => [manifest.name, local ? manifest.version : null]))}) {
+  const dir = join(process.cwd(), "node_modules", name);
+  assert.ok(lstatSync(dir).isDirectory(), name);
+  assert.equal(realpathSync(dir), dir, name);
+  const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+  if (version) assert.equal(manifest.version, version, name);
+  for (const [key, target] of Object.entries(manifest.exports)) {
+    const specifier = key === "." ? name : name + key.slice(1);
+    const file = fileURLToPath(import.meta.resolve(specifier));
+    assert.equal(file, join(dir, target), specifier);
+    assert.ok(statSync(file).isFile(), specifier);
+  }
+  for (const bin of Object.values(manifest.bin ?? {})) assert.ok(statSync(join(dir, bin)).isFile(), bin);
+}
+console.log("PASS installed package entrypoints");
 
 const checks = [];
 checks.push(["root: createAgent + definePackage", [createAgent, definePackage].every((f) => typeof f === "function")]);
@@ -132,10 +167,222 @@ checks.push(["run with a stop hook settles", result?.status === "completed" && r
 checks.push(["Session.close() present", typeof session.close === "function"]);
 await session.close();
 await session.close();
+await agent.dispose();
 checks.push(["close() is idempotent", true]);
 
 for (const [name, ok] of checks) console.log(\`\${ok ? "PASS" : "FAIL"} \${name}\`);
 if (checks.some(([, ok]) => !ok)) process.exit(1);
+
+const store = createMemorySessionStore();
+const requests = [];
+const memoryProbe = definePackage({
+  name: "smoke-memory-probe", version: "1.0.0", requires: { api: 3 },
+  setup(api) {
+    assert.equal(api.services.consume("memory.ltm"), undefined);
+    assert.deepEqual(api.services.consume("memory.system").status().components, {
+      stm: true, rehearsal: false, ltm: false, sleep: false,
+    });
+  },
+});
+const memoryAgent = await createAgent({
+  model: { provider: "mock", model: "smoke", limits: { contextWindow: 64000, maxOutputTokens: 0 } },
+  slots: { store },
+  packages: [
+    providerPackage("memory-smoke-provider", [{ id: "mock", async *generate(request) {
+      requests.push(request);
+      yield providerTextDelta("acknowledged");
+      yield providerDone();
+    } }]),
+    memorySystem({ enabled: true, stm: { triggerTokens: 10000 } }),
+    memoryProbe,
+  ],
+});
+try {
+  const session = await memoryAgent.session({ id: "memory-smoke", create: true });
+  assert.equal((await session.run("Always run bun test before pushing and never force-push without my approval.")).status, "completed");
+  assert.equal((await session.run("Remember that canary rollouts go first on staging deploys.")).status, "completed");
+  assert.ok((await session.compact()).summary.length > 0);
+  await session.close();
+} finally {
+  await memoryAgent.dispose();
+}
+const stmTools = new Set(["record_event", "record_task_state"]);
+assert.equal(requests.filter((request) => !request.tools?.length || request.tools.some((tool) => tool.name === "memory.recall")).length, 2);
+for (const request of requests) {
+  assert.ok(request.tools?.every((tool) => tool.name === "memory.recall" || stmTools.has(tool.name)) ?? true);
+  assert.ok(!request.context?.some((block) => block.id?.startsWith("fabric-")));
+}
+const states = (await store.list("memory-smoke")).filter((entry) => entry.kind === "package_state").map((entry) => entry.data);
+assert.ok(states.some((state) => state.key === "memory.session.ledger"));
+for (const state of states) {
+  assert.equal(state.package, "@arnilo/prism-memory-system");
+  assert.ok(["memory.session", "memory.session.ledger"].includes(state.key), state.key);
+}
+console.log("PASS packed_default_memory");
+
+// Plan 260.2 Task 9 (0.16.1): a conductor links a role session on the same store through the host reader,
+// observes it, views it filtered by label and query, and recalls the original entry behind the record.
+{
+  const linkStore = createMemorySessionStore();
+  const stmPrompts = [];
+  const FACT = "the build cache lives in /var/cache/prism-smoke-7d1e";
+  const textOf = (request) => request.messages.filter((m) => m.role === "user").flatMap((m) => m.content).map((p) => (p.type === "text" ? p.text : "")).join("\\n");
+  const linkProvider = { id: "mock", async *generate(request) {
+    if ((request.tools ?? []).some((tool) => tool.name === "record_event")) {
+      if (request.messages.some((m) => m.role === "tool")) { yield providerDone(); return; }
+      const text = textOf(request);
+      stmPrompts.push(text);
+      let index = 0;
+      for (const line of text.split("\\n")) {
+        const open = line.indexOf("] [");
+        if (!line.startsWith("[") || open === -1) continue;
+        const close = line.indexOf("] ", open + 3);
+        const id = line.slice(open + 3, close);
+        const description = line.includes("prism-smoke-7d1e") ? "Role noted: " + FACT : "Line " + id;
+        yield providerToolCall(toolCallContent("s" + stmPrompts.length + "-" + index++, "record_event", { kind: "result", description, sourceEntryIds: [id] }));
+      }
+      yield providerDone();
+      return;
+    }
+    yield providerTextDelta("ok");
+    yield providerDone();
+  } };
+  const gets = [];
+  const reader = {
+    async read(sessionId, options) {
+      const all = await linkStore.list(sessionId);
+      const start = options.afterEntryId === undefined ? 0 : all.findIndex((entry) => entry.id === options.afterEntryId) + 1;
+      return { entries: all.slice(start, start + options.limit), more: start + options.limit < all.length };
+    },
+    async get(sessionId, ids) {
+      gets.push(sessionId);
+      return (await linkStore.list(sessionId)).filter((entry) => ids.includes(entry.id));
+    },
+  };
+  const hostReader = definePackage({
+    name: "smoke-host-reader", version: "1.0.0", requires: { api: 3 },
+    setup(prism) { prism.services.provide(MEMORY_SESSION_READER_SERVICE, reader); },
+  })();
+  const model = { provider: "mock", model: "smoke", limits: { contextWindow: 64000, maxOutputTokens: 0 } };
+  const owner = await createAgent({ model, slots: { store: linkStore }, packages: [
+    providerPackage("link-smoke-provider", [linkProvider]), hostReader,
+    memorySystem({ enabled: true, stm: { triggerTokens: 1, verbatimUserChars: 0 } }),
+  ] });
+  const role = await createAgent({ model, slots: { store: linkStore }, packages: [providerPackage("role-smoke-provider", [linkProvider])] });
+  try {
+    const roleSession = await role.session({ id: "role-a", create: true });
+    assert.equal((await roleSession.run("Note: " + FACT)).status, "completed");
+    const factEntry = (await linkStore.list("role-a")).find((entry) => JSON.stringify(entry).includes("prism-smoke-7d1e"));
+    assert.ok(factEntry, "role fact entry");
+    const conductor = await owner.session({ id: "conductor", create: true });
+    assert.equal((await conductor.run("Plan the next task")).status, "completed");
+    const run = (name, args) => owner.commands.run(name, args, { session: conductor });
+    const linked = await run("memory:session:link", { sessionId: "role-a", label: "role A" });
+    assert.equal(linked.ok, true, JSON.stringify(linked));
+    assert.equal(linked.linked, true, JSON.stringify(linked));
+    assert.equal((await run("memory:session:observe", { wait: true })).ok, true);
+    let idle = 0;
+    for (let attempt = 0; attempt < 500 && idle < 3; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      idle = (await run("memory:session:status", {})).inFlight ? 0 : idle + 1;
+    }
+    assert.equal(idle, 3, "memory settles");
+    assert.ok(stmPrompts.some((prompt) => prompt.includes("entries of the linked session") && prompt.includes("prism-smoke-7d1e")));
+    const view = await run("memory:session:view", { sources: ["role A"], query: "build cache location", limit: 5, maxBytes: 4096 });
+    assert.ok(view.text.includes("[role A]"), view.text);
+    assert.ok(view.text.includes("prism-smoke-7d1e"), view.text);
+    assert.equal(view.bytes, Buffer.byteLength(view.text, "utf8"));
+    assert.ok(view.bytes <= 4096);
+    assert.ok(view.observations >= 1);
+    const factLine = view.text.split("\\n").find((line) => line.startsWith("- [") && line.includes("prism-smoke-7d1e"));
+    assert.ok(factLine, view.text);
+    const fact = { id: factLine.slice(3, factLine.indexOf("]")) };
+    assert.deepEqual(gets, [], "the view reads no linked session");
+    const recalled = await run("memory:session:recall", { ids: [fact.id], detail: "full" });
+    assert.equal(recalled.ok, true, JSON.stringify(recalled));
+    assert.equal(recalled.records[0].found, true);
+    assert.equal(recalled.records[0].source.label, "role A");
+    assert.ok(recalled.text.includes("[" + factEntry.id + "]"), recalled.text);
+    assert.deepEqual(gets, ["role-a"]);
+    await conductor.close();
+    await roleSession.close();
+  } finally {
+    await owner.dispose();
+    await role.dispose();
+  }
+}
+console.log("PASS packed_consumer_link_observe_view_recall");
+
+const cap = 16 * 1024 * 1024;
+const bytes = 9 * 1024 * 1024;
+const digest = (value) => createHash("sha256").update(value).digest("hex");
+const received = [];
+const replies = [];
+const script = join(process.cwd(), "rpc-child.mjs");
+writeFileSync(script, ${JSON.stringify(rpcChildSource())});
+const adapter = {
+  ...rpcServer,
+  descriptor: { ...rpcServer.descriptor, auth: { modes: rpcServer.descriptor.auth.modes.filter((mode) => mode.name === "key") } },
+  binary: { ...rpcServer.binary, command: [process.execPath, script] },
+  open: () => [],
+  encode: { ...rpcServer.encode, prompt: (input) => ({
+    method: "turn/start", params: { input },
+    onResult(result) { replies.push(result.accepted); },
+  }) },
+  decode(frame) {
+    if (frame.method === "item/commandExecution/outputDelta") {
+      received.push([Buffer.byteLength(frame.params.delta), digest(frame.params.delta)]);
+      return { activity: [] };
+    }
+    return rpcServer.decode(frame);
+  },
+};
+const profilesRoot = mkdtempSync(join(tmpdir(), "pd-"));
+process.on("exit", () => rmSync(profilesRoot, { recursive: true, force: true }));
+await createProfiles({ root: profilesRoot, driver: adapterDriver(adapter) }).create("smoke");
+const driver = await createAgent({ packages: [
+  processDriver(adapter)({ name: "smoke", profile: "smoke", profilesRoot, maxLineBytes: cap, maxBufferedFrameBytes: cap }),
+] });
+try {
+  const session = await driver.session({ id: "rpc-smoke", create: true });
+  const delivered = await session.run("deliver", { signal: AbortSignal.timeout(10000) });
+  assert.equal(delivered.status, "completed", delivered.error?.message);
+  assert.deepEqual(received, [ [bytes, digest("a".repeat(bytes))], [bytes, digest("b".repeat(bytes))] ]);
+  assert.deepEqual(replies, [true]);
+  const rejected = await session.run("overflow", { signal: AbortSignal.timeout(10000) });
+  for (const detail of ["jsonl_line_too_long", "json-rpc", "16777216", "raise maxLineBytes"]) {
+    assert.ok(rejected.error?.message.includes(detail), rejected.error?.message);
+  }
+  assert.equal(received.length, 2);
+  assert.deepEqual(replies, [true]);
+  await session.close();
+} finally {
+  await driver.dispose();
+}
+console.log("PASS packed_host_large_rpc");
+`;
+}
+
+function rpcChildSource() {
+  return `import { createInterface } from "node:readline";
+if (process.argv.includes("--version")) {
+  console.log("1.2.3");
+  process.exit(0);
+}
+const write = (frame) => console.log(JSON.stringify({ jsonrpc: "2.0", ...frame }));
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method, params } = JSON.parse(line);
+  if (method !== "turn/start") continue;
+  if (params.input === "overflow") {
+    write({ id, result: { oversized: "x".repeat(16 * 1024 * 1024) } });
+  } else {
+    for (const char of ["a", "b"]) {
+      write({ method: "item/commandExecution/outputDelta", params: { delta: char.repeat(9 * 1024 * 1024) } });
+    }
+    write({ id, result: { accepted: true } });
+  }
+  write({ method: "turn/completed", params: {} });
+}
 `;
 }
 

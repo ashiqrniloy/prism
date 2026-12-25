@@ -154,7 +154,7 @@ describe("encryption with a key service: options and package config", () => {
     definePackage({
       name: "@prism-test/kms",
       version: "0.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup: (prism) => prism.services.provide(PERSISTENCE_KMS_SERVICE, service),
     });
 

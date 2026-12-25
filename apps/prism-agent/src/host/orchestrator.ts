@@ -30,7 +30,7 @@ export async function createOrchestrator(config: HostConfig, deps: OrchestratorD
     definePackage({
       name: "@prism-agent/build-command",
       version: "0.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup: (prism) => {
         prism.commands.register(
           workflowCommand(

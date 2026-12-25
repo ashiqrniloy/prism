@@ -157,7 +157,7 @@ it("uses the tool caller's principal through the installed credentials slot", as
         definePackage({
           name: "@test/keyring-namespace",
           version: "1.0.0",
-          requires: { api: 2 },
+          requires: { api: 3 },
           capabilities: ["credentials", "credentials:write"],
           setup(prism) {
             prism.tools.register({

@@ -23,9 +23,15 @@ export interface ProcessDriverConfig {
   readonly cwd?: string;
   readonly capture?: "mapped" | "all";
   readonly graceMs?: number;
-  /** json-rpc only: frame bytes buffered while an opening reply or a stdin drain is awaited. Default 8 MiB. */
+  /**
+   * Host or user scope only (`x-prism-authority`). Frame bytes buffered while an opening reply or a stdin drain
+   * is awaited (`json-rpc`). Default 8 MiB; must be at least the effective `maxLineBytes`.
+   */
   readonly maxBufferedFrameBytes?: number;
-  /** Longest vendor stdout line kept, default 1 MiB, at most 64 MiB. A longer line is reported as invalid and skipped. */
+  /**
+   * Host or user scope only (`x-prism-authority`). Longest vendor stdout line accepted (1,024 to 67,108,864 bytes;
+   * default 8 MiB for `json-rpc`, 1 MiB for `jsonl-stream`). A longer line fails the run with `jsonl_line_too_long`.
+   */
   readonly maxLineBytes?: number;
 }
 export interface EncodeContext {
