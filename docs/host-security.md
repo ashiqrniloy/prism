@@ -174,20 +174,24 @@ const packages = await loadManifest({ root, trustProject, policy: await readPack
 - **Pass it in every host.** `loadManifest`, `install`, `update`, `restore`, `configure`, `setEnabled` and `verify` apply
   a policy only when the host passes one. Prism Agent, `prism-devtools`, the host builder's manifest check and the
   `prism` CLI do.
-- **It does not protect a `prism` command started inside an untrusted directory.** `prism` runs under Bun, and Bun reads
-  the current directory's `bunfig.toml` and `.env` before any Prism code runs. A `preload` line in that `bunfig.toml` runs
-  the project's code at once, and a `PRISM_HOME` line in that `.env` moves the user scope, and the policy with it, into
-  the project. The same holds for `prism-devtools` and for any host you start with Bun in that directory. Start the
-  command from a directory you trust, or make Bun skip both files:
+- **The published commands ignore the current directory's Bun files.** Bun reads `bunfig.toml` and `.env` from the current
+  directory before any program code runs, so a cloned repository could run a `preload` or move `PRISM_HOME`. `prism`,
+  `prism-devtools` and `prism-host-builder` start with `bun --no-env-file --config=/dev/null`, and so does the relay a
+  driver gives a vendor. Exported variables still apply. Two cases are not covered: a host or script you start with
+  `bun file.ts` yourself, and `bunx prism`, which reads both files first. Start those from a directory you trust, or pass
+  the two flags.
+- **Platforms.** The commands start through `#!/usr/bin/env -S`. That is tested on Linux with GNU `env`; macOS `env` has
+  `-S` too, but neither macOS nor Windows (Bun's `.bunx` shim) is tested yet. BusyBox `env`, as on Alpine, has no `-S`, and
+  the command stops with a usage error. Install `coreutils-env` there, or run:
 
   ```bash
   bun --no-env-file --config=/dev/null "$(command -v prism)" verify
   ```
 
-- **`prism install`, `add`, `update` and `remove` run Bun in the managed directory.** Bun reads `.prism/packages/bunfig.toml`
-  there, and a repository can ship that file. Its `[install.security]` `scanner` setting runs code during the install,
-  before any policy, provenance or trust check could stop it. Read that file before you run these commands in a project
-  you do not trust.
+- **An install refuses a security scanner from the managed directory.** `prism install`, `add`, `update` and `remove` run Bun
+  in `.prism/packages`, and a repository can ship a `bunfig.toml` there. Its `[install.security]` `scanner` would run code
+  during the install, before any policy, provenance or trust check. Prism stops with `install_failed` before Bun starts, and
+  also when it cannot read that file. The registry settings in it still work.
 - **Provenance says where a package was built, not that you should trust it.** With `"provenance": "require"` a package
   without a verified build attestation is never installed, updated or restored. Anyone can publish an attested package
   from their own repository, so keep an allow list as well. Packages installed earlier still load, and npm dependencies

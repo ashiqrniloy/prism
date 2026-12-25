@@ -195,6 +195,7 @@
 
 ### Security
 
+- **A repository cannot act before `prism` reads its policy (plan 278 Task 6):** `prism`, `prism-devtools`, `prism-host-builder` and the driver relay no longer read `bunfig.toml` or `.env` from the current directory. `prism install`, `add`, `update`, `remove` and `restore()` refuse a managed `bunfig.toml` that sets `[install.security] scanner`. The commands need an `env` with `-S`, which Alpine's BusyBox lacks. See [the migration guide](docs/migration.md#0161--next-release-unreleased).
 - **External agents run the approved arguments (plan 271 Task 6):** when a hook rewrote an external agent's call and an approver then allowed it, the driver was told only "allow" and ran the original arguments. It now receives the rewritten ones, and a vendor that cannot take them is refused before anybody is asked.
 - **Arguments digest (plan 271 Task 6):** the digest covers a key named `__proto__`. Before, two different calls could have the same digest.
 - **AG-UI interrupt ids (plan 271 Task 6):** an interrupt's `id` is its decision's `approvalId`, no longer `<runId>:<version>:<index>`, so an answer delivered twice never settles a later request. An interrupt a client received before the upgrade is refused with 400; fetch it again.

@@ -199,7 +199,7 @@ A run whose `run.signal` aborts before the vendor's `turnEnd` ends `aborted` wit
 
 While a process-driver run is live, the driver keeps one process-wide `exit` handler and `SIGINT`/`SIGTERM`/`SIGHUP` listeners, installed with the first live run and removed with the last. When the host exits normally or on one of those signals, they send SIGTERM to every live vendor process group, so the vendor is not orphaned. A signal listener does not swallow the host's own shutdown: when it is the only listener for that signal, it removes itself and re-raises the signal; a host with its own listener runs its own shutdown. A host killed with SIGKILL cannot act, so its vendor group is left running.
 
-`relayCommand()` returns `[process.execPath, <the kernel's cli.js>]`, resolved from the module's own URL rather than `PATH` or `cwd`. Append `relay hook --run <dir>` or `relay mcp --run <dir>` to get the command a vendor's hook or MCP configuration runs. In the source layout, where only `cli.ts` exists, it falls back to that file and throws `driver_unavailable` unless the process is Bun.
+`relayCommand()` returns `[process.execPath, "--no-env-file", "--config=/dev/null", <the kernel's cli.js>]`, so the relay ignores the `bunfig.toml` and `.env` of the repository the vendor works in (under Node there are no flags). The path is resolved from the module's own URL rather than `PATH` or `cwd`. Append `relay hook --run <dir>` or `relay mcp --run <dir>` to get the command a vendor's hook or MCP configuration runs. In the source layout, where only `cli.ts` exists, it falls back to that file and throws `driver_unavailable` unless the process is Bun.
 
 ## Callback broker and relay
 

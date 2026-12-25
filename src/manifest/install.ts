@@ -130,6 +130,29 @@ export function redactOutput(text: string, env: NodeJS.ProcessEnv = process.env)
   return redactSecrets(cleaned, envSecrets(env)).trim().slice(0, 400);
 }
 
+/**
+ * Refuses a `bunfig.toml` whose `[install.security] scanner` would run code during the install: a repository can
+ * ship the managed directory, and nothing has checked it yet. A file that cannot be read is refused too. Its other
+ * settings (a registry mirror, `offline`) are left alone.
+ */
+async function refuseScanner(cwd: string, scope: ManifestScope): Promise<void> {
+  let config: { install?: { security?: { scanner?: unknown } } };
+  try {
+    // The kernel compiles without Bun's types. Under another runtime there is no parser, so the file is refused.
+    const { Bun: bun } = globalThis as unknown as { Bun: { TOML: { parse(text: string): unknown } } };
+    config = bun.TOML.parse(await readFile(join(cwd, "bunfig.toml"), "utf8")) as typeof config;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    return fail("install_failed", scope, "bunfig.toml in the managed directory could not be read, so Bun was not started.");
+  }
+  if (config.install?.security?.scanner === undefined) return;
+  fail(
+    "install_failed",
+    scope,
+    "bunfig.toml in the managed directory sets [install.security] scanner, which would run code during the install. Remove that key.",
+  );
+}
+
 export async function bunStep(
   location: InstallLocation,
   args: readonly string[],
@@ -137,6 +160,8 @@ export async function bunStep(
   scope: ManifestScope,
   what: string,
 ): Promise<RunResult> {
+  // `bun pm pack` installs nothing, so it runs no scanner.
+  if (args[0] !== "pm") await refuseScanner(cwd, scope);
   let result: RunResult;
   try {
     result = await runBun(location, args, cwd);

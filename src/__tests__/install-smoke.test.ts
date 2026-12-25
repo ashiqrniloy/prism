@@ -1060,6 +1060,8 @@ await assert.rejects(createAgent({ model, packages: [
 
 let source;
 const microsoft365 = {
+  provider: "microsoft365",
+  identity: { tenantId: "contoso", principal: { kind: "user", id: "upgrade" } },
   allowedOps: new Set(["file.add"]),
   createDraft(op, payload) {
     assert.equal(op, "file.add");

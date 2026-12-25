@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -136,8 +136,10 @@ describe("prism relay", () => {
   });
 
   it("relay_command_is_absolute_kernel_path", () => {
-    const [exec, cli] = relayCommand();
-    assert.equal(exec, process.execPath);
+    const command = relayCommand();
+    const cli = command.at(-1);
+    assert.equal(command[0], process.execPath);
+    assert.deepEqual(command.slice(1, -1), ["--no-env-file", `--config=${devNull}`]);
     assert.ok(cli !== undefined && resolve(cli) === cli, "absolute");
     assert.ok(existsSync(cli));
     assert.equal(cli, join(srcDir, existsSync(join(srcDir, "cli.js")) ? "cli.js" : "cli.ts"));

@@ -229,6 +229,17 @@
 Move the `config` of this entry to the user manifest (`prism config @arnilo/prism-tools/computer-use --user …`) or pass
 it in host code.
 
+### `prism` ignores the current directory's `.env` and `bunfig.toml`
+
+`prism`, `prism-devtools` and `prism-host-builder` no longer read `.env` or `bunfig.toml` from the directory you start them
+in. If a project's `.env` supplied `PRISM_HOME` or a key an `env:` ref names, export the variable instead, or start the
+command with `bun --env-file=.env "$(command -v prism)" …`. On Alpine, install `coreutils-env`: the commands need `env -S`.
+
+`prism install`, `add`, `update`, `remove` and `restore()` fail with `install_failed` while
+`.prism/packages/bunfig.toml` sets `[install.security]` `scanner` or cannot be parsed. Remove the key; a registry mirror
+in that file keeps working. `relayCommand()` in `@arnilo/prism/driver-kit` returns two Bun flags before the CLI path: use
+the array as it is, not by position.
+
 ## 0.16.0 → 0.16.1
 
 Additive patch: nothing to change. Upgrade `@arnilo/prism`, `@arnilo/prism-hosts` and `@arnilo/prism-memory-system` to `0.16.1`; AI, extensions and tools stay at `0.16.0`, and knowledge at `0.16.0-experimental.0`. Peers stay `^0.16.0` and the API level stays 3. A session with no linked sessions and no recorded events behaves exactly as in 0.16.0. The new memory-system surface is opt-in: see [Linked sessions](../packages/memory/system/README.md#linked-sessions).

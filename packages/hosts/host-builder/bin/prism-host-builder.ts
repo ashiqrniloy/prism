@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --no-env-file --config=/dev/null
 /**
  * `prism-host-builder`: reference indexes for building a Prism host. `info` prints what the installed indexes
  * describe, `install` copies the skill into a coding agent's project, `mcp` serves the lookup tools. Any other

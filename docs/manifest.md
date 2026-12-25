@@ -212,6 +212,9 @@ registry = "https://npm.example.com/"
 offline = false
 ```
 
+A `[install.security]` `scanner` in that file runs code during the install, so Prism refuses the install
+(`install_failed`) before Bun starts. It does the same when the file cannot be read or parsed. Prism never edits the file.
+
 ### Integrity
 
 `integrity` is an SRI `sha512-<base64>` computed over the installed package **and every package in

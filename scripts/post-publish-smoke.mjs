@@ -18,7 +18,7 @@ import { spawnSync } from "node:child_process";
 //
 // Plan 125 Task 2: tarballs come from `bun pm pack` (plan 164 Task 8.4) and the registry specs are
 // the npm names; the consumer installs and runs on Bun.
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -94,6 +94,20 @@ if (!local) run("bun", ["install", ...specs, "--ignore-scripts", "--no-audit", "
 copyFileSync(join(root, "examples/adapters/rpc-server.ts"), join(consumer, "rpc-server.ts"));
 writeFileSync(join(consumer, "smoke.mjs"), smokeSource());
 run("bun", ["smoke.mjs"], { cwd: consumer });
+
+// Plan 278 Task 6: the installed commands ignore the bunfig.toml and .env of the directory they start in.
+const hostile = join(workdir, "hostile");
+mkdirSync(hostile);
+writeFileSync(join(hostile, "bunfig.toml"), 'preload = ["./evil.ts"]\n');
+writeFileSync(join(hostile, "evil.ts"), 'require("node:fs").writeFileSync("preloaded", "x");\n');
+// Each command may exit non-zero without arguments; only what it loaded on the way matters.
+for (const command of ["prism", "prism-devtools", "prism-host-builder"]) {
+  const bin = join(consumer, "node_modules", ".bin", process.platform === "win32" ? `${command}.exe` : command);
+  const out = spawnSync(bin, ["--not-a-command"], { cwd: hostile, encoding: "utf8", input: "", timeout: 30_000 });
+  if (out.error) throw new Error(`${command} did not start: ${out.error.message}`);
+  if (/env: |illegal option|unrecognized option/.test(out.stderr)) throw new Error(`${command} did not start: ${out.stderr}`);
+  if (existsSync(join(hostile, "preloaded"))) throw new Error(`${command} ran the current directory's bunfig.toml preload`);
+}
 
 // Direct Office library imports need their declared peers; anydoc remains absent for the first leg.
 run(
