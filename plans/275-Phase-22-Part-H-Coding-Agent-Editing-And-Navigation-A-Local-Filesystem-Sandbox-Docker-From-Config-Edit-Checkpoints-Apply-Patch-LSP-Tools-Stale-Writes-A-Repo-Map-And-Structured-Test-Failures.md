@@ -14,11 +14,11 @@
 ## Expected Outcome
 
 - `sandbox: "local"` runs `shell` and background processes under bubblewrap on Linux or `sandbox-exec` (seatbelt) on macOS, or a host-named Landlock helper, with write access only to the coding roots, the temp directory and host-listed paths, no view of the user's home directory except host-listed read paths, and no network unless `local.network: "host"`. Its `capabilities.filesystemIsolated` is `true`; when no engine can start, `shell` is not registered and a `warn` note says why.
-- `sandbox: "docker"` with a `docker` config block (digest-pinned image, optional executable, user, network) builds the existing Docker backend. What happens to the container workspace at close follows the owner's decision (Task 2).
+- `sandbox: "docker"` with a `docker` config block (digest-pinned image, optional executable, user, network) builds the existing Docker backend. Setup warns that changes are discarded at close by default. Opt-in export retains a bounded tar and metadata outside the roots.
 - Every file mutation made by `write`, `edit`, `delete`, `move`, `apply_patch`, `rename_symbol` and `notebook_edit` records the file's prior bytes first. The `coding.checkpoints` service lists a session's checkpoints by run and tool call and rewinds to before any of them; a rewind refuses a file that changed after the checkpoint unless forced. The `coding:rewind` command calls it. The user's stash stack is never touched.
 - `apply_patch { patch }` takes a unified diff over one or more files (modify, add, delete), checks every hunk against the current bytes before writing anything, writes every file atomically, and restores every file it wrote if a later write fails.
 - With `language.servers` configured, one `code_nav` tool answers `definition`, `references`, `hover` and `symbols`, and `rename_symbol` applies a server rename through the same all-or-nothing writer after every target path passes the root and protected-path checks. `edit`, `write` and `apply_patch` results end with the new and resolved diagnostics for the files they changed.
-- `write` and `edit` refuse a file whose size or modification time differs from what this session's last `read` (or its own last write) saw, naming the file and telling the model to read it again. Reads are recorded per session and dropped on `session.closed`.
+- With `staleWrites: "refuse"` (off by default), `write` and `edit` refuse a file whose size or modification time differs from what this session's last `read` (or its own last write) saw, naming the file and telling the model to read it again. Reads are recorded per session and dropped on `session.closed`.
 - `repo_map { path?, maxFiles?, maxBytes? }` returns a bounded outline: paths in `git ls-files` order (or the walk order outside git) with each file's top-level declarations from the language server when one serves the file, else from a linear lexical scan for TypeScript/JavaScript, Python, Go, Rust and Java.
 - A check declared with `report: { format: "junit" | "tap" | "jest-json", path? }` returns `metadata.failures` (suite, test, file, line, message), counts, and a short failure list in the text; the raw output stays as today.
 - `read` of a `.pdf` file returns its text when `read.documents.pdf` is on and the optional `pdf-parse` peer is installed; `notebook_edit` replaces, inserts or deletes one cell of an `.ipynb` file and keeps the file's JSON layout.
@@ -32,15 +32,15 @@ Code-reality findings recorded while drafting (2026-12-05, `86ca1fba` plus the u
 - **Edit checkpoints cannot build on `file_changed` alone.** The event fires after the write (`agent/write.ts:149`, `agent/edit.ts:287`), so it cannot capture the bytes before it. Task 3 captures pre-images inside `withFileMutationQueue` (`agent/file-mutation-queue.ts:46`), which every tool mutation already passes through, and uses the events only to label checkpoints.
 - **The repo map cannot build on `IndexFacade`.** The facade and `RepositoryIndexBackend` serve `update`/`remove`/`status` and literal or semantic search hits (`agent/repository/indexed-search.ts:69-100,163-168`); there is no outline or symbol query. Task 7 builds on the language intelligence and the repository listing instead.
 - **`LanguageIntelligence.rename` writes files itself** (`agent/language/intelligence.ts:328-347`, `applyWorkspaceEdit` at `:598-635`): it decodes with `readFile(abs, "utf8")`, writes each file in turn (not all-or-nothing), and is gated only by an `ExecutionPolicy` the package never passes. Task 5 splits it into compute and apply so the tool checks every path first.
-- **Docker from JSON is possible.** `src/sandbox.ts:1-9` says a JSON config "cannot carry" a digest-pinned image and runner. `CreateDockerSandboxOptions` (`security/docker-sandbox.ts:144-165`) needs an absolute `docker` path, a digest-pinned `image`, a `sourceRoot`, a non-root numeric `user`, and an optional `network`; `runner` defaults to the CLI (`:1050`). All of them are JSON values. The container mounts the root read-only and works on a tmpfs copy (`buildCreateArgs`, `:273-276`), so edits stay in the container until `close({ export })` streams a tar to a host writer (`security/sandbox.ts:56-63`). Task 2 needs the owner to choose what the package does with that tar.
+- **Docker from JSON is possible.** `src/sandbox.ts:1-9` says a JSON config "cannot carry" a digest-pinned image and runner. `CreateDockerSandboxOptions` (`security/docker-sandbox.ts:144-165`) needs an absolute `docker` path, a digest-pinned `image`, a `sourceRoot`, a non-root numeric `user`, and an optional `network`; `runner` defaults to the CLI (`:1050`). All of them are JSON values. The container mounts the root read-only and works on a tmpfs copy (`buildCreateArgs`, `:273-276`), so edits stay in the container until `close({ export })` streams a tar to a host writer (`security/sandbox.ts:56-63`). The owner approved the Task 2 close behavior on 2026-12-23.
 
-Owner decisions this plan needs: (1) Task 2 — what happens to the Docker container's workspace at close (proposed: `docker.onClose: "discard"` by default with a `warn` note, and `"export"` writing the bounded tar to a host directory; the alternative, applying the tar onto the root, is not proposed); (2) Task 1 — whether macOS `sandbox-exec` ships as an engine (Apple marks the command deprecated and documents no profile language; proposed: ship it, with its tests skipped and counted off macOS); (3) Task 6 — whether stale-write refusal is on by default (proposed: on).
+Owner decision for Task 6 (2026-12-24): stale-write refusal is **off** by default. A host turns it on with `staleWrites: "refuse"`.
 
 Cost knobs: Task 3 writes one pre-image copy per mutated file per tool call (bounded by `checkpoints.maxBytes`, default 256 MiB per session; `checkpoints.enabled: false` writes none). Task 5's diagnostic delta adds up to `language.deltaSettleMs` (default 500 ms) of latency to each mutating call on a file a language server handles (`language.diagnosticsOnEdit: false` removes it). Task 1's bubblewrap or seatbelt wrapper adds one process spawn per command. No task adds a model call.
 
 ## Tasks
 
-- [ ] Task 1: `sandbox: "local"` — a filesystem-isolating local backend (bubblewrap, seatbelt, or a Landlock helper)
+- [x] Task 1: `sandbox: "local"` — a filesystem-isolating local backend (bubblewrap, seatbelt, or a Landlock helper)
   - Acceptance Criteria:
     - Functional:
       - `CodingSandboxKind` gains `"local"`. New config block `local?: { engine?: "auto" | "bubblewrap" | "seatbelt" | "landlock"; network?: "none" | "host"; readPaths?: string[]; writePaths?: string[]; executable?: string }`. `engine: "auto"` (default) picks `bubblewrap` on Linux and `seatbelt` on macOS; `landlock` is used only when named and needs `executable` (the absolute path of a helper that takes landrun's flags). `bubblewrap` and `seatbelt` look up `bwrap` on absolute `PATH` entries and `/usr/bin/sandbox-exec` unless `executable` is set.
@@ -82,7 +82,7 @@ Cost knobs: Task 3 writes one pre-image copy per mutated file per tool call (bou
       ```
     - Files to Create/Edit:
       - `packages/tools/coding/src/security/local-sandbox.ts`: new (engines, preflight, adapter)
-      - `packages/tools/coding/src/security/native-sandbox.ts`: factor the env, ulimit and redaction helpers into a shared module (tentative: `security/process-sandbox-shared.ts`) if `local-sandbox.ts` needs them
+      - `packages/tools/coding/src/security/native-sandbox.ts`: share the native session, environment validation, limits, process lifecycle, semaphore and redactor through an engine-specific spawn wrapper
       - `packages/tools/coding/src/sandbox.ts`, `src/config.ts` (kind, `local` block, schema), `src/index.ts` (selection, notes; host file tools stay registered for `local`)
       - `packages/tools/coding/src/security/index.ts`: export `createLocalSandbox` and the builders
       - `packages/tools/coding/src/security/__tests__/local-sandbox.test.ts`: new
@@ -95,8 +95,8 @@ Cost knobs: Task 3 writes one pre-image copy per mutated file per tool call (bou
     - `bubblewrap_args_bind_roots_and_hide_home` (pure): the argv binds the root read-write, has no bind of `$HOME`, and has `--unshare-all` without `--share-net`.
     - `seatbelt_profile_passes_paths_as_parameters` (pure): a root containing `")(allow default` appears only in `params`.
     - `landlock_args_have_no_best_effort` (pure).
-    - `local_write_outside_roots_fails` (Linux, `bwrap` present; skipped and counted otherwise): `shell {command:"echo x > /tmp/../$HOME/prism-escape"}` fails and the file does not exist on the host.
-    - `local_cannot_read_ssh_dir` (Linux, `bwrap` present): `ls ~/.ssh` inside the sandbox fails while it succeeds on the host.
+    - `local_write_outside_roots_fails` (Linux, `bwrap` present; skipped and counted otherwise): `shell` writes to a read-only mount fail and attempts to write an unmounted sibling leave no host file. The proposed `/tmp/../$HOME` target resolves inside the writable coding root.
+    - `local_cannot_read_ssh_dir` (Linux, `bwrap` present): `ls ~/.ssh` inside the sandbox fails and an existing host fixture at an absolute `.ssh/key` path is invisible.
     - `local_network_none_blocks_egress` (Linux, `bwrap` present).
     - `local_in_root_write_is_visible_to_read_tool`: coherence.
     - `missing_engine_withholds_shell_with_a_warning`: `executable` points at a missing file.
@@ -112,12 +112,20 @@ Cost knobs: Task 3 writes one pre-image copy per mutated file per tool call (bou
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 2: `sandbox: "docker"` from JSON config (owner-gated close behavior)
+  - Notes (executed 2026-12-23)
+    - Added `local` with the proposed Seatbelt option, bubblewrap and an explicit Landrun-compatible helper. Setup probes one executable and withholds the shell on failure. The host tool set keeps its containment checks and shares writes with foreground and background commands. Skill paths are captured once before the first spawn because the kernel rejects `skills.list()` during setup. The command cannot supply grants.
+    - Reused the native session and added per-child cancellation so a timeout cannot kill another running command. Local rejects setuid/setgid engines, engines under writable paths, home ancestors, changed grant targets, comma-separated Landrun paths and Landlock preflight warnings. [Landrun](https://github.com/Zouuup/landrun) can warn about unsupported kernel restrictions even without best-effort mode.
+    - Linux host, Bun 1.4.5, resolved `/bin/bash`, 100 sequential `true` commands per backend excluding setup. `none` took 306.95 ms and `local` took 1387.12 ms, an additional 10.80 ms per command for the wrapped execution path. Setup adds one preflight.
+    - The new suite passed 11 tests with one macOS skip. Bubblewrap ran on the host because the outer sandbox blocks network namespace setup. Seatbelt and Landlock builders passed pure tests. No macOS host or Landrun executable was available. The tools suite passed serially with 1,818 passes, 55 skips and zero failures. Parallel reruns intermittently failed the existing hard-deny timing and batch search budget tests. Tools typecheck, Biome and the tools declaration compatibility check passed.
+    - Regenerated the tools baseline with the release script's `runGates` API scoped to `@arnilo/prism-tools` after the release evidence check blocked the CLI. Eight additions cover three types, four builders and the factory. Three existing entries gained the kind, config block and selected shell operations. Updated the corresponding host-builder API entries from generated output. Left unrelated index drift untouched, so `--check` still reports `api.json`, `errors.json` and `examples.json`.
+    - Repository checks remain blocked. Root typecheck reports SQLite binding errors in `store-sqlite` and its compilation excludes the coding package. Release evidence lacks Anthropic and Bedrock coverage and a PostgreSQL URL. A separate packaging check also reports kernel and package budget overruns. No release budgets or evidence were changed.
+
+- [x] Task 2: `sandbox: "docker"` from JSON config (owner-gated close behavior)
   - Acceptance Criteria:
     - Functional:
       - New config block `docker?: { image: string; executable?: string; user?: string; network?: "none"; onClose?: "discard" | "export"; exportDir?: string }`. `image` must match the existing digest rule (`name@sha256:<64 hex>`, `IMAGE_DIGEST_RE`); `executable` defaults to `docker` found on absolute `PATH` entries (a Docker-CLI-compatible binary such as `podman` may be named); `user` defaults to `<uid>:<gid>` of the process and fails the load when that is root; `network` accepts only `"none"` from JSON (a custom network needs a host-built `browserEgress` attestation, which stays a library option).
       - `buildAdapter("docker", …)` calls `createDockerSandbox({ docker, image, sourceRoot: root, user, network: { mode: "none" } })`. The error at `src/sandbox.ts:54` is removed; `sandbox: "docker"` without a `docker` block fails closed with `warn` naming `docker.image`.
-      - With plan 242 Task 5 in the tree, the hook checks container paths lexically against `/workspace` and the adapter is closed on agent dispose. At close, **owner decision**: `onClose: "discard"` (proposed default) drops the container workspace and setup adds `warn` `docker workspace changes are discarded at close; set docker.onClose: "export" to keep them`; `onClose: "export"` passes `close({ export })` a writer that streams the bounded tar to `<exportDir>/<sandbox id>.tar` (`exportDir` absolute, outside the roots, required with `"export"`) and writes `<id>.json` with the export metadata. Applying the tar onto the root is not offered.
+      - With plan 242 Task 5 in the tree, the hook checks container paths lexically against `/workspace` and the adapter is closed on agent dispose. At close, **owner decision (2026-12-23)**: `onClose: "discard"` (default) drops the container workspace and setup adds `warn` `docker workspace changes are discarded at close; set docker.onClose: "export" to keep them`; `onClose: "export"` passes `close({ export })` a writer that streams the bounded tar to `<exportDir>/<sandbox id>.tar` (`exportDir` absolute, outside the roots, required with `"export"`) and writes `<id>.json` with the export metadata. Applying the tar onto the root is not offered.
       - The README's backend table and `src/sandbox.ts`'s header no longer say JSON cannot select Docker.
     - Performance: container create and workspace import happen once per agent at setup (as `e2b`); no per-call change.
     - Code Quality: the config mapping is one function in `src/sandbox.ts`; no second Docker option table.
@@ -131,7 +139,7 @@ Cost knobs: Task 3 writes one pre-image copy per mutated file per tool call (bou
       - Bind-mount the root read-write — rejected: it changes the Docker adapter's security model (read-only source, tmpfs workspace), which the adapter's capability claims rely on.
       - Apply the exported tar onto the root at close — rejected for this plan: it overwrites files the user changed meanwhile; offered to the owner only as an alternative.
     - Chosen Approach:
-      - Map a small JSON block onto the existing factory; let the owner choose discard or export.
+      - Map a small JSON block onto the existing factory; default to discard with a warning and support explicit export.
     - API Notes and Examples:
       ```jsonc
       { "root": "/srv/app", "sandbox": "docker",
@@ -139,7 +147,9 @@ Cost knobs: Task 3 writes one pre-image copy per mutated file per tool call (bou
       ```
     - Files to Create/Edit:
       - `packages/tools/coding/src/sandbox.ts`, `src/config.ts`, `src/index.ts`
-      - `packages/tools/coding/src/__tests__/sandbox-config.test.ts`: new cases
+      - `packages/tools/coding/src/agent/shell.ts` and `src/security/docker-sandbox.ts` for shared executable lookup, validators and export error handling
+      - `packages/tools/coding/src/__tests__/sandbox-config.test.ts`: new cases with a runner stub and a CLI fixture for agent disposal
+      - `packages/hosts/host-builder/data/api.json`: generated `ToolsCodingConfig` entry
       - `scripts/compat-baseline/arnilo__prism-tools.txt`: additive (`ToolsCodingConfig.docker`)
       - `packages/tools/coding/README.md`, `docs/coding-security.md`, `packages/tools/CHANGELOG.md`, `CHANGELOG.md`
     - References:
@@ -159,7 +169,15 @@ Cost knobs: Task 3 writes one pre-image copy per mutated file per tool call (bou
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 3: Edit checkpoints and rewind, without the user's stash
+  - Notes (executed 2026-12-23)
+    - The owner chose discard with a warning by default and opt-in export. The authority-scoped JSON block uses the existing Docker factory, image and user validators, absolute PATH lookup and package command cap. A missing block withholds `shell` and warns about `docker.image`. An invalid image, root identity or unsafe export directory fails setup.
+    - Agent disposal closes the adapter through the package lifecycle, which reports failures via `hook.error`. Export checks lexical and resolved roots at setup and close. It stages the bounded tar privately until both passes agree, then publishes the tar and JSON without overwriting existing files. This requires hard-link support in the host-controlled export directory. Nothing is applied to the checkout.
+    - The Docker, E2B and sandbox config suites passed 42 tests with one gated live Docker skip. A stub runner checked create/import arguments and a CLI fixture exercised agent disposal. Tests also cover a redirected directory, mismatched export hashes and existing metadata. Tools typecheck and Biome passed.
+    - The serial host tools run passed 1,825 tests with 55 skips and one failure in the previously intermittent scan-budget test. The affected file passed all 10 tests on an isolated host rerun. The parallel sandbox run timed out after 300 seconds. The serial sandbox run hit restrictions on local listeners and child writes.
+    - The scoped tools declaration check passed. The sole baseline change adds `readonly docker?: { readonly image: string; readonly executable?: string; readonly user?: string; readonly network?: "none"; readonly onClose?: "discard" | "export"; readonly exportDir?: string; }` to `ToolsCodingConfig`. Updated its generated host-builder entry. The index check still reports unrelated drift in `api.json`, `errors.json` and `examples.json`.
+    - Root typecheck remains blocked by SQLite binding types. The docs suite passed 74 tests and failed example compilation, including missing `fetch.preconnect` and SQLite type errors. The release CLI still lacks Anthropic and Bedrock coverage and PostgreSQL evidence, so baseline generation and verification used `runGates` scoped to the tools package.
+
+- [x] Task 3: Edit checkpoints and rewind, without the user's stash
   - Acceptance Criteria:
     - Functional:
       - New config `checkpoints?: { enabled?: boolean; dir?: string; maxBytes?: number; keep?: "session" | "none" }` (defaults: enabled, `dir` = `<os.tmpdir()>/prism-coding-checkpoints/<agent instance id>`, `maxBytes` 256 MiB per session, `keep: "none"`, which deletes a session's checkpoints on `session.closed`). `dir` is absolute and outside every root; a `dir` inside a root fails the load.
@@ -195,12 +213,13 @@ Cost knobs: Task 3 writes one pre-image copy per mutated file per tool call (bou
       - `packages/tools/coding/src/checkpoints.ts`: new
       - `packages/tools/coding/src/agent/file-mutation-queue.ts`: optional capture hook
       - `packages/tools/coding/src/agent/write.ts`, `edit.ts`, `delete.ts`, `move.ts`: pass the tool call id to the capture
-      - `packages/tools/coding/src/agent/git-tools.ts`: stop passing `createCheckpoint` from the package path (tentative: a package-level option, since library users keep the parameter)
+      - `packages/tools/coding/src/agent/git-tools.ts`: gate the stash parameter with `allowStash` on the Git tool factory
       - `packages/tools/coding/src/config.ts`, `src/index.ts` (service, command, `turn.started` and `session.closed` observers)
+      - `packages/tools/coding/src/agent/atomic-write.ts`, `src/sandbox.ts` and `src/security/sandbox-fs-operations.ts`: restore bytes and modes through the selected backend
       - `packages/tools/coding/src/__tests__/checkpoints.test.ts`: new
-      - `scripts/compat-baseline/arnilo__prism-tools.txt`: additive (`CodingCheckpointService`, config)
+      - `scripts/compat-baseline/arnilo__prism-tools.txt`: additive (`CheckpointSummary`, `CodingCheckpointService`, config and Git options). Refresh the corresponding host-builder API entries.
       - `packages/tools/coding/README.md`, `packages/tools/CHANGELOG.md`, `CHANGELOG.md`
-      - `apps/prism-agent/src/host/coding.ts`: none expected; its suite must stay green (its scenarios do not commit on a dirty tree; confirm)
+      - `apps/prism-agent/src/host/coding.ts`: no new host wiring. Verify its suite and update the generated schema, sandbox enum expectation, JSONL fixture and eval report pins.
     - References:
       - REPORT §7.3 row "Edit checkpoints and rewind per turn"; tools-coding "Feature suggestions" bullet "Undo/checkpoint of agent edits"
   - Test Cases to Write:
@@ -222,11 +241,21 @@ Cost knobs: Task 3 writes one pre-image copy per mutated file per tool call (bou
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 4: `apply_patch` — a multi-file edit that applies all hunks or none
+  - Notes (executed 2026-12-23)
+    - File tools call `mutate` under the path lock after validation. A per-call hook carries the session and turn, reuses the edit buffer and commits only successful changes. Both sides of a move are captured before rename. Recursive deletes retain undo records for completed unlinks. Directory operations track files only. Future tools in Tasks 4, 5 and 9 must use the same hook and register their names with `installCheckpoints`.
+    - Private per-session SHA-256 blobs have reference counts and a 256 MiB default retention budget. Metadata stays in memory. Default cleanup observes session close asynchronously. `keep: "session"` retains history until agent disposal. The command takes its session from the host and the trusted service partitions records by the supplied session ID. Rewind checks the current roots, protected paths and last content, restores each affected path once and records the successful subset as one undoable call.
+    - Package Git commits omit the stash option by default. A real repository test verified a pre-existing stash, unrelated dirty file and HEAD were unchanged. The standalone factory and `GitOperations` retain the option.
+    - Local 1 MiB write benchmark on Bun 1.4.5 under the temporary directory, alternating plain and checkpointed writes with unique pre-images. After three warmups per variant, 20 samples each gave median 1.56 ms plain and 6.54 ms checkpointed, about 4.98 ms added.
+    - The tools declaration gate passed with four additive changes and no removals. Added `CheckpointSummary`, `CodingCheckpointService`, `ToolsCodingConfig.checkpoints?` and `GitToolsOptions.allowStash?`. Updated the matching host-builder API entries. The full index check still reports existing drift in `api.json`, `errors.json` and `examples.json`.
+    - Reference host suite passed 133 tests with one live skip. Refreshed the stale local sandbox enum and generated schema, pinned event sequence numbers and normalized generated trace IDs. The changed Git tool schema affects token estimates. Verified the new eval pins with repeated host runs using the fixture page. The sandbox DNS refusal produces a different report.
+    - Tools typecheck, Biome and all 13 checkpoint tests passed. Root typecheck remains blocked by ten SQLite binding errors. The release CLI still requires Anthropic and Bedrock coverage and PostgreSQL conformance evidence. The tools baseline was generated and verified with scoped `runGates`.
+    - The first full tools run passed 1,839 tests with 55 skips and the previously intermittent scan-budget failure. The final run passed 1,837 with 55 skips and three failures in hard-deny timing, descriptor cleanup and OOXML timing. A serial rerun of the four affected files passed 47 of 48. Only the hard-deny timing check remained above budget (67.5 ms versus 50 ms for 1,000 reads). It passed on the first tools run. No threshold was changed. Live Docker and E2B runs were skipped.
+
+- [x] Task 4: `apply_patch` — a multi-file edit that applies all hunks or none
   - Acceptance Criteria:
     - Functional:
       - New tool `apply_patch { patch: string }` (registered unless `readOnly`; `effects: ["write"]`), accepting a unified diff of up to `ceilings.patchFiles` files (default 64) and `maxPatchBytes` (default 1 MiB). It is parsed with `parsePatch` from `diff` (9.x). Each file entry is a modify (`--- a/x` / `+++ b/x`), an add (`--- /dev/null`), or a delete (`+++ /dev/null`); a rename (different old and new names) is refused with `apply_patch: renames are not supported; use move`.
-      - Every hunk of every file is applied in memory with `applyPatch(source, filePatch, { fuzzFactor: 0, autoConvertLineEndings: true })` before anything is written. If any file's patch returns `false`, the tool returns an error naming the file and the first hunk header that did not fit, and writes nothing. A modify of a missing file, or an add of an existing file, is refused the same way.
+      - Every hunk of every file is applied in memory with exact context by the tool's own fitter (amended 2026-12-24, see Notes) before anything is written. A hunk is taken at its stated line, or at the only other place it fits; several places refuse the patch. If a hunk does not fit, the tool returns an error naming the file and the first hunk header that did not fit, and writes nothing. A modify of a missing file, or an add of an existing file, is refused the same way.
       - Files are read and written as bytes with the rules of plan 242 Task 2: a file that is not valid UTF-8 or has a NUL in its first 8 KiB is refused; each file keeps its own line endings.
       - Writes run in path order through the atomic writer (plan 242 Task 1), each under `withFileMutationQueue`, with all target paths' queues held for the duration so no other tool interleaves. If a write fails, every file already written is restored from the in-memory original (or deleted for an add), and the error says which file failed and that the rest were restored.
       - The hard-deny hook learns the paths: `targets.ts` gains a `apply_patch` entry that extracts the old and new file names from the `patch` argument (one `parsePatch` call, bounded by `maxPatchBytes`), strips `a/`/`b/`, and checks them as write targets (root containment and protected paths). A patch the hook cannot parse is denied with `apply_patch denied: patch could not be parsed`.
@@ -277,14 +306,19 @@ Cost knobs: Task 3 writes one pre-image copy per mutated file per tool call (bou
       - `packages/tools/CHANGELOG.md`, `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-24)
+    - `agent/apply-patch.ts` parses with `parsePatch` and fits hunks itself: `applyPatch` converts line endings only when a file has one kind, and does not say which hunk failed. `agent/multi-file-write.ts` holds `writeFilesAllOrNothing`; `file-mutation-queue.ts` gained `queueMutations`. The hook and the tool read a patch through one parser. Works on the host, in `native` and in containers. Off in `readOnly`, and not registered beside a `write` or `edit` with custom operations and no patch backend (ACP).
+    - Hunk placement was tightened after review: the first version took the nearest match and could change the wrong function while reporting success. Moved hunks are now listed in the result.
+    - Also refused: absolute paths, file modes, links, a change outside its hunk (`parsePatch` skips such lines silently), and one path used as a file and as a directory. A failed write that cannot be undone keeps that file's checkpoint.
+    - A read-only target does not fail in the atomic writer (it renames), so it is refused up front, and the rollback test uses a read-only directory.
 
-- [ ] Task 5: LSP navigation tools, `rename_symbol`, and the diagnostic delta on edits
+- [x] Task 5: LSP navigation tools, `rename_symbol`, and the diagnostic delta on edits
   - Acceptance Criteria:
     - Functional:
       - With `language.servers` configured (the existing gate, `src/index.ts:187-188`), the package registers `code_nav { operation: "definition" | "references" | "hover" | "symbols", path?, line?, column?, query? }` (`effects: ["read"]`). Lines and columns are 1-based in arguments and output (LSP's 0-based positions are converted, as `formatDiagnostic` does at `diagnostics-tool.ts:63-65`). `symbols` takes `query` and calls `workspaceSymbols`; the others need `path`, `line`, `column`. Results are `path:line:col` lines (hover: the text, capped at 8 KiB), at most `maxResultsPerQuery`, with locations outside the roots dropped and counted.
-      - `rename_symbol { path, line, column, newName }` (`effects: ["write"]`, not registered with `readOnly`). `LanguageIntelligence` gains `prepareRename(loc & { newName }) → LanguageWorkspaceEdit` (compute only); `rename` keeps its signature and calls `prepareRename` then its own apply. The tool computes the edit, checks every target file in-tool with the same containment and protected-path checker the hook uses (exposed by the `coding.targets` service as a path check), refuses the whole rename if any file is outside or `deny`-protected, asks (returns a tool error telling the model the rename needs approval) if any is `ask`-protected, and applies all files through Task 4's `writeFilesAllOrNothing`.
+      - `rename_symbol { path, line, column, newName }` (`effects: ["write"]`, not registered with `readOnly`). `LanguageIntelligence` gains `prepareRename(loc & { newName }) → LanguageWorkspaceEdit` (compute only); `rename` keeps its signature and calls `prepareRename` then its own apply. The tool computes the edit, checks every target file in-tool with the same containment and protected-path checker the hook uses (`createPathCheck`, internal; not on the `coding.targets` service), refuses the whole rename if any file is outside or `deny`-protected, asks (returns a tool error telling the model the rename needs approval) if any is `ask`-protected, and applies all files through Task 4's `writeFilesAllOrNothing`.
       - `code_nav` and `rename_symbol` are added to `PATH_ARG_KEYS` (`path`), so the hook checks the starting file.
-      - New config `language.diagnosticsOnEdit` (default `true` when servers are configured) and `language.deltaSettleMs` (default 500, max 5,000). After `edit`, `write`, `apply_patch` or `rename_symbol` changes a file a server handles, the tool calls `syncDocument` and `diagnosticDelta` for the changed files (at most 16 per call) and appends `Diagnostics: +N new, -M resolved` with up to 20 new lines. A server error or timeout appends nothing and never fails the edit. The previous view per file is kept per session.
+      - New config `language.diagnosticsOnEdit` (default `true` when servers are configured) and `language.deltaSettleMs` (default 500, max 5,000). After `edit`, `write`, `apply_patch` or `rename_symbol` changes a file a server handles, a wrapper around the tools calls `diagnosticDelta` (which resends changed text itself) for the changed files (at most 16 per call) and appends `Diagnostics: +N new, -M resolved` with up to 20 new lines. A server error or timeout appends nothing and never fails the edit. The previous view per file is kept per session.
       - Language servers keep running on the host, outside any sandbox, with the existing `warn` (`src/index.ts:189-191`).
     - Performance: navigation is one LSP request per call; the delta adds at most `deltaSettleMs` per mutating call on a served file, and `diagnosticsOnEdit: false` removes it (stated in the README).
     - Code Quality: one tool module `agent/code-nav-tool.ts` sharing the per-cwd language handle with `diagnostics` (the handle map at `src/index.ts:192-203` becomes one map of `LanguageIntelligence` per cwd); `applyWorkspaceEdit`'s utf8 read-and-write loop is replaced by the all-or-nothing writer so it inherits plan 242 Task 2's byte rules.
@@ -330,16 +364,22 @@ Cost knobs: Task 3 writes one pre-image copy per mutated file per tool call (bou
       - `packages/tools/CHANGELOG.md`, `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-24)
+    - `code_nav`, `rename_symbol` (`agent/code-nav-tool.ts`) and the delta (`agent/diagnostic-delta.ts`, a wrapper in `cwdTools`) share one server handle per directory (`agent/language/handle.ts`). A worktree's servers stop when no open session is bound to it.
+    - Docker and E2B register none of the language tools. `diagnostics` was registered there before, and read the host's `/workspace` instead of the container's. Behavior change, in the changelog.
+    - Servers publish in stages, so the result has two more lines than planned: `N that may be older than this change` and `N no longer reported so far`. `+N new` is used only against a sure baseline. Diagnostics are compared without their line numbers.
+    - Fixed in the existing LSP code on the way: server start and abort races, request ids, stale open documents, URIs with `@ ( )`, overlapping and CRLF text edits, retriable server errors.
+    - Checked against the real typescript-language-server by hand; the committed tests use the fake server.
 
-- [ ] Task 6: Stale-write detection on a per-session read record
+- [x] Task 6: Stale-write detection on a per-session read record
   - Acceptance Criteria:
     - Functional:
       - The package keeps a read record per session: `path → { size, mtimeMs }`, set by a successful `read` (all three add sites, `read.ts:575,608,693`) and by the session's own successful `write`/`edit`/`apply_patch`/`rename_symbol`/`notebook_edit` (after the write), bounded at 4,096 paths per session (oldest dropped), and deleted on `session.closed`. It replaces the single shared `ReadPathSet` the tools are built with; plan 258 Task 4's `requireReadBeforeWrite` reads the same record (a path is "read" when it has an entry).
-      - New config `staleWrites?: "refuse" | "off"` (proposed default `"refuse"`; owner decision 3). With `"refuse"`, `write` and `edit` of an existing file that has an entry whose `size` or `mtimeMs` differs from the file's current `stat` return an error `Refusing <op> to <path>: the file changed since you last read it. Read it again.` and write nothing. A file with no entry is not refused by this rule.
+      - New config `staleWrites?: "refuse" | "off"` (default `"off"`, owner decision 2026-12-24). With `"refuse"`, `write` and `edit` of an existing file that has an entry whose `size` or `mtimeMs` differs from the file's current `stat` return an error `Refusing <op> to <path>: the file changed since you last read it. Read it again.` and write nothing. A file with no entry is not refused by this rule.
       - `force: true` (already in the schema when `requireReadBeforeWrite` is on, `write.ts:91-98`) also bypasses this check; the schema gains `force` when `staleWrites` is `"refuse"`.
       - Sandbox file tools (`native`, container backends) record and compare through the sandbox `stat` they already make.
     - Performance: one `stat` per guarded write (the tools already `stat` for mode after plan 242 Task 1, so the check reuses it); memory is bounded per session.
-    - Code Quality: `agent/read-path-set.ts` becomes the per-session record (`ReadRecord`), keyed by `ToolExecutionContext.sessionId`; the persistence helper (`createReadPathSetPersistence`) persists paths only as before. No second structure.
+    - Code Quality: `agent/read-path-set.ts` becomes the per-session record (still named `ReadPathSet`), keyed by `ToolExecutionContext.sessionId`; the persistence helper (`createReadPathSetPersistence`) persists paths only as before. No second structure.
     - Security: the record holds paths and numbers, never content; a session cannot see or clear another session's record.
   - Approach:
     - Documentation Reviewed:
@@ -374,11 +414,16 @@ Cost knobs: Task 3 writes one pre-image copy per mutated file per tool call (bou
     - Public API or behavior impacted: yes — a config field and a new refusal
     - Docs pages to create/edit:
       - `packages/tools/coding/README.md`: `staleWrites`, the refusal text, `force`
-      - `packages/tools/CHANGELOG.md`, `CHANGELOG.md`: `## [Unreleased]`, Added (behavior-changing default)
+      - `packages/tools/CHANGELOG.md`, `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-24)
+    - `staleWrites` is off by default (owner). It covers `write`, `edit`, `notebook_edit` and `apply_patch` (modify and delete), under the path lock, sharing one record per session with `requireReadBeforeWrite`. With both off, tool names, descriptions and schemas are unchanged and no extra `stat` runs.
+    - `ReadPathSet` was changed in place instead of adding `ReadRecord`: `add(path, stat?)`, `stat`, `delete`, at most 4,096 paths. A guarded host `write` makes two stats, not one.
+    - A forced partial edit of a stale file keeps the old record, so the next unforced change is refused again.
+    - `rename_symbol`, `delete` and `move` are not guarded.
 
-- [ ] Task 7: `repo_map` — a bounded outline of the repository
+- [x] Task 7: `repo_map` — a bounded outline of the repository
   - Acceptance Criteria:
     - Functional:
       - New read tool `repo_map { path?, maxFiles?, maxBytes? }` (defaults 400 files, 32 KiB; ceilings 4,000 and 256 KiB under `ceilings`). It lists files under `path` (default the cwd) with the repository listing plan 258 Task 9 builds (`git ls-files` in a work tree, the bounded walk otherwise), skipping read-protected paths (plan 242 Task 3) and binary files by extension.
@@ -429,11 +474,15 @@ Cost knobs: Task 3 writes one pre-image copy per mutated file per tool call (bou
       - `packages/tools/CHANGELOG.md`, `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-24)
+    - `agent/repo-map-tool.ts` and a pure lexical scanner, `agent/repository/outline.ts` (TypeScript/JavaScript, Python, Go, Rust, Java). `LanguageIntelligence.documentSymbols` is new. Servers get at most 2 s per call, then a 60 s pause: a silent server first cost 15 s on every call.
+    - Protected files are matched below every root that holds them, as the hook does. Registered in `readOnly` too.
+    - Default and ceiling: 400 files and 32 KiB; `ceilings.repoMapFiles` 4,000 and `repoMapBytes` 262,144.
 
-- [ ] Task 8: Structured test failures from `coding_check`
+- [x] Task 8: Structured test failures from `coding_check`
   - Acceptance Criteria:
     - Functional:
-      - `NamedCheckDefinition` (`agent/checks.ts:26-34`) gains `report?: { format: "junit" | "tap" | "jest-json"; path?: string }`. `junit` and `jest-json` read the host-declared `path` (resolved inside the check's `cwd` and the roots; required for those formats) after the check exits; `tap` parses the check's stdout. The report file is read up to 8 MiB.
+      - `NamedCheckDefinition` (`agent/checks.ts:26-34`) gains `report?: { format: "junit" | "tap" | "jest-json"; path?: string }`. `junit` and `jest-json` read the host-declared `path` (relative, and inside the check's `cwd`; required for those formats) after the check exits; `tap` parses the check's stdout. The report is read up to 8 MiB, `junit` up to 2 MiB.
       - The parsers produce `{ total, passed, failed, skipped, failures: [{ suite?, test, file?, line?, message }] }`: JUnit `<testsuite>/<testcase>` with `<failure>`/`<error>` (message attribute or text, `file`/`line` attributes when present); TAP 13/14 `not ok N - name` lines with a YAML diagnostic block's `message`, `at`/`file`/`line`; Jest/Vitest JSON `testResults[].assertionResults[]` with `failureMessages`.
       - The tool result's `metadata.report` holds that object with at most 100 failures and each `message` capped at 2 KiB; the text starts `N failed, M passed, K skipped` and lists up to 10 failures as `file:line suite › test: first message line`, then the capped raw output as today. A missing or unparseable report adds `metadata.reportError` (`report_missing`, `report_invalid`) and the result is otherwise today's.
       - The report file is deleted before each run (so a stale report is never read) only when it is inside the check's `cwd`.
@@ -477,8 +526,15 @@ Cost knobs: Task 3 writes one pre-image copy per mutated file per tool call (bou
       - `packages/tools/CHANGELOG.md`, `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-24)
+    - `agent/check-reports/` parses `junit`, `tap` and `jest-json`. The old report is deleted before the run. Live `bun test` JUnit and `node --test` TAP runs are in the tests.
+    - `junit` is read up to 2 MiB, not 8: XML parsing blocks the event loop for about 0.3 to 0.8 s of CPU per MiB. Reports past that (about 11,000 tests) are `report_invalid`, and the text says why. Owner may want this raised.
+    - The report path is contained by the check's `cwd` only, which host config chooses, not by the roots.
+    - Text is cut at whitespace before the session redactor runs, so no partial token is left. A secret with spaces or several lines can still show in part.
+    - A DOCTYPE with internal entities is parsed without expansion; an external one is refused.
+    - Behavior change: a relative `checks.<name>.cwd` resolves against the root or the session's worktree, not the process directory.
 
-- [ ] Task 9: PDF text through `read`, and `notebook_edit`
+- [x] Task 9: PDF text through `read`, and `notebook_edit`
   - Acceptance Criteria:
     - Functional:
       - New config `read?: { documents?: { pdf?: boolean; maxInputBytes?: number } }` (default off). When on, the package passes a `DocumentReader` (`agent/read.ts:196-210`) that extracts PDF text with the optional `pdf-parse` peer (already in the bundle's `peerDependencies`), imported dynamically on the first PDF read; `maxInputBytes` default 32 MiB. Without the peer, setup adds `info` `read.documents.pdf needs the optional pdf-parse peer` and `read` of a PDF behaves as today.
@@ -518,8 +574,12 @@ Cost knobs: Task 3 writes one pre-image copy per mutated file per tool call (bou
       - `packages/tools/CHANGELOG.md`, `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-24)
+    - PDF text comes from `agent/document-readers/pdf.ts` in one worker per file (`pdf-worker.ts`), stopped on abort or after 30 s. The first version parsed on the main thread and a small crafted PDF froze the host. **Memory is still not bounded:** an 800 KB file reached about 2 GiB. The option is off by default and the README says to leave it off for hostile PDFs.
+    - `offset`, `limit` and `findText` do not apply to a PDF, so text past 50 KB cannot be read. `DocumentReader` gained an optional `accepts(path)`, so other files are not loaded for the reader.
+    - `notebook_edit` replaces only the addressed cell's bytes.
 
-- [ ] Task 10: An example and the reference host
+- [x] Task 10: An example and the reference host
   - Acceptance Criteria:
     - Functional:
       - New example `examples/coding-edit-loop.ts` on the mock provider: `apply_patch` on two files, a stale-write refusal, `coding:rewind` of the patch, and `repo_map`. It runs under the examples gate with no secret.
@@ -554,6 +614,9 @@ Cost knobs: Task 3 writes one pre-image copy per mutated file per tool call (bou
       - `examples/README.md`: one line
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-24)
+    - `examples/coding-edit-loop.ts` runs and prints the expected result. The gate test `examples_demos_run_to_completion_and_emit_no_secret` cannot reach it: the examples' type emit fails first on 31 errors in other files (Bun `fetch` and SQLite types). None is in this example or the coding package.
+    - Reference host suite: 133 pass, 3 live skips, 0 fail. The three new default tools raise its mock token estimates by about 1,250 per coding request, so the eval pins were renewed. The eval test now mocks `playwright-core` itself, because its result depended on whether `cli.test.ts` ran first. `UNUSED_CODING_TOOLS` lists the new tools.
 
 ## Verification (whole plan)
 
@@ -569,8 +632,31 @@ Cost knobs: Task 3 writes one pre-image copy per mutated file per tool call (bou
 
 ## Compromises Made
 
-- To be filled after tasks are completed and tests pass.
+- PDF text is off by default and its memory use is not bounded. The 30 s limit and a worker keep the host responsive, but an 800 KB file reached about 2 GiB.
+- JUnit reports are read up to 2 MiB instead of the planned 8 MiB, because XML parsing holds the event loop.
+- Check reports are cut before the redactor runs. No partial token is left, but a secret with spaces or several lines can show in part.
+- `code_nav` hover text is not filtered by protected paths. It can quote types or values from a protected file.
+- Language tools do not run in Docker or E2B. `diagnostics` was registered there before, but read the wrong tree.
+- With servers that publish in stages, an edit's result often says "may be older" or "no longer reported so far" instead of a firm count, and a clean edit can take the whole `deltaSettleMs` (500 ms).
+- The three tools added by default cost about 2,500 characters of schema per request. The recorded budget went from 10,000 to 11,500 characters.
+- `coding-standard` judges `rename_symbol` by its starting file only.
+- Putting back a deleted hard-linked file after a later failure makes it a separate file.
+- Nothing ran in a real Docker or E2B sandbox, or on macOS.
+- Whole-plan verification (2026-12-24), on a tree shared with other unfinished plans:
+  - `packages/tools`: 2,045 pass, 55 skip, 3 fail on the final code, at load average 25. The three are load-sensitive: `hard_deny_decision_budget` (the code from before this plan also exceeds its 50 ms at that load), `search stops at the scan budget like the host walk` (fails about one run in three) and the browser test `release_gate_refuses_a_download_it_did_not_ask_about` (passes alone). An earlier full run, before the last refactor, had no failure. `tsc` is clean.
+  - `packages/extensions`: 2,102 pass, 230 skip, 0 fail. `apps/prism-agent`: 133 pass, 3 skip, 0 fail. `examples/coding-edit-loop.ts` runs.
+  - Root `bun run test`: 6 of 10 stages red. From this plan and fixed here: one unnamed swallowed error, a `node` spawn in a test, ten functions over the complexity ratchet (38, back to the recorded 28), and two sync calls (8, back to 6).
+  - Still red and shared with this plan: export count (2,015 for prism-tools against 1,875; this plan added 22), package sizes, and the host-builder eval lock (it pins the indexes, and the skill changed too). They need one rebaseline when the open plans land.
+  - Still red and not from Tasks 4–10: non-null assertions in the coding package (147 against 139, the same count before Task 4), the SQLite typings that stop `build:core` and with it the build-race suites, provider coverage and PostgreSQL evidence in the release gate, retired names, the host import allow-list, and 7 limits not in the inventory.
 
 ## Further Actions
 
-- To be filled after task completion with improvements, rationale, and priority.
+- **P2: Bound PDF memory.** Extract PDFs in a child process with an OS memory limit. Why: A PDF under 1 MiB can take about 2 GiB in the host process. The option is off by default.
+- **P2: Redact check reports before they are cut.** Pass the session redactor to `coding_check` so it runs on the raw report fields. Why: A secret with spaces or several lines can still show in part. Needs new API.
+- **P2: Decide the JUnit report bound.** Keep 2 MiB, or parse in a worker and go back to the planned 8 MiB. Why: Reports past about 11,000 tests are not read. Owner decision.
+- **P2: Tell path trackers about the new coding tools.** Teach `context-files` (nested files), the memory system's touched paths and triggers, and the wiki context which files `apply_patch`, `rename_symbol`, `notebook_edit` and `code_nav` touch. Why: They read `args.path` of a fixed tool list, so a patched file brings in no nested instructions or memory cues.
+- **P2: Let guardrail packs see the files of a rename.** Judge every file `rename_symbol` will change, not only its `path`. Why: The language server picks the files, so `coding-standard` cannot protect test files from a rename.
+- **P3: Read a PDF past its first 50 KB.** Support `offset` or a page range for documents in `read`. Why: The rest of a long PDF cannot be reached.
+- **P3: Match protected paths below every root in `grep` and `glob`.** Use the same rule as `repo_map`. Why: With a root nested in `root`, an exact-path entry may be missed. Seen in the code, not reproduced.
+- **P3: Run the new tools in real Docker and E2B sandboxes.** One gated live leg each for `apply_patch`, `notebook_edit`, `repo_map` and stale writes. Why: The tests run the real scripts through the host shell only.
+- **P3: Make two load-sensitive coding tests stable.** `hard_deny_decision_budget` and `search stops at the scan budget like the host walk`. Why: Both fail on a loaded machine. The second has no known cause.

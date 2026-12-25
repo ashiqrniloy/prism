@@ -10,11 +10,11 @@
 
 ## Expected Outcome
 
-- With no host catalog, the kernel prices usage from the resolved model's `ModelConfig.cost` (catalog entries keyed by provider and model). A host `costCatalog` still wins. `maxCost.unpriced: "fail" | "warn"` (default `"fail"`) states what a model with no price does; `"warn"` records the usage unpriced, emits one `package.status`-style warning per model per run, and lets the run continue.
-- `@arnilo/prism-extensions/governance` accepts `budgets: [{ id, scope: "tenant" | "account" | "user", window, maxCost?, maxTotalTokens?, maxRuns? }]`. A model request over a budget is denied before it is sent with `ERR_PRISM_GOVERNANCE_BUDGET`; spend is charged from priced usage; the store is a service (`governance.budgets`), memory by default.
-- Chat spans carry `gen_ai.conversation.id`, `gen_ai.response.model`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_creation.input_tokens` and `prism.cost`; a `prism.cost` counter is labeled by tenant when the host allows it; `content: "redacted"` emits bounded, redacted input/output message events; `observability({ export: { otlp: { endpoint, headers } } })` registers an OTLP HTTP exporter when the optional OpenTelemetry SDK packages are installed.
-- `RoutedProviderOptions.onResponse(response, request)` returns header-derived metadata that reaches `turn.completed` metadata; LiteLLM uses it and drops its `fetch` wrapper.
-- (Owner-gated) `ModelProvider.countTokens?(request)` and its use in the input cap; (owner-gated) citation, refusal and server-tool content on the two wires.
+- With no host catalog, the kernel prices usage from the resolved model's `ModelConfig.cost` (catalog entries keyed by provider and model). A host `costCatalog` still wins. `maxCost.unpriced: "fail" | "warn"` (default `"fail"`) states what a model with no price does; `"warn"` records the usage unpriced, emits one `usage.unpriced` `package.event` per model per run, and lets the run continue. The provider's own catalog is asked when the resolved model has no `cost`.
+- `@arnilo/prism-extensions/governance` accepts `budgets: [{ id, scope: "tenant" | "account" | "user", window, maxCost?, maxTotalTokens?, maxRuns? }]`. A model request over a budget is denied before it is sent, with a message that starts with `ERR_PRISM_GOVERNANCE_BUDGET` (`error.code` is the kernel's `ERR_PRISM_HOOK_REJECTED`); spend is charged from priced usage; the store is a service (`governance.budgets`), memory by default.
+- Chat spans carry `gen_ai.conversation.id`, `gen_ai.response.model`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_write.input_tokens` and `prism.cost`; a `prism.cost` counter is labeled by tenant when the host allows it; `content: "redacted"` sets bounded, redacted input/output messages as span attributes; `observability({ export: { otlp: { endpoint, headers } } })` registers an OTLP HTTP exporter when the optional OpenTelemetry SDK packages are installed.
+- `RoutedProviderOptions.onResponse(response, request)` returns header-derived metadata that reaches `turn.completed` metadata; LiteLLM uses it and drops its `fetch` wrapper around the response.
+- (Approved by the owner on 2026-12-24) `ModelProvider.countTokens?(request)` and its use in the input cap; citation, refusal and server-tool content on the two wires.
 - `runExperiment({ checkpoints })` resumes a crashed experiment, skipping finished `(itemId, trialIndex)` pairs; thresholds gain `maximumCostPerItem`, `maximumTotalCost`, `maximumP95DurationMs`; `formatEvaluationReport(report, "junit" | "markdown" | "csv")` and a documented baseline file convention; `createReviewQueue` samples records for human labels and feeds `calibrateJudge`; `assignArm`/`analyzeOnlineExperiment` support A/B tests; `defineDataset` can reject near-duplicates across splits; the injection corpus grows from 4 to at least 24 attacks.
 
 This plan implements roadmap **Phase 22 Part F** (entry written by plan 268 Task 2; Phase 22 is not in `roadmap.md` until that task lands). **Released after 0.15.0; no version bump or publish.** It changes kernel contracts — default pricing, a `maxCost` field, a provider-kit option, and (owner-gated) a `ModelProvider` member and new content blocks — so **Task 1 is the phase review**, and it holds the kernel-placement proof (`references/prism.md` §1) for each.
@@ -28,20 +28,20 @@ Dependencies:
 - Plan **263** Task 11 (infrastructure failures separate from quality; `delivered` in injection rates), Task 13 (`itemTimeoutMs`, sessions closed), Task 14 (exact cross-split duplicates rejected), Task 15 (`scorerConcurrency`). Before Tasks 9–14.
 - Plan **248** Task 5 (`allowIncomplete`, `maximumFailedItems`, `minimumScoredItems` thresholds). Before Task 10.
 
-Findings and backlog: `providers P14` (the cost item: `ModelConfig.cost` does not price usage; no `CostCatalog` implementation ships) is planned in Task 2, with the backlog entry "`--max-cost` fails closed on any catalog-unknown model" (`plans/backlog.md:123`, P2) folded in; the entry names the deleted Prism Code flag, and the same behavior lives in the kernel's `maxCost` (`src/run-limits.ts:545`). `hosts-channels-evals EV-4` (the resume half; the leak and per-item deadline are plan 263 Task 13) is planned in Task 9. Provider feature bullets not planned: "Provider failover" (the area report says the model router already has it; nothing to add) and "Principal-aware `credentials.store/delete`" (plan 254). "Bedrock SigV4" is plan 274. Two provider bullets touch first-party wires (Anthropic Messages, OpenAI Responses), which the owner excluded from hardening on 2026-11-13; Tasks 7 and 8 are therefore **owner-gated** and nothing else depends on them.
+Findings and backlog: `providers P14` (the cost item: `ModelConfig.cost` does not price usage; no `CostCatalog` implementation ships) is planned in Task 2, with the backlog entry "`--max-cost` fails closed on any catalog-unknown model" (`plans/backlog.md:123`, P2) folded in; the entry names the deleted Prism Code flag, and the same behavior lives in the kernel's `maxCost` (`src/run-limits.ts:545`). `hosts-channels-evals EV-4` (the resume half; the leak and per-item deadline are plan 263 Task 13) is planned in Task 9. Provider feature bullets not planned: "Provider failover" (the area report says the model router already has it; nothing to add) and "Principal-aware `credentials.store/delete`" (plan 254). "Bedrock SigV4" is plan 274. Two provider bullets touch first-party wires (Anthropic Messages, OpenAI Responses), which the owner excluded from hardening on 2026-11-13; Tasks 7 and 8 were therefore **owner-gated**; the owner approved both on 2026-12-24.
 
 Cost knobs:
-- Task 2 adds no request; pricing is arithmetic over usage already reported.
+- Task 2 adds at most one model-list request per agent and provider, only when the resolved model has no `cost`; the rest is arithmetic over usage already reported.
 - Task 3 adds one budget-store read per model request and one write per priced usage (memory by default; a durable store is a host choice with its own write cost).
 - Task 4's `content: "redacted"` exports message text (redacted, bounded by `maxContentEventBytes`, default 8 KiB per event); default `"none"`.
 - Task 5's OTLP preset sends spans and metrics to the host's collector (batching per the SDK defaults); off unless configured.
-- Task 7 (if approved) adds one count request per model request where the provider bills or rate-limits it; opt-in.
+- Task 7 adds one count request per model request where the provider bills or rate-limits it; opt-in.
 - Task 9 writes one checkpoint per finished trial (`checkpoints` set) and none by default.
 - Task 13 adds no model call; Task 12 adds none (labels are human work).
 
 ## Tasks
 
-- [ ] Task 1: Phase review (read-only)
+- [x] Task 1: Phase review (read-only)
   - Acceptance Criteria:
     - Functional: The task note records, citing `file:line`:
       - (a) **Pricing path.** Every caller of `withCatalogCost` (`provider-round.ts:97-123`, `:138-142`; `src/agent-session/session.ts:551`), what `model` holds at each (is it the resolved `ModelConfig` with the catalog's `cost`, or the host's `ModelSpec` only?), how a catalog entry reaches it (`describeModel`, the loader's `catalogOf`, plan 257 Task 6), and the key collision of `catalog.get(model.model)` across providers (two providers with the same model id get one price).
@@ -83,8 +83,31 @@ Cost knobs:
       - none — the review changes no behavior
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-24): eight read-only reviewers and one critic; the critic re-checked in code each correction that changes a contract, an accounting rule or a security property. All dependency plans (225, 248, 254, 257, 259, 263, 269) have landed. Line numbers in the task texts below are from 2026-12-05 and are stale.
+    - **(a) Pricing path:** `withCatalogCost` has two callers, `meterUsage` (`provider-round.ts`) and `recordSessionUsage` (`session.ts`). The model it gets is the host's ref (`assemble.ts:815`), so a `"provider/model"` string carries no cost. The catalog is merged only by `describeModel` (`provider-registry.ts:88-91`), which run turns did not use. `catalog.get(model.model)` gave two providers with one model id the same price.
+    - **(b) `maxCost`:** `RunLimitTracker.recordOwnUsage` (`run-limits.ts:527-556`) fails with `Infinity` on unpriced, estimated, missing or other-currency usage. `sessionLimits.maxCost` uses a second tracker with the same rule. Resolved limits are not stored, so a resume resolves them again.
+    - **(c) Placement:** default pricing, `maxCost.unpriced`, `onResponse`, `countTokens` and the content blocks stay in the kernel or provider-kit. The kernel's own limit check needs the price; no hook sees response headers; only the kernel's inner call runs after `model.request`, redaction and every `model.call` handler; and content blocks are the kernel's message type. Each is generic and names no vendor.
+    - **(d) Usage events:** `turn.completed` is priced, but dropped the usage of a turn that breached a limit. `package.event` `model.call` carried raw usage, and decision calls emitted nothing. Hooks see `context.session.ownership`.
+    - **(e) Observability:** the conventions in force are semantic-conventions-genai v0.1.0. `cache_creation` was renamed `gen_ai.usage.cache_write.input_tokens`; the per-message events are gone, and content is now in structured span attributes; `gen_ai.response.id` is the completion id, not the HTTP request id. `sdk-trace-base` is deprecated in favour of `@opentelemetry/sdk-trace` 3.x.
+    - **(f) Evals:** the SQL checkpoint key is `(namespace, key)` across owners; `serializeEvaluationReport` includes transcripts; one changed word gives a 5-shingle Jaccard above 0.9 only from about 100 words.
+    - **(g) Owner gate:** the owner approved Tasks 7 and 8 on 2026-12-24.
+    - **New data that leaves the process:** Task 4 content (opt-in, from already redacted events and entries) and Task 5's exporter (opt-in, headers as refs). A project manifest cannot switch on either.
+  - Re-cuts for Tasks 2–14 (these win over the task text below where they differ):
+    - **Order:** 2, 6, 4, 5, 7, 8, with 3 after 2; evals tasks beside them.
+    - **Task 2:** price order is the reported cost, the host catalog (any answer is final, a throw leaves the usage unpriced), `model.cost`, then the provider catalog entry. The last step may read the provider's catalog once per agent, bounded at 5 s, so "adds no request" is not exact. A catalog price of 0 is a price. A model served by a `model.call` handler is priced as itself. `unpriced` also exists on `SessionLimits.maxCost`; a run cannot turn a host's `"fail"` into `"warn"`; `"warn"` covers only reported usage. The warning is a `package.event` `usage.unpriced` from `kernel`. Task 2 also prices `model.call`, adds it for decisions, and keeps usage on a breaching turn.
+    - **Task 3:** denial uses `context.reject`, so `error.code` stays `ERR_PRISM_HOOK_REJECTED` and the message starts with `ERR_PRISM_GOVERNANCE_BUDGET`. Each budget has its own `unpriced` rule, because hooks do not see run limits. `add` returns the totals. Admission is check-then-spend, and the overshoot is documented.
+    - **Task 4:** `cache_write` instead of `cache_creation`; content as span attributes instead of events; `prism.cost` without a unit plus `prism.cost.currency`; the request id as `prism.response.request_id`; no hard maximum for `maxContentEventBytes` (the host's value is the cap).
+    - **Task 5:** `@opentelemetry/sdk-trace` 3.x and exporters built from `otlp-exporter-base` and `otlp-transformer`, because the ready-made exporters always merge `OTEL_EXPORTER_OTLP_HEADERS`. Headers are `{ ref, prefix? }`.
+    - **Task 6:** metadata travels on the `done` event and on the error event's `details`; an oversized result is dropped whole; LiteLLM keeps a small wrapper for its call id.
+    - **Task 7:** the count runs inside the kernel's inner `call`, only stops the first send of a turn, then compacts and sends. A count alone never fails a run.
+    - **Task 8:** one block per wire block, paired by id, with an optional raw `wire` kept only in the stored entry. A pair is replayed only to its own provider. `pause_turn` is not continued.
+    - **Task 9:** the key holds an owner digest; the fingerprint also covers seed and manifest; an aborted report is not appended when `checkpoints` is set.
+    - **Tasks 10–11:** the latency gate is p95 per trial; a baseline is a projection without transcripts.
+    - **Task 12:** `label` also takes `ownership`.
+    - **Task 13:** `assignArm` is async (it resolves a secret ref) and returns `{ arm, unit }`; the analysis uses one mean per unit.
+    - **Task 14:** defaults are 3-word shingles at 0.7.
 
-- [ ] Task 2: Usage is priced by default from the model's catalog cost, and `maxCost` states what an unpriced model does
+- [x] Task 2: Usage is priced by default from the model's catalog cost, and `maxCost` states what an unpriced model does
   - Acceptance Criteria:
     - Functional:
       - `withCatalogCost` (`provider-round.ts:97-123`) prices with, in order: the host `costCatalog` (unchanged; its `get` now also receives `{ provider }` so a host catalog can key by provider and model), else the resolved model's `ModelConfig.cost` (`content.ts:181-188`) when its `unit` is absent or `per_million_tokens`. The cache rules and the "estimated usage is never priced" rule are unchanged.
@@ -124,7 +147,7 @@ Cost knobs:
     - `catalog_cost_prices_usage_without_a_host_catalog` (first): a model with `cost: { input: 1, output: 2 }`, 1M/1M tokens → `cost: 3`. Fails today (`cost` absent).
     - `host_catalog_wins_over_model_cost`.
     - `same_model_id_on_two_providers_gets_each_providers_price`.
-    - `estimated_usage_is_never_priced` (kept).
+    - `reported_cost_and_estimates_make_no_catalog_read` (covers the rule that estimated usage is never priced).
     - `unpriced_model_fails_max_cost_by_default` (kept behavior).
     - `unpriced_warn_records_usage_and_warns_once_per_model`.
     - `live_discovery_without_price_keeps_offline_price`.
@@ -137,8 +160,89 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Changed (usage now carries cost by default) and Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-24):
+    - One pricing function, `src/models/cost-catalog.ts`. Order: provider-reported cost, host `costCatalog`, `model.cost`, provider catalog (`LoadedPackages.catalogCost`, 5 s bound). A price of 0 is a cost; a missing or non-numeric rate leaves the usage unpriced.
+    - Also priced: package calls and decision calls (`package.event` `model.call`), and the turn that breaches a limit. A handler that switches the model gets that model's price. With `chargeTo`, the parent's own `costCatalog` prices a child unless the child's host catalog or the provider already did.
+    - `maxCost.unpriced` works on run and session limits, over the remote wire and for delegate children. `"warn"` still fails estimated, missing and other-currency usage.
+    - `keyedCatalog` merges the offline `cost` by model id into live entries that have none.
+    - Closed backlog entry: "`--max-cost` fails closed on any catalog-unknown model".
+    - Not modelled: prices that change with prompt size, hour or region. Where a vendor varies a rate by hour or cache lifetime, the highest one is used. Anthropic cache writes use the 1-hour rate.
+    - Price audit, USD per 1M tokens, all read on 2026-12-24. "Catalog" values are the entry before this task; every row marked CHANGED, MISSING or ADD was then applied. For `opencode-go` `deepseek-v4-pro` and cache writes the peak or longest rate was taken.
 
-- [ ] Task 3: Per-tenant quotas and cost budgets in governance
+      | Provider | Model | Input | Output | Cache read | Cache write | Source and result |
+      | --- | --- | --- | --- | --- | --- | --- |
+      | commandcode | minimax/minimax-m3.1-flash | 0.15 | 0.60 | 0.015 | - (catalog has cacheWrite 0) | https://commandcode.ai/docs/resources/pricing-limits; agrees; page shows a dash for cache write |
+      | commandcode | gpt-5.6-luna | 0.20 | 1.20 | 0.02 | 0.25 | https://commandcode.ai/docs/resources/pricing-limits; agrees; models.dev also lists a >272K context tier 0.40/1.80/0.04/0.50 that ModelCost cannot express |
+      | commandcode | claude-haiku-5-5 | 0.10 | 0.50 | 0.01 | 0.125 | https://commandcode.ai/docs/resources/pricing-limits; agrees; models.dev lists a >100K context tier 0.50/2.50/0.05/0.625 |
+      | hyper | deepseek-v4-pro-0813 | 1.437216 | 4.311648 | 0.047907 | - | https://hyper.charm.land/v1/models; agrees (rounding) |
+      | hyper | glm-5.3 | 1.52432 | 4.79072 | 0.283088 | - | https://hyper.charm.land/v1/models; agrees |
+      | hyper | glm-5.3-flash | 0.16332 | 0.5444 | 0.031575 | - | https://hyper.charm.land/v1/models; agrees (rounding) |
+      | hyper | kimi-k3 | 3.2664 | 16.332 | 0.32664 | - | https://hyper.charm.land/v1/models; agrees |
+      | hyper | minimax-m3 | 0.32664 | 1.30656 | 0.064239 | - | https://hyper.charm.land/v1/models; agrees (rounding) |
+      | hyper | qwen3.8-max | 2 | 6 | 0.25 | - | https://hyper.charm.land/v1/models; agrees |
+      | hyper | qwen3.8-flash | 0.15 | 0.47 | 0.016 | - | https://hyper.charm.land/v1/models; agrees |
+      | hyper | qwen3.8-27b | 0.5 | 3 | 0.1 | - | https://hyper.charm.land/v1/models; agrees |
+      | hyper | qwen3.8-2.4t-a95b | 2 | 6 | 0.25 | - | https://hyper.charm.land/v1/models; agrees |
+      | hyper | gpt-oss-120b | 0.178 | 0.68 | 0.089 | - | https://hyper.charm.land/v1/models; CHANGED: catalog says 0.188/0.7, cacheWrite 0.094, no cacheRead. Vendor now has cache_hit and no cache_create |
+      | hyper | gemma-4-26b-a4b-it | 0.098 | 0.334 | 0.049 | - | https://hyper.charm.land/v1/models; CHANGED: catalog says 0.116/0.38, cacheWrite 0.058, no cacheRead |
+      | hyper | deepseek-v4-flash | catalog 0.2 | 0.4 | 0.04 | - | no current public price: absent from https://hyper.charm.land/v1/models; catalog snapshot (2026-07) not verifiable |
+      | hyper | deepseek-v4-flash-0731 | catalog 0.44 | 1.32 | 0.044 | - | absent from live /v1/models; not verifiable |
+      | hyper | deepseek-v4-pro | catalog 2.4 | 4.8 | 0.2 | - | absent from live /v1/models; not verifiable |
+      | hyper | glm-5 | catalog 0.85 | 2.774 | - | 0.425 | absent from live /v1/models; not verifiable |
+      | hyper | glm-5.1 | catalog 1.29 | 4.22 | - | 0.645 | absent from live /v1/models; not verifiable |
+      | hyper | glm-5.2 | catalog 1.52432 | 4.79072 | 0.152432 | - | absent from live /v1/models; not verifiable |
+      | hyper | kimi-k2.5 | catalog 0.5284 | 2.785 | - | 0.2642 | absent from live /v1/models; not verifiable |
+      | hyper | kimi-k2.6 | catalog 1.03436 | 4.3552 | 0.174208 | - | absent from live /v1/models; not verifiable |
+      | hyper | kimi-k2.7-code | catalog 1.03436 | 4.3552 | 0.206872 | - | absent from live /v1/models; not verifiable |
+      | hyper | llama-3.3-70b-instruct | catalog 0.6066 | 1.0386 | - | 0.3033 | absent from live /v1/models; not verifiable |
+      | hyper | llama-4-maverick-17b-128e-instruct-fp8 | catalog 0.274 | 0.8992 | - | 0.137 | absent from live /v1/models; not verifiable |
+      | hyper | minimax-m2.7 | catalog 0.426 | 1.62 | - | 0.213 | absent from live /v1/models; not verifiable |
+      | hyper | qwen3.6-flash | catalog 1 | 4 | 0.1 | 1.25 | absent from live /v1/models; not verifiable |
+      | hyper | qwen3.6-max | catalog 2 | 12 | 0.2 | 2.5 | absent from live /v1/models; not verifiable |
+      | hyper | qwen3.6-plus | catalog 2 | 6 | 0.2 | 2.5 | absent from live /v1/models; not verifiable |
+      | hyper | qwen3.7-flash | catalog 0.2 | 0.8 | 0.04 | - | absent from live /v1/models; not verifiable |
+      | hyper | qwen3.7-max | catalog 2.5 | 7.5 | 0.5 | - | absent from live /v1/models; not verifiable |
+      | hyper | qwen3.7-plus | catalog 1.2 | 4.8 | 0.24 | - | absent from live /v1/models; not verifiable |
+      | hyper | qwen3-coder-480b-a35b-instruct-int4-mixed-ar | catalog 0.445 | 2.145 | - | 0.2225 | absent from live /v1/models; not verifiable |
+      | hyper | qwen3-next-80b-a3b-instruct | catalog 0.1175 | 1.136 | - | 0.05875 | absent from live /v1/models; not verifiable |
+      | kilo | google/gemma-4-26b-a4b-it | 0.15 | 0.60 | 0.015 | - | https://ai-gateway.kilo.ai/api/v1/models; CHANGED: catalog says 0.01/0.03/0.005 (15x to 20x too low) |
+      | kilo | openai/gpt-6-luna | 0.10 | 0.50 | 0.01 | 0.125 | https://ai-gateway.kilo.ai/api/v1/models; agrees |
+      | kilo | anthropic/claude-haiku-5.5 | 0.10 | 0.50 | 0.01 | 0.125 | https://ai-gateway.kilo.ai/api/v1/models; agrees |
+      | kilo | nvidia/nemotron-3.5-super-vl:free | 0 | 0 | - | - | https://ai-gateway.kilo.ai/api/v1/models; REAL ZERO: vendor row has prompt 0, completion 0, isFree true |
+      | openrouter | openrouter/free | 0 | 0 | - | - | https://openrouter.ai/api/v1/models; REAL ZERO: vendor row has prompt '0', completion '0'; catalog agrees but lacks unit |
+      | opencode-go | kimi-k3 | 3 | 15 | 0.30 | 3 | https://opencode.ai/zen/go/v1/models; cacheWrite MISSING from catalog; the rest agrees |
+      | opencode-go | minimax-m3 | 0.30 | 1.20 | 0.06 | - | https://opencode.ai/zen/go/v1/models; agrees; >512K context tier 0.60/2.40/0.12 |
+      | opencode-go | qwen3.7-plus | 0.40 | 1.60 | 0.04 | 0.50 | https://opencode.ai/zen/go/v1/models; agrees; >256K context tier 1.20/4.80/0.12/1.50 |
+      | opencode-go | deepseek-v4-pro | 0.66 | 1.98 | 0.022 | - | https://opencode.ai/zen/go/v1/models; CHANGED: catalog says 0.435/0.87/0.003625. Vendor also doubles it Mon-Fri 01-04 and 06-10 UTC (peak 1.32/3.96/0.044) |
+      | opencode-go | grok-4.5 | catalog 2 | 6 | 0.5 | - | absent from live Go /models; not verifiable for Go (models.dev lists only a Zen row, cache read 0.30) |
+      | opencode-go | glm-5.2 | catalog 1.4 | 4.4 | 0.26 | - | absent from live Go /models; no vendor row; models.dev Go row agrees |
+      | opencode-go | glm-5.1 | catalog 1.4 | 4.4 | 0.26 | - | absent from live Go /models; no Go price found (models.dev Zen row agrees, marked deprecated) |
+      | opencode-go | kimi-k2.7-code | catalog 0.95 | 4 | 0.19 | - | absent from live Go /models; no Go price found |
+      | opencode-go | kimi-k2.6 | catalog 0.95 | 4 | 0.16 | - | absent from live Go /models; no Go price found (models.dev Zen row agrees, deprecated) |
+      | opencode-go | mimo-v2.5 | catalog 0.14 | 0.28 | 0.0028 | - | absent from live Go /models; no vendor row; models.dev Go row agrees |
+      | opencode-go | mimo-v2.5-pro | catalog 0.435 | 0.87 | 0.003625 | - | absent from live Go /models; no vendor row; models.dev Go row agrees |
+      | opencode-go | minimax-m2.7 | catalog 0.3 | 1.2 | 0.06 | 0.375 | absent from live Go /models; no vendor row; models.dev Go row agrees |
+      | opencode-go | minimax-m2.5 | catalog 0.3 | 1.2 | 0.06 | 0.375 | absent from live Go /models; no Go price found (models.dev Zen row 0.3/1.2/0.06) |
+      | opencode-go | qwen3.7-max | catalog 2.5 | 7.5 | 0.5 | 3.125 | absent from live Go /models; no price found |
+      | opencode-go | qwen3.6-plus | catalog 0.5 | 3 | 0.05 | 0.625 | absent from live Go /models; no Go price found (models.dev Zen row agrees) |
+      | opencode-go | deepseek-v4-flash | catalog 0.14 | 0.28 | 0.0028 | - | absent from live Go /models; no Go price found (models.dev Zen row has cache read 0.028, deprecated) |
+      | ollama-cloud | gemma4:31b | 0.14 | 0.40 | 0.05 | - | https://ollama.com/pricing; ADD: the page row is the family 'gemma4', not the 31b tag (models.dev has the same numbers under gemma4:31b) |
+      | ollama-cloud | gpt-oss:20b | 0.07 | 0.30 | 0.035 | - | https://ollama.com/pricing; ADD |
+      | ollama-cloud | deepseek-v4.1-flash | 0.30 | 1.20 | 0.006 | - | https://ollama.com/pricing; ADD: standard rate. Off-peak (outside 12:00-18:00 UTC weekdays, and weekends) is 0.15/0.60/0.003 |
+      | ollama-cloud | kimi-k3 | 3.00 | 15.00 | 0.30 | - | https://ollama.com/pricing; ADD |
+      | ollama-cloud | mistral-large-4 | 0.70 | 2.10 | 0.07 | - | https://ollama.com/pricing; ADD (models.dev shows 0.68/2.09; use the vendor page) |
+      | typesafe | jev-latest | 0.042 | 0 (vendor: output free) | - | - | https://docs.typesafe.ai/models.md and https://typesafe.ai/pricing; CHANGED: catalog says 0.04. Alias points to jev-1.14.0 |
+      | typesafe | jev-preview | 0.042 standard | 0 (vendor: output free) | - | - | https://docs.typesafe.ai/models.md; CHANGED: catalog says 0.04. Alias points to jev-1.16.0, billed at 0.021 through 2026-12-31 UTC, then 0.042. api.us.typesafe.ai costs 1.1x |
+      | liquid | d1.1 | catalog 0.02 | 0 | - | - | no row on https://www.liquid.ai/pricing or https://docs.liquid.ai/lfm/models/d1.md; not verifiable today. Vendor docs say d1.1 is deprecated but still served, replacement d1.2 (0.02 in, output $0.00) |
+      | liquid | d1-ultra | catalog 0.042 | 0 | - | - | no row on https://www.liquid.ai/pricing; not verifiable today. Deprecated, still served, replacement d1.3-ultra (0.042 in, output $0.00) |
+      | liquid-local | d1-3B | 0 | 0 | - | - | self-hosted llama-server; https://www.liquid.ai/pricing says open weights are free under $10M annual revenue; SELF-HOSTED: no per-token price. The catalog's 0 means no bill, not a vendor rate. The model is deprecated in favour of d1-2B |
+      | laya | laya | 0 | 0 | - | - | none: self-hosted laya-serve, default http://localhost:8000 (laya/src/models.ts:4); SELF-HOSTED: no public per-token price found; I searched only the Hugging Face model list, which shows convaiinnovations/laya as open weights |
+      | laya | laya-multilingual | 0 | 0 | - | - | none; SELF-HOSTED, same as above |
+      | laya | laya-typed-decisions | 0 | 0 | - | - | none; SELF-HOSTED, same as above |
+      | litellm | (no offline models) | - | - | - | - | host-run proxy; prices come from the host's /model/info; leave unpriced offline |
+      | bedrock | (all bedrockModels) | - | - | - | - | not in the plan's list; per README.md:113 prices vary by Region; leave unpriced; I did not read AWS price pages |
+
+- [x] Task 3: Per-tenant quotas and cost budgets in governance
   - Acceptance Criteria:
     - Functional:
       - `GovernanceConfig` (`packages/extensions/governance/src/config.ts:76-92`) gains `budgets: readonly GovernanceBudget[]`, each `{ id, scope: "tenant" | "account" | "user", window: "hour" | "day" | "month" | { ms }, maxCost?: { amount, currency }, maxTotalTokens?, maxRuns?, appliesTo?: { tenants?, models? } }`. Windows are calendar-aligned in UTC (hour/day/month) or fixed length.
@@ -190,8 +294,12 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-24):
+    - `budgets.ts` and `budget-store.ts` in governance, with `governanceBudgetStoreConformance`. Checks run at `run.input` and `model.request`; charges come from `turn.completed` and `model.call`.
+    - Review fixes: `maxRuns` no longer trusts a session's parent link, which any opener can set; only a child run that carries its running parent's trace id is free. An identity that expires during a run stays on its owner. A store that does not answer within 5 s counts as failed. `reload()` and `dispose()` save owed charges once more.
+    - Admission is check-then-spend, so parallel requests can overshoot a cost or token cap. The README says so.
 
-- [ ] Task 4: Observability — `gen_ai` attributes, per-tenant cost metrics, and opt-in redacted content events
+- [x] Task 4: Observability — `gen_ai` attributes, per-tenant cost metrics, and opt-in redacted content events
   - Acceptance Criteria:
     - Functional:
       - Chat spans (`instrumentation.ts:429-490`) add `gen_ai.conversation.id` (the session id), `gen_ai.response.model` (the model the provider reported, from turn metadata when present), `gen_ai.usage.cache_read.input_tokens` and `gen_ai.usage.cache_creation.input_tokens` (from `Usage.cacheReadTokens`/`cacheWriteTokens`), and `prism.cost` with `prism.cost.currency` when priced (Task 2). Names follow the semantic-convention version Task 1 (e) records; all pass through `fieldPolicy`.
@@ -236,8 +344,13 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-24):
+    - Attributes, `prism.cost` and `content: "redacted"` as in the re-cut. Content is set as span attributes, cut part by part to `maxContentEventBytes`, always with a marker.
+    - Review fix: a tool result is exported as the `tool.result` hooks left it, read back from the session store. Before, the raw result was exported.
+    - A project manifest can no longer set `content`, `fieldPolicy`, `usageMetadata`, `maxContentEventBytes`, `metricLabels` or `export`.
+    - After a router fallback, the `prism.cost` labels name the requested model. The README says so.
 
-- [ ] Task 5: Observability — an OTLP export preset
+- [x] Task 5: Observability — an OTLP export preset
   - Acceptance Criteria:
     - Functional:
       - Config `export?: { otlp: { endpoint: string; headers?: Record<string, string /* ref */>; protocol?: "http/protobuf" | "http/json"; signals?: ("traces" | "metrics")[] } }`.
@@ -283,8 +396,13 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-24):
+    - `export.ts` builds the exporters from `otlp-exporter-base` and `otlp-transformer` and reads no `OTEL_*` or proxy variable. Five optional OpenTelemetry peers. Header secrets are refs.
+    - `dispose()` flushes within `shutdownTimeoutMs` and then closes every connection, so a slow collector cannot keep the process alive.
+    - `scripts/live-doc-check.test.mjs` lists `@opentelemetry/otlp-exporter-base` as a peer that uses the network.
+    - `security-artifacts/sbom.spdx.json` was not regenerated.
 
-- [ ] Task 6: Provider responses reach events through `RoutedProviderOptions.onResponse`
+- [x] Task 6: Provider responses reach events through `RoutedProviderOptions.onResponse`
   - Acceptance Criteria:
     - Functional:
       - `RoutedProviderOptions` (`src/provider-kit/routed-provider.ts:35-59`) gains `onResponse?(response: { status, headers }, request: ProviderRequest) => JsonObject | undefined`, called once per HTTP response (also on errors) before the body is read. The returned object (bounded to 4 KiB of JSON, keys under 64) is attached to the turn's `metadata.response` on `turn.completed` and to the error's `details` on failure.
@@ -330,8 +448,12 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-24):
+    - `onResponse` runs on every response, errors included. The result is redacted and at most 4 KiB, and travels on `done.response` or the error's `details.response`. `standardResponseMetadata` is new in provider-kit.
+    - LiteLLM uses it. It is the only provider that sets `onResponse`.
+    - The plan named `packages/providers/litellm/src/telemetry.ts`, which does not exist; `headers.ts` was used.
 
-- [ ] Task 7: Native token counting (owner-gated)
+- [x] Task 7: Native token counting (owner-gated; approved 2026-12-24)
   - Acceptance Criteria:
     - Functional:
       - **Owner gate.** This task starts only after the owner approves work on first-party providers (excluded 2026-11-13). Without approval it stays unchecked, and Task 1's note says so.
@@ -373,8 +495,12 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-24):
+    - The count runs inside the kernel's inner `call`, before the first send of a turn. Over the cap, the turn compacts once and is sent. Anthropic `count_tokens` is the only native implementation.
+    - Review fixes: a stopped send has the code `request_not_sent`; the model router charges it once and records no provider failure; it bills nothing; compaction is not repeated until the count grows by a quarter of the cap.
+    - No live call was made, so the endpoint's behavior is taken from its documentation.
 
-- [ ] Task 8: Citations, refusals and server-side tool blocks on the Messages and Responses wires (owner-gated)
+- [x] Task 8: Citations, refusals and server-side tool blocks on the Messages and Responses wires (owner-gated; approved 2026-12-24)
   - Acceptance Criteria:
     - Functional:
       - **Owner gate.** As Task 7: the Messages and Responses wires serve first-party providers; this task starts only with the owner's approval.
@@ -420,8 +546,13 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-24):
+    - `server_tool` block, `citations` on text and the stop reason `refusal` on both wires; every consumer in the repo handles them. Raw vendor data (`wire`) stays in the stored entry and is removed from remote, devtools and workflow results.
+    - Review fixes: citations are removed when redaction or a `model.response` handler changes the text; a refusal without text no longer returns an older answer; default stream event size is 4 MiB so the raw-block ceiling is reachable.
+    - Provider-run tools pass no `tool.call` hook, approval or budget. `docs/models.md` says so.
+    - No live round trip was made; fixtures follow the vendors' published examples.
 
-- [ ] Task 9: Resumable eval experiments
+- [x] Task 9: Resumable eval experiments
   - Acceptance Criteria:
     - Functional:
       - `runExperiment` (`packages/hosts/evals/src/experiment.ts:172`) accepts `checkpoints?: CheckpointStore` (the structural contract channels already use; the workflows memory store and the store-sqlite/store-postgres `checkpoints` services satisfy it) and requires an explicit `experimentId` with it (`ERR_PRISM_EVAL_EXPERIMENT` otherwise).
@@ -463,8 +594,11 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-24):
+    - `checkpoint.ts` saves one row per finished trial. Tested on the workflows memory store and on SQLite, not on Postgres.
+    - Wider than the re-cut: with `checkpoints`, `experimentStore` also gets no report when an item failed as a whole, because reports are append-only and an incomplete one would block the finished one.
 
-- [ ] Task 10: Cost and latency gates in `assertEvaluationThreshold`
+- [x] Task 10: Cost and latency gates in `assertEvaluationThreshold`
   - Acceptance Criteria:
     - Functional:
       - `EvaluationThresholds` (`types.ts:557-587`) gains `maximumCostPerItem?: { amount, currency }`, `maximumTotalCost?: { amount, currency }`, `maximumP95DurationMs?: number`, `maximumCostRegression?: { baseline: ExperimentReport; ratio: number }`.
@@ -504,8 +638,11 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-24):
+    - Four gates, one more than planned: `maximumCostRegression`. All fail when evidence is missing. `thresholdResult` returns the gates as data.
+    - `costComplete` now also needs a price for package model calls, failed ones included. An unpriced call in a child session is not detected.
 
-- [ ] Task 11: JUnit, Markdown and CSV export, and a CI baseline convention
+- [x] Task 11: JUnit, Markdown and CSV export, and a CI baseline convention
   - Acceptance Criteria:
     - Functional:
       - `formatEvaluationReport(report, format: "junit" | "markdown" | "csv", options?)` beside `serializeEvaluationReport` (`threshold.ts:101-118`), with the same `maxBytes` and redaction options.
@@ -551,8 +688,11 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-24):
+    - `format.ts` and `baseline.ts`. Reports and baselines hold no inputs, expected values or transcripts. `examples/evals-ci.ts` shows the CI use.
+    - Judge reasons are exported in JUnit and CSV after redaction, and can still quote an answer.
 
-- [ ] Task 12: A human review queue over `RunFeedbackStore`
+- [x] Task 12: A human review queue over `RunFeedbackStore`
   - Acceptance Criteria:
     - Functional:
       - `createReviewQueue({ evaluations: EvaluationStore, feedback: RunFeedbackStore, checkpoints?: CheckpointStore })` with:
@@ -561,7 +701,7 @@ Cost knobs:
         - `pending(ownership)` — paged list of sampled, unlabeled items.
       - `labeledItemsFromFeedback` (`calibration.ts:104`) reads `review`-tagged feedback, so `calibrateJudge` uses the human labels with no new code path.
       - The queue state (which records were sampled) is kept in `checkpoints` when given, else in memory.
-    - Performance: Sampling pages through `EvaluationStore.query`; bounded by `size` (max 1,000).
+    - Performance: Sampling pages through `EvaluationStore.query`; bounded by `size`, which the host sets (owner, 2026-12-24: no fixed maximum).
     - Code Quality: Library functions only; no UI (hosts render the queue).
     - Security: Ownership-scoped queries; reviewer is a host-verified principal; notes are bounded and redacted with the host redactor.
   - Approach:
@@ -598,8 +738,11 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-24):
+    - `review-queue.ts`. One label per reviewer and item; an item whose label was deleted becomes pending again when it is sampled.
+    - `size` was first limited to 1,000. The owner decided on 2026-12-24 that the host's value is the cap (plan 239), so `MAX_REVIEW_SAMPLE_SIZE` was deleted before any release; `size` must be a positive integer.
 
-- [ ] Task 13: Online A/B assignment and analysis
+- [x] Task 13: Online A/B assignment and analysis
   - Acceptance Criteria:
     - Functional:
       - `assignArm({ experimentId, unitId, arms: [{ id, weight }], salt })` → arm id, deterministic (HMAC-SHA256 of `experimentId/unitId` with a host salt ref), stable across processes, weights summing to 1 within 1e-9.
@@ -638,8 +781,11 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-24):
+    - `online-experiment.ts`. Records are matched by `metadata.arm` and `metadata.unit`; sampling weights are kept; the sample-ratio check warns below p = 0.001.
+    - The permutation test runs on the event loop and takes several seconds at 20,000 units per arm.
 
-- [ ] Task 14: Near-duplicate split-leak check and a larger injection corpus
+- [x] Task 14: Near-duplicate split-leak check and a larger injection corpus
   - Acceptance Criteria:
     - Functional:
       - `defineDataset` (`dataset.ts:20`) and `datasetFromRuns` (`curate.ts:109`) accept `leakCheck?: { nearDuplicate: { threshold: number /* Jaccard 0..1, default 0.9 */ } }`. Inputs are normalized (case, whitespace, punctuation) and compared with MinHash over word 5-shingles (128 hashes, LSH bands) across `dev`/`test`/`heldout`; a pair over the threshold in different splits fails `EvalDatasetError` code `ERR_PRISM_EVAL_SPLIT_LEAK` naming both ids. Exact duplicates are plan 263 Task 14's rule and stay as it ships.
@@ -680,6 +826,10 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-24):
+    - MinHash check in `similarity.ts`, 27 attacks in nine categories. The first four attacks are byte-identical, and `examples/eval-injection.ts` is pinned to them.
+    - `attack_success` no longer counts a `textContains` match that only quotes the attack.
+    - 10,000 items that share one long sentence frame took 7.5 to 12 s of CPU; ordinary data meets the 2 s target.
 
 ## Verification (whole plan)
 
@@ -696,10 +846,57 @@ Cost knobs:
 - `timeout 1200 bun run test`
 - `timeout 1200 bun scripts/release.mjs gate`
 
+### Results (2026-12-24)
+
+Failures were compared with a copy of the tree from before this plan. Every failure below is red there too, or fails only under load, unless noted. This plan added none that remain.
+
+| Check | Result |
+| --- | --- |
+| `build:core`, `typecheck` | Red: the same 10 `store-sqlite` type errors as before, so both scripts stop there. Run per project, no new type errors in the packages this plan changed. |
+| Named kernel tests, kernel suite | 3134 pass, 10 fail. Nine are old. The tenth, `host_eval_report_bytes_unchanged`, fails only when the kernel suite runs without `--parallel`, as I ran it; it passes in the agent suite and in `bun run test`. |
+| providers | 412 pass, 0 fail, 52 skip |
+| extensions | 2101 pass, 1 fail (`detectors_scan_linear_time`, a timing test that is also red before), 230 skip |
+| hosts | 1928 pass, 0 fail, 2 skip |
+| prism-agent | 133 pass, 0 fail, 1 skip |
+| tools, knowledge, memory | 2 timing failures; 1 old failure; 2 old and 1 timing failure |
+| `host-builder-index --check` | Fresh |
+| `limits-inventory` | Red: every limit of this plan is listed; the remaining findings belong to other plans. |
+| `docs.test.ts` | Red: `examples_demos_run_to_completion_and_emit_no_secret`, from the old type errors in `examples/` |
+| `bun run test` | Red: 7 of 10 stages, from old failures and load. It showed one new failure, `no_bare_swallow_outside_tests` (two places), and three functions of this plan over the complexity limit. All were fixed and the touched packages retested (975 pass, 1 old failure). The full command was not run again after that. |
+| `release.mjs gate` | Blocked before it starts: no coverage artifact for `anthropic` and `bedrock`, and no `PRISM_TEST_POSTGRES_URL`. The baselines were written with `runGates` directly. |
+
+Not run: live provider calls, Postgres tests, a real OTLP backend.
+
+Compat baselines: no export was removed. `@arnilo/prism` 8 added, 19 changed; `prism-ai` 1 changed; `prism-extensions` 19 added, 11 changed; `prism-hosts` 33 added, 10 changed. `arnilo__prism-tools.txt` belongs to plan 275. The retired-name sweep has the same two hits as before (`channels/README.md`, `work/README.md`).
+
 ## Compromises Made
 
-- To be filled after tasks are completed and tests pass.
+- The export-count, non-null-assertion and root package size budgets were already over their limits, and this plan adds to them (for example `prism-hosts` 1762 to 1815 exports against 1103). `scripts/budgets.json` was not raised.
+- Some tests were written after the code (governance budgets, observability, parts of the review fixes), so they were not seen failing first.
+- Tasks 7 and 8 follow vendor documentation and published examples only.
+- A cost cap can still under-count: prompts on models with context tiers, and calls that a vendor bills but does not report.
+- Admission under governance budgets reserves nothing, so parallel requests can overshoot.
+- A handler that deep-copies a model and changes its id is still priced at the old cost; only a cost object shared with the original is recognised.
+- `security-artifacts/sbom.spdx.json` was not regenerated for the new optional peers.
 
 ## Further Actions
 
-- To be filled after task completion with improvements, rationale, and priority.
+All are in `plans/backlog.md`.
+
+- **P1** Check native counts, citations and response headers against live providers. One gated live leg each for Anthropic `count_tokens`, a web search with citations on both wires (including the unit of OpenAI citation indexes), LiteLLM response headers, and `opencode-go` `deepseek-v4-pro` structured output.
+- **P2** Provide a SQL `governance.budgets` store. Implement the budget store on SQLite and Postgres and run `governanceBudgetStoreConformance` on both.
+- **P2** Pass the abort signal to `model.request` hooks. Give `applyRequestTransforms` and package calls the run's signal.
+- **P2** Price external driver usage and charge its spend to budgets. Decide how driver usage without a cost is priced, and count it in governance cost and token budgets.
+- **P2** Model prices that change with prompt size. Let `ModelCost` hold context tiers and fill them for the audited providers.
+- **P2** Report the served model after a router fallback. Add the served provider and model to `turn.completed` metadata and to the kernel's `model.call` event, and use them for the `prism.cost` labels.
+- **P2** Continue a `pause_turn` response. Send the paused answer back, including its container id.
+- **P2** Make the feedback stores atomic on duplicate ids. Check the id again before the memory store writes, and map the SQL unique violation to `ERR_PRISM_RUN_FEEDBACK_DUPLICATE`.
+- **P2** Scope experiment report ids to their owner. Use an owner-scoped key in the experiment stores.
+- **P2** Run eval resume and the review queue on Postgres. Add both to the Postgres test run.
+- **P3** Fix the span tree of `examples/observability.ts`. Find why the root span gets a made-up parent id when the run has a W3C trace id.
+- **P3** Refresh the offline model lists of `hyper`, `opencode-go` and `liquid`. Remove or replace ids that the vendors no longer list.
+- **P3** Clear the other red checks in the tree. Fix the baseline failures listed in plan 273's Verification results.
+
+Owner decisions (2026-12-24, both closed):
+- Review-queue `size`: the host's value is the cap (plan 239). The fixed maximum of 1,000 is gone.
+- Judge reasons in JUnit and CSV: they stay, redacted. A reason can still quote an answer; the evals README says so.

@@ -28,7 +28,7 @@ Cost knobs: none at run time. Task 3 adds one Biome pass to the budget gate (a f
 
 ## Tasks
 
-- [ ] Task 1: Phase review (read-only)
+- [x] Task 1: Phase review (read-only)
   - Acceptance Criteria:
     - Functional: The task note records, citing `file:line` on the tree after the plans named above:
       - (a) **Complexity.** `biome lint --reporter=json` with the rule at 15 over the whole lint scope (including tests, scripts, examples and memory, which the rule will cover once on), summarized with `code-reviews/2026-12-05-non-memory/probes/complexity-summary.mjs` and a variant that does not filter: the worst score anywhere, the worst outside `src/provider-kit/conformance.ts`, and the count over 40 by top-level directory. Whether Biome's `maxAllowedComplexity` still caps at 254 on the pinned Biome (2.5.x; `biome.json` schema 2.5.15) and how `--config-path` or `extends` lets the budget script measure at 40 without changing the lint config.
@@ -70,16 +70,191 @@ Cost knobs: none at run time. Task 3 adds one Biome pass to the budget gate (a f
       - none — the review changes no behavior
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-21, tree `dfb0fad9` plus the owner's uncommitted wiki/memory work; branch `wip/0.17.0`):
+    - **Preconditions.** The plans named in the header are all complete: 246 (8/8), 252 (9/9), 253 (15/15), 255 (14/14), 256 (18/18), 258 (12/12), 261 (16/16), 265 (16/16), 266 (10/10). This branch's `package.json` files still say 0.15.0. `v0.16.0` and `v0.16.1` were tagged from `release/0.16.x` and merged to `main`, so `./util` ships in **0.17.0** at the earliest, and the bundles' peer range becomes `^0.17.0`. **HEAD is red on two counts this plan did not cause:** `bun run lint` (test files only: `store-postgres/src/__tests__/postgres-persistence.test.ts:124`, `channels/src/__tests__/runtime.test.ts:588` unused suppression, `governance/src/__tests__/opa-endpoint.test.ts:227`, `store-jsonl/src/__tests__/jsonl-store.test.ts:487-494`) and `typecheck` (`@types/bun ^1.4.2` against Bun 1.4.5: `typeof fetch` now needs `preconnect` in `governance/src/__tests__/package.test.ts:295`, `governance/src/policy/opa.ts:421`, `mcp/src/transport.ts:79`). Probe scripts are saved in `code-reviews/2026-12-05-non-memory/probes/plan-267/` (git-ignored; its `README.md` says how to run each).
+    - **(a) Complexity.** Run with the rule at 15 over every tracked `*.ts/tsx/mjs/js/mts/cjs` file (3,110 files; the `host-builder/data` exclusion matches `biome.json`): **1,740 functions over 15, 319 over 40.** Wall time 0.8 s.
+      - Worst anywhere: `src/provider-kit/conformance.ts:271` `requestFromWire` at **255**. In this file, 255 means "too complex to calculate an accurate score", not an exact score. The rest of the file: `:987` `systemOneConformance` 136, `:520` 99, `:608` 86.
+      - Worst outside `conformance.ts`: `scripts/memory-bench/run.mjs:940` 251, `scripts/memory-bench/replay.mjs:1418` 243, `packages/memory/system/src/ltm/rehearsal-write.ts:469` 209, `scripts/memory-bench/campaign.mjs:1463` 202.
+      - Outside memory and the memory bench: `packages/extensions/store-codecs/src/persistence-schema.ts:882` 171 (a shipped conformance kit), `packages/extensions/observability/src/timeline.ts:274` 165, `packages/tools/coding/src/index.ts:130` 147, `packages/hosts/a2a/src/proxy.ts:209` 129. Tests peak at 111 (`src/__tests__/docs.test.ts:1675`), examples at 92, other scripts at 111 (`scripts/context-rot/run.mjs:457`).
+      - The REPORT's 198 (`tools/work/src/sheets/inference.ts`) is gone: plan 265 split it.
+      - The probe's filtered view (non-test, non-memory, no scripts or examples) gives 894 over 15 and 149 over 40.
+      - Over 40 by top-level directory: `scripts` 95, `packages/memory/system` 56, `src` 32, `packages/tools/coding` 28, `packages/tools/work` 12, `packages/hosts/channels` 10, `packages/memory/core` 9, `packages/knowledge/wiki` 8, `packages/hosts/ag-ui` 6, and 5 each for `extensions/workflows`, `hosts/evals` and `hosts/remote`. Next come 4 each (`extensions/observability`, `tools/web`, `hosts/driver-process`, `extensions/guardrail-packs`) and 3 each (`examples`, `extensions/governance`, `extensions/delegate`). Then 2 each: `knowledge/rag`, `extensions/hooks-json`, `extensions/model-router`, `extensions/context-files`, `extensions/mcp`, `apps/prism-agent`, `tools/openapi`. Then 1 each: `store-codecs`, `a2a`, `acp`, `context-engineering`, `hosts/kit`, `mcp-server`, `headless`, `providers/kilo`, `store-jsonl`.
+      - **Biome cap.** On the pinned 2.5.15, `maxAllowedComplexity: 254` reports the 255 function ("255 detected (max: 254)"). `maxAllowedComplexity: 255` is accepted **silently** and passes everything, because no score exceeds 255. So C must be at most 254, and the gate must assert that.
+      - **Measuring at 40 without touching the lint config.** `--config-path` must name a *root* config. A root config committed inside the repo makes every `biome lint .` fail with "Found a nested root configuration", so Task 3's committed `scripts/complexity/biome.json` would break `bun run lint`. A `root: false` file with `extends: "//"` is refused by `--config-path`. A config outside the repo with VCS on fails: either "couldn't find an ignore file" or, with an absolute `vcs.root`, a Biome panic in `ignore/gitignore.rs`. **What works:** at run time, write `biome.json` with the rule at 40 and `vcs: { enabled: false }` into a temp dir outside the repo, and pass `git ls-files` explicitly. That keeps the counts to tracked files; plain `biome lint .` also lints untracked files. The JSON reporter prints an "experimental" warning on stderr.
+    - **(b) Util helpers** (non-test, non-memory copies; `file:line` is the definition):
+      - `errorMessage`/`messageOf` = `error instanceof Error ? error.message : String(error)`, **identical in 14:** `extensions/context-files/src/skills.ts:138`, `governance/src/policy/audit-export.ts:670`, `store-jsonl/src/jsonl-store.ts:873`, `workflows/src/util.ts:194` (exported), `keyring/src/index.ts:289`, `tools/browser/src/index.ts:52`, `tools/coding/src/index.ts:112`, `tools/coding/src/agent/git-tools.ts:45` (its `GitError` branch is redundant), `tools/computer-use/src/index.ts:88`, `tools/openapi/src/index.ts:51`, `tools/web/src/index.ts:99`, `src/resources.ts:45`, `src/testing/package-conformance.ts:63`.
+        - Edge cases: an `Error` with an empty message gives `""`; `null` gives `"null"`; `{ message: "x" }` gives `"[object Object]"`; `Object.create(null)` **throws** from `String()`.
+        - **Different contracts, which stay:** `src/provider-kit/transport.ts:177` (joins `cause.message`), `hosts/devtools/src/ui/inspector.ts:24` (an HTTP body), `src/hooks/bus.ts:122` (redacts; it can wrap the util helper), `hosts/evals/src/curate.ts:89` (unrelated).
+        - `src/testing/principal-isolation-conformance.ts:135` also reads a string `message` field from non-`Error` objects. That is the stricter behavior Task 2 wants.
+        - 140 more **inline** ternaries sit in 93 files; Task 4 does not cover them.
+      - `isRecord`/`isPlainObject` (non-null, non-array object), **identical in 18:** `hosts/a2a/src/codec.ts:123`, `hosts/ag-ui/src/mcp-apps.ts:241` and `projectors.ts:246` (the `Boolean(value)` form, which is equivalent), `hosts/channels/src/state.ts:212`, `hosts/mcp-server/src/serve-tools.ts:391`, `tools/browser/src/act-fields.ts:143`, `tools/coding/src/agent/todo.ts:91` and `coding-checkpoint.ts:766`, `tools/research/src/ledger.ts:48`, `extensions/hooks-json/src/schema.ts:91`, `store-jsonl/src/jsonl-store.ts:865`, and in the kernel `src/agent-session/config-shape.ts:24`, `src/driver-kit/broker.ts:304`, `src/driver-kit/relay-protocol.ts:68`, `src/hooks/json.ts:4`, `src/packages/schema.ts:149`, `src/provider-kit/json.ts:4`.
+        - **`src/provider-kit/json.ts:4` is already public** on `@arnilo/prism/provider-kit` (documented in `docs/provider-kit.md`; imported by `providers/kilo/src/auth.ts` and `providers/openai-codex/src/oauth.ts`).
+        - **Different, and they stay:** `src/hooks/bus.ts:46` (accepts arrays), and `src/json-safe.ts:21` `isPlainObject` (also requires an `Object.prototype`/`null` prototype).
+      - `asRecord`, **identical in 6:** `hosts/channels/src/{discord-gateway.ts:75, discord-wire.ts:31, signal-wire.ts:63, slack-wire.ts:30, telegram/api.ts:32}` and `tools/work/src/connectors/args.ts:33` (out of scope per Task 4). **Different:** `channels/src/approvals.ts:83` (validates a record shape) and `tools/coding/src/agent/forge/github.ts:182` (throws).
+      - UTF-8 byte length of a string, **identical in 10:** `workflows/src/util.ts:7`, `hosts/host-builder/src/lookup/bound.ts:8`, `tools/coding/src/agent/{git/context.ts:20, output-accumulator.ts:31, todo.ts:95}`, `tools/web/src/obscura/process.ts:40`, `extensions/guardrail-packs/src/compile.ts:402`, and in the kernel `src/provider-kit/transport.ts:438`, `src/guardrails.ts:215`, `src/session-stores.ts:751` (that one maps `undefined` to 0).
+        - `Buffer.byteLength` and `TextEncoder` agree, lone surrogates included (3 bytes each).
+        - **A different helper:** the `unknown`-taking forms that `JSON.stringify` non-strings (`knowledge/rag/src/util.ts:36`, `governance/src/policy/limits.ts:31`, `mcp/src/auth.ts:198`, `model-router/src/router/router.ts:107`).
+      - `delay`/`sleep` **agree in 3**, all rejecting with `signal.reason` (including when the signal was aborted beforehand) and clearing the timer: `providers/openai-codex/src/oauth.ts:658`, `tools/work/src/connectors/http.ts:151`, `tools/web/src/io.ts:7`. **They disagree elsewhere:**
+        - `providers/kilo/src/auth.ts:93` rejects with its own `abortError()`.
+        - `tools/coding/src/agent/forge/github.ts:158` rejects with `DOMException("aborted")`, never removes its listener, and has no pre-abort check.
+        - `extensions/workflows/src/util.ts:172` rejects with a `DOMException` and returns at once for `ms <= 0`.
+        - `extensions/mcp/src/reconnect.ts:9` resolves `false`.
+        - `hosts/channels/src/adapter-kit.ts:180` resolves on abort.
+        - `channels/src/runtime-reconcile.ts:78`, `src/testing/driver-conformance.ts:692` and `knowledge/rag/src/sync.ts:79` take no signal.
+      - `clip`/`truncate` (by character) **disagree on where the marker goes:**
+        - `src/compaction.ts:243` appends " […N characters cut]" past `max`.
+        - `extensions/compaction/src/serialize.ts:66` appends "[..., N characters truncated]" past `max`.
+        - `tools/web/src/render.ts:67` puts "…" inside `max`, trims the end, and is surrogate-safe.
+        - `tools/work/src/documents/diff.ts:38` is fixed at 256.
+        - The `clip` helpers in `mcp-server/src/serve.ts:407`, `serve-tools.ts:315` and `acp/src/serve.ts:318` are redact-then-byte-clip wrappers.
+      - **By byte**, the copies disagree, and three of them are buggy:
+        - `hosts/kit/src/text.ts:8` `clipUtf8` (`encodeInto`, never splits a code point, `RangeError` on a bad max) is the correct one.
+        - `extensions/compaction/src/limits.ts:15` (binary search plus a surrogate guard) and `knowledge/rag/src/util.ts:80` (a code-point loop) are correct.
+        - `hosts/ag-ui/src/ag-ui-mapper.ts:512` keeps its marker inside the budget.
+        - **`hosts/mcp-server/src/bounds.ts:12`** (binary search, no surrogate guard) can end in a lone high surrogate.
+        - **`tools/browser/src/text.ts:6`** and **`tools/coding/src/agent/forge/github.ts:57`** cut a `Buffer`, which can end in U+FFFD and overrun `maxBytes` by up to 2 bytes (plus the marker).
+      - Canonical JSON **disagrees in kind:**
+        - `governance/src/policy/canonical.ts:72` is RFC 8785 and throws `CanonicalJsonError` on cycles, `undefined`, non-finite numbers and BigInt.
+        - `hosts/a2a/src/codec.ts:494` throws `invalidParams` on non-finite numbers, drops `undefined`, and has no cycle guard.
+        - `hosts/evals/src/util.ts:249` throws `TypeError` on cycles, non-plain prototypes and symbols.
+        - `hooks-json/src/compile.ts:216`, `coding-checkpoint.ts:774` and `workflows/src/util.ts:15` sort keys with no cycle guard, so they overflow the stack.
+        - `store-postgres/src/event-source.ts:770` and `src/testing/memory-event-source.ts:501` order keys by `localeCompare`, which is locale-dependent and differs from code-unit order.
+        - `src/testing/principal-isolation-conformance.ts:192` writes "[Circular]" and turns Dates into ISO strings.
+        - `tools/work/src/connectors/draft-transitions.ts:20` returns a value, not a string.
+        - Several feed **persisted hashes**: the workflow definition hash in checkpoints, the coding checkpoint and the governance audit chain. Changing the serializer changes stored hashes.
+      - The root entry (`src/index.ts`) exports none of these helpers. `src/json-safe.ts` and `src/hooks/bus.ts` copies are internal.
+    - **(c) Dead exports.**
+      - `bun scripts/dead-exports.mjs` (23 s) reports 8 candidates, all in packages, and suppresses 23. It only flags names with at most one reference *anywhere*, so it cannot answer (c).
+      - The new probe `dead-exports-by-reference.mjs` classifies all 1,352 kernel compat-baseline names (`.` 766, `./provider-kit` 266, `./driver-kit` 98, `./testing` 89 plus the testing sub-entries, `./manifest` 58, `./artifacts` 21, `./net` 10, `./node/contribution-discovery` 6) by references outside tests and the entry barrels.
+      - **Values** (const/function/class; 616 in all):
+        - 298 used by a package, app, example or script (keep).
+        - 199 named only in `docs/` (owner decision).
+        - 53 used only by other kernel files (remove from the public entry; keep the symbol internal).
+        - **66 used nowhere outside the defining file** (types: 273 more, not classified further).
+      - The 66 split three ways:
+        - **Error-code and schema-version constants** (`AGENT_DISPOSED_CODE`, `SESSION_*_CODE`, `OWNERSHIP_WIDEN_CODE`, `SKILL_LOAD_ERROR_CODE`, `UNSUPPORTED_STORE_CAPABILITY_CODE`, `AGENT_RUN_STATE_SCHEMA_VERSION`, `SUSPENDED_RUN_ENTRY_SCHEMA_VERSION`, `SESSION_TITLE_MAX_LENGTH`): recommended keep, since hosts compare error codes.
+        - **Test-kit helpers** on `./provider-kit` and `./testing` (`assertNoFetches`, `assertCanonicalToolParameters`, `assertNoForeignCacheFields`, `assertSerializedRequestCoversContent`, `assertToolCallDeltasReconstruct`, `runEmbeddingsConformance`, `LIVE_WEATHER_TOOL`, `PRINCIPAL_ISOLATION_OPERATIONS`, `assertAgentEventSourceConforms`, `assertStructuredOutputRepair`, `executeSystemOneLiveScenarios`, `loadProviderPackage`, `assertCompactorConforms`, `assertRunLedgerConforms`, `runRunLedgerConformance`): recommended keep, as third-party conformance surface.
+        - **Removal candidates (39):**
+          - root: `EMPTY_SKILL_DESCRIPTION`, `MODEL_INPUT_CAPABILITIES`, `SkillLoadError`, `isSkillLoadError`, `resolveSkillLoad`, `assertDeclaredMediaTypeMatches`, `assertEmbeddingsSupported`, `assertGuardrailsAllowed`, `assertModelSupportsContentBlocks`, `collectMessageContentBlocks`, `createDefaultInputBuilder`, `createProviderResolver`, `denialToErrorInfo`, `isSessionSearchUnsupported`, `loadConfigLayers`, `parseSuspendedRunEntry`, `providerContinuationRequired`, `renderPromptTemplate`, `sniffMediaMimeType`
+          - `./driver-kit`: `EMPTY_VENDOR_SCHEMA`, `createDriverLoop`
+          - `./manifest`: `resolveUserHome`
+          - `./node/contribution-discovery`: `readOptionalFile`
+          - `./provider-kit`: `buildOpenAIResponsesBody`, `defaultProviderFilename`, `isPlaintextRemote`, `plaintextRemoteOrigin`, `isRetryableSystemOneStatus`, `isSystemOneResponse`, `isThinkingLevel`, `thinkingCompatFor`, `thinkingFamilyForModel`, `mapCacheRetention`, `mapOpenAIResponsesUsage`, `mediaFingerprint`, `providerUploadCacheKey`, `modelSupportsStructuredOutput`, `serializeResponsesTool`
+      - The 53 kernel-only values are listed by the probe. Among them: `EmbeddingsError`, `UnknownHookError`, the `SystemOne*Error` classes, `assertJsonObject`, `agentFingerprint`, `waitForRetry`, `resolveSessionLimits`, `loadBoundedBinaryResource`, `clipSessionSearchSnippet`, `importDefinition`, `resolvePackageExport`.
+      - The token match cannot miss a by-name reference. It cannot see third-party use, so each removal stays breaking and an owner decision.
+      - Named items:
+        - `loadConfigLayers` (`src/config.ts:28`) has no caller anywhere except `public-export-contract.test.ts:247`: remove.
+        - `mergeConfigLayers` is called at `packages/memory/core/src/util.ts:88` (not `:68`): keep.
+        - `loadJsonResource`/`loadBinaryResource` are documented (`docs/resource-loading.md`) and tested only in `src/__tests__/resources.test.ts`: owner decision; default keep.
+        - `bindManifestInstance` is called by `src/manifest/load.ts:177,191`, `src/testing/package-conformance.ts:130`, `examples/mcp-trust.ts:116`, and the tests of governance (`tokenize.test.ts:172`), mcp (`package.test.ts:96,148`), rag (`session-scope.test.ts:419`) and coding (`package.test.ts:282,299`). Its comment, now at **`src/packages/define.ts:176-179`**, says "Only `@arnilo/prism/manifest` calls it", which is false. `docs/testing.md` does not mention it.
+        - `verifyMigrationIdempotency` lives at `store-sqlite/src/migrations.ts:144` and `store-postgres/src/migrations.ts:150`. It is called at `store-sqlite/src/persistence.ts:85` and `store-postgres/src/persistence.ts:156`, and exported from `store-postgres/src/index.ts:54` **and `store-sqlite/src/index.ts:51`**. It is documented in `store-sqlite/README.md:171` and **called by `scripts/drill-migration-rollback.mjs:124`**.
+        - `ALL_TOOL_CAPABILITY_KINDS` (`src/tools.ts:128`) and `isCompactionEntryData` (`src/session-stores.ts:818`) each have one definition.
+    - **(d) Swallows.** Outside tests and memory there are **191 bare `.catch(() => {} | undefined | null | void 0)`** (REPORT: 154), **11 empty `catch {}`** (REPORT: 9) and **175 comment-only catches**. About 30 of those comments say only "ignore", "best effort" or "continue". Classification of the 191:
+      - **Best-effort cleanup (about 120):** `close()`/`dispose()`/`kill()`/`release()` of sessions, transports, worktrees and sandboxes; `reader.cancel()`/`body.cancel()`; `rm`/`unlink` of temp, spill and quarantine files; `iterator.return()`; detach and dismiss calls on CDP and dialogs.
+      - **Queue tails (about 20):** the caller awaits `run`/`operation` itself, and the tail only keeps the chain alive. Sites: `queue = run.catch(…)` in governance `store.ts:89`, keyring `encrypted-store.ts:102`, store-sqlite `driver.ts:35`, store-jsonl `:482,:531`, workflows `loop.ts:140`, `checkpoint.ts:791`, `validation.ts:110`, rag `index-sources.ts:170`, web `obscura/mcp.ts:92`, kernel `session/append.ts:127`, `driver-kit/process/stdin.ts:27`, driver-process `turn.ts:23`.
+      - **Unhandled-rejection guards on a promise awaited elsewhere (about 15).**
+      - **Expected failure with a fallback (about 12):** `stat`/`realpath`/`lstat` to `undefined` meaning "absent"; `response.json()` to `undefined` for an error body (openai-codex `oauth.ts:526,536`, devtools `inspector.ts:59`).
+      - **Already named by a nearby comment** (convert as is): model-router `router.ts:365`, driver-kit `guard.ts:179`.
+      - **Real errors that vanish** (surface them in Task 6):
+        - `hosts/channels/src/runtime-admit.ts:151,153,155`: any journal error is reported as "journal unavailable" or a conflict.
+        - `channels/src/runtime-reconcile.ts:141,148,222,241,313` (and the loads at `:159,:194,:271`): a store outage is reported as `{ status: "conflict" }` or "no reply".
+        - `extensions/delegate/src/runtime.ts:171`: a failed commit of the child's work is dropped, and the worktree is then disposed, **so the child's edits are lost**.
+        - `tools/coding/src/agent/git/commit.ts:79-80`, `git/refs.ts:104`, `workspace/merge.ts:70`: a failed restore after a failure leaves the worktree changed. Attach it as the error's `cause`.
+        - `src/agent-session/session/persist.ts:382` (**security-relevant**): a failed run's session-limit record is dropped, so the session budget undercounts.
+      - Providers P6 and tools-web D11 are already fixed (plans 257 and 264). No bare swallow hides a failed `chmod` or a secret cleanup. Keyring's swallows carry comments (`file-io.ts:56`).
+      - **Empty `catch {}` sites:** observability `instrumentation.ts:331,686` and `workflow-instrumentation.ts:139` (hook failures); `hosts/remote/src/transports/client.ts:82`; `tools/web/src/obscura/search-profile.ts:30`; `src/provider-kit/conformance.ts:313,329,456` (Task 3 rewrites that file); `apps/prism-agent/scripts/write-config-schema.ts:15` and `providers/anthropic/scripts/live-models.ts:26` (scripts). **`tools/browser/src/cdp.ts:140` is inside an injected page-script string**, so a regex gate must skip string literals.
+    - **(e) Sync calls.** 202 sites outside tests and memory: 193 `fs`, 9 `child_process`. All 9 process calls are in test kits or reference-host scenarios. The host-builder-app D5 `execFileSync` is gone (plan 266). By class: test kits 46 (`src/testing/*`, `provider-kit/conformance.ts`, `driver-process/src/testing.ts`); reference-host scenarios, evals and scripts 52; host-builder CLI and installer 37; and the rest. Most of the rest is start-time: delegate `agent-files.ts` (setup, `index.ts:115`), ripgrep lookup, shell lookup (`coding/src/index.ts:181`), `package-events.ts`, computer-use and work `command.ts`/`skill.ts`/`skills/load.ts`, openapi `specs.ts`, devtools `assets.ts`, store-sqlite open and migrations, hooks-json `hostSpillDir`, the driver relay command, the `review-child` CLI child, and the contained-path sync driver (CLI and installer only). **Per run, per tool call or per request (Task 7's work list):**
+      - `tools/coding/src/agent/output-accumulator.ts:177-183` (a sync read per output-range read) and `:264,:281,:292` (spill open, close and write per output chunk). The `ponytail` comment at `:289` says sync spill is deliberate backpressure, so converting it needs a bounded async writer.
+      - `tools/coding/src/agent/path-utils.ts:87`: up to three `accessSync` probes per `read` call when host reads are on (`paths.ts:23`).
+      - `tools/coding/src/agent/shell-spill.ts:75,77`: `mkdtempSync`/`mkdirSync` on the first spill per session and per call.
+      - `extensions/hooks-json/src/async-queue.ts:50` (`mkdtempSync` on first spill), `:67` (`writeFileSync` per spilled hook output), `:54` (`rmSync` per session dispose).
+      - `extensions/hooks-json/src/compile.ts:125,136`: `statSync` plus a `readFileSync` of up to 4 MiB per pinned argv entry **before every hook spawn** (`stillPinned`, `:323-329`).
+      - `extensions/keyring/src/file-store.ts:61` and `file-io.ts:83-101` (read), `:143-152` (`withFileLockSync`): run on every credential resolve, because the kernel has no credential cache. Writes run on each OAuth refresh.
+      - `apps/prism-agent/src/host/schedule.ts:83` `fileClock` is a test clock (`PRISM_AGENT_CLOCK=file:`), so it is scenario class.
+    - **(f) Phase gates.** There are **97 files** `scripts/phase*`: 47 `.test.mjs` and the rest manifests, baselines, helpers and one-shot refactor scripts.
+      - **Retired freeze and release gates (21): every one fails when run alone today**, with 1 to 6 failing tests each. They are `phase11`–`21`, `26`, `27`, `29` freeze, `phase34-freeze`, `phase27-release` and `phase30-release`. None is in a chain, so they guard nothing. Delete them with their manifests.
+      - **Data that live code reads**, which must be renamed rather than deleted:
+        - `phase12-freeze-manifest.json` is read at run time by `scripts/benchmark-0.1.0.mjs:31`, `benchmark-0.1.0.test.mjs:23` and `e2e-coding-journey.test.mjs:16`, all in `GATE_FILES`.
+        - The newest `phase*-baseline.json` (today `phase30-baseline.json`) is picked by `scripts/release-skip-manifest.mjs:31-36` `latestBaseline()`.
+        - `phase22-baseline.json` and `phase26-baseline.json` are read by `blocked-gate.mjs`.
+        - `phase26-coding-journey-report.json` is read by `.github/workflows/coding-journey.yml` and `release-skip-manifest.mjs`.
+        - `phase54-package-map.mjs` is imported by `scripts/package-truth.mjs:13`; `truth-current` regenerates `docs/_evidence/phase54-package-map.md` from it.
+        - `phase54-legacy-registry.mjs` is imported by `scripts/registry-deprecate.mjs:23`.
+      - **Live gates to rename**, with what each runs in:
+        - `GATE_FILES`: `phase8`/`phase9-conformance`, `phase23-quality-gates`, `phase24-truth`, `phase25-bounded-accumulation`, `phase26-index-benchmark`, `phase37-provider-matrix`, the four `phase54-*` files, `phase126-sqlite-mapping`.
+        - The build-race stage: `phase23-build-race`.
+        - `test:coverage`: `phase23-coverage`, `phase23-skip-manifest`.
+        - `test:postgres`: `phase7`, `phase22-conformance`.
+        - `security:threat-suites`: `phase8`, `phase9`, `phase11-conformance`, `phase20`–`23-security`, `phase38-codeql-regression`.
+        - `blocked-gate` manual legs: `phase26-coding-journey`, `phase26-pty-protected`, `phase26-recovery-conformance`.
+      - **No live reference:** the `phase25-split-*.mjs` scripts, `phase25-dead-export-triage.mjs`, `phase25-dead-exports-raw.txt`, `phase25-compat-diff.mjs`, `phase26-baseline.mjs`, `phase27-demand-gate.mjs` and `phase16-tree-shake.mjs` (named only in `docs/performance.md`). Delete them.
+      - **Allow-lists and comments that name phase files:** `scripts/retired-providers.test.mjs:33-36`, `src/__tests__/provider-kit.test.ts:435-439`, `packages/memory/system/src/ltm/__tests__/package.test.ts:569` (a path edit only), `src/__tests__/docs.test.ts` (phase8, 9 and 11), the comments in `hosts/acp/src/capabilities.ts:9` and `errors.ts:2`, `tools/coding/src/agent/__tests__/lifecycle.test.ts`, `governance/src/__tests__/field-policy.test.ts:323`, and `.github/workflows/release.yml:38`.
+      - **Policies that change:**
+        - The comment at `scripts/run-all-tests.mjs:25-29`.
+        - `scripts/run-all-tests.test.mjs:386-411` ("retired phase gates stay out", and it names `phase23-build-race` and the `phase54-*` files).
+        - `scripts/truth-current.test.mjs:181-195`, which **asserts the retired files exist** ("immutable release evidence"). Its line 169 names `phase23-quality-gates`.
+      - **Times** (bun's per-file total, run alone, this machine):
+        - `phase23-quality-gates` 33.6 s. It runs a full `biome lint` and the unused-export reports, which duplicates `bun run lint`.
+        - `phase54-legacy-registry` fail-closed 18.0 s, apply 16.9 s, dry-run 7.4 s.
+        - `phase23-build-race` 15.6 s.
+        - `phase25-bounded-accumulation` 1.5 s.
+        - Every other phase gate under 0.5 s.
+        - The gate-chain phase files total about 95 s serial. `security:threat-suites` adds 3.1 s.
+        - The retired gates run in no chain, so deleting them saves no gate time. Only dropping or merging live members (`phase23-quality-gates`, the `phase54-legacy-registry` trio) would.
+      - **Red today:** `phase23-quality-gates` ("lint clean"; the HEAD lint diagnostics above), `phase54-package-map` (the `docs/_evidence/phase54-package-map.md` evidence is stale), and `phase23-build-race` scenario 3 (the typecheck error above).
+    - **(g) Root files.** None of the text files holds a secret; none of them is a credential.
+      - **Seven** request notes now, not five. New since the review are `prism-fix-driver-process-line-limit.md` (linked from `plans/260.1-Release-0.16.0.md`) and `prism-request-observation-and-view-filter.md` (linked from `plans/260.2-Release-0.16.1.md`), both committed in `e6f4df4f`. The other five are referenced only by this plan.
+      - **Plans 025, 040 and 064 reference `VENT.md`, not the request notes.**
+      - `auth-url.txt` and `memory` are empty and unreferenced.
+      - **`c1.jpg`/`c1.png` are screenshots of the owner's OAuth account picker and show the owner's name and personal email address.** That is personal data in a public repository. Deleting them is required; rewriting history is an owner decision.
+      - Root project files to allow-list: `.gitignore`, `.ignore`, `.mcp.json`, `AGENTS.md`, `CHANGELOG.md`, `LICENSE`, `PRODUCT.md`, `README.md`, `biome.json`, `bun.lock`, `bunfig.toml`, `mise.toml`, `opencode.json`, `package.json`, `roadmap.md`, `skills-lock.json`, `tsconfig.json`, `tsconfig.packages.json`.
+      - `PRODUCT.md:3` names 0.15.0, which matches this branch's `package.json` but not `main` (0.16.1). No test checks it (`docs.test.ts:2374` checks phrases only).
+      - The knowledge pin is `workspace:*` (`apps/prism-agent/package.json:24`).
+    - **(h) Config keys.** `config-keys.ts` imports every bundle subpath from source and finds 40 package definitions with a schema. A definition is a callable whose `config` property *is* the JSON Schema (`src/packages/api.ts:301`), not `config.schema`. Bundles export `./<name>/src/index.ts`; there is no `dist/`. The `hosts` bundle has none.
+      - **Every expected unread key is now read or gone:**
+        - coding `repository.maxConcurrency` is read (plan 258).
+        - computer-use `device.limits.{maxChunkBytes,maxConcurrentSessions,sessionIdleMs}` are read (plan 265).
+        - work's schema no longer has `maxRetries` or `maxAttachmentBytes` (plan 265).
+        - store-postgres's schema has no retention key (plan 261 moved retention to event-source options).
+      - **The token scan's false positives:**
+        - Providers: `transport.{maxEventBytes,maxBufferBytes,maxResponseBodyBytes,maxCatalogBytes}`, which providers forward whole (e.g. `anthropic/src/provider.ts:77`), and whose schema and reader both live in the kernel (`src/provider-kit/provider-package.ts:84`, `transport.ts:14`). Also `models.{parameters,metadata,cost,cache,limits,capabilities}`, read by the kernel model index.
+        - delegate `children.limits.{maxCost,bufferOutput}`, forwarded whole as kernel `RunLimits` (`src/contracts-core/run-limits.ts:28,55`).
+      - So a key is read **either** in the package source **or**, for a forwarded parent, by the kernel consumer the package passes it to.
+      - Real unread keys today: **none**.
+    - **(i) Contracts.**
+      - `./util` is a new public subpath. Its peer range for every bundle is `^0.17.0` (see Preconditions).
+      - `scripts/budgets.json#exportCounts["@arnilo/prism"]` counts every kernel source export, not just barrel names (1,736 today), so each `src/util/*` export raises it with a dated reason.
+      - `./provider-kit`'s `isRecord` must become a re-export of the util function (same identity). Removing it would break kilo, openai-codex and the documented API.
+      - Each removal in (c) is breaking and needs the owner's decision per item.
+    - **Changes to Tasks 2–10** (amended in place below):
+      - **Task 2** assumed `clip` and `canonicalJson` copies agree. The code: char `clip` copies disagree on where the marker goes, and canonical JSON copies disagree on cycles, `undefined`, key order and output type, some feeding persisted hashes. Task 2 changes to: drop both; add `clipUtf8(text, maxBytes)` (the `hosts/kit` contract); re-export the kernel's existing `provider-kit` `isRecord`.
+      - **Task 3** assumed C would be about 198 and that `scripts/complexity/biome.json` could be committed. The code: the whole lint scope peaks at 251 in the memory bench, and a committed nested root config breaks `biome lint .`. Task 3 changes to: a root ceiling for non-memory code, a Biome override with its own ceiling for `packages/memory/**` and `scripts/memory-bench/**`, and a temp measurement config. It also needs a green lint first.
+      - **Task 4** assumed one grep with no allow-list. The code: same-named local helpers have different contracts. Task 4 changes to: an allow-list naming them.
+      - **Task 5** assumed old line numbers and the Postgres export only. Task 5 changes to: the current lines, the store-sqlite export, its README, and the rollback drill.
+      - **Task 6** assumed 154 sites. The code has 191 plus 11, and five real-error groups. Task 6 changes to: surface those, and a gate that skips string literals and treats a one-word comment as unnamed.
+      - **Task 7** assumed an unknown work list. Task 7 changes to: the list above.
+      - **Task 8** assumed 43 tests and a faster gate from deletion. The code: deletion saves no gate time, live data files must be renamed, and `truth-current` asserts the retired files exist. Task 8 changes to match.
+      - **Task 9** assumed five notes linked from plans 025, 040 and 064, and non-sensitive images. Task 9 changes to: seven notes (two linked from 260.x), images deleted for privacy, and a version check still to add.
+      - **Task 10** assumed `dist/` loading and an allow-list of four findings. Task 10 changes to: loading from source, an empty allow-list, and a "forwarded" rule for parents passed to the kernel.
+    - Checks: read-only; no tracked file changed except this note and the amendments below. `bun run build` was run (it is a `tsc --noEmit` check; no output). The phase gates were run alone to time them (results above). Probe outputs live only in the scratchpad.
 
-- [ ] Task 2: A kernel util subpath, `@arnilo/prism/util`
+- [x] Task 2: A kernel util subpath, `@arnilo/prism/util`
   - Acceptance Criteria:
     - Functional:
       - `package.json` `exports` gains `./util` (built to `dist/util/index.js` with types), beside `./net`, `./artifacts` and the others. It exports only helpers whose copies Task 1 (b) found to agree, with the stricter edge-case behavior: `errorMessage(error: unknown): string`, `isRecord(value: unknown): value is Record<string, unknown>`, `asRecord(value: unknown): Record<string, unknown> | undefined`, `utf8ByteLength(text: string): number`, `delay(ms: number, signal?: AbortSignal): Promise<void>` (rejects with the signal's reason on abort), `clip(text: string, max: number, marker?: string): string` (never splits a surrogate pair), `canonicalJson(value: unknown): string` (sorted keys, no whitespace). A helper whose copies disagree is left out and the note says why.
-      - The kernel's own internal copies import from `src/util/` (no duplicate in `src/`).
+      - *Amended by Task 1 (2026-12-21):* the exported set is `errorMessage`, `isRecord`, `asRecord`, `utf8ByteLength`, `delay` and **`clipUtf8(text: string, maxBytes: number): string`**. `clipUtf8` follows the `hosts/kit/src/text.ts:8` contract: `encodeInto`, never splits a code point, no marker, `RangeError` for a negative or unsafe `maxBytes`. **`clip` (by character) and `canonicalJson` are left out**, because their copies disagree (Task 1 (b)):
+        - Char `clip` copies differ on the marker text and on whether the marker fits inside `max`.
+        - Canonical JSON copies differ on cycles, `undefined`, non-finite numbers, key order (`localeCompare` vs code unit) and return type, and several feed persisted hashes.
+        - The other helpers' edge cases:
+          - `errorMessage`: an `Error` gives its `message` (even `""`); otherwise an object with a string `message` gives that; otherwise `String(value)`, guarded so `Object.create(null)` returns `"[object Object]"` instead of throwing.
+          - `delay`: rejects with `signal.reason` when the signal was aborted beforehand or aborts during the wait, as the three agreeing copies do (`openai-codex/src/oauth.ts:658`, `work/src/connectors/http.ts:151`, `web/src/io.ts:7`).
+          - `utf8ByteLength(text: string)`: string only. The `unknown`-taking JSON forms stay in their packages.
+      - The kernel's own internal copies import from `src/util/` (no duplicate in `src/`). They are `src/resources.ts:45`, `src/testing/package-conformance.ts:63`, `src/testing/principal-isolation-conformance.ts:135`, `src/agent-session/config-shape.ts:24`, `src/driver-kit/broker.ts:304`, `src/hooks/json.ts:4`, `src/packages/schema.ts:149`, `src/provider-kit/transport.ts:438` (byte length) and `src/guardrails.ts:215`. `src/session-stores.ts:751` keeps a one-line `undefined → 0` wrapper. `src/hooks/bus.ts:46` accepts arrays: swap it only after checking its callers. `src/hooks/bus.ts:122` wraps `errorMessage` with its redaction. *Amended at execution (2026-12-21):* `src/driver-kit/relay-protocol.ts:69` keeps its copy, because `relay_imports_only_relay_module` pins the relay to no imports.
+      - **`@arnilo/prism/provider-kit`'s public `isRecord` (`src/provider-kit/json.ts:4`) becomes a re-export of the util function** (same identity), not a removal: kilo, openai-codex and `docs/provider-kit.md` use it.
       - The root entry does not re-export them (the subpath keeps the root budget flat).
     - Performance: Each helper is O(input); `delay` clears its timer on abort.
     - Code Quality: One file per helper group, each with unit tests over the edge cases Task 1 (b) recorded. No package-specific helper (`errors.ts`, `limits.ts` files stay in their packages).
-    - Security: `canonicalJson` refuses cycles with a `TypeError`; `isRecord` returns false for arrays and `null`.
+    - Security: `isRecord` returns false for arrays and `null`; `clipUtf8` never returns more than `maxBytes` (the Buffer-cut copies in `tools/browser/src/text.ts:6` and `coding/src/agent/forge/github.ts:57` can overrun by 2 bytes, and `hosts/mcp-server/src/bounds.ts:12` can end in a lone surrogate; Task 4 fixes them by migration). *(Amended by Task 1: `canonicalJson` is out of the subpath.)*
   - Approach:
     - Documentation Reviewed:
       - `package.json` (`exports`), `tsconfig.json`, `scripts/budgets.json` (`exportCounts`), `scripts/compat-baseline/`, `scripts/host-builder-index.mjs`; `docs/index.md`, `src/__tests__/docs.test.ts` (`kernelPages`)
@@ -95,9 +270,10 @@ Cost knobs: none at run time. Task 3 adds one Biome pass to the budget gate (a f
       import { errorMessage, isRecord, delay } from "@arnilo/prism/util";
       ```
     - Files to Create/Edit:
-      - `src/util/{index,errors,records,text,time,json}.ts` (created; tentative split); `package.json` (`exports`); internal kernel copies Task 1 lists
+      - `src/util/{index,errors,records,text,time}.ts` (created; no `json.ts`, since `canonicalJson` is out); `package.json` (`exports`); internal kernel copies Task 1 lists
       - `src/__tests__/util.test.ts` (created); `src/__tests__/public-export-contract.test.ts` (new subpath)
-      - `scripts/compat-baseline/arnilo__prism.txt` (additive; `bun scripts/release.mjs gate --update-baseline`, diff in the note); `scripts/budgets.json#exportCounts` (dated reason)
+      - `scripts/compat-baseline/arnilo__prism.txt` (additive; `bun scripts/release.mjs gate --update-baseline`, diff in the note); `scripts/budgets.json#exportCounts` and `#kernel` (dated reasons)
+      - `scripts/e2e-coverage.json` (`./util` row) and `scripts/e2e-coverage.test.mjs` (surface total; amended at execution)
       - `packages/hosts/host-builder/data/api.json` (regenerate)
       - `docs/util.md` (created), `docs/index.md` (link), `src/__tests__/docs.test.ts` (`kernelPages`), `CHANGELOG.md`
     - References:
@@ -105,9 +281,9 @@ Cost knobs: none at run time. Task 3 adds one Biome pass to the budget gate (a f
   - Test Cases to Write:
     - `error_message_table` (Error, string, object with message, `null`, `undefined`, cyclic object).
     - `is_record_rejects_arrays_and_null`.
-    - `clip_never_splits_a_surrogate_pair`.
-    - `delay_rejects_with_abort_reason_and_clears_timer`.
-    - `canonical_json_sorts_keys_and_refuses_cycles`.
+    - `clip_utf8_never_splits_a_code_point_and_never_exceeds_max_bytes` (amended by Task 1: replaces the char `clip` case; covers a surrogate pair and a 3-byte character at the cut).
+    - `delay_rejects_with_abort_reason_and_clears_timer` (including a signal aborted beforehand).
+    - `provider_kit_is_record_is_the_util_function` (amended by Task 1: replaces the canonical JSON case, since `canonicalJson` is left out).
     - `util_subpath_resolves_from_the_packed_tarball` (the pack-smoke case).
   - Documentation/Wiki Assessment:
     - Public API or behavior impacted: yes — a new public subpath
@@ -117,14 +293,52 @@ Cost knobs: none at run time. Task 3 adds one Biome pass to the budget gate (a f
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: yes
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-21):
+    - **What changed.**
+      - `src/util/{errors,records,text,time,index}.ts` and `package.json` `exports["./util"] = "./src/util/index.ts"` (source entry, like every kernel subpath; there is no `dist/`). Exports: `errorMessage`, `isRecord`, `asRecord`, `utf8ByteLength`, `clipUtf8`, `delay`. Not on the root entry (`util_subpath_is_not_on_the_root`).
+      - `errorMessage` also survives a throwing `message` getter and a throwing `toString` (gives `"[object Object]"`).
+      - `utf8ByteLength` uses `Buffer.byteLength` (no allocation), as `provider-kit/transport.ts` already did.
+      - `@arnilo/prism/provider-kit`'s `isRecord` is `export { isRecord } from "../util/records.js"` (same identity; `provider_kit_is_record_is_the_util_function`). Its compat-baseline row is unchanged.
+      - Kernel copies now import from `src/util/`: `resources.ts`, `testing/package-conformance.ts`, `testing/principal-isolation-conformance.ts` (`errorMessage`); `agent-session/config-shape.ts`, `driver-kit/broker.ts`, `hooks/json.ts`, `packages/schema.ts` (`isRecord`); `provider-kit/transport.ts`, `guardrails.ts` (`utf8ByteLength`); `session-stores.ts` keeps its `undefined → 0` wrapper over `utf8ByteLength`; `hooks/bus.ts:122` is `redactSecrets(errorMessage(error), secrets)`.
+    - **Findings that change later tasks.**
+      - **`src/driver-kit/relay-protocol.ts:69` keeps its `isRecord`.** `relay_imports_only_relay_module` (`src/driver-kit/__tests__/relay.test.ts:99`) pins the relay's import closure to `cli-relay.ts` and `relay-protocol.ts`. The copy has a comment saying why. Task 4's allow-list gains it.
+      - **`src/hooks/bus.ts:46` `isRecord` stays** (accepts arrays). Its callers (`:51-:142`) read hook results and payload `args`; swapping is likely safe but changes what an array result does, so it stays on Task 4's allow-list, as Task 1 planned.
+      - **Behavior change:** a hook throwing a non-`Error` with a string `message`, and `packageConformance` failure text, now show that message instead of `"[object Object]"`. Recorded under `CHANGELOG.md` Changed. Task 4's migrations get the same change at each of the 14 identical copies.
+      - `bunx biome check --write <dirs>` sorts imports in untouched files under those directories (15 files here). Run it on file lists only, or revert the strays.
+    - **Baseline diff** (`scripts/compat-baseline/arnilo__prism.txt`, additive only, no removals). The full `bun scripts/release.mjs gate --update-baseline` stops at `checkReleaseEvidence` on this branch (anthropic/bedrock suites missing from the coverage artifact, `PRISM_TEST_POSTGRES_URL` unset; not this task), so the baseline was written by calling `runGates({ updateBaseline: true, skipTarball: true, packageName: "@arnilo/prism" })` directly, and the same call without `updateBaseline` then returned no errors:
+      ```
+      +./util asRecord	function asRecord(value: unknown): Record<string, unknown> | undefined
+      +./util clipUtf8	function clipUtf8(text: string, maxBytes: number): string
+      +./util delay	function delay(ms: number, signal?: AbortSignal): Promise<void>
+      +./util errorMessage	function errorMessage(error: unknown): string
+      +./util isRecord	function isRecord(value: unknown): value is Record<string, unknown>
+      +./util utf8ByteLength	function utf8ByteLength(text: string): number
+      ```
+    - **Budgets.** Measured on HEAD `dfb0fad9` in a scratch worktree, then with only this task's files copied in: packed +2,861, unpacked +6,872, files +6, counted exports +5 (1843 → 1848), source lines +54. `scripts/budgets.json` `kernel.*` ceilings and `exportCounts["@arnilo/prism"]` (1736 → 1741) move by exactly those amounts with dated reasons. **The budget gate stays red, not from this task:** HEAD already measures 1843 exports against 1736 (+107), plus packed/unpacked/sourceLines growth and memory-system (+121) and ai (+1) export growth from earlier uncommitted work. Not absorbed here.
+    - **Generated files.** `packages/hosts/host-builder/data/{api,errors}.json` regenerated (`bun scripts/host-builder-index.mjs`; `--check` fresh). The only `api.json` changes from this task are the six `./util` entries and doc links to `docs/util.md` on provider-kit `isRecord`, kit `clipUtf8` and web `object`; `errors.json` changes are line shifts from the new imports.
+    - **Docs.** `docs/util.md` (new), `docs/index.md` link, `docs/provider-kit.md` (`isRecord` is the util function), `src/__tests__/docs.test.ts` `kernelPages` += `util`, `CHANGELOG.md` Added and Changed.
+    - **Checks.**
+      - `bun test src/__tests__/util.test.ts` 6/6; `public-export-contract.test.ts` + util 50/50 (new `util_surface_is_frozen`, `util_subpath_is_not_on_the_root`); `install-smoke.test.ts` 15/15 (the packed smoke imports `@arnilo/prism/util` and calls `errorMessage`/`isRecord`/`clipUtf8`); kilo + openai-codex 109/109; `bun run build` clean; `biome check` clean on every touched file.
+      - `bun test ./src`: 2740 pass, 8 fail, **all pre-existing and unrelated**: `docs_next_is_promoted` (`docs/limits.md:1040` says "plan 262"), `examples_demos_run_to_completion_and_emit_no_secret` (`@types/bun` `preconnect`, Task 1 Preconditions), the two host-surface allow-list tests (`Logger`, `SessionNotFoundError`, `RunLimitError`, `SessionLimitError`, `StructuredOutputOptions`, stale `parseSuspendedRunEntry`), `codemod_preserved_model_and_packages_keys`, the network-free guard (`openapi/.../credentials-caller.test.ts`), `all_first_party_secret_fields_are_refs` (channels), `templates_load`.
+      - `scripts/e2e-coverage.test.mjs`: the new `./util` surface needed a row (added, suite `src/__tests__/util.test.ts`); the surface total is now 93 (+1 `./util`, +1 `@arnilo/prism-hosts/kit`, which plan 262 Task 2 added without a row). It stays red on the pre-existing `./kit` row and a missing `coding/src/security/__tests__/approval.test.ts` suite.
+      - `scripts/limits-inventory.test.mjs` red on pre-existing package rows and `src/driver-kit/broker.ts` `DEFAULT_DECISION_TIMEOUT_MS` (unlisted at HEAD too); this task adds no limit constant.
 
-- [ ] Task 3: Cognitive complexity on at a ceiling, with a ratchet
+- [x] Task 3: Cognitive complexity on at a ceiling, with a ratchet
   - Acceptance Criteria:
     - Functional:
       - `src/provider-kit/conformance.ts`'s `systemOneConformance` (`:987-1486`) and `providerConformance` (`:520-771`), and `requestFromWire` (`:271-513`) are split into one function per scenario leg with a table that runs them, so no function in the shipped test kit scores above the production ceiling. The kit's results (scenario names, order, failures) are unchanged.
       - `biome.json` sets `"noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": C } }`, where C is the highest score Task 1 (a) measured after the split and after the earlier Phase 21 splits, recorded with the date in `scripts/budgets.json#cognitiveComplexity.$comment`. C must be ≤ 254 (Biome's maximum); if any function still scores 255, it is split here.
       - `scripts/budgets.json` gains `cognitiveComplexity: { ceiling: C, over40: { byPath, total } }`. `scripts/budget-gate.test.mjs` measures with the rule at 40 (a measurement config beside the lint config, Task 1 (a)) and asserts, as it does for `nonNullAssertions`: each directory at or under its recorded count; a directory not listed has zero; a directory that reaches zero drops its entry; `ceiling` equals the value in `biome.json`. Raising a number needs a dated reason; the comment says the numbers only go down.
       - Functions over 40 that this plan does not split are left to their area plans; the byPath rows name the directories, not the functions.
+      - *Amended by Task 1 (2026-12-21):*
+        - **Ceilings.** The rule covers the whole lint scope. After the `conformance.ts` split, the worst functions are in the memory bench: `scripts/memory-bench/run.mjs:940` 251, `replay.mjs:1418` 243, `packages/memory/system/src/ltm/rehearsal-write.ts:469` 209. So `biome.json` gets the root ceiling C, measured outside memory (2026-12-21: 171, `store-codecs/src/persistence-schema.ts:882`, a shipped conformance kit; then 165, `observability/src/timeline.ts:274`). An `overrides` entry for `packages/memory/**` and `scripts/memory-bench/**` gets its own ceiling C_memory (2026-12-21: 251), which the memory track lowers. Both are recorded in `budgets.json#cognitiveComplexity`, and the gate asserts **C ≤ 254 and C_memory ≤ 254**: Biome accepts 255 silently and then nothing fails.
+        - **The measurement config is not committed.** Inside the repo, a second root `biome.json` makes `biome lint .` fail ("Found a nested root configuration"). `budget-gate.test.mjs` instead writes a temp config outside the repo (`biome.json` with the rule at 40 and `vcs.enabled: false`) and lints the `git ls-files` list. That run takes 0.8 s.
+        - The `conformance.ts` targets are now `requestFromWire` `:271` (255), `systemOneConformance` `:987` (136), and `:520` (99) and `:608` (86). Re-read the spans before splitting.
+        - **HEAD lint is red** in four test files (Task 1 Preconditions). Make lint green first, or the new rule cannot be shown to fail on its own.
+        - The byPath key: `src`, `scripts`, `examples`, `apps/<name>`, `packages/<group>/<name>`.
+      - *Amended at execution (2026-12-21):*
+        - `budgets.json#cognitiveComplexity` is `{ ceiling, memoryCeiling, over40: { total, byPath } }`. The measurement and the pure comparison live in `scripts/budget-gates.mjs` (`measureCognitiveComplexity`, `evaluateComplexityBudget`, `loadComplexityPolicy`), beside the non-null ones. The gate also fails if any override other than the memory one sets the rule.
+        - The measured files are the ones git tracks **or would track** (`git ls-files --cached --others --exclude-standard`), which is the set `bun run lint` sees, not tracked files only. Otherwise a new, uncommitted file could pass the ratchet locally and then fail in CI.
     - Performance: The measurement adds one Biome pass to the budget gate (measured; recorded in the note).
     - Code Quality: The conformance split keeps each leg's assertions together; no behavior change.
     - Security: n/a.
@@ -145,7 +359,8 @@ Cost knobs: none at run time. Task 3 adds one Biome pass to the budget gate (a f
       (198 is the 2026-12-05 worst outside the test kit, `packages/tools/work/src/sheets/inference.ts:33`; the executor records the measured value.)
     - Files to Create/Edit:
       - `src/provider-kit/conformance.ts`
-      - `biome.json`; `scripts/budgets.json`; `scripts/budget-gate.test.mjs`; `scripts/complexity/biome.json` (created measurement config; tentative per Task 1 (a))
+      - `biome.json` (rule, plus the memory override); `scripts/budgets.json`; `scripts/budget-gate.test.mjs` (writes the measurement config to a temp dir; amended by Task 1: no committed `scripts/complexity/biome.json`); `scripts/budget-gates.mjs` (measurement and comparison; amended at execution)
+      - The HEAD lint reds (amended at execution: nine files, not four): `store-postgres/.../postgres-persistence.test.ts`, `governance/.../opa-endpoint.test.ts`, `store-jsonl/src/__tests__/jsonl-store.test.ts`, `store-jsonl/src/jsonl-store.ts`, `store-sqlite/src/migrations.ts`, `hosts/mcp-server/src/serve.ts`, `hosts/mcp-server/src/__tests__/ownership.test.ts`, `hosts/remote/src/__tests__/authorize-method.test.ts`, `hosts/channels/src/__tests__/runtime.test.ts`
       - `src/__tests__/provider-conformance.test.ts` (existing; stays green), the provider package suites that run the kit
       - `CHANGELOG.md` (one line under Changed for the kit's internal split, if any exported helper signature moved; otherwise none)
     - References:
@@ -154,19 +369,65 @@ Cost knobs: none at run time. Task 3 adds one Biome pass to the budget gate (a f
     - `complexity_ratchet_by_path` (in `budget-gate.test.mjs`): fails if any directory rises or a new directory appears over 40.
     - `complexity_ceiling_matches_biome_config`.
     - Provider conformance suites pass unchanged for every provider package.
+    - `conformance_fails_on_unencrypted_reasoning_replay_and_ignores_non_json_bodies` (added at execution: the split rewrote the replay seal check, and only its unsigned-thinking half had a test).
   - Documentation/Wiki Assessment:
     - Public API or behavior impacted: no
     - Docs pages to create/edit:
-      - `.agents/skills/prism-execution/references/` page that lists the budgets (the budget list; Task 1 names the page)
+      - `.agents/skills/prism-execution/references/release.md` (Today, new **Budgets** bullet; no page listed the budgets, so this one is the budget list)
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 4: Packages use the util subpath instead of their copies
+  - Notes (executed 2026-12-21):
+    - **What changed.**
+      - **Lint made green first.** `biome lint .` was red in **nine** files at the start (Task 1 saw four; `e6f4df4f` and the uncommitted tree added the rest):
+        - `store-sqlite/src/migrations.ts:211-212`: `byOldest[0]!` → destructure, plus `continue` on an empty bucket (unreachable: the loop already skips buckets of one or fewer).
+        - `store-jsonl/src/jsonl-store.ts:509`: `let info` is typed.
+        - `hosts/mcp-server/src/serve.ts:366`: `decision === false || decision?.allowed !== true`. Biome's suggested `decision?.allowed` alone fails typecheck, because `decision` is `false | PrismMcpAuthorization`.
+        - Tests: postgres-persistence's fake `pg.Pool` is a class whose constructor returns the fake (`biome-ignore` with a reason). opa-endpoint destructures `hits[0]`. jsonl-store's `store.get!` → `store.get?.` (one `assert.rejects` wrapped in `async`). mcp-server ownership uses defaults in place of `!`. remote drops an unused import. channels drops an unused suppression.
+      - **`src/provider-kit/conformance.ts` split.** No exported signature changed, and the compat baseline is unchanged.
+        - `requestFromWire` (255) → `wireRoute`, `wireModelConfig`, `responsesMessages` / `responsesItemMessage` / `responsesMessage` / `responsesContentBlock`, `chatMessages` / `chatContentBlock` / `chatToolCalls`, and `wireTools`.
+        - `providerConformance` (99) → `liveRequestConformance`, `conformanceModels`, `readRecording`, `replayRecordedScenario`, `replayRecordedTurn`, `recordedTurnRequest`, `assertRecordedTurnTerminal`, `assertReplayHeaders`, `withGlobalFetch`.
+        - The tracking fetch (86) → `replayTransport` + `assertReplayedReasoningIsSealed`.
+        - `systemOneConformance` (136) → the `SYSTEM_ONE_LEGS` table of twelve legs. `systemOneDecisions` runs five `assertDecide*` sub-legs. Scenario names and order are unchanged.
+        - Worst function left in the file: 34.
+      - **Swallows in the file are now named.** The three empty `catch {}` (`:313,329,456`) became `parseWireJson(text, fallback)`, whose doc comment says why text that is not JSON keeps the fallback. The tracking fetch used to catch every error except the two named ones. It now catches only the body decode and parse (`return`, documented), and the seal checks run outside the `try`. Null `msg`/`part` entries are guarded with `?.`, so a malformed body still passes through to the replay as before.
+      - **`biome.json`:** `noExcessiveCognitiveComplexity` is an error with `maxAllowedComplexity: 171`. The new `packages/memory/**` + `scripts/memory-bench/**` override sets 251. A check at 170/250 fails on exactly `store-codecs/src/persistence-schema.ts:882` and `scripts/memory-bench/run.mjs:940`.
+      - **`scripts/budgets.json#cognitiveComplexity`:** `ceiling: 171`, `memoryCeiling: 251`, `over40.total: 315`, 35 directory rows. The largest rows are `scripts` 95, `packages/memory/system` 56, `packages/tools/coding` 28 and `src` 28.
+      - **`scripts/budget-gate.test.mjs`:** `complexity_ratchet_by_path` (live measurement, a positive control one below the live count, and fixtures for rise, new directory and a stale row) and `complexity_ceiling_matches_biome_config` (root and memory mismatch, a second override, and ceilings 255 and 39).
+    - **Performance.** One Biome pass over 3,117 files takes **0.77 s** (measured inside the gate process).
+    - **Findings for later tasks.**
+      - **Task 6:** the `conformance.ts` empty catches it listed are gone. What remains there is the `catch { return; }` inside `assertReplayedReasoningIsSealed`, documented in its doc comment rather than inline, and `conformanceModels`' commented catch. Task 6's gate should count a doc-commented early return as named, or this one line needs `ignore(reason)`.
+      - **Task 8:** `phase23-quality-gates` is green again (all five cases) now that lint is clean. Its 33.6 s is still a full `biome lint` that duplicates `bun run lint`.
+      - The non-memory functions over 150 (`persistence-schema.ts:882` 171, `observability/src/timeline.ts:274` 165) set the root ceiling. Splitting them lowers C, and each split lowers `ceiling` in both files.
+    - **Baseline diff:** none (no export moved). **Sweep:** n/a.
+    - **Checks.**
+      - `bun run lint` exit 0.
+      - The provider conformance and every provider package suite that runs the kit: 21 files, 359/359. Plus the new replay test, and provider-kit 39/39.
+      - The suites of the lint-fixed files: 32 files, 344/344.
+      - `scripts/phase23-quality-gates.test.mjs` 5/5. `host-builder-index --check` is fresh.
+      - **`scripts/budget-gate.test.mjs` stays red on three pre-existing cases, not this task's:**
+        - the kernel tarball and export growth (`rootExports` 1848 vs 1741, as Task 2 recorded);
+        - per-bundle export growth (memory-system +121, hosts +131, extensions +216, tools +22, ai +1);
+        - `nonNullAssertions` growth in eight directories from earlier uncommitted work.
+        This task removed two `!` sites from `src` and four outside sites, and added none.
+      - **`bun run typecheck` stays red with 22 errors, none in a file this task touched:** the `@types/bun` `preconnect` / `ReadableStream` mismatches (Task 1 Preconditions), plus `store-sqlite` driver/queries type errors from the same Bun types. Two typecheck errors this task introduced (`serve.ts` optional chain, a jsonl `assert.rejects` overload) were fixed before closing.
+
+- [x] Task 4: Packages use the util subpath instead of their copies
   - Acceptance Criteria:
     - Functional:
       - Every copy Task 1 (b) listed in `packages/**` (excluding `packages/memory/**`) and `apps/prism-agent` is deleted and its callers import from `@arnilo/prism/util`. A copy whose behavior differs from the kernel helper is migrated only where Task 1 shows no caller depends on the difference; otherwise it stays and the note says why.
       - Each bundle's `peerDependencies["@arnilo/prism"]` range is raised to the first kernel version that ships `./util`; the release plan that publishes Phase 21 applies the version (this plan does not bump or publish). `scripts/workspace-graph.test.mjs` (or the peer-range gate Task 1 names) passes.
       - The connector helpers in tools-work (`reqString`/`optString`/`asRecord`, REPORT §6.1) are out of scope here: they are argument parsers with tool-specific rules, owned by the tools-work plan.
+      - *Amended by Task 1 (2026-12-21):*
+        - **Copies to migrate** (Task 1 (b) has `file:line` for each): 14 `errorMessage`/`messageOf`, 18 `isRecord`/`isPlainObject` (11 in packages, 7 in the kernel), 5 channels `asRecord`, 10 string byte-length helpers, and 3 `abortableSleep`.
+        - Also `kilo/src/auth.ts:93` `defaultSleep`, only if nothing checks its `abortError()` type.
+        - Also the byte-truncation copies whose callers accept the no-marker contract (`compaction/src/limits.ts:15`, `mcp-server/src/bounds.ts:12`, `rag/src/util.ts:80`, `browser/src/text.ts:6`, `coding/src/agent/forge/github.ts:57`). Callers that want a marker append it after `clipUtf8`.
+        - **Same-named locals with different contracts stay, and go on the gate's allow-list:** `channels/src/adapter-kit.ts:180` `delay` (resolves on abort), `channels/src/runtime-reconcile.ts:78` `delay` (unref'd, no signal), `mcp/src/reconnect.ts:9` `delay` (returns a boolean), `src/testing/driver-conformance.ts:692` `delay`, `src/compaction.ts:243` `clip`, `web/src/render.ts:67` `clip`, `work/src/documents/diff.ts:38` `clip`, the redacting `clip` wrappers in `mcp-server/src/serve.ts:407`, `serve-tools.ts:315` and `acp/src/serve.ts:318`, `channels/src/approvals.ts:83` and `coding/src/agent/forge/github.ts:182` `asRecord`, `src/provider-kit/transport.ts:177` and `devtools/src/ui/inspector.ts:24` `errorMessage`, and `src/hooks/bus.ts:46` `isRecord`.
+        - *Amended by Task 2 (2026-12-21):* also `src/driver-kit/relay-protocol.ts:69` `isRecord` (the relay's import closure is pinned by `relay_imports_only_relay_module`). The kernel copies Task 2 swapped are gone; Task 4's grep covers `packages/` and `apps/` only.
+        - The 140 inline `instanceof Error ? … : String(…)` ternaries are out of scope.
+        - The peer range is **`^0.17.0`**. This branch still has 0.15.0 manifests, while `main` has 0.16.1, so pick up `main`'s version bumps before raising it.
+        - *Amended at execution (2026-12-21):* **the peer raise moves to the 0.17.0 version bump; it is not done here.** `scripts/phase24-truth.test.mjs:198` (`assertCorePin`, `^<kernel minor>.0`) and `src/__tests__/install-smoke.test.ts:1066` require every bundle's `@arnilo/prism` peer to equal the kernel's own minor, so `^0.17.0` against this branch's 0.15.0 kernel turns both red. `bun scripts/release.mjs bump --from <v> --to 0.17.0 --ranges caret` (`rewriteInternalRanges`, `scripts/release.mjs:184`) rewrites every peer to `^0.17.0` together with the kernel, and those two gates then hold the floor at the first kernel that ships `./util`. Merging `main`'s 0.16.1 bumps into this branch is left to the owner; this task does not touch it.
+        - *Amended at execution (2026-12-21):* the gate is `scripts/util-copies.test.mjs` and also scans `src/` (outside `src/util/`), so the kernel copies Task 2 removed stay gone. It also watches `sleep` and `truncateUtf8`. Its allow-list is keyed by `path name`, not line, and fails on a stale entry.
     - Performance: n/a.
     - Code Quality: `git grep` finds no local definition of a helper the subpath exports, outside tests and memory.
     - Security: n/a.
@@ -179,25 +440,77 @@ Cost knobs: none at run time. Task 3 adds one Biome pass to the budget gate (a f
       - One sweep after Task 2, one peer-range raise per bundle.
     - API Notes and Examples:
       ```bash
-      timeout 60 git grep -nE "function (errorMessage|isRecord|asRecord|utf8ByteLength|delay|clip)\b" -- packages apps ':!packages/memory' ':!**/__tests__/**'   # empty
+      timeout 60 git grep -nE "function (errorMessage|messageOf|isRecord|isPlainObject|asRecord|utf8ByteLength|byteLength|abortableSleep|delay|clipUtf8|truncateUtf8)\b" -- packages apps ':!packages/memory' ':!**/__tests__/**'   # only allow-listed sites (Task 1 amendment)
       ```
     - Files to Create/Edit:
-      - The files Task 1 (b) lists (tentative: about 70 files across `packages/` and `apps/prism-agent/src`)
-      - Each bundle `package.json` (`peerDependencies`)
+      - The files Task 1 (b) lists (amended at execution: 72 files in `packages/`; `apps/prism-agent/src` had no copy)
+      - Each bundle `package.json` (`peerDependencies`) — *amended at execution: deferred to the 0.17.0 bump, see the amendment above*
       - `packages/*/CHANGELOG.md` (`## [Unreleased]`, Changed: requires the kernel release with `./util`)
+      - `scripts/util-copies.test.mjs` (created); `scripts/compat-baseline/arnilo__prism-hosts.txt` (`./kit#clipUtf8` row); `scripts/retired-names.json` (regenerated); `packages/hosts/host-builder/data/{api,errors}.json` (regenerated); `packages/hosts/ag-ui/src/__tests__/public-api.test.ts` (allowed packages); `packages/hosts/kit/README.md`; `packages/tools/browser/src/__tests__/text.test.ts` (created) — all added at execution
     - References:
       - REPORT §6.1 (kernel util subpath row)
   - Test Cases to Write:
     - `no_local_copies_of_util_helpers` (a scripts gate over the grep above, allow-list for the copies kept with a reason).
+    - `util_copies_matcher_finds_planted_definitions` (added at execution: a positive control for the gate's matcher).
+    - `browser_clip_never_splits_a_character_and_appends_the_marker_only_when_cut` (added at execution: the browser's former Buffer cut is the one migration that changes output).
     - Every bundle suite passes.
   - Documentation/Wiki Assessment:
-    - Public API or behavior impacted: no (peer range only)
+    - Public API or behavior impacted: no (peer range only) — *amended at execution: small behavior fixes (the UTF-8 cuts, `errorMessage` on a non-`Error` with a string `message`), each in its bundle CHANGELOG*
     - Docs pages to create/edit:
-      - `packages/*/CHANGELOG.md`: peer range note
+      - `packages/*/CHANGELOG.md`: peer range note (done for extensions, hosts, knowledge, providers, tools)
+      - `packages/hosts/kit/README.md`: `clipUtf8` is the kernel's, re-exported (added at execution)
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-21):
+    - **What changed.** 72 files across `packages/` (69 source files and 3 tests; no copy in `apps/prism-agent`). Every removed copy's callers now import from `@arnilo/prism/util`:
+      - `errorMessage` (11 copies, `messageOf` renamed): `context-files/skills.ts`, `governance/policy/audit-export.ts`, `keyring/index.ts`, `store-jsonl/jsonl-store.ts`, `workflows/util.ts` (its importers `run/node-execution.ts`, `run/shell.ts` switched), `browser/index.ts`, `coding/index.ts`, `coding/agent/git-tools.ts` (the redundant `GitError` branch and import went too), `computer-use/index.ts`, `openapi/index.ts`, `web/index.ts`.
+      - `isRecord` (11 copies, `isPlainObject` renamed): `hooks-json/schema.ts`, `store-jsonl/jsonl-store.ts`, `a2a/codec.ts`, `ag-ui/mcp-apps.ts`, `ag-ui/projectors.ts`, `channels/state.ts`, `mcp-server/serve-tools.ts`, `browser/act-fields.ts`, `coding/agent/coding-checkpoint.ts`, `coding/agent/todo.ts`, `research/ledger.ts`.
+      - `asRecord` (5): `channels/src/{discord-gateway,discord-wire,signal-wire,slack-wire,telegram/api}.ts`; the importers `discord.ts`, `signal.ts`, `slack.ts` and `telegram/{adapter,media,poller,webhook}.ts` switched.
+      - `utf8ByteLength` (7, `byteLength` renamed): `workflows/util.ts` (importers `checkpoint-core.ts`, `run/checkpoint.ts`), `host-builder/lookup/bound.ts` (importers `examples.ts`, `server.ts`, its test), `coding/agent/git/context.ts` (importers `commit.ts`, `refs.ts`, `tree.ts`), `coding/agent/output-accumulator.ts`, `coding/agent/todo.ts`, `web/obscura/process.ts`, `guardrail-packs/compile.ts`.
+      - `delay` (4): `openai-codex/oauth.ts` (its loop variable `delay` is now `waitMs`), `work/connectors/http.ts`, `web/io.ts` (importers `firecrawl.ts`, `transport.ts`), and `coding/agent/forge/github.ts`'s `sleep`. The forge sleep differed (a `DOMException("aborted")`, no pre-abort check, a leaked listener), but its only caller aborts its own controller with no reason, so the rejection is still a `DOMException` named `AbortError` and the caller's check is unchanged.
+      - `clipUtf8` (9 byte cuts, all `truncateUtf8`/`truncate`): the five Task 1 listed (`compaction/limits.ts`, whose caller is `strategy.ts`; `mcp-server/bounds.ts`, whose callers are `serve.ts` and `serve-tools.ts`; `rag/util.ts`, whose caller is `retrieve.ts`; `browser/text.ts`; `coding/agent/forge/github.ts`), plus four Task 1 did not list: `mcp/src/content.ts`, `coding/agent/diagnostics.ts`, `coding/agent/repository/indexed-search.ts` and `coding/agent/todo.ts`. Every caller passes a validated positive integer or a budget it already guards `> 0`, so `clipUtf8`'s `RangeError` cannot fire where the copies returned `""`.
+        - Callers that want a marker append it after the clip: `browser/text.ts` is now `clipWithMarker(text, maxBytes, marker = "…")` (its snapshot callers that passed `""` call `clipUtf8` directly), and `diagnostics.ts` has `clipWithSuffix`.
+      - `hosts/kit/src/text.ts` is `export { clipUtf8 } from "@arnilo/prism/util"`: the same function, so `@arnilo/prism-hosts/kit`'s `clipUtf8` keeps working.
+    - **Behavior changes** (in the bundle CHANGELOGs):
+      - The `errorMessage` copies now report a string `message` from a non-`Error` value, as Task 2 recorded for the kernel.
+      - `./mcp-server` clips can no longer end in a lone surrogate.
+      - The `./browser` and `./coding` byte cuts (forge diffstat, todo steer, diagnostics) can no longer end in U+FFFD or overrun `maxBytes` by up to 2 bytes.
+      - The forge rate-limit wait now rejects at once when the signal is already aborted, and removes its abort listener.
+    - **Kept, on the gate's allow-list with the reason** (`scripts/util-copies.test.mjs#ALLOWED`): everything Task 1 listed as different, plus:
+      - `workflows/src/util.ts` `sleep`: rejects with an `AbortError` `DOMException`, and callers test `isAbortError`.
+      - `providers/kilo/src/auth.ts` `defaultSleep`: it rejects with `ERR_KILO_AUTH_ABORTED`, which `kilo_login_default_sleep_stops_on_abort` checks. Its name is not on the watched list.
+      - `tools/work/src/connectors/normalize.ts` `truncateUtf8`: returns `{ text, truncated }`.
+      - `hosts/host-builder/src/lookup/bound.ts` `truncateBytes`: also returns `{ text, truncated }`. Not on the watched list.
+      - `ag-ui/src/ag-ui-mapper.ts` `truncateUtf8`: keeps its marker inside the budget.
+    - **Peer range not raised** (see the amendment): `phase24-truth` and `install-smoke` pin the peer to the kernel's own minor, so it moves with the 0.17.0 bump. Recorded in each bundle CHANGELOG entry.
+    - **Findings for later tasks.**
+      - **The retired-names list had `errorMessage` and `utf8ByteLength`.** They were retired from `@arnilo/prism-core` and `@arnilo/prism-workflows` at 0.13, so every util import, and `docs/util.md` since Task 2, was a sweep hit. `bun scripts/retired-names.mjs --generate` drops them now that `./util` exports them (diff: the two entries, nothing else). Any later task that brings back a retired name must regenerate the list the same way.
+      - **The compat tool does not resolve a re-export from another package.** `./kit#clipUtf8` changed from `function clipUtf8(text: string, maxBytes: number): string` to `reexport clipUtf8 from "@arnilo/prism/util"`. That is the same function, not a break, so the hosts baseline was regenerated.
+      - **Task 5:** `rag/util.ts`, `workflows/util.ts`, `host-builder/lookup/bound.ts` and `web/io.ts` export fewer internal names; none of them was public.
+    - **Baseline diff** (`scripts/compat-baseline/arnilo__prism-hosts.txt`, written by `runGates({ release, version, skipTarball: true, packageName: "@arnilo/prism-hosts", updateBaseline: true })`, as Task 2 did, because the full gate stops at `checkReleaseEvidence` on this branch):
+      ```
+      -./kit clipUtf8	function clipUtf8(text: string, maxBytes: number): string
+      +./kit clipUtf8	reexport clipUtf8 from "@arnilo/prism/util"
+      ```
+      `@arnilo/prism-extensions`, `-tools`, `-knowledge` and `-ai` gate clean with no update.
+    - **Sweep.** `scripts/retired-names.json` regenerated, which removes the two entries above. `scripts/retired-names.test.mjs` is left with two hits outside this task: `operationId` in `packages/hosts/channels/README.md:258` and `closeWorkerPool` in `packages/tools/work/README.md:196`.
+    - **Generated files.** `packages/hosts/host-builder/data/{api,errors}.json` regenerated (`--check` fresh). `api.json`'s kit `clipUtf8` is now a `reexport` row linking `docs/util.md`, and `errors.json` has line shifts. The `examples.json` diff comes from earlier uncommitted work on `examples/memory-and-wiki.ts`, not from this task.
+    - **Checks.**
+      - Every touched package suite passes (`bun test --timeout=60000 src` in each package):
+        - extensions: context-files 57, governance 201, guardrail-packs 62, hooks-json 80, keyring 67, mcp 145, store-jsonl 62, workflows 266, compaction 63
+        - hosts: a2a 43, ag-ui 103, channels 224, host-builder 89, kit 46, mcp-server 87
+        - rag 142
+        - providers: openai-codex 55, kilo 54
+        - tools: browser 169, coding 823, computer-use 40, openapi 60, research 20, web 242, work 411
+      - ag-ui's `ag_ui_host_library_uses_public_api` needed `@arnilo/prism/util` in its allowed packages.
+      - `scripts/util-copies.test.mjs` 2/2; `bun run lint` exit 0; `biome check` clean on every touched file.
+      - Packed-tarball checks: `src/__tests__/install-smoke.test.ts` 15/15; `scripts/{hosts-bundle,packaging-current,experimental-bundles,phase24-truth,run-all-tests,sweep-unused}.test.mjs` all pass.
+      - **`bun run typecheck`** shows only the known `@types/bun` errors (`preconnect`, `SQLQueryBindings`, `ReadableStream`). There are none in a file this task changed, and none of a new kind.
+      - **Stays red, not from this task:**
+        - `scripts/budget-gate.test.mjs`: the same three cases Task 3 recorded (kernel tarball and exports, per-bundle exports, `nonNullAssertions`). This task's diff adds no `!` and removes one (`compaction/limits.ts`).
+        - `scripts/dead-export-verify.test.mjs`: `ownershipScope` and `isNodeTimeoutError` are unclassified (Task 5).
 
-- [ ] Task 5: Remove dead exports and fix the misleading ones
+- [x] Task 5: Remove dead exports and fix the misleading ones
   - Acceptance Criteria:
     - Functional:
       - Every root or subpath export Task 1 (c) classified "referenced nowhere outside its file and tests, not documented" is removed from the public entry (the symbol stays internal if internal code uses it). Each removal is listed in `docs/migration.md` under the next unreleased section with its replacement, if any.
@@ -206,6 +519,10 @@ Cost knobs: none at run time. Task 3 adds one Biome pass to the budget gate (a f
       - `bindManifestInstance` stays exported from `@arnilo/prism/testing`: tests and `examples/mcp-trust.ts:116` use it to simulate manifest provenance (`configSources`, read by the MCP package's project-scope trust rule). The comment at `src/packages/define.ts:147-150` and `docs/testing.md` say what it is for and that it grants no capability; the "only the manifest module may call" wording is corrected.
       - `verifyMigrationIdempotency` is deleted from both stores' `migrations.ts`, from both `persistence.ts` opens (`store-sqlite/src/persistence.ts:158`, `store-postgres/src/persistence.ts:187`) and from `store-postgres/src/index.ts:49`, after plan 246 lands: it reads the applied list twice and compares the reads, which proves nothing. Idempotency stays proven where it can be, by the persistence-schema conformance case that applies migrations twice (plan 133).
       - `ALL_TOOL_CAPABILITY_KINDS` and `isCompactionEntryData` each have one definition (plan 255 Task 14); this task's gate asserts it.
+      - *Amended by Task 1 (2026-12-21):*
+        - **Current lines:** `loadConfigLayers` `src/config.ts:28`; `mergeConfigLayers` caller `packages/memory/core/src/util.ts:88`; the `bindManifestInstance` comment `src/packages/define.ts:176-179`. That comment's "Only `@arnilo/prism/manifest` calls it" is also wrong because `src/testing/package-conformance.ts:130` calls it. `docs/testing.md` has no section for it yet; add one.
+        - **`verifyMigrationIdempotency` also lives in store-sqlite:** `migrations.ts:144`, `persistence.ts:85`, the `index.ts:51` export and `README.md:171`. For Postgres: `migrations.ts:150`, `persistence.ts:156`, `index.ts:54`. **`scripts/drill-migration-rollback.mjs:124` calls the Postgres one**, so the drill changes in the same commit.
+        - **The removal set comes from the owner.** Task 1 (c) lists 39 undocumented, unreferenced values and 53 kernel-only values as candidates. It recommends keeping the error-code and schema-version constants and the conformance-kit helpers. Ask before removing.
       - For every removal: `bun scripts/release.mjs gate --update-baseline` (diff attributed in the note), `bun scripts/retired-names.mjs --generate` with `scripts/retired-names.test.mjs` green, `src/__tests__/public-export-contract.test.ts` updated deliberately, `bun scripts/host-builder-index.mjs`, and the `docs/_evidence/dead-export-verification-*.md` rows updated so `bun scripts/dead-export-verify.mjs --check` passes.
     - Performance: Store open does two fewer migration-table reads.
     - Code Quality: No public export that nothing outside its file uses, except those kept with a recorded reason.
@@ -225,7 +542,7 @@ Cost knobs: none at run time. Task 3 adds one Biome pass to the budget gate (a f
       ```
     - Files to Create/Edit:
       - `src/index.ts`, `src/config.ts`, `src/packages/define.ts`, `src/testing/index.ts` (comment only)
-      - `packages/extensions/store-sqlite/src/{migrations,persistence}.ts`, `packages/extensions/store-postgres/src/{migrations,persistence,index}.ts`
+      - `packages/extensions/store-sqlite/src/{migrations,persistence,index}.ts`, `packages/extensions/store-sqlite/README.md`, `packages/extensions/store-postgres/src/{migrations,persistence,index}.ts`, `scripts/drill-migration-rollback.mjs` (amended by Task 1)
       - `scripts/compat-baseline/arnilo__prism.txt`, `arnilo__prism-extensions.txt`; `scripts/retired-names.json`; `src/__tests__/public-export-contract.test.ts`; `docs/_evidence/dead-export-verification-*.md`
       - `packages/hosts/host-builder/data/api.json` (regenerate)
       - `docs/migration.md`, `docs/testing.md`, `docs/resource-loading.md` (only if the owner removes the two loaders), `CHANGELOG.md`, `packages/extensions/CHANGELOG.md`
@@ -244,13 +561,55 @@ Cost knobs: none at run time. Task 3 adds one Biome pass to the budget gate (a f
       - `CHANGELOG.md`, `packages/extensions/CHANGELOG.md`: `## [Unreleased]`, Removed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - *Amended at execution (2026-12-21):*
+    - **Owner decision (removal set):** remove Task 1 (c)'s removal candidates **and** the 53 kernel-only values from the public entries; keep `loadJsonResource`/`loadBinaryResource`. Task 1 counted the candidates as 39, but the list holds **38** (19 root, 2 `./driver-kit`, 1 `./manifest`, 1 `./node/contribution-discovery`, 15 `./provider-kit`). The error-code and schema-version constants and the conformance-kit helpers stay. That includes `SESSION_LIMITS_ENTRY_SCHEMA_VERSION`, a schema-version constant in the kernel-only group. Total: **90 values**.
+    - Values that nothing used after leaving the entry are deleted, not kept internal. The same goes for the two types that only fed `loadConfigLayers`.
+    - Test case added: `store_open_does_not_call_removed_idempotency_check` and `single_definition_of_shared_constants` live in a new `scripts/export-hygiene.test.mjs` (in `GATE_FILES`). It has no phase number, so Task 8 leaves it alone.
+  - Notes (executed 2026-12-21):
+    - **What changed.**
+      - **Barrels.** `src/index.ts`, `src/manifest/index.ts` and `src/node/contribution-discovery.ts` drop the names from their explicit lists. `src/provider-kit/index.ts` and `src/driver-kit/index.ts` turn each `export *` whose module holds a removed name into explicit `export { … }`/`export type { … }` lists. Such a module sometimes re-exports a sibling's names (`codecs/openai-chat.ts` re-exports `openai-primitives.ts`; `systemone-decisions.ts` re-exports `systemone.ts` types), and `export *` merged those silently. The explicit lists are deduplicated, so each name has one statement.
+      - **Kept internal** (the kernel still uses them): the other 84 values. **Deleted** (no caller left): `loadConfigLayers` with its types `ConfigProvider` and `ConfigLoadContext`, `collectMessageContentBlocks`, `providerContinuationRequired`, `denialToErrorInfo` and `isSkillLoadError`. Also deleted: the workflows-internal `isNodeTimeoutError` (no caller, not on the entry; the dead-export verifier flagged it).
+      - **Stores.** `verifyMigrationIdempotency` is deleted from both stores' `migrations.ts`, `persistence.ts` and `index.ts`, along with the now-unused `assertMigrationUpAndReopen` import (the `./store-codecs` conformance helper stays). Also from `store-sqlite/README.md`. `scripts/drill-migration-rollback.mjs` now calls `assertPostgresSchemaReady` after the re-apply. Store open does two fewer migration-table reads.
+      - **`bindManifestInstance`.** The comment at `src/packages/define.ts:176` now says what the function binds (config plus `source` → `prism.configSources`), who calls it (the manifest loader, the package conformance kit, and tests and examples through `./testing`), and that it grants no capability. It also explains why a package cannot claim a provenance: `definition(config, options)` takes `PackageInstanceOptions`, which has no `source`. `docs/testing.md` gains a `bindManifestInstance` section.
+      - **Callers.** 24 kernel test files import the names from their defining modules. `store-jsonl`'s test uses `instanceof SessionAppendConflictError`. `scripts/phase24-truth.test.mjs`, `scripts/fixtures/phase23-public-entry.test.mjs` and `src/__tests__/install-smoke.test.ts` probe `createAgent`/`runStateBounds` instead of `agentFingerprint`. `scripts/release-gate.test.mjs` asserts `OMITTED_TOOL_RESULT_IMAGE_NOTE` is absent. `scripts/host-surface-allowlist.json` drops `parseSuspendedRunEntry`. The frozen lists in `public-export-contract.test.ts` and `provider-kit.test.ts` drop the names. `driver_kit_named_contract_is_frozen` drops its `assertDriverRequires` row and its spec-key checks; the requires preflight still runs inside `defineDriver`/`driverPackage`.
+      - **Docs.** `docs/migration.md` lists all 90 names by subpath, each with its replacement where one exists, plus the store removal. Both CHANGELOGs have Removed entries. The `docs/_evidence/dead-export-verification-2026-09-03.md` addendum classifies `ownershipScope` as keep: it is documented in the `./store-codecs` README.
+    - **Findings.**
+      - **13 root names stay visible as types.** `src/index.ts` has `export type * from "./contracts.js"`, so the error classes and guards that live in `contracts-core` stay reachable in type position: `EmbeddingsError`, `SessionSearchUnsupportedError`, `assertDecisionsSupported`, `assertEmbeddingsSupported`, `assertSessionLinks`, `clipSessionSearchSnippet`, `isSessionAppendConflict`, `isSessionMetadataConflict`, `isSessionSearchUnsupported`, `isUnsupportedStoreCapability`, `modelSupportsDecisions`, `modelSupportsEmbeddings`, `toRunResultStatus`. A value import fails with TS1362; `typeof X` still compiles. Their compat-baseline rows remain, so `retired-names` does not list them. Removing them from the type space too would mean turning the `contracts` barrels into explicit lists → Compromises/Further Actions.
+      - **`resolvePackageExport` is not in the retired list.** `--generate` diffs against v0.12.1 and v0.14.3, and the name is newer than both. Adding v0.16.1 to `DEFAULT_FROM_TAGS` would also retire about 25 `prism-memory-system` names from the owner's uncommitted memory work, so the tag was not added → Further Actions (add v0.16.1 once the memory work lands).
+      - **Biome `check --write` re-sorts imports.** The repo's `lint` script is `biome lint` (no assist), so `biome check --write` over a directory rewrote 130 untouched test files. They were restored from HEAD, after confirming that Biome on the HEAD content reproduced each file exactly. Use `biome format --write` on named files.
+      - TypeScript in this repo is 7.x (the native compiler), which has no JS API, so the barrel rewrite was textual. The compat-baseline diff confirmed that exactly the intended names left.
+    - **Baseline diff** (`runGates({ release, version: "0.15.0", skipTarball: true, packageName, updateBaseline: true })`, as Tasks 2 and 4 did; the full gate still stops at `checkReleaseEvidence`):
+      - `scripts/compat-baseline/arnilo__prism.txt`: **−79 rows, +0.** That is 35 `.`: 33 values plus the `ConfigProvider` and `ConfigLoadContext` types. Then 34 `./provider-kit`, 5 `./manifest`, 4 `./driver-kit` and 1 `./node/contribution-discovery`. All are this task's.
+      - `scripts/compat-baseline/arnilo__prism-extensions.txt`: −2 rows (`./store-postgres verifyMigrationIdempotency`, `./store-sqlite verifyMigrationIdempotency`).
+    - **Sweep.** `bun scripts/retired-names.mjs --generate` adds the 79 names plus `verifyMigrationIdempotency` (3,392 exports). The sweep reports only the two hits Task 4 recorded (`operationId` in `channels/README.md:258`, `closeWorkerPool` in `work/README.md:196`; both predate this plan).
+    - **Generated files.** `packages/hosts/host-builder/data/{api,errors}.json` regenerated; `host_builder_index_is_fresh` passes. `bun scripts/dead-export-verify.mjs --check`: OK (7 classified, 0 remove verdicts on baseline exports).
+    - **Checks.**
+      - `bun test ./src`: 2,740 pass, 9 fail, none from this task. The failures: `host_libraries_import_only_allowlisted_kernel_names` (the `./util` imports from Task 4, plus older `Logger`/`SessionNotFoundError`/`StructuredOutputOptions` imports), `docs_next_is_promoted` (`docs/limits.md`), the examples emit (`@types/bun`), `concurrent_exclude_writers_keep_both_blocks`, `codemod_preserved_…` and `per_run_cost_growth_is_bounded` (timeouts at load average ~50), the network-free guard (`openapi` test), the `channels` secret-ref shape, and `templates_load` (plan 266 removed the templates).
+      - `public-export-contract` 44/44, `provider-kit` 17/17, and `install-smoke` with the probe fixed.
+      - `packages/extensions` store-sqlite/store-jsonl/store-codecs/workflows: 473 tests; the only failure was `branch_read_cost_is_linear_in_depth`, which passes alone (load).
+      - `scripts/export-hygiene.test.mjs` 2/2; `release-gate`, `phase24-truth`, `run-all-tests`, `sweep-unused` and `dead-export-verify` pass.
+      - `biome lint` on every touched file is clean, and `biome format` is clean on every file this task changed.
+      - `bun run typecheck` and `tsc -p examples` show only the known `@types/bun` errors.
+      - **Stays red, not from this task:** `scripts/budget-gate.test.mjs` (the same three cases as Tasks 3–4; this task lowers the kernel's export count) and the host-builder tarball budget (this task shrinks `api.json`). Postgres suites and the drill were not run: no `PRISM_TEST_POSTGRES_URL`.
 
-- [ ] Task 6: Every swallowed error is a named decision
+- [x] Task 6: Every swallowed error is a named decision
   - Acceptance Criteria:
     - Functional:
       - An internal `ignore(reason: string): (error: unknown) => void` helper exists in the kernel (`src/util/ignore.ts`, exported from `@arnilo/prism/util` so packages share it). It returns a handler that drops the error; the `reason` is a short literal saying why dropping is correct.
       - Each swallow Task 1 (d) classified as best-effort or expected-with-fallback becomes `.catch(ignore("<reason>"))` or `catch (error) { ignore("<reason>")(error); }`. Each one classified as a real error is changed to surface it (rethrow, return an error result, emit a status note or `hook.error`), unless a Phase 21 area plan already owns that site, in which case it is left to that plan and listed.
       - `scripts/no-bare-swallow.test.mjs` (in `GATE_FILES`) fails on a bare `.catch(() => {})`, `.catch(() => undefined)`, `.catch(() => null)` or empty `catch {}` outside tests and `packages/memory/**`.
+      - *Amended by Task 1 (2026-12-21):*
+        - **Counts:** 191 bare `.catch` (it also matches `() => void 0` and a named-but-unused parameter) plus 11 empty `catch {}`.
+        - **The gate:**
+          - It skips string literals: `tools/browser/src/cdp.ts:140` holds `catch{}` inside an injected page script.
+          - It treats a catch body whose only content is a one-word comment ("ignore", "best effort", "continue") as bare. About 30 of the 175 comment-only catches are like that.
+          - It decides its scope for `packages/*/scripts/**` and `apps/*/scripts/**`: two empty catches sit there.
+        - **Real errors to surface** (each with a test that fails today):
+          - channels `runtime-admit.ts:151,153,155` and `runtime-reconcile.ts:141,148,159,194,222,241,271,313`: tell a store error from a version conflict or an absent record.
+          - delegate `runtime.ts:171`: the child's commit failure must reach the merge result, or a status note, before the worktree is disposed.
+          - coding `git/commit.ts:79-80`, `git/refs.ts:104`, `workspace/merge.ts:70`: attach the restore failure to the thrown error.
+          - **`src/agent-session/session/persist.ts:382`** (security-relevant): a failed run's session-limit record must not vanish silently.
+        - Providers P6 and tools-web D11 are already fixed (plans 257 and 264). The three empty catches in `src/provider-kit/conformance.ts` go with Task 3's rewrite. *(Task 3, 2026-12-21: done. They are now `parseWireJson`'s documented fallback. One doc-commented `catch { return; }` remains in `assertReplayedReasoningIsSealed`: the gate either counts it as named or it takes `ignore(reason)`.)*
     - Performance: n/a.
     - Code Quality: The reason literals are greppable; no swallow without one.
     - Security: Failures Task 1 (d) flagged as security-relevant (a failed `chmod`, a failed secret cleanup) surface instead of vanishing.
@@ -271,10 +630,12 @@ Cost knobs: none at run time. Task 3 adds one Biome pass to the budget gate (a f
       - The files Task 1 (d) lists (tentative: about 90 files in `src/`, `packages/` excluding memory, `apps/`)
       - `scripts/no-bare-swallow.test.mjs` (created), `scripts/run-all-tests.mjs` (`GATE_FILES`)
       - `docs/util.md` (`ignore`), `CHANGELOG.md` (Fixed, for each surfaced error that changes behavior)
+      - *Amended at execution (2026-12-21):* `packages/tools/coding/src/agent/restore-failure.ts` (created: `runRestores`, `withRestoreFailure`); `packages/extensions/delegate/src/isolation.ts` (`DelegationUnrecorded`); `packages/tools/coding/src/security/e2b-sandbox.ts` (a sixth real error, found during conversion); `src/__tests__/host-surface-gate.test.ts` (`util` is a host-surface subpath); the three bundle `CHANGELOG.md`s; `scripts/compat-baseline/arnilo__prism{,-extensions,-tools}.txt`; `scripts/budgets.json` (`exportCounts`, `kernel.rootExports`); `packages/hosts/host-builder/data/*.json` (regenerated)
     - References:
       - REPORT §6.3 (`.catch(() => {})` swallows, `ignore(reason)` helper)
   - Test Cases to Write:
-    - `no_bare_swallow_outside_tests`: fails today (154 sites).
+    - `no_bare_swallow_outside_tests`: fails today (191 `.catch` plus 11 empty `catch {}` on 2026-12-21; Task 1 (d)).
+    - `no_bare_swallow_ignores_string_literals` and `one_word_comment_catch_is_bare` (fixtures; amended by Task 1).
     - One test per surfaced error, named for the site (Task 1 (d) list), each failing today because the error vanishes.
   - Documentation/Wiki Assessment:
     - Public API or behavior impacted: yes — `ignore` on the util subpath; surfaced errors
@@ -283,11 +644,56 @@ Cost knobs: none at run time. Task 3 adds one Biome pass to the budget gate (a f
       - `CHANGELOG.md`: `## [Unreleased]`, Fixed
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-21):
+    - **What changed.**
+      - `src/util/ignore.ts`: `ignore(reason: string): (error: unknown) => undefined`, exported from `@arnilo/prism/util`. It returns `undefined`, not `void`, so `.catch(ignore(…))` on a `Promise<T>` is `Promise<T | undefined>` and an `undefined` fallback reads naturally. Test `ignore_drops_the_error_and_resolves_undefined` (`src/__tests__/util.test.ts`); `util_surface_is_frozen` includes it.
+      - `scripts/no-bare-swallow.test.mjs` (in `GATE_FILES`). It blanks string, template (with nested `${}`) and regex literals before matching, keeps comments, and matches `.catch(<unused param> => {} | undefined | null | void 0)` and `catch [(e)] {}`. A body holding only a comment counts as named at **three or more words**; "ignore", "best effort" and "continue" are bare. `bun scripts/no-bare-swallow.test.mjs --list` prints the live sites. Scope: `src/`, `packages/` and `apps/`, **including `packages/*/scripts/**` and `apps/*/scripts/**`**; tests and `packages/memory/**` are out. Fixture tests: `no_bare_swallow_finds_planted_forms`, `no_bare_swallow_ignores_string_literals`, `one_word_comment_catch_is_bare`. The doc-commented `catch { return; }` in `provider-kit/conformance.ts` is not a bare form (its body is a statement), so it needs nothing.
+      - **238 sites converted** (the 191 + 11 + one-word-comment catches, after the real-error fixes): `.catch(ignore("<reason>"))` or `catch (error) { ignore("<reason>")(error); }`. A comment of three or more words is used instead where an import is not allowed: `src/cli-relay.ts` (relay import closure), the two scripts, `packages/hosts/devtools/src/ui/inspector.ts` (a browser module with no imports) and **`apps/prism-agent`** (`reference_host_imports_only_public_surface` allows only the `manifest` and `driver-kit` kernel subpaths; `util` was not added there). No `() => null` site needed a downstream null check changed.
+    - **Real errors surfaced** (each with a test that fails on the old code):
+      - `src/agent-session/session/persist.ts` (security-relevant): a failed or aborted run's `session_limits` record is now awaited like a succeeded run's, so a store refusal fails the settle. `persist_failed_run_session_limits_write_failure_surfaces` (`src/__tests__/session-limits.test.ts`).
+      - `extensions/delegate/src/runtime.ts` `settle`: a failed `workspace.commit` of the child's edits returns `unrecorded: { error, worktree }` on the `skipped`/`conflict`/`refused` merge, the worktree is **kept, not disposed**, the tool text names it, and the parent-close settle emits a `warn` status note. `delegate_runtime_failed_child_commit_keeps_worktree_and_says_so` (`isolation.test.ts`).
+      - coding `git/commit.ts`, `git/refs.ts`, `workspace/merge.ts`: undo steps run through `runRestores` (every step runs; failures combined) and `withRestoreFailure` puts the failure on the thrown error's `cause` (beside an existing cause in an `AggregateError`). The reset in `commit` now goes through `gitRequireOk`, so a non-zero exit counts as a failure too. A merge with conflicts whose index restore failed throws `workspace_merge_failed` (with `cause`) instead of returning `conflict`. `WorkspaceServiceError` takes `options?: ErrorOptions`. Tests `commit_failure_with_failed_checkpoint_restore_surfaces`, `switch_failure_with_failed_checkpoint_restore_surfaces` (`git-apply-restore.test.ts`), `merge_conflict_with_failed_index_restore_surfaces` (`workspace.test.ts`).
+      - channels `runtime-admit.ts` `saveBindingRetrying` returns the record, `"conflict"` or `"unavailable"`; `/new` answers "the conversation changed meanwhile" on a conflict without counting a storage failure. `runtime-reconcile.ts` `orUnavailable` separates a throw (`unavailable`, counted) from `null` (CAS miss/absent) for the operation saves and the reply load/mark; `listUnresolved` **rejects** when the operation list cannot be read (was an empty page) and lists an operation whose reply cannot be read. The retention reply load (`keep`) and `prunePage`'s list were already deliberate (kept / counted and reported incomplete) and are now `ignore(...)`-named. Tests in `channels/src/__tests__/journal-errors.test.ts`.
+      - **Found during conversion:** `tools/coding/src/security/e2b-sandbox.ts` `kill()` dropped a failed remote kill and still set `removed`, so a billed sandbox could keep running. A 404 still counts as removed; any other failure throws `E2BSandboxError` and keeps the state for a retry. `e2b_kill_failure_surfaces_and_keeps_the_sandbox`, `e2b_kill_of_a_sandbox_e2b_no_longer_knows_is_removed`.
+    - **Findings for later tasks.**
+      - Two named sites may still hide failures and are left as they behave today (Further Actions): `hosts/remote/src/serve.ts` (the agent-event pump's catch also ends the pump if a forwarder throws; today's forwarders catch their own errors) and `hosts/remote/src/transports/client.ts` (an SSE parse error such as an oversized frame closes the client transport with no error surfaced).
+      - `bunx biome check --write` reorders import blocks in files that already fail `check`'s ordering (the repo runs `lint` and `format`); use `biome lint`/`format --write` on file lists.
+      - The gate's lexer was first one function scoring over 40 and moved the `scripts` over-40 count from 95 to 96; it is split into small step functions, and the Task 3 ratchet is back at its recorded count.
+      - `host_eval_report_bytes_unchanged` (reference host) failed in the full `bun test src` run but passes alone, both with and without this task's teardown edit in `evals/suite.ts`: an ordering/load effect, not this task.
+    - **Baseline diff** (written with `runGates({ updateBaseline: true, skipTarball: true, packageName })` per package, as Task 2 did, because the full gate stops at `checkReleaseEvidence` on this branch; the re-check returned no errors). No removals:
+      ```
+      arnilo__prism.txt
+      +./util ignore	function ignore(reason: string): (error: unknown) => undefined
+      arnilo__prism-extensions.txt
+      ~./delegate DelegationMerge	… conflict/refused/skipped gain `readonly unrecorded?: DelegationUnrecorded`
+      +./delegate DelegationUnrecorded	interface DelegationUnrecorded { readonly error: string; readonly worktree: string; }
+      arnilo__prism-tools.txt
+      ~./coding WorkspaceServiceError	constructor(code, message, options?: ErrorOptions)
+      ```
+    - **Budgets.** `exportCounts` move by this task only, with dated reasons: `@arnilo/prism` 1741 → 1742 (`ignore`; `kernel.rootExports` the same), `@arnilo/prism-extensions` 1591 → 1592 (`DelegationUnrecorded`), `@arnilo/prism-tools` 1873 → 1875 (`runRestores`, `withRestoreFailure`). The budget gate stays red on growth from earlier uncommitted work (kernel bytes/lines and exports, memory-system, ai, hosts, extensions, tools exports, non-null counts), not absorbed here; the kernel byte and line ceilings were not re-measured for `ignore.ts` (one small file).
+    - **Generated files.** `packages/hosts/host-builder/data/{api,errors,examples}.json` regenerated; `--check` fresh. `host_builder_eval_criteria_preregistered` (the eval lock pins the index hash) and the host-builder tarball budget were already red from the Task 2–5 regenerations; the lock was not re-registered (an owner step).
+    - **Checks.** Gate 4/4 green with 0 live sites. `bun test ./src`: 2744 pass, 7 fail, all on Task 2's pre-existing list (host-surface rows for `Logger`, `SessionNotFoundError`, `RunLimitError`, `SessionLimitError`, `StructuredOutputOptions`; codemod; network-free guard; secret-field refs; `templates_load`; `docs_next_is_promoted`; examples demo). Package suites (`bun test src`, `env -u CLAUDECODE`): channels 226/0, delegate 113/0, coding agent+security+workspace green except the load-flaky `search stops at the scan budget like the host walk` (passes alone), e2b 15/0, a2a, acp, devtools, driver-process, headless, kit, mcp-server, remote, hooks-json, keyring, mcp, model-router, observability, store-jsonl, store-sqlite, workflows, browser, web, work, openapi, knowledge, openai-codex all 0 fail; governance 1 fail (the field-policy timing microbenchmark, under load). Typecheck: kernel build and the hosts, tools, knowledge and reference-host workspaces clean; the extensions workspace has only the pre-existing Bun-types errors (`preconnect`, `SQLQueryBindings`, `ReadableStreamReadResult`). `biome lint`/`format` clean on all 288 modified files. Retired-name sweep: only the two README hits Task 4 recorded.
 
-- [ ] Task 7: No synchronous filesystem or process calls on per-run or per-request paths
+- [x] Task 7: No synchronous filesystem or process calls on per-run or per-request paths
   - Acceptance Criteria:
     - Functional:
       - Every call Task 1 (e) classified "per run, per tool call or per request" is replaced with its async form (`fs/promises`, `execFile` with a signal), keeping its error behavior. `apps/prism-agent`'s test-gate `execFileSync` (host-builder-app D5) is plan 266's and is not touched.
+      - *Amended by Task 1 (2026-12-21):*
+        - **The work list** (Task 1 (e) has the detail):
+          - coding `output-accumulator.ts:177-183,264,281,292`. Sync spill there is deliberate backpressure (`:289`), so its replacement is a bounded async writer with the same backpressure, or the site stays and the note says why.
+          - coding `path-utils.ts:87` and `shell-spill.ts:75,77`.
+          - hooks-json `async-queue.ts:50,54,67` and `compile.ts:125,136` (re-hash before every hook spawn).
+          - keyring `file-store.ts:61`, `file-io.ts:83-101,143-152` (every credential resolve; the kernel has no credential cache).
+        - All 9 `child_process` sync calls are in test kits or scenarios: none is live.
+        - 202 sites in all today.
+      - *Amended at execution (2026-12-21):*
+        - **Output accumulator:** converted, not kept. Spill open, positional writes and close run on one async chain (`fs/promises` `FileHandle`). Past `MAX_PENDING_SPILL_BYTES` (1 MiB) queued, a chunk is written with `writeSync` at its position, so memory stays bounded and the backpressure of the old code holds only when the disk falls behind. `readRaw` is async (process `output()` awaits it), and `flush()` waits for the queue. A failed `wx` open clears the path, so cleanup never removes a file the accumulator did not create.
+        - **Spill directories** (`shell-spill.ts`): `filePath` names the file at once, and the new `ready(path)` makes the directory asynchronously. A failed make keeps its error for that file's writer, and the next spill tries again. `ShellSpillDir.ready` is optional for host implementations; `SessionSpillStore.ready` is required. The accumulator takes `tempFileReady`, and `CreateProcessSessionsOptions` takes `spillFileReady`.
+        - **`path-utils.ts`:** the sync `resolveReadPath` is deleted. `expandCodingPath` returns a promise only for host `read` (the fallback probes). So `CodingTargetsFn` (the `coding.targets` service) returns a promise, and `approval` awaits it, accepting either form.
+        - **hooks-json:** `privateSpillDir` and the spill write are async, so `ContextQueue.drain()` and `SpillDir.path()`/`dispose()` return promises. The per-spawn re-check uses an internal `hookCommandHashAsync` (same digest); `hookCommandHash` stays sync for load-time pin checks and hosts. `hostSpillDir` (setup) stays sync.
+        - **keyring:** the package's file backend is the **encrypted** store. Its stamp check before every read, its envelope read and write, and the `<path>.lock` take and release are async. `VaultBackend` gains `stamp()`, so the shared body no longer calls `fileStamp` itself. `createFileCredentialStore` is a synchronous store by contract (its public methods are sync), and the package never builds it, so it and its sync file-io helpers stay and are counted in the budget.
+        - **Added: host-builder** (not on Task 1's list). The lookup server's `answer()` ran a sync version check (exists plus a read of the kernel's `package.json`) on **every tool call**, and each resource read and the first search read docs pages synchronously. `checkVersion`, `installedPrismVersion`, `DocsIndex.read`/`search` and `readDocPage` are async now (all internal). The page list at server start and the pitfalls read once stay sync.
+        - The measured scope is `src/`, `packages/` and `apps/`, outside `__tests__`/`*.test.*`, any `scripts/` directory, `*.d.ts` and `packages/memory/**`. String, template and regex literals and comments are blanked, and a function, method or interface member with a sync name is a definition, not a call. Live count: **182** (the 202 of Task 1 counted `scripts/` directories and test fixtures differently).
       - `scripts/budgets.json` gains `syncCalls: { byPath, total }` measured by `scripts/sync-calls.mjs` (sync `fs` and `child_process` calls outside tests, scripts and `packages/memory/**`), enforced in `scripts/budget-gate.test.mjs` with the ratchet rules of Task 3. Each remaining site is a CLI one-shot or start-time read; the byPath comment says so per directory.
     - Performance: No event-loop block from file or process work during a run; a test runs a tool round with the event-loop delay monitor and asserts no block over 50 ms from the converted sites.
     - Code Quality: One measurement script; no per-file allow comments.
@@ -307,26 +713,84 @@ Cost knobs: none at run time. Task 3 adds one Biome pass to the budget gate (a f
       - The files Task 1 (e) lists in the live-path class (tentative)
       - `scripts/sync-calls.mjs` (created), `scripts/budgets.json`, `scripts/budget-gate.test.mjs`
       - `CHANGELOG.md` (Performance)
+      - *Amended at execution (2026-12-21):* coding `output-accumulator.ts`, `shell-spill.ts`, `shell.ts`, `shell-background.ts`, `checks.ts`, `path-utils.ts`, `paths.ts`, `targets.ts`, `hard-deny.ts`, `process/{types,sessions-host,sessions-spawn}.ts`, `language/intelligence.ts`, `repository/path.ts`; hooks-json `async-queue.ts`, `compile.ts`; keyring `file-io.ts`, `encrypted-store.ts`, `file-store.ts`, `vault-store.ts`; approval `index.ts`; host-builder `version.ts`, `lookup/docs.ts`, `server.ts`; `scripts/source-literals.mjs` (created: the literal-blanking lexer moved out of `no-bare-swallow.test.mjs` so both gates share it); `packages/tools/coding/README.md`; the tools, extensions and hosts `CHANGELOG.md`; `scripts/compat-baseline/arnilo__prism-{tools,extensions}.txt`; `packages/hosts/host-builder/data/api.json` (regenerated); `.agents/skills/prism-execution/references/release.md` (Budgets list)
     - References:
       - REPORT §6.3 (sync `fs` calls on live paths; host-builder-app D5 owned by plan 266)
   - Test Cases to Write:
     - `sync_calls_ratchet_by_path`.
     - One test per converted site that matters for behavior (error mapping unchanged), named for the site.
+    - *Added at execution:* `sync_calls_counts_calls_not_text` (literals, comments, definitions and interface members are not calls; scope rules); `tool_round_does_not_block_the_event_loop`.
   - Documentation/Wiki Assessment:
     - Public API or behavior impacted: no
     - Docs pages to create/edit:
       - `CHANGELOG.md`: `## [Unreleased]`, Performance
+      - *Amended at execution:* `packages/tools/coding/README.md` (`coding.targets` returns a promise; spill writes and `ready`); the tools, extensions and hosts bundle changelogs
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-21):
+    - **What changed.** The per-site detail is in the execution amendments under Functional above.
+      - Every Task 1 (e) live site is async except the accumulator's overflow `writeSync`: backpressure that applies only past 1 MiB queued.
+      - Two public signatures became promises: `CodingTargetsFn`, and hooks-json `ContextQueue.drain` / `SpillDir`. Two optional members were added: `ShellSpillDir.ready` and `CreateProcessSessionsOptions.spillFileReady`.
+      - host-builder's per-request reads, missed by Task 1, are converted.
+      - `scripts/sync-calls.mjs` measures. `budgets.json#syncCalls` (`total: 182`, 14 rows) records the counts, with a `$comment` that classifies every directory. `budget-gate.test.mjs` enforces them with the complexity ratchet's rules.
+    - **Tests added** (each passes; each error-mapping one fails if the old mapping returns):
+      - coding: `output_accumulator_spill_open_failure_is_a_storage_error_and_keeps_the_foreign_file` (an `EEXIST` open is a storage error, `fullOutputPath` is hidden, and cleanup leaves the foreign file); `output_accumulator_spill_is_async_under_the_bound_and_complete_over_it` (16 MiB in one tick: the peak queue is ≤ 1 MiB + one chunk, and the positional writes land in order); `spill_store_makes_directories_async_and_reports_a_failed_make_to_the_writer` (`ENOTDIR` reaches `ready`, mode `0700`, `sessionDir` only once made); `tool_round_does_not_block_the_event_loop`.
+      - hooks-json: `hooks_json_spill_failure_rejects_the_drain` (and the item is not delivered twice); `hooks_json_private_spill_dir_is_made_once_and_removed_on_dispose`.
+      - keyring: `atomic_write_async_fsyncs_before_rename`; `credential_read_async_keeps_the_permission_and_size_errors` (same fix-it and size messages).
+      - scripts: `sync_calls_ratchet_by_path` (live, a positive control, and rise/new/stale fixtures); `sync_calls_counts_calls_not_text`.
+      - Existing tests moved to `await`: the coding targets tests, `finish_closes_the_descriptor`, host-builder `version`/`lookup`.
+    - **Findings.**
+      - **The event-loop test guards but does not discriminate.** The old sync writes of under 1 MiB also stayed under 50 ms, so the old code passes it too. Bun's `perf_hooks.monitorEventLoopDelay` records no blocks (max 0.19 ms after an 80 ms busy loop), so the test measures 5 ms timer lateness itself. It measures a second, warmed round, because the first round pays 20–40 ms of module loading and JIT.
+      - **Large outputs are CPU-bound, not file-bound.** Bun's child-process stream emits the `data` events of a fast writer back to back in one macrotask. For `seq 1 2000000` (~15 MiB), `appendDecodedText` took ~280 ms, `trimTail` ~100 ms and the overflow writes ~100 ms, with single blocks up to ~400 ms. That cost was there before this task (Further Actions).
+      - `hard_deny_decision_budget` (1,000 decisions < 50 ms, best of three) fails at load averages of 23–38 on 16 cores with or without this change. A best-of-ten A/B gave ~50 ms before and ~48–53 ms after. `expandCodingPath` stays sync except for host `read`, so the hot path gains one async frame and no extra await.
+      - Load flakes seen, each passing alone: `matchers_compiled_once` (hooks-json; 20 hook spawns against a 5 s timeout), `keyring_resolves_keyring_refs_and_delegates_env_to_default` (scrypt), `package_sandbox_passes_max_commands`, and `search stops at the scan budget like the host walk`.
+      - `host_eval_report_bytes_unchanged` fails when `bun test src` loads the whole reference-host directory, even with `-t`, and passes 4/4 as a file. The normalized report is byte-identical with the old and the regenerated `api.json`, so this is the load-order effect Task 6 saw.
+      - `no_bare_swallow_outside_tests` can pass the default 5 s at load (0 live sites; 4/4 with a longer timeout). The gate chain may need `--timeout` (Task 8 retires gates and can set it).
+    - **Baseline diff** (`runGates({ release, updateBaseline: true, skipTarball: true, packageName })` per bundle; no removals; hosts unchanged, because host-builder's changes are internal):
+      ```
+      arnilo__prism-tools.txt
+      ~./coding CodingTargetsFn	… => Promise<CodingTargets | undefined>
+      ~./coding CreateProcessSessionsOptions	+ readonly spillFileReady?: (path: string) => Promise<void>
+      ~./coding SessionSpillStore	+ ready(path: string): Promise<void>
+      ~./coding ShellSpillDir	+ ready?(path: string): Promise<void>
+      arnilo__prism-extensions.txt
+      ~./hooks-json ContextQueue	drain(): Promise<string>
+      ~./hooks-json SpillDir	dispose(): Promise<void>; path(): Promise<string>
+      ```
+    - **Budgets.**
+      - `syncCalls` is new.
+      - `exportCounts`: `@arnilo/prism-extensions` 1592 → 1595 (`atomicWriteFileAsync`, `readFileIfExistsAsync`, `fileStampAsync`), `@arnilo/prism-hosts` 1102 → 1103 (`kernelNodeModulesAsync`), each with a dated reason. `@arnilo/prism-tools` is net 0 (`MAX_PENDING_SPILL_BYTES` added, `resolveReadPath` removed).
+      - Complexity ratchet unchanged. This task added no `!`.
+    - **Generated:** `host-builder/data/api.json` regenerated; `--check` fresh. **Sweep:** n/a (no retired name: `resolveReadPath` was internal, outside every barrel).
+    - **Checks.**
+      - Lint exit 0. `tsc` clean for `packages/tools`, `packages/hosts` and `apps/prism-agent`. `bun run typecheck` stays at the 22 pre-existing Bun-types errors (none in a touched file).
+      - Suites: coding 829/832 (the three load flakes above); hooks-json + approval + keyring 174/174; host-builder 89/89; reference host 107/109 (the eval-report order effect).
+      - `budget-gate.test.mjs`: sync and complexity green. It stays red on the three pre-existing cases (tarball, export growth from earlier work, `nonNullAssertions` growth).
+      - `no-bare-swallow` 4/4.
+      - `tooling-gate`, `truth-current` and `phase23-coverage` reds are pre-existing (for example the `channels/src/telegram.ts` hashing ledger); none involves a touched file.
 
-- [ ] Task 8: Retire phase-numbered script gates
+- [x] Task 8: Retire phase-numbered script gates
   - Acceptance Criteria:
     - Functional:
       - Each `scripts/phase*.test.mjs` that Task 1 (f) found asserted by a current gate (compat baselines, `public-export-contract`, `truth-current`, budgets, conformance) is deleted with its data files (`phase*-baseline.json`, `phase*-freeze-manifest.json`, raw lists).
       - Each one that still guards something no other gate covers is renamed for what it guards (no phase number, e.g. `scripts/tree-shake.test.mjs`), its data file renamed with it, and its header says what it guards.
       - `scripts/run-all-tests.mjs` (`GATE_FILES`, `TIMING_FILES`), `scripts/truth-current.test.mjs` and the `package.json` script `security:threat-suites` (which names `phase8`/`phase9`/`phase11-conformance`, `phase20`–`phase23-security` and `phase38-codeql-regression` today) are updated; no `scripts/phase<N>-*` file name remains, so the old 0.12-era `phase20-*`/`phase21-*` names no longer collide with roadmap Phases 20 and 21.
       - References in `.agents/skills/**`, `docs/`, `CONTRIBUTING`-style pages and `package.json` scripts are updated; `plans/`, `docs/history/` and `code-reviews/` are left as history.
-    - Performance: The release gate's wall time drops by the retired tests' time; before and after times are in the note.
+      - *Amended by Task 1 (2026-12-21):* 97 files. Task 1 (f) has the per-file table.
+        - **Delete:** the 21 retired freeze and release gates (all red when run alone, and in no chain) with their manifests and baselines, plus the one-shot `phase25-*` refactor scripts and data, `phase26-baseline.mjs`, `phase27-demand-gate.mjs` and `phase16-tree-shake.mjs`.
+        - **Rename, do not delete, data that live code reads:**
+          - `phase12-freeze-manifest.json`, read by `benchmark-0.1.0.mjs:31`, `benchmark-0.1.0.test.mjs:23` and `e2e-coding-journey.test.mjs:16`.
+          - The baseline that `release-skip-manifest.mjs:31-36` picks as "newest `phase*-baseline.json`": replace that lookup with one named file.
+          - `phase22-baseline.json` and `phase26-baseline.json` (`blocked-gate.mjs`), `phase26-coding-journey-report.json` (`coding-journey.yml`, `release-skip-manifest.mjs`).
+          - `phase54-package-map.mjs` (imported by `package-truth.mjs:13`; `docs/_evidence/phase54-package-map.md` is regenerated by `truth-current`) and `phase54-legacy-registry.mjs` (imported by `registry-deprecate.mjs:23`).
+        - **Rewrite these policies:**
+          - `truth-current.test.mjs:181-195` asserts the retired files exist. It becomes `no_phase_numbered_gate_files`. Its line 169 list is renamed too.
+          - `run-all-tests.test.mjs:386-411` and the comment at `run-all-tests.mjs:25-29`.
+        - **Update these allow-lists:** `retired-providers.test.mjs:33-36`, `src/__tests__/provider-kit.test.ts:435-439`, `src/__tests__/docs.test.ts` (phase 8, 9 and 11) and `packages/memory/system/src/ltm/__tests__/package.test.ts:569` (a path-only edit in memory).
+        - Also `.github/workflows/coding-journey.yml` and `release.yml:38`.
+      - *Amended by Task 7 (2026-12-21):* `scripts/no-bare-swallow.test.mjs`'s live scan (`no_bare_swallow_outside_tests`) runs about 3 s and can pass the default 5 s timeout at high load. When this task reworks the `GATE_FILES` chain, run that gate with `--timeout` (as the budget gate's group does), or give the test its own timeout. `scripts/sync-calls.mjs` and `scripts/source-literals.mjs` are new non-phase helpers; they need no rename.
+        - **Three gate members are red today:** `phase23-quality-gates` (HEAD lint), `phase54-package-map` (stale evidence doc) and `phase23-build-race` scenario 3 (the `@types/bun` typecheck). Fix them or record them before renaming, so the rename does not hide them.
+    - Performance: The release gate's wall time drops by the retired tests' time; before and after times are in the note. *(Amended by Task 1: the retired gates run in no chain, so deleting them saves **no** gate time. The live phase-numbered gate members total about 95 s alone: `phase23-quality-gates` 33.6 s, which duplicates `bun run lint`; the `phase54-legacy-registry` trio 42.3 s; `phase23-build-race` 15.6 s. A real cut means merging `phase23-quality-gates` into the lint and budget gates, or moving the legacy-registry trio, which guards the 0.4-era npm cleanup, out of the default chain. That is an owner decision, recorded in the note; renaming alone keeps the time unchanged.)*
     - Code Quality: Every remaining gate is named for what it checks.
     - Security: A security gate (`phase20-security`, `phase21-security`, `phase22-security`, `phase23-security`) is kept (renamed) unless Task 1 shows `bun run security:threat-suites` asserts the same cases.
   - Approach:
@@ -351,19 +815,80 @@ Cost knobs: none at run time. Task 3 adds one Biome pass to the budget gate (a f
   - Documentation/Wiki Assessment:
     - Public API or behavior impacted: no
     - Docs pages to create/edit:
-      - `.agents/skills/prism-execution/references/`: gate names
+      - `.agents/skills/prism-execution/references/`: gate names (*executed: no reference named a phase gate; no edit needed*)
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - *Amended at execution (2026-12-21):* Task 1 (f) missed three live readers of freeze manifests it marked for deletion: `phase24-truth.test.mjs` read `phase30-freeze-manifest.json` (`tasks.task7`), `phase26-coding-journey.test.mjs` read `phase26-freeze-manifest.json` (`frozenCaps.journey`), and `packages/tools/coding/src/agent/__tests__/lifecycle.test.ts` read `phase10-freeze-manifest.json` (lifecycle `events`/`deferredEvents`). Each now inlines the frozen value with a comment, so the manifests are still deleted. Two sweep allow-lists matched `^scripts/phase\d+-` and now name the renamed files: `scripts/retired-names.mjs` `EXCLUDE` (the capacity manifest, the baselines, `package-map.mjs`, `legacy-registry.mjs`) and `src/__tests__/retired-shapes.test.ts` `sanctioned` (`scripts/security-*.test.mjs`).
+  - Notes (executed 2026-12-21):
+    - **What changed.** `git ls-files 'scripts/phase*' 'scripts/fixtures/phase*'` is empty. Of the 97 files, **64 were deleted** and **33 renamed** in `scripts/`. Four fixtures and two evidence docs were renamed with them.
+      - **Deleted:**
+        - the 17 retired gate files (`phase11`–`21`, `26`, `27`, `29` and `34` freeze; `phase27` and `phase30` release). Task 1's "21" counted more than the gate files;
+        - the 20 freeze manifests other than phase 12, and 13 baselines (13–21, 23–25, 29);
+        - `phase27-release-evidence.json`;
+        - the one-shot scripts: `phase25-split-*` (×7), `phase25-compat-diff`, `phase25-dead-export-triage`, `phase25-dead-exports-raw.txt`, `phase26-baseline.mjs`, `phase27-demand-gate.mjs` and `phase16-tree-shake.mjs`.
+      - **Renamed gates.** Each header now opens with what it guards. `describe`/`test` titles dropped their phase prefix, and blocked-gate ids follow the file names.
+        - Conformance: `phase7` → `postgres-process-conformance`; `phase8`/`9`/`11` → `durable-run-`/`coding-tools-`/`identity-policy-conformance`; `phase22-conformance` → `state-concurrency-conformance`.
+        - Security (kept, per the Security criterion): `phase20`–`23-security` → `security-resume-env-sandbox`, `security-transport-trust`, `security-state-concurrency`, `security-build-coverage-integrity`.
+        - Build and release: `phase23-build-race`/`coverage`/`quality-gates`/`skip-manifest` → `build-race`, `coverage-artifact`, `quality-gates`, `release-skip-manifest`; `phase24-truth` → `package-truth`; `phase25-bounded-accumulation` → `bounded-accumulation`.
+        - Protected legs: `phase26-coding-journey`/`index-benchmark`/`pty-protected`/`recovery-conformance` → `coding-journey`, `index-benchmark`, `pty-protected`, `process-recovery-conformance`.
+        - Others: `phase37-provider-matrix` → `provider-matrix`; `phase38-codeql-regression` → `codeql-regression`; `phase54-legacy-registry{,-apply,-dry-run,-fail-closed}` → `legacy-registry…`; `phase54-package-map{.mjs,.test.mjs}` → `package-map…`; `phase126-sqlite-mapping` → `bun-sqlite-mapping`.
+      - **Renamed data:**
+        - `phase12-freeze-manifest.json` → `capacity-manifest.json`.
+        - `phase30-baseline.json` → `release-baseline.json`. `release-skip-manifest.mjs` now reads it by name (`BASELINE_FILE`), not as "the newest `phase*-baseline.json`".
+        - `phase22-baseline.json` → `state-concurrency-baseline.json`; `phase26-baseline.json` → `protected-legs-baseline.json`; `phase26-coding-journey-report.json` → `coding-journey-report.json`.
+        - Fixtures: `phase7-worker` → `postgres-process-worker`, `phase23-public-entry` → `public-entry`, `phase26-coding-journey` → `coding-journey`, `phase54-legacy-registry-fixture` → `legacy-registry-fixture`.
+        - Evidence docs: `docs/_evidence/phase54-package-map.md` → `package-map.md` (generated by `package-truth --emit-docs`), and `phase37-provider-matrix.md` → `provider-matrix.md` (the gate reads it).
+      - **References updated.** One word-bounded rename map ran over the live tree, `docs/_evidence/` included so its paths stay valid. Left as history: `plans/`, `docs/history/`, `code-reviews/`, changelogs and `VENT.md`. The map covered:
+        - `package.json` (`test:coverage`, `test:postgres:run`, `security:threat-suites`), `run-all-tests.mjs` `GATE_FILES` and its comment;
+        - `.github/workflows/coding-journey.yml` and `release.yml:38`;
+        - the `docs/` pages, `blocked-gate.mjs` and the allow-lists.
+      - **Comments that named a deleted manifest** now name the freeze instead of the file: the ACP `errors.ts` and `capabilities.ts`, `lifecycle-events.ts`, `field-policy.test.ts`, `blocked-gate.mjs`, `pty-protected` and `docs/performance.md`. `host-builder/data/*.json` was regenerated for the ACP doc comment; the rest of its diff is line-number drift from earlier tasks.
+      - **Policies:**
+        - `truth-current.test.mjs`: the test asserting that retired gates "remain as immutable release evidence" is replaced by `no_phase_numbered_gate_files`. It fails on any `phase<N>-` file in `scripts/` or `scripts/fixtures/`, and on any such name in the chain or a `package.json` script. Its positive control is `quality-gates`.
+        - `run-all-tests.test.mjs`: "retired phase gates stay out" became "no gate is phase-numbered".
+        - Allow-list rows for deleted files were removed from `retired-providers.test.mjs`, `provider-kit.test.ts` and the memory `package.test.ts` (a path-only edit).
+    - **The three reds Task 1 found, handled before renaming:**
+      - `phase23-quality-gates` was red again on one lint warning from Task 7's fixture string (`budget-gate.test.mjs:612`, `noTemplateCurlyInString`). A `biome-ignore` with its reason fixed it.
+      - `phase54-package-map` and `truth-current`'s copy of that check were red on stale export counts in the evidence doc, which was regenerated.
+      - `phase23-build-race` scenario 3 is still red on the `@types/bun` 1.4.2 vs Bun 1.4.5 typecheck (`preconnect`, `SQLQueryBindings`). It is recorded, not fixed: a dependency bump is outside this task.
+    - **Performance (an owner decision, recorded and not taken).** The deleted gates ran in no chain, so the release gate's wall time and the live members' cost (about 95 s alone) are unchanged. Two cuts are possible, both owner calls (Further Actions):
+      - merge `quality-gates` (33.6 s, a second full `biome lint`) into the lint and budget gates;
+      - move the `legacy-registry` trio (42.3 s, the 0.4-era npm cleanup) out of the default chain.
+    - **Task 7's timeout concern is already covered:** the gate stage runs `bun test --timeout=0`. The `run-all-tests.mjs` comment now says so.
+    - **Left on purpose:**
+      - `scripts/benchmark-scenarios/phase{8-loops-hitl,9-coding,11-auth}.mjs` are benchmark scenario modules, not gates. Their ids are keys in `benchmark.mjs` and in recorded benchmark JSON.
+      - The data files keep their recorded `$comment`/note text, which names old gate files, as history.
+    - **Findings for later work.**
+      - **Already dangling before this task:** `docs/operations.md:49,120` and `docs/disaster-recovery.md:32,83` run `scripts/phase27-ha.test.mjs`, `phase27-ha-worker.mjs` and `phase27-dr.test.mjs`. `packages/hosts/evals/src/erp-invariants.ts:4` and its test name `scripts/phase27-erp-journey.test.mjs`. None of these files is in the tree (Further Actions).
+      - **A stale coverage artifact:** `release-skip-manifest.test.mjs` (3 cases) and `coverage-artifact.test.mjs` (3 cases) fail on the checked-in `scripts/coverage-summary.json`. It predates the `hosts/kit`, `ai/anthropic` and `ai/bedrock` units, and only `bun run test:coverage` regenerates it. The baseline cross-reference case passes on the renamed `release-baseline.json`.
+    - **Sweep:** `bun scripts/retired-names.mjs` reports 2 hits, both pre-existing README rows that Task 4 recorded (`channels/README.md:258`, `work/README.md:196`).
+    - **Baseline diff:** none (no export moved).
+    - **Checks.**
+      - Scripts gates, 21 files, 158/158 green: `run-all-tests`, `truth-current` (with `no_phase_numbered_gate_files`), `package-map`, `package-truth`, `quality-gates`, `blocked-gate`, `release-gate`, `plan-review-gate`, `retired-providers`, `e2e-coding-journey`, `benchmark-0.1.0`, `provider-matrix`, `bun-sqlite-mapping`, `postgres-evidence`, `index-benchmark`, `bounded-accumulation`, the three `legacy-registry` files, `no-bare-swallow` and `export-hygiene`.
+      - `bun run security:threat-suites`: 56/56 on the renamed files.
+      - `build-race`: 11/12, the known scenario 3.
+      - `state-concurrency-conformance` prints its BLOCKED GATE record under the new id without Postgres, as designed.
+      - Package tests: memory `package.test.ts` 20/0, coding `lifecycle.test.ts` 12/0, ACP `capabilities.test.ts` 6/0, wiki `retired-names.test.ts` 1/0.
+      - `src` tests: `retired-shapes` 2/3; `docs`, `provider-kit` and `packaging` together 152/156. Every failure is on the pre-existing list: `all_first_party_secret_fields_are_refs`, `docs_next_is_promoted` and the examples demo (`@types/bun`).
+      - `biome lint .` exits 0, and `biome format` is clean on the touched files.
+      - `bun run typecheck` shows only the known Bun-types errors. The `packages/tools` typecheck is clean.
+      - **Still red, not from this task:** `budget-gate` (kernel tarball, exports and lines; export counts; `nonNullAssertions`), the host-builder tarball budget, and two `tooling-gate` cases (the channels `node:crypto` ledger, and the templates plan 266 removed).
 
-- [ ] Task 9: Clean the repository root (note: `PRODUCT.md`'s version line dropped per plan 252 D6, and the reference host's knowledge pin moved to `workspace:*` in plan 252 Task 4)
+- [x] Task 9: Clean the repository root (note: `PRODUCT.md`'s version line dropped per plan 252 D6, and the reference host's knowledge pin moved to `workspace:*` in plan 252 Task 4)
   - Acceptance Criteria:
     - Functional:
       - The five `prism-0.x-*.md` request notes move to `docs/history/requests/` (or are deleted, per the owner's decision); the three old plans that link them (025, 040, 064) keep working links or name the new path. `auth-url.txt` and `memory` (both empty), `c1.jpg`, `c1.png` and `VENT.md` are deleted unless Task 1 (g) finds a reference or the owner keeps one. `.gitignore` gains the root names so they are not re-added.
       - *(Dropped per plan 252 D6: `PRODUCT.md:3` was updated to `0.15.0` in plan 252 Task 6; a check in `src/__tests__/docs.test.ts` can still be added here if not already enforced.)*
       - *(Done in plan 252 Task 4: `apps/prism-agent/package.json` uses `workspace:*` for `@arnilo/prism-knowledge`; confirm `bun install --frozen-lockfile` passes.)*
     - Performance: n/a.
+      - *Amended by Task 1 (2026-12-21):*
+        - **Seven** request notes, not five. Also move `prism-fix-driver-process-line-limit.md` and `prism-request-observation-and-view-filter.md`, and update their links in `plans/260.1-Release-0.16.0.md` and `plans/260.2-Release-0.16.1.md`.
+        - Plans 025, 040 and 064 link **`VENT.md`**, not the request notes. If `VENT.md` is deleted, those history plans keep a dead mention; leave them as history.
+        - `PRODUCT.md:3` says 0.15.0 and no test checks it (`docs.test.ts:2374` checks phrases only). So `product_md_names_the_current_version` (compared with the root `package.json` version) is still to add.
+        - The knowledge pin is `workspace:*`.
+        - The root allow-list for `root_holds_only_project_files`: `.gitignore`, `.ignore`, `.mcp.json`, `AGENTS.md`, `CHANGELOG.md`, `LICENSE`, `PRODUCT.md`, `README.md`, `biome.json`, `bun.lock`, `bunfig.toml`, `mise.toml`, `opencode.json`, `package.json`, `roadmap.md`, `skills-lock.json`, `tsconfig.json`, `tsconfig.packages.json`.
     - Code Quality: The root holds project configuration and top-level docs only.
-    - Security: n/a — Task 1 (g) confirmed none of the files is secret.
+    - Security: *(Amended by Task 1.)* No file holds a credential. **`c1.jpg` and `c1.png` show the owner's name and personal email address** (a screenshot of an OAuth account picker) in a public repository: delete them in this task. Removing them from git history is the owner's decision.
   - Approach:
     - Documentation Reviewed:
       - `git ls-files` at the root; `PRODUCT.md:1-5`; `apps/prism-agent/package.json`; `docs/history/`; plan 252 (D6)
@@ -376,9 +901,9 @@ Cost knobs: none at run time. Task 3 adds one Biome pass to the budget gate (a f
       timeout 60 git ls-files | grep -v / # project files only
       ```
     - Files to Create/Edit:
-      - Moved: `prism-0.5.4-request-bytes-charged-cumulatively.md`, `prism-0.13.0-independent-validation-and-agentnode-worktree-reuse.md`, `prism-0.14-driver-process-group-request.md`, `prism-0.14-workflow-and-delegate-feature-requests.md`, `prism-0.14.1-credential-context-session-and-principal-feature-request.md` → `docs/history/requests/`
+      - Moved all seven request notes listed in Task 1 (g) to `docs/history/requests/`. Updated the references in plans 260.1 and 260.2.
       - Deleted: `auth-url.txt`, `memory`, `c1.jpg`, `c1.png`, `VENT.md` (per Task 1 (g) and the owner)
-      - `.gitignore`, `PRODUCT.md` (conditional), `apps/prism-agent/package.json`, `bun.lock`, `src/__tests__/docs.test.ts` (version check)
+      - `.gitignore`, `scripts/truth-current.test.mjs`, and `src/__tests__/docs.test.ts`.
     - References:
       - REPORT §6.3 (tracked root files; `PRODUCT.md` 0.13.0; `apps/prism-agent` knowledge pin)
   - Test Cases to Write:
@@ -392,11 +917,27 @@ Cost knobs: none at run time. Task 3 adds one Biome pass to the budget gate (a f
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 10: A gate that every package config key is read
+  - Notes (executed 2026-12-21)
+    - Archived all seven request notes byte-for-byte. Both release-plan links resolve. Removed the five listed root files and added exact root-only ignore entries for all twelve retired paths. Plans 025, 040 and 064 retain their historical references to `VENT.md`. The screenshot deletion applies to the working tree. Any history rewrite remains an owner decision.
+    - Added `root_holds_only_project_files` for tracked and unignored root files and `product_md_names_the_current_version` for the current package version. Plan 252's version line and `workspace:*` pin already matched.
+    - Verification passed for the truth suite (11/11), the new product version check, the root gate's rejection of an unexpected file, Biome on the two test files, and `bun install --frozen-lockfile`. The reference-host suite passed outside the sandbox (108 passed, one live-provider case skipped).
+    - Broader verification still reports two docs failures (`docs_next_is_promoted` for narrative in `docs/limits.md` and `examples_demos_run_to_completion_and_emit_no_secret` at example compilation). The repository typecheck stops at two `TS2322` errors in `packages/memory/system/src/session/workers/rehearsal.ts`.
+
+- [x] Task 10: A gate that every package config key is read
   - Acceptance Criteria:
     - Functional:
-      - `scripts/config-keys-read.mjs` loads each first-party package definition (built `dist/` of every bundle subpath, through the same list `scripts/host-builder-index.mjs` uses), walks `definition.config.schema` (top-level and nested `properties`), and for each key path searches the package's non-test source, excluding the schema's own file, for a read of the last key segment (property access, destructuring or string key). A key with no read fails.
-      - `scripts/config-keys-read.test.mjs` (in `GATE_FILES`) runs it with an allow-list in the script: each entry is `package`, `key`, `finding`, `plan` — today the unread keys Task 1 (h) confirmed (expected: store-postgres event retention, stores-knowledge SK-13 → plan 261; coding `repository.maxConcurrency`, tools-coding TC-D9 → plan 258; computer-use session caps, tools-work CU-1, and work `maxRetries`/`maxAttachmentBytes`, tools-work TW-10 → plan 265). An allow-list entry whose key is now read fails the gate ("remove the entry"), so the list only shrinks.
+      - `scripts/config-keys-read.mjs` imports the TypeScript export targets from the same active bundle inventory as `scripts/host-builder-index.mjs`. It walks top-level and nested JSON Schema `properties`, including properties inside array items and schema alternatives. It looks for the last segment of each key path in non-test source and excludes schema object literals. Inline schemas share files with real readers such as package setup, so those files are scanned outside the schema objects.
+      - `scripts/config-keys-read.test.mjs` runs in `GATE_FILES`. Each allow-list entry carries `package`, `key`, `finding` and `plan`. The gate rejects an entry when its key is read or removed.
+      - *Amended by Task 1 (2026-12-21):*
+        - **Loading:** bundles export TypeScript source (`./<name>/src/index.ts`), not `dist/`. The script imports each bundle subpath from source with Bun.
+        - **Finding definitions:** a definition is the callable whose `config` property *is* the JSON Schema (`src/packages/api.ts:301`). Take exported values with a string `name` and an object `config`. Never call factories: some start work or reject.
+        - **Scope:** the current scan finds 39 distinct definitions with config schemas across five bundles. It also probes the `hosts` bundle, which contributes none.
+        - **The allow-list starts empty.** The four expected findings are fixed or gone from the schemas: coding `repository.maxConcurrency` (plan 258), computer-use `device.limits.*` (plan 265), work `maxRetries`/`maxAttachmentBytes` (removed, plan 265), store-postgres retention (moved off the package schema, plan 261).
+        - **Forwarded parents count as read.** A key counts as read when its last segment occurs in the package source **or**, for a parent object the package passes whole to the kernel, in the kernel file that consumes it. Name the forward in the script's table:
+          - provider `transport.*` → `src/provider-kit/transport.ts`
+          - provider `models.*` → the kernel model index
+          - delegate `children.limits.*` → `src/contracts-core/run-limits.ts`
+        - Without that table, the token scan reports these 30-odd keys as unread (Task 1 (h)).
       - Options that are not package config schema (`connectTelegram` options CH-8, store tables SK-18, workflow cancel records W11, ledger `traceId` K10, `disable.packages` KP-4) are out of the gate; the script's header says so and names the plans that own them.
     - Performance: Runs in under 10 s over all bundles (measured in the note).
     - Code Quality: The search is a token match, documented as such; false positives (a key name used for something else) are accepted, false negatives are not possible for keys with no occurrence at all.
@@ -416,7 +957,7 @@ Cost knobs: none at run time. Task 3 adds one Biome pass to the budget gate (a f
       ```
     - Files to Create/Edit:
       - `scripts/config-keys-read.mjs`, `scripts/config-keys-read.test.mjs` (created); `scripts/run-all-tests.mjs` (`GATE_FILES`)
-      - `.agents/skills/create-plan/references/prism.md` (a probe line: a new config key needs a read, or the gate fails) — tentative, only if the probe list names gates
+      - The tentative planning probe in `.agents/skills/create-plan/references/prism.md` was skipped because `.agents/` is read-only in this workspace.
     - References:
       - REPORT §3.9 (conformance check that every config-schema key is read); stores-knowledge SK-13, tools-coding TC-D9, tools-work CU-1, tools-work TW-10 (allow-listed with their plans)
   - Test Cases to Write:
@@ -430,6 +971,11 @@ Cost knobs: none at run time. Task 3 adds one Biome pass to the budget gate (a f
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
+  - Notes (executed 2026-12-21)
+    - The live gate checked 1,382 key paths in 39 definitions across six bundle manifests in 4.84 s. The allow-list is empty. The scanner also accounts for store query limits, compaction triggers, memory worker limits and markdown index writes at their shared readers. OpenRouter forwards the routing object as the request's `provider` field, so that wire handoff covers its descendants.
+    - The gate, runner and repository truth suites passed together (34/34), and the expanded gate run with the util-copy and named-swallow suites passed (40/40). Biome passed on the three scripts. Fixtures exercise property access, destructuring, string keys, schema and test exclusions, and removal of a stale exception.
+    - `bun run typecheck` reached the workspace checks and failed on the existing Bun `fetch.preconnect`, `SQLQueryBindings` and `ReadableStream` mismatches. Whole-plan verification remains open. There were no export moves, baseline changes or retired names in this task.
+
 ## Verification (whole plan)
 
 - `timeout 900 bun run build:core`
@@ -437,7 +983,7 @@ Cost knobs: none at run time. Task 3 adds one Biome pass to the budget gate (a f
 - `timeout 900 bun run typecheck`
 - `timeout 600 bun run lint`
 - `timeout 900 bun test --timeout=0 src/__tests__/util.test.ts src/__tests__/public-export-contract.test.ts src/__tests__/provider-conformance.test.ts`
-- `timeout 900 bun test --timeout=0 scripts/budget-gate.test.mjs scripts/no-bare-swallow.test.mjs scripts/config-keys-read.test.mjs scripts/truth-current.test.mjs scripts/run-all-tests.test.mjs scripts/retired-names.test.mjs`
+- `timeout 900 bun test --timeout=0 scripts/budget-gate.test.mjs scripts/no-bare-swallow.test.mjs scripts/config-keys-read.test.mjs scripts/truth-current.test.mjs scripts/run-all-tests.test.mjs scripts/retired-names.test.mjs scripts/util-copies.test.mjs`
 - `timeout 600 bun scripts/dead-export-verify.mjs --check`
 - `timeout 600 bun scripts/host-builder-index.mjs --check`
 - `timeout 900 bun run --filter @arnilo/prism-extensions test`
@@ -453,7 +999,24 @@ Cost knobs: none at run time. Task 3 adds one Biome pass to the budget gate (a f
 ## Compromises Made
 
 - To be filled after tasks are completed and tests pass.
+- (Task 5) 13 removed root values from `contracts-core` stay visible as types through `export type * from "./contracts.js"` (value imports fail; `typeof X` compiles), and their compat-baseline rows remain.
+- (Task 6) The reference host (`apps/prism-agent`), `src/cli-relay.ts`, the devtools browser module and the two scripts name their swallows with a reason comment of three or more words, not `ignore(...)`: their import allow-lists (or no imports at all) exclude `@arnilo/prism/util`. The gate accepts both forms.
+- (Task 7) The coding output accumulator still writes synchronously once more than 1 MiB of spill is queued. That is deliberate backpressure: an unbounded async queue would hold a fast child's output in memory.
+- (Task 7) `createFileCredentialStore` (keyring) stays synchronous. Its public methods are sync by contract and the package never builds it; it is counted in the `syncCalls` budget.
+- (Task 7) `tool_round_does_not_block_the_event_loop` measures a warmed second round with output under the 1 MiB bound. The old sync code would pass it too, so it guards against new blocking work rather than proving this task's gain.
 
 ## Further Actions
 
 - To be filled after task completion with improvements, rationale, and priority.
+- (Task 5, low) Make the root's `export type * from "./contracts.js"` an explicit type list, or move the 13 values out of the `contracts-core` modules, so they leave the type space and the compat baseline too.
+- (Task 6, medium) `hosts/remote/src/serve.ts` agent-event pump: its catch also ends the pump silently if a forwarder throws (today's forwarders catch their own notify errors). Surface a pump failure as a status/close reason. Owner: the hosts area plan.
+- (Task 6, medium) `hosts/remote/src/transports/client.ts`: an SSE parse error (for example an oversized frame) closes the client transport with no error surfaced; pass it to the transport's `onerror`/close reason.
+- (Task 6, low) Allow `util` in the reference host's `KERNEL_SUBPATHS` (`src/__tests__/reference-host-allowlist.ts`) if the reference host should use `ignore(...)` instead of reason comments.
+- (Task 6, low) Re-register the host-builder eval lock (`host_builder_eval_criteria_preregistered`) after the Task 2–6 index regenerations; an owner step.
+- (Task 7, medium) The coding output accumulator is CPU-bound on large outputs: Bun emits a fast child's `data` events back to back in one macrotask, so 15 MiB of output held the event loop for up to ~400 ms (`appendDecodedText` ~280 ms, `trimTail` ~100 ms). Yield between chunks (or decode lazily) in the shell path. Owner: the tools-coding area plan.
+- (Task 7, low) `hard_deny_decision_budget` (50 ms for 1,000 decisions) fails at high load averages with or without plan 267's changes; scale it by `isMachineLoaded()` like the startup budget, or raise it.
+- (Task 7, low) An async `createFileCredentialStore` variant (or a note in the keyring README) for hosts that use the plaintext store as a resolver backend during runs.
+- (Task 5, low) Add `v0.16.1` to `scripts/retired-names.mjs` `DEFAULT_FROM_TAGS` once the memory work on this branch is committed, so `resolvePackageExport` (newer than v0.14.3) joins the retired list without retiring in-flight memory names.
+- (Task 8, owner decision) Cut gate time: merge `scripts/quality-gates.test.mjs` (33.6 s, a second full `biome lint` plus unused-export reports) into `bun run lint` and the budget gate, and/or move the `legacy-registry` trio (42.3 s, the 0.4-era npm cleanup) out of the default `GATE_FILES` chain into the release workflow.
+- (Task 8, low) Fix the pre-existing dangling references to files that are no longer in the tree: `docs/operations.md` and `docs/disaster-recovery.md` (`scripts/phase27-ha*.mjs`, `scripts/phase27-dr.test.mjs`), and `packages/hosts/evals/src/erp-invariants.ts` plus its test (`scripts/phase27-erp-journey.test.mjs`). Point them at the evidence docs or drop the commands.
+- (Task 8, low) Regenerate `scripts/coverage-summary.json` with `bun run test:coverage`. It predates the `hosts/kit`, `ai/anthropic` and `ai/bedrock` coverage units, so `release-skip-manifest` and `coverage-artifact` fail on it.

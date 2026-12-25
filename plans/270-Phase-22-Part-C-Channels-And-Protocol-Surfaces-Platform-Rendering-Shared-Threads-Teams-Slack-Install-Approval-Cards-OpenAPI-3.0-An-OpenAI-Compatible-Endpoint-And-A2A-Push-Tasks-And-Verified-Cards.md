@@ -17,14 +17,14 @@
 - Slack replies use `mrkdwn`, Telegram uses `parse_mode: "HTML"` with escaped entities, Discord keeps Markdown with mentions off, Signal sends text styles; a model's `<!channel>` or `@everyone` still never pings. A final message's image and document blocks are uploaded as files where the platform allows.
 - `threadSessions: "shared"` binds every authorized actor of one thread to one session; turns queue per session; the host supplies the shared ownership scope; a follow-up in a thread the bot already answers needs no mention.
 - `allowListAuthorizer({ users, teams, channels, roles })` builds an `authorize` function; `onAdmission(record)` receives one bounded record per admitted, denied or unsupported event.
-- Approval cards show the tool name and redacted arguments (sorted JSON, bounded by the platform's text limit); when they do not fit, the card offers no Allow button and says where to decide. `approvers` lets the host name who may decide, and where the card is posted; the decision carries the approver's principal.
+- Approval cards show the tool name and redacted arguments (sorted JSON, bounded by the platform's text limit); when they do not fit, the card offers no Allow button and says where to decide. `approvers` lets the host name who may decide, and where the card is posted; the approval record and the notice name the approver, and the run keeps the requester's principal.
 - `createSlackInstaller(...)` handles `/slack/install` and the OAuth redirect, stores each team's bot token as a credential ref through a host `SlackInstallationStore`, and `connectSlack({ installations })` resolves the token per team.
 - `@arnilo/prism-hosts/channels/teams` (`connectTeams`) receives Bot Framework activities with verified JWTs, replies through the conversation's `serviceUrl`, renders approval cards as Adaptive Cards, and reports health like the other adapters.
 - `@arnilo/prism-tools/openapi` compiles 3.0.x documents (nullable, boolean exclusive bounds, `example`) and exposes each operation's `securitySchemes` requirements to the credential resolver; package config maps scheme names to refs.
 - `@arnilo/prism-hosts/openai` (`createOpenAIHandler(agent, options)`) serves `GET /v1/models`, `POST /v1/chat/completions` (stateless, streaming and not) and `POST /v1/responses` (stored sessions through `previous_response_id`, streaming events), with required `authorize`, the plan 262 host kit's gate and body reader, and fixed error bodies.
-- `serveA2A` accepts push-notification configs (HTTPS through `pinnedFetch`, HMAC-signed payloads, bounded retries), answers `ListTasks` for the caller's tasks, and replays missed frames on `SubscribeToTask`; `connectA2A({ trustedKeys })` verifies ES256 card signatures and refuses an unsigned or wrongly signed card when keys are pinned.
+- `serveA2A` accepts push-notification configs (HTTPS through `pinnedFetch`, HMAC-signed payloads, bounded retries), answers `ListTasks` for the caller's tasks, and starts `SubscribeToTask` with the full text so far; `connectA2A({ trustedKeys })` verifies ES256 card signatures and refuses an unsigned or wrongly signed card when keys are pinned.
 
-This plan implements roadmap **Phase 22 Part C** (entry written by plan 268 Task 2; Phase 22 is not in `roadmap.md` until that task lands). **Released after 0.15.0; no version bump or publish.** It creates two host-library subpaths (`@arnilo/prism-hosts/channels/teams`, `@arnilo/prism-hosts/openai`) and changes a tool package's accepted documents, so **Task 1 is the phase review**. It proposes no kernel addition; Task 1 confirms that each feature is expressible with the existing kernel API and records the proof, and stops the plan if one is not.
+This plan implements roadmap **Phase 22 Part C** (`roadmap.md:2696`, written by plan 268 Task 2). **Released after 0.15.0; no version bump or publish.** It creates two host-library subpaths (`@arnilo/prism-hosts/channels/teams`, `@arnilo/prism-hosts/openai`) and changes a tool package's accepted documents, so **Task 1 is the phase review**. It proposes no kernel addition; Task 1 confirmed this on 2026-12-22, with one promise removed from Task 5 (see its note).
 
 Dependencies (each must be in the tree before the named task):
 - Plan **248** (all tasks): Telegram/Signal closed by default, the binding that follows the leaf, routes that are evicted. Before Tasks 2–7.
@@ -33,7 +33,7 @@ Dependencies (each must be in the tree before the named task):
 - Plan **247** Task 7 (A2A derived principal scope). Before Tasks 12–13.
 - Plan **254** Task 2 (`SessionContext.ownership`), Task 5 (OpenAPI credentials per call), Task 10 (`decision.resolved.principal`). Before Tasks 5, 8.
 - Plan **255** Task 10 (`ceilings.askPreviewChars`: the host never approves from a cut-down view). Task 5 follows the same rule.
-- Plan **251** (OpenAPI `OA-S1`), plan **253** (`OA-S3`) and plan **265** (`OA-1`, `OA-S2`, per the brief's allocation; plan 265 is not written yet). Before Task 8.
+- Plan **251** (OpenAPI `OA-S1`), plan **253** (`OA-S3`) and plan **265** (`OA-1`, `OA-S2`). Before Task 8.
 - Plan **271** (approvals bound to an argument digest, quorum) runs after this plan; Task 5's card carries the digest when 271 lands and does not invent a second binding.
 
 Findings: `hosts-protocol HP-S8` is planned in Task 11. The other new adapters of the `hosts-channels-evals` "New adapters" bullet (owner, 2026-12-05: plan every feature suggestion) are Tasks 14–17: Google Chat, WhatsApp through Twilio, email, and a web widget. Each runs after Task 7, so plan 263's adapter kit is proven by Teams first; Task 17 first decides whether the AG-UI host already covers a web widget and closes if it does. The A2A "durable task registry" bullet is plan 269/262 territory (`hosts-protocol` "Durable interrupt and task registries") and is not planned here; Task 12 lists tasks from the in-memory registry plus suspended sessions, and says so.
@@ -49,7 +49,7 @@ Cost knobs:
 
 ## Tasks
 
-- [ ] Task 1: Phase review (read-only)
+- [x] Task 1: Phase review (read-only)
   - Acceptance Criteria:
     - Functional: The task note records, citing `file:line`:
       - (a) **Dependencies landed.** For each dependency in the header, whether it is in the tree and the exact names it shipped (263's `adapter-kit.ts` exports and state machine, `chunkText`; 262's `@arnilo/prism-hosts/kit` exports, `createSessionRegistry`, `pendingSuspensionOf`, the A2A file split; 254's `SessionContext.ownership` and `decision.resolved.principal`; 255's `askPreviewChars`). A dependency not landed blocks the tasks named in the header; the note says which and the plan waits.
@@ -88,21 +88,79 @@ Cost knobs:
       - none — the review changes no behavior
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - **Notes (executed 2026-12-22).** Read-only; only this plan changed. Read against HEAD `97d5d3e1` plus the uncommitted Phase 21/22 tree on `wip/0.17.0`. Two scratch probes ran outside the repo (mock provider: input roles, suspension, resume principal; card signing against the A2A canonical form). No suite and no gate was run. Paths below are under `packages/hosts/channels/src/` or `packages/hosts/a2a/src/` unless they say otherwise. **The line references in Tasks 2–17 written on 2026-12-05 predate plans 262, 263, 268 and 269; use the ones here.**
+    - **Result.** Tasks 2–17 can go ahead with the re-cuts written at the top of each task. No kernel addition is needed as re-cut. One promised result is not expressible today and was taken out of Task 5: `decision.resolved.principal` naming the approver while the run stays the requester's (see (b) and the owner question at the end).
+    - **(a) Dependencies: all landed.** Every task of plans 247, 248, 251, 253, 254, 255, 262, 263 and 265 is checked, as are 268 and 269. Plan 271 has not started (12 open tasks), so Task 5 carries no argument digest.
+      - 263, `adapter-kit.ts` (internal): `createConnectionHealth` `:31`, `backoffDelayMs` `:70`, `trackStart` `:79`, `connectionRuntime` `:94`, `refuseUnverifiedRequest` `:106`, `requireRequest` `:113`, `apiOrigin` `:131`, `platformLimit` `:163`, `readBody` `:175`, `constantTimeEqual` `:197`, `chunkText(text, { maxChars, maxBytes?, unitLength? })` `:323`, `draftTail` `:374`, `sendWithRetry` `:399`, `createPreviewMessages` `:437`, `connectionStores` `:515`, `createConnectionHandle` `:537`. States: `starting | running | degraded | stopped`.
+      - 262: `@arnilo/prism-hosts/kit` exports `hostOriginGate`, `readBoundedBody`, `hostErrorBody`, `bearerMatches`, `resolveTokenRef`, `principalKeyOf`, `createSessionRegistry` / `RegistryError` (`full | busy | closed | foreign`), `createSseWriter`, `encodeSseFrame`, `pendingFromSuspension`, `decisionForAnswer`. Kernel `pendingSuspensionOf(branch, bounds?)`: `src/suspended-run.ts:112`. A2A is split into `card`, `codec`, `connect`, `errors`, `limits`, `proxy`, `registry`, `serve`, `task-runner`, `transport`.
+      - 254: `SessionContext.ownership`, `decision.resolved.principal`. 255: `ceilings.askPreviewChars`, applied at `src/agent-session/session/assemble.ts:123-134` (sorted, indented JSON; `undefined` when over the ceiling).
+      - 269, not named in the header but it binds every new host: `createHostLifecycle`. Each HTTP host and each `connect*` takes `lifecycle`, so Tasks 7, 9, 14, 15 and 16 must too.
+      - The adapters were split: `slack.ts` + `slack-wire.ts`, `discord.ts` + `discord-wire.ts` + `discord-gateway.ts`, `signal.ts` + `signal-wire.ts`, `telegram/{adapter,api,connect,media,poller,webhook}.ts`. `slack.ts` (579 lines) and `signal.ts` (590) are close to the 600-line limit; `runtime-core.ts` (630) and `runtime-turn.ts` (736) are over it, so new logic goes into new files.
+    - **(b) Placement: host library for Tasks 2–7 and 9–17, tool package for Task 8, kernel for none.**
+      - Tasks 2–4, 6, 7, 14–16 use `ChannelAdapter` (`types.ts:441`), `ChannelRuntimeOptions` (`:457`) and `ChannelConnectionHandle` (`:562`).
+      - Task 5 reads `pendingSuspensionOf` and calls `session.resume(decisions, { principal, ownership })`. Probe: the `principal` passed to `resume` becomes the run's principal. The resumed tool call ran with `ctx.principal = bob` when Bob approved Alice's run (`resume.ts:53`, `assemble.ts:837`, `tool-round.ts:579`). Passing the approver would run the requester's tools, and resolve their credentials, as the approver.
+      - Task 8 changes `@arnilo/prism-tools/openapi` only. Tasks 9–10 use `agent.session`, `session.stream`, `session.resume` and `agent.sessions.delete`. Tasks 11–13 use `node:crypto` and `@arnilo/prism/net`. Task 17 stays in `ag-ui`.
+      - `src/__tests__/host-surface-gate.test.ts:20` allows host libraries the kernel root plus `manifest`, `driver-kit`, `net`, `artifacts` and `util`. Every task fits in that.
+    - **(c) Teams placement: confirmed, for a corrected reason.** `./channels/teams`, in `channels/src/teams/`. The stated reason was wrong: the `./channels` root already re-exports `connectSlack`, `connectDiscord`, `connectSignal` and `connectTelegram`, so it already loads those four. New adapters (Tasks 7, 14, 15, 16) are exported from their own subpath **only** and are not added to the root index.
+    - **(d) Input roles (probe).** `inputToMessages` (`src/agent-session/helpers.ts:42-46`) passes every role through, and `assemble.ts` appends each message to the session.
+      - `user, assistant, user` is kept in order as history: Task 9's approach works.
+      - `system` is accepted and reaches the provider as a real `system` message right after the agent's own instructions. The host must refuse it or rewrite it; the kernel does not.
+      - A `tool` message with no matching call is sent as is. A trailing `assistant` message starts a turn with no user input. The host must refuse both.
+      - Structured output maps: `RunOptions.providerOptions.structuredOutput` is `{ name, schema, strict?, … }` (`src/contracts-core/provider.ts:55`), which fits `response_format: { type: "json_schema" }`. `json_object` has no equivalent.
+      - `RunLimits.maxOutputTokens` is a budget for the whole run and is not sent to the provider. `SessionOptions` (`src/contracts-core/agent.ts:334-380`) has no per-session store.
+    - **(e) Approval data (probe).** `pendingSuspensionOf(entries)?.state.pendingCalls[].call` holds `name` and `arguments` for every gated call, with `approvalId` beside it (`src/agent-run-state.ts:31-37`).
+      - Arguments are stored **redacted** by the run's redactor (`agent-run-state.ts:198-204`), and the resumed call runs with those redacted values: a secret argument reached the tool as `[REDACTED]`. So the card shows what will run. The channel redactor (`types.ts:467`: bot tokens plus the agent's redactor) goes on top.
+      - `resume` needs a decision for **every** pending call in one batch; one of two fails `ERR_PRISM_DECISION_INVALID` (`resume.ts:191-195`). The channel stages only the first (`runtime-turn.ts:260`), so a round with two gated calls cannot be approved from a channel today.
+      - `resume` under another ownership scope fails `session_not_found`.
+      - Approvals raised in a delegated child have no call in the parent's `pendingCalls`, only a `nestedRuns` reference (`src/contracts-run-state.ts:107-117`), so their arguments are not readable at the root.
+    - **(f) A2A 1.0.1, read from the tagged spec and `a2a.proto`.**
+      - `ListTasksRequest`: `tenant`, `contextId`, `status`, `pageSize` (1–100, default 50), `pageToken`, `historyLength`, `statusTimestampAfter` (inclusive), `includeArtifacts` (default false; then `artifacts` is absent, not empty). `ListTasksResponse`: `tasks`, `nextPageToken` (always present, `""` on the last page), `pageSize`, `totalSize`, all required. Order: status timestamp, newest first.
+      - `TaskPushNotificationConfig`: `tenant`, `id`, `taskId`, `url`, `token`, `authentication { scheme, credentials }`. Methods: `Create`, `Get` and `Delete` `…TaskPushNotificationConfig`, and `ListTaskPushNotificationConfigs` (`taskId`, `pageSize`, `pageToken` → `configs`, `nextPageToken`). `Get` and `Delete` take `taskId` and `id`; `Delete` is idempotent. The spec does not name a header for `token`.
+      - `SubscribeToTaskRequest` has only `tenant` and `id`: no `metadata`. The first stream event must be the current `Task`.
+      - Card signature: detached JWS, `protected` with `alg`, `kid`, `typ`, over the RFC 8785 card without `signatures`, **after removing fields at their default value** unless they are `REQUIRED` or `optional` (spec §8.4.1).
+      - **Defect found (not in the review).** `signAgentCard` (`card.ts:149`) skips that removal, and `buildServedCard` always adds an extension with `required: false` (`card.ts:120`), a default the spec omits. Probe: the signature verifies over Prism's literal form and fails over the spec form. Every card `serveA2A` signs today is rejected by a conforming verifier. Fixed in Task 11.
+    - **(g) Enforcement rows for each new subpath** (Tasks 7, 9, 14, 15, 16; Task 17 if built).
+      - `packages/hosts/package.json` `exports` (`:6`). `channels/src` is already in `files`. `openai` also needs `files` entries (`:29`) and `openai/src` in the `test` script (`:82`).
+      - `scripts/bundles.json` row (channels rows at `:361-385`); `scripts/coverage-thresholds.json` row for `packages/hosts/openai`.
+      - `src/__tests__/packaging.test.ts:320`: an exact list of channel subpaths. `:323`: an exact list of runtime dependencies (`["@arnilo/prism-extensions"]`), which Task 16's `postal-mime` changes. There is no `scripts/packaging.test.ts`.
+      - `scripts/e2e-coverage.json` row, and the total in `scripts/e2e-coverage.test.mjs:164` (94, plus one per subpath).
+      - `scripts/hosts-bundle.test.mjs:68` imports every export in a packed consumer without listing it: no edit, but a new subpath must import with no optional peer installed. `scripts/bundles-packed.test.mjs` needs no edit.
+      - Generated: `scripts/compat-baseline/arnilo__prism-hosts.txt`, `packages/hosts/host-builder/data/{api,errors,examples}.json`, `scripts/limits-inventory.json`, `docs/limits.md` (review `--emit-docs` output: it overwrites hand edits). `scripts/budgets.json` when the packed size leaves its band.
+      - Written: the subpath README, `docs/index.md`, `examples/README.md`.
+    - **Inbound trust boundaries and the check each reuses.**
+      - Teams and Google Chat JWT (Tasks 7, 14): new `node:crypto` checks. Reused: `requireRequest` / `refuseUnverifiedRequest`, `readBody`, `pinnedFetch` for keys, then `authorize`.
+      - Slack OAuth redirect (Task 6): new signed, single-use `state`. Reused: `constantTimeEqual`. Slack events keep the signing-secret check.
+      - Twilio signature (Task 15): new HMAC-SHA1. Reused: `constantTimeEqual`, `readBody`.
+      - Email verdict (Task 16): new; it comes from the host through `handleVerified`, never from the message.
+      - OpenAI bearer (Task 9): `hostOriginGate`, `readBoundedBody`, a required `authorize`, as in `a2a/serve.ts:297-315`. Response ids and `prism_decisions` (Task 10): `principalKeyOf`, the registry's `foreign` refusal and `pendingFromSuspension`.
+      - A2A push URLs (Task 13, an outbound target chosen by the caller): `pinnedFetch` on registration and on every attempt; task ownership through `lookup` (`serve.ts`).
+      - Approver clicks (Task 5): the platform check, then `authorize`, then the token record.
+    - **Backlog entries this plan closes:** `plans/backlog.md:1810` (Task 3), `:1838` (Task 11), `:1852` (Tasks 12–13). `:1845` (durable A2A tasks) and `:1792-1796` (live tests) stay open.
+    - **Owner question (does not block; default taken).** Should the audit trail name the approver in `decision.resolved.principal`? That needs a small kernel change: an optional `decidedBy?: Principal` on `resume` options, used only for the event, with the run keeping its own principal. Default: no kernel change; the channel records the approver in its approval record, notice and admission record. Plan 271 Task 7 (quorum approvals) needs the same fact, so it is the better home for the change.
 
-- [ ] Task 2: Per-platform rendering of replies, and files on the final reply
+- [x] Task 2: Per-platform rendering of replies, and files on the final reply
   - Acceptance Criteria:
+    - **Re-cut by Task 1 (2026-12-22). Where it differs from the text below, this wins.**
+      - Task 2 assumed rendered text can be chunked as a string; `chunkText` finds fences in Markdown source (`adapter-kit.ts:225, 323`) and Signal styles are ranges, not text. Task 2 changes to: split the parsed reply (flat styled runs, see Approach) into pieces that fit, using the platform's unit length, then render each piece. `chunkText` stays for `format: "plain"`.
+      - Task 2 assumed a reply can carry files; `ChannelReply` (`types.ts:181`) and `sendReply` (`runtime-turn.ts:54`) carry text only. Task 2 adds `ChannelReply.files` and reads blocks from `RunResult.content`. A reply with files and no text is sent, not reported as "completed without a text answer".
+      - The delivery journal stores text only (128 KiB records). A reply resent by `reconcile` has no files; its text says so, and the README states it.
+      - Slack and Discord clients post JSON only. Slack's upload URL is on another host, so it goes through `pinnedFetch` restricted to `files.slack.com`; Discord needs a multipart path. Telegram already has `api.upload`.
+      - `TelegramApiError` (`telegram/api.ts:20`) drops Telegram's description. Add a fixed `reason: "parse_entities"` flag, not the raw text.
+      - `renderFallbacks` needs a path from adapter to diagnostics: a counter field on `ChannelSendResult`, added up by the runtime.
+      - `maxOutboundFileBytes` has no hard cap: plan 239's rule is that the host's value is the cap.
+      - Previews are partial Markdown: they stay plain, and only the final reply is rendered. Notices, command replies, approval prompts and `HostUi` prompts stay plain too.
     - Functional:
-      - New internal module `packages/hosts/channels/src/render.ts` parses the reply's CommonMark subset (paragraphs, emphasis, strong, inline code, fenced code, links, lists, block quotes, headings) into a small AST and renders it per platform:
+      - New internal module `packages/hosts/channels/src/render.ts` parses the reply's CommonMark subset (paragraphs, emphasis, strong, inline code, fenced code, links, lists, block quotes, headings) into flat styled runs (`markdown.ts`) and renders them per platform:
         - **Slack:** `mrkdwn` (`*bold*`, `_italic_`, `` `code` ``, triple-backtick fences, `<url|label>`). Text outside formatting is escaped as today (`slack.ts:153-179`), so `<!channel>`, `<@U…>` and `<url>` forms written by the model stay literal.
         - **Telegram:** `parse_mode: "HTML"` with `<b>`, `<i>`, `<code>`, `<pre><code class="language-x">`, `<a href>`; every other `<`, `>`, `&` is escaped. A link whose scheme is not `https:`/`http:`/`mailto:` renders as text.
         - **Discord:** Markdown passed through; `allowed_mentions: { parse: [] }` stays on every send (`discord.ts:539, 547, 658`).
         - **Signal:** plain text plus signal-cli `textStyle` ranges (`BOLD`, `ITALIC`, `MONOSPACE`) computed in UTF-16 offsets.
-      - Rendering runs after redaction and before 263's `chunkText`, which splits on rendered output and never inside a code block or an entity (`<b>` opened in one Telegram chunk is closed and reopened in the next).
+      - Rendering runs after redaction and before 263's `chunkText`, replaced for `"markdown"` by a split of the runs: a code block stays whole when it fits one message, and `<b>` opened in one Telegram chunk is closed and reopened in the next. `chunkText` stays for `"plain"` and Discord.
       - Connect option `format: "markdown" | "plain"` per adapter, default `"markdown"`. `"plain"` keeps today's output byte for byte.
-      - **Files.** A final assistant message's `image` and `document` blocks (redacted bytes only, never URLs) are sent as files: Slack `files.getUploadURLExternal`/`completeUploadExternal`, Telegram `sendPhoto`/`sendDocument`, Discord multipart attachments, Signal `attachments`. Bounded by a new `maxOutboundFileBytes` (default 10 MiB, hard 50 MiB) and `maxOutboundFiles` (default 4); over either, the reply text says how many files were not sent. Off by default (`sendFiles: false`).
+      - **Files.** A final assistant message's `image` and `document` blocks (redacted bytes only, never URLs) are sent as files: Slack `files.getUploadURLExternal`/`completeUploadExternal`, Telegram `sendPhoto`/`sendDocument`, Discord multipart attachments, Signal `attachments`. Bounded by a new `maxOutboundFileBytes` (default 10 MiB, no hard cap) and `maxOutboundFiles` (default 4); over either, the reply text says how many files were not sent. Files go one message each, after the text; a file that fails after the text landed adds a short notice and `files_failed:<n>`, and never fails the text. Off by default (`sendFiles: false`).
       - A Telegram rejection of the HTML (`400 can't parse entities`) resends the same chunk as plain text once and counts `renderFallbacks` in diagnostics.
-    - Performance: One parse per final reply and per throttled preview tick (plan 263 Task 9), linear in text length; no regex with nested quantifiers.
-    - Code Quality: One AST and four small renderers; adapters call `render(platform, text)` and lose their local escape code except Slack's control-character escape, which the Slack renderer reuses.
+    - Performance: One parse per final reply (previews are not parsed), linear in text length; no regex with nested quantifiers.
+    - Code Quality: One parser and small renderers; adapters call `renderPieces(platform, text, maxChars)` and lose their local escape code except Slack's control-character escape, which the Slack renderer reuses.
     - Security: No model text can form a mention, a channel broadcast, a `javascript:` link or raw HTML. Files are sent only from the final message's content blocks, never from a URL the model names.
   - Approach:
     - Documentation Reviewed:
@@ -113,18 +171,19 @@ Cost knobs:
       - Telegram `MarkdownV2` — rejected: its escaping rules are stricter and easier to get wrong than HTML's three characters.
       - Render in each adapter — rejected: four copies of the same parser, which plan 263 Task 10 just removed for the chunker.
     - Chosen Approach:
-      - One AST in the adapter kit's neighbor module, a renderer per platform, plain mode kept as an opt-out.
+      - One parser in the adapter kit's neighbor module, a renderer per platform, plain mode kept as an opt-out.
+      - Runs instead of a nested AST: each run is text plus its styles, so cutting one in two closes and reopens tags with no extra code, and Signal's ranges come from the same list.
     - API Notes and Examples:
       ```ts
       await connectTelegram(agent, { token: "env:TELEGRAM_TOKEN", authorize, format: "markdown", sendFiles: true });
       render("telegram", "Use `bun test` and **stop**.") // "Use <code>bun test</code> and <b>stop</b>."
       ```
     - Files to Create/Edit:
-      - `packages/hosts/channels/src/render.ts`: new; `packages/hosts/channels/src/adapter-kit.ts` (chunker accepts rendered segments)
-      - `packages/hosts/channels/src/{slack,telegram/adapter,discord,signal,types,limits,runtime-turn}.ts` (paths after plan 263 Task 10's split)
-      - `packages/hosts/channels/src/__tests__/render.test.ts`, `outbound-files.test.ts`: new
-      - `scripts/limits-inventory.json`, `docs/limits.md` (`maxOutboundFileBytes`, `maxOutboundFiles`)
-      - `scripts/compat-baseline/arnilo__prism-hosts.txt` (additive options), `packages/hosts/host-builder/data/api.json`
+      - `packages/hosts/channels/src/{markdown,render,outbound-files,slack-files}.ts`: new; `packages/hosts/channels/src/adapter-kit.ts` (`preferredBreak` exported)
+      - `packages/hosts/channels/src/{slack,slack-wire,discord,discord-wire,signal,signal-wire,types,limits,runtime,runtime-types,runtime-turn,runtime-reconcile,host-ui,index}.ts`, `telegram/{adapter,api,connect}.ts`
+      - `packages/hosts/channels/src/__tests__/render.test.ts`, `outbound-files.test.ts`: new; `signal.test.ts`, `runtime.test.ts` extended
+      - `scripts/limits-inventory.json`, `docs/limits.md` (five new constants; the two caps are `DEFAULT_CHANNEL_LIMITS` fields and need no row of their own)
+      - `scripts/compat-baseline/arnilo__prism-hosts.txt` (additive options, two required fields), `packages/hosts/host-builder/data/api.json`
       - `packages/hosts/channels/README.md`, `CHANGELOG.md`
     - References:
       - REPORT §7.1 "Channels" row (per-platform Markdown, fence-aware splitting); hosts-channels-evals feature bullet "Platform Markdown rendering and fence-aware splitting; outbound file upload"
@@ -142,18 +201,43 @@ Cost knobs:
     - Public API or behavior impacted: yes — default output format, new connect options
     - Docs pages to create/edit:
       - `packages/hosts/channels/README.md`: "Formatting" and "Files" sections, the `format` and `sendFiles` options, the caps
-      - `docs/limits.md`: regenerated
-      - `CHANGELOG.md`: `## [Unreleased]`, Added and Changed (default format)
+      - `docs/limits.md`: this task's five rows and the counts
+      - `CHANGELOG.md`: `## [Unreleased]`, Added and Changed (default format); `packages/hosts/CHANGELOG.md`
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - **Notes (executed 2026-12-22).** On `wip/0.17.0`, uncommitted.
+    - **What changed.**
+      - `markdown.ts` parses, `render.ts` splits and renders, `outbound-files.ts` collects a reply's files and sends them after its text, `slack-files.ts` does Slack's three-step upload. All internal. `format` and `sendFiles` are on all four `connect*` functions; `format` is also on the adapters.
+      - Slack's size limit counts rendered markup; Telegram and Signal count visible text. Slack gets a zero-width space where a style starts or ends inside a word, because `mrkdwn` formats only at word boundaries.
+      - `format` does nothing on Discord, which renders Markdown itself; it exists so all four options match.
+      - The Slack upload URL must be `https://files.slack.com` with no port or credentials, goes through `pinnedFetch`, and never carries the bot token.
+      - Telegram sends an image as a photo up to 10 MiB, and resends it as a document when the photo is refused with a 400.
+    - **Findings for later tasks.**
+      - Tasks 7, 14, 15, 16 (new adapters): use `renderPieces` and `deliverFiles`; add a dialect in `render.ts` instead of a local escape. Accept `format` and `sendFiles` like the other four.
+      - Task 5: approval prompts are notices and stay plain, so card text needs its own escaping. `actionsBlock` is now in `slack-wire.ts`.
+      - Task 6: file uploads call the same `api` object as messages, so a per-team token there covers both. The install scopes need `files:write` when `sendFiles` is on.
+      - `slack.ts` (595 lines) and `signal.ts` (583) are again near the 600-line split point.
+    - **Baseline diff** (`arnilo__prism-hosts.txt`, `./channels*` keys only): added `ChannelReplyFile`, `ChannelTextFormat`; compatible: `ChannelLimits`, `ChannelReply`, `ChannelReplyRecord`, `ChannelRuntimeOptions`, `ChannelSendResult`, and the Slack, Telegram, Discord and Signal adapter and connect options; changed: `ChannelDiagnostics` (`renderFallbacks`) and `ResolvedChannelLimits` (`maxOutboundFileBytes`, `maxOutboundFiles`), required fields on types the library produces; removed: none. The changelog names the two changed types.
+    - **Retired names:** none retired. The sweep fails on two README lines from earlier work (`channels/README.md` `operationId`, `tools/work/README.md` `closeWorkerPool`).
+    - **Checks.** Channels, host-builder and kit suites: 411 pass, 3 skip, 1 fail under parallel load (`prism_api` 50 ms timing), which passes alone. Channel Postgres suite on PostgreSQL 18: 2 pass. Hosts typecheck clean. Slack, Discord and messaging examples run. No live platform was called: request shapes were checked against each platform's docs and signal-cli's source.
+    - **Red in the tree, not from this task:** the `docs.test.ts` examples emit and `examples-execution.test.mjs` (type errors in other examples and `opa.ts`; a missing `demos` marker), the limits inventory (rows from plan 263's file splits and other packages), the budget gate (tarball, exports, non-null, sync calls, complexity in other directories; channels is at its recorded 10), import order in four older channel test files. The hosts export budget was already far over (1,351 vs 1,103); this task adds to it.
 
-- [ ] Task 3: Shared thread sessions
+- [x] Task 3: Shared thread sessions
   - Acceptance Criteria:
+    - **Re-cut by Task 1 (2026-12-22). Where it differs from the text below, this wins.**
+      - Task 3 assumed the route key is the only place the actor appears. It is also in the durable binding key (`runtime-core.ts:255`), the derived session id (`:278`), the lease key (`:487`) and the binding input (`:242`). Task 3 changes to: one `routeActorOf(event, mode)` returns the actor, or a fixed shared marker that no platform id can equal, and all five use it. `notify` looks a shared thread up by the same marker.
+      - Task 3 assumed the scope only names the session. `turn.ownership` comes from the actor's identity (`runtime-admit.ts:422`) and is checked again before a resume (`runtime-turn.ts:315-316`), so a second actor would be refused. In shared mode the host's scope is the turn's ownership for the binding, run, operation, reply and approval records, while the principal stays the actor's. The scope must not carry one actor's `userId`; the README says so.
+      - `ensureLease`'s key leaves out `threadId`, so two threads of one actor share a lease today. Fix it here, with a test (`threads_of_one_actor_hold_separate_leases`).
+      - `ChannelConfigError` does not exist. Add `ChannelSharedOwnershipRequiredError` (code `ERR_PRISM_CHANNEL_SHARED_OWNERSHIP`) beside the errors in `secret-ref.ts`.
+      - Follow-ups: adapters cannot see bindings, so they mark such an event `followUp: true` and the runtime admits it only when that thread already has a binding; otherwise it is ignored silently. This is the rule in `plans/backlog.md:1810`; close that entry.
+      - Slack parses only `app_mention` and DMs (`slack-wire.ts:127`). Follow-ups need the `message.channels` / `message.groups` events and history scopes, and must skip messages that mention the bot, because Slack sends those twice under different event ids. That needs the bot user id (`auth.test` at connect).
+      - Discord already requests message content (`discord-gateway.ts:23`) and drops unmentioned guild messages at `discord-wire.ts:79`. A Discord thread is its own channel and the adapter never sets `threadId`, so the adapter must learn that a channel is a thread before shared mode applies to it.
+      - Each `connect*` lists runtime options by hand. Move the shared ones into one `ChannelConnectOptions` base first; Tasks 2, 4 and 5 add options the same way.
     - Functional:
       - Runtime option `threadSessions: "per_actor" | "shared"` (default `"per_actor"`, today's behavior).
       - With `"shared"`, an event with a `threadId` maps to a route keyed by `(connectionId, externalConversationId, threadId)` instead of `actorKey` (`runtime-core.ts:41, 205-225`). Events without a thread stay per actor.
       - Every actor is still authorized per event (`authorize`); an actor the host denies gets no turn and does not see the shared session.
-      - The shared session's ownership comes from a required host function `sharedOwnership(input: { connectionId, externalConversationId, threadId, identity })` → `OwnershipScope`. Without it, `"shared"` fails construction with `ChannelConfigError` code `ERR_PRISM_CHANNEL_SHARED_OWNERSHIP`. The returned scope must be a narrowing of every participating actor's scope the host accepts; the runtime does not infer it.
+      - The shared session's ownership comes from a required host function `sharedOwnership(input: { connectionId, externalConversationId, threadId, identity })` → `OwnershipScope`. Without it, `"shared"` fails construction with `ChannelSharedOwnershipRequiredError`, code `ERR_PRISM_CHANNEL_SHARED_OWNERSHIP`. The host chooses the scope and the runtime does not infer it, but it checks that the scope covers the sender (same tenant; same account and user when the scope names them) and refuses the event otherwise.
       - Turns for one shared session run one at a time through the route queue; a second actor's message while a turn runs is queued (bounded by `maxPendingPerBinding`), never started concurrently. This removes the race of `hosts-channels-evals CH-2` (two users mapped to one session through `resolveBinding`).
       - Each user message is prefixed for the model with a bounded speaker label from the host (`speakerLabel(identity)`, default the principal id), so the agent can tell speakers apart.
       - **Follow-ups.** With `followUps: "thread"` (default off), a message in a thread where the bot has already replied is admitted without a mention. Slack, Discord and Teams adapters read this; Telegram forum topics already admit every message.
@@ -181,10 +265,12 @@ Cost knobs:
       });
       ```
     - Files to Create/Edit:
-      - `packages/hosts/channels/src/{runtime-core,runtime-turn,runtime-admit,types,runtime-types,limits}.ts`, `slack.ts`, `discord.ts` (follow-up admission)
+      - `packages/hosts/channels/src/{shared-thread,connect-options,discord-threads}.ts`: new
+      - `packages/hosts/channels/src/{runtime,runtime-core,runtime-turn,runtime-admit,runtime-types,types,secret-ref,index}.ts`, `{slack,slack-wire,discord,discord-wire,signal}.ts`, `telegram/connect.ts`
       - `packages/hosts/channels/src/__tests__/shared-thread.test.ts`: new
       - `scripts/compat-baseline/arnilo__prism-hosts.txt`, `packages/hosts/host-builder/data/api.json`, `errors.json`
-      - `packages/hosts/channels/README.md`, `CHANGELOG.md`
+      - `scripts/limits-inventory.json`, `docs/limits.md` (three new constants)
+      - `packages/hosts/channels/README.md`, `docs/host-security.md`, `CHANGELOG.md`, `packages/hosts/CHANGELOG.md`
     - References:
       - REPORT §7.1 "Channels" row (shared thread sessions); hosts-channels-evals feature bullet "Shared thread sessions with per-session serialisation and a mention-free follow-up rule"; hosts-channels-evals CH-2 (the race this replaces)
   - Test Cases to Write:
@@ -198,12 +284,42 @@ Cost knobs:
     - Public API or behavior impacted: yes — new runtime options and an error code
     - Docs pages to create/edit:
       - `packages/hosts/channels/README.md`: "Shared threads" (scope choice, speaker labels, follow-ups)
+      - `docs/host-security.md`: shared channel threads
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - **Notes (executed 2026-12-22).** On `wip/0.17.0`, uncommitted.
+    - **What changed.**
+      - `shared-thread.ts` holds the one rule: `routeActorOf`, `routeKeyOf`, `ownershipFor`, `speakerText`. The route, binding, session id, lease, binding input and `notify` read it. The marker is `SHARED_THREAD_ACTOR` (`"*shared*"`), exported because `resolveBinding` and a `notify` authorization see it; an inbound event that claims it is `malformed`.
+      - The in-memory route key of a shared thread also carries the scope. Without that, a `sharedOwnership` that follows the sender's tenant (the API example does) would run a second tenant's turn on the first tenant's route and session.
+      - `connect-options.ts` holds `ChannelConnectOptions` and `sharedRuntimeOptions`; all four `connect*` use them. `followUps` is on Slack and Discord only.
+      - Follow-ups: adapters set `ChannelInboundEvent.followUp`; the runtime answers `unsupported: unbound_thread` (new reason) when the thread has no conversation. The check creates no route and no journal record.
+      - Slack: `connectSlack` calls `auth.test` only with `followUps`, and fails if it fails. Discord: `discord-threads.ts` reads a channel's type once (`GET /channels/<id>`), only for shared mode or a follow-up; a thread's channel id becomes `threadId` in shared mode only, so per-actor bindings keep their key.
+    - **Defect found and fixed, in every mode.** A message already queued when a turn suspended ran at once. It replaced the suspended run on the route, so the approval click was then `rejected` (reproduced on the tree before this task). A shared thread would hit this all the time. The queue now waits while a decision is pending and continues after it, or after `/cancel`. `drain()` does not wait for held turns.
+    - **Behavior to know.** A shared scope without `userId` means `listUnresolved`, `reconcile` and `prune` need a service identity without `userId`. `/cancel` also drops other senders' queued messages.
+    - **Findings for later tasks.**
+      - Tasks 4 and 5: add their connect options to `ChannelConnectOptions` and `sharedRuntimeOptions`, once.
+      - Task 4: an ignored follow-up is `unsupported`, so `onAdmission` gets one record per chatter message when `followUps` is on. Decide whether to skip `unbound_thread`.
+      - Task 5: approval records already use `turn.ownership`, which is the shared scope in a shared thread. Queued turns now wait for the decision, so an approver who never answers holds the whole thread until `/cancel`.
+      - Task 6: `followUpBotUserId` is one value per connection, but the bot user id differs per workspace. Store it with each installation (`oauth.v2.access` returns `bot_user_id`) and resolve it per team.
+      - Task 7: set `threadId` and `followUp` as Slack does, and extend `ChannelConnectOptions`.
+      - `slack.ts` is at 599 lines: Task 6 has to split it.
+    - **Baseline diff** (`arnilo__prism-hosts.txt`, `./channels*` keys only): added `CHANNEL_SHARED_OWNERSHIP_CODE`, `ChannelConnectOptions`, `ChannelSharedOwnershipInput`, `ChannelSharedOwnershipRequiredError`, `ChannelThreadSessions`, `SHARED_THREAD_ACTOR`; compatible: `ChannelInboundEvent`, `ChannelRuntimeOptions`, `SlackAdapterOptions`, `DiscordAdapterOptions`; classed breaking: `ChannelUnsupportedReason` (new member), and by form only the four `*ConnectOptions` (now `extends`), `parseSlackEventCallback` and `parseDiscordMessage` (optional parameters); removed: none. The changelog names them.
+    - **Retired names:** none retired; the sweep has the same two README hits as in Task 2.
+    - **Checks.** Channels suite 269 pass, 2 skip (live); host-builder and kit 164 pass; channel journal suite on SQLite and PostgreSQL 18, 2 pass; hosts typecheck clean; the Slack, Discord, Telegram and messaging examples run. No live platform was called: Slack and Discord request and event shapes were checked against their docs and run on scripted transports.
+    - **Red in the tree, not from this task:** `host-surface-gate` (other hosts' imports, none in channels), the examples emit in `docs.test.ts`, the limits inventory (rows from earlier file splits), the complexity ratchet (other directories; channels stays at its recorded count), import order in four older channel test files.
 
-- [ ] Task 4: Allow-list authorizers and admission audit records
+- [x] Task 4: Allow-list authorizers and admission audit records
   - Acceptance Criteria:
+    - **Re-cut by Task 1 (2026-12-22). Where it differs from the text below, this wins.**
+      - `admit` can refuse before anyone is identified (stopped, malformed, oversized), so `principal` is absent on those records. Wrap `admit` and `notify` once in `runtime.ts`, not each `denial()` call. A duplicate is recorded as `duplicate`.
+      - `createChannelRuntime` cannot resolve a ref: it is synchronous. `connect*` resolves `auditKey` with `resolveChannelSecretRef` (`secret-ref.ts:43`); `createChannelRuntime` takes a `ChannelSecretSource`.
+      - `onAdmission` without `auditKey` and without `auditRawIds: true` fails construction, so ids are never sent raw by accident.
+    - **Changed in execution (2026-12-22). Where it differs from the text below, this wins.**
+      - The event id is hashed too (`eventHash`, not `eventId`): a Slack button's event id ends in the sender's raw user id. `operationId` is added for finding the journal record. Also added: `actorHash` and `threadHash`, since a denied sender has no `principal`.
+      - `action` is absent, like `principal`, when the event was refused before it was authorized.
+      - Roles come from `identityFor` (an optional `roles` on what it returns); there is no `rolesOf`. A call with no list at all throws.
+      - `teams` and `users` cannot be read as usual on `notify`, which has no claims and, for a shared thread, no sender. See the notes.
     - Functional:
       - New export `allowListAuthorizer({ users?, teams?, channels?, roles?, identityFor })` from `@arnilo/prism-hosts/channels` returns a `ChannelRuntimeOptions.authorize` function. A sender passes when every configured list that applies matches (`externalActorId`, `claims.teamId` / Slack `userTeamId` from plan 263 Task 7, `externalConversationId`, host-resolved roles). `identityFor(input)` maps a passing sender to an `AgentIdentity` and grant revision; the helper never invents an identity.
       - Empty lists deny (no "empty means everything"), matching plan 262's empty allow-list rule.
@@ -226,10 +342,11 @@ Cost knobs:
       auditKey: "env:CHANNEL_AUDIT_KEY",
       ```
     - Files to Create/Edit:
-      - `packages/hosts/channels/src/authorizers.ts`: new; `packages/hosts/channels/src/{index,types,runtime-admit,runtime-core}.ts`
+      - `packages/hosts/channels/src/{authorizers,admission-audit}.ts`: new
+      - `packages/hosts/channels/src/{index,types,connect-options,secret-ref,runtime,runtime-core,runtime-types}.ts`; one line each in `slack.ts`, `discord.ts`, `signal.ts`, `telegram/connect.ts`
       - `packages/hosts/channels/src/__tests__/authorizers.test.ts`: new
-      - `scripts/compat-baseline/arnilo__prism-hosts.txt`, `packages/hosts/host-builder/data/api.json`
-      - `packages/hosts/channels/README.md`, `CHANGELOG.md`
+      - `scripts/compat-baseline/arnilo__prism-hosts.txt`, `packages/hosts/host-builder/data/{api,errors}.json`
+      - `packages/hosts/channels/README.md`, `docs/host-security.md`, `CHANGELOG.md`, `packages/hosts/CHANGELOG.md`
     - References:
       - hosts-channels-evals feature bullet "Allow-list/authorizer helpers (by user, team, channel, role) and audit records of admissions and denials"
   - Test Cases to Write:
@@ -242,12 +359,41 @@ Cost knobs:
     - Public API or behavior impacted: yes — new export and options
     - Docs pages to create/edit:
       - `packages/hosts/channels/README.md`: "Authorizing senders" and "Admission audit"
+      - `docs/host-security.md`: channel allow-lists and audit
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - **Notes (executed 2026-12-22).** On `wip/0.17.0`, uncommitted.
+    - **What changed.**
+      - `authorizers.ts`: `allowListAuthorizer` checks `channels`, `users` and `teams` first, calls `identityFor` only for a sender that passed, then checks `roles`. On `notify` the team is read from the Slack actor id (`<userTeamId>:<user>`); for `SHARED_THREAD_ACTOR` only `channels` and `roles` apply.
+      - `admission-audit.ts`: builds and hands over the records. `runtime.ts` wraps `admit` and `notify` once, so `HostUi` answers (`/answer`) are recorded too. `authorizeEvent` notes the action and the principal per event object; the wrapper reads them.
+      - Hashes are plain HMAC-SHA256 of the id under the key, so a host can compute one to look someone up.
+      - The callback is not awaited by the admission but is tracked, so `drain` and `stop` wait for it. A failed key read is retried at the next record; that record is lost and logged.
+      - `sharedRuntimeOptions` is now async and takes the agent, because it resolves `auditKey`.
+      - New error: `ChannelAuditKeyRequiredError`, `ERR_PRISM_CHANNEL_AUDIT_KEY_REQUIRED`.
+    - **Decision on Task 3's question.** Ignored follow-ups (`unbound_thread`) are recorded like any other outcome; the README tells hosts to drop them in `onAdmission` if unwanted.
+    - **Findings for later tasks.**
+      - Task 5: an approver's click is recorded with the approver as `principal` as long as it is authorized through `authorizeEvent` with the same event object.
+      - Task 6: `slack.ts` is still at 599 lines. `teams` lists match the sender's team, not the installing workspace.
+      - Task 7: `allowListAuthorizer` `teams` reads `claims.userTeamId`, then `claims.teamId`. Decide what the Teams adapter puts there (the sender's tenant is the equivalent), and note that `notify` has only the actor id to read it from.
+      - Tasks 7, 14, 15, 16: spread `...(await sharedRuntimeOptions(agent, options))`.
+    - **Baseline diff** (`arnilo__prism-hosts.txt`, `./channels` keys only): added `AllowListAuthorizerOptions`, `AllowListGrant`, `CHANNEL_AUDIT_KEY_REQUIRED_CODE`, `ChannelAdmissionRecord`, `ChannelAuditKeyRequiredError`, `allowListAuthorizer`; compatible: `ChannelConnectOptions`, `ChannelRuntimeOptions`; breaking: none; removed: none.
+    - **Retired names:** none retired; the sweep has the same two README hits as in Tasks 2 and 3.
+    - **Checks.** Channels, host-builder and kit suites: 444 pass, 2 skip (live). Hosts typecheck clean. The Slack, Discord, Telegram and messaging examples run. The PostgreSQL journal suite was not run: no journal code changed. No live platform was called.
+    - **Red in the tree, not from this task** (as in Task 3; none names a file of this task): `host-surface-gate` (other hosts' imports), the examples emit in `docs.test.ts`, the limits inventory (rows from earlier file splits), the retired-name sweep, import order in four older channel test files.
 
-- [ ] Task 5: Approval cards that show the arguments, and designated approvers
+- [x] Task 5: Approval cards that show the arguments, and designated approvers
   - Acceptance Criteria:
+    - **Re-cut by Task 1 (2026-12-22). Where it differs from the text below, this wins.**
+      - **Whose run it is.** Task 5 assumed the resume can pass the approver's principal; the kernel then runs the tool, and the rest of the run, as the approver. Task 5 changes to: resume with the **requester's** principal and ownership. The approver goes in the approval record (`decidedBy`), the "Approved by" notice and Task 4's admission record. `decision.resolved.principal` names the requester (Task 1's owner question). Test `decision_names_the_approver_principal` becomes `approved_run_keeps_the_requester_principal` plus `approval_record_names_the_approver`.
+      - **All pending calls.** A resume needs every pending decision. Task 5 changes to: one card lists every pending call of the round, and Allow / Deny applies to all of them. If the card cannot show all of them in full, it has no Allow control. New test: `two_gated_calls_are_decided_together` (fails today).
+      - **Delegated approvals** have no readable arguments at the root: no Allow control; the card points to the host's other surface. Deny stays.
+      - **Tokens.** One token per approver cannot work: a card is one message, holds at most 8 buttons, and is seen by all. Task 5 changes to: one token pair whose record lists the allowed principals and the origin route (conversation, thread, actor, ownership, alias). The record is stored under a runtime-owned scope, because the approver's own scope would not find it (`runtime-admit.ts:60`). The first valid click wins through the existing compare-and-set. The clicking approver is authorized at click time; the record holds no grant revision for approvers, since none is known when the card is sent.
+      - `handleApproval` takes the route from the record, not from the click (`runtime-admit.ts:82` uses the clicker's), and `resumeSuspended` re-authorizes the requester's original event, so a requester who lost access stops the run.
+      - `destination` must be on the same connection: `adapter.send` refuses another `connectionId`. The option drops `connectionId`.
+      - **Size limit.** `maxTextCodeUnits` is the wrong bound: Slack's is 40,000 but a card section holds 3,000 (`slack.ts:49-51`). Add `ChannelCapabilities.maxCardCodeUnits` (Slack 3,000, Discord 2,000, Telegram 3,500, Signal 2,000), measured after escaping, and never chunk a card.
+      - An expired token re-issues bare buttons (`runtime-turn.ts:240`). It must send the full card again.
+      - Reading the suspension is one extra session read; `hydrateRoute` reads the channel binding, not the session.
     - Functional:
       - **Arguments.** `stageApprovalControls` (`runtime-turn.ts:196-235`) reads the pending call from the session's durable suspension (`pendingSuspensionOf`, plan 262 Task 4) and renders `tool <name>`, the redacted reason, and the redacted arguments as sorted, indented JSON in a code block (Task 2's renderer).
       - When the rendered card would exceed the platform's `maxTextCodeUnits` (`types.ts:39-48`) or the kernel's `ceilings.askPreviewChars` (plan 255 Task 10), the card has no Allow control: it says the arguments are too long to show and that the decision must be made through the host's other surface (`ChannelRuntimeOptions.decisionUrl?(pending)` link when set). The host never approves from a cut-down view.
@@ -272,15 +418,17 @@ Cost knobs:
       - Read the call from the suspension, render it fully or not at all, and bind tokens to host-named approvers.
     - API Notes and Examples:
       ```ts
-      approvers: async ({ pending, requester }) => ({
-        identities: await directory.approversFor(requester.tenantId, pending.scope.toolName),
-        destination: { connectionId: "slack", externalConversationId: "T01:C-approvals" },
+      approvers: async ({ pending, requester }) => ({ // `pending` is a list: one card decides the whole round
+        identities: await directory.approversFor(requester.tenantId, pending.map((call) => call.scope.toolName)),
+        destination: { externalConversationId: "T01:C-approvals" },
       }),
       ```
     - Files to Create/Edit:
-      - `packages/hosts/channels/src/{runtime-turn,runtime-admit,approvals,types,adapter-kit}.ts`, `slack.ts`, `telegram/adapter.ts`, `discord.ts`, `signal.ts`
-      - `packages/hosts/channels/src/__tests__/approval-cards.test.ts`, `designated-approvers.test.ts`: new
+      - `packages/hosts/channels/src/{approval-card,runtime-approvals}.ts`: new
+      - `packages/hosts/channels/src/{runtime-turn,runtime-admit,runtime-reconcile,runtime-types,approvals,types,connect-options,shared-thread,render,index}.ts`, `{slack,slack-wire,discord,signal,signal-wire}.ts`, `telegram/{adapter,connect}.ts`
+      - `packages/hosts/channels/src/__tests__/{approval-cards.test,designated-approvers.test,approval-fixtures}.ts`: new
       - `scripts/compat-baseline/arnilo__prism-hosts.txt`, `packages/hosts/host-builder/data/api.json`
+      - `scripts/limits-inventory.json`, `docs/limits.md` (four new constants), `packages/hosts/CHANGELOG.md`
       - `packages/hosts/channels/README.md`, `docs/host-security.md` (channel approvals paragraph), `CHANGELOG.md`
     - References:
       - REPORT §7.2 "Channels" row (approval cards that show arguments and support designated approvers); hosts-channels-evals feature bullet "Approval cards that show the tool arguments and support designated approvers"
@@ -289,7 +437,8 @@ Cost knobs:
     - `oversized_arguments_offer_no_allow_control`.
     - `designated_approver_can_approve_and_requester_cannot`.
     - `approval_from_the_wrong_destination_is_rejected`.
-    - `decision_names_the_approver_principal` (with plan 254 Task 10).
+    - `approved_run_keeps_the_requester_principal`, `approval_record_names_the_approver` (one test).
+    - `two_gated_calls_are_decided_together`.
     - `without_approvers_the_requester_decides_as_today`.
   - Documentation/Wiki Assessment:
     - Public API or behavior impacted: yes — card content, a new option
@@ -299,15 +448,44 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - **Notes (executed 2026-12-22, finished 2026-12-23).** On `wip/0.17.0`, uncommitted.
+    - **What changed.**
+      - `approval-card.ts` builds the text: every pending call with sorted, indented JSON in a code block, or a card without arguments and without Allow. Invisible and direction-changing characters and runs of three backticks are written as `\uXXXX`.
+      - `runtime-approvals.ts` reads the suspension, asks `approvers`, checks the size and creates the token. `runtime-admit.ts` handles the answer.
+      - One card has one token for both buttons (`outcome: "any"`), so Allow and Deny clicked at once are one compare-and-set. A card without Allow has a token that can only deny.
+      - `ChannelReply.card` marks a card. Slack, Telegram and Signal format it with Task 2's renderer (`renderCard`) without parsing the reason as Markdown; Discord formats the block itself.
+      - Size: `ChannelCapabilities.maxCardCodeUnits` and `cardCodeUnits(text)`; the runtime gets them through the new option `capabilities`, which the `connect*` functions pass. `limits.maxResponseBytes` and `ceilings.askPreviewChars` count too.
+      - Designated answers: the requester is authorized again (action `message`, claims of the first message) before the token is used. A throwing authorizer leaves the card usable; a refusal drops the run and tells the approvers. The resumed run's replies are journaled in the requester's scope under their own operation, so `reconcile` finds them.
+    - **Differences from the text above.** `approvers` and `decisionUrl` get `{ pending: PendingDecision[], requester, route }`, a list, because one card covers the round. Beyond the plan: the requester is told when a card went elsewhere (or may not have arrived), and the approvers' conversation gets "Approved by …" too.
+    - **Defects found.**
+      - Fixed: a round with two or more gated calls could not be approved in chat, because only the first decision was sent.
+      - Not fixed, kernel: `redactSecrets` (`src/redaction.ts`) drops an object key named `__proto__`, and by reading so does the `host.ui` preview's key sort (`src/agent-session/session/assemble.ts`, `sortedKeysReplacer`). A channel card offers no Allow when the redactor lost a field; the kernel preview has no such check. See Further Actions.
+    - **Findings for later tasks.**
+      - Tasks 7, 14, 15, 16: pass `capabilities: adapter.capabilities`, set `maxCardCodeUnits`, and send `reply.card` as one message (`cardParts` in `approval-card.ts` splits it into text and code for an Adaptive Card).
+      - Task 6: an approver destination belongs to the connection; with per-workspace installs its team must be one that is installed. `slack.ts` is at 592 of the 600 lines `adapter-kit.test.ts` allows.
+      - Plan 271: the approval record is the place for its argument digest; `approvalIds` lists what one click decides.
+    - **Baseline diff** (`arnilo__prism-hosts.txt`, `./channels` keys only): added `ChannelApprovalRequest`, `ChannelApproverTarget`; compatible: `ChannelCapabilities`, `ChannelConnectOptions`, `ChannelReply`, `ChannelReplyRecord`, `ChannelRuntimeOptions`; classed breaking: `ChannelApprovalStore` (record `outcome` may be `"any"`; named in the changelog); removed: none.
+    - **Retired names:** none retired; the sweep has two README hits (`channels/README.md` `operationId`, `tools/work/README.md`), neither from this task.
+    - **Checks.** Channels suite 304 pass, 2 skip (live); journal suite 2 pass on SQLite and PostgreSQL 18, and a scratch probe of the unscoped approval record on PostgreSQL 18 passed; host-builder and kit 163 pass, 1 fail (the 50 ms lookup test under machine load; it passes alone); hosts typecheck clean; the docs link and index tests, the Slack and Discord examples, and `host-builder-index --check` pass. No live platform was called. The whole-repo suite and the release gate were not run; they are in the whole-plan verification.
+    - **Red in the tree, not from this task:** the examples typecheck (`src/provider-kit/transport.ts:376`), the budget gates (kernel size, export counts, non-null assertions, complexity in other directories, sync calls), limits-inventory rows from earlier file splits, import order in four older channel test files. The `@arnilo/prism-hosts` export count was over its ceiling before; this task adds two names.
 
-- [ ] Task 6: Per-workspace Slack install
+- [x] Task 6: Per-workspace Slack install
   - Acceptance Criteria:
+    - **Re-cut by Task 1 (2026-12-22). Where it differs from the text below, this wins.**
+      - The options are `token` and `installations`, not `botToken`; `SlackConnectOptions.token` (`slack.ts:489`) becomes optional and exactly one of the two is required.
+      - The per-call token parameter already exists on `SlackApi` (`slack-wire.ts:225`), and `destination()` already returns the team (`:47`). `oauth.v2.access` needs a form body; the client sends JSON only.
+      - The channel redactor is built once from the secrets known at connect (`secret-ref.ts:56`). Tokens resolved later must be added to it before first use; the secret test covers a token loaded after connect.
+      - `CredentialResolver.store` and `delete` are optional (`src/contracts-core/resources.ts:66-70`). `createSlackInstaller` fails construction when the resolver cannot store. It therefore takes the agent, or an explicit `credentials`. Uninstall also deletes the stored token.
+      - Single-use `state` across processes needs a store: take `checkpoints` (as `connect*` does) and fall back to memory, documented as single-process.
+      - `parsePayload` (`slack-wire.ts:213`) ignores `app_uninstalled` and `tokens_revoked`: handle them before the event parser. Add `unknown_installation` to `ChannelDenialReason` (`types.ts:13`).
+      - Enterprise Grid org-wide installs return no team. Refuse them with a fixed page and say so in the README.
+      - The installer goes in `slack-install.ts`; `slack.ts` has about 20 lines left before 600.
     - Functional:
       - New export `createSlackInstaller({ clientId, clientSecret, redirectUrl, scopes, stateSecret, installations })` from `@arnilo/prism-hosts/channels/slack` returns a request handler for `GET /slack/install` (redirect to `https://slack.com/oauth/v2/authorize` with a signed, expiring `state`) and `GET /slack/oauth_redirect` (verifies `state`, calls `oauth.v2.access`, stores the result).
       - `SlackInstallationStore` (host-implemented; a memory implementation for tests) has `save({ teamId, enterpriseId?, botUserId, botTokenRef, installedBy, scopes })`, `find(teamId)`, `delete(teamId)`. The installer writes the bot token through the agent's credentials slot (`credentials.store`, with plan 254's principal naming) and saves only the ref.
       - `connectSlack({ installations })` resolves the bot token per team: outbound calls take the team from the destination (`slack.ts:182-186`) and resolve `find(teamId).botTokenRef`, cached for `installationCacheMs` (default 300,000). An event from a team with no installation is denied `unknown_installation` and acknowledged.
       - `app_uninstalled` and `tokens_revoked` events delete the installation and evict the cache.
-      - `botToken` and `installations` are mutually exclusive; giving both fails construction.
+      - `token` and `installations` are mutually exclusive; giving both fails construction.
     - Performance: One store read per team per cache window.
     - Code Quality: The adapter's `api.call(method, body, signal, token)` (`slack.ts:346-360`) takes the per-team token; no second HTTP client.
     - Security: `clientSecret` and `stateSecret` are refs only (literal → `ChannelTokenLiteralError`); `state` is HMAC-SHA256 with a 10-minute expiry and single use; tokens never appear in the store record, events, errors or logs (secret test). The redirect handler accepts only `GET` with `code` and `state` and answers fixed text.
@@ -324,12 +502,13 @@ Cost knobs:
       ```ts
       const installer = createSlackInstaller({ clientId: "env:SLACK_CLIENT_ID", clientSecret: "env:SLACK_CLIENT_SECRET",
         redirectUrl: "https://bot.example.com/slack/oauth_redirect", scopes: ["chat:write", "app_mentions:read"],
-        stateSecret: "env:SLACK_STATE_KEY", installations });
-      const slack = await connectSlack(agent, { signingSecret: "env:SLACK_SIGNING", installations, authorize });
+        stateSecret: "env:SLACK_STATE_KEY", installations, credentials, checkpoints }); // `agent` instead of `credentials` when its slot can store
+      const slack = await connectSlack(agent, { signingSecret: "env:SLACK_SIGNING", installations, credentials, authorize });
       ```
     - Files to Create/Edit:
-      - `packages/hosts/channels/src/slack-install.ts`: new; `packages/hosts/channels/src/{slack,types}.ts`
-      - `packages/hosts/channels/src/__tests__/slack-install.test.ts`: new (fake Slack API)
+      - `packages/hosts/channels/src/{slack-install,slack-installations,slack-options}.ts`: new
+      - `packages/hosts/channels/src/{slack,slack-wire,secret-ref,adapter-kit,runtime,types}.ts`
+      - `packages/hosts/channels/src/__tests__/slack-install.test.ts`: new (fake Slack API); `postgres.integration.test.ts` (single-use state on durable stores)
       - `scripts/compat-baseline/arnilo__prism-hosts.txt`, `packages/hosts/host-builder/data/api.json`, `errors.json`
       - `scripts/limits-inventory.json`, `docs/limits.md` (`installationCacheMs`)
       - `packages/hosts/channels/README.md`, `docs/host-security.md` (OAuth state), `CHANGELOG.md`
@@ -341,7 +520,7 @@ Cost knobs:
     - `event_from_uninstalled_team_is_denied_and_acknowledged`.
     - `app_uninstalled_deletes_the_installation`.
     - `bot_token_never_appears_in_records_events_or_errors`.
-    - `bot_token_and_installations_together_fail_construction`.
+    - `token_and_installations_together_fail_construction`.
   - Documentation/Wiki Assessment:
     - Public API or behavior impacted: yes — new export and options
     - Docs pages to create/edit:
@@ -351,9 +530,34 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - **Notes (executed 2026-12-23).** On `wip/0.17.0`, uncommitted.
+    - **What changed.**
+      - `slack-install.ts`: `createSlackInstaller` returns `{ handleRequest }` for the install link and the redirect path. It checks and uses up `state` before it calls Slack, and writes the token before the record. `onFailure(failure, slackError?)` gives the host a fixed code.
+      - `slack-installations.ts`: the store contract, the memory store, and the per-team lookup (one store read and one token read per team and cache window; misses and failures are not cached).
+      - `slack-options.ts`: `SlackConnectOptions` and `SlackSocket` moved out of `slack.ts` (now 589 lines), which re-exports them.
+      - The adapter's `botToken` takes the team id, so messages, previews and file uploads all use the token of their own team. `SlackAdapterOptions.parse` lets `connectSlack` handle uninstall events and per-team follow-ups for HTTP, Socket Mode and `handleVerified`.
+      - `ChannelAdmitOptions.refuse` denies an event through the runtime, so `unknown_installation` is counted and audited.
+    - **Differences from the text above.**
+      - The record has `installedAt`: Slack does not order its events, and a late uninstall event must not delete a reinstall.
+      - The token ref is `keyring:slack-bot-<appId>-<teamId>`, written and read as the principal `service` / `prism-slack-installer`. The app id keeps two apps on one keyring apart.
+      - `connectSlack` also takes `credentials`, because a slot claimed by a package (the keyring package) is not reachable from a host library.
+      - `tokens_revoked` ends an installation only when it lists a bot token. Apps with token rotation are refused, because nothing here refreshes their tokens.
+    - **Defect found while testing.** The token was first read at the first send, after the reply had been redacted and journaled, so a reply containing the token was stored in clear. The token is now read when the event is admitted. If it cannot be read, the event is not acknowledged and Slack sends it again.
+    - **Findings for later tasks.**
+      - Tasks 7, 14, 15, 16: a secret that is resolved after connect must be added to the redactor's list before the run starts, not before the send. The redactor reads the array on every call.
+      - `adapter-kit.ts` is at 593 of its 600 lines; Task 7 needs a split if it adds anything there.
+    - **Baseline diff** (`arnilo__prism-hosts.txt`). Added in `./channels/slack`: `createSlackInstaller`, `createMemorySlackInstallationStore`, `SlackInstaller`, `SlackInstallerOptions`, `SlackInstallFailure`, `SlackInstallation`, `SlackInstallationStore`. Compatible: `ChannelAdmitOptions`. Classed breaking by form: `ChannelDenialReason` (one more value), `SlackConnectOptions` (`token` optional, new options), `SlackAdapterOptions` (`botToken` receives the team id; a function without parameters still fits), `resolveChannelSecretRef` (optional third parameter). Removed: none.
+    - **Retired names:** none retired; the sweep has the same two README hits as after Task 5.
+    - **Checks.** Channels suite 320 pass, 2 skip (live); the journal suite with the new state check 2 pass on SQLite and PostgreSQL 18; host-builder and kit 164 pass; hosts typecheck clean; `host-builder-index --check` fresh; the Slack example runs. No live Slack workspace was called. The baseline was written with `runGates` for this package only, because `release.mjs gate` stops at the missing release evidence. The whole-repo suite and the release gate were not run; they are in the whole-plan verification.
+    - **Red in the tree, not from this task:** `version-literal-gate.test.mjs` (`apps/prism-agent/src/scenarios/enterprise-profile.ts`), 134 limits-inventory findings from earlier file splits (this task's six rows are in), import order in four older channel test files.
 
-- [ ] Task 7: Microsoft Teams adapter (`@arnilo/prism-hosts/channels/teams`)
+- [x] Task 7: Microsoft Teams adapter (`@arnilo/prism-hosts/channels/teams`)
   - Acceptance Criteria:
+    - **Re-cut by Task 1 (2026-12-22). Where it differs from the text below, this wins.**
+      - The handle has `handleRequest(request)` for network input and `handleVerified(update)` for host-verified input; there is no `handle`.
+      - Ids are capped at 256 bytes, and Teams conversation ids can exceed that with the tenant prefix. Over the cap, use `<tenantId>:sha256:<hex>` as the external id and keep the real id only in the reply address.
+      - Outbound state is new: `serviceUrl` and the real conversation id must survive a restart for `notify` and `reconcile`. Store them through the runtime's checkpoints; without checkpoints, `notify` after a restart returns `rejected`.
+      - Take `lifecycle` and `onStateChange`, and set `maxCardCodeUnits`. Export only from `./channels/teams` (Task 1 (c)).
     - Functional:
       - New subpath `./channels/teams` → `packages/hosts/channels/src/teams/index.ts` exporting `createTeamsAdapter`, `connectTeams`, `parseTeamsActivity`, and their option types. It implements `ChannelAdapter` (`types.ts:375-381`) with `capabilities: { acknowledgement: "deadline", controls: "callback", maxTextCodeUnits: 28_000 }`.
       - **Inbound.** `handleRequest(request)` accepts `POST` Bot Framework activities. It verifies the `Authorization: Bearer` JWT before parsing the body as authority: RS256 signature against the Bot Framework OpenID metadata keys (`https://login.botframework.com/v1/.well-known/openidconfiguration` → `jwks_uri`, cached 24 h, fetched through `pinnedFetch`), issuer `https://api.botframework.com`, audience the bot's app id, `exp`/`nbf` with 5 min skew, key endorsement containing `msteams`, and the `serviceurl` claim equal to the activity's `serviceUrl`. Any failure answers 401 and admits nothing.
@@ -379,16 +583,16 @@ Cost knobs:
       ```ts
       import { connectTeams } from "@arnilo/prism-hosts/channels/teams";
       const teams = await connectTeams(agent, { appId: "env:TEAMS_APP_ID", appPassword: "env:TEAMS_APP_PASSWORD", tenantId: "env:TEAMS_TENANT", authorize });
-      Bun.serve({ fetch: (request) => teams.handle(request) as Promise<Response> });
+      Bun.serve({ fetch: (request) => teams.handleRequest(request) });
       ```
     - Files to Create/Edit:
-      - `packages/hosts/channels/src/teams/{index,adapter,auth,cards,connect}.ts`: new
+      - `packages/hosts/channels/src/teams/{index,activity,adapter,addresses,auth,cards,connect}.ts`: new
       - `packages/hosts/channels/src/render.ts` (`teams` renderer)
-      - `packages/hosts/channels/src/__tests__/teams.test.ts`, `teams-auth.test.ts`: new (fake JWKS, fake connector)
+      - `packages/hosts/channels/src/__tests__/teams.test.ts`, `teams-auth.test.ts`, `teams-fixtures.ts`: new (fake JWKS, fake connector); `adapter-kit.test.ts`, `render.test.ts`
       - `packages/hosts/package.json` (`exports["./channels/teams"]`; `files` already ships `channels/src`), `scripts/bundles.json` (a `./channels/teams` row, `dir: "channels"`, `kind: "library"`)
-      - `scripts/bundles-packed.test.mjs`, `scripts/hosts-bundle.test.mjs` (subpath list, if they enumerate subpaths; tentative — Task 1 (g) names the exact files)
+      - `src/__tests__/packaging.test.ts` (subpath list, adapter isolation), `src/__tests__/docs.test.ts` (demo list), `scripts/e2e-coverage.test.mjs` (total); `scripts/limits-inventory.json`, `docs/limits.md`
       - `scripts/compat-baseline/arnilo__prism-hosts.txt` (`--update-baseline`, additive), `packages/hosts/host-builder/data/api.json`, `errors.json`
-      - `examples/channels-teams.ts`: new (fake connector, mock provider); `examples/README.md`, `scripts/e2e-coverage.json`
+      - `examples/channel-teams.ts`: new (fake connector, mock provider); `examples/README.md`, `scripts/e2e-coverage.json`
       - `packages/hosts/channels/README.md` (a Teams section; the channels README is the subpath family's page), `docs/index.md` (the channels entry names Teams), `docs/host-security.md`, `CHANGELOG.md`
     - References:
       - REPORT §7.2 "Channels" row (Microsoft Teams); hosts-channels-evals feature bullet "New adapters: Microsoft Teams, …"
@@ -409,9 +613,44 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: yes — the channels entry's scope sentence names Teams
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - **Notes (executed 2026-12-23).** On `wip/0.17.0`, uncommitted. Teams behavior was read from Microsoft Learn on 2026-12-23 (Bot Connector authentication and send/receive; Teams card actions, conversations, message formatting, rate limits; Adaptive Cards `TextRun`).
+    - **What changed.**
+      - `teams/auth.ts`: the inbound JWT check and the bot's access token. `teams/activity.ts`: activities to events. `teams/addresses.ts`: each conversation's `serviceUrl` and real id, in memory and in `checkpoints`. `teams/cards.ts`: Adaptive Cards. `teams/adapter.ts` and `teams/connect.ts`: the HTTP entry, sends and `connectTeams`.
+      - `render.ts` has a `teams` dialect. Nothing was added to `adapter-kit.ts`.
+      - `ChannelAuthorizeRequiredError` also accepts `"connectTeams"`.
+    - **Differences from the text above.**
+      - A click on `Action.Submit` arrives as a `message` activity with `value`, not as an `invoke`, so that is what is parsed. An `invoke` answers 501.
+      - The conversation id is stored without its `;messageid=` part, which is the `threadId`. With it, every thread would be its own conversation and a channel allow-list could not work.
+      - The event id is the activity id plus a digest of the conversation: Teams message ids are timestamps and can repeat across conversations.
+      - Replies use `textFormat: "extendedmarkdown"`, the only documented mode with fenced code. Characters that could form markup, HTML, an image or math are sent as character references. Notices use `plain`.
+      - Card text uses `TextRun`, because a `TextBlock` reads Markdown and would change how the arguments look to the approver.
+      - Retried statuses are 412, 429, 502, 503 and 504 (Microsoft's list plus 503), not every 5xx: a 500 can mean the message landed, so it settles `delivery_unknown`.
+      - The address is written after the first accepted event, so a denied sender writes nothing. It has its own checkpoint namespace, which the retention sweep does not delete.
+      - Microsoft's pages name no field for the sender's home tenant, so there is no `userTeamId` claim (the question Task 4 left open) and `allowListAuthorizer({ teams })` denies everyone on Teams.
+      - An activity of another tenant answers 403.
+      - Added: `followUps: "thread"`, as on Slack and Discord. With `sendFiles`, PNG, JPEG and GIF go out as data URLs; any other file counts as failed, because it needs a consent card.
+      - The example is `examples/channel-teams.ts`, named like the Slack and Discord ones.
+    - **Not proven here.** No live Teams tenant was called. To check on the first live run: how the clients draw `extendedmarkdown` character references and `RichTextBlock` lines, whether a pictured data URL is accepted, and whether Teams delivers again after a 503.
+    - **Findings for later tasks.**
+      - Tasks 14–16: `createTeamsVerifier` in `teams/auth.ts` is close to what Google Chat needs (RS256, cached keys, bounded reloads); move it to a shared file then, not before.
+      - Task 14 also has a per-conversation address if it replies outside a fixed host; reuse `teams/addresses.ts`.
+      - The e2e surface total is 96: plan 269's `./reducer` was not counted before.
+    - **Baseline diff** (`arnilo__prism-hosts.txt`). Added in `./channels/teams`: `connectTeams`, `createTeamsAdapter`, `parseTeamsActivity`, `TeamsAdapter`, `TeamsAdapterOptions`, `TeamsConnectOptions`, `TeamsParseOptions`, and the re-exported `ChannelConnectionHandle` and `ChannelSecretSource`. Changed: the constructor of `ChannelAuthorizeRequiredError` accepts one more value. Removed: none.
+    - **Retired names:** none retired; the sweep has the same two README hits as after Task 5.
+    - **Checks.** Channels suite 348 pass, 2 skip (live); host-builder and kit 164 pass; hosts typecheck clean; `packaging.test.ts` passes; `host-builder-index --check` fresh; the Teams example runs; the address store was also run once on SQLite. The limits inventory has no Teams finding (16 rows added). The whole-repo suite and the release gate were not run; they are in the whole-plan verification.
+    - **Red in the tree, not from this task** (no Teams file is named in any of them): `examples_demos_run_to_completion_and_emit_no_secret` stops at type errors in older examples and packages (`fetch` without `preconnect`, `store-sqlite/src/driver.ts`), so its new Teams assertions have not run there; `host-surface-gate.test.ts`; `e2e-coverage.test.mjs` (`./kit` has no row, one missing coding suite); `budget-gate.test.mjs` (5 budgets; the hosts export count is 1,459 against 1,103, of which this task adds 9); 134 limits-inventory findings.
 
-- [ ] Task 8: OpenAPI 3.0.x documents and `securitySchemes`
+- [x] Task 8: OpenAPI 3.0.x documents and `securitySchemes`
   - Acceptance Criteria:
+    - **Re-cut by Task 1 (2026-12-22). Where it differs from the text below, this wins.**
+      - Current references: version gate `compile.ts` in `compileOpenApiDocument` (`startsWith("3.1")`, which also accepts `3.10`; match exactly), `resolveSchema(value, resolver, depth)` with per-operation byte, depth and ref counters (plan 265).
+      - Task 8 assumed schemas are normalized before `resolveSchema`. `$ref`s are resolved from the document during that call, so a pre-pass on one operation's schema misses its targets. Normalize the whole document once, right after `parseDocument`, on a copy.
+      - In 3.0, siblings of `$ref` are ignored, and `resolveSchema` already drops them. `nullable` with `enum` must also add `null` to the enum.
+      - Cookie credentials: the resolver returns only `headers` and `query` (`types.ts:11-20`) and cookie **parameters** are refused. Send an `apiKey` in `cookie` as a `Cookie` header, percent-encoded; no new resolver field.
+      - A credential header overwrites by exact name (`execute.ts:162`), so `authorization` and `Authorization` could both be sent. Compare names case-insensitively.
+      - `security` needs `baseUrl`, as `headers` does (`index.ts`): otherwise the document would choose where the secret goes.
+      - `ERR_PRISM_OPENAPI_CREDENTIALS` is a new code in `errors.ts`.
+      - An unsatisfied operation fails **before** any request. An empty requirement `{}` among the alternatives means anonymous is allowed.
     - Functional:
       - `compileOpenApiDocument` (`packages/tools/openapi/src/compile.ts:332-344`) accepts `openapi` `3.0.0`–`3.0.4` and `3.1.x`; anything else fails `ERR_PRISM_OPENAPI_DOCUMENT_BOUNDS` with the version in the message.
       - For 3.0 documents, schemas are normalized to JSON Schema 2020-12 before `resolveSchema`: `nullable: true` → `type: [T, "null"]` (or `anyOf` with `{ type: "null" }` when no `type`); boolean `exclusiveMinimum`/`exclusiveMaximum` → numeric forms; `example` dropped from validation; `x-*` keys dropped. 3.0's `requestBody`/`parameters` shapes are the same as 3.1 and need no change. The normalization is a separate pure function with a table test.
@@ -460,8 +699,35 @@ Cost knobs:
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 9: OpenAI-compatible host library: `@arnilo/prism-hosts/openai` with Chat Completions and models
+  - **Notes (executed 2026-12-23).** On `wip/0.17.0`, uncommitted.
+    - **What changed.**
+      - `normalize-3-0.ts` (new): a copy of a 3.0 document with 2020-12 schemas. It starts from the parameter and request-body schemas under `paths` and follows every internal `$ref`, each schema once; the rest of the document is not touched. The walk is iterative, so `maxSchemaDepth` still decides on deep schemas.
+      - `security.ts` (new): reads the effective requirements at compile time, and holds the package's per-request resolver (it replaces `createHeaderResolver` in `index.ts`).
+      - `schema-keywords.ts` (new): the keyword sets and `resolvePointer`, moved out of `compile.ts` because both files use them.
+      - `compile.ts` picks the version in one function, `toSupportedDialect`; `resolveSchema` is unchanged. `execute.ts` replaces a same-named header in any case, and passes the requirements to the resolver and the policy check.
+    - **Decisions the text above did not settle.**
+      - A raw header counts as satisfying a scheme that uses that header. A spec with `headers` and no `security` is not checked at all: otherwise every existing host that sets raw headers for a document with `securitySchemes` would stop working. `headers: {}` is therefore the way to turn the check off, for example behind a gateway that adds the credential.
+      - A spec with neither field is checked, as the criteria ask, so its calls to a protected operation now fail before the request (behavior-changing, in the changelog).
+      - With `{}` among the alternatives, a configured alternative is preferred to the anonymous one, wherever it is listed.
+      - A scheme that cannot be sent (`digest`, `mutualTLS`, undeclared, an invalid header name) never satisfies a requirement; it does not fail the compile. A malformed `security` list fails its operation.
+      - The kernel redacts only the resolved value. The package also redacts what it derives: base64, percent-encoded forms, and the password of a basic secret (the user name when the password is short, as with an API key sent as the user).
+      - A `security` name the document does not declare writes a `warn` note.
+    - **Not covered.** A `$ref` in place of a parameter or request body still fails its operation, in 3.1 as before; it is common in 3.0 documents (see Further Actions). In a 3.0 document, a `$ref` that points inside a `nullable` schema without `type` no longer resolves, because that schema is wrapped in `anyOf`; its operation is skipped with a note.
+    - **Baseline diff** (`arnilo__prism-tools.txt`, `./openapi`). Added: `OpenApiSecurityScheme`. Changed: `OpenApiCredentialInput` (`security`), `OpenApiToolErrorCode` (`ERR_PRISM_OPENAPI_CREDENTIALS`), `ToolsOpenapiSpecConfig` (`security?`). Removed: none.
+    - **Retired names:** none retired; the sweep has the same two README hits as before.
+    - **Checks.** OpenAPI suite 92 pass, 4 skip (live); the leak test fails when the package's own redactor is removed; `packages/tools` typecheck and biome clean; package conformance passes with the 3.0 fixture; host-builder 102 pass; `identity-policy-conformance` passes; `host-builder-index --check` fresh; no limits finding for this package (2 rows added). No live API was called. The whole-repo suite and the release gate were not run; they are in the whole-plan verification.
+    - **Red in the tree, not from this task:** `examples_demos_run_to_completion_and_emit_no_secret` (older type errors, none names OpenAPI); 134 limits-inventory findings, as after Task 7; `package-map.test.mjs`, because `docs/_evidence/package-map.md` has had stale export counts since 2026-12-21 for the kernel, extensions, hosts, knowledge and tools. Regenerate it once in the whole-plan verification.
+
+- [x] Task 9: OpenAI-compatible host library: `@arnilo/prism-hosts/openai` with Chat Completions and models
   - Acceptance Criteria:
+    - **Re-cut by Task 1 (2026-12-22). Where it differs from the text below, this wins.**
+      - Roles are confirmed (Task 1 (d)), with three rules the host must enforce: the last message must be `user`; `tool` is refused; `system` / `developer` text with `allowClientSystem` is rewritten into a `user` message, because the kernel would forward a `system` message as a real system prompt.
+      - `response_format: json_schema` is accepted and mapped to `providerOptions.structuredOutput`. `json_object` is refused.
+      - Task 9 assumed `max_tokens` can narrow `RunLimits.maxOutputTokens`. That limit counts the whole run, tool rounds included, and is never sent to the provider. Set it as the run budget, report `finish_reason: "length"` when it or the provider's own limit ends the run, and document the difference.
+      - `temperature` and `top_p` have no typed kernel field; they go through `providerOptions.extra`, whose names depend on the provider. Keep `allowSamplingParams` off by default and say so.
+      - Task 9 assumed an `ephemeralStore` option. Sessions always use the agent's store. Task 9 changes to: close, then `agent.sessions.delete(id)` in `finally`. A store without `deleteSession` fails at construction unless the host sets `keepSessions: true`. A crash can leave a session behind; the README says so.
+      - Take `lifecycle` (health probes, 503 while draining) and use the principal-derived ownership default of `a2a/serve.ts` when `authorize` returns none.
+      - Loopback binding is the host's choice in `Bun.serve`: the handler can only gate `Host`. Default the gate to loopback names and require `allowedHosts` otherwise.
     - Functional:
       - New subpath `./openai` → `packages/hosts/openai/src/index.ts`, `kind: "library"`. `createOpenAIHandler(agent, options)` returns `(request: Request) => Promise<Response>` plus `close()`.
       - `options.authorize({ request, signal })` → `{ principal, ownership? } | false` is **required**; construction without it throws `OpenAIHostConfigError` (`ERR_PRISM_OPENAI_AUTHORIZE_REQUIRED`). Host/Origin gating and body limits use plan 262's `hostOriginGate` and `readBoundedBody`; errors use `hostErrorBody` in the OpenAI error shape `{ error: { message, type, code } }`.
@@ -496,8 +762,8 @@ Cost knobs:
       // curl -H "Authorization: Bearer $KEY" localhost:8080/v1/chat/completions -d '{"model":"prism","messages":[{"role":"user","content":"hi"}]}'
       ```
     - Files to Create/Edit:
-      - `packages/hosts/openai/src/{index,handler,chat,models,wire,errors,limits}.ts`, `packages/hosts/openai/README.md`, `LICENSE`, `bunfig.toml`: new
-      - `packages/hosts/openai/src/__tests__/{chat,stream,auth,roles}.test.ts`: new (mock provider)
+      - `packages/hosts/openai/src/{index,handler,chat,request-run,models,wire,errors,limits}.ts`, `packages/hosts/openai/README.md`, `LICENSE`, `bunfig.toml`: new
+      - `packages/hosts/openai/src/__tests__/{chat,stream,auth,roles}.test.ts`, `fixtures.ts`: new (mock provider)
       - `scripts/bundles.json` (`./openai` row), `packages/hosts/package.json` (`exports`, `files`: `openai/src`, `!openai/src/**/__tests__`, `openai/README.md`; the `test` script's directory list), `packages/hosts/README.md`, `packages/hosts/tsconfig.json` (if it lists subpaths; tentative)
       - `scripts/bundles-packed.test.mjs`, `scripts/hosts-bundle.test.mjs` (tentative, per Task 1 (g))
       - `scripts/compat-baseline/arnilo__prism-hosts.txt` (`--update-baseline`, additive), `packages/hosts/host-builder/data/api.json`, `errors.json`
@@ -527,8 +793,35 @@ Cost knobs:
     - `docs/index.md` update: yes — the new `@arnilo/prism-hosts/openai` entry
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 10: OpenAI-compatible Responses endpoint with stored conversations
+  - **Notes (executed 2026-12-23).** On `wip/0.17.0`, uncommitted.
+    - **What changed.** `handler.ts` holds routing, the gate, `authorize` and errors; `request-run.ts` holds the run slot, the reasons a request is stopped, and the close-then-delete cleanup; `chat.ts` folds one run's events into an answer; `wire.ts` validates the request; `models.ts` maps ids to models. No kernel change and no new dependency.
+    - **Decisions the text above did not settle.**
+      - The OpenAI SDKs repeat a request on 409 and 5xx, which would run the agent's tools again. Every error that can follow a started run carries `x-should-retry: false`.
+      - An unknown request field is refused (400 `unsupported_parameter`). Caller labels are ignored, and values that mean "off" (`n: 1`, a penalty of 0, any `null`) are accepted. `temperature` and `top_p` are checked, then ignored, without `allowSamplingParams`.
+      - Without `stream`, the answer is the final assistant message. With `stream`, text before a tool call is sent too, separated by a blank line.
+      - With `json_schema`, a stream gets the validated JSON in one piece, because the kernel may have the model repair a rejected reply. An answer that never matches is 502 `invalid_output`.
+      - The turn that crosses `max_tokens` is returned in full, and its usage comes from the limit breach, because that turn's own event carries none. `cached_tokens` is left out then.
+      - The turn cap and a hook stop report `finish_reason: "stop"`; the criteria name `length` for output limits only.
+      - `keepAliveMs` is 5,000, not the kit's 15,000: `Bun.serve` drops a stream that is silent for 10 s (measured; a silent request without `stream` was not dropped after 30 s).
+      - The session is opened without an id, so the open reads nothing from the store.
+    - **Not covered.** Sessions the agent opens itself (a delegated child) stay in the store (see Further Actions). Run slots are shared by all callers, with no per-principal cap.
+    - **Baseline diff** (`arnilo__prism-hosts.txt`). Added in `./openai`: `createOpenAIHandler`, `CreateOpenAIHandlerOptions`, `OpenAIAuthorization`, `OpenAIAuthorizeInput`, `OpenAIHandler`, `OpenAIHostConfigError`, `OpenAIHostConfigErrorCode`, `OPENAI_LIMITS`, `OpenAILimitName`, `OpenAILimitOptions`. Changed or removed: none. The gate stops at its release-evidence check before the baseline step, so the file was written with the gate's own extraction functions.
+    - **Rows Task 1 (g) did not list.** `scripts/host-surface-allowlist.json` (new group `phase22`: `ModelRef`, `StructuredOutputOptions`, `SubscribeOptions`) and `EXECUTED_EXAMPLES` in `docs.test.ts`. The e2e surface total is 97.
+    - **Retired names:** none retired; the sweep has the same two README hits as before.
+    - **Checks.** 39 tests in `openai/src`; kit and A2A suites pass; host-builder 102 pass; `hosts-bundle.test.mjs` 8 pass, with the new `openai_subpath_is_packed_and_importable`; `packaging.test.ts` passes; hosts typecheck and biome clean; `host-builder-index --check` fresh; the example runs. The official `openai` SDK 7.81.0, installed outside the repo, was run once against the handler over `Bun.serve`: models, plain, streamed, `stream()` helper and `parse()` calls work, and a refused or failed run was executed once. No live model was called. The whole-repo suite and the release gate were not run; they are in the whole-plan verification.
+    - **Red in the tree, not from this task** (none names `openai`): `examples_demos_run_to_completion_and_emit_no_secret` (31 older type errors, so the new example's assertions have not run there), `host-surface-gate.test.ts`, `e2e-coverage.test.mjs` (`./kit` has no row, one missing coding suite), `budget-gate.test.mjs` (the hosts export count is 1,503 against 1,103, of which this task adds 10), 134 limits-inventory findings.
+
+- [x] Task 10: OpenAI-compatible Responses endpoint with stored conversations
   - Acceptance Criteria:
+    - **Re-cut by Task 1 (2026-12-22). Where it differs from the text below, this wins.**
+      - `ephemeral_by_default_writes_no_session` becomes `ephemeral_by_default_leaves_no_session` (Task 9's delete).
+      - A response id must bind to one response in a session that keeps growing. `GET` returns the run's own messages, and `previous_response_id` naming an older response is refused with 409 `not_latest_response`: continuing from the middle would need a fork, which this task does not add.
+      - `DELETE` removes the whole conversation, not one response; the README says so. It needs `SessionStore.deleteSession`.
+      - Resume needs every pending decision in one item (Task 1 (e)); a partial `prism_decisions` gets a 400. The resume keeps the caller's principal.
+      - `prism_decisions` is accepted only on the response that is waiting.
+      - From Task 9: `RequestRuns.start().open()` always opens a new session and `finish()` always deletes it. A stored conversation needs a session from the registry, released instead of deleted: let `open` take where the session comes from and how it ends.
+      - From Task 9: `RunFold` in `chat.ts` and the message, image and schema parsers in `wire.ts` fit this endpoint; move `RunFold` to its own file. It throws `approval_required` on a suspension, which here becomes `status: "incomplete"`.
+      - From Task 9: keep `x-should-retry: false` on every error after a run started, and add the new test files to the `./openai` row of `scripts/e2e-coverage.json`.
     - Functional:
       - `POST /v1/responses` accepts `model`, `input` (string or message items with `input_text`/`input_image` data URLs), `instructions` (refused unless `allowClientSystem`), `previous_response_id`, `store` (default `false` here; `true` needs `options.store: true`), `stream`, `max_output_tokens`.
       - With `store: true`, a response id is `resp_<sessionId>_<runId>` encoded and HMAC-tagged with a host key (`responseIdKey`, ref only). `previous_response_id` resolves to the session in the caller's ownership scope (from `authorize`, else plan 247 Task 7's principal-derived scope) using plan 262's session registry; another principal's id answers 404 `not_found`. Without `store`, each call is ephemeral as in Task 9.
@@ -575,9 +868,25 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - **Notes (executed 2026-12-23).** On `wip/0.17.0`, uncommitted.
+    - **What changed.** `conversations.ts` (sessions from the kit registry, turns, continue/read/delete), `responses.ts` (run, stream, retrieve), `responses-wire.ts` (parsing and the response object), `response-id.ts`; `RunFold` moved to `fold.ts`; `request-run.ts` takes where the session comes from and how it ends.
+    - **Decisions the text above did not settle.**
+      - The id's HMAC tag covers the principal and its ownership scope. A resumed run keeps its run id, so the id also holds a part number.
+      - `previous_response_id` implies `store: true`. The 409 `not_latest_response` carries `error.latest_response_id`, as does an error whose turn replaced the previous response.
+      - A plain message to a waiting response drops the approval; the tool never runs. Refusing it could leave a conversation stuck.
+      - `DELETE` needs the new `allowDelete` (default off, 403). It does not close anything when off.
+      - `GET` and `DELETE` take a slot of `maxConcurrentRuns`, and `close()` waits for them.
+    - **Known gap.** `GET` cannot tell how a run ended: a provider-cut answer reads `completed`, and an answer a tool ended reads `incomplete`. The kernel does not store it (Further Actions). The README says so.
+    - **Checks.** 86 tests in `openai/src`. The `openai` SDK 7.81.0 ran against the handler over `Bun.serve` with a mock provider, on the final code. Stored conversations were tested on the memory store only.
 
-- [ ] Task 11: `connectA2A` verifies card signatures against pinned keys
+- [x] Task 11: `connectA2A` verifies card signatures against pinned keys
   - Acceptance Criteria:
+    - **Re-cut by Task 1 (2026-12-22). Where it differs from the text below, this wins.**
+      - `token` belongs to the first argument: `connectA2A({ url, token }, { trustedKeys })` (`connect.ts:22-34`).
+      - **Fix the signer first** (Task 1 (f)). Add `canonicalCard(card)`: drop `signatures` and every field at its default unless the spec marks it `REQUIRED` or `optional`, using a small table of the card's messages. `signAgentCard` uses it. `verifyAgentCard` tries that form, then the literal form, so cards signed by already released Prism versions still verify; both are covered by the same trusted key. New first test: `served_card_signature_verifies_over_the_spec_canonical_form` (fails today). This changes the bytes signed; note it under Fixed in the changelog.
+      - `readPeerCard` runs once per connect and nothing re-fetches the card, so the re-fetch rule has no code. A card passed by the host as `endpoint.card` gets the same check.
+      - Add `a2a_card_signature` to `A2AClientErrorCode` (`errors.ts:54`). The "not verified" note goes in `statusNotes` (`connect.ts:136`).
+      - `docs/host-security.md` line is `:235` now. Close `plans/backlog.md:1838`.
     - Functional:
       - `ConnectA2AOptions` (`a2a/src/connect.ts:32-49`) gains `trustedKeys?: readonly { kid: string; jwk: JsonWebKey }[]` (EC P-256 public keys) and `requireSignedCard?: boolean` (default `true` when `trustedKeys` is set, else `false`).
       - New `verifyAgentCard(card, trustedKeys)` in `card.ts`: for each `signatures[]` entry, decode the protected header, require `alg: "ES256"` and a `kid` in `trustedKeys`, rebuild the payload as the RFC 8785 canonical card without `signatures` (the same `canonicalJson` `signAgentCard` uses, `card.ts:146-161`), and verify with `node:crypto` (`dsaEncoding: "ieee-p1363"`). One valid signature from a trusted key passes. A `jku`/`x5u` header is never fetched.
@@ -598,7 +907,7 @@ Cost knobs:
       - Verify against host-pinned keys, required when keys are given.
     - API Notes and Examples:
       ```ts
-      await connectA2A("https://peer.example/.well-known/agent-card.json", { token: "env:PEER_TOKEN",
+      await connectA2A({ url: "https://peer.example/.well-known/agent-card.json", token: "env:PEER_TOKEN" }, {
         trustedKeys: [{ kid: "peer-2026", jwk: { kty: "EC", crv: "P-256", x: "…", y: "…" } }] });
       ```
     - Files to Create/Edit:
@@ -622,9 +931,21 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Security
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - **Notes (executed 2026-12-23).** On `wip/0.17.0`, uncommitted.
+    - **What changed.** Signing, `canonicalCard` and `verifyAgentCard` are in the new `card-signature.ts`, not `card.ts`. The signer now follows spec §8.4.1, and the served card is sent in that form. Unknown card fields stay in the signed bytes, so a field added on the way fails.
+    - **Beyond the text.** Empty `trustedKeys`, a private or non-P-256 key, and `requireSignedCard` without keys throw `A2AConfigError` before any request; a `crit` header is refused; at most 16 signatures are checked.
+    - **Limit.** The official JS and Python SDKs drop every empty value before signing, required ones included, which the spec does not. A card that contains one (for example `tags: []`) does not verify between Prism and those SDKs. The README says so (Further Actions).
+    - **Checks.** `card-signature.test.ts`; the A2A suite has 90 tests. Closed in `plans/backlog.md`.
 
-- [ ] Task 12: A2A `ListTasks` and replay on resubscribe
+- [x] Task 12: A2A `ListTasks` and replay on resubscribe
   - Acceptance Criteria:
+    - **Re-cut by Task 1 (2026-12-22). Where it differs from the text below, this wins.**
+      - **Replay is dropped; the snapshot is completed instead.** Task 12 assumed a client can send `params.metadata.prismLastSequence`; the request has no `metadata`, and the spec requires a `Task` as the first event, so replayed frames after it would repeat text the snapshot already holds. The real loss today: `snapshot()` (`task-runner.ts:49`) leaves out `record.current`, so a client that reconnects mid-answer never gets the text streamed before it. Task 12 changes to: while a task works, the first event's `artifacts` include the open artifact with its text so far, and later frames append to the same `artifactId`. No ring, no sequence numbers, no `replayFrames` limit, no card extension. Tests `resubscribe_replays_missed_frames_in_order` and `gap_larger_than_the_ring_sends_a_snapshot_first` become `resubscribe_mid_answer_loses_no_text` (fails today) and `resubscribe_starts_with_the_task`.
+      - Add `statusTimestampAfter`, and return `pageSize` and `totalSize`. `nextPageToken` is `""` on the last page. `artifacts` is absent unless `includeArtifacts` is true.
+      - `totalSize` counts only the caller's tasks.
+      - Order by `TaskRecord.timestamp`, then id. The page token holds that pair, the filters and the principal, tagged with a key made at start, so a restart invalidates tokens.
+      - Paging runs over a list that changes: a task updated between pages can be skipped. The README says so.
+      - Close `plans/backlog.md:1852` together with Task 13.
     - Functional:
       - `ListTasks` (`serve.ts:647-648`) returns the caller's tasks: those in the task registry with the caller's `principalKey`, plus, when `contextId` is given, a suspended task recovered from that context's session (the path `lookup` uses, `serve.ts:245-261`). Filters `contextId`, `status`; paging by `pageSize` (default 50, max 100) and an opaque, HMAC-tagged `pageToken`; ordered by last update, newest first. `historyLength` and `includeArtifacts` follow `GetTask`'s rules.
       - Tasks of other principals are never listed; an empty list and an unknown `contextId` look the same.
@@ -668,9 +989,23 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - **Notes (executed 2026-12-23).** On `wip/0.17.0`, uncommitted.
+    - **What changed.** `list-tasks.ts`, `page-token.ts` and `task-access.ts` are new. The snapshot of a working task holds the open artifact, for `GetTask` too.
+    - **Decisions the text above did not settle.**
+      - Tasks and open contexts carry the ownership scope as well as the principal.
+      - Who started a task is stored as a digest in the metadata of its input message, because a session scope can be shared by several principals. A waiting run without it (an earlier version, or a `run.input` hook that drops the metadata) comes back only in the principal's own scope; elsewhere nobody can answer it, so a new message in its context replaces it and the tool stays unrun.
+      - A task larger than a page is listed without history and artifacts, so paging goes on.
+    - **Checks.** `list-tasks.test.ts`, `resubscribe.test.ts` (named so because replay was dropped). `ListTasks` closed in `plans/backlog.md`.
 
-- [ ] Task 13: A2A push notifications
+- [x] Task 13: A2A push notifications
   - Acceptance Criteria:
+    - **Re-cut by Task 1 (2026-12-22). Where it differs from the text below, this wins.**
+      - `docs/host-security.md` line is `:237` now. The header `X-A2A-Notification-Token` is Prism's choice; the spec names none.
+      - The spec says the payload is a `StreamResponse`. Send `{ task }` on each status change, not on every text delta. `emit` (`task-runner.ts:63`) carries both, so push hooks into `setState` and `finish`, not `emit`.
+      - Create, get, list and delete follow the shapes in Task 1 (f): the server assigns `id`, delete is idempotent, list has `nextPageToken`.
+      - Configs live in memory with the task, so a restart loses them, although the spec asks for persistence until the task completes. State it in the README; it belongs to the durable-task backlog entry (`plans/backlog.md:1845`).
+      - `authentication.scheme` is limited to `Bearer` and `Basic`, and both fields reject control characters.
+      - A drain waits for deliveries in flight up to the lifecycle's grace period. `push` limits go in `limits.ts` with no hard cap.
     - Functional:
       - `serveA2A` option `push?: { enabled: true; signingKey: string /* ref */; allowHosts?: readonly string[]; maxConfigsPerTask?: number; pushMaxAttempts?: number; pushTimeoutMs?: number }`. With it, the served card declares `capabilities.pushNotifications: true` (`card.ts:105, 113` change from refusing to reflecting the option); without it, behavior is unchanged (`-32003`).
       - Accepted: `configuration.taskPushNotificationConfig` on `SendMessage`/`SendStreamingMessage` (`codec.ts:150-156`), and `CreateTaskPushNotificationConfig`, `GetTaskPushNotificationConfig`, `ListTaskPushNotificationConfigs`, `DeleteTaskPushNotificationConfig` (`serve.ts:649-653`), each owner-checked against the task.
@@ -719,9 +1054,19 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - **Notes (executed 2026-12-23).** On `wip/0.17.0`, uncommitted.
+    - **What changed.** `push.ts` (sender), `push-config.ts`, `push-methods.ts`, `push-signature.ts`. The counts and times are in `limits`, not in `push`: also `maxQueuedPushes` and `pushRetryDelayMs`.
+    - **Decisions the text above did not settle.**
+      - One webhook's deliveries run in order, and a newer state replaces one still waiting. With more than one slot, one principal holds at most all but one, and no slot is held between retries.
+      - The event id is `X-Prism-Event-Id`, outside the HMAC because the signed text is fixed above.
+      - A body over `maxResponseBytes` goes without artifacts. The first WORKING state is not sent; the caller has it already.
+      - Configs go when the task is evicted or five minutes after it ends.
+    - **Not proven here.** Delivery was tested over loopback `http:` only, and DNS rebinding on the sender with a fake resolver, not through `serveA2A`.
 
-- [ ] Task 14: Google Chat adapter (`@arnilo/prism-hosts/channels/google-chat`)
+- [x] Task 14: Google Chat adapter (`@arnilo/prism-hosts/channels/google-chat`)
   - Acceptance Criteria:
+    - **Re-cut by Task 1 (2026-12-22). Where it differs from the text below, this wins.**
+      - As Task 7: `handleRequest`, `lifecycle`, `onStateChange`, `maxCardCodeUnits`, own subpath only, no root re-export. The Cards v2 text limit sets `maxCardCodeUnits`; read it from the current docs.
     - Functional:
       - **Precondition.** Task 7 is done: Teams was built on plan 263's adapter kit with no kit change left open. If Teams needed kit changes, they landed in Task 7 and this task uses them as is.
       - New subpath `./channels/google-chat` → `packages/hosts/channels/src/google-chat/index.ts` exporting `createGoogleChatAdapter`, `connectGoogleChat`, `parseGoogleChatEvent`. `capabilities: { acknowledgement: "deadline", controls: "callback", maxTextCodeUnits: 4_000 }`.
@@ -772,9 +1117,22 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: yes — the channels entry's scope sentence names Google Chat
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - **Notes (executed 2026-12-23).** On `wip/0.17.0`, uncommitted. Read from Google's current pages and discovery document.
+    - **What changed.** `google-chat/{adapter,auth,cards,connect,events,index}.ts`; the shared RS256 check, cached keys and token fetch moved from `teams/auth.ts` to `platform-http.ts`; `render.ts` has a `google-chat` dialect.
+    - **Differences from the text above.**
+      - Google signs three kinds of token by app configuration. `projectNumber` alone is the case above; `endpointUrl` and `endpointUrl` with `addOn` are the others. The host names the kind.
+      - Replies use Chat's Markdown mode, the only one with escapes, not `*bold*` / `<url|label>`.
+      - A retry repeats the `requestId`, so it cannot post twice.
+      - Each button names the thread its card was sent to, because Chat puts every card of a named space in a thread of its own.
+      - The example is `examples/channel-google-chat.ts`, like its neighbours (also for Tasks 15 and 16).
+    - **Fixed in Teams with it.** An approver's click on a card posted to a channel without a `threadId` was refused; a failed token request was not retried.
+    - **Not proven here.** No live Chat app: how clients draw the escapes, clicks in a direct-chat thread, and file upload with app authentication.
 
-- [ ] Task 15: WhatsApp and SMS through Twilio (`@arnilo/prism-hosts/channels/twilio`)
+- [x] Task 15: WhatsApp and SMS through Twilio (`@arnilo/prism-hosts/channels/twilio`)
   - Acceptance Criteria:
+    - **Re-cut by Task 1 (2026-12-22). Where it differs from the text below, this wins.**
+      - As Task 7: `handleRequest`, `lifecycle`, `onStateChange`, `maxCardCodeUnits`, own subpath only. Add `outside_session_window` to `ChannelDenialReason`. The 24-hour rule needs the time of the last inbound message to survive a restart: store it through checkpoints; without them, `notify` to WhatsApp always needs a template.
+      - `controls: "command"` puts the approval token in the message text, which Twilio stores. Tokens are one-use and expire, as with Signal; the README says so.
     - Functional:
       - **Precondition.** Task 7 is done (as Task 14).
       - New subpath `./channels/twilio` → `packages/hosts/channels/src/twilio/index.ts` exporting `createTwilioAdapter`, `connectTwilio`, `parseTwilioWebhook`. `capabilities: { acknowledgement: "deadline", controls: "command", maxTextCodeUnits: 1_600 }`. One adapter serves WhatsApp (`whatsapp:+…` addresses) and SMS; `channels: ("whatsapp" | "sms")[]` selects which are admitted.
@@ -830,13 +1188,29 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: yes — the channels entry's scope sentence names Twilio
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - **Notes (executed 2026-12-23).** On `wip/0.17.0`, uncommitted.
+    - **What changed.** `twilio/{adapter,connect,delivery-report,index,media,messages,session-window,signature,webhook}.ts`.
+    - **Differences from the text above.**
+      - `from` takes one sender per channel. Ids are `whatsapp:+…` or `sms:+…`.
+      - Without checkpoints the 24-hour window is kept in memory, so `notify` works until a restart.
+      - Outside the window only plain notices use the template; replies and cards are refused.
+      - The caller of `notify` gets `outside_session_window`, but the audit record says `rejected` (Further Actions).
+      - Only `delivered` replies become `delivery_failed` by a report, so a doubtful send keeps its duplicate-risk guard. A report that matches no reply answers 503.
+      - Twilio's media redirect is followed once by hand, without credentials, to its storage hosts only.
+    - **Not proven here.** No live Twilio account. The media hosts come from a search summary of a support page that could not be opened; another host would be refused, not fetched. Twilio does not say whether a 5xx send can have been accepted, so a retry can in rare cases send twice.
 
-- [ ] Task 16: Email adapter (`@arnilo/prism-hosts/channels/email`)
+- [x] Task 16: Email adapter (`@arnilo/prism-hosts/channels/email`)
   - Acceptance Criteria:
+    - **Re-cut by Task 1 (2026-12-22). Where it differs from the text below, this wins.**
+      - The entry point is `handleVerified({ raw, authenticated })`; `handleRequest` throws. There is no `handle`.
+      - A `Message-ID` may be far longer than the 256-byte id cap: use `sha256:<hex>` for the event and conversation ids, and keep the originals for the reply headers.
+      - `postal-mime` (4.3.0, MIT-0, no dependencies, checked 2026-12-22) changes the exact dependency list in `src/__tests__/packaging.test.ts:323`.
+      - Add `unauthenticated_sender` to `ChannelDenialReason`. `maxRepliesPerSenderPerHour` is in memory, per process.
+      - An approval reply quotes the original mail: read the command only from the first line, after stripping the quote.
     - Functional:
       - **Precondition.** Task 7 is done (as Task 14).
       - New subpath `./channels/email` → `packages/hosts/channels/src/email/index.ts` exporting `createEmailAdapter`, `connectEmail`, `parseEmail`, `smtpTransport`. `capabilities: { acknowledgement: "none", controls: "command", maxTextCodeUnits: 100_000 }`.
-      - **Inbound.** `handle({ raw, authenticated })`: the host hands one RFC 5322 message (from an inbound-parse webhook, SES, or its own IMAP poller) with the receiving MTA's verdict. The adapter admits a message only when `authenticated.dmarc === "pass"` (or `spf`/`dkim` pass aligned with `From`, per host option `requireAuth: "dmarc" | "dkim_or_spf_aligned"`, default `"dmarc"`); otherwise it is denied `unauthenticated_sender`. An `Authentication-Results` header is read only when the host names its own `trustedAuthservId`; headers from other hops are ignored.
+      - **Inbound.** `handleVerified({ raw, authenticated })`: the host hands one RFC 5322 message (from an inbound-parse webhook, SES, or its own IMAP poller) with the receiving MTA's verdict. The adapter admits a message only when `authenticated.dmarc === "pass"` (or `spf`/`dkim` pass aligned with `From`, per host option `requireAuth: "dmarc" | "dkim_or_spf_aligned"`, default `"dmarc"`); otherwise it is denied `unauthenticated_sender`. An `Authentication-Results` header is read only when the host names its own `trustedAuthservId`; headers from other hops are ignored.
       - Parsing: MIME multipart, quoted-printable, base64 and charset decoding through `postal-mime` (a new dependency of `@arnilo/prism-hosts`, imported only by this subpath); text/plain preferred, else text/html converted to text without fetching anything. Quoted reply history and signatures are stripped (`>` lines and the `On … wrote:` marker). Bounded by `maxInputBytes` (raw) and the runtime's input cap (text).
       - Mapping: `externalActorId` = the lower-cased `From` address, `externalConversationId` = the thread root `Message-ID` (from `References`, else `In-Reply-To`, else its own), `eventId` = `Message-ID`, `threadId` unset. Attachments become refs available to `fetchAttachment` from the parsed bytes, after authorization.
       - **Outbound.** Replies are MIME messages with `In-Reply-To`, `References`, `Subject: Re: …`, `Auto-Submitted: auto-replied`, text/plain and text/html parts (Task 2's renderer gains an `email` HTML renderer with the same escaping). They go to a host `transport.send(mime, envelope)`. `smtpTransport({ host, port: 587, user, password /* ref */ })` is shipped: STARTTLS required, AUTH PLAIN, one connection per send, a 30 s timeout. A reply is one mail (no chunking).
@@ -860,7 +1234,7 @@ Cost knobs:
       import { connectEmail, smtpTransport } from "@arnilo/prism-hosts/channels/email";
       const mail = await connectEmail(agent, { address: "agent@example.com", trustedAuthservId: "mx.example.com",
         transport: smtpTransport({ host: "smtp.example.com", user: "agent@example.com", password: "env:SMTP_PASSWORD" }), authorize });
-      await mail.handle({ raw, authenticated: { dmarc: "pass" } });
+      await mail.handleVerified({ raw, authenticated: { dmarc: "pass" } });
       ```
     - Files to Create/Edit:
       - `packages/hosts/channels/src/email/{index,adapter,parse,strip,mime,smtp,connect}.ts`: new; `packages/hosts/channels/src/render.ts` (`email` renderer)
@@ -891,9 +1265,22 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: yes — the channels entry's scope sentence names email
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - **Notes (executed 2026-12-23).** On `wip/0.17.0`, uncommitted.
+    - **What changed.** `email/{adapter,address,auth,connect,index,mime,parse,smtp,strip,threads,transport}.ts`, an `email` renderer, and `postal-mime` 4.3.0.
+    - **Decisions the text above did not settle.**
+      - Conversation ids are digests of the sender and the thread root: message ids are not secret, so another proven sender could otherwise join a thread. Each person in a thread has their own conversation.
+      - `From` is parsed strictly: one header, one ASCII mailbox. Aligned means the same domain or below it.
+      - The body is read only after the sender is proven. `maxMessageBytes` (10 MiB) bounds the raw mail; `limits.maxInputBytes` still bounds the text.
+      - The first mail of a thread starts with its subject. Files other than pictures are not read; a mail with nothing else gets the usual notice.
+      - Bytes after the STARTTLS answer end the connection. A transport's `bind` gives each connection its own login.
+    - **Licence.** `postal-mime` is MIT-0, so `security/license-policy.json` now allows `MIT-0`.
+    - **Not proven here.** No live mail server or mail program. A proven sender's 10 MiB mail of very short lines can hold the process for a second or more; the README advises a lower `maxMessageBytes`.
 
-- [ ] Task 17: Web chat widget — decide whether AG-UI covers it, and build it only if not
+- [x] Task 17: Web chat widget — decide whether AG-UI covers it, and build it only if not
   - Acceptance Criteria:
+    - **Re-cut by Task 1 (2026-12-22). Where it differs from the text below, this wins.**
+      - Facts for the decision, from source on 2026-12-22: (a) no shipped client renders a chat (`ag-ui/src/renderer/` has A2UI surfaces only). (b) `handler.ts` requires `authorize`, resumes interrupts from the durable suspension, and has no CORS handling, so a page must be same-origin or the host adds CORS. (c) is open. `@arnilo/prism-hosts/reducer` turns Prism events into a view model, but the widget receives AG-UI events, so it does not replace the widget's own state.
+      - AG-UI interrupts must carry the arguments for the widget to show them. Today the handler emits tool arguments only through the host's `projection.toolArguments` (`ag-ui-mapper.ts:106-108`). Check the interrupt payload first; if it has none, adding them is part of this task.
     - Functional:
       - **Precondition.** Task 7 is done (as Task 14).
       - **Decision first (recorded in the task note before any code).** The question is whether a host can embed a chat on a web page today with no new Prism code. The note checks `createAgUiHandler` (`packages/hosts/ag-ui/src/handler.ts:129`, authenticated AG-UI over HTTP and SSE) and `@arnilo/prism-hosts/ag-ui/renderer` (`packages/hosts/ag-ui/src/renderer/index.ts`, which renders A2UI surfaces only). It answers three questions:
@@ -956,6 +1343,12 @@ Cost knobs:
       - `CHANGELOG.md`: `## [Unreleased]`, Added, only if built
     - `docs/index.md` update: yes if built (scope sentence), no if closed
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - **Notes (executed 2026-12-23).** On `wip/0.17.0`, uncommitted.
+    - **Decision: build.** (a) No: `ag-ui/src/renderer/` draws A2UI surfaces only. (b) No: access is fine (deny by default, same-origin, custom headers), but no standard client could resume an interrupt. The resumed stream did not start with `RUN_STARTED`, reused message ids, and the next turn's state was refused. (c) No at that time: `@ag-ui/client` 1.0.4, assistant-ui 0.15.45 and CopilotKit 1.93.1 were run against the handler and all failed there.
+    - **Placement.** The widget is part of the AG-UI host library, not a channel adapter: the channel runtime is for third-party platforms.
+    - **What changed.** `ag-ui/src/widget/`, and in the handler and mapper, for every AG-UI client: the three defects above; interrupts carry the redacted arguments (`approvalArguments: false` withholds them); a denial no longer ends the stream; `prism.retry` is always sent; the renderer runs in a browser.
+    - **Differences from the text above.** Added `threadId` and `onAction`. The Markdown parser is a copy of `channels/src/markdown.ts`, because a host library may not import another one; a test fails when they differ.
+    - **Checks.** 133 tests in `ag-ui/src`; about 28 KB minified. One message, one approval and one reply ran in a real browser, before the review fixes. assistant-ui and CopilotKit were not run again after the handler fixes.
 
 ## Verification (whole plan)
 
@@ -970,10 +1363,47 @@ Cost knobs:
 - `timeout 1200 bun run test`
 - `timeout 1200 bun scripts/release.mjs gate`
 
+**Result (executed 2026-12-23).** Everything was run, in parallel parts instead of through `bun run test`. The plan's own suites pass; several repository gates are red for reasons outside this plan.
+
+- Green: hosts (1,796 pass; after the last widget edit `ag-ui`, 133, was run again), packed hosts bundle, packaging, host-builder index, extensions, providers, timing suites, and the four new examples plus the OpenAI one with the output `docs.test.ts` asserts.
+- Fixed here: two unnamed swallowed errors in the widget, `MIT-0` in the licence policy, and `docs/_evidence/package-map.md` (stale from several plans).
+- Red, and no file of Tasks 10-17 is named in the failures:
+  - `build:core` and `typecheck`: type errors in `packages/extensions/store-sqlite` only. The examples check in `docs.test.ts` and `build-race.test.mjs` stop there, so the new demo assertions have not run inside the suite.
+  - `limits-inventory`: 134 findings, none from this plan's new files.
+  - `apps/prism-agent`: 2 (golden JSONL without `seq` and `traceId`, eval report hash). Tools: 1 (`hard_deny_decision_budget`, a timing test beside other suites; it passed in the timing run).
+  - Root: `codemod_preserved_model_and_packages_keys`, host surface (6 names of `kit`, `mcp-server`, `host-builder`), network-free guard, `no_workspace_imports_prism_providers`, reference host boundary, `all_first_party_secret_fields_are_refs`, `retired_names_absent`, `templates_load`.
+  - Memory: 5, of which 2 are timing tests that passed in the timing run. Knowledge: 1 retired-name scan.
+  - Gates: retired names (2 README hits, one of them the word `operationId` in the channels README), lint (`store-codecs`, `kit`, `reducer`), `e2e-coverage` (`./kit`, one missing coding suite), dead exports, version literals, hashing ledger, host-builder evals, the host-completeness journey, the multi-agent baseline, budgets, `examples-execution.test.mjs`.
+- `bun scripts/release.mjs gate` stops at its evidence check (coverage artifact rows, `PRISM_TEST_POSTGRES_URL`). The hosts compatibility step was run on its own: 49 new lines, 10 changed, no name removed.
+- Postgres suites and live tests were not run.
+
 ## Compromises Made
 
-- To be filled after tasks are completed and tests pass.
+- (P2) **Kernel: record how a run ended on the session branch.** `GET /v1/responses/{id}` reads the status from the stored messages, because the kernel stores neither a turn's stop reason nor that a tool ended the run (Task 10). A provider-cut answer reads `completed` and a tool-ended one `incomplete`. A small run-end entry would fix both.
+- (P2) **Test the new protocol surfaces against live services.** Google Chat, Twilio, email, Teams and A2A push were proven on fakes and loopback only (Tasks 7, 13-16). A detail the platforms treat differently from their documentation shows only in production. Each task's note lists what to check first.
+- (P3) **Share one Markdown parser between channels and the AG-UI widget.** `ag-ui/src/widget/markdown.ts` is a copy of `channels/src/markdown.ts`, held equal by a test, because a host library may not import another one (Task 17). Every parser change is made twice. Moving it and the argument text to `@arnilo/prism-hosts/kit` removes the copy.
+- (P3) **A2A: keep push configs with a durable task.** Push configs live in memory with the task, although the spec asks to keep them until the task completes (Task 13). A restart loses them silently. It belongs with "A2A: durable task state across restarts".
+
+Recorded in plans/backlog.md.
 
 ## Further Actions
 
-- To be filled after task completion with improvements, rationale, and priority.
+- (Task 5, high) Kernel: `redactSecrets` and the `host.ui` argument preview should keep an own `__proto__` key (define it instead of assigning it). Today an approver on a `host.ui` surface is not shown that field.
+- (Task 5, medium) A decision made on the host's other surface leaves the chat waiting until `/cancel`. The channel could notice that the suspension is gone, but must first tell a finished run from one another worker is resuming.
+- (Task 6, low) The channel redactor checks every loaded workspace token on each call, so its cost grows with the number of active workspaces. Measure it before a host runs thousands of workspaces on one connection.
+- (Task 6, low) Slack token rotation (`expires_in`, `refresh_token`) and org-wide Enterprise Grid installs are refused. Rotation needs a refresh with a lease; an org install needs records keyed by enterprise.
+- (Task 7, medium) Run the Teams adapter once against a live tenant before a release names it as supported; the note lists what only a live client can show.
+- (Task 7, low) Teams inbound pictures and files are references only. Reading them needs an authenticated download from the connector, bounded and after authorization, as Telegram does it.
+- (Task 8, medium) OpenAPI: resolve a `$ref` in place of a Parameter or Request Body Object (`#/components/parameters/…`, `#/components/requestBodies/…`). Many published documents use them, and each such operation is skipped today.
+- (Task 9, medium) OpenAI endpoint: delete the sessions a request's agent opened itself (delegated children). They stay in the store today, because `SessionStore.deleteSession` removes one session only. A kernel-level cascade would serve every host.
+- (Task 9, low) OpenAI endpoint: a per-principal cap on run slots, so one key cannot take all of them. `remote` has one (plan 269 Task 9).
+- (P2) **Rebaseline the hosts budgets at the next release.** Tasks 10-17 grew the packed hosts tarball from 1,268,278 to 1,382,411 bytes; the limit is 1,205,304, already passed before them. The export count is 1,759 against 1,103. Measure and rebaseline both with a reason in the release plan. The budget gate is red until then, so it cannot catch new growth.
+- (P1) **Clear the gates that are red across Phase 21 and 22.** `build:core` fails on `packages/extensions/store-sqlite` (`SQLQueryBindings`), which also stops the examples check, the build race suite and the examples' type check. Also red: 134 limits findings, `examples-execution.test.mjs` (it looks for a `demos` array that was renamed), the golden JSONL and eval report of `apps/prism-agent`, and the scans listed in plan 270's verification note. The release gate cannot pass, and a real regression is hard to see among them.
+- (P2) **A2A: accept cards signed by the official SDKs.** Decide whether `connectA2A` should also accept the form the A2A JS and Python SDKs sign, with every empty value removed, and report the difference from spec section 8.4.1 upstream. A peer with an empty list in its card is refused when its keys are pinned. Accepting the form means the signature does not cover empty values.
+- (P3) **OpenAI endpoint: let a host store conversations without caller approvals.** An option for `store: true` that refuses `prism_decisions`. Whoever holds a caller's key can approve that caller's tool calls today.
+- (P3) **Channels: say why notify was refused in the audit record.** A runtime hook for the refusal reason of `notify`, so Twilio's `outside_session_window` reaches `onAdmission`. The record says `rejected`, and `twilio/connect.ts` wraps `authorize` to work around it.
+- (P3) **AG-UI: restore a chat after a page reload.** A read route on `createAgUiHandler` with a thread's messages and pending interrupts, used by the widget. After a reload the widget shows neither earlier messages nor an open approval.
+- (P3) **ACP: check what follows a denial.** `packages/hosts/acp/src/mapper.ts` also sends "Run denied". Check whether it drops the rest of the run, as the AG-UI mapper did. The same defect would hide the reply after a Deny.
+- (P4) **Email: retry temporary SMTP refusals.** Retry a 4xx answer with backoff instead of settling `delivery_failed`. Greylisting servers refuse a first attempt on purpose; today `reconcile` is needed.
+
+Recorded in plans/backlog.md.

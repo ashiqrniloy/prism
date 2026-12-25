@@ -37,7 +37,7 @@ This implements the acceptance and graduation step of roadmap Phase 11 "Memory m
 
 ## Tasks
 
-- [ ] Task 0.5: Gate M-T's deferred agent-work rows (added 2026-12-04, owner, from plan 219.1 Task 9)
+- [x] Task 0.5: Gate M-T's deferred agent-work rows (added 2026-12-04, owner, from plan 219.1 Task 9)
   - Context: gate M-T's live screen ran out of provider budget (OpenCode Go and Command Code both have 5-hour usage windows). The owner cut it to the rows that decide `RT` and the leave-one-outs on AMA-Bench and LoCoMo, and deferred the rest here, before the freeze, so no stage's default is frozen on QA evidence alone. Plan 219.1 Task 9's Notes record what M-T measured and which stages it switched off.
   - Acceptance Criteria:
     - Functional: **The deferred live rows run**, on the development partitions, on one answer, worker and simulator route (`assertGateRoutes`; never `openrouter/free`), on the product this plan freezes:
@@ -60,11 +60,13 @@ This implements the acceptance and graduation step of roadmap Phase 11 "Memory m
       - Run them here, on the product about to be frozen, so the defaults the freeze records were measured on agent work.
     - API Notes and Examples:
       ```sh
-      timeout 28800 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate M-T --manifest --partition dev
+      timeout 60 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate M-T --deferred --partition dev --manifest
+      timeout 86400 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate M-T --deferred --partition dev --parallel-arms 5
       ```
     - Files to Create/Edit:
-      - `scripts/memory-bench/retrieval-gate.mjs` (a deferred-rows manifest on the current product) and its test;
-      - `docs/_evidence/memory-bench/223/deferred-mt/*`; `docs/_evidence/memory-bench/210/dispositions.json`.
+      - `scripts/memory-bench/deferred-mt.mjs` and its test (amended 2026-12-24: a module of its own, not `retrieval-gate.mjs`, so gate M-T's manifest hash and reports stay as run);
+      - `scripts/memory-bench/campaign.mjs` (`--gate M-T --deferred [--smoke]`), `work-outcome/live.mjs` (child gate `M-T.D`, 16,384 output tokens), `multi-session-live.mjs` (`verifiedByChannel`), `scripts/memory-bench/README.md`;
+      - `docs/_evidence/memory-bench/223/deferred-mt/*`; `docs/_evidence/memory-bench/210/{dispositions.json,decisions.json,decisions.md}`; `docs/_evidence/memory-bench/220.1/prechecks/activation.json` (refreshed offline).
   - Test Cases to Write:
     - `deferred_mt_manifest_holds_only_the_deferred_rows`.
     - `switched_off_stage_inferior_on_agent_work_returns_to_owner`.
@@ -73,6 +75,13 @@ This implements the acceptance and graduation step of roadmap Phase 11 "Memory m
     - Docs pages to create/edit: the evidence README.
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-24): all 20 jobs (the 19 deferred, plus the work-outcome comparator `full-r`) completed on `dev` with no failed session. Numbers, tables and limits: `docs/_evidence/memory-bench/223/deferred-mt/README.md`.
+    - **Owner (2026-12-23):** Claude Haiku 5.5 as answer, worker and simulator, a $75 cap, DeepSeek v4.1 Flash for the tiered Rehearsal, and a local snapshot commit as the pin (`34dcdf68`, never pushed). gpt-6.1-terra and Ergo 1.0 judged. Cost with the smoke: about $51.71.
+    - **Stages:** no default changes. Six stages stay on: removal is not shown non-inferior. **`RT-assoc` goes to the owner** and stays on until they decide: removal is worse on W2, -5.0 [-9.9, -0.1], and better on the lifecycle's use-verified share, +10.4 [0.0, 20.6]; p = 0.057 and 0.125.
+    - **What it could not decide:** six of seven stages had already missed the 2-point margin on AMA-Bench, so this run could not switch them off; `RT-context`'s LoCoMo row was never run. The agent-work intervals are wider than the margin (backlog: "Power the agent-work non-inferiority rule").
+    - **Probation:** without it 3 of 140 notes verify against 27 of 112, -23.2 [-31.6, -14.6]; needed-note delivery falls 12.9 [9.3, 16.5]; W1-W3 show no detectable change.
+    - **Tiered (for Task 3):** DeepSeek's Rehearsal writes more notes (208 vs 112) and a smaller share verify, -12.9 [-21.8, -4.3]; W1-W3 show no detectable difference. Both arms' store snapshots are kept outside git in `.cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.<arm>/`.
+    - **Not read:** R3 for `full-r` and `RT-assoc`, because every gpt-6.1-terra call failed in those two jobs (cause unconfirmed). No task row uses it.
 
 - [ ] Task 0.6: Sleep on long-lived stores, with a fixed scale fixture (added 2026-12-21, owner, from plan 221 gate M-5)
   - Context: gate M-5 ran three times on gate M-4.1's six-session personas: the gate on `56d4961d`, then re-runs on `e19834f3` and `e2ff3a54` (plan 221 Task 7, follow-ups 4 and 5). At that horizon Sleep barely deduplicates: after the different-subject merges were removed, `conflicts` merged 4 notes, so Sleep's stores grew 2.3% [0.2, 4.6] (Z3 miss). Separately, the scale family's fixture holds no `Makefile` or `ship.sh`. Sessions learn that true-in-fixture fact, Sleep consolidates it ("the repo has no ship.sh or Makefile"), and the agent stops following the seeded recipe (`full` 4/47 first-attempt in the second re-run). So the scale family measures its fixture.

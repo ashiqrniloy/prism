@@ -30,14 +30,19 @@ Cost knobs: Task 6 adds up to `maxBatchUrls` requests per call (default 5, at mo
 
 ## Tasks
 
-- [ ] Task 1: `browser_act` gains `press`, `hover`, `back`, `forward` and `close_page`
+- [x] Task 1: `browser_act` gains `press`, `hover`, `back`, `forward` and `close_page`
+  - Notes (executed 2026-12-24): `press`, `hover`, `back`, `forward` and `close_page` are rows of `ACTION_FIELDS`. New internal modules: `press-keys.ts` (key check and clipboard rule), `held-keys.ts`, `history.ts` (reads the history over CDP). `navigate`, `back` and `forward` share one `load()` in `manager.ts`.
+    - `back`/`forward` check the destination before the page moves (CDP), ask the host hook, and check the final URL again. They wait for "commit" and then for the document, because a page from a remote Chromium's back/forward cache never fires `domcontentloaded`.
+    - The review found, and a fix with a test followed for: a chord that timed out kept its modifier held, so a later `v` pasted; a key was sent although the call was aborted while the host hook decided. The abort check now covers every action.
+    - Changed for all actions: a closed page takes its dialog with it, and the page used last becomes active (before: the oldest).
+    - Tests: `keys-history-pages.test.ts` (new) and live cases. The bundled skill does not list actions, so it is unchanged.
   - Acceptance Criteria:
     - Functional:
-      - `press { key, target? }`: `key` is a Playwright key or chord (`Enter`, `Tab`, `Escape`, `ArrowDown`, `Control+A`, `Shift+Tab`), at most 64 characters, each `+`-separated part a known key name or a single character; with `target` it calls `locator.press(key)`, without it `page.keyboard.press(key)` on the active page. An invalid key fails with `ERR_PRISM_BROWSER_INPUT` before queueing.
+      - `press { key, target? }`: `key` is a Playwright key or chord (`Enter`, `Tab`, `Escape`, `ArrowDown`, `Control+A`, `Shift+Tab`), at most 64 characters, each `+`-separated part a known key name or one printable ASCII character (Playwright's layout has no key for others); chords that copy, cut or paste are refused with `ERR_PRISM_BROWSER_POLICY`, because all contexts of a browser share one clipboard; with `target` it calls `locator.press(key)`, without it `page.keyboard.press(key)` on the active page. An invalid key fails with `ERR_PRISM_BROWSER_INPUT` before queueing.
       - `hover { target }`: `locator.hover()`.
       - `back` and `forward`: `page.goBack()`/`page.goForward()` with the navigation timeout; when there is no history entry the result says `no history entry` and nothing changes. The resulting URL goes through the egress check (plan 250 Task 3's final-URL check) like a navigation, and a denied destination returns an error and no page content.
       - `close_page { pageId? }`: closes the named page (default the active one); the last open page of a session cannot be closed (use `browser_close`); the active page moves to the most recently used remaining page.
-      - `press` (any key), `back` and `forward` count as possibly navigating actions: they charge the action budget, pass the side-effect hook (`maybeSideEffect`, as `navigate` does in `actions/navigate.ts:18-20`) with `{ key }` or `{ direction }`, and return the post-action snapshot like `click`. `hover` and `close_page` charge the budget and are not side effects.
+      - `press` (any key), `back` and `forward` count as possibly navigating actions: they charge the action budget, pass the side-effect hook (`maybeSideEffect`, as `navigate` does in `actions/navigate.ts:18-20`) with `{ key }` or `{ direction }`, and return the new URL and page list like `click` (which returns no snapshot). `hover` and `close_page` charge the budget and are not side effects.
       - Each action is a row in plan 264 Task 11's `ACTION_FIELDS` table (required and optional fields), so the tool description and pre-queue validation pick them up.
       - The structural Playwright types gain `PlaywrightLocator.press`, `PlaywrightLocator.hover`, `PlaywrightPage.keyboard.press`, `PlaywrightPage.goBack`, `PlaywrightPage.goForward` (`browser/src/types.ts:113-200`), and the fake Playwright (`browser/src/__tests__/fake-playwright.ts`) implements them.
     - Performance: Each action is one Playwright call under the action queue's deadline (plan 250 Task 7).
@@ -57,7 +62,7 @@ Cost knobs: Task 6 adds up to `maxBatchUrls` requests per call (default 5, at mo
       ```ts
       // browser_act { action: "fill", target: "#search", text: "quarterly report" }
       // browser_act { action: "press", target: "#search", key: "Enter" }
-      // browser_act { action: "back" } -> snapshot of the previous page, or "no history entry"
+      // browser_act { action: "back" } -> URL and page list, or "no history entry"
       ```
     - Files to Create/Edit:
       - `packages/tools/browser/src/{tools,types}.ts`, `packages/tools/browser/src/actions/{index,locator,navigate,select_page,types}.ts` (or the modules plan 264 Task 12 creates)
@@ -84,18 +89,22 @@ Cost knobs: Task 6 adds up to `maxBatchUrls` requests per call (default 5, at mo
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 2: A remote CDP browser from package config
+- [x] Task 2: A remote CDP browser from package config
+  - Notes (executed 2026-12-24): `remote.ts` (new) holds the endpoint rule, the ref resolving and the connection; `index.ts` has one `acquireBrowser`. New type `ToolsBrowserRemoteConfig`. `headless` lost its schema default (still `true` in code), so that a conflict with `remote` can be seen.
+    - For `http(s):` endpoints the package reads `/json/version` itself, without redirects and only on the endpoint's own host. Playwright 1.63 follows redirects there and sends `Authorization` along (seen live).
+    - `quarantine` is refused with an endpoint outside loopback, because the browser writes downloads to its own disk.
+    - Tested against a Chromium that the live test starts itself. No vendor's hosted browser was tested. Owner decision 3 was implemented as proposed.
   - Acceptance Criteria:
     - Functional:
-      - `ToolsBrowserConfig` gains `remote?: { endpoint: string; headers?: Record<string, { ref: string; prefix?: string }>; timeoutMs?: number; allowRemote?: boolean }`. With `remote`, setup imports `playwright-core` and calls `chromium.connectOverCDP(endpoint, { headers, timeout })` instead of `chromium.launch` (`browser/src/index.ts:82-102`); `headless`, `executablePath` and `channel` with `remote` fail validation naming the conflict.
+      - `ToolsBrowserConfig` gains `remote?: { endpoint: string; headers?: Record<string, { ref: string; prefix?: string }>; timeoutMs?: number; allowRemote?: boolean }`. With `remote`, setup imports `playwright-core` and calls `chromium.connectOverCDP(endpoint, { headers, timeout })` instead of `chromium.launch` (`browser/src/index.ts:82-102`); `headless`, `executablePath` and `channel` with `remote` fail setup with `config_invalid` naming the conflict. A first connection that fails writes a `warn` note and registers no tools, like a failed launch.
       - Endpoint validation follows `validateObscuraEndpoint` (`web/src/obscura/cdp.ts`): `ws:`, `wss:`, `http:`, `https:` only, no userinfo; a non-loopback endpoint needs `allowRemote: true` and `wss:` or `https:`. The browser subpath copies the rule (it cannot import the web subpath at runtime) into `browser/src/remote.ts`; the two are compared by a shared test table.
-      - Header values are refs resolved through `prism.credentials` at connect; the package declares `credentials` only when `remote.headers` is set (`capabilitiesFor`).
+      - Header values are refs resolved through `prism.credentials` at connect; the package declares `credentials` only when `remote.headers` is set or `remote.endpoint` is a ref (`capabilitiesFor`).
       - Contexts are created with `browser.newContext(...)` on the connected browser as today (plan 250 Task 6), never the remote's default context, so sessions stay isolated. Egress checks (route handler, plan 250 Tasks 3–4) apply as for a local browser; the contained-proxy attestation or `directEgress` rule is unchanged, and the README says the remote vendor's network is the browser's network.
       - On `disconnected`, the manager marks the browser gone; the next `browser_open` reconnects once (plan 264 Task 4's relaunch path), and a failed reconnect returns `ERR_PRISM_BROWSER` "remote browser unavailable" without the endpoint's query string.
       - `prism.onDispose` closes the Playwright connection (`browser.close()`), which does not stop a remote browser the package did not start.
     - Performance: One connect at setup; reconnect only after a drop.
     - Code Quality: Launch and connect share one `acquireBrowser(config)` in `index.ts`; the manager is unchanged.
-    - Security: Auth headers are refs and redacted; a remote endpoint is opt-in and encrypted; a query-string token in the endpoint is allowed but redacted from notes and errors.
+    - Security: Auth headers are refs and redacted; a remote endpoint is opt-in and encrypted; a literal endpoint with a query string is refused, because `agent.inspect()` shows the config; `endpoint` may be an `env:`/`keyring:` ref to the whole URL, which is masked everywhere.
   - Approach:
     - Documentation Reviewed:
       - `packages/tools/browser/src/{index,config,manager}.ts`; `packages/tools/web/src/obscura/cdp.ts` (endpoint validation, `connectOverCDP`)
@@ -134,11 +143,14 @@ Cost knobs: Task 6 adds up to `maxBatchUrls` requests per call (default 5, at mo
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 3: JPEG screenshots, a width limit, and a smaller retry before refusal
+- [x] Task 3: JPEG screenshots, a width limit, and a smaller retry before refusal
+  - Notes (executed 2026-12-24): `screenshot.ts` rewritten, `image-size.ts` (new) reads PNG and JPEG sizes. New type `BrowserScreenshotOptions`, config `screenshot`.
+    - The scale factor cannot be computed from the viewport: whether the device scale applies depends on the CDP session that set it. So a 4-pixel strip is captured and measured first; it does not count toward `maxScreenshots`.
+    - The quality 60 step is skipped when the request was already a JPEG of 60 or lower. Every capture that returned bytes counts toward `maxScreenshots`, also one refused for its size.
   - Acceptance Criteria:
     - Functional:
       - The `screenshot` action takes `format?: "png" | "jpeg"`, `quality?: 1..100` (JPEG only) and `maxWidth?` (CSS pixels); config gains `screenshot: { format?, quality?, maxWidth? }` defaults (`"png"`, 80, none) and `limits.maxScreenshotBytes` keeps its role as the cap.
-      - With `maxWidth` and CDP available (`cdp` mode `auto`/`on`, Chromium), capture uses CDP `Page.captureScreenshot` with `clip.scale = maxWidth / viewportWidth` (≤ 1) so the browser renders the smaller image; without CDP it uses Playwright `scale: "css"` and reports that `maxWidth` could not be applied in `metadata.downscaled: false`.
+      - With `maxWidth` and CDP available (`cdp` mode `auto`/`on`, Chromium), capture uses CDP `Page.captureScreenshot` with a `clip.scale` (≤ 1) computed from the measured width of a 4-pixel strip, so the browser renders the smaller image and the result is at most `maxWidth` image pixels wide on a high-density screen too; without CDP it uses Playwright `scale: "css"` and reports that `maxWidth` could not be applied in `metadata.downscaled: false`.
       - When a capture exceeds `maxScreenshotBytes`, it is retried once as JPEG at quality 60 and once more at half the width (CDP) before `ERR_PRISM_BROWSER_LIMIT` is raised; each retry counts toward `maxScreenshots`.
       - The JPEG path reads width and height from the SOF marker for the megapixel check, as the PNG path reads IHDR (`screenshot.ts:85-95`).
       - `ImageContent.mimeType` is `image/jpeg` for JPEG.
@@ -179,7 +191,10 @@ Cost knobs: Task 6 adds up to `maxBatchUrls` requests per call (default 5, at mo
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 4: Native fetch reads every text type
+- [x] Task 4: Native fetch reads every text type
+  - Notes (executed 2026-12-24): `native/content-type.ts` (new) classifies, sniffs and fences. An unreadable type is refused before its body is downloaded. `application/x-ndjson`, `text/xml`, `application/xml` and the `text/` forms of the listed types are fenced too. Only HTML honours a `<meta charset>` now.
+    - `native_fetch_passes_json_and_text_through` was changed to expect fenced JSON.
+    - Consumer fix: wiki `url` ingest staged this Markdown under the URL's `.json` name. `filenameFromUrl` (`packages/knowledge/wiki/src/extension.ts`) now appends `.md` unless the URL ends in md, txt, html, htm or csv, so `.pdf`, `.js` and `.yaml` URLs work as well.
   - Acceptance Criteria:
     - Functional:
       - The content-type rule (`web/src/native/fetch.ts:25-26, 69-79`) becomes: HTML (`text/html`, `application/xhtml+xml`) → conversion (plan 250 Task 9's worker); any `text/*`, `application/json`, `application/*+json`, `application/xml`, `application/*+xml`, `application/javascript`, `application/ecmascript`, `application/x-ndjson`, `application/yaml`, `application/x-yaml`, `application/toml`, `application/sql`, `application/graphql` → text, decoded with the declared charset (default UTF-8); JSON and `+json` pretty-printed under `JSON_PRETTY_BYTES` as today. Anything else is refused as today with `ERR_PRISM_WEB_CONTENT_TYPE`.
@@ -220,14 +235,17 @@ Cost knobs: Task 6 adds up to `maxBatchUrls` requests per call (default 5, at mo
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 5: Native fetch reads PDF through the optional `pdf-parse` peer
+- [x] Task 5: Native fetch reads PDF through the optional `pdf-parse` peer
+  - Notes (executed 2026-12-24): `native/pdf.ts`, `native/pdf-worker.ts` and `native/worker-pool.ts` (new; the pool was taken out of `convert.ts` and serves HTML and PDF). pdf-parse 2.4.5. New limits `maxPdfPages` 200 and `pdfTimeoutMs` 20,000.
+    - The plan's premise that pdf-parse runs in a worker was wrong (text corrected above).
+    - A PDF over 2 MiB fails with the default `maxResponseBytes`: an arXiv paper of 2.2 MB was read in 2.4 s only after raising it. Bun ignores worker `resourceLimits`, so parser memory has no fixed cap; one 5 KB file grew the process by about 1.2 GB in 12 s.
   - Acceptance Criteria:
     - Functional:
       - `application/pdf` (or a `%PDF-` body with no type) is parsed with `pdf-parse` v2 (`PDFParse`, already an optional peer of `@arnilo/prism-tools`, `packages/tools/package.json:118, 151`), imported lazily only on the first PDF. The text becomes Markdown with one `## Page N` heading per page; `title` comes from the PDF info dictionary when present.
-      - Limits: `limits.maxPdfPages` (default 200) and the existing `maxResponseBytes` on the download and `maxMarkdownBytes` on the text; a PDF over the page limit returns the first pages with `sourceTruncated: true`. Parsing has a deadline `limits.pdfTimeoutMs` (default 20,000); on expiry the worker is terminated (pdf-parse v2 runs pdf.js in a worker, per `packages/tools/work/src/document-reader/parsers.ts:58-75`) and the fetch fails with `ERR_PRISM_WEB_CONTENT_TYPE` "PDF could not be read in time".
+      - Limits: `limits.maxPdfPages` (default 200) and the existing `maxResponseBytes` on the download and `maxMarkdownBytes` on the text; a PDF over the page limit returns the first pages with `sourceTruncated: true`. Parsing has a deadline `limits.pdfTimeoutMs` (default 20,000); on expiry the worker is terminated (our own worker thread: pdf.js turns its worker off when it detects Node, which includes Bun, so pdf-parse alone runs on the event loop; the comment in `packages/tools/work/src/document-reader/parsers.ts` that says otherwise is wrong) and the fetch fails with `ERR_PRISM_WEB_CONTENT_TYPE` "PDF could not be read in time".
       - Without the peer, a PDF fails with `ERR_PRISM_WEB_CONTENT_TYPE` "install pdf-parse to read PDF", and setup notes `info` once if the peer is missing.
       - Encrypted or image-only PDFs return an error naming the reason (no text layer); no OCR.
-    - Performance: Off the event loop (pdf.js worker); bounded pages and time.
+    - Performance: Off the event loop (our own worker, one PDF at a time); bounded pages and time.
     - Code Quality: The web package does not import the work subpath; it uses the same peer through a small `native/pdf.ts` loader that mirrors the work reader's version check.
     - Security: PDF text is untrusted; JavaScript in the PDF is never run (pdf.js text extraction only).
   - Approach:
@@ -268,12 +286,16 @@ Cost knobs: Task 6 adds up to `maxBatchUrls` requests per call (default 5, at mo
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 6: `web_fetch` takes several URLs with bounded parallelism
+- [x] Task 6: `web_fetch` takes several URLs with bounded parallelism
+  - Notes (executed 2026-12-24): `fetch-batch.ts` (new); `url` and `urls` take the same path, for every backend. Owner decision 2 was implemented as proposed (5 and 3); `maxBatchUrls: 1` removes `urls` from the schema.
+    - A refused URL of a batch gets its own audit entry. Duplicate URLs share one fetch.
+    - Consumer fix: the research ledger now records the items of a batch, so those pages can be cited (`packages/tools/research/src/ledger.ts`).
+    - The Obscura golden `web-fetch-golden.json` was regenerated; only the tool definition changed.
   - Acceptance Criteria:
     - Functional:
-      - `web_fetch` accepts `urls: string[]` (1..`fetch.maxBatchUrls`, default 5) as an alternative to `url`; exactly one of the two. `prompt` and `offset` are refused with `urls` (`ERR_PRISM_WEB_INPUT`); `max_chars` is the total, split evenly per URL.
+      - `web_fetch` accepts `urls: string[]` (1..`fetch.maxBatchUrls`, default 5) as an alternative to `url`; exactly one of the two. `prompt` and an `offset` other than 0 are refused with `urls` (`ERR_PRISM_WEB_INPUT`); `max_chars` is the total, split evenly per URL.
       - URLs are fetched through the same cached, deduped adapter (plan 264 Tasks 10 and 13) at most `fetch.batchConcurrency` (default 3) at a time, each with the call's signal. Each URL gets the egress check before its request.
-      - The result value is `{ items: [{ url, title?, slice, nextOffset?, cached? } | { url, error: { code, message } }] }` in input order; the text content lists each item with its URL as a heading. One failing URL does not fail the call; the call errors only when every URL failed.
+      - The result value is `{ items: [{ url, finalUrl?, title?, slice, nextOffset?, cached?, revalidated? } | { url, error: { code, message } }] }` in input order; the text content lists each item with its URL as a heading. One failing URL does not fail the call; the call errors only when every URL failed.
       - Each item adds its entry to plan 274 Task 17's `metadata.webEgress`.
     - Performance: Wall time about `ceil(n / concurrency)` fetches; output bounded by `max_chars`.
     - Code Quality: The single-URL path is the batch path with one item; no second fetch loop.
@@ -312,12 +334,15 @@ Cost knobs: Task 6 adds up to `maxBatchUrls` requests per call (default 5, at mo
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 7: Conditional revalidation of cached pages, and a per-session search cache
+- [x] Task 7: Conditional revalidation of cached pages, and a per-session search cache
+  - Notes (executed 2026-12-24): `native/validators.ts` and `search-cache.ts` (new); one store in `cache.ts` for pages and searches. `FetchCache` gained the optional `readAny`, `readSearch` and `writeSearch`.
+    - The review found that `refresh` kept a page whose conversion had failed, because a 304 confirmed it. Such pages are now kept without validators.
+    - The 304 path was tested over a socket against a local server, not a public site. `apps/prism-agent/prism-agent.schema.json` was regenerated (`cache.searchTtlSeconds`).
   - Acceptance Criteria:
     - Functional:
-      - `WebDocument` gains `validators?: { etag?: string; lastModified?: string }`; native fetch sets them from the final response (values at most 256 characters, weak ETags kept as sent).
+      - `WebDocument` gains `validators?: { url: string; etag?: string; lastModified?: string }` (`url` is the one that sent them, so they never go elsewhere); native fetch sets them from the final response (values at most 256 characters, weak ETags kept as sent).
       - `WebFetchAdapter` gains optional `revalidate(url, validators, options) → Promise<"not_modified" | WebDocument>`; native fetch implements it by sending `If-None-Match` and/or `If-Modified-Since` through the same pinned, redirect-checked path, and answers `"not_modified"` on `304` (handled before plan 264 Task 7's non-2xx rule).
-      - `withFetchCache` (`web/src/cache.ts:128-148`): on a read past the TTL whose entry has validators and whose adapter has `revalidate`, it revalidates instead of fetching; `"not_modified"` re-stamps the entry (`at = now`) and returns it with `revalidated: true`; a document replaces the entry. `refresh: true` also revalidates when validators exist. Expired entries are kept for revalidation until evicted by size or count, not dropped at TTL.
+      - `withFetchCache` (`web/src/cache.ts:128-148`): on a read past the TTL whose entry has validators and whose adapter has `revalidate`, it revalidates instead of fetching; `"not_modified"` re-stamps the entry (`at = now`) and returns it with `revalidated: true`; a document replaces the entry. `refresh: true` also revalidates when validators exist. Expired entries with validators are kept until evicted by size or count; one without validators cannot be revalidated and is dropped when it is next read.
       - `ToolsWebCacheConfig` gains `searchTtlSeconds?` (off by default): `web_search` results are cached per session keyed by the normalized query and controls, and a hit is marked `cached: true`. The search cache shares `maxEntries`/`maxBytes` accounting with the page cache and is dropped with the session (`dropSession`).
     - Performance: A `304` costs headers only; repeated searches in a session cost nothing within the TTL.
     - Code Quality: One cache with two key prefixes; no second store.
@@ -357,13 +382,16 @@ Cost knobs: Task 6 adds up to `maxBatchUrls` requests per call (default 5, at mo
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 8: An opt-in robots.txt and crawl-delay policy for native fetch
+- [x] Task 8: An opt-in robots.txt and crawl-delay policy for native fetch
+  - Notes (executed 2026-12-24): `robots.ts` (new); `follow()` in `native/fetch.ts` asks before the first URL and every redirect, so batch items and revalidation are covered. New error `ERR_PRISM_WEB_ROBOTS`. Owner decision 1 was implemented as proposed (`"ignore"`).
+    - The review found that wildcard rules could block the event loop. Matching now has a budget of 1,000,000 characters per URL; a URL over it is refused.
+    - Package config only: `createNativeFetch` has no robots option.
   - Acceptance Criteria:
     - Functional:
       - `fetch.robots: "ignore" | "respect"` (default `"ignore"`, owner decision 1). With `"respect"`, before the first request to an origin, native fetch reads `<origin>/robots.txt` through the same pinned path (at most 512 KiB, 2 redirects within the same site, a 4xx means allow all, a 5xx or timeout means disallow that origin for `robotsTtlSeconds`, per RFC 9309).
-      - Matching follows RFC 9309: the group for the package's user agent token (`fetch.userAgent` product token, else `Prism`) or `*`; longest match between `Allow` and `Disallow` wins; `*` and `$` patterns supported. A disallowed URL fails with `ERR_PRISM_WEB_ROBOTS` "robots.txt disallows <path>" before any request. Each redirect hop is checked too.
+      - Matching follows RFC 9309: the group for the package's user agent token (`fetch.userAgent` product token, else `Prism-Web-Fetch`, then `Prism`) or `*`; longest match between `Allow` and `Disallow` wins; `*` and `$` patterns supported. A disallowed URL fails with `ERR_PRISM_WEB_ROBOTS` "robots.txt disallows <path>" before any request. Each redirect hop is checked too.
       - `Crawl-delay` (non-standard, honoured when present) spaces requests to one origin; the wait is capped by `fetch.maxCrawlDelayMs` (default 10,000), and a call whose wait would exceed its remaining timeout fails with `ERR_PRISM_WEB_ROBOTS` "crawl delay exceeds the request timeout".
-      - Parsed robots files are cached per origin for `robotsTtlSeconds` (default 3,600) in agent memory, shared across sessions (robots.txt is public and the same for every session).
+      - Parsed robots files are cached per origin for `robotsTtlSeconds` (default 3,600) in agent memory, shared across sessions; callers whose requests go through a tenant's proxy get their own copy per tenant.
     - Performance: One extra request per origin per TTL; waits only with `Crawl-delay`.
     - Code Quality: A parser and matcher in `web/src/robots.ts`, used by native fetch and Task 9.
     - Security: The robots request is SSRF- and egress-checked like any fetch.
@@ -400,15 +428,19 @@ Cost knobs: Task 6 adds up to `maxBatchUrls` requests per call (default 5, at mo
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
-- [ ] Task 9: A bounded `web_crawl` tool over a sitemap or same-site links
+- [x] Task 9: A bounded `web_crawl` tool over a sitemap or same-site links
+  - Notes (executed 2026-12-24): `crawl.ts`, `sitemap.ts` and `native/links.ts` (new). A failed page is an entry in `skipped`; only bad input, an egress refusal of the start URL and an abort fail the call.
+    - The review found, and a fix with a test followed for: a hostile robots.txt with a large sitemap blocked the process for minutes; link reading was quadratic on the main thread (now in the worker); a slow sitemap left no pages (sitemaps get at most half of `crawlTimeoutMs`); a cached redirect to a disallowed page was returned.
+    - Consumer fixes: the Claude name `WebFetch` in `hooks-json` also matches `web_crawl`, so a hook that denies `WebFetch` cannot be bypassed; the research ledger records crawled pages like search results (`requireFetched` still needs a `web_fetch`).
+    - The reference host's list of tools allowed without asking (`apps/prism-agent/src/host/research.ts`) does not name `web_crawl`: one call can make about 25 requests. No public site was crawled in a test.
   - Acceptance Criteria:
     - Functional:
       - Registered only when `fetch.crawl` is configured (`{ maxPages?: number (default 20), maxDepth?: number (default 2), concurrency?: number (default 2) }`) and the fetch backend is native.
-      - `web_crawl { url, maxPages?, pathPrefix?, useSitemap? }` (model values capped by the config): starts at `url`; with `useSitemap` (default true) reads `<origin>/sitemap.xml` and sitemap indexes (at most 4 files, 4 MiB each, XML parsed with entities and DOCTYPE refused) for same-origin URLs under `pathPrefix`; otherwise follows links from fetched HTML in breadth-first order up to `maxDepth`. Only same-origin `http(s)` URLs, each through the egress check and Task 8's robots rules in `"respect"` mode regardless of `fetch.robots`.
-      - Returns `{ pages: [{ url, title?, excerpt }], visited, skipped: [{ url, reason }], truncated }`, where `excerpt` is the first 500 characters; pages are written to the session cache so a later `web_fetch` of one is free.
+      - `web_crawl { url, maxPages?, pathPrefix?, useSitemap? }` (model values capped by the config): starts at `url`; always reads the start page first; with `useSitemap` (default true) then reads the same-origin `Sitemap:` lines of robots.txt, else `<origin>/sitemap.xml`, and sitemap indexes (at most 4 files, 4 MiB each, XML parsed with entities and DOCTYPE refused) for same-origin URLs under `pathPrefix`; otherwise follows links from fetched HTML in breadth-first order up to `maxDepth`. Only same-origin `http(s)` URLs, each through the egress check and Task 8's robots rules in `"respect"` mode regardless of `fetch.robots`.
+      - Returns `{ url, pages: [{ url, finalUrl?, title?, excerpt }], visited, skipped: [{ url, reason }], skippedMore?, truncated, stopped? }`, where `excerpt` is the first 500 characters; pages are written to the session cache so a later `web_fetch` of one is free.
       - Stops at `maxPages`, at the call's abort, or at the tool timeout (`fetch.crawlTimeoutMs`, default 120,000), returning what it has with `truncated: true`.
     - Performance: At most `maxPages` requests at `concurrency` per origin, spaced by `Crawl-delay`.
-    - Code Quality: Uses the cached native adapter, `robots.ts` and the HTML link extraction from the conversion worker (plan 250 Task 9 returns links, or the task adds that output).
+    - Code Quality: Uses the cached native adapter, `robots.ts` and the HTML link extraction from the conversion worker (a second job in the same worker, `native/links.ts`).
     - Security: Same-origin only, robots always respected, every URL egress-checked; sitemap XML refuses entities.
   - Approach:
     - Documentation Reviewed:
@@ -460,10 +492,47 @@ Cost knobs: Task 6 adds up to `maxBatchUrls` requests per call (default 5, at mo
 - `bun run test`
 - `bun scripts/release.mjs gate`
 
+### Results (2026-12-24)
+
+No failure comes from this plan. The tree was already red from earlier uncommitted work, so several listed commands cannot pass yet. The machine was busy (load about 29), and time-limited tests are named below.
+
+- Passed: `@arnilo/prism-tools` typecheck; browser (313) and web (381) tests; research, openapi, computer-use and work (760); wiki and RAG package tests (28); host-builder tests (102); `host-builder-index --check`; the config-key check. Live Chromium: `live.test.ts` 34, `live-sessions` 11, `live-egress` 2.
+- Coding tools: 1,073 pass, 1 fail (`hard_deny_decision_budget`, a time limit; its file passes alone).
+- Knowledge: 1 fail, `retired_wiki_names_absent_repo_wide`, older than this plan.
+- `@arnilo/prism-agent`: the config schema was regenerated. `host_eval_report_bytes_unchanged` was pinned again: with the old and the new tools package the report differs only in token counts (216 more input tokens per research call, from the longer tool definitions). Both test files pass.
+- Hosts: 1,931 pass, 1 fail (a 10 s time limit). Extensions: 2,448 pass, 2 fail (`guardrail-packs` time limits, code unchanged here).
+- Kernel suite: 3,365 pass, 11 fail. None names a file of this plan. Two are time limits that pass alone; `examples_demos_run_to_completion_and_emit_no_secret` stops at old type errors.
+- `bun run build:core` and `bun run typecheck`: red as before. The kernel build has the same 10 `store-sqlite` errors and extensions the same 19.
+- `bun scripts/limits-inventory.mjs`: 128 findings, the same list as before the plan. This plan's constants are listed and reviewed.
+- `scripts/` gates: the budgets, lint (six files of other plans), hashing ledger, dead exports, version literals, host-builder tarball size and eval lock were red for reasons outside this plan. Two findings were this plan's and are fixed: the `pdf-parse` row of `docs/peer-dependencies.md` and the package map.
+- `bun run test` was run suite by suite, not as one command. `test:postgres` was not run; no store code changed.
+- `bun scripts/release.mjs gate` is blocked before its checks by missing evidence, as before. The API diff was run on its own. `arnilo__prism-tools.txt` holds only rows of this plan: 8 new types (`BrowserScreenshotOptions`, `ToolsBrowserRemoteConfig`, `CachedSearch`, `PdfReader`, `PdfText`, `ToolsWebCrawlConfig`, `WebPageLinks`, `WebValidators`), changed shapes, and no removal. The gate no longer writes `arnilo__prism-browser.txt` and `arnilo__prism-web-tools.txt`, so they are unchanged.
+- Retired-name sweep: the same 2 hits as before, none here.
+
 ## Compromises Made
 
-- To be filled after tasks are completed and tests pass.
+- **Refuse redirects of the remote browser's WebSocket handshake** (P2): Playwright 1.63 follows one redirect of the handshake to any address, also a plaintext one. It drops `Authorization` but sends the other headers, and has no public switch. A token in another header, such as `X-Api-Key`, can reach a host the config does not name. The README advises `Authorization`.
+- **Notice a dead remote browser connection sooner** (P2): `browser_open` has no deadline around creating a context. A connection that died without being closed can hold `browser_open` for minutes.
+- **Cap the memory of PDF parsing** (P2): Bun ignores worker `resourceLimits`; only `pdfTimeoutMs` and one PDF at a time limit the parser. A small hostile PDF can use more than 1 GB for a few seconds.
+- **Read PDFs over 2 MiB by default** (P2): The default `maxResponseBytes` of 2 MiB also holds for PDF. Many papers fail with `ERR_PRISM_WEB_LIMIT` until the host raises the limit for all pages. An owner can set a separate PDF limit.
+- **Check back and forward before the move without CDP** (P3): On Firefox and WebKit the destination is checked only after the page has moved, and a move between two entries with the same URL is reported as no history entry. A denied page can load for a moment before it is closed; its requests are still checked.
+- **Keep pages from writing the shared clipboard** (P3): `press` refuses to copy, cut and paste, but a page's own copy button still writes the clipboard that all sessions share. `Control+Y` (redo) is refused too. No action can paste the text, but a person at a headed browser can.
+- **Read more robots and sitemap signals** (P3): `X-Robots-Tag` and `.xml.gz` sitemaps are not supported, a 429 for robots.txt allows everything (as RFC 9309 says for 4xx), and rules past 512 KiB or 10,000 are not seen. A crawl can follow links a site marked only in a header, or miss pages of a site with compressed sitemaps.
+- **Share the unused characters and running searches of a call** (P3): A short or failed page of a batch does not give its share of `max_chars` to the others, and two identical searches at the same moment both go to the provider. A batch can return less text than allowed, and parallel searches can cost twice.
+- **Spend maxPages only on readable pages** (P3): `web_crawl` requests links to images and archives and then skips them for their type. Such links use up `maxPages`.
+- **Rebaseline the prism-tools export and assertion budgets** (P2): Plan 277 added types and tool fields to budgets that were already over their ceilings; `scripts/budgets.json` was not raised. The export measure of `@arnilo/prism-tools` went from 2,235 to 2,355 (ceiling 1,875), and non-null assertions in the browser tests from 110 to 128 (recorded 92). The gate cannot show new growth until an owner sets new ceilings.
+
+Recorded in plans/backlog.md.
 
 ## Further Actions
 
-- To be filled after task completion with improvements, rationale, and priority.
+- **Correct the PDF worker claim in the document reader** (P2): `packages/tools/work/src/document-reader/parsers.ts` says that pdf-parse works in a worker. It does not under Bun. Fix the comment, and run the parser in a worker as native fetch does. A large PDF read with the work tools can block the event loop.
+- **Check the final URL after click and type** (P2): `press` checks the page's URL afterwards. `click` and `type` rely on request routing and the redirect guard only. One rule for all actions that can navigate.
+- **Test PDFs with CJK character maps** (P3): No `cMapUrl` is passed to pdf.js. Try PDFs with predefined CJK maps. Their text may be missing without a message.
+- **Test a hosted remote browser and a public crawl** (P2): Run `remote` against one vendor, and `web_crawl` and a 304 against public sites. Plan 277 tested them only against a local Chromium and local servers.
+- **Mask config values that a package marks as secret** (P3): Let `agent.inspect()` mask the query of URLs in config, or let a package mark a value. A token in the path of a literal `remote.endpoint` is shown today.
+- **Add web_crawl to the injection evals** (P3): `packages/hosts/evals/src/injection-attacks.ts` and the reference dataset carry attacks only through `web_fetch`. `web_crawl` is another way for untrusted text to reach the model.
+- **Offer robots.txt in createNativeFetch** (P3): Add a robots option to the public factory if a host that builds its tools by hand asks for it. It exists only in the package config.
+- **Let the smaller screenshot retry cover the megapixel limit** (P3): An image over `maxScreenshotMegapixels` is refused at once. The retry at half the width would often pass.
+
+Recorded in plans/backlog.md.

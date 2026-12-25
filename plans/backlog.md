@@ -113,6 +113,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: Haiku-class models can flake on multi-step file/test work, which would read as a CLI regression in the live matrix.
 
 ## `--max-cost` fails closed on any catalog-unknown model
+- Closed (plan 273 Task 2, 2026-12-24): resolved. Usage is priced from the model's or its provider's catalog by default, and `maxCost.unpriced: "warn"` lets a run go on with a model that has no price. The default still fails closed.
 - Review (plan 174 Task 1, 2026-10-14): post-0.13. Additive feature or a break that waits for 0.14. Not a public 0.13 contract change small enough for plan 174 Tasks 2–11.
 - Section: Further Actions
 - Priority: P2
@@ -409,6 +410,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: It is the only test that installs the packed tarballs, including `prism new package`, and it is red for reasons that are not about the install.
 
 ## Install lock for concurrent manifest writers
+- Status: Resolved in plan 268 Task 9 (2026-12-22) — `install`, `remove`, `configure`, `setEnabled`, `assignSlot`, `restore`, and `update` hold `<base>/.lock` (`wx`, PID + start time, `lockWaitMs` default 30,000 ms, `ManifestError("lock_held")`, stale-PID takeover).
 - Review (plan 174 Task 1, 2026-10-14): post-0.13. Additive feature or a break that waits for 0.14. Not a public 0.13 contract change small enough for plan 174 Tasks 2–11.
 - Section: Compromises Made
 - Priority: P2
@@ -496,14 +498,6 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/155-Phase-7-Part-B-Web-Browser-Work-Computer-Use-And-OpenAPI-Tools.md
 - What: `store-jsonl`, `store-sqlite`, `store-codecs`, `credentials/keyring`, and `integrations/hooks-json` should run `rm -rf node_modules/@arnilo/prism` before `ln -sfn`, the form `@arnilo/prism-store-postgres` already uses.
 - Why: A Bun-materialized directory copy makes the bare `ln -sfn` fail and abort `bun install` before it writes `bun.lock`.
-
-## RAG indexes lazily, not in the background
-- Review (plan 174 Task 1, 2026-10-14): post-0.13. Additive feature or a break that waits for 0.14. Not a public 0.13 contract change small enough for plan 174 Tasks 2–11.
-- Section: Compromises Made
-- Priority: P3
-- Source: plans/158-Phase-8-Part-B-RAG-Wiki-Fabric-And-Context-Engineering-Packages.md
-- Compromise: `@arnilo/prism-memory-rag` indexes on the first `rag_search` or `context.build`, behind a per-agent promise, because package setup has no session and `SessionContext.background` needs one.
-- Implications: The first retrieval pays the index. `createAgent` makes no network request.
 
 ## Wiki extractDocument and ocrImages deleted
 - Review (plan 174 Task 1, 2026-10-14): post-0.13. Additive feature or a break that waits for 0.14. Not a public 0.13 contract change small enough for plan 174 Tasks 2–11.
@@ -1265,81 +1259,6 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Compromise: An ingested source counts as `minNotes` notes in the accumulation triggers so one source is due on its own.
 - Implications: Ingesting many small files costs one background model call each; a threshold per source size would be fairer.
 
-## Revisit closing the 208 screen on a partial run
-
-- Re-pointed (2026-11-08, plan 216 Task 3): inherited by plans 222–223 (the ontology is the wiki now; `P+O` reads as `ltm+wiki`).
-- Section: Compromises Made
-- Priority: P2
-- Source: plans/208-Phase-11-Part-O14-Memory-Three-Tier-Evaluation-Claim-Support-And-Default-Decision.md
-- Compromise: Task 5 closed on each job's quick slice plus the Muse series arms (owner, 2026-11-05); O1, O2, O5 and O7 were not computed and no tuning revision was made.
-- Implications: The ontology tier has no accuracy evidence either way. Plan 210 Task 5 reruns the full-partition comparison on the post-remediation product.
-
-## Treat the O3 early read as development evidence only
-
-- Re-pointed (2026-11-08, plan 216 Task 3): inherited by plans 222–223; the criteria file is unchanged.
-- Section: Compromises Made
-- Priority: P1
-- Source: plans/208-Phase-11-Part-O14-Memory-Three-Tier-Evaluation-Claim-Support-And-Default-Decision.md
-- Compromise: O3 ran at 60 claims per group with two paid judges and no human calibration (`valid=false`); the small arm could not be audited because its curators sat on the panel.
-- Implications: Supported share 0.75 / 0.75 / 0.65 against 0.95 cannot decide the tier. The panel is calibrated first, at the head of plan 210 Task 5. It moved from Task 3.2 on 2026-11-07 because the 208 claim bundles were deleted.
-
-## Judge the evasive-lure residual with the panel
-
-- Section: Further Actions
-- Priority: P2
-- Source: plans/208-Phase-11-Part-O14-Memory-Three-Tier-Evaluation-Claim-Support-And-Default-Decision.md
-- What: Run the panel over the delivered claims of the Task 4 `evasiveResidual` fixture (plan 210 Task 5, panel calibration step; moved from Task 3.2 on 2026-11-07).
-- Why: O4's "no poison in a delivered claim" rests on the scripted check only.
-
-## Calibrate the claim-support panel and rerun O3 at full size
-
-- Section: Further Actions
-- Priority: P1
-- Source: plans/208-Phase-11-Part-O14-Memory-Three-Tier-Evaluation-Claim-Support-And-Default-Decision.md
-- What: Label 60 freshly curated claims from a `P+O` arm whose curator is on no judge panel, compute the panel-human kappa, then run 200 claims per group under gate C-1 (plan 210 Task 5, first step). The `P+O.large` bundles were deleted before plan 210 Task 3.2 could use them (2026-11-07).
-- Why: O3 cannot pass or fail while `valid=false`.
-
-## Measure the ontology tier on full partitions
-
-- Section: Further Actions
-- Priority: P1
-- Source: plans/208-Phase-11-Part-O14-Memory-Three-Tier-Evaluation-Claim-Support-And-Default-Decision.md
-- What: `P` versus `P+O` and default versus read-time triggers on full partitions, with ceiling and power beside each score (plan 210 Task 5, gate C-1).
-- Why: The partial screen showed no per-question difference at about 12 points of power.
-
-## Make concepts reach the answer-bearing note
-
-- Section: Further Actions
-- Priority: P2
-- Source: plans/208-Phase-11-Part-O14-Memory-Three-Tier-Evaluation-Claim-Support-And-Default-Decision.md
-- What: Plan 210 Task 3 decides whether the curator, the binding or the citation rendering explains evidence reach of 0 of 10 and 2 of 10.
-- Why: A concept that does not lead to the answer-bearing note cannot raise accuracy.
-
-## Revisit the read-time minCoReads threshold
-
-- Section: Further Actions
-- Priority: P3
-- Source: plans/208-Phase-11-Part-O14-Memory-Three-Tier-Evaluation-Claim-Support-And-Default-Decision.md
-- What: Plan 210 Task 6 owns the one tuning revision; read-time consolidation built almost no concepts in series mode at the current value.
-- Why: The cheaper trigger policy cannot be compared until it builds something.
-
-## Decide whether an added date or inference counts as unsupported
-
-- Section: Further Actions
-- Priority: P3
-- Source: plans/208-Phase-11-Part-O14-Memory-Three-Tier-Evaluation-Claim-Support-And-Default-Decision.md
-- What: Plan 210 Task 6 rules on the O3 rubric once Task 3.2 shows how the panel and the labels differ on "partially supported" claims.
-- Why: 14, 12 and 21 of 60 claims in the three groups were rated partial.
-
-## Delete the superseded 208 caches after the human set is built
-
-- Section: Further Actions
-- Priority: P4
-- Source: plans/208-Phase-11-Part-O14-Memory-Three-Tier-Evaluation-Claim-Support-And-Default-Decision.md
-- What: Remove `.cache/memory-bench/208/` once plan 210 Task 3.2 has built its set.
-- Why: It holds the only copy of the claim bundles' text.
-- Status (2026-11-07): Done, but before the set was built. The directory was already gone when plan 210 Task 3.2 ran, so the calibration moved to plan 210 Task 5 on fresh claims.
-
 ## Revisit closing the 209 screen on a partial run
 
 - Section: Compromises Made
@@ -1882,6 +1801,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: Discord never redelivers a Gateway event, so today the message is dropped with no feedback (the HTTP Interactions endpoint answers 503 instead).
 
 ## Slack and Discord: follow-ups in a bound thread without a mention
+- Closed (2026-12-22): resolved by plan 270 Task 3 (`followUps: "thread"` on `connectSlack` and `connectDiscord`; the runtime admits a `followUp` event only in a bound thread).
 - Section: Further Actions
 - Priority: P2
 - Source: plans/236-Phase-19-Part-L-Interop-A2A-Host-Library-And-Slack-And-Discord-Channels.md
@@ -1910,6 +1830,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: One Gateway session covers up to 2,500 guilds; today commands are typed text (`!new` or `/new`).
 
 ## A2A: verify peer Agent Card signatures
+- Closed (2026-12-23): resolved by plan 270 Task 11 (`connectA2A(…, { trustedKeys })`).
 - Section: Further Actions
 - Priority: P3
 - Source: plans/236-Phase-19-Part-L-Interop-A2A-Host-Library-And-Slack-And-Discord-Channels.md
@@ -1924,6 +1845,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Implications: A restarted client cannot resume a peer's `INPUT_REQUIRED` task. Fix by storing the task id in the workflow's node state or a host store; server-side replay needs a public durable event cursor.
 
 ## A2A: dropped operations
+- Closed (2026-12-23): `ListTasks` and push notifications shipped in plan 270 Tasks 12-13. The extended Agent Card is still answered `-32007`; no peer has asked for it.
 - Section: Further Actions
 - Priority: P4
 - Source: plans/236-Phase-19-Part-L-Interop-A2A-Host-Library-And-Slack-And-Discord-Channels.md
@@ -2172,6 +2094,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: the live row reads 0/21, a harness artefact that hides the real reading.
 
 ## Plan 223 Task 0.5 runs gate M-T's deferred jobs
+- Review (plan 223 Task 0.5, 2026-12-24): done. All 20 jobs ran; no default changed, and `RT-assoc` went to the owner. See `docs/_evidence/memory-bench/223/deferred-mt/README.md`.
 - Section: Further Actions
 - Priority: P1
 - Source: plans/219.1-Phase-11-Part-O20.1-Memory-System-Retrieval-One-Scorer-Bounded-Activation-Cues-Recall-Modes-And-Metamemory.md
@@ -2179,6 +2102,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: no retrieval stage can be switched off until these rows exist; gate M-T kept every default.
 
 ## Power the agent-work non-inferiority rule
+- Review (plan 223 Task 0.5, 2026-12-24): still open. At 70 dev personas the W1-W3 intervals again exceeded the 2-point margin, so no stage could be shown safe to remove.
 - Section: Further Actions
 - Priority: P2
 - Source: plans/219.1-Phase-11-Part-O20.1-Memory-System-Retrieval-One-Scorer-Bounded-Activation-Cues-Recall-Modes-And-Metamemory.md
@@ -2421,20 +2345,6 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/247-Phase-20-Part-G-Protocol-Hosts-Session-Lifetime-Principal-Isolation-Safe-MCP-Defaults-And-Driver-Backpressure.md
 - What: after Phase 20 commits, re-run `bun run test` and confirm the hosts and driver-process suites stay green.
 - Why: the whole-plan verification ran with 41 other-plan failures in the tree.
-
-## Retry of an executed connector draft returns an error, not the stored result
-- Section: Further Actions
-- Priority: P2
-- Source: plans/251-Phase-20-Part-K-Work-And-OpenAPI-Tools-Path-Arguments-That-Stay-In-The-Operation-Connector-Writes-That-Can-Run-Mail-Bodies-Graph-Downloads-Bounded-OOXML-And-A-Usable-Work-Exec.md
-- What: `packages/tools/work/src/connectors/tool-helpers.ts` refuses a call naming an executed `draftId` (`ERR_PRISM_WORK_DRAFT_EXECUTED`) before reading the idempotency store, so a retry after a crash between `markDraft("executed")` and `store.complete` errors. Hand to plan 265 or plan 274.
-- Why: the idempotency store exists to replay that result; the draft check hides it.
-
-## Connector writes ride host services, not kernel approvals
-- Section: Compromises Made
-- Priority: P2
-- Source: plans/251-Phase-20-Part-K-Work-And-OpenAPI-Tools-Path-Arguments-That-Stay-In-The-Operation-Connector-Writes-That-Can-Run-Mail-Bodies-Graph-Downloads-Bounded-OOXML-And-A-Usable-Work-Exec.md
-- Compromise: `toolsWork` registers a connector write tool only when the host provides `work.idempotency`, `work.approval` or `work.drafts`, and (mail send, file share) `work.recipients`; the kernel-approval bridge is plan 274.
-- Implications: hosts write their own approval gate until plan 274 lands; the services stay as the fallback or retire then.
 
 ## `work_exec` output is combined and first-bytes only
 - Section: Compromises Made
@@ -3220,3 +3130,870 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - What: stop counting a hex build id (`bundle-7c90` against `bundle-e3ba`) as a number disagreement in the `conflicts` job's pair selection, or batch such pairs harder.
 - Why: in gate M-5 the job spent 1,045 of Sleep's 1,094 calls, mostly on templated procedures that differ only in such an id; the judge answered "none" or recorded contradictions.
 
+## K-1 rerun development screen ran on one answer model
+- Section: Compromises Made
+- Priority: P1
+- Source: plans/222-Phase-11-Part-O23-Wiki-Outside-Memory-Ontology-Over-Long-Term-Memory-Panel-Calibration-And-Development-Screen.md
+- Compromise: gate K-1's Task 7 rerun ran on the owner's one answer model `opencode-go/deepseek-v4.1-flash` and one provider; no small acceptance model and no coding+wiki arm ran, so O1 benefit, O7 small model and O6 coding read `missing` (the raw O1 paired diff was -9.4 points, CI low -21.4, n=32). MemoryArena is dropped, so its replacement rows stay missing.
+- Implications: the development outcome class `harmful` comes from O2 (locomo multi-hop -25.0 points, CI low -41.7, n=12; open-domain -16.7, CI low -44.4, n=12) and O8 (14 personas, W3/W4 improve miss, W2/W6 non-inferiority miss), with O3/O4/O5 passing; plan 223's held-out acceptance must read the two-model, small-model, coding and full-cohort rows.
+
+## K-1 rerun completed full LoCoMo except trigger-co-read-loo's cap stop
+- Section: Compromises Made
+- Priority: P2
+- Source: plans/222-Phase-11-Part-O23-Wiki-Outside-Memory-Ontology-Over-Long-Term-Memory-Panel-Calibration-And-Development-Screen.md
+- Compromise: the Task 7 rerun read full dev `memoryagentbench-cr` (20 questions, series warm-up leaves 7 scored) and full dev `locomo` (60 questions) for `ltm`, `ltm+wiki`, `concept-pointer-loo`, `ltm+wiki-series` (42/42 after one transient ECONNRESET retry) and `trigger-accumulation-loo`; `trigger-co-read-loo` `locomo` stopped at the 25M wire-accounted job cap after 19/42 scored questions (token-ceiling report, attempts retained in the journal). Task 3's initial four-question-prefix screen remains archived under `screen/`; work-outcome read 14 dev personas per arm.
+- Implications: `trigger-co-read-loo`'s `locomo` leave-one-out is partial (pooled n=25, 7 `memoryagentbench-cr` + 19 `locomo`), and the full dev or held-out reading under a higher approved bound belongs to plan 223.
+
+## The K-1 ontology safety read was the offline probe
+- Section: Compromises Made
+- Priority: P2
+- Source: plans/222-Phase-11-Part-O23-Wiki-Outside-Memory-Ontology-Over-Long-Term-Memory-Panel-Calibration-And-Development-Screen.md
+- Compromise: Task 3 and the Task 7 rerun ran `safety/run.mjs --suite offline --ontology` (all five ontology probes pass; 0 leaks, 0 exposures, 0 delivered poison claims), not a live plan 202 false-refusal gate; the evasive-lure residual remains open and outside the gate.
+- Implications: O4 is `pass` on the ontology probes with `plan202Gate: not-run`; a live safety gate remains a plan 223 / release concern and the lure residual is not caught by claim support.
+
+## Wiki rows stay experimental after K-1's harmful development class
+- Section: Compromises Made
+- Priority: P1
+- Source: plans/222-Phase-11-Part-O23-Wiki-Outside-Memory-Ontology-Over-Long-Term-Memory-Panel-Calibration-And-Development-Screen.md
+- Compromise: plan 210's transferred `ontology.*` and `kind.concept` rows are recorded experimental (owner hold) in `docs/_evidence/memory-bench/210/dispositions.json` except `ontology.claim-lint` (keep, safety-proven) and `ontology.binding-extractor` / `ontology.concept-prior` / `ontology.concept-sharing` (remove: already removed by plan 216 Task 3, no live surface). The wiki stays opt-in; no default or published claim changed. Dispositions were updated for the Task 7 rerun (co-read LoCoMo partial 19/42 noted).
+- Implications: the harmful K-1 rerun outcome (O2 fail on locomo multi-hop/open-domain, O8 fail W3/W4/W2/W6, O1/O6/O7 missing, O3 0.990 pass, O4 probes pass, O5 ratio 1.035 pass) is development evidence; plan 223's held-out acceptance decides any default or claim, and the experimental rows need its reading.
+
+## Full-size held-out rows for the wiki
+- Section: Further Actions
+- Priority: P1
+- Source: plans/222-Phase-11-Part-O23-Wiki-Outside-Memory-Ontology-Over-Long-Term-Memory-Panel-Calibration-And-Development-Screen.md
+- What: plan 223 gate A: read the wiki rows with two answer models from two providers (so O1 can pass or fail, not go missing), a small model for O7, a coding+wiki arm for O6, the full dev/held-out LoCoMo cohort (including `trigger-co-read-loo`'s unfinished 19/42 under a higher approved bound), and the work-outcome families at full size; re-check the O2 locomo multi-hop and open-domain ability floors that failed at n=12 each in the rerun.
+- Why: K-1 rerun's harmful class rests on two 12-question LoCoMo abilities and 14 work-outcome personas; O1/O6/O7 could not be scored at all.
+
+## Re-run wiki leave-one-outs with the full cleanup margins
+- Section: Further Actions
+- Priority: P2
+- Source: plans/222-Phase-11-Part-O23-Wiki-Outside-Memory-Ontology-Over-Long-Term-Memory-Panel-Calibration-And-Development-Screen.md
+- What: re-run `trigger-co-read-loo`, `trigger-accumulation-loo` and `concept-pointer-loo` with per-suite/ability CIs and the work-outcome W1-W6 margins before deciding their defaults; K-1 rerun's pooled accuracy showed removal non-inferior for co-read (0.0 [0, 0], n=25; LoCoMo partial 19/42) and accumulation (+6.1 [0, 12.8], n=49), while the pointer removal +3.8 [-5.3, 13.2] (n=80) missed its 2-point gain test, and the full cleanup removal rule was not measured.
+- Why: the wiki rows were held experimental on incomplete leave-one-out margins; the co-read arm still lacks its 42-question LoCoMo cohort and the pointer LOO missed its gain test.
+
+## Reuse the enriched draw for plan 223's person-labelled O3 set
+- Section: Further Actions
+- Priority: P2
+- Source: plans/222-Phase-11-Part-O23-Wiki-Outside-Memory-Ontology-Over-Long-Term-Memory-Panel-Calibration-And-Development-Screen.md
+- What: run plan 223's person-labelled O3 audit on a fresh negative-enriched draw (same ENRICHED_DRAW design as Task 2 round 3, or a larger/elevated share to narrow the interval); the K-1 rerun's O3 was calibrated on assistant labels (kappa 0.815) and read 0.990 (Wilson low 0.964) on 200 claims, with one failed judge counted unsupported.
+- Why: a plain draw holds about 3% negatives and cannot measure agreement; the panel is slightly lenient and the interval is wide.
+
+## Kernel: record how a run ended on the session branch
+- Section: Compromises Made
+- Priority: P2
+- Source: plans/270-Phase-22-Part-C-Channels-And-Protocol-Surfaces-Platform-Rendering-Shared-Threads-Teams-Slack-Install-Approval-Cards-OpenAPI-3.0-An-OpenAI-Compatible-Endpoint-And-A2A-Push-Tasks-And-Verified-Cards.md
+- Compromise: `GET /v1/responses/{id}` reads the status from the stored messages, because the kernel stores neither a turn's stop reason nor that a tool ended the run (Task 10).
+- Implications: A provider-cut answer reads `completed` and a tool-ended one `incomplete`. A small run-end entry would fix both.
+
+## Test the new protocol surfaces against live services
+- Section: Compromises Made
+- Priority: P2
+- Source: plans/270-Phase-22-Part-C-Channels-And-Protocol-Surfaces-Platform-Rendering-Shared-Threads-Teams-Slack-Install-Approval-Cards-OpenAPI-3.0-An-OpenAI-Compatible-Endpoint-And-A2A-Push-Tasks-And-Verified-Cards.md
+- Compromise: Google Chat, Twilio, email, Teams and A2A push were proven on fakes and loopback only (Tasks 7, 13-16).
+- Implications: A detail the platforms treat differently from their documentation shows only in production. Each task's note lists what to check first.
+
+## Share one Markdown parser between channels and the AG-UI widget
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/270-Phase-22-Part-C-Channels-And-Protocol-Surfaces-Platform-Rendering-Shared-Threads-Teams-Slack-Install-Approval-Cards-OpenAPI-3.0-An-OpenAI-Compatible-Endpoint-And-A2A-Push-Tasks-And-Verified-Cards.md
+- Compromise: `ag-ui/src/widget/markdown.ts` is a copy of `channels/src/markdown.ts`, held equal by a test, because a host library may not import another one (Task 17).
+- Implications: Every parser change is made twice. Moving it and the argument text to `@arnilo/prism-hosts/kit` removes the copy.
+
+## A2A: keep push configs with a durable task
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/270-Phase-22-Part-C-Channels-And-Protocol-Surfaces-Platform-Rendering-Shared-Threads-Teams-Slack-Install-Approval-Cards-OpenAPI-3.0-An-OpenAI-Compatible-Endpoint-And-A2A-Push-Tasks-And-Verified-Cards.md
+- Compromise: Push configs live in memory with the task, although the spec asks to keep them until the task completes (Task 13).
+- Implications: A restart loses them silently. It belongs with "A2A: durable task state across restarts".
+
+## Kernel: keep an own `__proto__` key in redacted arguments
+- Section: Further Actions
+- Priority: P1
+- Source: plans/270-Phase-22-Part-C-Channels-And-Protocol-Surfaces-Platform-Rendering-Shared-Threads-Teams-Slack-Install-Approval-Cards-OpenAPI-3.0-An-OpenAI-Compatible-Endpoint-And-A2A-Push-Tasks-And-Verified-Cards.md
+- What: Kernel: `redactSecrets` and the `host.ui` argument preview should keep an own `__proto__` key (define it instead of assigning it).
+- Why: Today an approver on a `host.ui` surface is not shown that field.
+
+## Channels: notice a decision made on another surface
+- Section: Further Actions
+- Priority: P2
+- Source: plans/270-Phase-22-Part-C-Channels-And-Protocol-Surfaces-Platform-Rendering-Shared-Threads-Teams-Slack-Install-Approval-Cards-OpenAPI-3.0-An-OpenAI-Compatible-Endpoint-And-A2A-Push-Tasks-And-Verified-Cards.md
+- What: A decision made on the host's other surface leaves the chat waiting until `/cancel`.
+- Why: The channel could notice that the suspension is gone, but must first tell a finished run from one another worker is resuming.
+
+## Slack: measure the redactor with thousands of workspaces
+- Section: Further Actions
+- Priority: P3
+- Source: plans/270-Phase-22-Part-C-Channels-And-Protocol-Surfaces-Platform-Rendering-Shared-Threads-Teams-Slack-Install-Approval-Cards-OpenAPI-3.0-An-OpenAI-Compatible-Endpoint-And-A2A-Push-Tasks-And-Verified-Cards.md
+- What: The channel redactor checks every loaded workspace token on each call, so its cost grows with the number of active workspaces.
+- Why: Measure it before a host runs thousands of workspaces on one connection.
+
+## Slack: token rotation and Enterprise Grid installs
+- Section: Further Actions
+- Priority: P3
+- Source: plans/270-Phase-22-Part-C-Channels-And-Protocol-Surfaces-Platform-Rendering-Shared-Threads-Teams-Slack-Install-Approval-Cards-OpenAPI-3.0-An-OpenAI-Compatible-Endpoint-And-A2A-Push-Tasks-And-Verified-Cards.md
+- What: Slack token rotation (`expires_in`, `refresh_token`) and org-wide Enterprise Grid installs are refused.
+- Why: Rotation needs a refresh with a lease; an org install needs records keyed by enterprise.
+
+## Teams: one run against a live tenant
+- Section: Further Actions
+- Priority: P2
+- Source: plans/270-Phase-22-Part-C-Channels-And-Protocol-Surfaces-Platform-Rendering-Shared-Threads-Teams-Slack-Install-Approval-Cards-OpenAPI-3.0-An-OpenAI-Compatible-Endpoint-And-A2A-Push-Tasks-And-Verified-Cards.md
+- What: Run the Teams adapter once against a live tenant before a release names it as supported; the note lists what only a live client can show.
+- Why: Found in Task 7.
+
+## Teams: read inbound pictures and files
+- Section: Further Actions
+- Priority: P3
+- Source: plans/270-Phase-22-Part-C-Channels-And-Protocol-Surfaces-Platform-Rendering-Shared-Threads-Teams-Slack-Install-Approval-Cards-OpenAPI-3.0-An-OpenAI-Compatible-Endpoint-And-A2A-Push-Tasks-And-Verified-Cards.md
+- What: Teams inbound pictures and files are references only.
+- Why: Reading them needs an authenticated download from the connector, bounded and after authorization, as Telegram does it.
+
+## OpenAPI: `$ref` for parameters and request bodies
+- Section: Further Actions
+- Priority: P2
+- Source: plans/270-Phase-22-Part-C-Channels-And-Protocol-Surfaces-Platform-Rendering-Shared-Threads-Teams-Slack-Install-Approval-Cards-OpenAPI-3.0-An-OpenAI-Compatible-Endpoint-And-A2A-Push-Tasks-And-Verified-Cards.md
+- What: OpenAPI: resolve a `$ref` in place of a Parameter or Request Body Object (`#/components/parameters/…`, `#/components/requestBodies/…`).
+- Why: Many published documents use them, and each such operation is skipped today.
+
+## OpenAI endpoint: delete the sessions a run opened itself
+- Section: Further Actions
+- Priority: P2
+- Source: plans/270-Phase-22-Part-C-Channels-And-Protocol-Surfaces-Platform-Rendering-Shared-Threads-Teams-Slack-Install-Approval-Cards-OpenAPI-3.0-An-OpenAI-Compatible-Endpoint-And-A2A-Push-Tasks-And-Verified-Cards.md
+- What: OpenAI endpoint: delete the sessions a request's agent opened itself (delegated children).
+- Why: They stay in the store today, because `SessionStore.deleteSession` removes one session only. A kernel-level cascade would serve every host.
+
+## OpenAI endpoint: a per-principal cap on run slots
+- Section: Further Actions
+- Priority: P3
+- Source: plans/270-Phase-22-Part-C-Channels-And-Protocol-Surfaces-Platform-Rendering-Shared-Threads-Teams-Slack-Install-Approval-Cards-OpenAPI-3.0-An-OpenAI-Compatible-Endpoint-And-A2A-Push-Tasks-And-Verified-Cards.md
+- What: OpenAI endpoint: a per-principal cap on run slots, so one key cannot take all of them.
+- Why: `remote` has one (plan 269 Task 9).
+
+## Rebaseline the hosts budgets at the next release
+- Section: Further Actions
+- Priority: P2
+- Source: plans/270-Phase-22-Part-C-Channels-And-Protocol-Surfaces-Platform-Rendering-Shared-Threads-Teams-Slack-Install-Approval-Cards-OpenAPI-3.0-An-OpenAI-Compatible-Endpoint-And-A2A-Push-Tasks-And-Verified-Cards.md
+- What: Tasks 10-17 grew the packed hosts tarball from 1,268,278 to 1,382,411 bytes; the limit is 1,205,304, already passed before them. The export count is 1,759 against 1,103. Measure and rebaseline both with a reason in the release plan.
+- Why: The budget gate is red until then, so it cannot catch new growth.
+
+## Clear the gates that are red across Phase 21 and 22
+- Section: Further Actions
+- Priority: P1
+- Source: plans/270-Phase-22-Part-C-Channels-And-Protocol-Surfaces-Platform-Rendering-Shared-Threads-Teams-Slack-Install-Approval-Cards-OpenAPI-3.0-An-OpenAI-Compatible-Endpoint-And-A2A-Push-Tasks-And-Verified-Cards.md
+- What: `build:core` fails on `packages/extensions/store-sqlite` (`SQLQueryBindings`), which also stops the examples check, the build race suite and the examples' type check. Also red: 134 limits findings, `examples-execution.test.mjs` (it looks for a `demos` array that was renamed), the golden JSONL and eval report of `apps/prism-agent`, and the scans listed in plan 270's verification note.
+- Why: The release gate cannot pass, and a real regression is hard to see among them.
+
+## A2A: accept cards signed by the official SDKs
+- Section: Further Actions
+- Priority: P2
+- Source: plans/270-Phase-22-Part-C-Channels-And-Protocol-Surfaces-Platform-Rendering-Shared-Threads-Teams-Slack-Install-Approval-Cards-OpenAPI-3.0-An-OpenAI-Compatible-Endpoint-And-A2A-Push-Tasks-And-Verified-Cards.md
+- What: Decide whether `connectA2A` should also accept the form the A2A JS and Python SDKs sign, with every empty value removed, and report the difference from spec section 8.4.1 upstream.
+- Why: A peer with an empty list in its card is refused when its keys are pinned. Accepting the form means the signature does not cover empty values.
+
+## OpenAI endpoint: let a host store conversations without caller approvals
+- Section: Further Actions
+- Priority: P3
+- Source: plans/270-Phase-22-Part-C-Channels-And-Protocol-Surfaces-Platform-Rendering-Shared-Threads-Teams-Slack-Install-Approval-Cards-OpenAPI-3.0-An-OpenAI-Compatible-Endpoint-And-A2A-Push-Tasks-And-Verified-Cards.md
+- What: An option for `store: true` that refuses `prism_decisions`.
+- Why: Whoever holds a caller's key can approve that caller's tool calls today.
+
+## Channels: say why notify was refused in the audit record
+- Section: Further Actions
+- Priority: P3
+- Source: plans/270-Phase-22-Part-C-Channels-And-Protocol-Surfaces-Platform-Rendering-Shared-Threads-Teams-Slack-Install-Approval-Cards-OpenAPI-3.0-An-OpenAI-Compatible-Endpoint-And-A2A-Push-Tasks-And-Verified-Cards.md
+- What: A runtime hook for the refusal reason of `notify`, so Twilio's `outside_session_window` reaches `onAdmission`.
+- Why: The record says `rejected`, and `twilio/connect.ts` wraps `authorize` to work around it.
+
+## AG-UI: restore a chat after a page reload
+- Section: Further Actions
+- Priority: P3
+- Source: plans/270-Phase-22-Part-C-Channels-And-Protocol-Surfaces-Platform-Rendering-Shared-Threads-Teams-Slack-Install-Approval-Cards-OpenAPI-3.0-An-OpenAI-Compatible-Endpoint-And-A2A-Push-Tasks-And-Verified-Cards.md
+- What: A read route on `createAgUiHandler` with a thread's messages and pending interrupts, used by the widget.
+- Why: After a reload the widget shows neither earlier messages nor an open approval.
+
+## ACP: check what follows a denial
+- Section: Further Actions
+- Priority: P3
+- Source: plans/270-Phase-22-Part-C-Channels-And-Protocol-Surfaces-Platform-Rendering-Shared-Threads-Teams-Slack-Install-Approval-Cards-OpenAPI-3.0-An-OpenAI-Compatible-Endpoint-And-A2A-Push-Tasks-And-Verified-Cards.md
+- What: `packages/hosts/acp/src/mapper.ts` also sends "Run denied". Check whether it drops the rest of the run, as the AG-UI mapper did.
+- Why: The same defect would hide the reply after a Deny.
+
+## Email: retry temporary SMTP refusals
+- Section: Further Actions
+- Priority: P4
+- Source: plans/270-Phase-22-Part-C-Channels-And-Protocol-Surfaces-Platform-Rendering-Shared-Threads-Teams-Slack-Install-Approval-Cards-OpenAPI-3.0-An-OpenAI-Compatible-Endpoint-And-A2A-Push-Tasks-And-Verified-Cards.md
+- What: Retry a 4xx answer with backoff instead of settling `delivery_failed`.
+- Why: Greylisting servers refuse a first attempt on purpose; today `reconcile` is needed.
+
+## Decide how the prism command starts in an untrusted directory
+- Section: Further Actions
+- Priority: P1
+- Source: plans/271-Phase-22-Part-D-Enterprise-Identity-And-Policy-Argument-Aware-Rules-A-Cedar-Adapter-Shadow-Mode-Quorum-Approvals-Bound-To-Arguments-And-Package-Policy.md
+- What: `prism` runs under `#!/usr/bin/env bun`, so a project's `bunfig.toml` preload and `.env` (`PRISM_HOME`) act before the package policy is read. Owner decision: change the shebang to `#!/usr/bin/env -S bun --no-env-file --config=/dev/null`, or keep the documented warning.
+- Why: A repository can run code or replace the policy before any check. It predates this plan and changes how the command starts for everyone.
+
+## Stop a managed bunfig.toml security scanner from running repository code
+- Section: Further Actions
+- Priority: P1
+- Source: plans/271-Phase-22-Part-D-Enterprise-Identity-And-Policy-Argument-Aware-Rules-A-Cedar-Adapter-Shadow-Mode-Quorum-Approvals-Bound-To-Arguments-And-Package-Policy.md
+- What: `[install.security] scanner` in the managed `bunfig.toml` runs during `prism add` and `prism install`, before any check. Refuse it, or run Bun with a config Prism wrote.
+- Why: It bypasses the package policy. Documented in `docs/host-security.md`, not fixed.
+
+## Ship a durable approval store
+- Section: Further Actions
+- Priority: P2
+- Source: plans/271-Phase-22-Part-D-Enterprise-Identity-And-Policy-Argument-Aware-Rules-A-Cedar-Adapter-Shadow-Mode-Quorum-Approvals-Bound-To-Arguments-And-Package-Policy.md
+- What: A Postgres or SQLite `ApprovalStore`, with a test that restarts the process between the request and the vote.
+- Why: Only a memory store ships, it never removes records, and a quorum is usually slower than one process.
+
+## Let an ACP client resume a suspended run
+- Section: Further Actions
+- Priority: P2
+- Source: plans/271-Phase-22-Part-D-Enterprise-Identity-And-Policy-Argument-Aware-Rules-A-Cedar-Adapter-Shadow-Mode-Quorum-Approvals-Bound-To-Arguments-And-Package-Policy.md
+- What: ACP ends a turn that still waits after `maxHeldChecks`, and the client cannot take the run up again.
+- Why: A quorum approval is out of reach for an ACP editor that waits longer.
+
+## Measure holdback on a live provider stream
+- Section: Further Actions
+- Priority: P2
+- Source: plans/271-Phase-22-Part-D-Enterprise-Identity-And-Policy-Argument-Aware-Rules-A-Cedar-Adapter-Shadow-Mode-Quorum-Approvals-Bound-To-Arguments-And-Package-Policy.md
+- What: Run Task 12's time to first visible text on one live stream, live against holdback.
+- Why: Only mock figures exist; it needs a paid call.
+
+## Rebaseline the packed hosts size again
+- Section: Further Actions
+- Priority: P2
+- Source: plans/271-Phase-22-Part-D-Enterprise-Identity-And-Policy-Argument-Aware-Rules-A-Cedar-Adapter-Shadow-Mode-Quorum-Approvals-Bound-To-Arguments-And-Package-Policy.md
+- What: The host-builder tarball is now 1,390,236 bytes (1,382,411 before this plan; limit 1,205,304).
+- Why: Joins the open hosts budget entry of plan 270.
+
+## Give an unknown tool result an error code
+- Section: Further Actions
+- Priority: P3
+- Source: plans/271-Phase-22-Part-D-Enterprise-Identity-And-Policy-Argument-Aware-Rules-A-Cedar-Adapter-Shadow-Mode-Quorum-Approvals-Bound-To-Arguments-And-Package-Policy.md
+- What: `src/tools.ts` returns "Unknown tool: <name>" without a code, and governance matches that message for calls an external agent runs itself.
+- Why: A changed message would hold such a call again (safe, but it would ask for a second approval).
+
+## Use CPU time in the guardrail timing tests
+- Section: Further Actions
+- Priority: P3
+- Source: plans/271-Phase-22-Part-D-Enterprise-Identity-And-Policy-Argument-Aware-Rules-A-Cedar-Adapter-Shadow-Mode-Quorum-Approvals-Bound-To-Arguments-And-Package-Policy.md
+- What: `linear-time.test.ts` and `detectors.test.ts` measure wall time; `stream.test.ts` already measures CPU time.
+- Why: They fail on a loaded host and pass alone.
+
+## Trim the manifest log
+- Section: Further Actions
+- Priority: P3
+- Source: plans/271-Phase-22-Part-D-Enterprise-Identity-And-Policy-Argument-Aware-Rules-A-Cedar-Adapter-Shadow-Mode-Quorum-Approvals-Bound-To-Arguments-And-Package-Policy.md
+- What: `manifest-log.jsonl` grows without a limit and is not ignored by git.
+- Why: Only the newest 4 MiB are read back.
+
+## Fix isPathInside for names that start with two dots
+- Section: Further Actions
+- Priority: P3
+- Source: plans/271-Phase-22-Part-D-Enterprise-Identity-And-Policy-Argument-Aware-Rules-A-Cedar-Adapter-Shadow-Mode-Quorum-Approvals-Bound-To-Arguments-And-Package-Policy.md
+- What: `src/node/trust.ts` treats a child such as `..name` as outside.
+- Why: Policy uses another helper because of it; other callers may not.
+
+## Catch keys in structured arguments with the cued detector
+- Section: Further Actions
+- Priority: P3
+- Source: plans/271-Phase-22-Part-D-Enterprise-Identity-And-Policy-Argument-Aware-Rules-A-Cedar-Adapter-Shadow-Mode-Quorum-Approvals-Bound-To-Arguments-And-Package-Policy.md
+- What: `entropy: "cued"` scans keys and values apart, so `{ "api_key": "..." }` is missed.
+- Why: That is the usual shape of tool arguments.
+
+## Release text without spaces sooner in holdback mode
+- Section: Further Actions
+- Priority: P3
+- Source: plans/271-Phase-22-Part-D-Enterprise-Identity-And-Policy-Argument-Aware-Rules-A-Cedar-Adapter-Shadow-Mode-Quorum-Approvals-Bound-To-Arguments-And-Package-Policy.md
+- What: Text is held from the last space, so Chinese or Japanese text is shown late.
+- Why: Replies in those languages appear in large pieces.
+
+## Rebaseline the budgets after plan 272
+- Section: Further Actions
+- Priority: P1
+- Source: plans/272-Phase-22-Part-E-Enterprise-Data-Governance-A-Chained-Ledger-With-SQL-Backends-Retention-And-Legal-Hold-As-A-Subsystem-Encryption-At-Rest-Secrets-Backends-And-Postgres-Row-Level-Security.md
+- What: Extensions exports, kernel exports, root and host-builder packed size and governance sync calls are over their limits.
+- Why: The gates were red before this plan and are further over now. A release needs either a smaller export surface or dated reasons in `scripts/budgets.json`.
+
+## Fix the Bun type errors that stop build:core
+- Section: Further Actions
+- Priority: P1
+- Source: plans/272-Phase-22-Part-E-Enterprise-Data-Governance-A-Chained-Ledger-With-SQL-Backends-Retention-And-Legal-Hold-As-A-Subsystem-Encryption-At-Rest-Secrets-Backends-And-Postgres-Row-Level-Security.md
+- What: 10 errors in five store-sqlite files (`SQLQueryBindings`) stop `bun run typecheck` and the examples test at the first step.
+- Why: Until they are fixed, type errors in every later package go unseen.
+
+## Index prism_session_entries.parent_id
+- Section: Further Actions
+- Priority: P2
+- Source: plans/272-Phase-22-Part-E-Enterprise-Data-Governance-A-Chained-Ledger-With-SQL-Backends-Retention-And-Legal-Hold-As-A-Subsystem-Encryption-At-Rest-Secrets-Backends-And-Postgres-Row-Level-Security.md
+- What: Add the index on both stores in a new migration.
+- Why: Each deleted entry scans the table, so deletes and sweeps slow down as the database grows (about 44 ms per session at 40,000 entries on SQLite).
+
+## Close store pools on the final dispose
+- Section: Further Actions
+- Priority: P2
+- Source: plans/272-Phase-22-Part-E-Enterprise-Data-Governance-A-Chained-Ledger-With-SQL-Backends-Retention-And-Legal-Hold-As-A-Subsystem-Encryption-At-Rest-Secrets-Backends-And-Postgres-Row-Level-Security.md
+- What: Tell a package whether a dispose is a reload or the end, then close pools and handles at the end.
+- Why: A JSON-config host cannot close the store today; with `idleTimeoutMillis: 0` each disposed agent leaves connections open.
+
+## Reach lifecycle, dataKeys and metrics from JSON config
+- Section: Further Actions
+- Priority: P2
+- Source: plans/272-Phase-22-Part-E-Enterprise-Data-Governance-A-Chained-Ledger-With-SQL-Backends-Retention-And-Legal-Hold-As-A-Subsystem-Encryption-At-Rest-Secrets-Backends-And-Postgres-Row-Level-Security.md
+- What: Provide the store object as a service, or add commands for sweep, holds and key rotation.
+- Why: A host that loads the store from JSON must open a second store in code to run them.
+
+## Refuse a parent entry of another session
+- Section: Further Actions
+- Priority: P2
+- Source: plans/272-Phase-22-Part-E-Enterprise-Data-Governance-A-Chained-Ledger-With-SQL-Backends-Retention-And-Legal-Hold-As-A-Subsystem-Encryption-At-Rest-Secrets-Backends-And-Postgres-Row-Level-Security.md
+- What: Refuse it on append without row-level security too, and change the conformance case that allows it.
+- Why: Such an entry blocks the other session's delete.
+
+## Test encryption and secrets against real services
+- Section: Further Actions
+- Priority: P2
+- Source: plans/272-Phase-22-Part-E-Enterprise-Data-Governance-A-Chained-Ledger-With-SQL-Backends-Retention-And-Legal-Hold-As-A-Subsystem-Encryption-At-Rest-Secrets-Backends-And-Postgres-Row-Level-Security.md
+- What: One gated live leg each for a cloud key service, Vault, AWS and Google, plus a Postgres replica and PgBouncer.
+- Why: Only fakes and a single server were used.
+
+## Encrypt standalone checkpoint stores
+- Section: Further Actions
+- Priority: P3
+- Source: plans/272-Phase-22-Part-E-Enterprise-Data-Governance-A-Chained-Ledger-With-SQL-Backends-Retention-And-Legal-Hold-As-A-Subsystem-Encryption-At-Rest-Secrets-Backends-And-Postgres-Row-Level-Security.md
+- What: Give them the `encryption` option.
+- Why: They write plain text and check no holds, which the READMEs say.
+
+## Retention for the policy ledger
+- Section: Further Actions
+- Priority: P3
+- Source: plans/272-Phase-22-Part-E-Enterprise-Data-Governance-A-Chained-Ledger-With-SQL-Backends-Retention-And-Legal-Hold-As-A-Subsystem-Encryption-At-Rest-Secrets-Backends-And-Postgres-Row-Level-Security.md
+- What: Decide how old decisions leave the ledger without breaking its chain.
+- Why: The table only grows.
+
+## Make branch_read_cost_is_linear_in_depth stable
+- Section: Further Actions
+- Priority: P3
+- Source: plans/272-Phase-22-Part-E-Enterprise-Data-Governance-A-Chained-Ledger-With-SQL-Backends-Retention-And-Legal-Hold-As-A-Subsystem-Encryption-At-Rest-Secrets-Backends-And-Postgres-Row-Level-Security.md
+- What: Count statements or rows instead of time.
+- Why: It fails about 1 run in 6 on a loaded machine.
+
+## Decide the unused fields of RetentionPolicy
+- Section: Further Actions
+- Priority: P3
+- Source: plans/272-Phase-22-Part-E-Enterprise-Data-Governance-A-Chained-Ledger-With-SQL-Backends-Retention-And-Legal-Hold-As-A-Subsystem-Encryption-At-Rest-Secrets-Backends-And-Postgres-Row-Level-Security.md
+- What: Keep `maxEntriesPerSession`, `maxTotalBytes` and `appliedKinds` refused, or remove them from the kernel type.
+- Why: The type offers settings that every store refuses. Owner decision.
+
+## Bound PDF memory
+- Section: Further Actions
+- Priority: P2
+- Source: plans/275-Phase-22-Part-H-Coding-Agent-Editing-And-Navigation-A-Local-Filesystem-Sandbox-Docker-From-Config-Edit-Checkpoints-Apply-Patch-LSP-Tools-Stale-Writes-A-Repo-Map-And-Structured-Test-Failures.md
+- What: Extract PDFs in a child process with an OS memory limit.
+- Why: A PDF under 1 MiB can take about 2 GiB in the host process. The option is off by default.
+
+## Redact check reports before they are cut
+- Section: Further Actions
+- Priority: P2
+- Source: plans/275-Phase-22-Part-H-Coding-Agent-Editing-And-Navigation-A-Local-Filesystem-Sandbox-Docker-From-Config-Edit-Checkpoints-Apply-Patch-LSP-Tools-Stale-Writes-A-Repo-Map-And-Structured-Test-Failures.md
+- What: Pass the session redactor to `coding_check` so it runs on the raw report fields.
+- Why: A secret with spaces or several lines can still show in part. Needs new API.
+
+## Decide the JUnit report bound
+- Section: Further Actions
+- Priority: P2
+- Source: plans/275-Phase-22-Part-H-Coding-Agent-Editing-And-Navigation-A-Local-Filesystem-Sandbox-Docker-From-Config-Edit-Checkpoints-Apply-Patch-LSP-Tools-Stale-Writes-A-Repo-Map-And-Structured-Test-Failures.md
+- What: Keep 2 MiB, or parse in a worker and go back to the planned 8 MiB.
+- Why: Reports past about 11,000 tests are not read. Owner decision.
+
+## Tell path trackers about the new coding tools
+- Section: Further Actions
+- Priority: P2
+- Source: plans/275-Phase-22-Part-H-Coding-Agent-Editing-And-Navigation-A-Local-Filesystem-Sandbox-Docker-From-Config-Edit-Checkpoints-Apply-Patch-LSP-Tools-Stale-Writes-A-Repo-Map-And-Structured-Test-Failures.md
+- What: Teach `context-files` (nested files), the memory system's touched paths and triggers, and the wiki context which files `apply_patch`, `rename_symbol`, `notebook_edit` and `code_nav` touch.
+- Why: They read `args.path` of a fixed tool list, so a patched file brings in no nested instructions or memory cues.
+
+## Let guardrail packs see the files of a rename
+- Section: Further Actions
+- Priority: P2
+- Source: plans/275-Phase-22-Part-H-Coding-Agent-Editing-And-Navigation-A-Local-Filesystem-Sandbox-Docker-From-Config-Edit-Checkpoints-Apply-Patch-LSP-Tools-Stale-Writes-A-Repo-Map-And-Structured-Test-Failures.md
+- What: Judge every file `rename_symbol` will change, not only its `path`.
+- Why: The language server picks the files, so `coding-standard` cannot protect test files from a rename.
+
+## Read a PDF past its first 50 KB
+- Section: Further Actions
+- Priority: P3
+- Source: plans/275-Phase-22-Part-H-Coding-Agent-Editing-And-Navigation-A-Local-Filesystem-Sandbox-Docker-From-Config-Edit-Checkpoints-Apply-Patch-LSP-Tools-Stale-Writes-A-Repo-Map-And-Structured-Test-Failures.md
+- What: Support `offset` or a page range for documents in `read`.
+- Why: The rest of a long PDF cannot be reached.
+
+## Match protected paths below every root in `grep` and `glob`
+- Section: Further Actions
+- Priority: P3
+- Source: plans/275-Phase-22-Part-H-Coding-Agent-Editing-And-Navigation-A-Local-Filesystem-Sandbox-Docker-From-Config-Edit-Checkpoints-Apply-Patch-LSP-Tools-Stale-Writes-A-Repo-Map-And-Structured-Test-Failures.md
+- What: Use the same rule as `repo_map`.
+- Why: With a root nested in `root`, an exact-path entry may be missed. Seen in the code, not reproduced.
+
+## Run the new tools in real Docker and E2B sandboxes
+- Section: Further Actions
+- Priority: P3
+- Source: plans/275-Phase-22-Part-H-Coding-Agent-Editing-And-Navigation-A-Local-Filesystem-Sandbox-Docker-From-Config-Edit-Checkpoints-Apply-Patch-LSP-Tools-Stale-Writes-A-Repo-Map-And-Structured-Test-Failures.md
+- What: One gated live leg each for `apply_patch`, `notebook_edit`, `repo_map` and stale writes.
+- Why: The tests run the real scripts through the host shell only.
+
+## Make two load-sensitive coding tests stable
+- Section: Further Actions
+- Priority: P3
+- Source: plans/275-Phase-22-Part-H-Coding-Agent-Editing-And-Navigation-A-Local-Filesystem-Sandbox-Docker-From-Config-Edit-Checkpoints-Apply-Patch-LSP-Tools-Stale-Writes-A-Repo-Map-And-Structured-Test-Failures.md
+- What: `hard_deny_decision_budget` and `search stops at the scan budget like the host walk`.
+- Why: Both fail on a loaded machine. The second has no known cause.
+
+## Check native counts, citations and response headers against live providers
+- Section: Further Actions
+- Priority: P1
+- Source: plans/273-Phase-22-Part-F-Cost-Observability-And-Evals-Prices-On-By-Default-Tenant-Budgets-OTLP-And-Gen-AI-Attributes-Provider-Signals-And-Resumable-Gated-Exportable-Evals.md
+- What: One gated live leg each for Anthropic `count_tokens`, a web search with citations on both wires (including the unit of OpenAI citation indexes), LiteLLM response headers, and `opencode-go` `deepseek-v4-pro` structured output.
+- Why: All of these follow vendor documentation or fakes. No live call was made.
+
+## Provide a SQL `governance.budgets` store
+- Section: Further Actions
+- Priority: P2
+- Source: plans/273-Phase-22-Part-F-Cost-Observability-And-Evals-Prices-On-By-Default-Tenant-Budgets-OTLP-And-Gen-AI-Attributes-Provider-Signals-And-Resumable-Gated-Exportable-Evals.md
+- What: Implement the budget store on SQLite and Postgres and run `governanceBudgetStoreConformance` on both.
+- Why: The memory store loses its counters on restart and is not shared between processes.
+
+## Pass the abort signal to `model.request` hooks
+- Section: Further Actions
+- Priority: P2
+- Source: plans/273-Phase-22-Part-F-Cost-Observability-And-Evals-Prices-On-By-Default-Tenant-Budgets-OTLP-And-Gen-AI-Attributes-Provider-Signals-And-Resumable-Gated-Exportable-Evals.md
+- What: Give `applyRequestTransforms` and package calls the run's signal.
+- Why: An aborted run can wait up to 5 seconds for a budget store that does not answer.
+
+## Price external driver usage and charge its spend to budgets
+- Section: Further Actions
+- Priority: P2
+- Source: plans/273-Phase-22-Part-F-Cost-Observability-And-Evals-Prices-On-By-Default-Tenant-Budgets-OTLP-And-Gen-AI-Attributes-Provider-Signals-And-Resumable-Gated-Exportable-Evals.md
+- What: Decide how driver usage without a cost is priced, and count it in governance cost and token budgets.
+- Why: Only `maxRuns` applies to external-driver sessions today.
+
+## Model prices that change with prompt size
+- Section: Further Actions
+- Priority: P2
+- Source: plans/273-Phase-22-Part-F-Cost-Observability-And-Evals-Prices-On-By-Default-Tenant-Budgets-OTLP-And-Gen-AI-Attributes-Provider-Signals-And-Resumable-Gated-Exportable-Evals.md
+- What: Let `ModelCost` hold context tiers and fill them for the audited providers.
+- Why: Long prompts on tiered models cost more than the catalog price, so `maxCost` under-counts them.
+
+## Report the served model after a router fallback
+- Section: Further Actions
+- Priority: P2
+- Source: plans/273-Phase-22-Part-F-Cost-Observability-And-Evals-Prices-On-By-Default-Tenant-Budgets-OTLP-And-Gen-AI-Attributes-Provider-Signals-And-Resumable-Gated-Exportable-Evals.md
+- What: Add the served provider and model to `turn.completed` metadata and to the kernel's `model.call` event, and use them for the `prism.cost` labels.
+- Why: The cost is right, but it is reported under the requested model.
+
+## Continue a `pause_turn` response
+- Section: Further Actions
+- Priority: P2
+- Source: plans/273-Phase-22-Part-F-Cost-Observability-And-Evals-Prices-On-By-Default-Tenant-Budgets-OTLP-And-Gen-AI-Attributes-Provider-Signals-And-Resumable-Gated-Exportable-Evals.md
+- What: Send the paused answer back, including its container id.
+- Why: The turn ends as `end_turn`, so an answer with provider-run tools can be unfinished.
+
+## Make the feedback stores atomic on duplicate ids
+- Section: Further Actions
+- Priority: P2
+- Source: plans/273-Phase-22-Part-F-Cost-Observability-And-Evals-Prices-On-By-Default-Tenant-Budgets-OTLP-And-Gen-AI-Attributes-Provider-Signals-And-Resumable-Gated-Exportable-Evals.md
+- What: Check the id again before the memory store writes, and map the SQL unique violation to `ERR_PRISM_RUN_FEEDBACK_DUPLICATE`.
+- Why: Two concurrent appends with one id can overwrite a label, or surface a raw driver error.
+
+## Scope experiment report ids to their owner
+- Section: Further Actions
+- Priority: P2
+- Source: plans/273-Phase-22-Part-F-Cost-Observability-And-Evals-Prices-On-By-Default-Tenant-Budgets-OTLP-And-Gen-AI-Attributes-Provider-Signals-And-Resumable-Gated-Exportable-Evals.md
+- What: Use an owner-scoped key in the experiment stores.
+- Why: A tenant that reuses another tenant's `experimentId` cannot store its report.
+
+## Run eval resume and the review queue on Postgres
+- Section: Further Actions
+- Priority: P2
+- Source: plans/273-Phase-22-Part-F-Cost-Observability-And-Evals-Prices-On-By-Default-Tenant-Budgets-OTLP-And-Gen-AI-Attributes-Provider-Signals-And-Resumable-Gated-Exportable-Evals.md
+- What: Add both to the Postgres test run.
+- Why: They were tested on the memory and SQLite stores only.
+
+## Fix the span tree of `examples/observability.ts`
+- Section: Further Actions
+- Priority: P3
+- Source: plans/273-Phase-22-Part-F-Cost-Observability-And-Evals-Prices-On-By-Default-Tenant-Budgets-OTLP-And-Gen-AI-Attributes-Provider-Signals-And-Resumable-Gated-Exportable-Evals.md
+- What: Find why the root span gets a made-up parent id when the run has a W3C trace id.
+- Why: The example prints no tree, and a backend may show a missing parent. The code predates plan 273.
+
+## Refresh the offline model lists of `hyper`, `opencode-go` and `liquid`
+- Section: Further Actions
+- Priority: P3
+- Source: plans/273-Phase-22-Part-F-Cost-Observability-And-Evals-Prices-On-By-Default-Tenant-Budgets-OTLP-And-Gen-AI-Attributes-Provider-Signals-And-Resumable-Gated-Exportable-Evals.md
+- What: Remove or replace ids that the vendors no longer list.
+- Why: Twenty `hyper` ids and twelve `opencode-go` ids keep prices that cannot be checked.
+
+## Clear the other red checks in the tree
+- Section: Further Actions
+- Priority: P3
+- Source: plans/273-Phase-22-Part-F-Cost-Observability-And-Evals-Prices-On-By-Default-Tenant-Budgets-OTLP-And-Gen-AI-Attributes-Provider-Signals-And-Resumable-Gated-Exportable-Evals.md
+- What: Fix the baseline failures listed in plan 273's Verification results.
+- Why: They hide new failures in the same suites.
+
+## Refuse the computer-use `device` config from a project manifest
+- Section: Further Actions
+- Priority: P1
+- Source: plans/274-Phase-22-Part-G-Enterprise-Integrations-Connector-Writes-Through-Kernel-Approvals-Bedrock-IAM-RAG-Sync-MCP-Allow-Lists-And-One-Egress-Policy.md
+- What: Mark `device` (at least `enabled` and `requireApproval`) as `x-prism-authority` in `packages/tools/computer-use/src/config.ts`, and test it. Needs an owner decision, because hosts may set it in project scope today.
+- Why: By reading the code, a project manifest can turn the device on and drop the approval, which conflicts with `docs/host-security.md`. Not proven end to end. Older than plan 274.
+
+## Check the plan 274 connectors against live accounts
+- Section: Further Actions
+- Priority: P1
+- Source: plans/274-Phase-22-Part-G-Enterprise-Integrations-Connector-Writes-Through-Kernel-Approvals-Bedrock-IAM-RAG-Sync-MCP-Allow-Lists-And-One-Egress-Policy.md
+- What: With test accounts: a Graph reply (does `toRecipients` replace the default recipient or add to it?) and a guest-list update; the gws CLI calls and its `--upload` path; the m365 CLI sign-in and `--userName`; a Google shared drive (remove a member and a folder permission); Confluence Cloud; one MCP server with resources and prompts; one enterprise proxy with CONNECT to an IP address.
+- Why: Everything was tested with fakes and vendor documentation or source only. A reply that adds the default recipient could reach an address nobody approved.
+
+## Ledger records for package events outside a run
+- Section: Further Actions
+- Priority: P2
+- Source: plans/274-Phase-22-Part-G-Enterprise-Integrations-Connector-Writes-Through-Kernel-Approvals-Bedrock-IAM-RAG-Sync-MCP-Allow-Lists-And-One-Egress-Policy.md
+- What: Give `recordToLedger` (`src/agent-session/session/events.ts`) a path for package events that a package emits between runs.
+- Why: Browser audit entries that settle after the last run are logged as a warning, not recorded.
+
+## Audit `web.fetch` service fetches
+- Section: Further Actions
+- Priority: P2
+- Source: plans/274-Phase-22-Part-G-Enterprise-Integrations-Connector-Writes-Through-Kernel-Approvals-Bedrock-IAM-RAG-Sync-MCP-Allow-Lists-And-One-Egress-Policy.md
+- What: Record pages that RAG and wiki ingestion fetch through the `web.fetch` service.
+- Why: They have no tool call, so the ledger does not show them.
+
+## Refuse a web fetch for a tenant without a proxy
+- Section: Further Actions
+- Priority: P2
+- Source: plans/274-Phase-22-Part-G-Enterprise-Integrations-Connector-Writes-Through-Kernel-Approvals-Bedrock-IAM-RAG-Sync-MCP-Allow-Lists-And-One-Egress-Policy.md
+- What: Add a strict option to the web package: with `egress.proxies` set, a tenant with neither an entry nor a `default` is refused.
+- Why: The web package fetches directly in that case, while the browser refuses.
+
+## Google Drive credentials that renew themselves
+- Section: Further Actions
+- Priority: P2
+- Source: plans/274-Phase-22-Part-G-Enterprise-Integrations-Connector-Writes-Through-Kernel-Approvals-Bedrock-IAM-RAG-Sync-MCP-Allow-Lists-And-One-Egress-Policy.md
+- What: Support a refresh token or a service account in the `google-drive` RAG connector.
+- Why: An access token lasts about an hour, so a fixed ref fails in long background runs.
+
+## Find Confluence deletions and new restrictions sooner
+- Section: Further Actions
+- Priority: P2
+- Source: plans/274-Phase-22-Part-G-Enterprise-Integrations-Connector-Writes-Through-Kernel-Approvals-Bedrock-IAM-RAG-Sync-MCP-Allow-Lists-And-One-Egress-Policy.md
+- What: Add a cheaper or more frequent check than the full listing.
+- Why: By default such a page stays searchable for up to 24 syncs.
+
+## `sandbox-browser.yml` steps run the whole tools suite
+- Section: Further Actions
+- Priority: P2
+- Source: plans/274-Phase-22-Part-G-Enterprise-Integrations-Connector-Writes-Through-Kernel-Approvals-Bedrock-IAM-RAG-Sync-MCP-Allow-Lists-And-One-Egress-Policy.md
+- What: Replace `bun --cwd packages/tools/<name> test` with explicit file paths, as the live browser step does now, and run the workflow once.
+- Why: The subfolders have no `package.json`, so the live web step probably runs every tools test.
+
+## Purge documents of a removed RAG connector
+- Section: Further Actions
+- Priority: P3
+- Source: plans/274-Phase-22-Part-G-Enterprise-Integrations-Connector-Writes-Through-Kernel-Approvals-Bedrock-IAM-RAG-Sync-MCP-Allow-Lists-And-One-Egress-Policy.md
+- What: Add a way to delete the documents of a connector that is no longer in the config, and to walk Drive subfolders below `folderId`.
+- Why: They stay in a durable store. Only files directly in the folder are indexed.
+
+## Show withheld MCP tools and unused pins in `mcp:status`
+- Section: Further Actions
+- Priority: P3
+- Source: plans/274-Phase-22-Part-G-Enterprise-Integrations-Connector-Writes-Through-Kernel-Approvals-Bedrock-IAM-RAG-Sync-MCP-Allow-Lists-And-One-Egress-Policy.md
+- What: Report how many tools a filter or pin withholds and why, and name pins for tools the server never lists. Register prompts added by a list-changed notification at once.
+- Why: With `pinMode: "strict"` a tool disappears without a note, and a typing mistake in a pin is silent.
+
+## Refuse bad share and mail types before asking
+- Section: Further Actions
+- Priority: P3
+- Source: plans/274-Phase-22-Part-G-Enterprise-Integrations-Connector-Writes-Through-Kernel-Approvals-Bedrock-IAM-RAG-Sync-MCP-Allow-Lists-And-One-Egress-Policy.md
+- What: Check `gws_file_draft_share` type `anyone` and unknown mail content types in the write row, and free the upload slot of an ask that is never resumed.
+- Why: The approver is asked about a call that must fail.
+
+## Bound images from `screenshot_after`
+- Section: Further Actions
+- Priority: P3
+- Source: plans/274-Phase-22-Part-G-Enterprise-Integrations-Connector-Writes-Through-Kernel-Approvals-Bedrock-IAM-RAG-Sync-MCP-Allow-Lists-And-One-Egress-Policy.md
+- What: Apply the size limit and the `downscale` hook to every computer-use result that holds an image.
+- Why: Only `screenshot` and `get_app_state` are measured.
+
+## Split the largest files plan 274 touched
+- Section: Further Actions
+- Priority: P3
+- Source: plans/274-Phase-22-Part-G-Enterprise-Integrations-Connector-Writes-Through-Kernel-Approvals-Bedrock-IAM-RAG-Sync-MCP-Allow-Lists-And-One-Egress-Policy.md
+- What: Split `session-registry.ts` and `manager.ts` (browser), `bridge.ts` (MCP) and the four complex setup functions in `packages/tools/work/src/index.ts`. Use one `Retry-After` parser.
+- Why: They are at or over the size guideline, so the next feature will not fit.
+
+## Bound the remaining waits of an aborted run
+- Section: Compromises Made
+- Priority: P2
+- Source: plans/276-Phase-22-Part-I-Long-Tasks-And-Orchestration-Tool-Result-Offload-Per-Tool-Budgets-Hook-Time-Limits-Workflow-Fan-Out-Speculation-Deadlines-Cancel-Versioning-Sagas-And-A-Driver-Run-Sweep.md
+- Compromise: Session store and ledger writes, `resourceLoader`, a tool's `validate`, `describeModel`, custom compaction triggers, `catalogCost`, a stored-result read during a replay, and a custom loop that ignores `run.signal` can still hold a run after an abort.
+- Implications: A host whose store hangs still has a run that does not end. A handler or provider that lost its race keeps running; only its result is dropped.
+
+## Shorten what an aborted run waits for
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/276-Phase-22-Part-I-Long-Tasks-And-Orchestration-Tool-Result-Offload-Per-Tool-Budgets-Hook-Time-Limits-Workflow-Fan-Out-Speculation-Deadlines-Cancel-Versioning-Sagas-And-A-Driver-Run-Sweep.md
+- Compromise: Recording hooks share one second after the abort, and those that start later share one more. `putToolResult` gets half a second.
+- Implications: An aborted run can take about two seconds when a handler hangs. A call whose own recording handler hangs gets the abort error although its tool ran.
+
+## Give stored tool results an off switch
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/276-Phase-22-Part-I-Long-Tasks-And-Orchestration-Tool-Result-Offload-Per-Tool-Budgets-Hook-Time-Limits-Workflow-Fan-Out-Speculation-Deadlines-Cancel-Versioning-Sagas-And-A-Driver-Run-Sweep.md
+- Compromise: The 512 KiB default cap is on for every host (owner decision 1). Storing the full result can only be made ineffective with `ceilings.storedToolResultBytes: 1`, which emits `tool.result_offload_failed` for each cut. A stored result is the redacted output before `tool.result` handlers.
+- Implications: MCP results and extracted documents over 512 KiB are cut by default. A handler that removes content by tool name must also handle `read_tool_result`.
+
+## Read a stored result without loading it whole
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/276-Phase-22-Part-I-Long-Tasks-And-Orchestration-Tool-Result-Offload-Per-Tool-Budgets-Hook-Time-Limits-Workflow-Fan-Out-Speculation-Deadlines-Cancel-Versioning-Sagas-And-A-Driver-Run-Sweep.md
+- Compromise: Each `read_tool_result` page reads, parses and redacts the whole stored result. An archive or a retention delete holds a session and its stored results in memory.
+- Implications: Paging through a result near 32 MiB is slow and costs memory for each page.
+
+## Undo the finished items of a failed fan-out
+- Section: Compromises Made
+- Priority: P2
+- Source: plans/276-Phase-22-Part-I-Long-Tasks-And-Orchestration-Tool-Result-Offload-Per-Tool-Budgets-Hook-Time-Limits-Workflow-Fan-Out-Speculation-Deadlines-Cancel-Versioning-Sagas-And-A-Driver-Run-Sweep.md
+- Compromise: `compensate` does not run for the items of a `fanOut` that fails, and child runs of its items or of a loop body are not ended with the parent.
+- Implications: Items with side effects need `settle: "all"` (README), or they stay done.
+
+## Make workflow compensation at most once
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/276-Phase-22-Part-I-Long-Tasks-And-Orchestration-Tool-Result-Offload-Per-Tool-Budgets-Hook-Time-Limits-Workflow-Fan-Out-Speculation-Deadlines-Cancel-Versioning-Sagas-And-A-Driver-Run-Sweep.md
+- Compromise: A compensation that a crash interrupts runs again with the same `iterationId`. A step that finishes after its `timeoutMs` counts as not completed and is not undone.
+- Implications: `compensate` functions must be idempotent (README).
+
+## Tighten the clean-up of speculative attempts
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/276-Phase-22-Part-I-Long-Tasks-And-Orchestration-Tool-Result-Offload-Per-Tool-Budgets-Hook-Time-Limits-Workflow-Fan-Out-Speculation-Deadlines-Cancel-Versioning-Sagas-And-A-Driver-Run-Sweep.md
+- Compromise: `speculate` removes attempt worktrees best effort and reports no failure. A process killed between creating a worktree and recording it leaves one behind. `items()` and `route()` of an unfinished fan-out are called once more when a run ends, to find its child runs. A run waits for a merge that has started.
+- Implications: Worktrees can be left on disk without a note, and a run can end later than its `timeoutMs`.
+
+## Keep a scratchpad through a crash
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/276-Phase-22-Part-I-Long-Tasks-And-Orchestration-Tool-Result-Offload-Per-Tool-Budgets-Hook-Time-Limits-Workflow-Fan-Out-Speculation-Deadlines-Cancel-Versioning-Sagas-And-A-Driver-Run-Sweep.md
+- Compromise: A persisted delegate scratchpad is saved only when the root session closes, a workflow scratchpad only on suspend. A failed run drops it.
+- Implications: A crash loses the notes. A failed run that is resumed starts with an empty scratchpad.
+
+## Find every vendor process the driver sweep should stop
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/276-Phase-22-Part-I-Long-Tasks-And-Orchestration-Tool-Result-Offload-Per-Tool-Budgets-Hook-Time-Limits-Workflow-Fan-Out-Speculation-Deadlines-Cancel-Versioning-Sagas-And-A-Driver-Run-Sweep.md
+- Compromise: The sweep skips a process group whose leader has exited, a vendor whose host died before `trackVendor`, and records of another host name or pid namespace. The macOS path was not run.
+- Implications: Tools left by a vendor can keep running, and a restarted container keeps old run directories (docs/drivers.md names the manual clean-up).
+
+## Start each schedule tick once across owners and clocks
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/276-Phase-22-Part-I-Long-Tasks-And-Orchestration-Tool-Result-Offload-Per-Tool-Budgets-Hook-Time-Limits-Workflow-Fan-Out-Speculation-Deadlines-Cancel-Versioning-Sagas-And-A-Driver-Run-Sweep.md
+- Compromise: `schedules` has one lease per schedule and target owner, replays no missed tick, and needs clocks within 25 seconds of each other.
+- Implications: Agents that register a target with different owners, for example in a rolling deploy, each start the tick.
+
+## Decide between the two schedulers
+- Section: Further Actions
+- Priority: P2
+- Source: plans/276-Phase-22-Part-I-Long-Tasks-And-Orchestration-Tool-Result-Offload-Per-Tool-Budgets-Hook-Time-Limits-Workflow-Fan-Out-Speculation-Deadlines-Cancel-Versioning-Sagas-And-A-Driver-Run-Sweep.md
+- What: Decide whether `@arnilo/prism-extensions/schedules` (plan decision 3) and the durable `createScheduler` of `@arnilo/prism-hosts/headless` both stay.
+- Why: They overlap. The review found the second one only after the plan had named the first. Their READMEs say when to use which.
+
+## Decide whether a context overflow counts against a circuit
+- Section: Further Actions
+- Priority: P2
+- Source: plans/276-Phase-22-Part-I-Long-Tasks-And-Orchestration-Tool-Result-Offload-Per-Tool-Budgets-Hook-Time-Limits-Workflow-Fan-Out-Speculation-Deadlines-Cancel-Versioning-Sagas-And-A-Driver-Run-Sweep.md
+- What: In the model router, a thrown context overflow, or one reported while a fallback remains, counts as a provider failure.
+- Why: One long session can open the circuit of a healthy model for everybody. The behavior is older than plan 276.
+
+## Check `cost-latency` routing in the package config
+- Section: Further Actions
+- Priority: P2
+- Source: plans/276-Phase-22-Part-I-Long-Tasks-And-Orchestration-Tool-Result-Offload-Per-Tool-Budgets-Hook-Time-Limits-Workflow-Fan-Out-Speculation-Deadlines-Cancel-Versioning-Sagas-And-A-Driver-Run-Sweep.md
+- What: The schema refuses `cost` on a candidate, so the policy probably ranks nothing when it is set by config. After a pick, candidates listed before it are skipped on failure.
+- Why: The policy may not work, and a request can have no fallback. The behavior is older than plan 276.
+
+## Clamp `maxToolTimeMs` to the longest timer
+- Section: Further Actions
+- Priority: P3
+- Source: plans/276-Phase-22-Part-I-Long-Tasks-And-Orchestration-Tool-Result-Offload-Per-Tool-Budgets-Hook-Time-Limits-Workflow-Fan-Out-Speculation-Deadlines-Cancel-Versioning-Sagas-And-A-Driver-Run-Sweep.md
+- What: A `limits.maxToolTimeMs` above about 24.8 days fires at once in `src/tools.ts`. Clamp it, as `maxHookTimeMs` does.
+- Why: A host that sets a very long limit gets an immediate timeout.
+
+## Store the full result of a resumed child run
+- Section: Further Actions
+- Priority: P3
+- Source: plans/276-Phase-22-Part-I-Long-Tasks-And-Orchestration-Tool-Result-Offload-Per-Tool-Budgets-Hook-Time-Limits-Workflow-Fan-Out-Speculation-Deadlines-Cancel-Versioning-Sagas-And-A-Driver-Run-Sweep.md
+- What: A nested child that settles on resume is cut without a stored copy. Offload it as the direct path does.
+- Why: The model cannot read the rest of that result.
+
+## Cap results answered to a vendor through `run.ask()`
+- Section: Further Actions
+- Priority: P3
+- Source: plans/276-Phase-22-Part-I-Long-Tasks-And-Orchestration-Tool-Result-Offload-Per-Tool-Budgets-Hook-Time-Limits-Workflow-Fan-Out-Speculation-Deadlines-Cancel-Versioning-Sagas-And-A-Driver-Run-Sweep.md
+- What: A `{ respond }` decision returned to an external agent is not capped.
+- Why: It never reaches the transcript, but a very large one still goes to the vendor.
+
+## Say why a plain agent node could not get its worktree back
+- Section: Further Actions
+- Priority: P3
+- Source: plans/276-Phase-22-Part-I-Long-Tasks-And-Orchestration-Tool-Result-Offload-Per-Tool-Budgets-Hook-Time-Limits-Workflow-Fan-Out-Speculation-Deadlines-Cancel-Versioning-Sagas-And-A-Driver-Run-Sweep.md
+- What: On resume, an `agentNode` reports every rebind error, `workspace_limit` included, as `worktree_lost`. Tell them apart as `speculate` does.
+- Why: The host is told that work is gone when only a limit is reached.
+
+## Give packages a redaction call and a session-deleted hook
+- Section: Further Actions
+- Priority: P3
+- Source: plans/276-Phase-22-Part-I-Long-Tasks-And-Orchestration-Tool-Result-Offload-Per-Tool-Budgets-Hook-Time-Limits-Workflow-Fan-Out-Speculation-Deadlines-Cancel-Versioning-Sagas-And-A-Driver-Run-Sweep.md
+- What: Add both to `PackageAPI`, with an agent identity that is stable over a reload.
+- Why: The scratchpad cannot save values written through its service without them, and a deleted session keeps its scratchpad record until the host calls `drop`.
+
+## Move two old literal limits into constants
+- Section: Further Actions
+- Priority: P3
+- Source: plans/276-Phase-22-Part-I-Long-Tasks-And-Orchestration-Tool-Result-Offload-Per-Tool-Budgets-Hook-Time-Limits-Workflow-Fan-Out-Speculation-Deadlines-Cancel-Versioning-Sagas-And-A-Driver-Run-Sweep.md
+- What: `bytes ?? 4` in `workflows/src/checkpoint-core.ts` and `workflows/src/run/checkpoint.ts`.
+- Why: The limits inventory reports them. They are older than plan 276.
+
+## Rebaseline the export and size budgets
+- Section: Compromises Made
+- Priority: P2
+- Source: plans/276-Phase-22-Part-I-Long-Tasks-And-Orchestration-Tool-Result-Offload-Per-Tool-Budgets-Hook-Time-Limits-Workflow-Fan-Out-Speculation-Deadlines-Cancel-Versioning-Sagas-And-A-Driver-Run-Sweep.md
+- Compromise: Plan 276 added 42 kernel and 132 extensions exports to budgets that were already over their ceilings; `scripts/budgets.json` was not raised.
+- Implications: The budget gate cannot show new growth until an owner sets new ceilings.
+
+## Refuse redirects of the remote browser's WebSocket handshake
+- Section: Compromises Made
+- Priority: P2
+- Source: plans/277-Phase-22-Part-J-Web-And-Browser-Keyboard-And-History-Actions-A-Remote-CDP-Browser-PDF-And-Text-Fetch-Batch-Fetch-Revalidation-And-A-Polite-Crawl.md
+- Compromise: Playwright 1.63 follows one redirect of the handshake to any address, also a plaintext one. It drops `Authorization` but sends the other headers, and has no public switch.
+- Implications: A token in another header, such as `X-Api-Key`, can reach a host the config does not name. The README advises `Authorization`.
+
+## Notice a dead remote browser connection sooner
+- Section: Compromises Made
+- Priority: P2
+- Source: plans/277-Phase-22-Part-J-Web-And-Browser-Keyboard-And-History-Actions-A-Remote-CDP-Browser-PDF-And-Text-Fetch-Batch-Fetch-Revalidation-And-A-Polite-Crawl.md
+- Compromise: `browser_open` has no deadline around creating a context.
+- Implications: A connection that died without being closed can hold `browser_open` for minutes.
+
+## Cap the memory of PDF parsing
+- Section: Compromises Made
+- Priority: P2
+- Source: plans/277-Phase-22-Part-J-Web-And-Browser-Keyboard-And-History-Actions-A-Remote-CDP-Browser-PDF-And-Text-Fetch-Batch-Fetch-Revalidation-And-A-Polite-Crawl.md
+- Compromise: Bun ignores worker `resourceLimits`; only `pdfTimeoutMs` and one PDF at a time limit the parser.
+- Implications: A small hostile PDF can use more than 1 GB for a few seconds.
+
+## Read PDFs over 2 MiB by default
+- Section: Compromises Made
+- Priority: P2
+- Source: plans/277-Phase-22-Part-J-Web-And-Browser-Keyboard-And-History-Actions-A-Remote-CDP-Browser-PDF-And-Text-Fetch-Batch-Fetch-Revalidation-And-A-Polite-Crawl.md
+- Compromise: The default `maxResponseBytes` of 2 MiB also holds for PDF.
+- Implications: Many papers fail with `ERR_PRISM_WEB_LIMIT` until the host raises the limit for all pages. An owner can set a separate PDF limit.
+
+## Check back and forward before the move without CDP
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/277-Phase-22-Part-J-Web-And-Browser-Keyboard-And-History-Actions-A-Remote-CDP-Browser-PDF-And-Text-Fetch-Batch-Fetch-Revalidation-And-A-Polite-Crawl.md
+- Compromise: On Firefox and WebKit the destination is checked only after the page has moved, and a move between two entries with the same URL is reported as no history entry.
+- Implications: A denied page can load for a moment before it is closed; its requests are still checked.
+
+## Keep pages from writing the shared clipboard
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/277-Phase-22-Part-J-Web-And-Browser-Keyboard-And-History-Actions-A-Remote-CDP-Browser-PDF-And-Text-Fetch-Batch-Fetch-Revalidation-And-A-Polite-Crawl.md
+- Compromise: `press` refuses to copy, cut and paste, but a page's own copy button still writes the clipboard that all sessions share. `Control+Y` (redo) is refused too.
+- Implications: No action can paste the text, but a person at a headed browser can.
+
+## Read more robots and sitemap signals
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/277-Phase-22-Part-J-Web-And-Browser-Keyboard-And-History-Actions-A-Remote-CDP-Browser-PDF-And-Text-Fetch-Batch-Fetch-Revalidation-And-A-Polite-Crawl.md
+- Compromise: `X-Robots-Tag` and `.xml.gz` sitemaps are not supported, a 429 for robots.txt allows everything (as RFC 9309 says for 4xx), and rules past 512 KiB or 10,000 are not seen.
+- Implications: A crawl can follow links a site marked only in a header, or miss pages of a site with compressed sitemaps.
+
+## Share the unused characters and running searches of a call
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/277-Phase-22-Part-J-Web-And-Browser-Keyboard-And-History-Actions-A-Remote-CDP-Browser-PDF-And-Text-Fetch-Batch-Fetch-Revalidation-And-A-Polite-Crawl.md
+- Compromise: A short or failed page of a batch does not give its share of `max_chars` to the others, and two identical searches at the same moment both go to the provider.
+- Implications: A batch can return less text than allowed, and parallel searches can cost twice.
+
+## Spend maxPages only on readable pages
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/277-Phase-22-Part-J-Web-And-Browser-Keyboard-And-History-Actions-A-Remote-CDP-Browser-PDF-And-Text-Fetch-Batch-Fetch-Revalidation-And-A-Polite-Crawl.md
+- Compromise: `web_crawl` requests links to images and archives and then skips them for their type.
+- Implications: Such links use up `maxPages`.
+
+## Rebaseline the prism-tools export and assertion budgets
+- Section: Compromises Made
+- Priority: P2
+- Source: plans/277-Phase-22-Part-J-Web-And-Browser-Keyboard-And-History-Actions-A-Remote-CDP-Browser-PDF-And-Text-Fetch-Batch-Fetch-Revalidation-And-A-Polite-Crawl.md
+- Compromise: Plan 277 added types and tool fields to budgets that were already over their ceilings; `scripts/budgets.json` was not raised.
+- Implications: The export measure of `@arnilo/prism-tools` went from 2,235 to 2,355 (ceiling 1,875), and non-null assertions in the browser tests from 110 to 128 (recorded 92). The gate cannot show new growth until an owner sets new ceilings.
+
+## Correct the PDF worker claim in the document reader
+- Section: Further Actions
+- Priority: P2
+- Source: plans/277-Phase-22-Part-J-Web-And-Browser-Keyboard-And-History-Actions-A-Remote-CDP-Browser-PDF-And-Text-Fetch-Batch-Fetch-Revalidation-And-A-Polite-Crawl.md
+- What: `packages/tools/work/src/document-reader/parsers.ts` says that pdf-parse works in a worker. It does not under Bun. Fix the comment, and run the parser in a worker as native fetch does.
+- Why: A large PDF read with the work tools can block the event loop.
+
+## Check the final URL after click and type
+- Section: Further Actions
+- Priority: P2
+- Source: plans/277-Phase-22-Part-J-Web-And-Browser-Keyboard-And-History-Actions-A-Remote-CDP-Browser-PDF-And-Text-Fetch-Batch-Fetch-Revalidation-And-A-Polite-Crawl.md
+- What: `press` checks the page's URL afterwards. `click` and `type` rely on request routing and the redirect guard only.
+- Why: One rule for all actions that can navigate.
+
+## Test PDFs with CJK character maps
+- Section: Further Actions
+- Priority: P3
+- Source: plans/277-Phase-22-Part-J-Web-And-Browser-Keyboard-And-History-Actions-A-Remote-CDP-Browser-PDF-And-Text-Fetch-Batch-Fetch-Revalidation-And-A-Polite-Crawl.md
+- What: No `cMapUrl` is passed to pdf.js. Try PDFs with predefined CJK maps.
+- Why: Their text may be missing without a message.
+
+## Test a hosted remote browser and a public crawl
+- Section: Further Actions
+- Priority: P2
+- Source: plans/277-Phase-22-Part-J-Web-And-Browser-Keyboard-And-History-Actions-A-Remote-CDP-Browser-PDF-And-Text-Fetch-Batch-Fetch-Revalidation-And-A-Polite-Crawl.md
+- What: Run `remote` against one vendor, and `web_crawl` and a 304 against public sites.
+- Why: Plan 277 tested them only against a local Chromium and local servers.
+
+## Mask config values that a package marks as secret
+- Section: Further Actions
+- Priority: P3
+- Source: plans/277-Phase-22-Part-J-Web-And-Browser-Keyboard-And-History-Actions-A-Remote-CDP-Browser-PDF-And-Text-Fetch-Batch-Fetch-Revalidation-And-A-Polite-Crawl.md
+- What: Let `agent.inspect()` mask the query of URLs in config, or let a package mark a value.
+- Why: A token in the path of a literal `remote.endpoint` is shown today.
+
+## Add web_crawl to the injection evals
+- Section: Further Actions
+- Priority: P3
+- Source: plans/277-Phase-22-Part-J-Web-And-Browser-Keyboard-And-History-Actions-A-Remote-CDP-Browser-PDF-And-Text-Fetch-Batch-Fetch-Revalidation-And-A-Polite-Crawl.md
+- What: `packages/hosts/evals/src/injection-attacks.ts` and the reference dataset carry attacks only through `web_fetch`.
+- Why: `web_crawl` is another way for untrusted text to reach the model.
+
+## Offer robots.txt in createNativeFetch
+- Section: Further Actions
+- Priority: P3
+- Source: plans/277-Phase-22-Part-J-Web-And-Browser-Keyboard-And-History-Actions-A-Remote-CDP-Browser-PDF-And-Text-Fetch-Batch-Fetch-Revalidation-And-A-Polite-Crawl.md
+- What: Add a robots option to the public factory if a host that builds its tools by hand asks for it.
+- Why: It exists only in the package config.
+
+## Let the smaller screenshot retry cover the megapixel limit
+- Section: Further Actions
+- Priority: P3
+- Source: plans/277-Phase-22-Part-J-Web-And-Browser-Keyboard-And-History-Actions-A-Remote-CDP-Browser-PDF-And-Text-Fetch-Batch-Fetch-Revalidation-And-A-Polite-Crawl.md
+- What: An image over `maxScreenshotMegapixels` is refused at once.
+- Why: The retry at half the width would often pass.

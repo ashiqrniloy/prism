@@ -1,0 +1,797 @@
+# Prism 0.17.0: merge Phases 21–22 and the memory track with 0.16.1, close the release blockers, and publish
+
+## Objectives
+
+- Release the finished Phase 21 Parts I–O, Phase 22 Parts A–J and memory-track work, which sits uncommitted on `wip/0.17.0`, as **0.17.0** on top of the published 0.16.1.
+- Fix the defects the 2026-12-25 readiness evaluation found: a tree that does not build, two paths by which a repository can take authority it should not have, vulnerable `domutils` copies, and two behavior defects (evals, sandbox search).
+- Take the settled configuration for long-term memory (LTM), Rehearsal and Sleep from plan 223, and re-pin the memory goldens on purpose.
+- Get every release gate green on one commit, prove the release live, and publish it with the owner's approval at each outward step.
+
+## Expected Outcome
+
+- `@arnilo/prism`, `-hosts`, `-ai`, `-extensions`, `-tools` and `-memory-system` are published at **0.17.0** on `latest`. `@arnilo/prism-knowledge` is at `0.17.0-experimental.0` on `experimental`, or on `latest` if plan 223 Task 4 graduates it (Task 1, D2). Every first-party peer is `^0.17.0`.
+- `origin/main` and local `main` contain the release commit, and 0.16.1's linked-session memory is still there.
+- A project manifest cannot turn on the desktop device or drop its approval. A repository's `bunfig.toml` or `.env` cannot act before the `prism` command reads its package policy.
+- A host on 0.16.1 can upgrade with `docs/migration.md` alone. SQLite and Postgres stores written by 0.16.1 open and keep every entry.
+
+This is a **release plan**, not a roadmap phase, like plans 240, 252, 260.1 and 260.2. It adds no hook, slot, primitive or `PackageAPI` member, so it has no phase review. **Task 1 is the release review** (read-only), because the API level, the peer ranges and the security defaults are contracts for hosts and package authors. It assumes plan 223 finishes and supplies the memory configuration; Task 10 is the only task that waits for it. Owner gates: the decisions in Task 1, the checkpoint inventory (Task 2), paid live runs and test accounts (Task 15), and every push, tag and `npm-publish` approval (Tasks 16–17). This plan alone authorizes none of them.
+
+**The tree starts red.** The "typecheck and suites green after every task" rule therefore holds from Task 3 on for typecheck, and from Task 14 on for the whole suite. In between, a task may leave a failure red only if the Task 1 ledger already lists it and names the task that owns it. No task may add a new one.
+
+## Evidence (readiness evaluation, 2026-12-25)
+
+Measured on a frozen copy of the uncommitted tree (`14343125`, an unreferenced commit object). The logs are in `~/.cache/prism-readiness-1225-logs`, which is a cache, so Task 1 copies what later tasks need. The host was heavily loaded (load 26–60 on 16 cores), so timing failures are not trusted.
+
+| Area | Result |
+| --- | --- |
+| Branch | `wip/0.17.0` at `97d5d3e1`, 6 commits ahead of and 15 behind `main` (`ccf6a644`); merge base `8adbf977`; about 1,700 changed paths uncommitted |
+| Merge with `main` | 351 conflicting files, 1,332 hunks; 186 are product files with 774 hunks. Plan 260.2's 142 counted committed tips only |
+| Build | FAIL: 10 `SQLQueryBindings` errors in `store-sqlite`. Typecheck: extensions 19, examples 27; every other workspace passes |
+| Versions | Manifests at 0.15.0, API level 2; `main` has 0.16.1 / 0.16.0, API level 3. Packages import `@arnilo/prism/util`, which 0.16.1 does not have |
+| Lint, format | 43 lint errors (42 non-null assertions in `packages/hosts/reducer`); 15 unformatted files |
+| Tests | 23 files still red when rerun alone, mostly stale pins, inventories and retired names |
+| Budgets | The kernel is over all five ceilings and all six bundle tarballs are over theirs |
+| Exports against 0.16.1 (removed / added / reshaped) | kernel 83/90/67; extensions 2/332/110; hosts 1/258/96; tools 4/94/125; memory-system 27/12/17 (some are 0.16.1 features the merge restores); knowledge 0/23/15; ai 0/0/1 |
+| Dependencies | `bun audit`: 2 high, 4 moderate, all `domutils` |
+| Already good | Postgres suites on a live server; SQLite upgrade from 0.16.1 (schema 15 → 25, 1,000 entries intact); `pack:dry-run`; packed install and exports; secret scan; package skills; adapter conformance |
+| Not run | Coverage, live providers, Docker and browser legs, macOS, Windows, live connectors |
+
+**Corrections found while writing this plan (2026-12-25):**
+
+- **`domutils` needs more than a version bump.** Two copies are locked. `css-select@7.0.0` accepts the patched 4.1.x. `htmlparser2@10.1.0` needs `^3.2.2`, and no 3.x release is patched. The newest `linkedom` (0.18.15) still requires `htmlparser2@^10.1.0`. See Task 7.
+- **`x-prism-authority` works only on a top-level config key** (`src/packages/schema.ts:550-567`), so `device.enabled` cannot be marked alone. The whole `device` key has to be. See Task 5.
+- **The sandbox search failure is not an ordering bug.** In the failing run, two tests in the file got an empty search result with no error. See Task 9.
+- **The candidate `prism` shebang works on Linux.** In a scratch directory with a hostile `bunfig.toml` preload and a `PRISM_HOME` in `.env`, today's shebang ran the preload and took the value. `#!/usr/bin/env -S bun --no-env-file --config=/dev/null` did neither, also through a symlink (Bun 1.4.5).
+
+## Execution rules
+
+- Use a timeout on every shell command (`AGENTS.md`). Never `git stash` here (a user stash sits at `stash@{0}`).
+- **Leave the primary checkout on `wip/0.17.0`.** The plan 223 Sleep runs (`prism-223-sleep-nem`, `prism-223-sleep-guard`) execute scripts from it, and other sessions edit memory files in it. From Task 3 on, work in the worktree `/home/arn/Projects/prism-0.17.0` on `release/0.17.0`.
+- Write each named test first and run it red against the unchanged code. Record the command, the failure, the fix and the green rerun in the task note.
+- Record user-visible changes under `## [Unreleased]` in `CHANGELOG.md` in the task that makes them.
+- Regenerate generated files (host-builder data, baselines, package truth, limits); never hand-merge them. Never widen a freeze literal to pass a gate.
+- Do not work around a blocked action. Pushes, tags, publishing and registry changes need the owner's explicit approval each time. Never force-push.
+
+## Tasks
+
+- [ ] Task 1: Release review, failure ledger and owner decisions (read-only)
+  - Acceptance Criteria:
+    - Functional:
+      - The evidence table is refreshed against the current tree. Memory files were still changing on 2026-12-25.
+      - A **failure ledger** in this task's note lists every red check, one row each: the check, its cause, and the task of this plan that owns it. It starts from the evaluation logs. A row with no owner is a finding that re-cuts the plan.
+      - The owner's decisions are recorded:
+        - **D1, scope.** 0.17.0 carries Phase 21 Parts I–O, all of Phase 22, and the memory track as plan 223 leaves it.
+        - **D2, versions.** Kernel and hosts 0.17.0 (lockstep); ai, extensions, tools and memory-system 0.17.0; peers `^0.17.0`; knowledge `0.17.0-experimental.0` unless plan 223 Task 4 graduates it. `KERNEL_API_LEVEL` 3 → 4. Recommended, because 83 kernel exports are gone since 0.16.1 and `docs/compatibility.md` says a breaking `0.Y.0` raises the level.
+        - **D3, security blockers.** Computer use (Task 5), `prism` startup and the managed install scanner (Task 6) block the release. Recommended: yes. Both change behavior for existing users.
+        - **D4, defaults that already shipped as proposed.** The 512 KiB tool-result cap (plan 276 decision 1), `fetch.robots: "ignore"` for single fetches (plan 277 decision 1), batch limits of 5 and 3, and keeping two schedulers.
+        - **D5, `domutils` 3.x** (Task 7): accept the unreachable copy with a dated ignore, override `htmlparser2` in this repository, or replace `linkedom`. Recommended: the dated ignore.
+        - **D6, live acceptance** (Task 15): the provider set, the spending ceiling, and which Microsoft, Google, Confluence and MCP test accounts to use. Also what happens to a connector that cannot be tested: block the release, or ship it with the untested part named in its README.
+        - **D7, evidence size.** `docs/_evidence` is about 184 MB. Decide which raw run files go into the public repository.
+        - **D8, scheduled CI** (Task 16): which of `sandbox-browser`, `coding-journey`, `live-matrix` and `live-canaries` must be green before the tag.
+        - **D9, recall of unlinked sessions** (open since plan 260.2 Task 6): confirm that recall still reads a session after it is unlinked, or refuse it.
+      - Every open P0 and P1 entry in `plans/backlog.md` is marked in the note as done here, already fixed, or deferred with a reason. Known: "nine files after candidate `2cd2b553`" (P0, a 0.13.0 decision), the Postgres principal-isolation leg (passed in the evaluation), and the type, budget, startup, device and live-check entries this plan covers.
+      - If a decision or measurement invalidates a later task, amend the plan first.
+    - Performance: n/a.
+    - Code Quality: Each finding cites `file:line`, or a command and its output.
+    - Security: Registry checks are read-only and print no token.
+  - Approach:
+    - Documentation Reviewed:
+      - `docs/release.md` ("The pipeline", "What the gate runs", "The compat gate"), `docs/compatibility.md:12-17`, `docs/live-testing.md:124-245`, `scripts/independent-packages.json`
+      - Plans 223 (Tasks 0.6–5), 252 Task 3, and `origin/main`'s copies of 260.1 and 260.2 (this branch's copies are old snapshots)
+    - Options Considered:
+      - Decide versions and defaults inside the later tasks — rejected: plan 240 showed they reshape the baselines, the docs and the bump together.
+      - Skip the review because an evaluation exists — rejected: the tree has moved, and the evaluation took no decisions.
+    - Chosen Approach:
+      - Re-measure cheaply, reuse the logs, ask once, then cut.
+    - API Notes and Examples:
+      ```bash
+      timeout 60s git fetch origin
+      timeout 60s git status --short | wc -l
+      timeout 60s git merge-tree --write-tree --name-only origin/main wip/0.17.0 | tail -n +2 | wc -l
+      grep -n '^- Priority: P[01]' plans/backlog.md
+      ```
+    - Files to Create/Edit:
+      - `plans/278-Release-0.17.0.md`: the task note, and amendments if needed
+    - References:
+      - The evidence section above; `~/.cache/prism-readiness-1225-logs`
+  - Test Cases to Write:
+    - none — read-only
+  - Documentation/Wiki Assessment:
+    - Public API or behavior impacted: no
+    - Docs pages to create/edit:
+      - none
+    - `docs/index.md` update: no
+    - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+
+- [ ] Task 2: Commit the tree and open the release worktree
+  - Acceptance Criteria:
+    - Functional:
+      - Every tracked change and every untracked, non-ignored path that D1 and D7 put in the release is committed on `wip/0.17.0`, in commits grouped by track with their plan numbers. The primary checkout stays on `wip/0.17.0` and its files do not change.
+      - The owner sees the path inventory first. Paths left out are listed with a reason. That includes the output the running Sleep benchmark is still writing, which plan 223 commits when it ends.
+      - `release/0.17.0` is created from the new tip and checked out at `/home/arn/Projects/prism-0.17.0`. A clean `bun install --frozen-lockfile` passes there.
+    - Performance: n/a, no runtime change.
+    - Code Quality: No history rewrite, no stash, no `git checkout` or `git switch` of another branch in the primary checkout.
+    - Security: The staged diff is scanned for credential shapes before each commit. `scripts/live.env`, `scripts/release-evidence.json`, `.env` and `__pycache__` are absent. Nothing is pushed.
+  - Approach:
+    - Documentation Reviewed:
+      - Plan 260.2 Task 2 (the first checkpoint of this branch) and plan 252 Task 4 (committing while a benchmark runs)
+    - Options Considered:
+      - One squashed commit — rejected: it hides which plan a change belongs to, and Task 4 needs that history to settle conflicts.
+      - Wait for the Sleep run to end — rejected: committing in place rewrites no file, so the run is unaffected.
+    - Chosen Approach:
+      - Inventory, owner check, scan, grouped commits, then a new worktree.
+    - API Notes and Examples:
+      ```bash
+      timeout 60s git status --porcelain=v1 -z -uall > "$SCRATCH/inventory.before"
+      timeout 60s systemctl --user is-active prism-223-sleep-nem.service prism-223-sleep-guard.service
+      timeout 120s git worktree add -b release/0.17.0 /home/arn/Projects/prism-0.17.0 wip/0.17.0
+      ```
+    - Files to Create/Edit:
+      - No content change; the working tree as inventoried
+    - References:
+      - `scripts/scan-secrets.mjs` (run only, never edit)
+  - Test Cases to Write:
+    - `checkpoint_complete`: the inventory before the commits equals the committed paths plus the listed exclusions. Fails on any missing path.
+    - `benchmark_undisturbed`: both Sleep units have the same state and main process id before and after. Fails if the commit disturbed them.
+  - Documentation/Wiki Assessment:
+    - Public API or behavior impacted: no
+    - Docs pages to create/edit:
+      - none
+    - `docs/index.md` update: no
+    - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+
+- [ ] Task 3: Fix the type errors so the tree builds
+  - Acceptance Criteria:
+    - Functional:
+      - `bun run build` and `bun run typecheck` exit 0 in every workspace, `examples` included.
+      - The suites the failed build stopped run again: the examples execution gate and the build-race tests (4 of 12 failed only because the build failed).
+      - The generated `manifest/schema.json` exists after a build; without it, install smoke and the export contract fail.
+    - Performance: No runtime change. Bind values reach `bun:sqlite` exactly as before.
+    - Code Quality: One typed bind helper in `store-sqlite` rather than a cast at each call. No `any`, no `@ts-expect-error`, no pinned-back `@types/bun`.
+    - Security: The helper accepts only SQLite bind types. A value of any other type fails to compile, or throws at the boundary if it comes from an `unknown[]`. SQL is never built from a value.
+  - Approach:
+    - Documentation Reviewed:
+      - Type errors in `packages/extensions/store-sqlite/src/`: `driver.ts:16,19,22`, `session-search.ts:90,168`, `session-store.ts:202,421`, `queries.ts:71`, `evaluations.ts:117,138`
+      - `fetch.preconnect` missing on fetch stubs in examples, governance `opa.ts`, mcp `transport.ts` and rag; `ReadableStream` result types in `src/provider-kit/transport.ts:376` and `mcp-server/src/server.ts` `relayUntilEnd` (seen when the examples and extensions projects compile them)
+      - Bun's current `bun:sqlite` and `fetch` types (look up with `ctx7` before writing the helper)
+    - Options Considered:
+      - Fix the types after the merge — rejected: during the merge, a green typecheck on our side is the best check that a conflict was settled correctly. This swaps the order of the evaluation's first steps.
+      - Pin an older `@types/bun` — rejected: it hides the drift and breaks again on the next install.
+    - Chosen Approach:
+      - Type the parameter lists at their source (`page.params`, `params.values`) as `SQLQueryBindings[]`, and give the fetch stubs one shared typed helper.
+    - API Notes and Examples:
+      ```bash
+      timeout 600s bun run build
+      timeout 900s bun run typecheck
+      timeout 600s bun test --timeout=0 scripts/examples-execution.test.mjs
+      ```
+    - Files to Create/Edit:
+      - `packages/extensions/store-sqlite/src/{driver,session-search,session-store,queries,evaluations}.ts`: typed binds
+      - The fetch and stream sites listed above; the affected `examples/**` stubs (final list from the typecheck output)
+    - References:
+      - `plans/backlog.md`: "Bun type drift" (plan 262) and the `SQLQueryBindings` entries (plans 270, 272)
+  - Test Cases to Write:
+    - Existing gates: `typecheck` for all workspaces and `examples_demos_run_to_completion_and_emit_no_secret`. Reverting any fix turns one red.
+    - `sqlite_bind_rejects_unsupported_value`: an object or function that reaches the bind boundary throws before SQL runs. Fails if the helper casts instead of checking.
+  - Documentation/Wiki Assessment:
+    - Public API or behavior impacted: no; internal types
+    - Docs pages to create/edit:
+      - none
+    - `docs/index.md` update: no
+    - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+
+- [ ] Task 4: Merge `main` (0.16.1) into the release branch
+  - Acceptance Criteria:
+    - Functional:
+      - `git merge-base --is-ancestor origin/main release/0.17.0` holds, so `main` can later fast-forward.
+      - Every 0.16.0 and 0.16.1 feature survives. In particular linked sessions, recorded host events, host-run recall and the filtered view keep their exports, and 0.16.1's own tests pass unchanged.
+      - The conflicts in generated files are settled by regenerating them. `origin/main`'s copies of plans 260.1 and 260.2 win.
+      - The note lists each conflicted product file with more than 5 hunks (38 of them) and which side, or what combination, was kept. It also lists every test that exists on `main` and is missing after the merge. Each must be one this branch removed on purpose, with the plan that did it (for example `scripts/phase24-truth.test.mjs`); a 0.16.x test may not disappear.
+      - `bun run build` and `bun run typecheck` pass. Changed-package suites have no failure outside the Task 1 ledger.
+    - Performance: Turn-loop and store benchmarks do not regress against 0.16.1 beyond their existing tolerances.
+    - Code Quality: One merge commit with two parents; no squash and no rebase. No conflict markers, no duplicated implementation left from both sides.
+    - Security: Fixes from the 0.16 line (principal isolation, work connectors, governance, OpenAPI) are checked one by one against the merged code. A conflict settled for the older side must not reopen one.
+  - Approach:
+    - Documentation Reviewed:
+      - `origin/main`'s plan 260.2 Task 12 note (conflict list, which files to regenerate, which merge cleanly)
+      - The worst files: `packages/extensions/workflows/src/run/{node-execution,main,checkpoint}.ts` (34, 22 and 20 hunks), `packages/extensions/governance/src/index.ts` (24)
+    - Options Considered:
+      - Rebase the branch onto `main` — rejected: the same conflicts would return for each commit, and it rewrites history.
+      - Take our side wholesale — rejected: it silently drops 0.16.x fixes and the 0.16.1 memory features.
+      - Merge `v0.16.0` first, then `main` — keep as a fallback if the workflows conflicts cannot be reviewed in one pass.
+    - Chosen Approach:
+      - One merge in the worktree, area by area: kernel, extensions, hosts, tools, memory, knowledge, scripts, docs. For each area, settle, typecheck and run that area's suites before the next.
+    - API Notes and Examples:
+      ```bash
+      cd /home/arn/Projects/prism-0.17.0
+      timeout 120s git merge --no-commit --no-ff origin/main
+      timeout 60s git diff --name-only --diff-filter=U
+      timeout 60s git grep -nE '^(<{7}|>{7})( |$)' -- src packages apps scripts examples docs
+      ```
+    - Files to Create/Edit:
+      - The conflicted files (351 on 2026-12-25; Task 1 refreshes the list)
+      - Regenerated: `packages/hosts/host-builder/data/*.json`, `scripts/package-truth.json`, `scripts/host-builder-evals/criteria.lock.json`. Compat baselines and `scripts/budgets.json` take `main`'s side here, and Task 12 regenerates them.
+    - References:
+      - `plans/backlog.md` on `main`: "Merge 0.16.0 and 0.16.1 into wip/0.17.0" (P1)
+  - Test Cases to Write:
+    - `main_is_ancestor`: the merge-base check above.
+    - `no_test_lost_in_merge`: compares the test names on `main` with those after the merge. Fails if a 0.16.x test disappeared unexplained.
+    - Existing: the 0.16.1 linked-session, record, recall and view tests; the 0.16.0 golden tests for a session without links.
+  - Documentation/Wiki Assessment:
+    - Public API or behavior impacted: yes — the branch regains the 0.16.x public surface
+    - Docs pages to create/edit:
+      - The conflicted `docs/*.md` and package READMEs: the merged contract
+    - `docs/index.md` update: yes, conflict resolution only
+    - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+
+- [ ] Task 5: Only the host or user can configure the desktop device
+  - Acceptance Criteria:
+    - Functional:
+      - `device` in `packages/tools/computer-use/src/config.ts` is marked `"x-prism-authority": true`. A project manifest that sets any part of it fails to load with `config_scope_denied`, and no desktop tool is registered.
+      - `runLimits`, `includeSetupTools` and `display` are each reviewed under D3 and marked, or left with a one-line reason. By reading the code, a project can raise the device's per-run call caps through `runLimits` and expose the host-only `setup_*` tools through `includeSetupTools`.
+      - User scope, host scope and code still work as before.
+      - First, an end-to-end test proves today's hole, which was found only by reading the code.
+    - Performance: n/a, a load-time check that already exists.
+    - Code Quality: Uses the existing mechanism (`configAuthorityKeys`, `src/packages/schema.ts:574`). No new scope rule and no alias.
+    - Security: Fails closed at load. The error names the key and never prints the value.
+  - Approach:
+    - Documentation Reviewed:
+      - `packages/tools/computer-use/src/config.ts:51-85`, `src/index.ts:122-141`, `src/devices.ts:103,142`
+      - `src/packages/schema.ts:550-593`: the marker is allowed only on a top-level key; `docs/host-security.md`
+    - Options Considered:
+      - Mark only `enabled` and `requireApproval` — impossible: nested markers fail with `config_schema_unsupported`.
+      - Move the two flags to the top level — rejected: it breaks every existing config to save a project the right to set `sandbox` or `network`, which are host-owned identifiers anyway.
+      - Keep it documented only — rejected: it contradicts `docs/host-security.md`.
+    - Chosen Approach:
+      - Mark the whole key, with an `examples` value so package conformance can test it.
+    - API Notes and Examples:
+      ```ts
+      device: { "x-prism-authority": true, examples: [{ enabled: true, sandbox: "linux-desktop" }], type: "object", properties: { /* unchanged */ } },
+      ```
+    - Files to Create/Edit:
+      - `packages/tools/computer-use/src/config.ts`: the markers
+      - `packages/tools/computer-use/src/__tests__/` (existing config or package test): the cases below
+      - `packages/tools/computer-use/README.md`: which scope each field may come from; the manifest example becomes a user-scope example
+      - `CHANGELOG.md`; `docs/migration.md` (Task 13 assembles it)
+      - Templates, examples or the reference host, if any sets `device` in project scope (none found on 2026-12-25)
+    - References:
+      - `plans/backlog.md`: computer-use `device` (P1, plan 274); plan 253 Task 9
+  - Test Cases to Write:
+    - `project_manifest_cannot_enable_device`: a project manifest with `device.enabled: true, requireApproval: false` is refused with `config_scope_denied`. Red today.
+    - `user_scope_device_still_loads`: the same config in user scope loads. Fails if the marker blocks legitimate use.
+    - Existing `authority_fields_refused_from_project` in `packageConformance` covers each marked key.
+  - Documentation/Wiki Assessment:
+    - Public API or behavior impacted: yes — breaking for a project manifest that sets `device`
+    - Docs pages to create/edit:
+      - `packages/tools/computer-use/README.md`, `docs/migration.md`, `CHANGELOG.md`
+    - `docs/index.md` update: no
+    - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+
+- [ ] Task 6: A repository cannot act before `prism` reads its policy
+  - Acceptance Criteria:
+    - Functional:
+      - `prism`, `prism-devtools` and `prism-host-builder` start without reading the current directory's `bunfig.toml` or `.env`. With a hostile preload and a `PRISM_HOME` in `.env`, neither has any effect.
+      - Exported shell variables still work, and so do arguments, exit codes, stdin and `prism relay`.
+      - `prism install`, `add`, `update`, `remove` and restore refuse a managed `.prism/packages/bunfig.toml` that sets `[install.security] scanner`, before Bun runs. The error names the file and the key. Registry and offline settings in that file keep working, because `docs/manifest.md` documents them for mirrors.
+      - The packed command is checked where CI can run it: Linux and macOS through the shebang, and Windows through Bun's `.bunx` shim. If a platform cannot be checked, the docs say so and the plan records it.
+    - Performance: `prism --help` startup does not get measurably slower; one extra small file read before an install.
+    - Code Quality: One shared check for the managed `bunfig.toml`, placed in `bunStep` (`src/manifest/install.ts:142`), the one function through which install, add, update, remove and restore start Bun there. It parses TOML with Bun and never edits the user's file.
+    - Security: Fails closed. An unreadable or unparsable managed `bunfig.toml` refuses the install. `bun prism.ts` run by hand is out of scope and documented.
+  - Approach:
+    - Documentation Reviewed:
+      - `src/cli.ts:1`; `packages/hosts/devtools/bin/prism-devtools.ts:1`; `packages/hosts/host-builder/bin/prism-host-builder.ts:1`
+      - `docs/host-security.md:177-190` (the documented warning), `docs/manifest.md:203-213`
+      - Bun docs: `--no-env-file`, `--config`, the Windows bin shim (`/oven-sh/bun`, read 2026-12-25)
+    - Options Considered:
+      - Keep the warning — rejected if D3 says yes: a cloned repository runs code before any check.
+      - Start again in a child process from inside `cli.ts` — rejected: the preload has already run by then.
+      - `--config=/dev/null` for managed installs too — rejected: it breaks documented registry mirrors.
+    - Chosen Approach:
+      - The new shebang for the published commands, plus a targeted refusal of the scanner key.
+    - API Notes and Examples:
+      ```text
+      #!/usr/bin/env -S bun --no-env-file --config=/dev/null
+      ```
+    - Files to Create/Edit:
+      - `src/cli.ts`, `packages/hosts/devtools/bin/prism-devtools.ts`, `packages/hosts/host-builder/bin/prism-host-builder.ts`: the shebang
+      - `src/manifest/install.ts` (`bunStep`): the managed-config check
+      - `src/__tests__/` (CLI and manifest tests); `scripts/post-publish-smoke.mjs`: the packed command check
+      - `docs/host-security.md`, `docs/manifest.md`, the page that documents the CLI, `CHANGELOG.md`
+    - References:
+      - `plans/backlog.md`: `prism` shebang and managed scanner (both P1, plan 271)
+  - Test Cases to Write:
+    - `prism_ignores_project_bunfig_and_env`: starts each command through its shebang in a hostile directory. Red today.
+    - `prism_keeps_exported_environment`: an exported `PRISM_HOME` is honored. Fails if the environment is dropped too.
+    - `managed_scanner_is_refused_before_bun_runs`: a scanner that would write a marker file never runs. Red today.
+    - `managed_registry_mirror_still_works`: a managed `registry` setting is still used. Fails if the whole file is ignored.
+  - Documentation/Wiki Assessment:
+    - Public API or behavior impacted: yes — a project `.env` no longer feeds the `prism` command, and a managed scanner is refused
+    - Docs pages to create/edit:
+      - `docs/host-security.md`, `docs/manifest.md`, `docs/migration.md`, `CHANGELOG.md`
+    - `docs/index.md` update: no
+    - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+
+- [ ] Task 7: Clear the `domutils` advisories
+  - Acceptance Criteria:
+    - Functional:
+      - Every `domutils` 4.x in `bun.lock` is at 4.1.0 or newer. All six advisories cover versions up to 4.0.2.
+      - The 3.2.2 copy under `htmlparser2@10.1.0` is handled as D5 decides. The recommended option records why it is unreachable: by reading the installed code, `htmlparser2` imports only `getFeed` from it and re-exports the rest, and `linkedom` uses only its `Parser`.
+      - `bun audit --audit-level=moderate`, the exact step in `security.yml`, exits 0. `publish` cannot run until it does, because it needs the security job.
+      - A fresh consumer install of the packed `@arnilo/prism-tools` is inspected. The note says which `domutils` versions a real user gets, since a lockfile or override here does not reach them.
+    - Performance: The web conversion deadline and bounds tests pass unchanged on deeply nested and very wide pages.
+    - Code Quality: If ignores are used, each names its GHSA id, the reason and a revisit date in one place. A test keeps an ignore from also hiding a vulnerable 4.x copy, because `bun audit --ignore` works per advisory and not per version.
+    - Security: HTML from the web is untrusted, so "unreachable" is proven by a test on the conversion worker, not by reading alone.
+  - Approach:
+    - Documentation Reviewed:
+      - `bun.lock:448,462,486,506,622`; `packages/tools/package.json:102`; `packages/tools/web/src/native/{convert,convert-worker}.ts`; `.github/workflows/security.yml:70`
+      - Registry on 2026-12-25: `linkedom` 0.18.15 → `htmlparser2 ^10.1.0`; `htmlparser2` 10.1.0 → `domutils ^3.2.2`, 11.0.0 → `^4.0.0`; `domutils` latest 4.1.2
+    - Options Considered:
+      - Bump `linkedom` alone — insufficient: 0.18.15 still brings `domutils` 3.x.
+      - Override `htmlparser2` to 11 — possible, but it skips a major version `linkedom` has not accepted, and it protects only this repository.
+      - Replace `linkedom` — rejected for this release: Readability depends on its DOM, so it is a rewrite. Backlog candidate.
+    - Chosen Approach:
+      - Refresh the 4.x copy, prove the 3.x copy unreachable, and ignore by id with a date (D5).
+    - API Notes and Examples:
+      ```bash
+      timeout 120s bun update domutils css-select
+      timeout 60s bun audit --audit-level=moderate
+      ```
+    - Files to Create/Edit:
+      - `bun.lock`; `packages/tools/package.json` if `linkedom` moves
+      - `.github/workflows/security.yml` and the script or test that holds the ignore list (only with D5's ignore option)
+      - `packages/tools/web/src/__tests__/`: the cases below; `CHANGELOG.md`
+    - References:
+      - Plan 252 Task 2 (the last advisory pass) and its D7
+  - Test Cases to Write:
+    - `locked_domutils_4_is_patched`: fails if any 4.x entry in the lockfile is below 4.1.0.
+    - `conversion_never_reaches_domutils_3`: fails if the conversion worker calls into the 3.x copy.
+    - Existing: `scripts/workflow-liveness.test.mjs` still finds the audit step.
+  - Documentation/Wiki Assessment:
+    - Public API or behavior impacted: no
+    - Docs pages to create/edit:
+      - `CHANGELOG.md`: the dependency change and any accepted advisory
+    - `docs/index.md` update: no
+    - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+
+- [ ] Task 8: Evals accept a session without `close()` again
+  - Acceptance Criteria:
+    - Functional:
+      - `runExperiment`, `runScenario` and the tool-less judge session work with a custom `Agent` whose sessions have no `close` method, as 0.16.1 did. Today every such trial fails.
+      - A session that has `close` is still closed on success, on throw and on abort. A `close` that throws is still reported.
+      - The packed end-to-end journey (`scripts/e2e-full-surface.test.mjs`) passes: three runs, all succeeded.
+    - Performance: n/a.
+    - Code Quality: One helper closes the session in both places. The `Session` type does not change.
+    - Security: n/a — no trust boundary.
+  - Approach:
+    - Documentation Reviewed:
+      - `packages/hosts/evals/src/scenario-runner.ts:92-110` (`withTrialSession`), `packages/hosts/evals/src/toolless-session.ts:11-47`
+      - The evaluation: the same script gives 3 runs succeeded on 0.16.1 and 1 run failed here
+    - Options Considered:
+      - Document it as a breaking change — rejected: tolerating the missing method costs one line and breaks nobody.
+      - Make `close` optional in the kernel's `Session` type — rejected: the kernel's sessions always have it; only hand-written agents do not.
+    - Chosen Approach:
+      - Check for the method at run time, in one helper.
+    - API Notes and Examples:
+      ```ts
+      /** Hand-written agents may return a session without `close` (accepted since 0.13). */
+      async function closeSession(session: { close?: () => unknown }): Promise<void> {
+        await session.close?.();
+      }
+      ```
+    - Files to Create/Edit:
+      - `packages/hosts/evals/src/scenario-runner.ts`, `packages/hosts/evals/src/toolless-session.ts`
+      - `packages/hosts/evals/src/__tests__/experiment-lifetime.test.ts`; `packages/hosts/CHANGELOG.md`
+    - References:
+      - Plan 263 (which added the close)
+  - Test Cases to Write:
+    - `experiment_accepts_session_without_close`: every trial succeeds. Red today.
+    - `session_with_close_is_closed_once`: fails if the helper skips a real `close`.
+  - Documentation/Wiki Assessment:
+    - Public API or behavior impacted: yes — it restores 0.16.1 behavior
+    - Docs pages to create/edit:
+      - `packages/hosts/evals/README.md`: one line on session lifetime, if it describes closing
+    - `docs/index.md` update: no
+    - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+
+- [ ] Task 9: Find and fix the sandbox search that silently returns nothing
+  - Acceptance Criteria:
+    - Functional:
+      - The root cause is reproduced and written down before any fix. In the failing run, two tests in one file ("search stops at the scan budget like the host walk" and `oversize_files_are_counted_not_read`) got zero files and no error.
+      - If product code can take a lost or failed command output for "no matches", search reports an error or its documented fallback instead. An agent must never be told that a string is absent when the search did not work.
+      - If the cause is only the test's stand-in sandbox, the stand-in is fixed and the note shows why real backends are not affected.
+      - The test file passes 50 times in a row under CPU load.
+    - Performance: Search stays within the existing limits on the number of commands (at most 11 for 2,000 files).
+    - Code Quality: No retry loop and no longer timeout as the fix.
+    - Security: Protected-path skipping and path containment are unchanged.
+  - Approach:
+    - Documentation Reviewed:
+      - `packages/tools/coding/src/security/sandbox-fs-operations.ts:738-768` (`grepCandidates`: `grep -s` hides errors, and exit 0 or 1 is trusted even with empty output), `:842-976` (`search`)
+      - `sandbox-batch-ops.test.ts:43-83`: the stand-in, which spawns `/bin/sh` and resolves on `close`
+    - Options Considered:
+      - Quarantine the test — rejected: if the cause is in the product, it is a wrong answer to the model.
+      - Sort or reorder the candidates — rejected: the code already sorts them, and the failure is an empty list.
+    - Chosen Approach:
+      - Reproduce under load while logging each command's exit code and byte count. Then fix at the layer that drops the output.
+    - API Notes and Examples:
+      ```bash
+      cd packages/tools && for i in $(seq 50); do timeout 60s bun test coding/src/security/__tests__/sandbox-batch-ops.test.ts || break; done
+      ```
+    - Files to Create/Edit:
+      - `packages/tools/coding/src/security/sandbox-fs-operations.ts` and/or the test file (tentative: the cause decides)
+      - `packages/tools/CHANGELOG.md`, if product behavior changes
+    - References:
+      - The evaluation: 1 failure in 6 runs here, none in 6 on `main`
+  - Test Cases to Write:
+    - `empty_grep_output_with_exit_0_is_not_no_matches`: exit 0 means grep found something, so empty output with exit 0 is contradictory. Fails if search answers "no matches".
+    - The two flaky tests, 50 repetitions under load.
+  - Documentation/Wiki Assessment:
+    - Public API or behavior impacted: only if product code changes
+    - Docs pages to create/edit:
+      - The coding package `README.md`, only if a new fallback or error is visible
+    - `docs/index.md` update: no
+    - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+
+- [ ] Task 10: Land the memory results and re-pin the goldens
+  - Acceptance Criteria:
+    - Functional:
+      - Plan 223 has finished, or the owner names which of its open tasks (0.6–5) stay out of 0.17.0. The settled LTM, Rehearsal and Sleep configuration is on `wip/0.17.0`.
+      - `wip/0.17.0` is merged into `release/0.17.0` once more. The merged defaults equal the ones plan 223 records, field by field.
+      - The four memory golden tests pass: `removal_leaves_preset_provider_requests_and_tool_schemas_byte_identical`, `ltm_presets_provider_requests_byte_identical_to_210_slimmed_product`, `presets_byte_identical_after_removal`, `rules_block_renders_in_the_prefix_after_the_directory_and_stays_stable`. They fail on `main` too, so each cause is found first. A golden is re-pinned only when its difference is an intended change, and the diff goes into the note.
+      - The goldens no longer depend on the clone's git remote name or directory (plan 260.1 Task 8 found that they did).
+      - `Compatibility` in the memory README says which settings are stable and which stay experimental, as plan 223 Task 4 decides.
+    - Performance: The note states what each default costs per session: extra model calls, tokens, and Sleep's schedule. Defaults that add calls are documented with how to turn them off.
+    - Code Quality: One source of truth for the defaults. No second copy in the reference host or the templates.
+    - Security: Evidence holds counts, ids and hashes only. No held-out text and no key is committed.
+  - Approach:
+    - Documentation Reviewed:
+      - Plan 223 Tasks 0.6–5; `packages/memory/system/README.md`
+      - `packages/memory/system/src/ltm/__tests__/{removal-byte-identical,package}.test.ts`
+    - Options Considered:
+      - Regenerate all four goldens at once — rejected: it could hide a real change in what is sent to the model.
+      - Release without waiting for plan 223 — rejected for now: the owner's assumption is that it finishes. If it does not, the owner decides here.
+    - Chosen Approach:
+      - Explain each difference, fix the clone-dependent parts, then re-pin.
+    - API Notes and Examples:
+      ```bash
+      cd packages/memory && timeout 900s bun test system/src/ltm/__tests__/removal-byte-identical.test.ts system/src/ltm/__tests__/package.test.ts
+      ```
+    - Files to Create/Edit:
+      - The files plan 223 changes; the two test files and their fixtures
+      - `packages/memory/system/README.md`, `packages/memory/CHANGELOG.md`; the reference host's memory config, if a default it sets changes
+    - References:
+      - Plan 223; plan 260.1 Task 8 note; the red `main` release run of 2026-12-21
+  - Test Cases to Write:
+    - `memory_defaults_match_plan_223`: the resolved default config equals a checked-in table. Fails if a merge loses a setting.
+    - `goldens_do_not_depend_on_the_clone`: the same result with a different remote name and directory. Fails with today's fixtures.
+  - Documentation/Wiki Assessment:
+    - Public API or behavior impacted: yes — memory defaults
+    - Docs pages to create/edit:
+      - `packages/memory/system/README.md`: defaults, costs, stability; `docs/migration.md`
+    - `docs/index.md` update: only if the page's scope sentence changes
+    - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+
+- [ ] Task 11: Set the versions and the API level
+  - Acceptance Criteria:
+    - Functional:
+      - Versions, peers and the API level are as D2 decides. Every first-party package declares the new `requires.api`, and so does every template, example and docs snippet.
+      - A package written for API level 3 fails to load with `kernel_api`, and the message names both levels.
+      - `src/version.ts`, `export const version` in `src/index.ts`, `bun.lock` and the `docs/index.md` banner all say 0.17.0. `bump` does not update `src/index.ts` today; fix `syncKernelVersion` so it does.
+    - Performance: n/a.
+    - Code Quality: Versions change through `scripts/release.mjs bump`, not by hand. No version literal elsewhere (`scripts/version-literal-gate.test.mjs`, which fails today on `apps/prism-agent/src/scenarios/enterprise-profile.ts`).
+    - Security: n/a — no trust boundary.
+  - Approach:
+    - Documentation Reviewed:
+      - `scripts/release.mjs:151-200,734` (`bumpRelease` touches only manifests at the `--from` version; `--ranges caret` rewrites every internal range), `docs/compatibility.md`, `docs/release.md` "Experimental packages"
+      - `isKernelMinorPeer` (`scripts/release.mjs:161`) and `src/__tests__/install-smoke.test.ts`: the peer must equal the kernel's own minor
+    - Options Considered:
+      - Keep API level 3 — rejected if D2 agrees: packages written for 0.16 would fail on missing imports instead of a clear message.
+      - Support levels 3 and 4 together — rejected: removed exports cannot be served.
+    - Chosen Approach:
+      - Two bumps, since `main` holds 0.16.1 and 0.16.0 manifests, then the experimental line on its own.
+    - API Notes and Examples:
+      ```bash
+      timeout 120s bun scripts/release.mjs bump --from 0.16.1 --to 0.17.0
+      timeout 120s bun scripts/release.mjs bump --from 0.16.0 --to 0.17.0 --ranges caret
+      timeout 120s bun scripts/release.mjs bump --from 0.16.0-experimental.0 --to 0.17.0-experimental.0
+      ```
+      Check any exact pin on an experimental package afterwards: `--ranges caret` rewrites those too.
+    - Files to Create/Edit:
+      - `package.json`, every `packages/*/package.json`, `apps/prism-agent/package.json`, `bun.lock`, `src/version.ts`, `src/index.ts`
+      - `scripts/release.mjs` and `scripts/release-gate.test.mjs`: the `src/index.ts` sync
+      - `requires: { api: … }` in packages, templates, examples, `README.md`, `PRODUCT.md` and docs (final list from `git grep`)
+      - `scripts/independent-packages.json`, only if knowledge graduates
+    - References:
+      - `origin/main`'s plan 260.2 Task 9; plan 267 Task 4 (the deferred peer raise)
+  - Test Cases to Write:
+    - `release_matrix_0_17_0` in `src/__tests__/release.test.ts`: pins every version, peer and dist-tag. Fails on a stray or missed bump.
+    - `bump_syncs_index_version`: red today.
+    - Existing: `front_door_api_level_matches_kernel`, `install-smoke`, the version-literal gate.
+  - Documentation/Wiki Assessment:
+    - Public API or behavior impacted: yes — the API level and peer ranges
+    - Docs pages to create/edit:
+      - `docs/compatibility.md`, `docs/packages.md`, `README.md`, `PRODUCT.md`: the new level
+      - `roadmap.md` Part 3: a 0.17.0 row
+    - `docs/index.md` update: yes, the version banner
+    - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+
+- [ ] Task 12: Regenerate baselines, budgets and inventories, and clear the stale pins
+  - Acceptance Criteria:
+    - Functional:
+      - **API baselines.** The gate's drift report is reviewed against `v0.16.1` **before** `--update-baseline` runs. Every removed or reshaped name is attributed to a plan and has a migration entry, or is restored. That covers 83 kernel names, 4 tools, 2 extensions and 1 hosts, plus what is left of memory-system's 27 after the merge.
+      - **Retired names.** `bun scripts/retired-names.mjs --generate`, then no live hits. Known: `packages/hosts/channels/README.md:568`, `packages/tools/work/README.md:352`.
+      - **Budgets.** Each ceiling is raised only to a measured value, with a dated reason naming what grew. Before raising, check that the kernel's growth against its ceilings (22% packed, 41 files, 321 exports) is intended and that no test, evidence or generated file is packed.
+      - **Limits.** About 130 unlisted constants are classified by hand; seeding them automatically is not a review.
+      - **Lint and format.** 0 errors. The 42 non-null assertions in `packages/hosts/reducer` are fixed, not allow-listed. The tracked `.diag/fm-*.mjs` scratch files are deleted or moved, after asking their owner.
+      - **Other stale pins.** Package map, host-builder data and eval criteria lock, docs examples, the host-surface allow-list (6 imports), the network-free guard, retired shapes, template tests that expect templates replaced by `host-*`, and the reference-host boundary tests.
+      - Every row of the Task 1 ledger owned by this task is green or moved to a named task.
+    - Performance: Size budgets hold after the rebaseline. Synchronous-call and complexity counts do not rise without a dated reason.
+    - Code Quality: Fix the code or the stale expectation. Do not weaken a gate.
+    - Security: `opa.test.ts` fails the network-free guard. If the test really uses the network, change the test, not the guard. The six new host imports are checked against the public surface before they are allowed.
+  - Approach:
+    - Documentation Reviewed:
+      - `docs/release.md` "The compat gate" and "The kernel size budget"; the comments in `scripts/budgets.json`; `scripts/limits-inventory.mjs`
+    - Options Considered:
+      - Update the baseline first and read the diff later — rejected: plan 083 lost removals that way.
+      - Raise budgets with headroom — rejected: the ceilings are strict by design.
+    - Chosen Approach:
+      - Review the drift, then attribute, regenerate and re-run, one gate at a time.
+    - API Notes and Examples:
+      ```bash
+      timeout 900s bun scripts/release.mjs gate                      # read the drift first
+      timeout 900s bun scripts/release.mjs gate --update-baseline
+      timeout 120s bun scripts/retired-names.mjs --generate && timeout 120s bun scripts/retired-names.mjs
+      timeout 300s bun scripts/host-builder-index.mjs && timeout 300s bun scripts/host-builder-index.mjs --check
+      timeout 120s node scripts/package-truth.mjs --emit-docs
+      ```
+      `--emit-docs` and `limits-inventory --update` have overwritten hand edits before, so commit first and review the diff.
+    - Files to Create/Edit:
+      - `scripts/compat-baseline/*.txt`, `scripts/budgets.json`, `scripts/retired-names.json`, `scripts/package-truth.json`, the limits inventory, `docs/limits.md`
+      - `packages/hosts/host-builder/data/*`, `scripts/host-builder-evals/criteria.lock.json`, `packages/hosts/reducer/src/**`
+      - The tests named above; `src/__tests__/public-export-contract.test.ts` (the root-export freeze, updated on purpose)
+    - References:
+      - `plans/backlog.md`: budget and gate entries (P1, plans 221, 254, 256, 270)
+  - Test Cases to Write:
+    - none new. The standing gates are the tests: `budget-gate`, `limits-inventory`, `retired-names`, `package-map`, `truth-current`, `packaging-current`, `host-surface-gate`, `network-free-guard`, `retired-shapes`, `templates`, `reference-host-boundary`.
+  - Documentation/Wiki Assessment:
+    - Public API or behavior impacted: yes — it freezes the 0.17.0 surface
+    - Docs pages to create/edit:
+      - `docs/limits.md`, the generated tables in `README.md`, `docs/index.md` and `docs/release.md`, and the two READMEs with retired names
+    - `docs/index.md` update: yes, generated tables, and a link for each new subpath README that lacks one
+    - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+
+- [ ] Task 13: Changelog, migration guide and plan bookkeeping
+  - Acceptance Criteria:
+    - Functional:
+      - The 709-line `[Unreleased]` becomes `[0.17.0] (release candidate)`: breaking changes first, then security, features and fixes. `main`'s 0.16.0 and 0.16.1 sections sit below it unchanged, and an entry that already shipped in 0.16.x is not repeated.
+      - `docs/migration.md` has one "0.16.1 → 0.17.0" section. It covers every breaking entry, every removed export and its replacement, the API level, the new peers, the store schema versions with their rollbacks, and the behavior changes of Tasks 5–10. An upgrade order comes first.
+      - A 0.16.1 host, written only from the published docs, is upgraded by following that section alone. Every step it needed is in the text.
+      - Plans 263–269 get their `Compromises Made` and `Further Actions` filled from their task notes and handed to `plans/backlog.md`. On 2026-12-25 all seven still held template text and had no backlog entry.
+      - `plans/README.md` gives the real status of plans 253–277, 260.1 and 260.2. Most still say `planned`.
+      - Backlog entries this plan fixed are closed with a pointer.
+    - Performance: The kernel tarball ships `CHANGELOG.md` and `docs/`, so their size is measured after the sort, and the byte budgets are set last.
+    - Code Quality: Plain wording, no plan narrative in `docs/` pages. `docs.test.ts` passes.
+    - Security: Security fixes say what was exposed and which versions are affected, without a ready-made exploit.
+  - Approach:
+    - Documentation Reviewed:
+      - `CHANGELOG.md`, `docs/migration.md` (schema versions 16–25 are already described), the package changelogs, `prism-wiki.md`
+    - Options Considered:
+      - Ship `[Unreleased]` as it is — rejected: 35,000 words with breaking changes scattered through them cannot be followed.
+    - Chosen Approach:
+      - Build the migration list from two sources, the compat diff and the entries marked breaking, and reconcile them.
+    - API Notes and Examples:
+      ```bash
+      timeout 300s bun test --timeout=0 src/__tests__/docs.test.ts
+      ```
+    - Files to Create/Edit:
+      - `CHANGELOG.md`, `packages/*/CHANGELOG.md`, `docs/migration.md`
+      - `plans/263-…md` to `plans/269-…md` (closing sections), `plans/README.md`, `plans/backlog.md`
+    - References:
+      - Plan 252 Task 4 (the same bookkeeping gap, fixed the same way)
+  - Test Cases to Write:
+    - `every_removed_export_has_a_migration_line`: compares the baseline removals since `v0.16.1` with `docs/migration.md`. Fails on an undocumented removal.
+  - Documentation/Wiki Assessment:
+    - Public API or behavior impacted: no new behavior; documents all of it
+    - Docs pages to create/edit:
+      - `docs/migration.md`, `CHANGELOG.md`, package changelogs
+    - `docs/index.md` update: only if a page's scope sentence changes
+    - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+
+- [ ] Task 14: Every gate green on one commit
+  - Acceptance Criteria:
+    - Functional:
+      - On one committed SHA, in a fresh clone, on a quiet machine: every step of `bun run sdk:ready` passes, coverage included. The evaluation never completed a coverage run.
+      - The Postgres suites and the migration drill pass on a live server. The offline host-builder evals finish; the evaluation stopped them at 200 seconds.
+      - Stores written by the published 0.16.1 packages open under the candidate with every entry, branch and owner intact, on SQLite **and Postgres**. The evaluation proved SQLite only. The documented rollback is tried once on each.
+      - The packed packages install in an empty project and pass `post-publish-smoke --local`.
+      - Every row of the Task 1 ledger is closed.
+    - Performance: Budgets and benchmarks pass. `candidate-enrichment` and `multi-agent` are compared with 0.16.1 on the same quiet machine; the first failed 1 run in 3 here and none on `main`, and the second was never compared.
+    - Code Quality: A test that fails once and passes on a rerun is recorded with both results. A failure is called a timing flake only if the code is unchanged or a paired run on `main` shows it too.
+    - Security: Threat suites, secret scan, SBOM and license checks pass. No evidence, plan or environment file is in a tarball.
+  - Approach:
+    - Documentation Reviewed:
+      - `docs/release.md` "What the gate runs"; `package.json` `sdk:ready` and `release:gate`; `scripts/run-all-tests.mjs` (serial files)
+    - Options Considered:
+      - Rely on CI alone — rejected: plan 260.2's first CI run failed on four defects a full local run would have caught.
+      - Run while the Sleep benchmark runs — rejected: timing tests failed under load during the evaluation.
+    - Chosen Approach:
+      - Independent parts in parallel where the machine allows, timing-sensitive files serially and alone, then one full run on the final SHA. Any code change after that repeats the full run.
+    - API Notes and Examples:
+      ```bash
+      timeout 7200s env -u CLAUDECODE bun run sdk:ready
+      timeout 900s bun run security:threat-suites
+      timeout 600s bun scripts/post-publish-smoke.mjs --local
+      ```
+    - Files to Create/Edit:
+      - This task's note; a fix goes into the task that owns it
+      - `scripts/` (tentative): the 0.16.1 → candidate upgrade check for both stores, if the migration drill does not already cover it
+    - References:
+      - The evidence section; `origin/main`'s plan 260.1 Task 8
+  - Test Cases to Write:
+    - `store_written_by_previous_release_opens`: SQLite and Postgres databases made with the published 0.16.1. Fails on a lost entry, branch or owner.
+  - Documentation/Wiki Assessment:
+    - Public API or behavior impacted: no
+    - Docs pages to create/edit:
+      - none
+    - `docs/index.md` update: no
+    - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+
+- [ ] Task 15: Live acceptance (paid, owner-gated)
+  - Acceptance Criteria:
+    - Functional:
+      - T1 (providers), T2 (SDK journey) and T2c (cache parity) from `docs/live-testing.md` run in strict mode on the Task 14 SHA, for the set D6 approves. The evidence file `docs/_evidence/live-release-acceptance-0.17.0.md` records every run, failures included.
+      - Provider behavior added since 0.16.1 gets one live check each: Anthropic `count_tokens`; web search with citations on both wires, including the unit of OpenAI citation indexes; LiteLLM response headers; and `opencode-go` structured output.
+      - **Connector writes, on test accounts only:** a Graph reply, a guest-list update, the `gws` and `m365` command-line paths, removing a member and a folder permission on a Google shared drive, Confluence Cloud, one MCP server with resources and prompts, and one proxy that allows CONNECT to an IP address.
+      - The Graph reply answers one question: does `toRecipients` replace the default recipient or add to it? If it adds, the reply can reach an address nobody approved. That blocks the release until it is fixed or the action is removed.
+      - A remote browser and a public `web_crawl` run once each; plan 277 tested them only locally.
+      - Whatever cannot be tested is handled as D6 says.
+    - Performance: Total spending stays under D6's ceiling, which is watched while it runs. The run stops at the first anomaly.
+    - Code Quality: Failures are classified as `transport`, `provider-behavior` or `prism`. A `prism` failure reopens the owning task and repeats Task 14.
+    - Security: Keys come only from `~/.config/prism/live.env` and are never requested in chat, printed or committed. Connector writes go only to accounts and recipients the owner named. The evidence file passes the secret-leak check.
+  - Approach:
+    - Documentation Reviewed:
+      - `docs/live-testing.md:124-245`; plan 274's notes; plan 277 Further Actions
+    - Options Considered:
+      - Trust the fakes — rejected for writes: a fake was written from the same reading of the vendor docs that may be wrong.
+      - Test after publishing — rejected: a mail sent to the wrong person cannot be undone.
+    - Chosen Approach:
+      - Preflight without spending, providers next, connectors last with a person watching.
+    - API Notes and Examples:
+      ```bash
+      export PRISM_LIVE_ENV_FILE=~/.config/prism/live.env
+      timeout 300s bun scripts/live-preflight.mjs --suite providers/ --probe
+      PRISM_LIVE_STRICT=1 PRISM_LIVE_FILTER=providers/ timeout 3600s bun run test:live
+      ```
+    - Files to Create/Edit:
+      - `docs/_evidence/live-release-acceptance-0.17.0.md`
+      - `scripts/live-matrix.json` and the live test files (tentative): rows for checks that have none
+      - The connector's code and `README.md`, if a check fails or is waived
+    - References:
+      - `plans/backlog.md`: live provider checks (P1, plan 273), connectors (P1, plan 274)
+  - Test Cases to Write:
+    - `graph_reply_reaches_only_approved_recipients`: the live check, plus an offline test that pins the request shape it proves.
+    - One live row for each provider check above.
+  - Documentation/Wiki Assessment:
+    - Public API or behavior impacted: only through fixes
+    - Docs pages to create/edit:
+      - `docs/live-testing.md`: new rows and accounts; `packages/tools/work/README.md`: anything shipped untested
+    - `docs/index.md` update: no
+    - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+
+- [ ] Task 16: Repair CI and run the protected preflight
+  - Acceptance Criteria:
+    - Functional:
+      - `release/0.17.0` is pushed with the owner's approval. `release.yml` is dispatched on it. `verify`, `postgres-integration`, `office-validation` and `security-release` pass on the candidate SHA; `publish` needs all four. The registry-write steps are skipped, because they run only on a tag.
+      - The four scheduled workflows that were red on `main` on 2026-12-25 are repaired, or deliberately changed, as D8 decides:
+
+        | Workflow | Cause seen | What it needs |
+        | --- | --- | --- |
+        | `sandbox-browser` | Docker missing, native legs skipped | the runner and image variables |
+        | `coding-journey` | blocked gate, required environment | a provider key, a forge token and a test repository |
+        | `live-matrix` | no `OPENCODE_GO_API_KEY` | the secret, with a spending cap |
+        | `live-canaries` | no `PRISM_CANARY_*` configuration | canary endpoints and tokens |
+
+        On 2026-12-25 `gh secret list` showed only `PRISM_BRAVE_SEARCH_TOKEN` at repository level. The owner adds the others; they are never requested in chat.
+      - The Docker and browser legs run at least once on the candidate. Neither ran in the evaluation, and Phase 22 added sandbox, Docker and remote-browser code.
+      - The open CodeQL alerts (85 high on `main`, 37 of them in shipped code) are triaged: fixed, dismissed with a reason, or accepted by the owner. New alerts on the candidate are listed separately.
+      - `release.mjs check` reports every version of D2 as available.
+    - Performance: One protected run per candidate SHA; rerun only failed jobs, and record each attempt.
+    - Code Quality: A workflow that cannot run is configured, or turned off with a documented reason. It is not left permanently red. `scripts/workflow-liveness.test.mjs` passes.
+    - Security: Job permissions and pinned actions are not loosened. No tag exists on the remote before Task 17.
+  - Approach:
+    - Documentation Reviewed:
+      - `.github/workflows/{release,security,sandbox-browser,coding-journey,live-matrix,live-canaries}.yml`; `docs/release.md` "CI workflows"; `origin/main`'s plan 260.2 Task 10
+    - Options Considered:
+      - Ignore the scheduled workflows because `publish` does not need them — rejected as a default: they hold the only Docker, browser and canary coverage. D8 may still accept some.
+    - Chosen Approach:
+      - Check configuration first, then the branch run, then the scheduled legs by hand on the same SHA.
+    - API Notes and Examples:
+      ```bash
+      timeout 60s git push origin release/0.17.0            # owner approval
+      timeout 60s gh workflow run release.yml --ref release/0.17.0
+      timeout 300s bun scripts/release.mjs check --lockstep --version 0.17.0
+      ```
+    - Files to Create/Edit:
+      - The workflow files that need a fix; `scripts/workflow-liveness.test.mjs`; `docs/release.md` if a workflow changes
+    - References:
+      - The red scheduled runs of 2026-12-22 to 2026-12-24
+  - Test Cases to Write:
+    - Existing: `workflow-liveness` (a branch run cannot publish).
+    - `artifacts_match_local`: the checksums of the CI tarballs equal those of a local pack of the same commit.
+  - Documentation/Wiki Assessment:
+    - Public API or behavior impacted: no
+    - Docs pages to create/edit:
+      - `docs/release.md`, only if a workflow changes
+    - `docs/index.md` update: no
+    - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+
+- [ ] Task 17: Tag, publish, verify and close (owner-gated)
+  - Acceptance Criteria:
+    - Functional:
+      - The owner gives an explicit go for the SHA that passed Tasks 14–16. Release-candidate wording and dates are final in that commit, because any later change means a new candidate.
+      - `v0.17.0` publishes the kernel and hosts. After they are verified on npm, one independent package tag publishes the rest. The remaining tags are recorded one at a time, and `--resume` makes their runs do nothing.
+      - Every package shows the right version, dist-tag and provenance on npm. `post-publish-smoke` passes from the registry in an empty project.
+      - `origin/main` fast-forwards to the release commit, local `main` follows, and the push run on `main` is green.
+      - The plan is closed: compromises, further actions, the backlog, `plans/README.md`, and the "Published" date in `docs/migration.md`.
+    - Performance: Tag runs are serialized. The published bytes are the bytes CI attested.
+    - Code Quality: The note records tags, run ids, checksums and verification output.
+    - Security: Each push, tag and `npm-publish` approval is a separate owner decision. No force-push, no moved tag, no local publish, no unpublish. On a partial failure, stop, compare the registry with the attested files, and resume only versions that match.
+  - Approach:
+    - Documentation Reviewed:
+      - `docs/release.md` "The pipeline"; `origin/main`'s plans 260.1 Task 10 and 260.2 Tasks 11–12
+    - Options Considered:
+      - Push all tags together — rejected: the runs race and hide a partial failure.
+      - Merge to `main` before publishing — rejected: `main` should name a release that exists.
+    - Chosen Approach:
+      - The order 0.16.0 used: lockstep pair, verify, independent packages, verify, `main`.
+    - API Notes and Examples:
+      ```bash
+      timeout 60s git push origin v0.17.0                         # owner approval
+      timeout 600s bun scripts/post-publish-smoke.mjs --version 0.17.0
+      timeout 60s git push origin release/0.17.0:main             # fast-forward only
+      ```
+    - Files to Create/Edit:
+      - This plan, `plans/README.md`, `plans/backlog.md`, `CHANGELOG.md`, `docs/migration.md`, `roadmap.md` (Part 3: published date)
+    - References:
+      - Plan SKILL "Plan end"
+  - Test Cases to Write:
+    - `registry_matches_attested_artifacts`: the npm integrity of each package equals the attested tarball's.
+    - `main_contains_0_17_0`: ancestry checks on `origin/main` and local `main`.
+  - Documentation/Wiki Assessment:
+    - Public API or behavior impacted: yes — the release itself
+    - Docs pages to create/edit:
+      - `docs/migration.md`, `CHANGELOG.md`: published date
+    - `docs/index.md` update: no
+    - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+
+## Verification (whole plan)
+
+Run from `/home/arn/Projects/prism-0.17.0`, on a quiet machine, on the candidate commit:
+
+```bash
+set -euo pipefail
+timeout 300s bun install --frozen-lockfile
+timeout 600s bun run build
+timeout 900s bun run typecheck
+timeout 300s bun run lint && timeout 120s bun run format:check
+timeout 60s bun audit --audit-level=moderate                  # plus D5's ignores, if any
+timeout 300s bun test --timeout=0 src/__tests__/docs.test.ts
+(cd packages/memory && timeout 900s bun test system/src)
+timeout 900s env -u CLAUDECODE bun run test:postgres          # with PRISM_TEST_POSTGRES_URL set
+timeout 900s bun scripts/release.mjs gate
+timeout 7200s env -u CLAUDECODE bun run sdk:ready
+timeout 900s bun run security:threat-suites
+timeout 300s bun scripts/sbom.mjs && timeout 300s bun scripts/verify-sbom.mjs
+timeout 600s bun scripts/post-publish-smoke.mjs --local
+timeout 60s git merge-base --is-ancestor origin/main HEAD
+timeout 60s git status --short
+```
+
+Local success does not close the plan. Task 15's live evidence, Task 16's protected run and Task 17's registry checks do.
+
+## Compromises Made
+
+- To be filled after tasks are completed and tests pass.
+
+## Further Actions
+
+- To be filled after task completion with improvements, rationale, and priority.

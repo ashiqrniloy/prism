@@ -14,7 +14,7 @@
 ## Expected Outcome
 
 - `governance({ rules: [{ tools: ["shell"], when: [{ arg: "/command", shellCommandPrefix: "git status" }], outcome: "allow" }] })` allows `git status --short` and falls through to the default for `git status && rm -rf ./src`. A rule can say `groupsAny: ["sre"]`.
-- `governance({ opa: { url, input: { effects: true, arguments: ["/path"] } } })` sends `input.effects` and `input.arguments.path`, nothing else from the arguments.
+- `governance({ opa: { url, input: { effects: true, arguments: ["/path"] } } })` sends `input.effects` and `input.arguments["/path"]`, nothing else from the arguments.
 - `governance({ cedar: { policiesPath: "/etc/prism/policy.cedar" } })` evaluates Cedar policies locally; a missing `@cedar-policy/cedar-wasm` fails `createAgent` (governance never fails open).
 - `governance({ mode: "observe", … })` and per-rule `observe: true` write ledger records marked `enforced: false` and change no call.
 - A rule with `approval: { requirements: [{ role: "lead", quorum: 2 }], separateFromRequester: true }` holds the call. The requester's own UI cannot release it; two distinct verified leads decide through the `governance.approvals` service; the call runs only with the arguments the leads approved (SHA-256 of canonical arguments, the same digest the kernel puts on `PendingDecision.scope.argumentsHash`). Each closing ledger record names the approvers and the digest.
@@ -31,7 +31,7 @@ Cost knobs: Cedar evaluates in-process (no request; one wasm call per evaluated 
 
 ## Tasks
 
-- [ ] Task 1: Phase review (read-only)
+- [x] Task 1: Phase review (read-only)
   - Acceptance Criteria:
     - Functional: The task note records, citing `file:line` from today's tree:
       - (a) **Dependency shapes.** Whether plans 243, 244 (Tasks 1, 4, 5, 6, 7; for Tasks 11–12: `normalizeForScan` and its index map, the bounded `SECRET_PATTERN`, the one "scan with bound" routine), 254 (Tasks 2, 10), 259 (Tasks 1, 3), 253 (Tasks 9–11) landed, and the shapes later tasks use: the governance record id and evidence-ref format; `decision.resolved.principal` and `resolvedBy`; the rule `on` selector; `revision` compare-and-set in `createMemoryApprovalStore` (`policy/approvals.ts:586-609` today); the `x-prism-authority` keyword; `ManifestTrustRequest.digest`; the `install` review step. A missing dependency stops the plan for a re-cut.
@@ -77,8 +77,31 @@ Cost knobs: Cedar evaluates in-process (no request; one wasm call per evaluated 
       - none
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-23): read-only review by five readers and one critic over the working tree; probes ran only in scratch directories (Cedar 4.16.0, `npm audit signatures`, `createAgent` streams, entropy simulation).
+    - **(a) Dependencies.** All landed: 243, 244, 253, 254, 258, 259 (and 268–270). Record id is `randomUUID()` per evaluation (`governance/src/index.ts:249`); refs `tool_call:<session>/<call>` (`:227-229`), at most 16 per record; `decision.resolved.principal` and `resolvedBy` (`src/contracts-protocol.ts:392-399`, `policy/types.ts:36,73`); rule `on` (`config.ts:17,28`); store compare-and-set (`policy/approvals.ts:589-603`); `x-prism-authority` is accepted only on top-level config keys (`src/packages/schema.ts:35-40`).
+    - **(b) Ask resolution paths.** Five paths would release a hold and are closed in Task 6: `dispatchOne` falls through on an unknown variant and executes (`src/loop/run-controller.ts:525-532`); the cast in `controller.ask` (`:804`); an elicitation answer settles without the gate (`tool-round.ts:635-638`); sticky allows, own and nested (`assemble.ts:187`, `tool-round.ts:55-63`); a handler forging `heldBy` on the object `combine` returns.
+    - **(c) Combination.** deny > rewrite_conflict > effective rewrite > hold > ask > respond. Rewrite stays above hold because `gateCall` evaluates the rewritten call again. No consumer switches exhaustively on the union, so the compiler lists nothing.
+    - **(d) Digest.** `toolEffectArgumentsHash` is bare SHA-256 hex. The plan named `-0` as the difference from governance `canonicalJson`; both give `0`, the real difference is integer-like key order. **Defect found:** `{"path":"x"}` and the same object with an own `__proto__` key hash equally (`src/tool-effects.ts:232-242`); fixed in Task 6.
+    - **(e) Manifest writers.** `install`, `remove` (`install.ts:493,540`), `update` (`update.ts:466`), `configure`/`setEnabled`/`assignSlot` (`maintain.ts:133`). `restore` writes no manifest but imports. `writeManifest` itself is public, so the log append goes inside it.
+    - **(f) Provenance.** `npm audit signatures` works when run in a temporary directory with a generated lock; `--include-attestations` needs npm ≥ 11.12.0. It is the CLI default verifier; its result is compared with the `bun.lock` sha512.
+    - **(g) Placement.** `{ hold }`: no existing decision keeps a call pending against a host's yes (`ask` is released by the inline confirm, a sticky allow or a resumed allow; `tool.execute` can only fail the call); it is generic because any package that waits for an outside decision needs it. `toolEffectArgumentsHash`: an approval must bind to exactly `PendingDecision.scope.argumentsHash`, and a package copy already differs. Package policy: it must run before any package is imported, which only the manifest loader controls.
+    - **(h) Cedar.** `@cedar-policy/cedar-wasm` 4.16.0, Apache-2.0, 13.5 MB unpacked (one 4.4 MB wasm loads). Under Bun only `/nodejs` works; the root entry throws. `@id` is ignored unless ids are record keys. **An errored `forbid` plus a satisfied `permit` answers `allow`**, so `diagnostics.errors` is checked first.
+    - **(i) Streams.** `origin.kind === "package"` marks package calls (stamped in `src/packages/package-call.ts:47`); session turns have none. The around stream is what feeds `message.delta`, and no later event carries the full text. `limits.bufferOutput` releases **before** `model.response`, so it does not hide judged output.
+    - **(j) Verdict: go, with these re-cuts** ("Task N assumed X; the code does Y; Task N changes to Z"):
+      - Task 2 assumed one meaning for `shellCommandPrefix`; a chained command would skip a `deny`/`approval` rule and reach a later `allow`. It changes to: on `allow` an operator never matches; on every other outcome an operator always matches. Scopes and groups come only from a verified identity (`sessionIdentity` reports `verified: true` with scope `prism.session`). `narrowIdentity` drops groups unless listed. The operator set includes `\r`.
+      - Task 3 assumed `mapInput` can add `arguments`; the adapter refuses that key and the deny is not recorded. It changes to a structured `input` option on the adapter. Keys are the pointers.
+      - Task 4 assumed `GovernanceConfigError`; setup errors are `PackageLoadError("config_invalid")`. Argument values Cedar cannot represent deny the call; a policy that names an unlisted argument fails setup.
+      - Task 5 assumed observing only drops returned decisions; governance also provides `tool-policy`, which makes the coding package's shell guard stand down (`tools/coding/src/index.ts:469`). In observe mode the marker is not provided. Observe rules are skipped in `requiredScopes`, and unenforced records in `recoverPendingActor`.
+      - Task 6: `heldBy` sits on `PendingToolCall` too, because the claimed state has no interruption. `resume` needs a decision per pending item, so on a held item `allow_once` means "check again", and it is not announced as `decision.resolved`. The ACP permission loop is bounded. The approvals page is `docs/hooks.md`, not `docs/decisions.md` (that page is about decision models).
+      - Task 7 assumed a store lookup by key and a consume at the gate. `ApprovalStore` gains `subject` and filters; the gate only looks up; the consume runs in `tool.execute` (in the gate only for a driver's vendor-side call). A request matches only with equal action, digest, requirements, separation setting, delegation depth and policy revision. `separateFromRequester` defaults to true for governance rules. `decide` takes verification `metadata` only, never a caller-chosen principal.
+      - Task 8: two checks (project records before trust, merged entries before import), and `configure`, `setEnabled(true)`, `update`, `restore`, `verify` and `doctor` apply policy too (all newer than this plan).
+      - Task 9: the guarantee is "never installed, updated or restored unverified"; packages installed earlier still load.
+      - Task 11: `=` only as padding, exclusions as lookbehinds, a strict cue gap, a separate hex branch (32–64 digits, ≥ 3.0 bits), and `detector` allowed on `tool_call` rules (`secrets-hygiene` is one).
+      - Task 12: a fixed 6,149-character window would hide most replies until the end, so release follows an unfinished-match rule. A deny yields `message_start`, or the run completes. Held text is discarded on `error` and abort. Judge hosts render from `message.completed`.
+    - **Defaults chosen where the review found a decision** (each is documented and can be reversed): quorum rules require `identity`; approver may not be the requester's `userId` or sponsor; approval expiry 24 h; `allow: []` is `policy_invalid`; `loadManifest` never reads `policy.json` by itself (first-party hosts pass it); `restore` verifies provenance; any errored Cedar policy denies; a judge `deny` with holdback loads with a `warn` note.
+    - **Open for the owner:** `prism` runs under `#!/usr/bin/env bun`, so a project's `bunfig.toml` preload and `.env` (`PRISM_HOME`) act before any policy is read. This predates the plan; see Further Actions.
 
-- [ ] Task 2: Inline rules match arguments, identity scopes and IdP groups
+- [x] Task 2: Inline rules match arguments, identity scopes and IdP groups
   - Acceptance Criteria:
     - Functional:
       - `GovernanceRule` (`packages/extensions/governance/src/config.ts:17-33`) gains `when?: readonly GovernanceArgCondition[]` (all must hold; at most 16), `scopesAny?: readonly string[]` and `groupsAny?: readonly string[]` (the verified identity holds at least one). They apply to tool rules only (plan 259 Task 1's `on: "tool"`); on a `run` or `model` rule they fail the load with the existing config error naming the rule index.
@@ -133,8 +156,13 @@ Cost knobs: Cedar evaluates in-process (no request; one wasm call per evaluated 
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
-
-- [ ] Task 3: OPA input carries effects and allow-listed arguments on request
+  - Notes (executed 2026-12-23):
+    - Shipped in `governance/src/conditions.ts`, `config.ts`, `hooks.ts`, `identity/index.ts`: `when` (JSON Pointer plus one of `equals`, `in`, `prefix`, `glob`, `shellCommandPrefix`, `exists`), `scopesAny`, `groupsAny`, and `AgentIdentity.groups`.
+    - A value a matcher cannot judge (a chained command, a `..` or backslash in a path, more than 4,096 characters, a non-string) never satisfies an `allow` and always satisfies a `deny` or `approval`. A missing argument matches only `exists: false`.
+    - Stricter than the plan: `scopesAny`/`groupsAny` without `identity`, an empty pointer, and an empty list fail the load. `requiredScopes` keeps searching past a rule it cannot judge, so `git status && git push` still needs the push scope.
+    - Behavior change: an identity that expires between the check and the decision denies the call.
+    - Tests: `conditions.test.ts` and the extended identity tests.
+- [x] Task 3: OPA input carries effects and allow-listed arguments on request
   - Acceptance Criteria:
     - Functional:
       - `GovernanceOpaConfig` (`config.ts:35-45`) gains `input?: { effects?: boolean; arguments?: readonly string[]; groups?: boolean }`. `arguments` is a list of JSON Pointers (≤ 32). Absent, the OPA input is exactly today's (`policy/opa.ts:72-87`).
@@ -177,8 +205,10 @@ Cost knobs: Cedar evaluates in-process (no request; one wasm call per evaluated 
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
-
-- [ ] Task 4: A Cedar adapter beside OPA
+  - Notes (executed 2026-12-23):
+    - Shipped in `governance/src/policy/input.ts` (shared with Cedar) and `opa.ts`: `opa.input: { effects?, arguments?, groups? }`. Nothing extra is sent unless listed. It cannot be combined with `mapInput`, which still refuses an `arguments` key.
+    - Tests: `opa-input.test.ts`. The two live OPA tests were skipped (no OPA server here).
+- [x] Task 4: A Cedar adapter beside OPA
   - Acceptance Criteria:
     - Functional:
       - `./policy` gains `createCedarPolicyEvaluator(options)`: `options.policies` (Cedar text) or `options.policiesPath`, optional `schema` (Cedar JSON schema), optional static `entities` (Cedar JSON entities), `policyId`, `policyVersion`. It returns a `PolicyEvaluator` (`policy/types.ts:51-55`).
@@ -237,8 +267,12 @@ Cost knobs: Cedar evaluates in-process (no request; one wasm call per evaluated 
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
-
-- [ ] Task 5: Shadow mode records the would-be decision and enforces nothing
+  - Notes (executed 2026-12-23):
+    - Shipped in `governance/src/policy/cedar.ts`: `createCedarPolicyEvaluator` and the `cedar` config key. New optional peer `@cedar-policy/cedar-wasm` ^4.16.0 (Apache-2.0); with `cedar` set and the peer missing, `createAgent` fails. Any policy that errors denies the call.
+    - Setup fails on reads that would silently never match: unlisted arguments, unknown `context` keys, and `principal`/`resource` attributes Prism does not supply. `cedar.input` takes only `arguments`; effects and groups are always real. Paths must be absolute.
+    - Measured on 100 policies under load: p50 0.49-0.64 ms, p99 2.4-4.8 ms, setup 242-304 ms.
+    - Tests: `cedar.test.ts`; `scripts/extensions-bundle.test.mjs` checks that the missing peer is refused.
+- [x] Task 5: Shadow mode records the would-be decision and enforces nothing
   - Acceptance Criteria:
     - Functional:
       - Config gains `mode: "enforce" | "observe"` (default `"enforce"`, `x-prism-authority`) and per-rule `observe?: boolean`.
@@ -282,8 +316,11 @@ Cost knobs: Cedar evaluates in-process (no request; one wasm call per evaluated 
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
-
-- [ ] Task 6: Kernel — a `tool.call` hold that a host answer cannot release, and the argument digest as a public function
+  - Notes (executed 2026-12-23):
+    - Shipped: `mode: "observe"`, `rules[].observe`, `enforced: false` on ledger records, the `governance.shadow` event. In observe mode the `tool-policy` marker is not provided, so the coding shell guard stays on, and a status note and a readiness warning say that nothing is enforced.
+    - Fixed on the way: `run.input` recorded the fallback identity instead of the verified one, because its context has no session id.
+    - Tests: `shadow.test.ts`.
+- [x] Task 6: Kernel — a `tool.call` hold that a host answer cannot release, and the argument digest as a public function
   - Acceptance Criteria:
     - Functional:
       - `ToolCallDecision` (`src/hooks/types.ts:110-115`) gains `{ readonly hold: string }`. Combination (`src/hooks/bus.ts:75-104`): `deny` wins; then a rewrite (a second round evaluates the rewritten call, as for `ask`); then `hold` (the first hold's reason, and the set of holding packages); then `ask`; then `respond`. Task 1 (c) may move `hold` relative to `rewrite`; the note records the final order.
@@ -342,8 +379,13 @@ Cost knobs: Cedar evaluates in-process (no request; one wasm call per evaluated 
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
-
-- [ ] Task 7: Governance approvals — quorum through the approval store, bound to the argument digest, naming each approver
+  - Notes (executed 2026-12-23):
+    - Shipped: the `{ hold }` decision, `heldBy` on `PendingDecision` and `PendingToolCall`, and the root export `toolEffectArgumentsHash`, whose digest now covers an own `__proto__` key. Every host library shows a held call as "Check again"; ACP ends the turn after `maxHeldChecks`.
+    - An allow on a held call only checks again. Another handler's `ask` is asked after the hold ends and is never answered by a check.
+    - Behavior changes: suspended time no longer counts for `limits.maxWallTimeMs` (the default 15 minutes would have lost every slower approval; `sessionLimits.deadline` is unchanged); a check of a held call is not charged to `maxToolRounds`; the AG-UI interrupt id is the decision's `approvalId`; an approved external call returns its rewritten arguments.
+    - Not done: a public hold leg in `loopConformance`, which would change the frozen `/testing` surface. `hold_from_a_custom_loop` covers a durable and a non-durable custom loop. Approval text went to `docs/hooks.md`.
+    - Tests: `tool-call-hold.test.ts`, `nested-suspension.test.ts`, and cases in the acp, ag-ui, a2a, channels, kit, mcp-server, openai and observability suites.
+- [x] Task 7: Governance approvals — quorum through the approval store, bound to the argument digest, naming each approver
   - Acceptance Criteria:
     - Functional:
       - A rule may carry `approval?: { requirements: readonly { role: string; quorum: number }[]; separateFromRequester?: boolean; expiresInMs?: number; delegationMaxDepth?: number }` with `outcome: "approval"` (bounded by `APPROVAL_HARD_LIMITS`, `policy/approvals.ts:9-25`). A Cedar `@outcome("approval")` policy may add `@requirements("lead:2")` (Task 4's annotation reader).
@@ -400,8 +442,14 @@ Cost knobs: Cedar evaluates in-process (no request; one wasm call per evaluated 
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
-
-- [ ] Task 8: Package policy — an allow-list and a capability ceiling, checked before trust and before import
+  - Notes (executed 2026-12-23):
+    - Shipped in `governance/src/approvals-service.ts`: `rules[].approval`, Cedar `@requirements`, the services `governance.approvals`, `governance.approval-authority` and `governance.approval-store`, the `governance.approval.settled` event, and `examples/governance-quorum.ts`.
+    - An approval counts only for the same run, tool, digest, requirements, separation setting, delegation depth and policy revision. It is used up just before the tool runs, so a crash after that needs a new one.
+    - A quorum counts people, not principals: one user's principals, an agent and its sponsor, and a principal and its delegator are one person. The requester, their agents and their sponsor cannot approve. Only the requester or a holder of a required role may revoke. Someone else who resumes cannot change the arguments.
+    - The ledger names the digest, the request and each approver. A record holds 16 refs, so past 13 votes the rest is read from the approval store.
+    - Not covered: a real process restart. The tests share in-memory stores between two agents, and no durable `ApprovalStore` ships.
+    - Tests: `quorum.test.ts`, `policy/__tests__/approvals.test.ts`.
+- [x] Task 8: Package policy — an allow-list and a capability ceiling, checked before trust and before import
   - Acceptance Criteria:
     - Functional:
       - `@arnilo/prism/manifest` exports `PackagePolicy`: `{ version: 1; allow?: readonly string[]; deny?: readonly string[]; capabilityCeiling?: readonly Capability[]; provenance?: "off" | "warn" | "require" }` (`provenance` is enforced by Task 9; this task validates and stores it). `allow`/`deny` entries are exact specifiers (`@acme/x`, `@acme/x/sub`) or a scope wildcard (`@acme/*`); a name matching `deny`, or not matching a non-empty `allow`, is outside policy.
@@ -457,8 +505,12 @@ Cost knobs: Cedar evaluates in-process (no request; one wasm call per evaluated 
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
-
-- [ ] Task 9: Provenance verification at `prism add`
+  - Notes (executed 2026-12-23):
+    - Shipped in `src/manifest/policy.ts`: `readPackagePolicy`, the `policy` option on install, load, update, restore, configure, enable, list, verify and doctor, codes `policy_denied` and `policy_invalid`, and `--policy <path>` in the CLI. The Prism Agent, devtools and host-builder check pass the user policy.
+    - Project records are checked before the trust question and merged entries before import. A name that the managed `package.json` redirects must also pass under the other package's own name.
+    - `remove`, `disable`, `slot`, `outdated` and `trust` never read the policy, so a broken file cannot block taking a package out.
+    - Tests: `manifest-policy.test.ts`, and cases in the prism-agent, devtools and host-builder suites.
+- [x] Task 9: Provenance verification at `prism add`
   - Acceptance Criteria:
     - Functional:
       - `InstallOptions` gains `verifyProvenance?: (input: { name; version; integrity; dir }) => Promise<{ verified: boolean; source?: string; reason?: string }>`. With policy `provenance: "require"`, `install` calls it after `bun add` and before the import; `verified: false`, a throw, or no verifier fails with `ManifestError("provenance_unverified", …)` and rolls back. `"warn"` records the result in the review output and continues. `"off"` (default) skips it.
@@ -500,8 +552,13 @@ Cost knobs: Cedar evaluates in-process (no request; one wasm call per evaluated 
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
-
-- [ ] Task 10: `prism list --sbom` and an append-only manifest change log
+  - Notes (executed 2026-12-23):
+    - Shipped in `src/manifest/provenance.ts` and `npm-provenance.ts`: `verifyProvenance`, code `provenance_unverified`, and the CLI's verifier over `npm audit signatures` (npm 11.12.0 or later).
+    - Real Bun showed that `bun.lock` proves nothing about a managed directory shipped by a repository: a `.env`, a workspace, a shipped cache, a patch, or an odd lockfile entry each installed other bytes. The installed files are therefore compared with a second download made outside that directory. That download uses the managed registry addresses and the user's own `~/.npmrc` and `~/.bunfig.toml`; tokens are not written to its files.
+    - Cost: the npm check takes 1.4-1.5 s. A whole checked `prism add` took 6 s (`semver`), 11 s and 19 s on a loaded host.
+    - Criterion changed: `prism add`, `prism update` and `prism log` show the source; `prism list` does not.
+    - Tests: `manifest-provenance.test.ts`.
+- [x] Task 10: `prism list --sbom` and an append-only manifest change log
   - Acceptance Criteria:
     - Functional:
       - `listSbom(location)` in `@arnilo/prism/manifest` walks each installed entry's closure with the walk `hashPackageClosure` uses (`src/manifest/integrity.ts:192-300`, factored so both share it) and returns a CycloneDX 1.6 JSON document: one `component` per package (`name`, `version`, `purl` `pkg:npm/…`, `hashes` SHA-512 of the tree from `hashPackageTree`), `dependencies` edges, and `metadata.component` naming the scope. `prism list --sbom` prints it; `--sbom` with `--json` is a usage error.
@@ -545,8 +602,11 @@ Cost knobs: Cedar evaluates in-process (no request; one wasm call per evaluated 
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
-
-- [ ] Task 11: Entropy-based secret detection in the guardrail detector catalog
+  - Notes (executed 2026-12-23):
+    - Shipped: `prism list --sbom` and `listSbom` (CycloneDX), `manifest-log.jsonl` (0600, appended inside `writeManifest`), `prism log` and `readManifestLog`. A failed append, or a logger that throws, never undoes the change.
+    - Deviations: the log uses `packages[]` because one change can touch several; SBOM `hashes` is the registry tarball's SHA-512 and the tree hash is a property. The output was not checked against the official CycloneDX schema.
+    - Tests: `manifest-sbom.test.ts`, `manifest-log.test.ts`.
+- [x] Task 11: Entropy-based secret detection in the guardrail detector catalog
   - Acceptance Criteria:
     - Functional:
       - Two named detectors join the catalog (`packages/extensions/guardrail-packs/src/detectors/index.ts`, `CONTENT_DETECTORS`), so rules and packs select them by name. Config still never supplies a function or a threshold.
@@ -603,8 +663,12 @@ Cost knobs: Cedar evaluates in-process (no request; one wasm call per evaluated 
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
-
-- [ ] Task 12: Output rules check streamed text before the host sees it
+  - Notes (executed 2026-12-23):
+    - Shipped in `guardrail-packs/src/detectors/entropy.ts`: `secret-entropy` and `secret-entropy-cued`, the `entropy: "off" | "cued" | "all"` option (default `off`) on `output-secrets` and `secrets-hygiene`, and `detector` on `tool_call` rules. Existing detections are unchanged.
+    - Behavior change: `secrets-hygiene` refuses unknown options.
+    - Known misses, in the README: about 1 in 6 random 40-character base64 keys with `/`, and `cued` for a structured argument such as `{ "api_key": "..." }`.
+    - Tests: `entropy.test.ts`, `linear-time.test.ts` (green when run alone; it measures wall time and fails on a loaded host).
+- [x] Task 12: Output rules check streamed text before the host sees it
   - Acceptance Criteria:
     - Functional:
       - Guardrail config gains `streaming?: { mode: "live" | "holdback"; holdbackChars?: number }` (`x-prism-authority`). The default `"live"` keeps today's behavior and is documented as "deltas are shown before output rules run".
@@ -665,6 +729,13 @@ Cost knobs: Cedar evaluates in-process (no request; one wasm call per evaluated 
       - `CHANGELOG.md`: `## [Unreleased]`, Added
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-23):
+    - Shipped in `guardrail-packs/src/stream.ts`: `streaming: { mode: "live" | "holdback", holdbackChars? }`. Text is released up to the start of an unfinished match instead of a fixed window.
+    - A match longer than the text held back can be shown in part. The whole reply is checked again as the turn ends, so `deny` still fails the run and `redact` still rewrites the transcript. So "never reaches subscribers" holds for the built-in detectors, and for a config `pattern` only up to `holdbackChars`.
+    - Performance criterion restated: 256K characters of hostile 4-character deltas take up to 472 ms of CPU, not under 100 ms. The cost is linear, about 0.05 ms or less per delta, and the test asserts growth and a 3,000 ms ceiling.
+    - First visible text on the mock provider, live against holdback: `output-secrets` 21 to 147 ms, `pii` 10 to 207 ms, `injection` 10 to 2,133 ms. **The live provider stream was not run** (it needs a paid call).
+    - The `limits.bufferOutput` text went to `docs/agent.md`, because `docs/limits.md` is generated.
+    - Tests: `stream.test.ts` (with 4,000 seeded rounds against the whole-text scan).
 
 ## Verification (whole plan)
 
@@ -682,10 +753,46 @@ Cost knobs: Cedar evaluates in-process (no request; one wasm call per evaluated 
 - `env -u CLAUDECODE bun run test`
 - `bun scripts/release.mjs gate`
 
+### Result (2026-12-23)
+
+Every part was run, split into pieces on a loaded host. Nothing that is still red comes from this plan; each red was read and compared with the tree as it was before the plan.
+
+- **Reviews.** One adversarial review per area found 23 defects in code (one critical, in provenance); all are fixed with tests. A second, independent check of those fixes found 7 more, one of them high (`require` ignored a registry set in `~/.npmrc`); all are fixed too. Those last fixes have tests but no third review.
+- **Types.** Core and extensions show exactly the errors they had before (`store-sqlite`, `fetch.preconnect`, streams). Hosts and the reference host are clean.
+- **Plan suites.** `tool-call-hold`, `manifest-*`, `public-export-contract`: green.
+- **Extensions:** 1,757 pass; the one timing test that failed passes alone. **Hosts:** 1,809 pass, 1 fail (a stale map, regenerated, green). **Reference host:** 130 pass, 2 fail (golden JSONL, eval report hash; red before).
+- **Tools:** 1,804 pass; the 2 that failed pass alone. **Knowledge** 1 and **memory** 2 fail: they object to old names in the host-builder's `retired-names.json`, as before.
+- **Providers:** 398 pass, 52 live tests skipped.
+- **Threat suites:** 55 pass, 1 fail (needs `build:core`, red before).
+- **Postgres:** extensions 118 pass, 1 fail (`ledger_rows_match_the_previous_shape` expects one column fewer; no store code changed here); channels 2 pass; memory 25 pass, 1 fail (the image has no `pgvector`).
+- **Root and gate files.** Red before this plan: the examples run (type errors), host-surface allow-list, reference-host imports, `globalThis.fetch`, template catalog, codemod, provider imports, secret-field and retired-shape scans, limits (134 findings, unchanged), lint, dead exports, version literals, e2e coverage, hashing ledger, eval criteria lock, packed journey, hosts size budget (it grew by 7,825 bytes here). `release.mjs gate` stops at missing coverage evidence.
+- **Found by these runs and fixed:** two unnamed swallowed errors in `src/manifest`, a stale package map, a stale retired-names map.
+- **Baseline diff.** Root: `+toolEffectArgumentsHash`, `heldBy`, `{ hold }`. `./manifest`: policy, provenance, SBOM and log types and functions. Extensions: Cedar, approvals, conditions, groups, streaming, entropy types. Hosts: `+heldByLabel`, `maxHeldChecks`. No removals.
+- **Retired names.** `toolEffectArgumentsHash` left the list because it is public again. Two older hits remain (`operationId`, `closeWorkerPool`).
+- **Not run:** `bun run test` as one command, coverage, live provider stream, live OPA, Windows and macOS.
+- `examples/governance-quorum.ts` was run directly and is correct; the docs test that would run it stops earlier on the old type errors.
+
 ## Compromises Made
 
-- To be filled after tasks are completed and tests pass.
+- **A checked install downloads the package twice.** The comparison with a second download is the only proof found that Bun installed the verified bytes. Dependencies are downloaded again too but not compared.
+- **An approval is used up before the tool runs.** A crash in between needs a new approval; the alternative is running one approval twice.
+- **Holdback cannot take back text already shown.** For a match longer than `holdbackChars` the end of the turn corrects the transcript, not the screen.
+- **Entropy detection is off by default,** because it also hits generated ids that are not secrets.
+- **`prism list` does not show the provenance source,** because the manifest does not store it.
+- **The hold has no public loop-conformance leg,** to keep the frozen `/testing` surface.
+- **Not run:** the live provider stream of Task 12, live OPA, Windows and macOS, and the paid or packed release legs.
 
 ## Further Actions
 
-- To be filled after task completion with improvements, rationale, and priority.
+- **P1 - Decide how the prism command starts in an untrusted directory.** `prism` runs under `#!/usr/bin/env bun`, so a project's `bunfig.toml` preload and `.env` (`PRISM_HOME`) act before the package policy is read. Owner decision: change the shebang to `#!/usr/bin/env -S bun --no-env-file --config=/dev/null`, or keep the documented warning. Why: A repository can run code or replace the policy before any check. It predates this plan and changes how the command starts for everyone.
+- **P1 - Stop a managed bunfig.toml security scanner from running repository code.** `[install.security] scanner` in the managed `bunfig.toml` runs during `prism add` and `prism install`, before any check. Refuse it, or run Bun with a config Prism wrote. Why: It bypasses the package policy. Documented in `docs/host-security.md`, not fixed.
+- **P2 - Ship a durable approval store.** A Postgres or SQLite `ApprovalStore`, with a test that restarts the process between the request and the vote. Why: Only a memory store ships, it never removes records, and a quorum is usually slower than one process.
+- **P2 - Let an ACP client resume a suspended run.** ACP ends a turn that still waits after `maxHeldChecks`, and the client cannot take the run up again. Why: A quorum approval is out of reach for an ACP editor that waits longer.
+- **P2 - Measure holdback on a live provider stream.** Run Task 12's time to first visible text on one live stream, live against holdback. Why: Only mock figures exist; it needs a paid call.
+- **P2 - Rebaseline the packed hosts size again.** The host-builder tarball is now 1,390,236 bytes (1,382,411 before this plan; limit 1,205,304). Why: Joins the open hosts budget entry of plan 270.
+- **P3 - Give an unknown tool result an error code.** `src/tools.ts` returns "Unknown tool: <name>" without a code, and governance matches that message for calls an external agent runs itself. Why: A changed message would hold such a call again (safe, but it would ask for a second approval).
+- **P3 - Use CPU time in the guardrail timing tests.** `linear-time.test.ts` and `detectors.test.ts` measure wall time; `stream.test.ts` already measures CPU time. Why: They fail on a loaded host and pass alone.
+- **P3 - Trim the manifest log.** `manifest-log.jsonl` grows without a limit and is not ignored by git. Why: Only the newest 4 MiB are read back.
+- **P3 - Fix isPathInside for names that start with two dots.** `src/node/trust.ts` treats a child such as `..name` as outside. Why: Policy uses another helper because of it; other callers may not.
+- **P3 - Catch keys in structured arguments with the cued detector.** `entropy: "cued"` scans keys and values apart, so `{ "api_key": "..." }` is missed. Why: That is the usual shape of tool arguments.
+- **P3 - Release text without spaces sooner in holdback mode.** Text is held from the last space, so Chinese or Japanese text is shown late. Why: Replies in those languages appear in large pieces.
