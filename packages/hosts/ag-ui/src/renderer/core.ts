@@ -77,7 +77,7 @@ export function reduceA2UiOps(
 
   const validated: Record<string, unknown>[] = [];
   for (const item of ops) {
-    const op = validateA2UiOp(item, a2uiLimits, base);
+    const op = validateA2UiOp(item, a2uiLimits, base, { allowForbiddenKeys: true });
     if (!op) return { changed: [], error: limitError("ERR_PRISM_A2UI_OP", "Invalid A2UI operation", base) };
     validated.push(op);
   }
@@ -113,7 +113,7 @@ export function reduceA2UiOps(
         return { changed: [], error: limitError("ERR_PRISM_A2UI_OP", "createSurface required before updates", base) };
       }
       const pointer = body.path ?? "/";
-      if (pointer.length > 4096 || !pointer.startsWith("/")) {
+      if (pointer.length > 4096 || !pointer.startsWith("/") || pointerTokens(pointer).includes("__proto__")) {
         return { changed: [], error: limitError("ERR_PRISM_A2UI_OP", "Invalid A2UI operation", base) };
       }
     }
@@ -195,8 +195,7 @@ export function readA2UiBatch(event: AGUIEvent): { ops: unknown[]; replace: bool
 export function resolvePointer(root: unknown, pointer: string): unknown {
   if (!pointer.startsWith("/")) return undefined;
   let current = root;
-  for (const raw of pointer.slice(1).split("/")) {
-    const token = raw.replace(/~1/g, "/").replace(/~0/g, "~");
+  for (const token of pointerTokens(pointer)) {
     if (current === null || current === undefined) return undefined;
     if (Array.isArray(current)) {
       const index = /^(0|[1-9][0-9]*)$/.test(token) ? Number(token) : -1;
@@ -211,19 +210,28 @@ export function resolvePointer(root: unknown, pointer: string): unknown {
   return current;
 }
 
-function setAtPointer(root: unknown, pointer: string, value: unknown): unknown {
-  const tokens = pointer
+function pointerTokens(pointer: string): string[] {
+  return pointer
     .slice(1)
     .split("/")
     .map((t) => t.replace(/~1/g, "/").replace(/~0/g, "~"));
+}
+
+function setAtPointer(root: unknown, pointer: string, value: unknown): unknown {
+  const tokens = pointerTokens(pointer);
   if (tokens.length === 1 && tokens[0] === "") return value; // "/" replaces the whole model
   if (root === null || root === undefined || typeof root !== "object" || Array.isArray(root)) root = {};
   let current: unknown = root;
   for (let i = 0; i < tokens.length - 1; i += 1) {
     const token = tokens[i]!;
     const record = current as Record<string, unknown>;
-    if (typeof record[token] !== "object" || record[token] === null) record[token] = {};
-    current = record[token];
+    const next = Object.hasOwn(record, token) ? record[token] : undefined;
+    if (typeof next !== "object" || next === null) {
+      record[token] = {};
+      current = record[token];
+    } else {
+      current = next;
+    }
   }
   const last = tokens[tokens.length - 1]!;
   const record = current as Record<string, unknown>;
@@ -246,11 +254,7 @@ function validComponents(raw: unknown): boolean {
 function applyComponents(state: A2UiSurfaceState, raw: unknown): void {
   for (const item of raw as Record<string, unknown>[]) {
     const comp = item;
-    const props: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(comp)) {
-      if (key === "id" || key === "component") continue;
-      props[key] = value;
-    }
+    const props = Object.fromEntries(Object.entries(comp).filter(([key]) => key !== "id" && key !== "component"));
     state.components.set(String(comp.id), { id: String(comp.id), type: String(comp.component), props });
   }
 }

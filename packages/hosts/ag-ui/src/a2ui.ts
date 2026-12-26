@@ -291,6 +291,7 @@ export function validateA2UiOp(
   value: unknown,
   a2uiLimits: ResolvedAgUiA2UiLimits,
   limits: ResolvedAgUiLimits,
+  options: { readonly allowForbiddenKeys?: boolean } = {},
 ): Record<string, unknown> | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const op = value as Record<string, unknown>;
@@ -304,7 +305,7 @@ export function validateA2UiOp(
   if (typeof surfaceId !== "string" || surfaceId.length === 0 || surfaceId.length > 128) return undefined;
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(surfaceId)) return undefined;
   try {
-    assertBoundedJson(op, a2uiLimits.maxOperationBytes, limits, "a2ui op");
+    assertBoundedJson(op, a2uiLimits.maxOperationBytes, limits, "a2ui op", options);
   } catch {
     return undefined;
   }

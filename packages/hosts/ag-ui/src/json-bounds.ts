@@ -14,6 +14,7 @@ export function assertBoundedJson(
   maxBytes: number,
   limits: Pick<ResolvedAgUiLimits, "maxJsonDepth" | "maxJsonProperties" | "maxJsonArrayItems">,
   name: string,
+  options: { readonly allowForbiddenKeys?: boolean } = {},
 ): number {
   let properties = 0;
   const visit = (current: unknown, depth: number): void => {
@@ -36,7 +37,7 @@ export function assertBoundedJson(
       throw new AgUiError("ERR_PRISM_AG_UI_INPUT", `${name} must be JSON-serializable`);
     }
     for (const [key, item] of Object.entries(current)) {
-      if (key === "__proto__" || key === "prototype" || key === "constructor") {
+      if (!options.allowForbiddenKeys && (key === "__proto__" || key === "prototype" || key === "constructor")) {
         throw new AgUiError("ERR_PRISM_AG_UI_INPUT", `${name} contains a forbidden key`);
       }
       properties += 1;

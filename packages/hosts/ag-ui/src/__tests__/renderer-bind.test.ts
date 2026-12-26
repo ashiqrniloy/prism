@@ -112,6 +112,19 @@ describe("A2UI renderer binding", () => {
     assert.ok(!node.text.includes("<img"), "component payload must never become HTML");
   });
 
+  it("renders inherited-member component types as unknown placeholders", () => {
+    const surface = model("s", [
+      { id: "root", component: "Column", children: ["c1", "c2", "c3"] },
+      { id: "c1", component: "constructor" },
+      { id: "c2", component: "toString" },
+      { id: "c3", component: "__proto__" },
+    ]);
+    const node = renderA2UiSurface(surface, DEFAULT_A2UI_CATALOG, stubDom) as StubNode;
+    for (const type of ["constructor", "toString", "__proto__"]) {
+      assert.ok(node.text.includes(`unknown component: ${type}`), `${type} must render a placeholder`);
+    }
+  });
+
   it("detects circular component references", () => {
     const surface = model("s", [
       { id: "root", component: "Column", children: ["a"] },

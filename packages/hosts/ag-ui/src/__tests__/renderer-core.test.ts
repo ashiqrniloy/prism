@@ -158,6 +158,96 @@ describe("A2UI renderer core", () => {
     }
   });
 
+  it("refuses __proto__ paths and never changes Object.prototype or Array.prototype", () => {
+    const polluted = "prismRendererPolluted";
+    const cleanup = (): void => {
+      delete (Object.prototype as unknown as Record<string, unknown>)[polluted];
+      delete (Array.prototype as unknown as Record<string, unknown>)[polluted];
+    };
+    const paths = [
+      `/__proto__/${polluted}`,
+      `/a/__proto__/${polluted}`,
+      `/list/__proto__/${polluted}`,
+      "/__proto__",
+    ];
+    for (const path of paths) {
+      cleanup();
+      try {
+        const ops: unknown[] = [createSurface("s")];
+        if (path.startsWith("/list/")) ops.push(updateDataModel("s", "/", { list: [] }));
+        ops.push(updateDataModel("s", path, "yes"));
+        const { surfaces, result } = reduce(ops);
+        assert.equal(result.error?.code, "ERR_PRISM_A2UI_OP", `${path}: refused in the structural pre-pass`);
+        assert.equal(surfaces.size, 0, `${path}: the whole batch is dropped`);
+        assert.deepEqual(result.changed, []);
+        assert.equal(Object.hasOwn(Object.prototype, polluted), false, `${path}: Object.prototype unchanged`);
+        assert.equal(Object.hasOwn(Array.prototype, polluted), false, `${path}: Array.prototype unchanged`);
+      } finally {
+        cleanup();
+      }
+    }
+  });
+
+  it("drops a batch with one good and one bad operation without applying the good one", () => {
+    const polluted = "prismRendererBatchPolluted";
+    const cleanup = (): void => {
+      delete (Object.prototype as unknown as Record<string, unknown>)[polluted];
+    };
+    try {
+      const fresh = reduce([
+        createSurface("s"),
+        updateDataModel("s", "/ok", "yes"),
+        updateDataModel("s", `/__proto__/${polluted}`, "yes"),
+      ]);
+      assert.equal(fresh.result.error?.code, "ERR_PRISM_A2UI_OP");
+      assert.equal(fresh.surfaces.size, 0, "nothing partial applied");
+      assert.deepEqual(fresh.result.changed, []);
+
+      const base = reduce([createSurface("s"), updateDataModel("s", "/", { keep: 1 })]);
+      const existing = base.surfaces.get("s")!;
+      const second = reduceA2UiOps(
+        base.surfaces,
+        [updateDataModel("s", "/ok", "yes"), updateDataModel("s", `/__proto__/${polluted}`, "yes")],
+        limits,
+        DEFAULT_AG_UI_LIMITS,
+      );
+      assert.equal(second.error?.code, "ERR_PRISM_A2UI_OP");
+      assert.deepEqual(existing.dataModel, { keep: 1 }, "the existing surface is untouched");
+      assert.equal(Object.hasOwn(Object.prototype, polluted), false);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("keeps constructor as an ordinary data key and still applies nested paths, arrays and deletes", () => {
+    const { surfaces, result } = reduce([
+      createSurface("s"),
+      updateDataModel("s", "/constructor/prototype/polluted", "yes"),
+      updateDataModel("s", "/nested/value", "x"),
+      updateDataModel("s", "/items", [{ name: "a" }, { name: "b" }]),
+      updateDataModel("s", "/items/0/name", "A"),
+      updateDataModel("s", "/nested/value", undefined),
+    ]);
+    assert.equal(result.error, undefined);
+    const model = surfaces.get("s")?.dataModel as Record<string, unknown>;
+    assert.equal(Object.hasOwn(model, "constructor"), true);
+    const constructor = model.constructor as unknown as Record<string, unknown>;
+    assert.equal(Object.hasOwn(constructor, "prototype"), true);
+    assert.deepEqual(constructor.prototype, { polluted: "yes" });
+    assert.deepEqual(model.nested, {});
+    assert.deepEqual(model.items, [{ name: "A" }, { name: "b" }]);
+  });
+
+  it("keeps a component property named __proto__ as an own key without changing its prototype", () => {
+    const component = JSON.parse('{"id":"root","component":"Text","__proto__":{"polluted":"yes"}}') as Record<string, unknown>;
+    const { surfaces, result } = reduce([createSurface("s"), updateComponents("s", [component])]);
+    assert.equal(result.error, undefined);
+    const props = surfaces.get("s")!.components.get("root")!.props;
+    assert.equal(Object.hasOwn(props, "__proto__"), true);
+    assert.equal(Object.getPrototypeOf(props), Object.prototype);
+    assert.deepEqual(Object.getOwnPropertyDescriptor(props, "__proto__")?.value, { polluted: "yes" });
+  });
+
   it("fails closed on the surface cap and on excessive depth", () => {
     const { surfaces, result } = reduce([createSurface("a"), createSurface("b"), createSurface("c")], false, { maxSurfacesPerRun: 2 });
     assert.equal(result.error?.code, "ERR_PRISM_A2UI_LIMIT");

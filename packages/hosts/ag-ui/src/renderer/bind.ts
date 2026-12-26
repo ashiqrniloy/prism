@@ -82,7 +82,7 @@ export function renderA2UiSurface(
     if (visited.has(id)) return placeholder("circular component reference");
     visited.add(id);
     try {
-      const renderer = catalog[component.type];
+      const renderer = Object.hasOwn(catalog, component.type) ? catalog[component.type] : undefined;
       if (!renderer) return placeholder(`unknown component: ${component.type}`);
       return renderer(component.props, ctx, dom);
     } finally {

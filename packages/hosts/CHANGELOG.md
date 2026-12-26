@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `./ag-ui`: **Security (plan 278 Task 9.2):** the A2UI renderer now refuses a model path with a `__proto__` token (`/__proto__/x`, nested or through an array) before the batch is applied, and descends the data model only through own properties; a whole batch is dropped on one bad path. Component types are looked up with `Object.hasOwn`, so `constructor`, `toString` and `__proto__` render the unknown-component placeholder, and a component property named `__proto__` stays an own data key instead of changing `props`' prototype.
 - `./driver-process`: **Added (plan 276 Task 14):** the driver cleans up runs left by a killed host once per profile home, before its first run, and reports the notice `driver_runs_swept`, or `driver_sweep_failed` when the cleanup fails. Neither fails the run.
 - `./headless`: **Added (plan 276 Task 11):** the scheduler records a workflow or command firing as `cancelled`.
 - `./remote`: **Added (plan 276 Tasks 3 and 4):** a client's `limits` accept `maxToolResultBytes`, up to the agent's value. `maxHookTimeMs` is for the host only and is refused with `invalid_params`, because a client could use it to skip hooks.

@@ -4062,10 +4062,11 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: The retry at half the width would often pass.
 
 ## A2UI: a model can write to `Object.prototype` in the renderer page
+- Status: done — plan 278 Task 9.2 (2026-12-27).
 - Section: Further Actions
 - Priority: P1
 - Source: plans/278-Release-0.17.0.md (plan 278 Task 9.1)
-- What: `setAtPointer` (`packages/hosts/ag-ui/src/renderer/core.ts:225`) follows `/__proto__/x`. Refuse `__proto__`, `prototype` and `constructor` path tokens before the batch is applied, and descend only through own properties. Also look up components with `Object.hasOwn` (`renderer/bind.ts:85`): a component of type `constructor` ends the stream.
+- What: `setAtPointer` (`packages/hosts/ag-ui/src/renderer/core.ts`) followed `/__proto__/x` onto `Object.prototype` or `Array.prototype`. The renderer's structural pre-pass now refuses any decoded `__proto__` path token and drops the batch; `setAtPointer` descends only through own properties. `constructor` and `prototype` stay ordinary data keys (own descent makes them safe), so they are not refused. Component lookup uses `Object.hasOwn` (`renderer/bind.ts`), and component props are built with `Object.fromEntries` so an own `__proto__` prop stays data.
 - Why: Confirmed with a probe: tool-call text from the model set a property on every object in the host page.
 
 ## Driver: a vendor call whose input is not an object is approved as `{}`
