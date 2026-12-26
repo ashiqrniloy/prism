@@ -484,6 +484,14 @@
       "arm": "full-r-noprobation",
       "verdict": "keep: without probation the use-verified share falls -23.24 [-31.59, -14.6] (3 of 140 notes verified vs 27 of 112) and needed-note delivery D -12.93 [-16.52, -9.31]; W1-W3 show no detectable change (plan 223 Task 0.5, Haiku; removal minus full-r)",
       "date": "2026-12-24"
+    },
+    {
+      "feature": "retrieval.association-index",
+      "gate": "Plan 223 Task 1 (owner)",
+      "plan": "223",
+      "arm": "RT-assoc",
+      "verdict": "keep on (owner, 2026-12-26): removal is worse on W2 and does not pass the switch-off rule; pooled agent-work score -1.8 [-5.2, 1.6] without it",
+      "date": "2026-12-26"
     }
   ],
   "features": [

@@ -94,13 +94,19 @@ function realPathNearestSync(target: string): string {
   }
 }
 
-/** The `.git` directory and the working directory it belongs to, following a worktree `.git` file. */
+/**
+ * The `.git` directory and the working directory it belongs to, following a worktree `.git` file. A `.git` directory
+ * with neither `HEAD` nor `config` is no repository (git skips it too): taking one would give every folder below it,
+ * such as all of the temp directory, one project memory.
+ */
 function findGitDir(start: string): { gitDir: string; top: string } | undefined {
   let current = start;
   for (;;) {
     const candidate = join(current, ".git");
-    if (existsSync(candidate)) {
-      if (statSync(candidate).isDirectory()) return { gitDir: candidate, top: current };
+    const isDirectory = existsSync(candidate) && statSync(candidate).isDirectory();
+    if (isDirectory) {
+      if (existsSync(join(candidate, "HEAD")) || existsSync(join(candidate, "config"))) return { gitDir: candidate, top: current };
+    } else if (existsSync(candidate)) {
       const match = /^gitdir:\s*(.+)$/m.exec(readFileSync(candidate, "utf8"));
       if (match) {
         const target = match[1]!.trim();

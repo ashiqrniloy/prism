@@ -982,6 +982,50 @@ the evidence README also pins the pretty-printed file's SHA-256.
 See [baseline findings](../../docs/_evidence/memory-bench/202/cache-stability/README.md).
 This command measures existing behavior; it does not enable a campaign or repair caching.
 
+## Product freeze (plan 223 Task 1)
+
+The freeze pins the product that gate A reads, and lists everything in it. It is taken after the paired development
+check (gate A-dev), on the same product.
+
+```sh
+timeout 600 bun scripts/memory-bench/audit/readiness.mjs --freeze [--out docs/_evidence/memory-bench/223/freeze/record.json]
+```
+
+The command makes no model call. It either writes the record or prints every blocker, writes nothing and exits 1. So it
+is also the way to see what is still open.
+
+**Hash.** `frozenProductFingerprint()` in `product-fingerprint.mjs` covers `packages/memory/system/src`,
+`packages/memory/core/src`, the kernel `src` and `packages/knowledge/wiki/src`, without test files. The older hashes keep
+their paths, because recorded evidence pins them. The record holds all of them for the same tree.
+
+**Sources.** `audit/freeze-sources.json` is the one hand-written table: a label and a path per plan change, gate verdict,
+lever and removal, plus the owner's open questions (`ownerItems`). It never holds a hash; the command computes each
+one. To close an owner question, fill in `answer` (the owner's words), `by` and `decidedAt`.
+
+| Blocker | What it means |
+| --- | --- |
+| `tree-dirty:<n>` | Files differ from the commit. The record's own file does not count |
+| `frozen-paths-hold-ignored-files:<n>` | A git-ignored file would be in the hash and in no commit |
+| `cache-stability-*` | The pin in the next section does not name this product |
+| `freeze-prefix-suite-failed` | The prefix suite failed. It adds the session tiers' `prefix-stability.test.ts` to that pin's two files |
+| `freeze-source-missing`, `freeze-source-value-missing` | A listed file, or a value read from it, is gone |
+| `freeze-plan-unlisted`, `freeze-gate-unlisted` | A plan from 216 to 223, or a development gate, has no table row |
+| `freeze-defaults-file-stale` | `defaults.json` differs from what the code resolves |
+| `memory-model-criteria-invalid`, `slimmed-*` | The criteria file, or plan 210's record, fails its own check |
+| `owner-decision-open:<id>` | An `ownerItems` row has no answer, or a `laterGates` verdict says "to the owner" with no later row that cites the owner's decision with its date, as `(owner, 2026-12-27)` |
+| `freeze-verdicts-unlisted` | A gate's `verdicts*.json` under `memory-model/` has no table row |
+| `freeze-source-ignored:<path>` | Git ignores a cited file, so no commit holds it |
+| `freeze-out-*` | `--out` is inside a hashed path, or names a file that is not a freeze record |
+| `a-dev-report-missing`, `-of-another-product`, `-not-accepted` | See the report below |
+
+**A-dev report.** The table's `aDevReport` names the file. The freeze reads `frozenProductHash` (must equal the tree's),
+`verdict` (`pass`, or anything else with `ownerAcceptance: { by, at, text }`) and, when present, `arms`. The margin,
+models and arms are the owner's decisions and live in that report, not in this code.
+
+**Gates A-dev and A.** `assertFreezePin(manifest, { gate })` replaces `assertCacheStabilityPin` for these two, which
+refuses any manifest that names the whole product. The manifest carries `frozenProductHash`. Gate A's also carries
+`freezeRecordSha256`. No gate calls it yet.
+
 ## Cache-stability pin, equivalence and cache probe (plan 202 Task 4.15)
 
 Three offline pieces and one live, informational one make the cache-stable product (Tasks 4.11-4.14) a
@@ -3477,6 +3521,23 @@ timeout 300 bun scripts/memory-bench/deferred-mt.mjs --evidence [--smoke]   # 22
   row nobody read never switches a stage. A stage whose removal is better on agent work goes to the owner.
 - **The lifecycle row** is R1's use-verified share, paired by seed (seven seeds, so its interval is wide).
   `summary.verifiedByChannel` adds the share by note kind and delivery channel (probation, recall, undelivered).
+
+## Combined development check: pooled score and three-way report (plan 223 Task 1)
+
+`pooled-work.mjs` holds the statistic of the approved design in `docs/_evidence/memory-bench/223/final/design.md`. It is a
+library with no command. **Nothing in it is registered:** the margin, the named rows and the expected personas are required inputs.
+
+- **Pooled score** (`pooledAgentWork`). The equal-weight mean of the paired W1, W2, W3 and W6 differences in points, positive when
+  the candidate is better, with a 95% interval over personas (seed 7, 10,000 draws).
+- **Outcome** (`fullProductReport`). `harm`: the score's interval is below 0, or a named row is worse after Holm. `pass`: no harm,
+  and the lower bound is at least minus the margin. `not-decided`: the rest. Harm is read first.
+- **Beside it,** each row carries its registered 2-point reading, which decides nothing. W4 counts requests, so it carries the
+  registered 10% relative reading instead.
+- **Missing data throws:** a persona, session, question or named row absent from one arm or both, unequal sessions per persona, or a
+  session that failed in the harness. `pairedWorkRows` refuses runs of different products, models, partitions or criteria.
+- **Limit.** A suite with few conversations rarely reads worse: LoCoMo has 9, so all 9 must move the same way. Read its interval.
+  `canReadWorse: false` marks a row whose clusters are too few for the guard to fire on it alone. `unguardedPooledRows` lists pooled
+  rows that `namedRows` leaves out: a loss there can hide behind another row's gain.
 
 ## Offline retrieval bench (plan 219.1 Task 2)
 

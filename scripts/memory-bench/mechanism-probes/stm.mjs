@@ -37,9 +37,11 @@ const textOf = (content) =>
 
 /**
  * Map each entry of a worker batch to its fixture step. A batch line is `[time] [entryId] kind: <json>`; a tool
- * result names its call id, an assistant tool call carries it, and user turns and replies are matched by text.
+ * result names its call id, an assistant tool call carries it, and user turns and replies are matched by text. After a
+ * compaction the kernel mints a call's id and keeps the model's own as `providerId` (plan 243 Task 2), so `callIds`
+ * maps a minted id to the fixture's; pass one map across batches, because a result may travel after its call's batch.
  */
-export function batchSteps(text, fx = longSession()) {
+export function batchSteps(text, fx = longSession(), callIds = new Map()) {
   const users = new Map(fx.turns.map((turn) => [turn.user, `${turn.id}:user`]));
   const replies = new Map(fx.turns.map((turn) => [turn.reply, `${turn.id}:reply`]));
   const steps = new Map();
@@ -48,7 +50,10 @@ export function batchSteps(text, fx = longSession()) {
     if (!match) continue;
     const [, entryId, body] = match;
     const role = /^\{"role":"(\w+)"/.exec(body)?.[1];
-    const callId = /"(?:toolCallId|id)":"(c\d{3})"/.exec(body)?.[1];
+    const minted = /"type":"tool_call","id":"([^"]+)".*"providerId":"(c\d{3})"/.exec(body);
+    if (minted && role === "assistant") callIds.set(minted[1], minted[2]);
+    const id = /"(?:toolCallId|id)":"([^"]+)"/.exec(body)?.[1];
+    const callId = /^c\d{3}$/.test(id ?? "") ? id : callIds.get(id);
     let step;
     if (role === "tool" && callId) step = callId;
     else if (role === "assistant" && callId) step = `${callId}:call`;
@@ -85,6 +90,7 @@ export const DURABLE_EVENTS = Object.freeze({ e102: "constraint" });
 
 export function scriptedStm(log, { shape = "event", fx = longSession(), testing } = {}) {
   const emitted = new Set();
+  const callIds = new Map();
   return (request) => {
     const tools = (request.tools ?? []).map((tool) => tool.name);
     const prompt = receivedText({ messages: request.messages.filter((message) => message.role === "user") });
@@ -104,7 +110,7 @@ export function scriptedStm(log, { shape = "event", fx = longSession(), testing 
     const offersStatus = Boolean(request.tools?.find((tool) => tool.name === recordTool)?.parameters?.properties?.status);
     // Plan 218.2 Task 3: the user's standing pnpm rule is a durable constraint when the tool offers `durable`.
     const offersDurable = Boolean(request.tools?.find((tool) => tool.name === recordTool)?.parameters?.properties?.durable);
-    const steps = batchSteps(prompt, fx);
+    const steps = batchSteps(prompt, fx, callIds);
     const index = indexIds(prompt);
     const calls = [];
     for (const event of fx.events) {
@@ -154,8 +160,11 @@ export function scriptedStm(log, { shape = "event", fx = longSession(), testing 
   };
 }
 
-/** Probe tools answering with the fixture's outputs, keyed by the call id the scripted main model chose. */
-function fixtureTools(prism, fx, toolLog) {
+/**
+ * Probe tools answering with the fixture's outputs, keyed by the call id the scripted main model chose. `callId()` names
+ * that call: the kernel may run it under a minted id (plan 243 Task 2).
+ */
+function fixtureTools(prism, fx, toolLog, callId) {
   const names = [...new Set([...fx.calls.values()].map((call) => call.tool))];
   return prism.definePackage({
     name: "@probe/long-session-tools",
@@ -168,7 +177,7 @@ function fixtureTools(prism, fx, toolLog) {
           description: `Fixture ${name}.`,
           parameters: { type: "object", additionalProperties: true, properties: {} },
           execute(_args, context) {
-            const output = fx.calls.get(context.toolCallId)?.output ?? `unknown fixture call ${context.toolCallId}`;
+            const output = fx.calls.get(callId())?.output ?? `unknown fixture call ${context.toolCallId}`;
             return { toolCallId: context.toolCallId, name, value: output, content: [{ type: "text", text: output }] };
           },
         });
@@ -278,7 +287,14 @@ export async function replayLongSession({ config = {}, sentinels = false, secret
   if (sentinels) extra.push(sentinelTiers(prism));
   const agent = await prism.createAgent({
     model: { provider: "mock", model: "main", limits: { contextWindow: 10_000_000, maxOutputTokens: 0 } },
-    packages: [main, worker, fixtureTools(prism, fx, toolLog), compactionCounter, ...extra, memory.default(memoryConfig)],
+    packages: [
+      main,
+      worker,
+      fixtureTools(prism, fx, toolLog, () => current.calls?.[step - 1]?.id),
+      compactionCounter,
+      ...extra,
+      memory.default(memoryConfig),
+    ],
     slots: { store: prism.createMemorySessionStore() },
     // Plan 218.3 Task 2 retired `context.recentMessages`; a probe that needs a bare cut sets the kernel's keep instead.
     ...(keepRecentEntries === undefined ? {} : { compaction: { keepRecentEntries } }),

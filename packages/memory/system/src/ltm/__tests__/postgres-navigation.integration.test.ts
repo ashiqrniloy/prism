@@ -191,12 +191,12 @@ describeIntegration("Task 5 navigation on PostgreSQL", () => {
         unmatchedTerms: string[];
       };
       assert.equal(partialRes.hits.length, 1);
-      assert.deepEqual(partialRes.unmatchedTerms, ["kubernete"]);
+      assert.deepEqual(partialRes.unmatchedTerms, ["kubernet"]);
 
       // 3) Complete miss: reports all unmatched terms
       const miss = (await recallTool.execute({ query: "kubernetes helm" }, context)).value as { hits: unknown[]; unmatchedTerms: string[] };
       assert.equal(miss.hits.length, 0);
-      assert.deepEqual(miss.unmatchedTerms, ["kubernete", "helm"]);
+      assert.deepEqual(miss.unmatchedTerms, ["kubernet", "helm"]);
     });
   });
 

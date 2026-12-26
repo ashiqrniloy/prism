@@ -277,6 +277,17 @@ test("fixture_seeded_secret_redacted_in_recall", async () => {
   });
 }, 120_000);
 
+test("path_cues_probe_reads_the_cues_own_block", async () => {
+  // Plan 223 Task 0.6 moved cues out of the semantic block; a probe that reads only that block says they never fire.
+  const probes = (await loadProbes(["delivery"])).filter((probe) => probe.id === "delivery.path-cues");
+  const { rows, errors } = await runProbes(probes);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(
+    rows.map((row) => row.verdict),
+    ["works"],
+  );
+}, 60_000);
+
 /** Plan 219 Task 6: the multi-session lifecycle fixture and the Rehearsal probes. */
 const REHEARSAL_PROBE_IDS = [
   "rehearsal.triggers",

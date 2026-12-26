@@ -3200,7 +3200,7 @@ function fullRProvider(log) {
       const text = request.messages.map((message) => textOfContent(message.content)).join("\n");
       const toolTurn = request.messages.some((message) => message.role === "tool");
       if (names.includes("record_event")) {
-        log.push({ kind: "stm", text });
+        log.push({ kind: "stm", text, followUp: toolTurn });
         if (!toolTurn)
           for (const [, entryId, said] of text.matchAll(/^\[[^\]]+\] \[([^\]]+)\] user: (.*)$/gm))
             yield providerToolCall(
@@ -3305,12 +3305,14 @@ test("full_r_replay_ends_an_episode_per_session_and_rehearses_before_answer", as
   const ingestKinds = log.slice(0, firstAnswer).map((item) => item.kind);
   const collapsed = ingestKinds.filter((kind, index) => kind !== ingestKinds[index - 1]);
   assert.deepEqual(collapsed, ["stm", "rehearsal", "stm", "rehearsal", "stm", "rehearsal"]);
-  const stmFor = log.slice(0, firstAnswer).filter((item) => item.kind === "stm" && /\[source:s\d-u\]/.test(item.text));
+  const stmFor = log.slice(0, firstAnswer).filter((item) => item.kind === "stm" && !item.followUp && /\[source:s\d-u\]/.test(item.text));
   assert.deepEqual(
     stmFor.map((item) => /\[source:(s\d)-u\]/.exec(item.text)[1]),
     ["s0", "s1", "s2"],
     "each STM pass sees its own session only",
   );
+  // Plan 223 Task 0.6: a turn with one call does not end a pass, so each pass here (one record) has one closing request.
+  assert.equal(log.slice(0, firstAnswer).filter((item) => item.kind === "stm" && item.followUp).length, 3);
   assert.equal(result.rehearsal.episodesEnded, 3);
   assert.equal(result.rehearsal.passes, 3);
   assert.equal(result.rehearsal.failures, 0);
@@ -3449,11 +3451,12 @@ test("full_r_shared_ingest_matches_per_question_replay", async () => {
   const again = await runBench({ offline: true, config: "full-r", questions, maxQuestions: questions.length, writeSnapshot: dir });
   assert.equal(again.results.filter((row) => row.ingest?.sharedIngest === true).length, questions.length);
   // Ingest cost (STM and Rehearsal calls less the answers' own): per history, not per question. conv-a has three
-  // sessions (one STM and one Rehearsal call each), conv-a-early two.
+  // sessions (one Rehearsal call and two STM calls each: the record, then the closing reply, because a turn with a single
+  // call does not end the pass since plan 223 Task 0.6), conv-a-early two.
   const workerCalls = (report) => report.calls.stm + report.calls.rehearsal;
   const answerCalls = workerCalls(again);
-  assert.equal(workerCalls(perQuestion) - answerCalls, 3 * 6 + 4, "per question: every question re-encodes its history");
-  assert.equal(workerCalls(shared) - answerCalls, 6 + 4, "shared: one ingest per history");
+  assert.equal(workerCalls(perQuestion) - answerCalls, 3 * 9 + 6, "per question: every question re-encodes its history");
+  assert.equal(workerCalls(shared) - answerCalls, 9 + 6, "shared: one ingest per history");
   // A seeded read side finds the conversation-keyed snapshots too.
   const seeded = await runBench({ offline: true, config: "full-r", questions, maxQuestions: questions.length, seedSnapshot: dir });
   for (const { id } of questions) assert.equal(byId(seeded).get(id).answer, a.get(id).answer, id);

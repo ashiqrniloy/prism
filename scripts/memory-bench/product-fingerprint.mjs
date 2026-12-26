@@ -14,3 +14,17 @@ export const productFingerprint = (root = ".") => sourceFingerprint([...PRODUCT_
 /** The memory packages alone (the product minus the kernel `src`). */
 export const MEMORY_PATHS = Object.freeze(PRODUCT_PATHS.filter((path) => path.startsWith("packages/memory/")));
 export const memoryFingerprint = (root = ".") => sourceFingerprint([...MEMORY_PATHS], root, { exclude: isProductTestPath });
+
+/**
+ * Plan 223 Task 1: what the freeze pins, test files left out. The three paths above plus the wiki, which no
+ * full-product hash covered. The older hashes above and in `acceptance.mjs` keep their paths: recorded evidence pins them.
+ */
+export const FROZEN_PRODUCT_PATHS = Object.freeze([...PRODUCT_PATHS, "packages/knowledge/wiki/src"]);
+export const frozenProductFingerprint = (root = ".") => sourceFingerprint([...FROZEN_PRODUCT_PATHS], root, { exclude: isProductTestPath });
+/** The frozen product per path, so a record names which part moved. */
+export const frozenProductParts = async (root = ".") =>
+  Object.fromEntries(
+    await Promise.all(
+      FROZEN_PRODUCT_PATHS.map(async (path) => [path, await sourceFingerprint([path], root, { exclude: isProductTestPath })]),
+    ),
+  );

@@ -96,4 +96,18 @@ describe("project identity (plan 188.2 Task 2)", () => {
     assert.equal(identity.id8, sha8(real));
     assert.deepEqual(identity.roots, [real]);
   });
+
+  it("empty_git_directory_above_does_not_join_unrelated_projects", async () => {
+    const parent = await tempDir("parent");
+    await mkdir(join(parent, ".git"));
+    const [one, two] = [join(parent, "one"), join(parent, "two")];
+    await mkdir(one);
+    await mkdir(two);
+    assert.equal(resolveProjectIdentity(one).slug, "one");
+    assert.notEqual(resolveProjectIdentity(one).id8, resolveProjectIdentity(two).id8);
+    // A repository further up is still found through the stray directory.
+    await mkdir(join(one, ".git"));
+    await gitRepo(parent, "https://github.com/Org/Repo.git");
+    assert.equal(resolveProjectIdentity(one).id8, sha8("github.com/Org/Repo"));
+  });
 });

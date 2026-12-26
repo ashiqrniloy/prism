@@ -515,7 +515,9 @@ describe("lifecycle retirement sweep (plan 188.4)", () => {
     const retired = /scoreScopedHit|\btauDays\b|archiveAfterDays|candidateArchiveDays|isStaleCandidate|archiveStale/;
     const skipDir = /^(docs\/history|docs\/_evidence|plans|scripts\/compat-baseline|node_modules|dist|\.types)(\/|$)|\/\.types\//;
     const allowed = (key: string): boolean =>
-      /CHANGELOG\.md$/.test(key) || key === "packages/memory/system/src/ltm/__tests__/package.test.ts";
+      /CHANGELOG\.md$/.test(key) ||
+      key === "packages/memory/system/src/ltm/__tests__/package.test.ts" ||
+      key === "packages/hosts/host-builder/data/retired-names.json"; // the shipped copy of the retirement ledger
     const hits: string[] = [];
     const walk = (dir: string): void => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -564,6 +566,7 @@ describe("retired memory family workspace", () => {
       "packages/memory/system/README.md", // "moved out of the `@arnilo/prism-memory/{fabric,scoped}` subpaths"
       "packages/knowledge/wiki/README.md", // "moved out of the `@arnilo/prism-memory/wiki` subpath"
       "scripts/retired-names.json", // the canonical retirement ledger
+      "packages/hosts/host-builder/data/retired-names.json", // its shipped copy (host-builder-index.mjs generates it)
       "scripts/deprecations-0.13.json", // the deliberate 0.13 registry deprecation ledger names every retired line
       "scripts/budgets.json", // frozen 0.12 family export budget and historical rationale
       "scripts/capacity-manifest.json", // frozen 0.12 record: "pgvector (required by … path only)"

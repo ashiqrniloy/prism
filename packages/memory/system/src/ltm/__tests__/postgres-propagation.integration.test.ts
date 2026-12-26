@@ -9,10 +9,12 @@
  * Skipped with a named reason when `PRISM_TEST_POSTGRES_URL` is unset; registered in
  * `packages/memory/package.json` (`test:postgres`) and counted by `scripts/postgres-evidence.mjs`.
  */
+
+import { afterAll as after, describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { afterAll as after, describe, it } from "bun:test";
-import { Pool } from "pg";
+import type { RagScope } from "@arnilo/prism-knowledge/rag";
+import { chunkText, createRagDeletionHandler, indexChunks, retrieveContext } from "@arnilo/prism-knowledge/rag";
 import {
   createDeletionPropagator,
   createHashEmbedder,
@@ -23,8 +25,7 @@ import {
   repointSource,
 } from "@arnilo/prism-memory-system/core";
 import { createPostgresVectorStore } from "@arnilo/prism-memory-system/core/postgres";
-import { chunkText, createRagDeletionHandler, indexChunks, retrieveContext } from "@arnilo/prism-knowledge/rag";
-import type { RagScope } from "@arnilo/prism-knowledge/rag";
+import { Pool } from "pg";
 
 const postgresUrl = process.env.PRISM_TEST_POSTGRES_URL;
 
@@ -213,8 +214,9 @@ describe.skipIf(!postgresUrl)("postgres deletion propagation integration", () =>
     assert.equal(counts.begin, 1, "1k tombstones must commit in one transaction");
     assert.equal(counts.commit, 1);
     assert.equal(counts.rollback, 0);
+    // Two statements per batch: the tombstones, then the change counter Sleep reads from (plan 221 Task 1).
     assert.ok(
-      counts.statements <= 2 + Math.ceil((1 + DERIVED) / HARD_INVALIDATION_BATCH) + 8,
+      counts.statements <= 2 + 2 * Math.ceil((1 + DERIVED) / HARD_INVALIDATION_BATCH) + 8,
       `tombstones are batched by ${HARD_INVALIDATION_BATCH}, not one statement per row (saw ${counts.statements} statements)`,
     );
     assert.ok(elapsed < 2_000, `durable propagation of ${1 + DERIVED} rows took ${elapsed}ms`);

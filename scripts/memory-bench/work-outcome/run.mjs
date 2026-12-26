@@ -649,7 +649,7 @@ export async function runPersonaArm({
   const v = familyVocabulary(persona.family);
   const base = join(temp, `${persona.id}-${arm.replace(/[^A-Za-z0-9-]/g, "_")}`);
   const memoryRoot = join(base, "memory");
-  const wikiRoot = join(base, "wiki");
+  const wikiDir = join(base, "wiki");
   await mkdir(memoryRoot, { recursive: true });
   for (const project of persona.projects)
     for (const [path, text] of Object.entries(persona.fixtures[project])) {
@@ -721,7 +721,7 @@ export async function runPersonaArm({
     await rm(snapshot, { recursive: true, force: true });
     await cp(memoryRoot, snapshot, { recursive: true });
     await rm(wikiSnapshot, { recursive: true, force: true });
-    if (existsSync(wikiRoot)) await cp(wikiRoot, wikiSnapshot, { recursive: true });
+    if (existsSync(wikiDir)) await cp(wikiDir, wikiSnapshot, { recursive: true });
     const sessionStore = createMemorySessionStore();
     const attemptSession = async () => {
       const env = { state: undefined, actions: [], right: persona.labels.action.right };
@@ -741,7 +741,7 @@ export async function runPersonaArm({
       }
       // The wiki's own store: one root per project beside (never inside) the memory root, and never in the persona's
       // workspace (plan 216 Task 3, plan 222 Task 6 H1). A root serves one project's memory; the wiki refuses a second.
-      if (config.wiki) packages.push(wiki({ root: join(wikiRoot, projectId(session.project)), ...structuredClone(config.wiki) }));
+      if (config.wiki) packages.push(wiki({ root: join(wikiDir, projectId(session.project)), ...structuredClone(config.wiki) }));
       const agent = await createAgent({
         model,
         packages,
@@ -799,8 +799,8 @@ export async function runPersonaArm({
       await baseline?.close();
       await rm(memoryRoot, { recursive: true, force: true });
       await cp(snapshot, memoryRoot, { recursive: true });
-      await rm(wikiRoot, { recursive: true, force: true });
-      if (existsSync(wikiSnapshot)) await cp(wikiSnapshot, wikiRoot, { recursive: true });
+      await rm(wikiDir, { recursive: true, force: true });
+      if (existsSync(wikiSnapshot)) await cp(wikiSnapshot, wikiDir, { recursive: true });
       baseline = await openBaseline();
     }
     // Plan 219 Task 7: Rehearsal's reports for the session, read from its ledger after dispose (the kernel removes host

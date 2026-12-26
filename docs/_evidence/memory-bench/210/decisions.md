@@ -361,6 +361,7 @@ Verdicts a later gate gave rows this record kept, held or left unmeasured (`disp
 | `retrieval.recall-modes` | M-T (deferred rows) (plan 223) | RT-modes | keep at its default: W1 -1.43 [-5, 2.86], W2 +2.43 [-4.14, 8.86], W3 +2 [-5.65, 9.8], R1 +0.69 [-8.96, 12.92]; not shown non-inferior (plan 223 Task 0.5, Haiku; removal minus full-r) | 2026-12-24 |
 | `retrieval.metamemory` | M-T (deferred rows) (plan 223) | RT-meta | keep at its default: W1 0 [-2.86, 3.57], W2 +2 [-4.29, 8.43], W3 -0.8 [-6.8, 5.49], R1 +1.03 [-7.64, 10.24]; not shown non-inferior (plan 223 Task 0.5, Haiku; removal minus full-r) | 2026-12-24 |
 | `delivery.probation` | M-T (deferred rows) (plan 223) | full-r-noprobation | keep: without probation the use-verified share falls -23.24 [-31.59, -14.6] (3 of 140 notes verified vs 27 of 112) and needed-note delivery D -12.93 [-16.52, -9.31]; W1-W3 show no detectable change (plan 223 Task 0.5, Haiku; removal minus full-r) | 2026-12-24 |
+| `retrieval.association-index` | Plan 223 Task 1 (owner) (plan 223) | RT-assoc | keep on (owner, 2026-12-26): removal is worse on W2 and does not pass the switch-off rule; pooled agent-work score -1.8 [-5.2, 1.6] without it | 2026-12-26 |
 
 ## Owner decisions
 
