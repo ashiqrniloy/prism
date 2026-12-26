@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-26T14:55:11.599Z",
+  "generatedAt": "2026-12-26T16:39:59.844Z",
   "kind": "223-adev-manifest",
   "schemaVersion": 1,
   "plan": "223",
@@ -22,10 +22,11 @@
     "sha256": "0325f21153d4391adcd456854193bf95875cace7635ead790714306177566a0a"
   },
   "tree": {
-    "commit": "b43d78f5787942e3e94d85836458bef1bd32fbdd"
+    "commit": "4a1d2d92be06babdb82838c16f75440e41302f9d"
   },
-  "productHash": "57069ba8895b4cfefacc35c0274c5ea203f293fe83f582c763043dd8445a3157",
-  "frozenProductHash": "a40631e8b617d7ba813ad6f6075be01ceedf0c6d0d831f2bf10ce67aa0ed173d",
+  "productHash": "e86dd669bf3d03d43469de70b602156db1348e4219e7009f47869251ac7306a0",
+  "frozenProductHash": "b14442f9cf13b5af1b94172ccea91aaf7ba3bbb1a40108722f003ff3d238aa7d",
+  "dependencyHash": "be69bc260aa2d4ea803d30e0896bd610f1723d7e03a88e320eadfdafb0bfeb80",
   "provider": "223-adev-leg",
   "model": "223-adev-panel",
   "models": {
@@ -93,7 +94,7 @@
       "simulator": "anthropic/claude-haiku-5-5",
       "judges": "openai-codex/gpt-6.1-terra,bedrock/global.amazon.ergo-1.0",
       "concurrency": 4,
-      "judgeCalls": 10,
+      "judgeCalls": 800,
       "personaLimit": 1
     },
     {
@@ -119,7 +120,7 @@
       "simulator": "anthropic/claude-haiku-5-5",
       "judges": "openai-codex/gpt-6.1-terra,bedrock/global.amazon.ergo-1.0",
       "concurrency": 4,
-      "judgeCalls": 10,
+      "judgeCalls": 800,
       "personaLimit": 1
     },
     {
@@ -145,7 +146,7 @@
       "simulator": "anthropic/claude-haiku-5-5",
       "judges": "openai-codex/gpt-6.1-terra,bedrock/global.amazon.ergo-1.0",
       "concurrency": 4,
-      "judgeCalls": 10,
+      "judgeCalls": 800,
       "personaLimit": 1
     },
     {
@@ -481,15 +482,97 @@
       "writeSnapshot": ".cache/memory-bench/223/a-dev/probe-memoryagentbench-cr/smoke/stores/full-r"
     }
   ],
-  "manifestHash": "e1fd595309945cee90d00709d95aa41de00858a4a13af80eca78ed82d64995c0",
+  "manifestHash": "cf9bd2bfa11bad188fe4d8e14b1844d5b0ab81627c38bc56919a25f94365475c",
   "route": "223-adev-leg",
-  "resumeProtocolHash": "d2379ce246f4588452f0a7d15b402a375e55d41ef91abb1be44b598519738fe9",
-  "journalPath": ".cache/memory-bench/223/a-dev/journal-smoke-e1fd59530994.json",
+  "resumeProtocolHash": "aafc8788d58b163d87c0decffa09f94285d4121e7a1d222f3ed715b0979d5f4d",
+  "productRevision": {
+    "P": "c85ef9a45ed545229fa773e8708c2af05ec00ec05c8f39958ae48ab5c4f8a72a",
+    "agent-sleep": "c85ef9a45ed545229fa773e8708c2af05ec00ec05c8f39958ae48ab5c4f8a72a",
+    "agent": "c85ef9a45ed545229fa773e8708c2af05ec00ec05c8f39958ae48ab5c4f8a72a",
+    "full-r": "c85ef9a45ed545229fa773e8708c2af05ec00ec05c8f39958ae48ab5c4f8a72a",
+    "memory-off-llm": "c85ef9a45ed545229fa773e8708c2af05ec00ec05c8f39958ae48ab5c4f8a72a",
+    "STM-only": "c85ef9a45ed545229fa773e8708c2af05ec00ec05c8f39958ae48ab5c4f8a72a"
+  },
+  "journalPath": ".cache/memory-bench/223/a-dev/journal-smoke-cf9bd2bfa11b.json",
   "summaryPath": "docs/_evidence/memory-bench/223/final/runs/execution-smoke.json",
   "executionManifestPath": "docs/_evidence/memory-bench/223/final/runs/execution-manifest-smoke.json",
   "outputPrefix": "smoke-223-adev",
   "gate": {
     "path": "docs/_evidence/memory-bench/223/final/owner-gate.json",
-    "manifestHash": "e1fd595309945cee90d00709d95aa41de00858a4a13af80eca78ed82d64995c0"
-  }
+    "manifestHash": "cf9bd2bfa11bad188fe4d8e14b1844d5b0ab81627c38bc56919a25f94365475c"
+  },
+  "finished": [
+    {
+      "id": "223-adevs.work-outcome.P",
+      "jobHash": "3254d658684439813e78d9ba0503eb80f2ad3141eb40983142568933a273dd53",
+      "productHash": "57069ba8895b4cfefacc35c0274c5ea203f293fe83f582c763043dd8445a3157",
+      "manifestHash": "e1fd595309945cee90d00709d95aa41de00858a4a13af80eca78ed82d64995c0",
+      "attemptId": "223-adevs.work-outcome.P@1",
+      "output": "/home/arn/Projects/prism/docs/_evidence/memory-bench/223/final/runs/smoke-223-adev-223-adevs.work-outcome.P-6860469985283288926.json"
+    },
+    {
+      "id": "223-adevs.work-outcome.agent",
+      "jobHash": "f906f8c532ba346e51a2d4483dca16e70160749e2c6ecafa951c162b99960714",
+      "productHash": "57069ba8895b4cfefacc35c0274c5ea203f293fe83f582c763043dd8445a3157",
+      "manifestHash": "e1fd595309945cee90d00709d95aa41de00858a4a13af80eca78ed82d64995c0",
+      "attemptId": "223-adevs.work-outcome.agent@1",
+      "output": "/home/arn/Projects/prism/docs/_evidence/memory-bench/223/final/runs/smoke-223-adev-223-adevs.work-outcome.agent-3556027744975820813.json"
+    },
+    {
+      "id": "223-adevs.locomo.P",
+      "jobHash": "44c70018a092b38930c284845f255ff8a8ce37f2aeb7287c126cf52265764479",
+      "productHash": "57069ba8895b4cfefacc35c0274c5ea203f293fe83f582c763043dd8445a3157",
+      "manifestHash": "e1fd595309945cee90d00709d95aa41de00858a4a13af80eca78ed82d64995c0",
+      "attemptId": "223-adevs.locomo.P@1",
+      "output": "/home/arn/Projects/prism/docs/_evidence/memory-bench/223/final/runs/smoke-223-adev-223-adevs.locomo.P-9837605310178897238.json"
+    },
+    {
+      "id": "223-adevs.locomo.full-r",
+      "jobHash": "e7ce3e81c93a7bd221dd7b708146465cdb68d93882d784b46f9ddbf410dab246",
+      "productHash": "57069ba8895b4cfefacc35c0274c5ea203f293fe83f582c763043dd8445a3157",
+      "manifestHash": "e1fd595309945cee90d00709d95aa41de00858a4a13af80eca78ed82d64995c0",
+      "attemptId": "223-adevs.locomo.full-r@1",
+      "output": "/home/arn/Projects/prism/docs/_evidence/memory-bench/223/final/runs/smoke-223-adev-223-adevs.locomo.full-r-4927303699065893427.json"
+    },
+    {
+      "id": "223-adevs.ama-bench.agent",
+      "jobHash": "aa1d11fd38541a8c474bef630fce812a1eca3e3d466d1c2121559a7d59f478e4",
+      "productHash": "57069ba8895b4cfefacc35c0274c5ea203f293fe83f582c763043dd8445a3157",
+      "manifestHash": "e1fd595309945cee90d00709d95aa41de00858a4a13af80eca78ed82d64995c0",
+      "attemptId": "223-adevs.ama-bench.agent@1",
+      "output": "/home/arn/Projects/prism/docs/_evidence/memory-bench/223/final/runs/smoke-223-adev-223-adevs.ama-bench.agent-823182468190118295.json"
+    },
+    {
+      "id": "223-adevs.lifecycle.full-r",
+      "jobHash": "43b4cea03c2c924854006e8379d8cb753d946f3e2de37c036d28dd41a8fb4b31",
+      "productHash": "57069ba8895b4cfefacc35c0274c5ea203f293fe83f582c763043dd8445a3157",
+      "manifestHash": "e1fd595309945cee90d00709d95aa41de00858a4a13af80eca78ed82d64995c0",
+      "attemptId": "223-adevs.lifecycle.full-r@1",
+      "output": "/home/arn/Projects/prism/docs/_evidence/memory-bench/223/final/runs/smoke-223-adev-223-adevs.lifecycle.full-r-10073864087331816074.json"
+    },
+    {
+      "id": "223-adevs.long.sbl-sc-05.STM-only",
+      "jobHash": "b07b576d790469b5309477e40bc90b196df37f85b4af99ef87aaac3a748b07ee",
+      "productHash": "57069ba8895b4cfefacc35c0274c5ea203f293fe83f582c763043dd8445a3157",
+      "manifestHash": "e1fd595309945cee90d00709d95aa41de00858a4a13af80eca78ed82d64995c0",
+      "attemptId": "223-adevs.long.sbl-sc-05.STM-only@1",
+      "output": "/home/arn/Projects/prism/docs/_evidence/memory-bench/223/final/runs/smoke-223-adev-223-adevs.long.sbl-sc-05.STM-only-388100362045751996.json"
+    },
+    {
+      "id": "223-adevs.probe-beam-100k.full-r",
+      "jobHash": "f20d319551a3bff58cb96eab59133a4012a1444d9d872cb19f75aa406afd8878",
+      "productHash": "57069ba8895b4cfefacc35c0274c5ea203f293fe83f582c763043dd8445a3157",
+      "manifestHash": "e1fd595309945cee90d00709d95aa41de00858a4a13af80eca78ed82d64995c0",
+      "attemptId": "223-adevs.probe-beam-100k.full-r@1",
+      "output": "/home/arn/Projects/prism/docs/_evidence/memory-bench/223/final/runs/smoke-223-adev-223-adevs.probe-beam-100k.full-r-7160708693134884522.json"
+    },
+    {
+      "id": "223-adevs.probe-memoryagentbench-cr.full-r",
+      "jobHash": "404fb445029347142cb7874239f8f3db38648a13ee31c329596650086bd1ae08",
+      "productHash": "57069ba8895b4cfefacc35c0274c5ea203f293fe83f582c763043dd8445a3157",
+      "manifestHash": "e1fd595309945cee90d00709d95aa41de00858a4a13af80eca78ed82d64995c0",
+      "attemptId": "223-adevs.probe-memoryagentbench-cr.full-r@1",
+      "output": "/home/arn/Projects/prism/docs/_evidence/memory-bench/223/final/runs/smoke-223-adev-223-adevs.probe-memoryagentbench-cr.full-r-17984195971709794722.json"
+    }
+  ]
 }

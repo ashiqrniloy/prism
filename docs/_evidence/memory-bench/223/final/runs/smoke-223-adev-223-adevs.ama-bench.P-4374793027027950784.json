@@ -1,0 +1,846 @@
+{
+  "kind": "219-ama-bench-job",
+  "plan": "223",
+  "task": "1",
+  "gate": "A-dev",
+  "jobId": "223-adevs.ama-bench.P",
+  "attemptId": "223-adevs.ama-bench.P@1",
+  "arm": "P",
+  "models": {
+    "answer": "anthropic/claude-haiku-5-5",
+    "worker": "anthropic/claude-haiku-5-5"
+  },
+  "partition": "dev",
+  "maxInputTokens": 40000000,
+  "usageSource": "wire-proxy",
+  "productHash": "e86dd669bf3d03d43469de70b602156db1348e4219e7009f47869251ac7306a0",
+  "protocol": "24c7c47e8831a0c86a0cfd2717584cd7c62c2062ec101506b6a94cfe36671e8d",
+  "status": "completed",
+  "episodes": [
+    {
+      "episode_id": "41",
+      "domain": "EMBODIED_AI",
+      "ingest": {
+        "steps": 101,
+        "chunks": 5,
+        "calls": 5,
+        "inputTokens": 235986,
+        "outputTokens": 2668,
+        "mechanisms": {
+          "requests": 11,
+          "memoryBlockRequests": 0,
+          "triggerBlocks": 0,
+          "triggerFires": 0,
+          "raised": 0,
+          "cautionBlocks": 0,
+          "proceduresDelivered": 0,
+          "primedItems": 0,
+          "rulesItems": 0,
+          "probationItems": 0,
+          "tailItems": 0,
+          "userNoteItems": 0,
+          "memoryToolCalls": 7,
+          "recallCalls": 0,
+          "lessonWrites": 0,
+          "asks": 0,
+          "captureAsks": 0,
+          "stmObservations": 0,
+          "stmErrors": 0,
+          "rehearsalPasses": 0,
+          "rehearsalWrites": {}
+        }
+      },
+      "rehearsal": null,
+      "store": {
+        "sqliteSha256": "3fab2a806a10265a49b87ed97e17526256b5ba14617c4b24e38f9e311de31d38"
+      },
+      "questions": [
+        {
+          "question_uuid": "fc923dbf-f32d-44a3-a609-43b0b26392aa",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 11260,
+          "recall": {
+            "toolResults": 0,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 10,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 7
+          },
+          "diagnosis": null,
+          "mechanisms": {
+            "requests": 1,
+            "memoryBlockRequests": 1,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 4,
+            "probationItems": 0,
+            "tailItems": 1,
+            "userNoteItems": 0,
+            "memoryToolCalls": 0,
+            "recallCalls": 0,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "a9db5008-6c51-4806-bdf8-279c340742bc",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 11428,
+          "recall": {
+            "toolResults": 0,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 21,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 11
+          },
+          "diagnosis": null,
+          "mechanisms": {
+            "requests": 1,
+            "memoryBlockRequests": 1,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 4,
+            "probationItems": 0,
+            "tailItems": 1,
+            "userNoteItems": 0,
+            "memoryToolCalls": 0,
+            "recallCalls": 0,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "be20d6cf-7038-4f75-b04f-0106c1499a92",
+          "type": "A",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 31585,
+          "recall": {
+            "toolResults": 2,
+            "notes": 5,
+            "ids": [
+              "cf043b9679c1",
+              "fe9d965891d0",
+              "7a0fe313dee6",
+              "ddadf9c86bce",
+              "50e305a4770d"
+            ],
+            "byKind": {
+              "exchange": 5
+            },
+            "goldTerms": 18,
+            "goldTermsRecalled": 15,
+            "goldTermsAnswered": 11
+          },
+          "diagnosis": null,
+          "mechanisms": {
+            "requests": 3,
+            "memoryBlockRequests": 3,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 4,
+            "probationItems": 0,
+            "tailItems": 1,
+            "userNoteItems": 0,
+            "memoryToolCalls": 2,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "83305f37-7227-42e8-aef1-3c828a340b61",
+          "type": "B",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 11386,
+          "recall": {
+            "toolResults": 0,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 42,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 37
+          },
+          "diagnosis": null,
+          "mechanisms": {
+            "requests": 1,
+            "memoryBlockRequests": 1,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 4,
+            "probationItems": 0,
+            "tailItems": 1,
+            "userNoteItems": 0,
+            "memoryToolCalls": 0,
+            "recallCalls": 0,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "8152c23e-31fd-4ed3-bccc-e7fd6b599587",
+          "type": "C",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 53253,
+          "recall": {
+            "toolResults": 4,
+            "notes": 5,
+            "ids": [
+              "fe9d965891d0",
+              "cf043b9679c1",
+              "7a0fe313dee6",
+              "ddadf9c86bce",
+              "50e305a4770d"
+            ],
+            "byKind": {
+              "exchange": 5
+            },
+            "goldTerms": 19,
+            "goldTermsRecalled": 17,
+            "goldTermsAnswered": 15
+          },
+          "diagnosis": "answer",
+          "mechanisms": {
+            "requests": 4,
+            "memoryBlockRequests": 4,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 4,
+            "probationItems": 0,
+            "tailItems": 0,
+            "userNoteItems": 0,
+            "memoryToolCalls": 4,
+            "recallCalls": 2,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "14fb3f17-cd71-417b-ba4c-721e48b2f705",
+          "type": "A",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 25428,
+          "recall": {
+            "toolResults": 3,
+            "notes": 6,
+            "ids": [
+              "fe9d965891d0",
+              "7a0fe313dee6",
+              "cf043b9679c1",
+              "ddadf9c86bce",
+              "79b437a9911f",
+              "50e305a4770d"
+            ],
+            "byKind": {
+              "exchange": 5,
+              "fact": 1
+            },
+            "goldTerms": 18,
+            "goldTermsRecalled": 12,
+            "goldTermsAnswered": 12
+          },
+          "diagnosis": "answer",
+          "mechanisms": {
+            "requests": 3,
+            "memoryBlockRequests": 3,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 4,
+            "probationItems": 0,
+            "tailItems": 5,
+            "userNoteItems": 0,
+            "memoryToolCalls": 3,
+            "recallCalls": 2,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "a7362d9a-5272-4e02-9cb3-569d77b9d5bd",
+          "type": "C",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 44408,
+          "recall": {
+            "toolResults": 3,
+            "notes": 6,
+            "ids": [
+              "fe9d965891d0",
+              "7a0fe313dee6",
+              "cf043b9679c1",
+              "ddadf9c86bce",
+              "79b437a9911f",
+              "50e305a4770d"
+            ],
+            "byKind": {
+              "exchange": 5,
+              "fact": 1
+            },
+            "goldTerms": 22,
+            "goldTermsRecalled": 18,
+            "goldTermsAnswered": 12
+          },
+          "diagnosis": "answer",
+          "mechanisms": {
+            "requests": 4,
+            "memoryBlockRequests": 4,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 4,
+            "probationItems": 0,
+            "tailItems": 0,
+            "userNoteItems": 0,
+            "memoryToolCalls": 3,
+            "recallCalls": 2,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "3a9090d1-b93b-4a04-9b2c-f49bdaad0002",
+          "type": "C",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 6182,
+          "recall": {
+            "toolResults": 0,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 18,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 10
+          },
+          "diagnosis": "retrieval",
+          "mechanisms": {
+            "requests": 1,
+            "memoryBlockRequests": 1,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 4,
+            "probationItems": 0,
+            "tailItems": 5,
+            "userNoteItems": 0,
+            "memoryToolCalls": 0,
+            "recallCalls": 0,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "993a20d8-28fb-4f41-8182-c32e5f190e6d",
+          "type": "C",
+          "score": 1,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "yes",
+              "score": 1
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "yes",
+              "score": 1
+            }
+          ],
+          "agree": true,
+          "answerTokens": 5461,
+          "recall": {
+            "toolResults": 0,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 13,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 6
+          },
+          "diagnosis": null,
+          "mechanisms": {
+            "requests": 1,
+            "memoryBlockRequests": 1,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 4,
+            "probationItems": 0,
+            "tailItems": 1,
+            "userNoteItems": 0,
+            "memoryToolCalls": 0,
+            "recallCalls": 0,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "ba401a09-43fa-4e44-b664-637fa7d1fbfd",
+          "type": "C",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 6491,
+          "recall": {
+            "toolResults": 0,
+            "notes": 0,
+            "ids": [],
+            "byKind": {},
+            "goldTerms": 18,
+            "goldTermsRecalled": 0,
+            "goldTermsAnswered": 10
+          },
+          "diagnosis": "retrieval",
+          "mechanisms": {
+            "requests": 1,
+            "memoryBlockRequests": 1,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 4,
+            "probationItems": 0,
+            "tailItems": 5,
+            "userNoteItems": 0,
+            "memoryToolCalls": 0,
+            "recallCalls": 0,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "349d9d9d-f050-4c94-84b1-e3e654ea5311",
+          "type": "D",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 12819,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "805675d9b9ce",
+              "79b437a9911f",
+              "64945c5e9105",
+              "5b5e8cdf1d6a",
+              "cf043b9679c1"
+            ],
+            "byKind": {
+              "procedure": 1,
+              "fact": 3,
+              "exchange": 1
+            },
+            "goldTerms": 27,
+            "goldTermsRecalled": 14,
+            "goldTermsAnswered": 10
+          },
+          "diagnosis": "answer",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 4,
+            "probationItems": 0,
+            "tailItems": 0,
+            "userNoteItems": 0,
+            "memoryToolCalls": 1,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        },
+        {
+          "question_uuid": "f88027d0-8e28-4710-8bc4-5cd7f2ebd2c2",
+          "type": "D",
+          "score": 0,
+          "judges": [
+            {
+              "judge": "openai-codex/gpt-6.1-terra",
+              "verdict": "no",
+              "score": 0
+            },
+            {
+              "judge": "bedrock/global.amazon.ergo-1.0",
+              "verdict": "no",
+              "score": 0
+            }
+          ],
+          "agree": true,
+          "answerTokens": 13177,
+          "recall": {
+            "toolResults": 1,
+            "notes": 5,
+            "ids": [
+              "fe9d965891d0",
+              "7a0fe313dee6",
+              "79b437a9911f",
+              "cf043b9679c1",
+              "805675d9b9ce"
+            ],
+            "byKind": {
+              "exchange": 3,
+              "fact": 1,
+              "procedure": 1
+            },
+            "goldTerms": 15,
+            "goldTermsRecalled": 11,
+            "goldTermsAnswered": 6
+          },
+          "diagnosis": "answer",
+          "mechanisms": {
+            "requests": 2,
+            "memoryBlockRequests": 2,
+            "triggerBlocks": 0,
+            "triggerFires": 0,
+            "raised": 0,
+            "cautionBlocks": 0,
+            "proceduresDelivered": 0,
+            "primedItems": 0,
+            "rulesItems": 4,
+            "probationItems": 0,
+            "tailItems": 1,
+            "userNoteItems": 0,
+            "memoryToolCalls": 1,
+            "recallCalls": 1,
+            "lessonWrites": 0,
+            "asks": 0,
+            "captureAsks": 0,
+            "stmObservations": 0,
+            "stmErrors": 0,
+            "rehearsalPasses": 0,
+            "rehearsalWrites": {}
+          }
+        }
+      ]
+    }
+  ],
+  "summary": {
+    "accuracy": 0.416667,
+    "byType": {
+      "B": {
+        "n": 3,
+        "accuracy": 1
+      },
+      "A": {
+        "n": 2,
+        "accuracy": 0.5
+      },
+      "C": {
+        "n": 5,
+        "accuracy": 0.2
+      },
+      "D": {
+        "n": 2,
+        "accuracy": 0
+      }
+    },
+    "byDomain": {
+      "EMBODIED_AI": {
+        "n": 12,
+        "accuracy": 0.416667
+      }
+    },
+    "judgeAgreement": 1,
+    "judgeDisagreements": 0,
+    "diagnoses": {
+      "retrieval": 2,
+      "answer": 5,
+      "judge-split": 0
+    },
+    "questions": 12,
+    "episodes": 1,
+    "mechanisms": {
+      "ingest": {
+        "requests": 11,
+        "memoryBlockRequests": 0,
+        "triggerBlocks": 0,
+        "triggerFires": 0,
+        "raised": 0,
+        "cautionBlocks": 0,
+        "proceduresDelivered": 0,
+        "primedItems": 0,
+        "rulesItems": 0,
+        "probationItems": 0,
+        "tailItems": 0,
+        "userNoteItems": 0,
+        "memoryToolCalls": 7,
+        "recallCalls": 0,
+        "lessonWrites": 0,
+        "asks": 0,
+        "captureAsks": 0,
+        "stmObservations": 0,
+        "stmErrors": 0,
+        "rehearsalPasses": 0,
+        "rehearsalWrites": {}
+      },
+      "answer": {
+        "requests": 24,
+        "memoryBlockRequests": 24,
+        "triggerBlocks": 0,
+        "triggerFires": 0,
+        "raised": 0,
+        "cautionBlocks": 0,
+        "proceduresDelivered": 0,
+        "primedItems": 0,
+        "rulesItems": 48,
+        "probationItems": 0,
+        "tailItems": 21,
+        "userNoteItems": 0,
+        "memoryToolCalls": 14,
+        "recallCalls": 9,
+        "lessonWrites": 0,
+        "asks": 0,
+        "captureAsks": 0,
+        "stmObservations": 0,
+        "stmErrors": 0,
+        "rehearsalPasses": 0,
+        "rehearsalWrites": {}
+      }
+    }
+  },
+  "inputTokens": 472478,
+  "cacheReadTokens": 332152,
+  "outputTokens": 13816,
+  "usageComplete": false,
+  "usageMissingExchanges": 1,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 460895,
+      "cacheReadTokens": 332152,
+      "outputTokens": 10637,
+      "exchanges": 35,
+      "usageMissingExchanges": 0
+    },
+    "judges": {
+      "inputTokens": 11583,
+      "cacheReadTokens": 0,
+      "outputTokens": 3179,
+      "exchanges": 25,
+      "usageMissingExchanges": 1
+    }
+  }
+}

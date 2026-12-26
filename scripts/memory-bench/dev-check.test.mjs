@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { adevStoreDir } from "./campaign.mjs";
 import {
   ADEV_EVIDENCE,
   ADEV_JUDGE_CALLS,
@@ -550,6 +551,14 @@ describe("a new manifest", () => {
     expect(await finishedJob(second, p, build)).toBeNull();
     expect(adevJobHash({ ...p, revision: 2 })).not.toBe(adevJobHash(p));
   });
+  test("an_ingested_store_is_read_by_its_own_build_only", () => {
+    const job = { gate: "A-dev", role: "full-r", writeSnapshot: "stores/full-r" };
+    const at = (revision) => adevStoreDir(job, { productRevision: { "full-r": revision.repeat(64) } });
+    expect(at("a")).toBe(`stores/full-r/${"a".repeat(16)}`);
+    expect(at("a")).not.toBe(at("b"));
+    expect(adevStoreDir({ ...job, gate: "M-T" }, {})).toBe("stores/full-r");
+  });
+
   test("runs_again_after_a_change_in_the_compactor_or_a_provider", async () => {
     const at = join(root, "dependencies");
     const files = ["packages/extensions/compaction/src/prepare.ts", "packages/providers/anthropic/src/provider.ts"];

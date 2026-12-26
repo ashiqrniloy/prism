@@ -1557,7 +1557,7 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
       // Plan 219 Task 7: the STM/Rehearsal worker route of a `full-r` job, and its store snapshots for plan 219.1.
       if (job.worker) argv.push("--worker", job.worker);
       if (job.questionIds) argv.push("--question-ids", job.questionIds.join(","));
-      if (job.writeSnapshot) argv.push("--write-snapshot", resolve(job.writeSnapshot));
+      if (job.writeSnapshot) argv.push("--write-snapshot", resolve(adevStoreDir(job, manifest)));
       // Plan 219.1 Task 9: a read-time arm answers from another full-r job's per-conversation stores (shared ingest).
       if (job.seedSnapshot) argv.push("--seed-snapshot", resolve(job.seedSnapshot));
       if (job.seed) argv.push("--seed", String(job.seed));
@@ -1951,6 +1951,13 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
     await releaseCampaignLock(lockPath);
   }
 }
+
+/**
+ * Where a job keeps its ingested stores. Gate A-dev keys them by the build, as it keys its answers: after a product fix an
+ * older ingest must not be read (the second smoke answered from the first one's store). Other gates' paths are unchanged.
+ */
+export const adevStoreDir = (job, manifest) =>
+  job.gate === "A-dev" ? join(job.writeSnapshot, manifest.productRevision[job.role].slice(0, 16)) : job.writeSnapshot;
 
 /**
  * Plan 220.1 Task 8: the flags this entry reads, and the ones that take a value. Anything else is refused before any
