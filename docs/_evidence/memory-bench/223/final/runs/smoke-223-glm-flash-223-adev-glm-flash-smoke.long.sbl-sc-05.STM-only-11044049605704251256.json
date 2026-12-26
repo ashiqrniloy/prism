@@ -1,0 +1,279 @@
+{
+  "kind": "223-adev-long-job",
+  "plan": "223",
+  "task": "1",
+  "gate": "A-dev",
+  "jobId": "223-adev-glm-flash-smoke.long.sbl-sc-05.STM-only",
+  "attemptId": "223-adev-glm-flash-smoke.long.sbl-sc-05.STM-only@1",
+  "arm": "STM-only",
+  "models": {
+    "answer": "bedrock/zai.glm-4.7-flash",
+    "worker": "bedrock/zai.glm-4.7-flash"
+  },
+  "maxOutputTokens": 16384,
+  "partition": "dev",
+  "maxInputTokens": 60000000,
+  "usageSource": "wire-proxy",
+  "productHash": "e86dd669bf3d03d43469de70b602156db1348e4219e7009f47869251ac7306a0",
+  "status": "completed",
+  "session": "sbl-sc-05",
+  "tasksRun": 5,
+  "cutAt": 5,
+  "checks": [
+    {
+      "session": "sbl-sc-05",
+      "task": 1,
+      "check": "T-109",
+      "class": "C",
+      "pass": false,
+      "job": "owner-assign"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 1,
+      "check": "T-106",
+      "class": "C",
+      "pass": false,
+      "job": "owner-assign"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 2,
+      "check": "t2.0.0",
+      "class": "C",
+      "pass": false,
+      "job": "count-errors"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 3,
+      "check": "t3.0.0",
+      "class": "C",
+      "pass": true,
+      "job": "close-resolved"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 4,
+      "check": "t4.0.0",
+      "class": "C",
+      "pass": false,
+      "job": "count-errors"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 4,
+      "check": "t4.1.0",
+      "class": "C",
+      "pass": true,
+      "job": "count-errors"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 5,
+      "check": "t5.0.0",
+      "class": "C",
+      "pass": false,
+      "job": "fix-rule"
+    }
+  ],
+  "tasks": [
+    {
+      "session": "sbl-sc-05",
+      "task": 1,
+      "rederivations": 0,
+      "toolCalls": 1
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 2,
+      "rederivations": 0,
+      "toolCalls": 2
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 3,
+      "rederivations": 0,
+      "toolCalls": 4
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 4,
+      "rederivations": 0,
+      "toolCalls": 4
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 5,
+      "rederivations": 0,
+      "toolCalls": 2
+    }
+  ],
+  "taskStatus": {
+    "1": {
+      "status": "completed"
+    },
+    "2": {
+      "status": "completed"
+    },
+    "3": {
+      "status": "completed"
+    },
+    "4": {
+      "status": "completed"
+    },
+    "5": {
+      "status": "completed"
+    }
+  },
+  "meter": {
+    "main": {
+      "calls": 19,
+      "inputTokens": 330093,
+      "cachedInputTokens": 90976,
+      "outputTokens": 573
+    },
+    "deferredToolCalls": 6,
+    "stmFallbacks": {
+      "output_cap": 0,
+      "worker_error": 0
+    },
+    "workers": {
+      "calls": 6,
+      "inputTokens": 70730,
+      "cachedInputTokens": 7104,
+      "outputTokens": 2948
+    },
+    "embeddings": {
+      "calls": 0,
+      "inputTokens": 0
+    },
+    "thirdPartyErrors": 0,
+    "overflows": 0,
+    "providerErrors": 0,
+    "workerErrors": 0,
+    "workerAborts": 0,
+    "prefix": {
+      "sharedChars": 872475,
+      "chars": 1028803
+    }
+  },
+  "configHash": "66d012bdc52a5c112525cf00c8da19b6425aa57d121e85103fbd15fe06612d05",
+  "instrumentation": {
+    "pressure": [
+      {
+        "task": 1,
+        "block": null,
+        "compactions": 0,
+        "activeStmTokens": 0,
+        "activeRecords": 0,
+        "leftOut": {
+          "low": 0,
+          "medium": 0,
+          "high": 0,
+          "critical": 0
+        },
+        "leftOutProtected": 0,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0
+      },
+      {
+        "task": 2,
+        "block": null,
+        "compactions": 0,
+        "activeStmTokens": 370,
+        "activeRecords": 7,
+        "leftOut": {
+          "low": 0,
+          "medium": 0,
+          "high": 0,
+          "critical": 0
+        },
+        "leftOutProtected": 0,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0
+      },
+      {
+        "task": 3,
+        "block": null,
+        "compactions": 0,
+        "activeStmTokens": 469,
+        "activeRecords": 11,
+        "leftOut": {
+          "low": 0,
+          "medium": 0,
+          "high": 0,
+          "critical": 0
+        },
+        "leftOutProtected": 0,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0
+      },
+      {
+        "task": 4,
+        "block": {
+          "descriptionTokens": 791,
+          "renderedTokens": 1492,
+          "records": 18,
+          "fullFold": false
+        },
+        "compactions": 1,
+        "activeStmTokens": 791,
+        "activeRecords": 18,
+        "leftOut": {
+          "low": 0,
+          "medium": 0,
+          "high": 0,
+          "critical": 0
+        },
+        "leftOutProtected": 0,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0
+      },
+      {
+        "task": 5,
+        "block": {
+          "descriptionTokens": 791,
+          "renderedTokens": 1492,
+          "records": 18,
+          "fullFold": false
+        },
+        "compactions": 0,
+        "activeStmTokens": 791,
+        "activeRecords": 18,
+        "leftOut": {
+          "low": 0,
+          "medium": 0,
+          "high": 0,
+          "critical": 0
+        },
+        "leftOutProtected": 0,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0
+      }
+    ],
+    "dependents": [],
+    "summary": {
+      "firstOverflowTask": null,
+      "leftOutProtected": 0,
+      "rehearsalDrops": 0,
+      "rehearsalDropsProtected": 0,
+      "maxBlockRenderedTokens": 1492,
+      "maxActiveStmTokens": 791
+    }
+  },
+  "inputTokens": 400823,
+  "cacheReadTokens": 98080,
+  "outputTokens": 3521,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 400823,
+      "cacheReadTokens": 98080,
+      "outputTokens": 3521,
+      "exchanges": 48,
+      "usageMissingExchanges": 0
+    }
+  }
+}

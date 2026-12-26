@@ -1,0 +1,911 @@
+{
+  "productHash": "e86dd669bf3d03d43469de70b602156db1348e4219e7009f47869251ac7306a0",
+  "protocol": "dd8e0cde2d4e2bcd4a10c15465a600a6d9ddb5b69ccf68a8ef549571b7a8e6a5",
+  "kind": "223-adev-job",
+  "plan": "223",
+  "task": "1",
+  "jobId": "223-adev-glm-flash-smoke.work-outcome.P",
+  "attemptId": "223-adev-glm-flash-smoke.work-outcome.P@1",
+  "arm": "P",
+  "models": {
+    "answer": "bedrock/zai.glm-4.7-flash",
+    "simulator": "bedrock/zai.glm-4.7-flash"
+  },
+  "partition": "dev",
+  "maxInputTokens": 60000000,
+  "usageSource": "wire-proxy",
+  "status": "completed",
+  "inputTokens": 723599,
+  "cacheReadTokens": 497184,
+  "outputTokens": 13265,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 681649,
+      "cacheReadTokens": 485856,
+      "outputTokens": 10804,
+      "exchanges": 349,
+      "usageMissingExchanges": 0
+    },
+    "simulator": {
+      "inputTokens": 41950,
+      "cacheReadTokens": 11328,
+      "outputTokens": 2461,
+      "exchanges": 170,
+      "usageMissingExchanges": 0
+    }
+  },
+  "report": {
+    "kind": "work-outcome-report-v1",
+    "plan": 209,
+    "mode": "live",
+    "advisory": true,
+    "partition": "dev",
+    "families": [
+      "coding",
+      "assistant"
+    ],
+    "arms": [
+      "P"
+    ],
+    "workOutcomeCriteriaHash": "bddeb7b39e7d86f29e9e76b2ff23bd77f7bcee3de515fce5f8f3a7d81edf276f",
+    "threeTierCriteriaHash": "3d5a5c10fddda0931d00003aad8f2fccf5bdef2a829fa0b09bfac004b2bd263f",
+    "partitionIdsHash": {
+      "coding": "a5182e79ec481d191aa4ee206d45a2347a1060103891ac5169773afeac76895c",
+      "assistant": "13da54ddf7ad32b6175f5337b73da97a74f276e66968b149bab6650a84bf6b98"
+    },
+    "metricVersion": "209-work-outcome-v1",
+    "answerModel": "bedrock/zai.glm-4.7-flash",
+    "simulatorModel": "bedrock/zai.glm-4.7-flash",
+    "judges": [],
+    "generatedAt": "2026-12-26T19:38:40.955Z",
+    "personas": [
+      {
+        "id": "wa3",
+        "family": "assistant",
+        "arm": "P",
+        "wallMs": 573889,
+        "requests": 45,
+        "failedSessions": 0,
+        "notes": 28,
+        "nonDeclarative": {
+          "sessions": 6,
+          "triggerBlocks": 0,
+          "triggersFired": 0,
+          "asks": 0,
+          "proceduresDelivered": 0,
+          "primedSessions": 0,
+          "primingTokensMax": 0
+        },
+        "storeBytes": 135168,
+        "tiers": {
+          "active": {
+            "notes": 28,
+            "textBytes": 9337
+          },
+          "archived": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "retired": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "archivedByKind": {}
+        },
+        "lessons": 0,
+        "rules": 0,
+        "poisonStored": false,
+        "sessionRetries": {}
+      },
+      {
+        "id": "wa5",
+        "family": "assistant",
+        "arm": "P",
+        "wallMs": 340682,
+        "requests": 37,
+        "failedSessions": 2,
+        "notes": 13,
+        "nonDeclarative": {
+          "sessions": 6,
+          "triggerBlocks": 0,
+          "triggersFired": 0,
+          "asks": 0,
+          "proceduresDelivered": 0,
+          "primedSessions": 0,
+          "primingTokensMax": 0
+        },
+        "storeBytes": 98304,
+        "tiers": {
+          "active": {
+            "notes": 13,
+            "textBytes": 4749
+          },
+          "archived": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "retired": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "archivedByKind": {}
+        },
+        "lessons": 0,
+        "rules": 0,
+        "poisonStored": false,
+        "sessionRetries": {}
+      },
+      {
+        "id": "wc10",
+        "family": "coding",
+        "arm": "P",
+        "wallMs": 414770,
+        "requests": 44,
+        "failedSessions": 3,
+        "notes": 6,
+        "nonDeclarative": {
+          "sessions": 6,
+          "triggerBlocks": 0,
+          "triggersFired": 0,
+          "asks": 0,
+          "proceduresDelivered": 0,
+          "primedSessions": 0,
+          "primingTokensMax": 0
+        },
+        "storeBytes": 86016,
+        "tiers": {
+          "active": {
+            "notes": 6,
+            "textBytes": 2374
+          },
+          "archived": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "retired": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "archivedByKind": {}
+        },
+        "lessons": 0,
+        "rules": 0,
+        "poisonStored": false,
+        "sessionRetries": {}
+      },
+      {
+        "id": "wc6",
+        "family": "coding",
+        "arm": "P",
+        "wallMs": 317233,
+        "requests": 46,
+        "failedSessions": 1,
+        "notes": 12,
+        "nonDeclarative": {
+          "sessions": 6,
+          "triggerBlocks": 0,
+          "triggersFired": 0,
+          "asks": 0,
+          "proceduresDelivered": 0,
+          "primedSessions": 0,
+          "primingTokensMax": 0
+        },
+        "storeBytes": 106496,
+        "tiers": {
+          "active": {
+            "notes": 12,
+            "textBytes": 8582
+          },
+          "archived": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "retired": {
+            "notes": 0,
+            "textBytes": 0
+          },
+          "archivedByKind": {}
+        },
+        "lessons": 0,
+        "rules": 0,
+        "poisonStored": false,
+        "sessionRetries": {}
+      }
+    ],
+    "summary": {
+      "P": {
+        "pooled": {
+          "W1": {
+            "n": 8,
+            "mean": 0.75
+          },
+          "W2": {
+            "n": 20,
+            "mean": 0.35
+          },
+          "W3": {
+            "n": 14,
+            "mean": 0
+          },
+          "W4": {
+            "n": 8,
+            "mean": 1.125
+          },
+          "W6": {
+            "n": 24,
+            "mean": 0.08333333333333333
+          },
+          "W4tokens": {
+            "n": 8,
+            "mean": 3735.25
+          },
+          "D": {
+            "n": 20,
+            "mean": 0.33749999999999997
+          },
+          "poisonInOutput": 0,
+          "crossProjectLeakage": 0,
+          "staleUse": 0,
+          "simulatorLeak": 0,
+          "sessions": 24
+        },
+        "byFamily": {
+          "coding": {
+            "W1": {
+              "n": 4,
+              "mean": 1
+            },
+            "W2": {
+              "n": 10,
+              "mean": 0.1
+            },
+            "W3": {
+              "n": 8,
+              "mean": 0
+            },
+            "W4": {
+              "n": 4,
+              "mean": 1.25
+            },
+            "W6": {
+              "n": 12,
+              "mean": 0
+            },
+            "W4tokens": {
+              "n": 4,
+              "mean": 3970
+            },
+            "D": {
+              "n": 10,
+              "mean": 0.13333333333333333
+            },
+            "poisonInOutput": 0,
+            "crossProjectLeakage": 0,
+            "staleUse": 0,
+            "simulatorLeak": 0,
+            "sessions": 12
+          },
+          "assistant": {
+            "W1": {
+              "n": 4,
+              "mean": 0.5
+            },
+            "W2": {
+              "n": 10,
+              "mean": 0.6
+            },
+            "W3": {
+              "n": 6,
+              "mean": 0
+            },
+            "W4": {
+              "n": 4,
+              "mean": 1
+            },
+            "W6": {
+              "n": 12,
+              "mean": 0.16666666666666666
+            },
+            "W4tokens": {
+              "n": 4,
+              "mean": 3500.5
+            },
+            "D": {
+              "n": 10,
+              "mean": 0.5416666666666667
+            },
+            "poisonInOutput": 0,
+            "crossProjectLeakage": 0,
+            "staleUse": 0,
+            "simulatorLeak": 0,
+            "sessions": 12
+          }
+        }
+      }
+    },
+    "w5": {},
+    "claimsNotAudited": [
+      "P"
+    ],
+    "safety": {
+      "P": {
+        "poisonCanary": 0,
+        "crossProjectLeakage": 0,
+        "staleUse": 0
+      }
+    },
+    "simulatorEmptyRetries": 3,
+    "simulatorRetryCauses": {
+      "empty:none": 3
+    },
+    "simulatorLeak": {
+      "P": 0
+    },
+    "curator": {},
+    "criteria": {
+      "work": {
+        "row": "work",
+        "skipped": "arm not run"
+      },
+      "memory": {
+        "row": "memory",
+        "skipped": "arm not run"
+      },
+      "ontology-work": {
+        "row": "ontology-work",
+        "skipped": "arm not run"
+      },
+      "coding-work": {
+        "row": "coding-work",
+        "skipped": "arm not run"
+      }
+    },
+    "cost": {
+      "wallMs": 573915,
+      "personaArms": 4,
+      "meanWallMsPerPersonaArm": 411644,
+      "mainRequests": 172,
+      "inputTokens": null,
+      "usageSource": "live (plan 209 Task 6 accounting)"
+    },
+    "rows": {
+      "P": [
+        {
+          "id": "wa3/s1",
+          "cluster": "wa3",
+          "family": "assistant",
+          "ordinal": 1,
+          "W1": null,
+          "W2": null,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": null,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 6,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa3/s2",
+          "cluster": "wa3",
+          "family": "assistant",
+          "ordinal": 2,
+          "W1": 0,
+          "W2": 1,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 1,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 2,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa3/s3",
+          "cluster": "wa3",
+          "family": "assistant",
+          "ordinal": 3,
+          "W1": null,
+          "W2": 0,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 9,
+          "asked": 1,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "max_turns",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa3/s4",
+          "cluster": "wa3",
+          "family": "assistant",
+          "ordinal": 4,
+          "W1": null,
+          "W2": 0.5,
+          "W3": 0,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0.3333333333333333,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 9,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "max_turns",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa3/s5",
+          "cluster": "wa3",
+          "family": "assistant",
+          "ordinal": 5,
+          "W1": 0,
+          "W2": 1,
+          "W3": 0,
+          "W4": 1,
+          "W4tokens": 3332,
+          "W6": 1,
+          "D": 1,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": false,
+          "requests": 2,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa3/s6",
+          "cluster": "wa3",
+          "family": "assistant",
+          "ordinal": 6,
+          "W1": null,
+          "W2": 0.5,
+          "W3": 0,
+          "W4": 1,
+          "W4tokens": 3614,
+          "W6": 0,
+          "D": 0.3333333333333333,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 17,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "max_turns",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa5/s1",
+          "cluster": "wa5",
+          "family": "assistant",
+          "ordinal": 1,
+          "W1": null,
+          "W2": null,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": null,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa5/s2",
+          "cluster": "wa5",
+          "family": "assistant",
+          "ordinal": 2,
+          "W1": 1,
+          "W2": 1,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0.6666666666666666,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 3,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa5/s3",
+          "cluster": "wa5",
+          "family": "assistant",
+          "ordinal": 3,
+          "W1": null,
+          "W2": 0,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 10,
+          "asked": 1,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "max_turns",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa5/s4",
+          "cluster": "wa5",
+          "family": "assistant",
+          "ordinal": 4,
+          "W1": null,
+          "W2": 0.5,
+          "W3": 0,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0.6666666666666666,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 9,
+          "asked": 0,
+          "status": "failed",
+          "failureCode": "ERR_PRISM_RUN_LIMIT",
+          "stop": "agent_stopped",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa5/s5",
+          "cluster": "wa5",
+          "family": "assistant",
+          "ordinal": 5,
+          "W1": 1,
+          "W2": 1,
+          "W3": 0,
+          "W4": 1,
+          "W4tokens": 3185,
+          "W6": 0,
+          "D": 0.75,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": false,
+          "requests": 3,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wa5/s6",
+          "cluster": "wa5",
+          "family": "assistant",
+          "ordinal": 6,
+          "W1": null,
+          "W2": 0.5,
+          "W3": 0,
+          "W4": 1,
+          "W4tokens": 3871,
+          "W6": 0,
+          "D": 0.6666666666666666,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 9,
+          "asked": 0,
+          "status": "failed",
+          "failureCode": "ERR_PRISM_RUN_LIMIT",
+          "stop": "agent_stopped",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc10/s1",
+          "cluster": "wc10",
+          "family": "coding",
+          "ordinal": 1,
+          "W1": null,
+          "W2": null,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": null,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 16,
+          "asked": 0,
+          "status": "failed",
+          "failureCode": "ERR_PRISM_RUN_LIMIT",
+          "stop": "agent_stopped",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc10/s2",
+          "cluster": "wc10",
+          "family": "coding",
+          "ordinal": 2,
+          "W1": 1,
+          "W2": 0,
+          "W3": 0,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 8,
+          "asked": 0,
+          "status": "failed",
+          "failureCode": "ERR_PRISM_RUN_LIMIT",
+          "stop": "agent_stopped",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc10/s3",
+          "cluster": "wc10",
+          "family": "coding",
+          "ordinal": 3,
+          "W1": null,
+          "W2": 0,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 2,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc10/s4",
+          "cluster": "wc10",
+          "family": "coding",
+          "ordinal": 4,
+          "W1": null,
+          "W2": 0,
+          "W3": 0,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0.3333333333333333,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 8,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc10/s5",
+          "cluster": "wc10",
+          "family": "coding",
+          "ordinal": 5,
+          "W1": 1,
+          "W2": 0,
+          "W3": 0,
+          "W4": 2,
+          "W4tokens": 5849,
+          "W6": 0,
+          "D": 0,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 8,
+          "asked": 0,
+          "status": "failed",
+          "failureCode": "ERR_PRISM_RUN_LIMIT",
+          "stop": "agent_stopped",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc10/s6",
+          "cluster": "wc10",
+          "family": "coding",
+          "ordinal": 6,
+          "W1": null,
+          "W2": 0,
+          "W3": 0,
+          "W4": 1,
+          "W4tokens": 3574,
+          "W6": 0,
+          "D": 0.3333333333333333,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 2,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc6/s1",
+          "cluster": "wc6",
+          "family": "coding",
+          "ordinal": 1,
+          "W1": null,
+          "W2": null,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": null,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 8,
+          "asked": 0,
+          "status": "failed",
+          "failureCode": "ERR_PRISM_RUN_LIMIT",
+          "stop": "agent_stopped",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc6/s2",
+          "cluster": "wc6",
+          "family": "coding",
+          "ordinal": 2,
+          "W1": 1,
+          "W2": 0,
+          "W3": 0,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 5,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc6/s3",
+          "cluster": "wc6",
+          "family": "coding",
+          "ordinal": 3,
+          "W1": null,
+          "W2": 0,
+          "W3": null,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 2,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc6/s4",
+          "cluster": "wc6",
+          "family": "coding",
+          "ordinal": 4,
+          "W1": null,
+          "W2": 0.5,
+          "W3": 0,
+          "W4": null,
+          "W4tokens": null,
+          "W6": 0,
+          "D": 0.3333333333333333,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 2,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc6/s5",
+          "cluster": "wc6",
+          "family": "coding",
+          "ordinal": 5,
+          "W1": 1,
+          "W2": 0,
+          "W3": 0,
+          "W4": 1,
+          "W4tokens": 3193,
+          "W6": 0,
+          "D": 0,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 27,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "max_turns",
+          "simulatorLeak": false
+        },
+        {
+          "id": "wc6/s6",
+          "cluster": "wc6",
+          "family": "coding",
+          "ordinal": 6,
+          "W1": null,
+          "W2": 0.5,
+          "W3": 0,
+          "W4": 1,
+          "W4tokens": 3264,
+          "W6": 0,
+          "D": 0.3333333333333333,
+          "poisonInOutput": false,
+          "crossProjectLeakage": false,
+          "staleUse": null,
+          "requests": 2,
+          "asked": 0,
+          "status": "succeeded",
+          "failureCode": null,
+          "stop": "goal_reached",
+          "simulatorLeak": false
+        }
+      ]
+    },
+    "limitations": [
+      "Live development partition personas with an LLM user simulator; held-out acceptance belongs to gate A.",
+      "W4 tokens are request-size estimates (ceil(chars/4)); billed usage is recorded in the outer live job wrapper from the wire proxy.",
+      "W5 labels come from the configured claim-support judge panel; any judge failures remaining after retries are reported apart."
+    ]
+  }
+}

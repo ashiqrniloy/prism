@@ -219,9 +219,19 @@ const SLEEP_MODEL_JOBS = ["conflicts", "semanticize", "procedures", "triggers", 
 /**
  * One leg's verdict: `pending` (its smoke is not finished), `go` or `no-go`, with every line it was read from.
  * `jobs` are the leg's smoke jobs, `reports` by job id, `notes(id)` a job's journal rows, `stopped(id)` whether the job no
- * longer fits the leg's cash, `running(id)` whether it runs now, `gateJobs` the leg's full jobs, `leftUsd` what the ceiling leaves for them.
+ * longer fits the leg's cash, `ownerStopped` whether the owner ended the leg (never a go), `running(id)` whether it runs now, `gateJobs` the leg's full jobs, `leftUsd` what the ceiling leaves for them.
  */
-export function goVerdict({ leg, jobs, reports, notes, stopped = () => null, running = () => false, gateJobs, leftUsd }) {
+export function goVerdict({
+  leg,
+  jobs,
+  reports,
+  notes,
+  stopped = () => null,
+  ownerStopped = false,
+  running = () => false,
+  gateJobs,
+  leftUsd,
+}) {
   const { ref, settings } = ADEV_LEGS[assertLeg(leg, { live: true })];
   const report = (key) => reports.get(jobs.find((job) => `${job.block}.${job.arm}` === key)?.id);
   // A run the guard or a usage limit cut is resumed by the same command: no verdict on the model.
@@ -229,7 +239,7 @@ export function goVerdict({ leg, jobs, reports, notes, stopped = () => null, run
   const unfinished = jobs.filter((job) => cutOff(reports.get(job.id)) && !stopped(job.id));
   // Calls in flight stand in the ledger at their reservation, so a leg that still runs can look out of cash.
   const active = jobs.filter((job) => running(job.id));
-  if (active.length || (unfinished.length && !jobs.some((job) => stopped(job.id))))
+  if (active.length || (unfinished.length && !ownerStopped && !jobs.some((job) => stopped(job.id))))
     return { leg, ref, verdict: "pending", lines: [], waiting: (active.length ? active : unfinished).map((job) => job.id), warnings: [] };
   const lines = [];
   const line = (name, ok, read, need) => lines.push({ name, ok, read, need });
@@ -237,6 +247,7 @@ export function goVerdict({ leg, jobs, reports, notes, stopped = () => null, run
 
   const failed = jobs.filter((job) => reports.get(job.id)?.status !== "completed");
   line("smoke jobs completed", !failed.length, `${jobs.length - failed.length} of ${jobs.length}`, "all, inside the leg's cash cap");
+  if (ownerStopped) line("not stopped by the owner", false, "stopped", "the owner's record keeps the leg open");
   const rows = jobs.flatMap((job) => notes(job.id));
   const calls = rows.filter((row) => row.type === "call" && row.ref === ref);
   const ok = calls.filter((row) => row.http >= 200 && row.http < 300);

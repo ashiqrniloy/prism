@@ -13,7 +13,7 @@
   },
   "partition": "dev",
   "personas": 192,
-  "wallMs": 129290,
+  "wallMs": 136449,
   "result": {
     "checks": {
       "enforcement/+triggers/verified-trigger": {
@@ -84,5 +84,5 @@
     "pass": true
   },
   "pass": true,
-  "checkedAt": "2026-12-26T19:27:40.313Z"
+  "checkedAt": "2026-12-26T20:19:47.901Z"
 }

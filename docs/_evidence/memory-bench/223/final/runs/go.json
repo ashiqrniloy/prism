@@ -1,0 +1,250 @@
+{
+  "kind": "223-adev-go",
+  "at": "2026-12-26T20:01:56.743Z",
+  "rule": {
+    "minValidToolCalls": 0.95,
+    "minToolCalls": 50,
+    "maxEmptyOrCut": 0.05,
+    "maxLeakedMarkup": 0.02,
+    "maxProviderErrors": 0.05,
+    "maxRateLimited": 0.5,
+    "maxRunLimitStops": 0.1,
+    "baselineFloor": 0.1,
+    "baselineCeiling": 0.95,
+    "maxErrorShare": 0.9,
+    "priceMargin": 1.2
+  },
+  "spentUsd": 8.409,
+  "ceilingUsd": 42,
+  "verdicts": [
+    {
+      "leg": "glm-flash",
+      "ref": "bedrock/zai.glm-4.7-flash",
+      "verdict": "no-go",
+      "lines": [
+        {
+          "name": "smoke jobs completed",
+          "ok": false,
+          "read": "6 of 10",
+          "need": "all, inside the leg's cash cap"
+        },
+        {
+          "name": "not stopped by the owner",
+          "ok": false,
+          "read": "stopped",
+          "need": "the owner's record keeps the leg open"
+        },
+        {
+          "name": "valid tool calls",
+          "ok": true,
+          "read": "4774 of 4840",
+          "need": "95.0% of at least 50"
+        },
+        {
+          "name": "empty or cut replies",
+          "ok": true,
+          "read": "0.0%",
+          "need": "at most 5.0%"
+        },
+        {
+          "name": "reasoning or tool markup in the text",
+          "ok": true,
+          "read": "0.2%",
+          "need": "at most 2.0%"
+        },
+        {
+          "name": "provider errors but 429",
+          "ok": true,
+          "read": "0.0%",
+          "need": "at most 5.0%"
+        },
+        {
+          "name": "rate limited",
+          "ok": true,
+          "read": "42.5%",
+          "need": "at most 50.0%"
+        },
+        {
+          "name": "run-limit stops",
+          "ok": false,
+          "read": "9 of 72",
+          "need": "at most 10.0%"
+        },
+        {
+          "name": "STM: accepted records",
+          "ok": true,
+          "read": "522",
+          "need": "at least 1 judged by Rehearsal"
+        },
+        {
+          "name": "Rehearsal: accepted writes",
+          "ok": true,
+          "read": "58, and 41 episodes",
+          "need": "at least 1 beside episodes"
+        },
+        {
+          "name": "Sleep: accepted writes",
+          "ok": true,
+          "read": "6 written; 0 of 8 calls failed or cut",
+          "need": "at least 1; at most half failed"
+        },
+        {
+          "name": "prompts fit",
+          "ok": true,
+          "read": "largest 32330, 0 refused as too long",
+          "need": "at most 186616, none refused"
+        },
+        {
+          "name": "P W2 off both ends",
+          "ok": true,
+          "read": "35.0% of 20",
+          "need": "10.0% to 95.0%"
+        },
+        {
+          "name": "P W6 off both ends",
+          "ok": false,
+          "read": "8.3% of 24",
+          "need": "10.0% to 95.0%"
+        },
+        {
+          "name": "P W1 not at the bad end",
+          "ok": true,
+          "read": "75.0% of 8",
+          "need": "at most 90.0%"
+        },
+        {
+          "name": "P W3 not at the bad end",
+          "ok": true,
+          "read": "0.0% of 14",
+          "need": "at most 90.0%"
+        },
+        {
+          "name": "the decision jobs fit the cash",
+          "ok": true,
+          "read": "$9.82 x 1.2",
+          "need": "at most $33.59"
+        }
+      ],
+      "warnings": [
+        "P W3: no error in 14; the full gate may show little room there"
+      ],
+      "projected": {
+        "coreUsd": 9.82,
+        "allUsd": 22.75,
+        "jobs": [
+          {
+            "job": "223-adev-glm-flash.work-outcome.P",
+            "core": true,
+            "usd": 0.98
+          },
+          {
+            "job": "223-adev-glm-flash.work-outcome.agent-sleep",
+            "core": true,
+            "usd": 5.62
+          },
+          {
+            "job": "223-adev-glm-flash.locomo.P",
+            "core": true,
+            "usd": 0.08
+          },
+          {
+            "job": "223-adev-glm-flash.locomo.full-r",
+            "core": true,
+            "usd": 1.77
+          },
+          {
+            "job": "223-adev-glm-flash.ama-bench.P",
+            "core": true,
+            "usd": 0.59
+          },
+          {
+            "job": "223-adev-glm-flash.ama-bench.agent",
+            "core": true,
+            "usd": 0.78
+          },
+          {
+            "job": "223-adev-glm-flash.work-outcome.agent",
+            "core": false,
+            "usd": 3.77
+          },
+          {
+            "job": "223-adev-glm-flash.lifecycle.full-r",
+            "core": false,
+            "usd": 1.96
+          },
+          {
+            "job": "223-adev-glm-flash.long.sbl-sc-05.memory-off-llm",
+            "core": false,
+            "usd": 1.24
+          },
+          {
+            "job": "223-adev-glm-flash.long.sbl-sc-05.STM-only",
+            "core": false,
+            "usd": 1.16
+          },
+          {
+            "job": "223-adev-glm-flash.long.sbl-id-08.memory-off-llm",
+            "core": false,
+            "usd": 1.24
+          },
+          {
+            "job": "223-adev-glm-flash.long.sbl-id-08.STM-only",
+            "core": false,
+            "usd": 1.16
+          },
+          {
+            "job": "223-adev-glm-flash.long.sbl-rt-07.memory-off-llm",
+            "core": false,
+            "usd": 1.24
+          },
+          {
+            "job": "223-adev-glm-flash.long.sbl-rt-07.STM-only",
+            "core": false,
+            "usd": 1.16
+          }
+        ]
+      }
+    },
+    {
+      "leg": "nemotron",
+      "ref": "bedrock/nvidia.nemotron-super-3-120b",
+      "verdict": "pending",
+      "lines": [],
+      "waiting": [
+        "223-adev-nemotron-smoke.work-outcome.P",
+        "223-adev-nemotron-smoke.work-outcome.agent-sleep",
+        "223-adev-nemotron-smoke.locomo.P",
+        "223-adev-nemotron-smoke.locomo.full-r",
+        "223-adev-nemotron-smoke.ama-bench.P",
+        "223-adev-nemotron-smoke.ama-bench.agent",
+        "223-adev-nemotron-smoke.work-outcome.agent",
+        "223-adev-nemotron-smoke.lifecycle.full-r",
+        "223-adev-nemotron-smoke.long.sbl-sc-05.memory-off-llm",
+        "223-adev-nemotron-smoke.long.sbl-sc-05.STM-only"
+      ],
+      "warnings": []
+    },
+    {
+      "leg": "gpt-oss",
+      "ref": "bedrock/openai.gpt-oss-120b-1:0",
+      "verdict": "pending",
+      "lines": [],
+      "waiting": [
+        "223-adev-gpt-oss-smoke.work-outcome.P",
+        "223-adev-gpt-oss-smoke.work-outcome.agent-sleep",
+        "223-adev-gpt-oss-smoke.locomo.P",
+        "223-adev-gpt-oss-smoke.locomo.full-r",
+        "223-adev-gpt-oss-smoke.ama-bench.P",
+        "223-adev-gpt-oss-smoke.ama-bench.agent",
+        "223-adev-gpt-oss-smoke.work-outcome.agent",
+        "223-adev-gpt-oss-smoke.lifecycle.full-r",
+        "223-adev-gpt-oss-smoke.long.sbl-sc-05.memory-off-llm",
+        "223-adev-gpt-oss-smoke.long.sbl-sc-05.STM-only"
+      ],
+      "warnings": []
+    }
+  ],
+  "decision": {
+    "smoke": "nemotron"
+  }
+}

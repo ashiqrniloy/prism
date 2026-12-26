@@ -26,6 +26,9 @@
     "2026-12-26, model change": [
       "Use nemotron 3 super and gpt-oss-120b whichever works",
       "glm 4.7 flash if it is cheaper that the ones mentioned"
+    ],
+    "2026-12-27": [
+      "stop the GLM run and start the nemotron one"
     ]
   },
   "assistantChoices": [
@@ -104,7 +107,10 @@
       }
     },
     "glm-flash": {
-      "status": "open",
+      "status": "stopped",
+      "stoppedBy": "owner",
+      "stoppedAt": "2026-12-27",
+      "reason": "Owner: \"stop the GLM run and start the nemotron one\". 8 of 10 smoke jobs had ended; both AMA-Bench jobs had failed on the run limit, which already failed the go rule. LoCoMo full-r and the lifecycle seed were cut",
       "models": {
         "answer": "bedrock/zai.glm-4.7-flash",
         "worker": "bedrock/zai.glm-4.7-flash",

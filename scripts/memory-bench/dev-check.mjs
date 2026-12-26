@@ -820,6 +820,8 @@ function readLedger(root, ledgerPath = ADEV_LEDGER) {
 export async function adevGo({ root = ".", ledgerPath = ADEV_LEDGER } = {}) {
   const kept = readLedger(root, ledgerPath);
   const spentUsd = kept?.spentUsd ?? 0;
+  const gatePath = join(root, ADEV_OWNER_GATE);
+  const record = existsSync(gatePath) ? JSON.parse(readFileSync(gatePath, "utf8")) : {};
   const verdicts = [];
   for (const leg of ADEV_LEG_ORDER) {
     const jobs = adevJobs({ phase: "smoke", leg });
@@ -838,6 +840,7 @@ export async function adevGo({ root = ".", ledgerPath = ADEV_LEDGER } = {}) {
           const need = Math.max(expected - paid((job) => job === id), expected / 10);
           return state(id)?.stoppedBy === "job-cap" || legPaid + need > ADEV_LEG_SMOKE_CAP_USD;
         },
+        ownerStopped: record.legs?.[leg]?.status === "stopped" && record.legs[leg].stoppedBy === "owner",
         running: (id) => Boolean(state(id)?.running && alive(state(id).pid)),
         gateJobs: adevJobs({ phase: "gate", leg }),
         // The leg's own gate is priced whole, so what it has paid already counts as left: a resumed gate reads as before.

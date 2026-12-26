@@ -482,6 +482,12 @@ describe("the committed tree", () => {
 describe("the owner gate", () => {
   const tree = { commit: "1".repeat(40) };
   const record = () => JSON.parse(readFileSync(ADEV_OWNER_GATE, "utf8"));
+  /** The record with every ordered leg open: which ones the owner has stopped since is not what these tests read. */
+  const opened = () => {
+    const gate = record();
+    for (const leg of ADEV_LEG_ORDER) gate.legs[leg].status = "open";
+    return gate;
+  };
   test("the_manifest_pins_product_criteria_design_partition_and_commit", async () => {
     const manifest = await buildAdevManifest({ tree });
     for (const key of ["frozenProductHash", "productHash", "dependencyHash", "criteriaHash", "memoryModelCriteriaHash"])
@@ -496,7 +502,7 @@ describe("the owner gate", () => {
   test("a_smoke_runs_on_the_choice_of_models_and_the_gate_on_the_owners_yes_to_the_amendment", async () => {
     const smoke = await buildAdevManifest({ phase: "smoke", tree });
     const manifest = await buildAdevManifest({ tree });
-    const gate = record();
+    const gate = opened();
     const { live } = gate.legs["glm-flash"];
     live.smoke.manifestHash = null;
     expect(() => assertAdevGate(gate, smoke)).toThrow(/no manifest is bound/);
@@ -544,7 +550,7 @@ describe("the owner gate", () => {
   test("binding_fills_every_open_legs_hashes_approves_nothing_and_keeps_an_earlier_one", async () => {
     const at = join(root, "bind");
     mkdirSync(join(at, ADEV_EVIDENCE), { recursive: true });
-    const unbound = record();
+    const unbound = opened();
     unbound.amendment = { path: unbound.amendment.path, status: "proposed", sha256: "0" };
     for (const leg of ADEV_LEG_ORDER)
       for (const phase of ["smoke", "gate"]) {
@@ -1060,6 +1066,14 @@ describe("the go rule", () => {
       state.stopped = (job) => job === jobs.at(-1).id;
     });
     expect([broke.verdict, failed(broke)]).toEqual(["no-go", ["smoke jobs completed"]]);
+    // The owner's stop ends an unfinished smoke, and never reads as a go, even on a leg that passed every other line.
+    for (const edit of [gone, () => {}]) {
+      const ended = read((state) => {
+        edit(state);
+        state.ownerStopped = true;
+      });
+      expect([ended.verdict, failed(ended).includes("not stopped by the owner")]).toEqual(["no-go", true]);
+    }
     // Reservations of calls in flight can look like an empty purse: a leg that still runs has no verdict.
     const busy = read((state) => {
       gone(state);
