@@ -37,7 +37,7 @@ function mainProvider(requests: ProviderRequest[]): ModelProvider {
   };
 }
 
-/** Records one observation sourced from the prompt's first entry id, then answers done. */
+/** Records one observation sourced from the prompt's first entry id and the task state in one reply: one call per pass. */
 function observerProvider(state: WorkerState, options: { id?: string; fail?: boolean; gate?: Promise<void> } = {}): ModelProvider {
   return {
     id: options.id ?? "observer",
@@ -59,6 +59,7 @@ function observerProvider(state: WorkerState, options: { id?: string; fail?: boo
             sourceEntryIds: [sourceId],
           }),
         );
+        yield providerToolCall(toolCallContent("t1", "record_task_state", { goal: "Observe" }));
       }
       yield providerDone();
     },

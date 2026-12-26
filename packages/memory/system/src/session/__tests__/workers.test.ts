@@ -219,7 +219,7 @@ describe("observational memory workers", () => {
       fixed.map((record) => record.description),
       ["fixed"],
     );
-    assert.equal(again, 2, "the corrected turn was clean, so the pass ended there");
+    assert.equal(again, 3, "one call per reply may have more to record, so the model is asked once more");
     // A turn cut at the output limit may have more to record: the loop asks again.
     let cut = 0;
     const capped: ModelProvider = {
@@ -227,11 +227,43 @@ describe("observational memory workers", () => {
       async *generate() {
         cut += 1;
         if (cut === 1) yield* [event("k1", "first"), providerDone(undefined, "max_output_tokens")];
-        else yield* [event("k2", "second"), providerDone()];
+        else if (cut === 2) yield* [event("k2", "second"), event("k3", "third"), providerDone()];
       },
     };
-    assert.equal((await runStm({ verbatimUserChars: 0, entries: [source], client: clientFor(capped), maxTurns: 4 })).length, 2);
+    assert.equal((await runStm({ verbatimUserChars: 0, entries: [source], client: clientFor(capped), maxTurns: 4 })).length, 3);
     assert.equal(cut, 2);
+  });
+
+  it("stm_pass_goes_on_for_a_model_that_sends_one_call_per_reply", async () => {
+    // Plan 223 Task 0.6: Nemotron 3 Super sent the request alone, the pass ended, and no outcome was ever recorded.
+    const kinds = ["request", "action", "outcome"];
+    let turns = 0;
+    let prompt = "";
+    const serial: ModelProvider = {
+      id: "mock",
+      async *generate(request) {
+        const kind = kinds[turns];
+        turns += 1;
+        if (turns === 1) prompt = JSON.stringify(request.messages[1]);
+        if (kind)
+          yield providerToolCall(
+            toolCallContent(`s${turns}`, "record_event", {
+              kind,
+              description: kind,
+              sourceEntryIds: ["m1"],
+              ...(kind === "outcome" ? { status: "passed" } : {}),
+            }),
+          );
+        yield providerDone();
+      },
+    };
+    const events = await runStm({ verbatimUserChars: 0, entries: [source], client: clientFor(serial), maxTurns: 8 });
+    assert.deepEqual(
+      events.map((record) => record.kind),
+      kinds,
+    );
+    assert.equal(turns, 4, "the reply with no call ends the pass");
+    assert.ok(prompt.includes("how it ended. Then stop."), "the request closes by asking for the outcome");
   });
 
   it("memory_worker_thinking_level_reaches_the_request_through_resolve", async () => {
@@ -388,7 +420,7 @@ describe("observational memory workers", () => {
         async *generate() {
           requests += 1;
           if (requests === 1) yield providerToolCall(toolCallContent("u1", "record_evnt", {}));
-          else
+          else {
             yield providerToolCall(
               toolCallContent("c1", "record_event", {
                 kind: "statement",
@@ -396,12 +428,14 @@ describe("observational memory workers", () => {
                 sourceEntryIds: ["m1"],
               }),
             );
+            yield providerToolCall(toolCallContent("t1", "record_task_state", { goal: "Package-only memory" }));
+          }
           yield providerDone();
         },
       }),
       maxTurns: 4,
     });
-    assert.equal(requests, 2, "the pass got another turn after the unknown call, then ended on the clean one");
+    assert.equal(requests, 2, "the pass got another turn after the unknown call");
     assert.equal(recorded.length, 1);
   });
 

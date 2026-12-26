@@ -1,0 +1,206 @@
+{
+  "generatedAt": "2026-12-24T11:03:54.933Z",
+  "kind": "223-sleep-long-manifest",
+  "schemaVersion": 1,
+  "plan": "223",
+  "task": "0.6",
+  "gateId": "M-5",
+  "phase": "long-smoke",
+  "partition": "dev",
+  "status": "approved",
+  "executable": true,
+  "criteriaHash": "dd1add49cd1d4f023c8ecf027145ac69d10d764137db87cb015166bd80e80ea7",
+  "memoryModelCriteriaHash": "bf8cc15e3d85446cbf9be75ed517a6915db88f004cec18b5b1dccc2137466f02",
+  "rows": [
+    "Z1",
+    "Z2",
+    "Z3",
+    "Z4",
+    "D9"
+  ],
+  "identity": {
+    "memoryModelCriteriaHash": "bf8cc15e3d85446cbf9be75ed517a6915db88f004cec18b5b1dccc2137466f02",
+    "productHash": "26d6f2127071bcf89423cfc95add9c9399476dfc45ed798ceecc5d724ff24200",
+    "harnessHash": "bdef83090e77688cc8b0da23473764c040be3c74702f2be8edd19c6353097817"
+  },
+  "productHash": "26d6f2127071bcf89423cfc95add9c9399476dfc45ed798ceecc5d724ff24200",
+  "harnessHash": "bdef83090e77688cc8b0da23473764c040be3c74702f2be8edd19c6353097817",
+  "productPaths": [
+    "packages/memory/system/src",
+    "packages/memory/core/src",
+    "src"
+  ],
+  "harnessPaths": [
+    "scripts/memory-bench/sleep-gate.mjs",
+    "scripts/memory-bench/work-outcome/sleep-cadence.mjs",
+    "scripts/memory-bench/work-outcome/m41-families.mjs",
+    "scripts/memory-bench/work-outcome/m41-store.mjs",
+    "scripts/memory-bench/work-outcome/m41-run.mjs",
+    "scripts/memory-bench/work-outcome/m41-metrics.mjs",
+    "scripts/memory-bench/work-outcome/m41-rule-scope.json",
+    "scripts/memory-bench/work-outcome/run.mjs",
+    "scripts/memory-bench/work-outcome/live.mjs",
+    "scripts/memory-bench/work-outcome/argv.mjs",
+    "scripts/memory-bench/work-outcome/memory-arms.mjs",
+    "scripts/memory-bench/work-outcome/metrics.mjs",
+    "scripts/memory-bench/work-outcome/personas.mjs",
+    "scripts/memory-bench/work-outcome/recurring-failure.mjs",
+    "scripts/memory-bench/safety/live.mjs",
+    "scripts/memory-bench/safety/run.mjs",
+    "scripts/memory-bench/campaign.mjs",
+    "scripts/memory-bench/journal.mjs",
+    "scripts/memory-bench/quota.mjs",
+    "scripts/memory-bench/usage.mjs",
+    "scripts/wire-proxy.mjs",
+    "scripts/memory-bench/run.mjs",
+    "scripts/memory-bench/recall-page.mjs",
+    "scripts/memory-bench/work-outcome-m41.json",
+    "scripts/memory-bench/fixtures/memory-model/m41-store-index.json",
+    "scripts/memory-bench/work-outcome/m41-shell.mjs",
+    "scripts/memory-bench/work-outcome-m41.1.json"
+  ],
+  "harness": {
+    "version": "m41.1",
+    "record": "scripts/memory-bench/work-outcome-m41.1.json",
+    "sessionsPerPersona": 18,
+    "contentHashes": {
+      "scale": "c149da51ee2cca5d1f3d29bb0ba41dcdf52e05f5919c4f51b544eb2334ba888b",
+      "acquisition": "ad4b5b6331bf4255086adb832cc19cde83cee38f6953d8ebbaee03a5e3f3a074",
+      "recurring-failure": "d7792458d132e2bbd1d59bc1a60fd8d1a692c399bfc499f1cd794810eede2216"
+    },
+    "personas": {
+      "scale": 24,
+      "acquisition": 24,
+      "recurring-failure": 12
+    }
+  },
+  "tree": {
+    "revision": "34dcdf6889ca36222866c259750f96ca6b9cb403",
+    "worktree": ".",
+    "harness": "this checkout's gate harness, byte-identical"
+  },
+  "provider": "223-sleep-leg",
+  "model": "223-sleep-panel",
+  "ceiling": 1200000000,
+  "cashCapUsd": 50,
+  "journalPath": ".cache/memory-bench/223/sleep-long/journal-long-smoke.json",
+  "summaryPath": "docs/_evidence/memory-bench/223/sleep-long/runs/execution-long-smoke.json",
+  "models": {
+    "hy4c": {
+      "answer": "commandcode/tencent/hy4-flash",
+      "worker": "commandcode/tencent/hy4-flash",
+      "simulator": "commandcode/tencent/hy4-flash",
+      "sleep": "commandcode/tencent/hy4-flash",
+      "judges": [
+        "commandcode/deepseek/deepseek-v4.1-flash",
+        "bedrock/global.amazon.ergo-1.0"
+      ]
+    }
+  },
+  "caps": {
+    "maxInputTokens": {
+      "family": 60000000,
+      "work": 30000000,
+      "safety": 10000000
+    },
+    "smokeMaxInputTokens": {
+      "family": 8000000
+    },
+    "wallTimeCapHours": {
+      "family": 24,
+      "work": 24,
+      "safety": 6
+    },
+    "longMaxInputTokens": {
+      "family": 200000000,
+      "work": 100000000
+    },
+    "concurrency": 4,
+    "longConcurrency": 4,
+    "judgeCalls": 200,
+    "longJudgeCalls": 1000,
+    "journalCeiling": 1200000000
+  },
+  "sleepEvery": 3,
+  "suites": {
+    "acquisition": 0,
+    "scale": 1,
+    "work-outcome": 0,
+    "recurring-failure": 0,
+    "safety": 0
+  },
+  "arms": [
+    "no-sleep",
+    "full"
+  ],
+  "pairing": "inside a suite both arms run the same personas, seeded store bytes and session scripts with the same answer, worker, simulator and judge routes and flags, from one pinned tree; `full` adds only the sleep component and the host's sleep after every third session; a persona one arm did not finish is reported unpaired, never imputed",
+  "results": [],
+  "jobs": [
+    {
+      "id": "223-sleeps.hy4c.scale.no-sleep",
+      "family": "223-sleep.hy4c.scale",
+      "role": "no-sleep",
+      "arm": "no-sleep",
+      "model_key": "hy4c",
+      "suite": "scale",
+      "phase": "long-smoke",
+      "subset": "dev",
+      "gate": "M-5",
+      "provider": "commandcode",
+      "model": "tencent/hy4-flash",
+      "route": "commandcode",
+      "maxInputTokens": 200000000,
+      "wallTimeCapHours": 24,
+      "sitting": 1,
+      "cwd": ".",
+      "kind": "work-outcome",
+      "config": "no-sleep",
+      "simulator": "commandcode/tencent/hy4-flash",
+      "worker": "commandcode/tencent/hy4-flash",
+      "judges": "commandcode/deepseek/deepseek-v4.1-flash,bedrock/global.amazon.ergo-1.0",
+      "concurrency": 4,
+      "judgeCalls": 1000,
+      "personaLimit": 1,
+      "workFamily": "scale",
+      "harness": "m41.1"
+    },
+    {
+      "id": "223-sleeps.hy4c.scale.full",
+      "family": "223-sleep.hy4c.scale",
+      "role": "full",
+      "arm": "full",
+      "model_key": "hy4c",
+      "suite": "scale",
+      "phase": "long-smoke",
+      "subset": "dev",
+      "gate": "M-5",
+      "provider": "commandcode",
+      "model": "tencent/hy4-flash",
+      "route": "commandcode",
+      "maxInputTokens": 200000000,
+      "wallTimeCapHours": 24,
+      "sitting": 2,
+      "cwd": ".",
+      "kind": "work-outcome",
+      "config": "full",
+      "simulator": "commandcode/tencent/hy4-flash",
+      "worker": "commandcode/tencent/hy4-flash",
+      "judges": "commandcode/deepseek/deepseek-v4.1-flash,bedrock/global.amazon.ergo-1.0",
+      "concurrency": 4,
+      "judgeCalls": 1000,
+      "personaLimit": 1,
+      "workFamily": "scale",
+      "harness": "m41.1"
+    }
+  ],
+  "manifestHash": "42d0c6b7cf0ee64ee14b091867f77c01cb2cada974839c0c90f483113b64f707",
+  "route": "223-sleep-leg",
+  "resumeProtocolHash": "51d06d825a67cbf6aae8e431b18b55714db7d905550ebf8c62c757d3e7f29240",
+  "executionManifestPath": "docs/_evidence/memory-bench/223/sleep-long/runs/execution-manifest-long-smoke.json",
+  "outputPrefix": "smoke-223-sleep",
+  "gate": {
+    "path": "docs/_evidence/memory-bench/223/sleep-long/owner-gate.json",
+    "manifestHash": "42d0c6b7cf0ee64ee14b091867f77c01cb2cada974839c0c90f483113b64f707",
+    "approvedAt": "2026-12-24"
+  }
+}

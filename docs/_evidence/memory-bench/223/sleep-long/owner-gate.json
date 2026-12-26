@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 1,
+  "kind": "memory-model-owner-gate",
+  "gate": "M-5",
+  "plan": "223",
+  "task": "0.6",
+  "reading": "long-lived Sleep, development partitions, beside gate M-5's closed verdict",
+  "memoryModelCriteriaHash": "bf8cc15e3d85446cbf9be75ed517a6915db88f004cec18b5b1dccc2137466f02",
+  "models": {
+    "answer, workers, simulator, sleep": [
+      "bedrock/nvidia.nemotron-super-3-120b"
+    ],
+    "judges": [
+      "commandcode/deepseek/deepseek-v4.1-flash",
+      "bedrock/global.amazon.ergo-1.0"
+    ]
+  },
+  "budget": {
+    "cashCapUsd": 70,
+    "basis": "owner: $50 on 2026-12-24, raised to $70 on 2026-12-25 (\"yes go ahead\"), counted at list prices"
+  },
+  "ownerDecisions": {
+    "2026-12-24-version": {
+      "answer": "Task 0.5's snapshot (Recommended)",
+      "applied": "product pin 34dcdf6889ca36222866c259750f96ca6b9cb403"
+    },
+    "2026-12-24-route-first": {
+      "words": "use subq savant 1.4 free from opencode go and use hy4 flash from command code and ergo as judges",
+      "outcome": "not run: OpenCode Go no longer serves subq-savant-1.4-free"
+    },
+    "2026-12-24-route": {
+      "words": "change to hy4 flash from opencode go for sleep reading and use ergo and deepseek-v4.1-flash latest from command code as judges",
+      "applied": "opencode-go/hy4-flash answers, works, simulates and sleeps; commandcode/deepseek/deepseek-v4.1-flash (listed as latest) and bedrock/global.amazon.ergo-1.0 judge"
+    },
+    "2026-12-24-nemotron": {
+      "question": "Command Code refused Hy4 Flash for spent credits after 18 of 148 persona-arms; top up, or wait for OpenCode Go",
+      "words": "replace hy4 flash with nvidia nemotron 3 super from amazon bedrock. If there are fixes required for amazon bedrock provider, do those fixes in the product. do not do it from scratch. assume hy4 flash and nemotron are the same model although they are not",
+      "applied": "bedrock/nvidia.nemotron-super-3-120b runs the rest; the 18 finished Hy4 Flash no-sleep persona-arms are kept, pooled and marked carriedFrom; the evidence also reads the one-model pairs"
+    },
+    "2026-12-24-rerun-carried": {
+      "question": "rerun the 18 carried no-sleep personas on Nemotron once the main run finishes, about $3",
+      "words": "yes do that",
+      "applied": "after the main run the 18 run again on bedrock/nvidia.nemotron-super-3-120b, inside the same $50 cap; the rows then read one model on both sides, and the pooled reading is kept beside"
+    },
+    "2026-12-25-restart": {
+      "question": "restart the full Nemotron run from scratch on the fixed product, scale, recurring failure and W1-W4 first and acquisition last, within the same $50 cap",
+      "words": "yes start",
+      "applied": "every persona-arm runs fresh; nothing carried"
+    },
+    "2026-12-25-restart-2": {
+      "question": "start the Nemotron run again from scratch on the newly fixed Prism code, with acquisition cut to 12 personas and the same $50 cap",
+      "words": "yes go ahead",
+      "applied": "every persona-arm runs fresh (key nem3c); acquisition reads 12 personas per arm, the other suites keep their size"
+    },
+    "2026-12-25-restart-3": {
+      "question": "fix the short-term memory worker in Prism, restart the Nemotron run from scratch at the same size, and raise the spending cap from $50 to $70",
+      "words": "yes go ahead",
+      "applied": "every persona-arm runs fresh (key nem3d), 12 acquisition personas; a pre-flight of one persona per group ran first"
+    },
+    "2026-12-24-full-run": {
+      "question": "start the full run; OpenCode Go is at 93% of its week and the run needs about 35%",
+      "words": "Command Code, start now; Full size (Recommended)",
+      "applied": "commandcode/tencent/hy4-flash answers, works, simulates and sleeps; one scale persona in both arms checks the route first, then 24 acquisition, 24 scale, 12 recurring-failure and 14 W1-W4 personas"
+    },
+    "2026-12-26-start-check": {
+      "question": "run the small live check on Nemotron 3 Super through Amazon Bedrock, with a separate $2 cap",
+      "words": "yes go ahead and do that",
+      "applied": "96 single sessions on copies of the 12 kept recurring-failure stores, with and without the start reminder; start-check/design.md"
+    }
+  },
+  "repins": [
+    {
+      "at": "2026-12-25",
+      "why": "short-term memory passes ended after one call, and Nemotron sends one call per reply, so episodes lacked what was done. Fixed in the product; both arms record, so nothing is carried",
+      "product": "34dcdf68 plus product-fix.patch",
+      "from": "057d6b188260cd78886db12d315afe5001f226510b2e4336f3790c07ee6bac72"
+    },
+    {
+      "at": "2026-12-25",
+      "why": "Rehearsal wrote no episodes on Nemotron: it started on the session's own task and the pass ended, so Sleep had nothing to read. Fixed in the product; both arms run Rehearsal, so nothing is carried",
+      "product": "34dcdf68 plus product-fix.patch",
+      "from": "1648e0ca84619f71580bc6713900d214081ca926939d44fa8eafbbacb022a4cd"
+    },
+    {
+      "at": "2026-12-25",
+      "why": "two defects made sessions repeat a call or an opening: the product re-added recalled memory after every tool result, and Nemotron simulated the user without thinking. Both fixed; no earlier session is carried, so the 2026-12-24 decision to rerun the carried personas is moot",
+      "product": "34dcdf68 plus product-fix.patch"
+    },
+    {
+      "at": "2026-12-24",
+      "why": "owner moved the arm to Nemotron 3 Super on Bedrock; the pin gains the Bedrock provider fix (inline reasoning, one catalog row) and no memory change; quota stop reads Command Code's 400",
+      "product": "34dcdf68 plus src/provider-kit/codecs/openai-chat.ts, src/provider-kit/routed-provider.ts and packages/providers/bedrock/src"
+    },
+    {
+      "at": "2026-12-24",
+      "smoke": "first",
+      "why": "the first smoke found two faults: publish requests did not name their service, and the pinned product sent Sleep's calls without the session id OpenCode Go requires, so Sleep did nothing. Harness m41.1 names the service and adds the id; same personas, routes, pin and cap. The first smoke is voided (runs/voided-smoke-1).",
+      "from": "d39aab0cd2ae4689cef06b5ae4ac69bbd480e3db7b17c0a584c2380f466054cf"
+    }
+  ],
+  "notes": [
+    "At approval OpenCode Go's usage meter read 90% of the weekly allowance (resets 2026-12-28) and 45% of the monthly one; a usage limit stops the campaign, which resumes from its checkpoints."
+  ],
+  "live": {
+    "long": {
+      "approved": true,
+      "approvedBy": "owner",
+      "approvedAt": "2026-12-25",
+      "basis": "owner 2026-12-25 (yes go ahead): fresh run with the short-term memory fix, 12 acquisition personas, acquisition last, $70 cap",
+      "manifestHash": "bde48383d5a632012050b1092d1b5377ce4de64f15e9ad8a4b7787f201e7efc2",
+      "jobs": 8
+    }
+  }
+}
