@@ -120,11 +120,17 @@
           "approvedBy": "owner",
           "approvedAt": "2026-12-26",
           "basis": "the owner's choice of models, 2026-12-26 (ownerDecisions, \"model change\")",
-          "manifestHash": null
+          "manifestHash": "d2726fc72c171af7a475d6f38fc1a6f33d20d6c89af1d5a0931bc127190f9e61",
+          "commit": "2a98812269ae5a8fd6154295389e0041ab0e02b9",
+          "jobs": 10,
+          "boundAt": "2026-12-26T19:28:50.130Z"
         },
         "gate": {
           "approval": "amendment.status, which is the owner's to give",
-          "manifestHash": null
+          "manifestHash": "86a1a4b48f06fb0486f030be9479673d59bff78c3382cdce8d87fa5212467dba",
+          "commit": "2a98812269ae5a8fd6154295389e0041ab0e02b9",
+          "jobs": 14,
+          "boundAt": "2026-12-26T19:28:50.130Z"
         }
       }
     },
@@ -145,11 +151,17 @@
           "approvedBy": "owner",
           "approvedAt": "2026-12-26",
           "basis": "the owner's choice of models, 2026-12-26 (ownerDecisions, \"model change\")",
-          "manifestHash": null
+          "manifestHash": "c7f7e49a34c0e9744acf23c9e1d3ea695f496986b9ef4896f40549686b797b6f",
+          "commit": "2a98812269ae5a8fd6154295389e0041ab0e02b9",
+          "jobs": 10,
+          "boundAt": "2026-12-26T19:28:50.130Z"
         },
         "gate": {
           "approval": "amendment.status, which is the owner's to give",
-          "manifestHash": null
+          "manifestHash": "4b07c76c0dcff227c585ac5a9433d54649d9f08e27bcdcf7c3f5d4583add8180",
+          "commit": "2a98812269ae5a8fd6154295389e0041ab0e02b9",
+          "jobs": 14,
+          "boundAt": "2026-12-26T19:28:50.130Z"
         }
       }
     },
@@ -170,11 +182,17 @@
           "approvedBy": "owner",
           "approvedAt": "2026-12-26",
           "basis": "the owner's choice of models, 2026-12-26 (ownerDecisions, \"model change\")",
-          "manifestHash": null
+          "manifestHash": "190a8bf3d375bc657fa4661fbb4b28b02d21864a105f821b28829e5c0dbb39e1",
+          "commit": "2a98812269ae5a8fd6154295389e0041ab0e02b9",
+          "jobs": 10,
+          "boundAt": "2026-12-26T19:28:50.130Z"
         },
         "gate": {
           "approval": "amendment.status, which is the owner's to give",
-          "manifestHash": null
+          "manifestHash": "c97cc831c587d8286094c943aa43fa2446f6fe0328bfed26a7dab63a6d9b20d9",
+          "commit": "2a98812269ae5a8fd6154295389e0041ab0e02b9",
+          "jobs": 14,
+          "boundAt": "2026-12-26T19:28:50.130Z"
         }
       }
     }
