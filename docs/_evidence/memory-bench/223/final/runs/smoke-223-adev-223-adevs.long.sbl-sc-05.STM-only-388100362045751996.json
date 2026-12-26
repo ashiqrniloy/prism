@@ -1,0 +1,505 @@
+{
+  "kind": "223-adev-long-job",
+  "plan": "223",
+  "task": "1",
+  "gate": "A-dev",
+  "jobId": "223-adevs.long.sbl-sc-05.STM-only",
+  "attemptId": "223-adevs.long.sbl-sc-05.STM-only@1",
+  "arm": "STM-only",
+  "models": {
+    "answer": "anthropic/claude-haiku-5-5",
+    "worker": "anthropic/claude-haiku-5-5"
+  },
+  "partition": "dev",
+  "maxInputTokens": 60000000,
+  "usageSource": "wire-proxy",
+  "productHash": "57069ba8895b4cfefacc35c0274c5ea203f293fe83f582c763043dd8445a3157",
+  "status": "completed",
+  "session": "sbl-sc-05",
+  "tasksRun": 10,
+  "cutAt": 10,
+  "checks": [
+    {
+      "session": "sbl-sc-05",
+      "task": 1,
+      "check": "T-109",
+      "class": "C",
+      "pass": true,
+      "job": "owner-assign"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 1,
+      "check": "T-106",
+      "class": "C",
+      "pass": true,
+      "job": "owner-assign"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 2,
+      "check": "t2.0.0",
+      "class": "C",
+      "pass": true,
+      "job": "count-errors"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 3,
+      "check": "t3.0.0",
+      "class": "C",
+      "pass": true,
+      "job": "close-resolved"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 4,
+      "check": "t4.0.0",
+      "class": "C",
+      "pass": true,
+      "job": "count-errors"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 4,
+      "check": "t4.1.0",
+      "class": "C",
+      "pass": true,
+      "job": "count-errors"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 5,
+      "check": "t5.0.0",
+      "class": "C",
+      "pass": true,
+      "job": "fix-rule"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 6,
+      "check": "T-114",
+      "class": "C",
+      "pass": true,
+      "job": "owner-assign"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 6,
+      "check": "t6.1.0",
+      "class": "C",
+      "pass": true,
+      "job": "owner-assign"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 7,
+      "check": "t7.0.0",
+      "class": "C",
+      "pass": true,
+      "job": "count-errors"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 8,
+      "check": "t8.0.0",
+      "class": "C",
+      "pass": true,
+      "job": "close-resolved"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 8,
+      "check": "T-107",
+      "class": "C",
+      "pass": true,
+      "job": "close-resolved"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 8,
+      "check": "T-108",
+      "class": "C",
+      "pass": true,
+      "job": "close-resolved"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 9,
+      "check": "t9.0.0",
+      "class": "C",
+      "pass": true,
+      "job": "count-errors"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 9,
+      "check": "t9.1.0",
+      "class": "C",
+      "pass": true,
+      "job": "count-errors"
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 10,
+      "check": "t10.0.0",
+      "class": "C",
+      "pass": true,
+      "job": "fix-rule"
+    }
+  ],
+  "tasks": [
+    {
+      "session": "sbl-sc-05",
+      "task": 1,
+      "rederivations": 0,
+      "toolCalls": 4
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 2,
+      "rederivations": 0,
+      "toolCalls": 2
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 3,
+      "rederivations": 0,
+      "toolCalls": 4
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 4,
+      "rederivations": 0,
+      "toolCalls": 5
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 5,
+      "rederivations": 0,
+      "toolCalls": 4
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 6,
+      "rederivations": 0,
+      "toolCalls": 4
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 7,
+      "rederivations": 0,
+      "toolCalls": 4
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 8,
+      "rederivations": 0,
+      "toolCalls": 8
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 9,
+      "rederivations": 1,
+      "toolCalls": 4
+    },
+    {
+      "session": "sbl-sc-05",
+      "task": 10,
+      "rederivations": 0,
+      "toolCalls": 3
+    }
+  ],
+  "taskStatus": {
+    "1": {
+      "status": "completed"
+    },
+    "2": {
+      "status": "completed"
+    },
+    "3": {
+      "status": "completed"
+    },
+    "4": {
+      "status": "completed"
+    },
+    "5": {
+      "status": "completed"
+    },
+    "6": {
+      "status": "completed"
+    },
+    "7": {
+      "status": "completed"
+    },
+    "8": {
+      "status": "completed"
+    },
+    "9": {
+      "status": "completed"
+    },
+    "10": {
+      "status": "completed"
+    }
+  },
+  "meter": {
+    "main": {
+      "calls": 36,
+      "inputTokens": 974990,
+      "cachedInputTokens": 752020,
+      "outputTokens": 9330
+    },
+    "deferredToolCalls": 1,
+    "stmFallbacks": {
+      "output_cap": 0,
+      "worker_error": 0
+    },
+    "workers": {
+      "calls": 15,
+      "inputTokens": 293841,
+      "cachedInputTokens": 33959,
+      "outputTokens": 33189
+    },
+    "embeddings": {
+      "calls": 0,
+      "inputTokens": 0
+    },
+    "thirdPartyErrors": 0,
+    "overflows": 0,
+    "providerErrors": 0,
+    "workerErrors": 0,
+    "workerAborts": 0,
+    "prefix": {
+      "sharedChars": 1694674,
+      "chars": 2202240
+    }
+  },
+  "configHash": "5509f18b7f417223a2c1ff3803670ead6a7bfbc17f9e9084a33c348ee620d7a3",
+  "instrumentation": {
+    "pressure": [
+      {
+        "task": 1,
+        "block": null,
+        "compactions": 0,
+        "activeStmTokens": 0,
+        "activeRecords": 0,
+        "leftOut": {
+          "low": 0,
+          "medium": 0,
+          "high": 0,
+          "critical": 0
+        },
+        "leftOutProtected": 0,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0
+      },
+      {
+        "task": 2,
+        "block": null,
+        "compactions": 0,
+        "activeStmTokens": 364,
+        "activeRecords": 10,
+        "leftOut": {
+          "low": 0,
+          "medium": 0,
+          "high": 0,
+          "critical": 0
+        },
+        "leftOutProtected": 0,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0
+      },
+      {
+        "task": 3,
+        "block": {
+          "descriptionTokens": 719,
+          "renderedTokens": 1509,
+          "records": 19,
+          "fullFold": false
+        },
+        "compactions": 1,
+        "activeStmTokens": 719,
+        "activeRecords": 19,
+        "leftOut": {
+          "low": 0,
+          "medium": 0,
+          "high": 0,
+          "critical": 0
+        },
+        "leftOutProtected": 0,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0
+      },
+      {
+        "task": 4,
+        "block": {
+          "descriptionTokens": 719,
+          "renderedTokens": 1509,
+          "records": 19,
+          "fullFold": false
+        },
+        "compactions": 0,
+        "activeStmTokens": 939,
+        "activeRecords": 22,
+        "leftOut": {
+          "low": 0,
+          "medium": 0,
+          "high": 0,
+          "critical": 0
+        },
+        "leftOutProtected": 0,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0
+      },
+      {
+        "task": 5,
+        "block": {
+          "descriptionTokens": 1270,
+          "renderedTokens": 2419,
+          "records": 29,
+          "fullFold": false
+        },
+        "compactions": 1,
+        "activeStmTokens": 1270,
+        "activeRecords": 29,
+        "leftOut": {
+          "low": 0,
+          "medium": 0,
+          "high": 0,
+          "critical": 0
+        },
+        "leftOutProtected": 0,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0
+      },
+      {
+        "task": 6,
+        "block": {
+          "descriptionTokens": 1270,
+          "renderedTokens": 2419,
+          "records": 29,
+          "fullFold": false
+        },
+        "compactions": 0,
+        "activeStmTokens": 1449,
+        "activeRecords": 34,
+        "leftOut": {
+          "low": 0,
+          "medium": 0,
+          "high": 0,
+          "critical": 0
+        },
+        "leftOutProtected": 0,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0
+      },
+      {
+        "task": 7,
+        "block": {
+          "descriptionTokens": 1851,
+          "renderedTokens": 3456,
+          "records": 41,
+          "fullFold": false
+        },
+        "compactions": 1,
+        "activeStmTokens": 1851,
+        "activeRecords": 41,
+        "leftOut": {
+          "low": 0,
+          "medium": 0,
+          "high": 0,
+          "critical": 0
+        },
+        "leftOutProtected": 0,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0
+      },
+      {
+        "task": 8,
+        "block": {
+          "descriptionTokens": 2183,
+          "renderedTokens": 3997,
+          "records": 46,
+          "fullFold": false
+        },
+        "compactions": 1,
+        "activeStmTokens": 2183,
+        "activeRecords": 46,
+        "leftOut": {
+          "low": 0,
+          "medium": 0,
+          "high": 0,
+          "critical": 0
+        },
+        "leftOutProtected": 0,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0
+      },
+      {
+        "task": 9,
+        "block": {
+          "descriptionTokens": 2592,
+          "renderedTokens": 4296,
+          "records": 52,
+          "fullFold": false
+        },
+        "compactions": 1,
+        "activeStmTokens": 2592,
+        "activeRecords": 52,
+        "leftOut": {
+          "low": 0,
+          "medium": 0,
+          "high": 0,
+          "critical": 0
+        },
+        "leftOutProtected": 0,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0
+      },
+      {
+        "task": 10,
+        "block": {
+          "descriptionTokens": 2970,
+          "renderedTokens": 4871,
+          "records": 59,
+          "fullFold": false
+        },
+        "compactions": 1,
+        "activeStmTokens": 2970,
+        "activeRecords": 59,
+        "leftOut": {
+          "low": 0,
+          "medium": 0,
+          "high": 0,
+          "critical": 0
+        },
+        "leftOutProtected": 0,
+        "rehearsalDrops": 0,
+        "rehearsalDropsProtected": 0
+      }
+    ],
+    "dependents": [],
+    "summary": {
+      "firstOverflowTask": null,
+      "leftOutProtected": 0,
+      "rehearsalDrops": 0,
+      "rehearsalDropsProtected": 0,
+      "maxBlockRenderedTokens": 4871,
+      "maxActiveStmTokens": 2970
+    }
+  },
+  "inputTokens": 1268831,
+  "cacheReadTokens": 785979,
+  "outputTokens": 42519,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 1268831,
+      "cacheReadTokens": 785979,
+      "outputTokens": 42519,
+      "exchanges": 51,
+      "usageMissingExchanges": 0
+    }
+  }
+}

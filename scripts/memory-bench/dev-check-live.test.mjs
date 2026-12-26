@@ -4,10 +4,10 @@
  * ledger never meet a real run's.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { ADEV_MODELS } from "./dev-check.mjs";
+import { ADEV_JUDGE_CALLS, ADEV_MODELS } from "./dev-check.mjs";
 import { openCashLedger } from "./dev-check-cash.mjs";
 
 const REPO = resolve(import.meta.dir, "../..");
@@ -17,9 +17,12 @@ let dir;
 /** One campaign over the named smoke jobs, from a script of its own, as the coordinator would start it. */
 const RUNNER = `
 import { runCampaign } from ${JSON.stringify(join(import.meta.dir, "campaign.mjs"))};
-import { adevSpec, buildAdevManifest } from ${JSON.stringify(join(import.meta.dir, "dev-check.mjs"))};
+import { writeFileSync } from "node:fs";
+import { adevSpec, buildAdevManifest, finishedJob, finishedJobs } from ${JSON.stringify(join(import.meta.dir, "dev-check.mjs"))};
 const [out, names, edit] = process.argv.slice(2);
-const change = JSON.parse(edit ?? "{}");
+const { journal = "journal", ...change } = JSON.parse(edit ?? "{}");
+let built;
+let finished = [];
 const spec = adevSpec({ phase: "smoke", ledgerPath: out + "/cash.sqlite" });
 await runCampaign("gateADev", { parallelArms: 3, spec: {
   ...spec,
@@ -32,14 +35,36 @@ await runCampaign("gateADev", { parallelArms: 3, spec: {
     const jobs = manifest.jobs
       .filter((job) => wanted.includes(job.block + "/" + job.arm))
       .map((job) => ({ ...job, concurrency: job.concurrency && 1, ...change[job.arm], id: out.split("/").at(-1) + "." + job.id }));
-    return { ...manifest, jobs, results: [], journalPath: out + "/journal.json", summaryPath: out + "/summary.json" };
+    built = { ...manifest, jobs, results: [], journalPath: out + "/" + journal + ".json", summaryPath: out + "/summary.json" };
+    return built;
   },
   childEnv: (job) => {
     const env = spec.childEnv(job);
     return { ...env, BUN_OPTIONS: ${JSON.stringify(`--preload=${MOCK} `)} + env.BUN_OPTIONS };
   },
-  write: async () => {},
+  finishedJob: (job) => finishedJob(finished, job, built),
+  write: async () => {
+    finished = await finishedJobs(out + "/execution.json");
+    writeFileSync(out + "/execution.json", JSON.stringify({ ...built, finished }));
+  },
 } });
+`;
+/** The claim audit alone, through the real judges' path: panel, diagnostic budget, wire proxy, cash guard, stream parser. */
+const AUDIT = `
+import { createClaimPanel, judgeClaims, openClaimJudges } from ${JSON.stringify(join(import.meta.dir, "ontology-audit.mjs"))};
+import { judgeBreaker } from ${JSON.stringify(join(import.meta.dir, "work-outcome/live.mjs"))};
+const [out, budget] = process.argv.slice(2);
+const calls = Number(budget);
+const panel = await openClaimJudges({ refs: ${JSON.stringify(ADEV_MODELS.judges)}, calls, root: out + "/wire", quota: {}, limits: { inputTokens: calls * 900_000 } });
+const breaker = judgeBreaker(panel.judges);
+const claims = Array.from({ length: 28 }, (_, i) => ({ id: "c" + i, text: "claim " + i, notes: ["note"], cites: ["n"] }));
+const rows = await judgeClaims(claims, { panel: createClaimPanel({ judges: breaker.judges }), retries: 2 });
+await panel.account();
+let stopped = null;
+try { breaker.check(); } catch (error) { stopped = error.name; }
+console.log(JSON.stringify({ judged: rows.filter((row) => row.judged).length, attempts: panel.usage().wireAttempts, failures: breaker.failures(), stopped }));
+await panel.close();
+process.exit(0);
 `;
 async function campaign(name, jobs, { edit = {}, limit } = {}) {
   const out = join(dir, "out", name);
@@ -78,7 +103,7 @@ async function campaign(name, jobs, { edit = {}, limit } = {}) {
     calls,
     state,
     stores,
-    journal: read(join(out, "journal.json")),
+    journal: read(join(out, `${edit.journal ?? "journal"}.json`)),
     results: read(join(out, "summary.json")).results,
     reports: readdirSync(join(out, "runs"))
       .filter((file) => file.endsWith(".json"))
@@ -93,6 +118,7 @@ beforeAll(() => {
   for (const name of ["scripts", "packages", "src", "docs", "node_modules", "package.json", "tsconfig.json"])
     symlinkSync(join(REPO, name), join(dir, name));
   writeFileSync(join(dir, "runner.mjs"), RUNNER);
+  writeFileSync(join(dir, "audit.mjs"), AUDIT);
   writeFileSync(join(dir, "live.env"), "ANTHROPIC_API_KEY=mock-value-0a1b2c3d4e\nBEDROCK_API_KEY=mock-value-5f6a7b8c9d\n");
 });
 // The links are removed as links: nothing outside the folder is touched.
@@ -140,6 +166,56 @@ describe("a campaign in front of mock model hosts", () => {
       expect(total(again.calls, "usd")).toBeCloseTo((total(again.calls, "input") * 0.1 + total(again.calls, "output") * 0.5) / 1e6, 9);
       const third = await campaign("resume", ["work-outcome/P"]);
       expect([third.results.at(-1).reused, total(third.calls, "calls")]).toEqual([true, total(again.calls, "calls")]);
+    },
+    TIMEOUT,
+  );
+  test(
+    "a_new_manifest_reruns_only_what_the_last_one_did_not_finish",
+    async () => {
+      const jobs = ["work-outcome/P", "work-outcome/agent"];
+      const first = await campaign("rebind", jobs, { edit: { journal: "one", agent: { capUsd: 0.001 } } });
+      expect(first.results.map((row) => row.status).sort()).toEqual(["completed", "unsupported"]);
+      const paid = (run, arm) => total(run.calls, "calls", (row) => row.job === id("rebind", "work-outcome", arm));
+      const second = await campaign("rebind", jobs, { edit: { journal: "two" } });
+      const row = (arm) => second.results.find((item) => item.id === id("rebind", "work-outcome", arm));
+      expect(row("P")).toMatchObject({ status: "completed", reused: true, charged: 0 });
+      expect(row("agent")).toMatchObject({ status: "completed" });
+      expect([row("agent").reused, paid(second, "P")]).toEqual([undefined, paid(first, "P")]);
+      const third = await campaign("rebind", jobs, { edit: { journal: "three" } });
+      expect(third.results.map((item) => item.reused)).toEqual([true, true]);
+      expect(total(third.calls, "calls")).toBe(total(second.calls, "calls"));
+    },
+    TIMEOUT,
+  );
+  test(
+    "a_claim_audit_fits_its_judge_budget_and_an_overrun_is_named",
+    async () => {
+      // The smoke's failure: 28 claims, two judges, and a budget of 10 calls (30 wire attempts for the 56 it needed).
+      const run = async (calls) => {
+        const out = join(dir, "out", `audit-${calls}`);
+        mkdirSync(out, { recursive: true });
+        const child = Bun.spawn(["timeout", "100s", "bun", join(dir, "audit.mjs"), out, String(calls)], {
+          cwd: dir,
+          env: {
+            ...process.env,
+            PRISM_LIVE_ENV_FILE: join(dir, "live.env"),
+            PRISM_ADEV_CASH: join(out, "cash.sqlite"),
+            PRISM_ADEV_JOB: "audit",
+            PRISM_ADEV_PHASE: "smoke",
+            BUN_OPTIONS: `--preload=${MOCK} --preload=${join(import.meta.dir, "dev-check-cash.mjs")}`,
+          },
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        const [text, errors] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
+        await child.exited;
+        expect(existsSync(join(out, "cash.sqlite"))).toBe(true);
+        return JSON.parse(text.trim().split("\n").at(-1) || JSON.stringify({ errors }));
+      };
+      const short = await run(10);
+      expect(short).toMatchObject({ attempts: 30, stopped: "JudgeBudgetSpent" });
+      expect(Object.values(short.failures).flatMap(Object.keys)).toEqual(expect.arrayContaining(["judge_budget"]));
+      expect(await run(ADEV_JUDGE_CALLS)).toEqual({ judged: 28, attempts: 56, failures: {}, stopped: null });
     },
     TIMEOUT,
   );

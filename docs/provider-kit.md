@@ -497,7 +497,7 @@ Prism decision models (such as `@arnilo/prism-ai/typesafe` and `@arnilo/prism-ai
 | Any other 4xx (409 included) | `permanent` | no, unless the host lists the status in `createDefaultRetryPolicy({ transientCodes })` |
 | No status, network `code` (`ECONNRESET`, `ECONNREFUSED`, `ECONNABORTED`, `ETIMEDOUT`, `EAI_AGAIN`, `ENETUNREACH`, `ENOTFOUND`, `EPIPE`, `UND_ERR_CONNECT_TIMEOUT`, on the error or its `cause`) | `transient` | yes |
 | No status, stream wire `code` `rate_limit_error` (Anthropic) or `rate_limit_exceeded` (Responses) | `rate_limited` | yes |
-| No status, stream wire `code` `overloaded_error` / `api_error` (Anthropic) or `server_error` (Responses) | `transient` | yes |
+| No status, stream wire `code` `overloaded_error` / `api_error` (Anthropic) or `server_error` / `server_is_overloaded` (Responses) | `transient` | yes |
 | No status, a quota code or phrase as for 429 | `quota` | no |
 | Anything else | `unknown` (an Anthropic `error` event of another type is `permanent`) | no |
 

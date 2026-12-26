@@ -1,0 +1,131 @@
+{
+  "kind": "219-ama-bench-job",
+  "plan": "223",
+  "task": "1",
+  "gate": "A-dev",
+  "jobId": "223-adevs.ama-bench.P",
+  "attemptId": "223-adevs.ama-bench.P@1",
+  "arm": "P",
+  "models": {
+    "answer": "anthropic/claude-haiku-5-5",
+    "worker": "anthropic/claude-haiku-5-5"
+  },
+  "partition": "dev",
+  "maxInputTokens": 40000000,
+  "usageSource": "wire-proxy",
+  "productHash": "57069ba8895b4cfefacc35c0274c5ea203f293fe83f582c763043dd8445a3157",
+  "protocol": "e2a58958b6bf1a948e6177c4f2ff3095631075a0a1ac6c2414c496cbf7fd4bf9",
+  "status": "failed",
+  "failure": {
+    "name": "AmaBenchEpisodeFaults",
+    "message": "1 episodes failed",
+    "episodes": [
+      {
+        "episode_id": "41",
+        "name": "AmaBenchRunFault",
+        "message": "episode 41 judge openai-codex/gpt-6.1-terra: run failed (server_is_overloaded)"
+      }
+    ]
+  },
+  "episodes": [],
+  "summary": {
+    "accuracy": null,
+    "byType": {
+      "A": {
+        "n": 0,
+        "accuracy": null
+      },
+      "B": {
+        "n": 0,
+        "accuracy": null
+      },
+      "C": {
+        "n": 0,
+        "accuracy": null
+      },
+      "D": {
+        "n": 0,
+        "accuracy": null
+      }
+    },
+    "byDomain": {},
+    "judgeAgreement": null,
+    "judgeDisagreements": 0,
+    "diagnoses": {
+      "retrieval": 0,
+      "answer": 0,
+      "judge-split": 0
+    },
+    "questions": 0,
+    "episodes": 0,
+    "mechanisms": {
+      "ingest": {
+        "requests": 0,
+        "memoryBlockRequests": 0,
+        "triggerBlocks": 0,
+        "triggerFires": 0,
+        "raised": 0,
+        "cautionBlocks": 0,
+        "proceduresDelivered": 0,
+        "primedItems": 0,
+        "rulesItems": 0,
+        "probationItems": 0,
+        "tailItems": 0,
+        "userNoteItems": 0,
+        "memoryToolCalls": 0,
+        "recallCalls": 0,
+        "lessonWrites": 0,
+        "asks": 0,
+        "captureAsks": 0,
+        "stmObservations": 0,
+        "stmErrors": 0,
+        "rehearsalPasses": 0,
+        "rehearsalWrites": {}
+      },
+      "answer": {
+        "requests": 0,
+        "memoryBlockRequests": 0,
+        "triggerBlocks": 0,
+        "triggerFires": 0,
+        "raised": 0,
+        "cautionBlocks": 0,
+        "proceduresDelivered": 0,
+        "primedItems": 0,
+        "rulesItems": 0,
+        "probationItems": 0,
+        "tailItems": 0,
+        "userNoteItems": 0,
+        "memoryToolCalls": 0,
+        "recallCalls": 0,
+        "lessonWrites": 0,
+        "asks": 0,
+        "captureAsks": 0,
+        "stmObservations": 0,
+        "stmErrors": 0,
+        "rehearsalPasses": 0,
+        "rehearsalWrites": {}
+      }
+    }
+  },
+  "inputTokens": 430678,
+  "cacheReadTokens": 175711,
+  "outputTokens": 10002,
+  "usageComplete": false,
+  "usageMissingExchanges": 1,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 423516,
+      "cacheReadTokens": 175711,
+      "outputTokens": 7014,
+      "exchanges": 25,
+      "usageMissingExchanges": 0
+    },
+    "judges": {
+      "inputTokens": 7162,
+      "cacheReadTokens": 0,
+      "outputTokens": 2988,
+      "exchanges": 15,
+      "usageMissingExchanges": 1
+    }
+  }
+}

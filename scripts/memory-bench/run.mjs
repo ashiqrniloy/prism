@@ -664,6 +664,8 @@ export function isRetryableJudgeFailure(error) {
   const message = String(error?.message ?? "");
   const detail = `${message}\n${causeChainText(error)}`;
   if (terminalRetryCause(error) || isQuotaText(detail)) return false;
+  // What the product itself calls transient (Anthropic `api_error`, OpenAI `server_error` inside a stream), plan 223 Task 1.
+  if (["transient", "rate_limited"].includes(error?.cause?.failureClass)) return true;
   // Free-tier gateways enforce hourly request quotas; a retry after their reset is progress, not a
   // new arm, so honor it instead of burning the job's attempts on a 1-second backoff. Also retry
   // transient 429 / ZeroScoreRateLimited bursts (plan 222 Task 6, H5).

@@ -1,0 +1,56 @@
+{
+  "productHash": "57069ba8895b4cfefacc35c0274c5ea203f293fe83f582c763043dd8445a3157",
+  "protocol": "db4083275ec8910389c5ff960b59984d75205f570d74fe9ca6e16bf9097a2fb7",
+  "kind": "223-adev-job",
+  "plan": "223",
+  "task": "1",
+  "jobId": "223-adevs.work-outcome.agent-sleep",
+  "attemptId": "223-adevs.work-outcome.agent-sleep@1",
+  "arm": "agent-sleep",
+  "models": {
+    "answer": "anthropic/claude-haiku-5-5",
+    "simulator": "anthropic/claude-haiku-5-5",
+    "worker": "anthropic/claude-haiku-5-5"
+  },
+  "worker": "anthropic/claude-haiku-5-5",
+  "partition": "dev",
+  "maxInputTokens": 60000000,
+  "usageSource": "wire-proxy",
+  "status": "failed",
+  "inputTokens": 1081629,
+  "cacheReadTokens": 548137,
+  "outputTokens": 151943,
+  "usageComplete": true,
+  "usageMissingExchanges": 0,
+  "byRoute": {
+    "answer": {
+      "inputTokens": 1006767,
+      "cacheReadTokens": 546522,
+      "outputTokens": 102218,
+      "exchanges": 134,
+      "usageMissingExchanges": 0
+    },
+    "simulator": {
+      "inputTokens": 58893,
+      "cacheReadTokens": 1615,
+      "outputTokens": 23753,
+      "exchanges": 59,
+      "usageMissingExchanges": 0
+    },
+    "judges": {
+      "inputTokens": 15969,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "outputTokens": 25972,
+      "accountedInputTokens": 15969,
+      "accountedOutputTokens": 25972,
+      "usageMissingExchanges": 0,
+      "usageComplete": true,
+      "wireAttempts": 30
+    }
+  },
+  "failure": {
+    "name": "JudgeRouteDown",
+    "message": "judge bedrock/global.amazon.ergo-1.0 failed 6 calls in a row; the job stops before the other judges are paid for nothing"
+  }
+}

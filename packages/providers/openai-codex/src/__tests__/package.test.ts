@@ -283,6 +283,48 @@ describe("@arnilo/prism-ai/openai-codex package", () => {
     assert.ok(usage.message.includes(USAGE_LIMIT_NOTE));
   });
 
+  it("codex_overload_inside_a_200_stream_is_retried", async () => {
+    // A-dev smoke (plan 223): the route answered 200 and its stream said it was overloaded, before any output.
+    const error = { code: "server_is_overloaded", message: "Our servers are currently overloaded. Please try again later." };
+    const frames = [
+      { type: "error", error, sequence_number: 1 },
+      { type: "response.failed", response: { id: "resp_t", status: "failed", error }, sequence_number: 1 },
+    ];
+    const secret = credentialRecordToSecret({
+      v: 1,
+      clientId: "oaiapp_ctx_fixture",
+      hostId: "urn:uuid:11111111-2222-3333-4444-555555555555",
+      access: KEY,
+      refresh: "fixture-refresh-never-sent",
+      expires: Date.now() + 3_600_000,
+      scope: OPENAI_CODEX_SCOPE,
+    });
+    for (const frame of frames) {
+      let requests = 0;
+      const agent = await createAgent(
+        agentConfig({
+          slots: { credentials: memorySlot([[CREDENTIAL, secret]]).resolver },
+          retry: { baseDelayMs: 1, maxDelayMs: 1 },
+          packages: [
+            openaiCodex({
+              credential: CREDENTIAL,
+              appName: "Prism Tests",
+              models: openAICodexModels,
+              fetch: async () => {
+                requests += 1;
+                return requests === 1 ? sse([frame]) : completed("ok");
+              },
+            }),
+          ],
+        }),
+      );
+      const result = await (await agent.session()).run("hi");
+      await agent.dispose();
+      assert.equal(result.status, "completed", `${frame.type}: ${JSON.stringify(result.error)}`);
+      assert.equal(requests, 2, frame.type);
+    }
+  });
+
   it("openai_codex_overflow_body_classifies_context_overflow", async () => {
     const provider = createOpenAICodexProvider({
       apiKey: async () => KEY,

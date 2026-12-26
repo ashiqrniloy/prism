@@ -1,17 +1,17 @@
-import assert from "node:assert/strict";
 import { describe, it } from "bun:test";
-import { anthropicMessagesEvents, parseRetryAfterMs, providerPackage } from "../provider-kit/index.js";
+import assert from "node:assert/strict";
 import {
   createAgent,
   createDefaultRetryPolicy,
-  isTransientErrorInfo,
   type ErrorInfo,
+  isTransientErrorInfo,
   type ModelProvider,
   type ProviderEvent,
 } from "../index.js";
-import { errorToErrorInfo } from "../redaction.js";
-import { mergeRetry } from "../models/retry.js";
 import { providerDone, providerTextDelta } from "../models/events.js";
+import { mergeRetry } from "../models/retry.js";
+import { anthropicMessagesEvents, parseRetryAfterMs, providerPackage } from "../provider-kit/index.js";
+import { errorToErrorInfo } from "../redaction.js";
 import { failedRun } from "./run-result-helpers.js";
 
 /** A provider that fails `failures` times with `error`, then answers "ok". */
@@ -185,6 +185,7 @@ describe("retry defaults (plan 227 Task 2)", () => {
     const { classifyProviderFailure } = await import("../provider-kit/transport.js");
     assert.equal(classifyProviderFailure(Object.assign(new Error("x"), { code: "rate_limit_exceeded" })), "rate_limited");
     assert.equal(classifyProviderFailure(Object.assign(new Error("x"), { code: "server_error" })), "transient");
+    assert.equal(classifyProviderFailure(Object.assign(new Error("x"), { code: "server_is_overloaded" })), "transient");
     assert.equal(classifyProviderFailure(Object.assign(new Error("x"), { code: "ENOTFOUND" })), "transient");
     assert.equal(classifyProviderFailure(Object.assign(new Error("x"), { code: "EPIPE" })), "transient");
   });

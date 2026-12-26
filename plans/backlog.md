@@ -4193,3 +4193,10 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/278-Release-0.17.0.md (plan 278 Task 9.1)
 - What: `climb` puts the object in `active` before `shapePreserving` checks `active` (`packages/extensions/governance/src/field-policy.ts`), so a policy that redacts a whole object is always refused as "cyclic".
 - Why: It fails closed, but the documented shape-preserving redaction of objects cannot work.
+
+## Keep a steered message out of an open tool round
+- Section: Further Actions
+- Priority: P1
+- Source: plans/223-Phase-11-Part-O24-Memory-System-Combined-Check-Held-Out-Acceptance-Defaults-Claims-Graduation-And-Skills.md
+- What: a user message steered while a tool call waits for approval is stored between the call and its result, so the resumed request is out of order.
+- Why: a provider may refuse it, and a later compaction can leave an orphan result that fails every later run of the session. Older than this plan; found 2026-12-26.

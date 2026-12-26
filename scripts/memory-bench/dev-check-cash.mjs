@@ -235,6 +235,37 @@ const refusal = (why) =>
     headers: { "content-type": "application/json" },
   });
 
+const ERROR_TEXT_CHARS = 300;
+/** A run of this many characters that the message shares with the request is request text (a prompt, a tool result). */
+const REQUEST_RUN = 24;
+const SECRET = /(sk-[A-Za-z0-9_-]{8,}|eyJ[A-Za-z0-9_.-]{20,}|(?:bearer|api[-_ ]?key)\s*[:=]?\s+\S{8,}|[A-Za-z0-9+/=_-]{40,})/gi;
+
+/**
+ * What a provider said when it refused a call: the error's type and message, at most 300 characters, without key-shaped
+ * text and without anything it quotes from the request. The smoke's one 400 left a status and nothing to read.
+ */
+export function providerErrorNote(status, replyText, requestText = "") {
+  let error;
+  try {
+    const parsed = JSON.parse(replyText);
+    error = (Array.isArray(parsed) ? parsed[0] : parsed)?.error ?? parsed;
+  } catch {}
+  const type = [error?.type, error?.code, error?.status, error?.__type].find((value) => typeof value === "string") ?? null;
+  const said = [error?.message, error?.Message, error].find((value) => typeof value === "string") ?? (error ? "" : replyText);
+  // Bounded before the scan: the tail past it is never kept.
+  const text = said.slice(0, 4 * ERROR_TEXT_CHARS).replace(SECRET, "[redacted]");
+  let message = "";
+  for (let at = 0; at < text.length && message.length < ERROR_TEXT_CHARS; ) {
+    let end = at + REQUEST_RUN;
+    if (end <= text.length && requestText.includes(text.slice(at, end))) {
+      while (end < text.length && requestText.includes(text.slice(at, end + 1))) end += 1;
+      message += "[request text]";
+      at = end;
+    } else message += text[at++];
+  }
+  return { status, errorType: type?.replace(SECRET, "[redacted]").slice(0, 80) ?? null, message: message.slice(0, ERROR_TEXT_CHARS) };
+}
+
 /** `fetch` behind the ledger. `note(row)` receives one counts-only row per call, for the job's own journal. */
 export function guardedFetch(inner, { ledger, phase, job, attempt, campaign = null, note = () => {} }) {
   return async (input, init) => {
@@ -279,6 +310,13 @@ export function guardedFetch(inner, { ledger, phase, job, attempt, campaign = nu
     // A provider bills no failed request.
     if (!response.ok || !response.body) {
       settle({ usd: response.ok ? null : 0, http: response.status });
+      if (response.status >= 400)
+        void response
+          .clone()
+          .text()
+          .catch(() => "")
+          .then((text) => note({ type: "error", at, ref, role, ...providerErrorNote(response.status, text, bodyText) }))
+          .catch(() => {});
       return response;
     }
     const [out, mine] = response.body.tee();

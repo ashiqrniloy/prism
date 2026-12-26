@@ -1609,6 +1609,20 @@ export async function runCampaign(mode = "task6", { parallelArms = 1, screen = f
         });
         return;
       }
+      // Plan 223 Task 1: a job this phase finished under an earlier manifest (a harness-only commit) is not paid again.
+      const earlier = await spec.finishedJob?.(job);
+      if (earlier) {
+        pushResult({
+          id: job.id,
+          attemptId: earlier.attemptId,
+          status: "completed",
+          reused: true,
+          source: earlier.output,
+          charged: 0,
+          chargedInPriorCampaign: true,
+        });
+        return;
+      }
       if (mode !== "task6" && latest?.status === "token-ceiling") {
         pushResult({ id: job.id, attemptId: latest.attemptId, status: "token-ceiling", reused: true });
         return;

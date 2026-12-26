@@ -5,12 +5,15 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   ADEV_EVIDENCE,
+  ADEV_JUDGE_CALLS,
   ADEV_LEDGER,
   ADEV_LONG_SESSIONS,
   ADEV_MODELS,
   ADEV_OWNER_GATE,
   ADEV_PROBES,
+  adevDependencyHash,
   adevHealth,
+  adevJobHash,
   adevJobs,
   adevManifestHash,
   adevManifestPath,
@@ -21,9 +24,12 @@ import {
   assertAdevTree,
   bindAdevGate,
   buildAdevManifest,
+  finishedJob,
+  finishedJobs,
   jobWarnings,
   judgesAnswered,
   movedSincePin,
+  smokeMissing,
 } from "./dev-check.mjs";
 import {
   ADEV_CASH_CAP_USD,
@@ -33,11 +39,19 @@ import {
   guardedFetch,
   jobJournalPath,
   openCashLedger,
+  providerErrorNote,
   replyFlags,
   reserveUsd,
 } from "./dev-check-cash.mjs";
 import { adevAmaConfig, parseAdevJobArgs } from "./dev-check-jobs.mjs";
-import { auditsClaims, JudgeRouteDown, judgeBreaker, workOutcomeOutputTokens } from "./work-outcome/live.mjs";
+import {
+  auditsClaims,
+  JudgeBudgetSpent,
+  JudgeRouteDown,
+  judgeBreaker,
+  judgeVerdictCache,
+  workOutcomeOutputTokens,
+} from "./work-outcome/live.mjs";
 import { ADEV_WORK_ARMS, m3SystemConfig } from "./work-outcome/memory-arms.mjs";
 
 const HAIKU = ADEV_MODELS.answer;
@@ -211,6 +225,26 @@ describe("the guard in front of fetch", () => {
     await Bun.sleep(20);
     ledger.close();
   });
+  test("a_refused_call_keeps_the_providers_words_and_none_of_the_request", async () => {
+    const ledger = openCashLedger(ledgerPath());
+    const notes = [];
+    const prompt = "the private words of a persona that no log may hold";
+    const said = `messages.3: refused near ${prompt} (key sk-ant-abcdefgh12345678)`;
+    const body = JSON.stringify({ model: "claude-haiku-5-5", max_tokens: 100, messages: [{ role: "user", content: prompt }] });
+    const inner = () =>
+      Promise.resolve(Response.json({ type: "error", error: { type: "invalid_request_error", message: said } }, { status: 400 }));
+    const response = await guard(inner, ledger, notes)(url, { ...init, body });
+    expect((await response.json()).error.message).toBe(said);
+    await Bun.sleep(20);
+    expect(notes.find((row) => row.type === "error")).toMatchObject({
+      status: 400,
+      errorType: "invalid_request_error",
+      message: "messages.3: refused near [request text] (key [redacted])",
+    });
+    expect(JSON.stringify(notes)).not.toMatch(/private words|abcdefgh/);
+    expect(providerErrorNote(529, "x ".repeat(5000))).toMatchObject({ errorType: null, message: expect.stringMatching(/^.{300}$/) });
+    ledger.close();
+  });
   test("sends_nothing_past_the_cap_or_to_a_route_without_a_price", async () => {
     let sent = 0;
     const inner = () => {
@@ -308,6 +342,51 @@ describe("the registered design", () => {
     await expect(judges[1].generate()).rejects.toThrow(/dead/);
     expect(paid).toBe(1);
   });
+  const failing = (message, cause) => () => Promise.reject(new Error(message, cause && { cause: new Error(cause) }));
+  test("an_unreadable_verdict_is_not_a_dead_route", async () => {
+    const script = ["json", "json", "MemoryBenchJudgeError:503", "json", "MemoryBenchJudgeError:503", "MemoryBenchJudgeError:503"];
+    const say = (text) => (text === "json" ? "MemoryBenchJudgeError: invalid claim-support verdict JSON" : text);
+    const { judges, check, failures } = judgeBreaker([{ ref: "ergo", generate: () => failing(say(script.shift()))() }], {
+      limit: 2,
+      unreadable: 9,
+    });
+    for (let i = 0; i < 5; i++) await judges[0].generate().catch(() => {});
+    expect(check).not.toThrow();
+    await judges[0].generate().catch(() => {});
+    expect(check).toThrow("judge ergo failed 2 calls in a row (http_503 x2)");
+    expect(failures()).toEqual({ ergo: { verdict_json: 3, http_503: 3 } });
+    const mute = judgeBreaker([{ ref: "mute", generate: failing(say("json")) }], { limit: 2, unreadable: 3 });
+    for (let i = 0; i < 3; i++) await mute.judges[0].generate().catch(() => {});
+    expect(mute.check).toThrow(/verdict_json x3/);
+  });
+  test("the_audits_own_budget_is_not_blamed_on_a_judge", async () => {
+    const { judges, check } = judgeBreaker([{ ref: "ergo", generate: failing("MemoryBenchJudgeError:failed", "ZeroScoreCeiling") }]);
+    await judges[0].generate().catch(() => {});
+    expect(check).toThrow(JudgeBudgetSpent);
+    // Two judges, 200 claims of each audit; a third of the wire attempts would do.
+    expect(ADEV_JUDGE_CALLS).toBe(800);
+    for (const phase of ["smoke", "gate"])
+      expect(new Set(adevJobs({ phase }).flatMap((job) => job.judgeCalls ?? []))).toEqual(new Set([ADEV_JUDGE_CALLS]));
+  });
+  test("a_verdict_is_paid_once_over_retries_and_restarts", async () => {
+    const path = join(root, "verdicts", "judge-verdicts.jsonl");
+    let paid = 0;
+    const open = async () =>
+      judgeBreaker([{ ref: "ergo", generate: () => Promise.resolve({ label: "supported", needed: [++paid] }) }], {
+        verdicts: await judgeVerdictCache(path),
+      }).judges[0];
+    const options = { instruction: "reply as JSON" };
+    const first = await open();
+    expect(await first.generate("claim one", options)).toEqual({ label: "supported", needed: [1] });
+    await first.generate("claim one", options);
+    writeFileSync(path, `${readFileSync(path, "utf8")}\n{"key":"torn`);
+    await (await open()).generate("claim two", options);
+    const again = await open();
+    expect(await again.generate("claim one", options)).toEqual({ label: "supported", needed: [1] });
+    await again.generate("claim two", options);
+    expect(paid).toBe(2);
+    expect(readFileSync(path, "utf8")).not.toMatch(/claim (one|two)/);
+  });
   test("job_arguments_read_the_development_data_only", () => {
     const argv = ["--block", "long", "--job", "j", "--arm", "STM-only", "--session", "sbl-sc-05", "--output", "x", "--offline"];
     expect(parseAdevJobArgs(argv).arm).toBe("STM-only");
@@ -372,7 +451,7 @@ describe("the owner gate", () => {
   const record = () => JSON.parse(readFileSync(ADEV_OWNER_GATE, "utf8"));
   test("the_manifest_pins_product_criteria_design_partition_and_commit", async () => {
     const manifest = await buildAdevManifest({ tree });
-    for (const key of ["frozenProductHash", "productHash", "criteriaHash", "memoryModelCriteriaHash"])
+    for (const key of ["frozenProductHash", "productHash", "dependencyHash", "criteriaHash", "memoryModelCriteriaHash"])
       expect(manifest[key]).toMatch(/^[a-f0-9]{64}$/);
     expect(Object.keys(manifest.criteriaPins)).toHaveLength(4);
     expect(manifest.design.sha256).toBe("0325f21153d4391adcd456854193bf95875cace7635ead790714306177566a0a");
@@ -404,7 +483,12 @@ describe("the owner gate", () => {
   test("binding_fills_both_hashes_and_keeps_an_earlier_one", async () => {
     const at = join(root, "bind");
     mkdirSync(join(at, ADEV_EVIDENCE), { recursive: true });
-    writeFileSync(join(at, ADEV_OWNER_GATE), JSON.stringify(record()));
+    const unbound = record();
+    for (const phase of ["smoke", "gate"]) {
+      unbound.live[phase].manifestHash = null;
+      delete unbound.live[phase].superseded;
+    }
+    writeFileSync(join(at, ADEV_OWNER_GATE), JSON.stringify(unbound));
     const bind = (commit) =>
       bindAdevGate({ root: at, write: async ({ phase }) => ({ manifest: await buildAdevManifest({ phase, tree: { commit } }) }) });
     const read = () => JSON.parse(readFileSync(join(at, ADEV_OWNER_GATE), "utf8")).live;
@@ -418,6 +502,84 @@ describe("the owner gate", () => {
   });
   test("the_spec_pins_the_frozen_product", async () => {
     await expect(adevSpec({ phase: "gate" }).assertPin({ frozenProductHash: "0" })).rejects.toThrow(/freeze-manifest-unpinned/);
+  });
+});
+
+describe("a new manifest", () => {
+  test("keeps_the_jobs_an_earlier_one_finished_while_product_and_job_stand", async () => {
+    const at = join(root, "finished");
+    const build = { productHash: "one", dependencyHash: "packages" };
+    mkdirSync(at, { recursive: true });
+    const [p, sleep, agent] = adevJobs({ phase: "smoke" });
+    const report = (job, status = "completed") => {
+      const output = join(at, `${job.id}.json`);
+      writeFileSync(output, JSON.stringify({ status, productHash: "one" }));
+      return output;
+    };
+    const journal = (name, rows) => {
+      const attempts = rows.map(([job, status]) => ({ jobId: job.id, attemptId: `${job.id}@${name}`, status, output: report(job) }));
+      writeFileSync(join(at, `${name}.json`), JSON.stringify({ attempts }));
+      return `${name}.json`;
+    };
+    const path = join(at, "execution.json");
+    const save = (extra) =>
+      writeFileSync(path, JSON.stringify({ productHash: "one", dependencyHash: "packages", manifestHash: "m", ...extra }));
+    expect(await finishedJobs(path)).toEqual([]);
+    // Another budget is the same job.
+    save({
+      jobs: [{ ...p, judgeCalls: 10 }, sleep],
+      journalPath: journal("a", [
+        [p, "completed"],
+        [sleep, "failed"],
+      ]),
+    });
+    const first = await finishedJobs(path, { root: at });
+    expect(first.map((row) => row.id)).toEqual([p.id]);
+    expect((await finishedJob(first, p, build)).attemptId).toBe(`${p.id}@a`);
+    expect(await finishedJob(first, sleep, build)).toBeNull();
+    expect(await finishedJob(first, p, { ...build, productHash: "two" })).toBeNull();
+    expect(await finishedJob(first, { ...p, concurrency: 1 }, build)).toBeNull();
+    // The compactor and the provider packages are outside the product hash, and an arm runs on them (plan 223 Task 1).
+    expect(await finishedJob(first, p, { ...build, dependencyHash: "other" })).toBeNull();
+    expect(await finishedJob([{ ...first[0], dependencyHash: undefined }], p, build)).toBeNull();
+    // The list outlives a second commit.
+    save({ jobs: [p, agent], journalPath: journal("b", [[agent, "completed"]]), finished: first });
+    const second = await finishedJobs(path, { root: at });
+    expect(second.map((row) => row.id).sort()).toEqual([p.id, agent.id].sort());
+    report(p, "failed");
+    expect(await finishedJob(second, p, build)).toBeNull();
+    expect(adevJobHash({ ...p, revision: 2 })).not.toBe(adevJobHash(p));
+  });
+  test("runs_again_after_a_change_in_the_compactor_or_a_provider", async () => {
+    const at = join(root, "dependencies");
+    const files = ["packages/extensions/compaction/src/prepare.ts", "packages/providers/anthropic/src/provider.ts"];
+    const write = (path, body) => {
+      mkdirSync(dirname(join(at, path)), { recursive: true });
+      writeFileSync(join(at, path), body);
+    };
+    for (const path of files) write(path, "one");
+    const before = await adevDependencyHash(at);
+    write("packages/providers/anthropic/README.md", "docs");
+    write("packages/providers/anthropic/src/__tests__/provider.test.ts", "test");
+    write("packages/providers/node_modules/x/src/index.js", "dependency");
+    write("packages/extensions/hooks-json/src/index.ts", "another package");
+    expect(await adevDependencyHash(at)).toBe(before);
+    for (const path of files) {
+      write(path, "two");
+      expect(await adevDependencyHash(at)).not.toBe(before);
+      write(path, "one");
+    }
+    expect(await adevDependencyHash(at)).toBe(before);
+  });
+  test("the_gate_needs_a_smoke_on_the_same_packages", () => {
+    const manifest = { productHash: "one", dependencyHash: "packages" };
+    const jobs = adevJobs({ phase: "smoke" });
+    const reports = new Map(jobs.map((job) => [job.id, { status: "completed", productHash: "one" }]));
+    const finished = (dependencyHash) => jobs.map((job) => ({ id: job.id, productHash: "one", dependencyHash }));
+    const needed = jobs.filter((job) => !job.block.startsWith("probe-")).map((job) => job.id);
+    expect(smokeMissing(manifest, { reports, finished: finished("packages") })).toEqual([]);
+    expect(smokeMissing(manifest, { reports, finished: finished("other") })).toEqual(needed);
+    expect(smokeMissing(manifest, { reports: new Map(), finished: finished("packages") })).toEqual(needed);
   });
 });
 
@@ -475,6 +637,8 @@ describe("health", () => {
     expect(read([row({ usd: 4 })])).toContain("over 1.5 times");
     expect(read([row({ empty: 9 })])).toContain("9 of 50 calls");
     expect(read([row()], [store, { type: "guard", reason: "cap" }])).toContain("cash guard refused calls: cap");
+    const error = { type: "error", ref: HAIKU, status: 400, errorType: "invalid_request_error", message: "why" };
+    expect(read([row()], [store, error, error])).toBe(`${HAIKU}: http 400 invalid_request_error: why`);
   });
   test("a_judge_without_one_usable_reply_in_the_smoke_is_not_ready", () => {
     const [terra, ergo] = ADEV_MODELS.judges;

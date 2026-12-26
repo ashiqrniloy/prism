@@ -11,6 +11,7 @@
 
 ### Fixed
 
+- `./openai-codex` (and every other Responses route): a stream that reports `server_is_overloaded` before any output is retried by the default policy (plan 223 Task 1). Needs the kernel release with this wire code.
 - `./bedrock`: Chat Completions reasoning (gpt-oss, Nemotron), which Bedrock streams as `<reasoning>` elements inside `content`, is thinking instead of answer text. Needs the kernel release with the Chat codec option `inlineReasoning`.
 - Offline prices read again on 2026-12-24 (plan 273 Task 2): `./kilo` `google/gemma-4-26b-a4b-it` (was 15 to 20 times too low), `./hyper` `gpt-oss-120b` and `gemma-4-26b-a4b-it`, `./opencode-go` `deepseek-v4-pro` (peak-hours rate) and `kimi-k3` (cache write), `./typesafe` Jev models (0.042 instead of 0.04). `./anthropic` cache writes are priced at 2x input, the rate of the 1-hour writes the package requests.
 - `./kilo`, `./openrouter` and `./litellm` discovery sets `unit: "per_million_tokens"` on every price (plan 273 Task 2). Without it, the model router read the price as per token, one million times too high.

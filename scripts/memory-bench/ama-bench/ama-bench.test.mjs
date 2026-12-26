@@ -115,6 +115,55 @@ describe("AMA-Bench job runner (plan 219 Task 7)", () => {
     });
   });
 
+  test("a transient fault of one judge or answer run does not discard a paid episode", async () => {
+    await withTemp(async (dir) => {
+      const [episode] = miniDataset();
+      const run = async (name, { judge = [], main = [], quota } = {}) => {
+        const offline = offlineRoutes();
+        const calls = { judge: 0, main: 0 };
+        // Fails its first calls with the given errors, then works.
+        const flaky = (provider, key, errors, when = () => true) => ({
+          ...provider,
+          async *generate(request) {
+            if (when(request)) {
+              const error = errors[calls[key]++];
+              if (error) throw Object.assign(new Error(error.message), error);
+            }
+            yield* provider.generate(request);
+          },
+        });
+        const question = (request) => JSON.stringify(request.messages).includes(episode.qa_pairs[0].question);
+        const [agent, ...workers] = offline.routes.providers;
+        const [first, second] = offline.judges;
+        const report = await runAmaJob({
+          episodes: [episode],
+          config: amaArmConfig("P", { worker: offline.worker }),
+          routes: { ...offline.routes, providers: [flaky(agent, "main", main, question), ...workers] },
+          judges: [{ ...first, providers: [flaky(first.providers[0], "judge", judge)] }, second],
+          storeRoot: join(dir, name),
+          retryDelaysMs: [1, 1],
+          quota,
+        });
+        return { report, calls };
+      };
+      // An overload is transient for the kernel too: each of the runner's three tries is a run of four attempts.
+      const overload = { message: "servers are busy", code: "server_is_overloaded", retryAfterMs: 1 };
+      const saved = await run("judge", { judge: Array(5).fill(overload) });
+      expect(saved.report.faults).toEqual([]);
+      expect(saved.report.episodes[0].questions).toHaveLength(2);
+      // Three tries, then the episode fails: never without end.
+      const lost = await run("down", { judge: Array(30).fill(overload) });
+      expect([lost.report.faults.length, lost.calls.judge]).toEqual([1, 12]);
+      expect(lost.report.faults[0].message).toContain("server_is_overloaded");
+      const answer = await run("answer", { main: [{ message: "stream ended without completion evidence", code: "unknown" }] });
+      expect(answer.report.faults).toEqual([]);
+      // A request the provider will always refuse is not sent again, and a usage limit stops the job.
+      const refused = await run("refused", { judge: [{ message: "bad request", code: "invalid_request_error" }] });
+      expect([refused.report.faults.length, refused.calls.judge]).toEqual([1, 1]);
+      await expect(run("quota", { judge: [{ message: "usage limit reached", code: "x" }] })).rejects.toThrow(/usage limit/i);
+    });
+  });
+
   test("a kept ingest restores into another job's store, from a relative store root", async () => {
     await withTemp(async (dir) => {
       const [episode] = miniDataset();

@@ -377,6 +377,47 @@ test("one_tool_call_per_turn_covers_memory_tools", async () => {
   assert.equal(seen.filter((text) => text.includes(DEFERRED_TOOL_CALL_TEXT)).length, 2);
 });
 
+test("one_tool_call_per_turn_holds_after_a_compaction", async () => {
+  // Plan 223 Task 1: past a session's first compaction the tools see the kernel's own call ids, not the provider's.
+  const { providerDone, providerToolCall, toolCallContent } = await import("@arnilo/prism");
+  const { runArmSession, sessionBenchAgentMock, sessionBenchWorkerMock } = await import("./run.mjs");
+  for (const arm of ["memory-off-llm", "STM-only"]) {
+    const session = createSession(devIds()[0]);
+    const last = session.tasks.at(-1).n;
+    let sent = false;
+    let compacted = false;
+    const run = await runArmSession({
+      session,
+      arm,
+      providers: (state) => {
+        const agent = sessionBenchAgentMock(state);
+        const parallel = {
+          ...agent,
+          async *generate(request) {
+            if (state.task !== last || sent) return yield* agent.generate(request);
+            sent = true;
+            yield providerToolCall(toolCallContent("p1", "list_files", {}));
+            yield providerToolCall(toolCallContent("p2", "list_tickets", {}));
+            yield providerDone();
+          },
+        };
+        return [parallel, sessionBenchWorkerMock()];
+      },
+      model: { provider: "mock", model: "main" },
+      workerModel: "worker/session-bench",
+      toolCallsPerTurn: 1,
+      parallelToolCalls: false,
+      inspect: async ({ store, sessionIds }) => {
+        const entries = (await Promise.all(sessionIds.map((id) => store.list(id)))).flat();
+        const at = entries.findIndex((entry) => entry.message?.content.filter((block) => block.type === "tool_call").length === 2);
+        compacted = entries.slice(0, at).some((entry) => entry.kind === "compaction");
+      },
+    });
+    assert.ok(compacted, `${arm}: a compaction came before the parallel turn`);
+    assert.equal(run.meter.deferredToolCalls, 1, arm);
+  }
+}, 120_000);
+
 test("stm_check_rule_is_the_screens_on_three_sessions_and_waits_for_the_owner", async () => {
   // Plan 218.4 Task 5: the paid STM-only check keeps the screen's treatment (same shared hash) on its validation sessions.
   const { SESSION_BENCH_STM_CHECK_RULE: check, STM_CHECK_GATE, stmCheckRuleHash, stmCheckVerdict } = await import("./stm-check.mjs");

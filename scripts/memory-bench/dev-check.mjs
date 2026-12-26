@@ -26,10 +26,12 @@ import { assertFreezePin, freezeTree } from "./audit/readiness.mjs";
 import { ADEV_CASH_CAP_USD, ADEV_PRICES, jobJournalPath, openCashLedger } from "./dev-check-cash.mjs";
 import { ADEV_AMA_ARMS, ADEV_JOBS_CACHE, ADEV_LONG_ARMS } from "./dev-check-jobs.mjs";
 import { stableHash } from "./journal.mjs";
-import { frozenProductFingerprint } from "./product-fingerprint.mjs";
+import { frozenProductFingerprint, isProductTestPath } from "./product-fingerprint.mjs";
 import { assertGateRoutes, loadM3Reports } from "./rehearsal-gate.mjs";
 import { memoryModelManifestPin, verifyMemoryModelCriteria } from "./robustness.mjs";
 import { ADEV_AUDIT_ARM, ADEV_GATE, M5_SLEEP_EVERY } from "./work-outcome/memory-arms.mjs";
+import { WORK_OUTCOME_CRITERIA } from "./work-outcome/metrics.mjs";
+import { REHEARSAL_CLAIM_SAMPLE } from "./work-outcome/run.mjs";
 
 export const ADEV_EVIDENCE = "docs/_evidence/memory-bench/223/final";
 export const ADEV_DESIGN = `${ADEV_EVIDENCE}/design.md`;
@@ -77,9 +79,20 @@ async function writeAtomic(path, value) {
 }
 const assertPhase = (phase) => (ADEV_PHASES.includes(phase) ? phase : fail("Arguments", `unknown phase ${phase}`));
 export const adevManifestPath = (phase) => `${ADEV_EVIDENCE}/manifest${phase === "smoke" ? "-smoke" : ""}.json`;
+const executionManifestPath = (phase) => `${ADEV_RUNS}/execution-manifest-${phase}.json`;
 export const adevJobId = (block, arm, phase = "gate") => `223-adev${phase === "smoke" ? "s" : ""}.${block}.${arm}`;
 
 // --- jobs ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * Raise a block's number when a harness change alters what the block measures. Its finished jobs of an earlier manifest are
+ * then run again. Nothing else tells a new grader from a new comment.
+ */
+const BLOCK_REVISION = Object.freeze({});
+/** Ceilings and prices: they can stop a job, never change one that completed. */
+const LIMIT_FIELDS = new Set(["maxInputTokens", "wallTimeCapHours", "expectedUsd", "capUsd", "judgeCalls", "sitting"]);
+/** One job's identity over manifests: everything it runs with, its limits left out. */
+export const adevJobHash = (job) => stableHash(Object.fromEntries(Object.entries(job).filter(([key]) => !LIMIT_FIELDS.has(key))));
 
 const splitRef = (ref) => ({ provider: ref.slice(0, ref.indexOf("/")), model: ref.slice(ref.indexOf("/") + 1) });
 const JUDGES = ADEV_MODELS.judges.join(",");
@@ -130,6 +143,7 @@ function base(block, arm, phase, sitting) {
   const probe = block.startsWith("probe-");
   const priced = block.startsWith("long.") ? "long" : block;
   return {
+    ...(BLOCK_REVISION[priced] ? { revision: BLOCK_REVISION[priced] } : {}),
     id: adevJobId(block, arm, phase),
     block,
     role: arm,
@@ -146,6 +160,13 @@ function base(block, arm, phase, sitting) {
   };
 }
 
+/**
+ * The most judge calls one claim audit can need: every sampled claim (W5 and R3), once per judge. A judge call may take
+ * three attempts. The smoke first booked 10 calls for an audit that needed 56: it stopped halfway and blamed a judge.
+ */
+export const ADEV_JUDGE_CALLS =
+  ADEV_MODELS.judges.length * (WORK_OUTCOME_CRITERIA.metrics.W5.sample.maxClaimsPerArm + REHEARSAL_CLAIM_SAMPLE);
+
 const workJob = (arm, phase) => ({
   ...base("work-outcome", arm, phase, 1),
   kind: "work-outcome",
@@ -155,7 +176,7 @@ const workJob = (arm, phase) => ({
   simulator: ADEV_MODELS.simulator,
   judges: JUDGES,
   concurrency: 4,
-  judgeCalls: phase === "smoke" ? 10 : 200,
+  judgeCalls: ADEV_JUDGE_CALLS,
   // One persona of each family.
   ...(phase === "smoke" ? { personaLimit: 1 } : {}),
 });
@@ -318,6 +339,17 @@ export function adevManifestHash(manifest) {
   return stableHash(rest);
 }
 
+/**
+ * What a job runs on outside `productHash`: the provider packages and the LLM compactor the `memory-off-llm` arm uses.
+ * Sources only, tests left out. It sits beside the product hashes, whose paths recorded evidence pins.
+ */
+export const ADEV_DEPENDENCY_PATHS = Object.freeze(["packages/extensions/compaction", "packages/providers"]);
+export const adevDependencyHash = (root = ".") =>
+  sourceFingerprint([...ADEV_DEPENDENCY_PATHS], root, {
+    exclude: (path, directory) =>
+      isProductTestPath(path, directory) || (directory ? path.split("/").includes("node_modules") : !path.includes("/src/")),
+  });
+
 /** The approved design, by its committed hash: an edited design is another experiment. */
 async function designPin(root) {
   const text = await readFile(join(root, ADEV_DESIGN), "utf8");
@@ -345,6 +377,7 @@ export async function buildAdevManifest({ root = ".", phase = "gate", tree } = {
     tree: tree ?? assertAdevTree({ root }),
     productHash: await sourceFingerprint([...MEMORY_PRODUCT_PATHS], root),
     frozenProductHash: await frozenProductFingerprint(root),
+    dependencyHash: await adevDependencyHash(root),
     provider: "223-adev-leg",
     model: "223-adev-panel",
     models: ADEV_MODELS,
@@ -416,10 +449,14 @@ export async function buildExecutableAdevManifest({ root = ".", phase = "gate", 
     ...manifest,
     route: manifest.provider,
     resumeProtocolHash: stableHash({ manifestHash: manifest.manifestHash, jobs: manifest.jobs }),
-    // One journal per manifest: a later commit starts a new one, and finished personas and answers still resume.
+    // One journal per manifest: a later commit starts a new one, and finished jobs, personas, episodes and answers still count.
+    // The answer caches are keyed by this revision: the bytes a job runs on, so a harness commit does not orphan them.
+    productRevision: Object.fromEntries(
+      manifest.jobs.map((job) => [job.role, stableHash({ product: manifest.productHash, dependencies: manifest.dependencyHash })]),
+    ),
     journalPath: `${ADEV_CACHE}/journal-${phase}-${short}.json`,
     summaryPath: `${ADEV_RUNS}/execution-${phase}.json`,
-    executionManifestPath: `${ADEV_RUNS}/execution-manifest-${phase}.json`,
+    executionManifestPath: executionManifestPath(phase),
     outputPrefix: ADEV_OUTPUT_PREFIX[phase],
     status: "approved",
     executable: true,
@@ -454,7 +491,22 @@ export function judgesAnswered(summary, judges = ADEV_MODELS.judges) {
   return judges.filter((ref) => summary.some((row) => row.phase === "smoke" && row.ref === ref && row.ok - row.empty > 0));
 }
 
-export async function preflightAdev(manifest, { root = ".", ledgerPath = ADEV_LEDGER, reports } = {}) {
+/** The smoke jobs that did not run end to end on this product and these packages. A probe may end at its own cap. */
+export function smokeMissing(manifest, { reports, finished }) {
+  return adevJobs({ phase: "smoke" })
+    .filter((row) => !row.block.startsWith("probe-"))
+    .filter(({ id }) => {
+      const report = reports.get(id);
+      return !(
+        report?.status === "completed" &&
+        report.productHash === manifest.productHash &&
+        finished.some((row) => row.id === id && sameBuild(row, manifest))
+      );
+    })
+    .map((row) => row.id);
+}
+
+export async function preflightAdev(manifest, { root = ".", ledgerPath = ADEV_LEDGER } = {}) {
   const job = manifest.jobs[0];
   const probe = Bun.spawnSync(["timeout", "60s", "bun", "-e", "process.exit(globalThis.fetch.cashGuard ? 0 : 3)"], {
     cwd: root,
@@ -473,19 +525,57 @@ export async function preflightAdev(manifest, { root = ".", ledgerPath = ADEV_LE
   } finally {
     ledger.close();
   }
-  const smoke = reports ?? (await loadM3Reports(join(root, ADEV_RUNS), `${ADEV_OUTPUT_PREFIX.smoke}-`));
-  // A probe may end at its own cap; every other block must have run end to end once.
-  const missing = adevJobs({ phase: "smoke" })
-    .filter((row) => !row.block.startsWith("probe-"))
-    .filter((row) => smoke.get(row.id)?.status !== "completed" || smoke.get(row.id).productHash !== manifest.productHash)
-    .map((row) => row.id);
+  const missing = smokeMissing(manifest, {
+    reports: await loadM3Reports(join(root, ADEV_RUNS), `${ADEV_OUTPUT_PREFIX.smoke}-`),
+    finished: await finishedJobs(join(root, executionManifestPath("smoke")), { root }),
+  });
   if (missing.length) fail("Preflight", `the smoke did not complete on this product: ${missing.join(", ")}`);
+}
+
+/**
+ * The jobs earlier manifests of this phase completed, newest first, read from the last execution manifest and its journal.
+ * Every new execution manifest carries the list on, so a commit after another one loses nothing. Ids, paths and hashes only.
+ */
+export async function finishedJobs(manifestPath, { root = "." } = {}) {
+  if (!existsSync(manifestPath)) return [];
+  const last = await readJson(manifestPath);
+  const journalPath = resolve(root, last.journalPath ?? "");
+  const attempts = last.journalPath && existsSync(journalPath) ? (await readJson(journalPath)).attempts : [];
+  const rows = [];
+  for (const job of last.jobs ?? []) {
+    const done = attempts.findLast((attempt) => attempt.jobId === job.id && attempt.status === "completed");
+    if (done)
+      rows.push({
+        id: job.id,
+        jobHash: adevJobHash(job),
+        productHash: last.productHash,
+        dependencyHash: last.dependencyHash,
+        manifestHash: last.manifestHash,
+        attemptId: done.attemptId,
+        output: done.output,
+      });
+  }
+  const seen = new Set();
+  return [...rows, ...(last.finished ?? [])].filter((row) => {
+    const key = `${row.id}|${row.jobHash}|${row.productHash}|${row.dependencyHash}`;
+    return !seen.has(key) && Boolean(seen.add(key));
+  });
+}
+/** Whether a finished run and a manifest ran on the same product, providers and compactor. */
+const sameBuild = (row, manifest) => row.productHash === manifest.productHash && row.dependencyHash === manifest.dependencyHash;
+/** The finished run that stands for `job` on this manifest's build: same job, same bytes, and a report that still says so. */
+export async function finishedJob(finished, job, manifest) {
+  const row = finished.find((item) => item.id === job.id && sameBuild(item, manifest) && item.jobHash === adevJobHash(job));
+  if (!row || !existsSync(row.output)) return null;
+  const report = await readJson(row.output);
+  return report.status === "completed" && report.productHash === manifest.productHash ? row : null;
 }
 
 /** The campaign's settings for one phase (`campaign.mjs` `runSpec`). */
 export function adevSpec({ phase = process.env.PRISM_MEMORY_BENCH_223_PHASE || "gate", root = ".", ledgerPath = ADEV_LEDGER } = {}) {
   assertPhase(phase);
   let built;
+  let finished = [];
   let open;
   const ledger = () => {
     open ??= openCashLedger(resolve(root, ledgerPath));
@@ -533,12 +623,14 @@ export function adevSpec({ phase = process.env.PRISM_MEMORY_BENCH_223_PHASE || "
       const reason = `$${committed.toFixed(2)} spent, $${booked.toFixed(2)} expected by running jobs, $${need.toFixed(2)} for this one: over the $${ADEV_CASH_CAP_USD} cap`;
       return { halt: true, status: "budget-exhausted", reason };
     },
+    finishedJob: (job) => (built ? finishedJob(finished, job, built) : null),
     afterJob: async (job) => ledger().finish(job.id),
     // A probe that reached its own cap is done; it does not stop the others.
     jobFailure: (job) => (ledger().stoppedBy(job.id) === "job-cap" ? "job-cash-cap" : null),
     write: async () => {
       await mkdir(ADEV_RUNS, { recursive: true });
-      await writeAtomic(built.executionManifestPath, { generatedAt: new Date().toISOString(), ...built, results: [] });
+      finished = await finishedJobs(resolve(root, built.executionManifestPath), { root });
+      await writeAtomic(built.executionManifestPath, { generatedAt: new Date().toISOString(), ...built, finished, results: [] });
     },
   };
 }
@@ -608,6 +700,10 @@ export function jobWarnings(job, { calls, notes, report }) {
     const [all, bad] = [sum("calls", rows), sum("empty", rows) + sum("refused", rows) + sum("httpErrors", rows)];
     if (all >= 10 && bad / all > 0.1) warnings.push(`${ref}: ${bad} of ${all} calls empty, refused or failed`);
   }
+  const refused = notes
+    .filter((row) => row.type === "error")
+    .map((row) => `${row.ref}: http ${row.status} ${row.errorType}: ${row.message}`);
+  for (const line of [...new Set(refused)].slice(0, 5)) warnings.push(line);
   for (const reason of new Set(notes.filter((row) => row.type === "guard").map((row) => row.reason)))
     warnings.push(`cash guard refused calls: ${reason}`);
   return warnings;

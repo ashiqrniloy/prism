@@ -102,6 +102,8 @@ cap in ChatGPT Settings → Usage (<https://chatgpt.com/settings/usage>). Prism 
   Settings → Usage. `…_usage_unavailable` and `…_user_unavailable` (503) are transient with bounded backoff;
   `…_user_not_eligible`, `…_route_not_supported`, and `chatpass_v2_*` (403) are `auth`; a 400 capability
   rejection is `permanent`; `subscription_sharing_invalid_user` (401) asks for a new sign-in.
+- **An overload inside a stream is retried.** The route can answer 200 and then report `server_is_overloaded`; that
+  is `transient`, as a 503 is.
 - **Refresh is invisible.** An access token within five minutes of expiry is refreshed before the request, with
   the saved client ID and no `scope`; the rotated record is persisted before it is used, and two concurrent
   turns make one refresh. The refreshed record is written back with the call's request, so a credentials slot

@@ -1,0 +1,209 @@
+{
+  "kind": "223-adev-run",
+  "journal": {
+    "campaignId": "campaign-5c5a51d41547",
+    "status": "finished",
+    "ceiling": 2000000000,
+    "spend": 49592995,
+    "attempts": [
+      {
+        "attemptId": "223-adevs.work-outcome.P@1",
+        "jobId": "223-adevs.work-outcome.P",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 431841
+      },
+      {
+        "attemptId": "223-adevs.work-outcome.agent-sleep@1",
+        "jobId": "223-adevs.work-outcome.agent-sleep",
+        "status": "failed",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 1081629
+      },
+      {
+        "attemptId": "223-adevs.work-outcome.agent@1",
+        "jobId": "223-adevs.work-outcome.agent",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 901357
+      },
+      {
+        "attemptId": "223-adevs.locomo.P@1",
+        "jobId": "223-adevs.locomo.P",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 21552
+      },
+      {
+        "attemptId": "223-adevs.locomo.full-r@1",
+        "jobId": "223-adevs.locomo.full-r",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 967275
+      },
+      {
+        "attemptId": "223-adevs.ama-bench.P@1",
+        "jobId": "223-adevs.ama-bench.P",
+        "status": "failed",
+        "usageComplete": false,
+        "reservedInputTokens": 40500000,
+        "confirmedInputTokens": 430678
+      },
+      {
+        "attemptId": "223-adevs.ama-bench.agent@1",
+        "jobId": "223-adevs.ama-bench.agent",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 40500000,
+        "confirmedInputTokens": 740952
+      },
+      {
+        "attemptId": "223-adevs.lifecycle.full-r@1",
+        "jobId": "223-adevs.lifecycle.full-r",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 30500000,
+        "confirmedInputTokens": 1630053
+      },
+      {
+        "attemptId": "223-adevs.long.sbl-sc-05.memory-off-llm@1",
+        "jobId": "223-adevs.long.sbl-sc-05.memory-off-llm",
+        "status": "failed",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 900129
+      },
+      {
+        "attemptId": "223-adevs.long.sbl-sc-05.STM-only@1",
+        "jobId": "223-adevs.long.sbl-sc-05.STM-only",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 60500000,
+        "confirmedInputTokens": 1268831
+      },
+      {
+        "attemptId": "223-adevs.probe-beam-100k.full-r@1",
+        "jobId": "223-adevs.probe-beam-100k.full-r",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 20500000,
+        "confirmedInputTokens": 969426
+      },
+      {
+        "attemptId": "223-adevs.probe-memoryagentbench-cr.full-r@1",
+        "jobId": "223-adevs.probe-memoryagentbench-cr.full-r",
+        "status": "completed",
+        "usageComplete": true,
+        "reservedInputTokens": 20500000,
+        "confirmedInputTokens": 179950
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "223-adevs.locomo.P",
+      "attemptId": "223-adevs.locomo.P@1",
+      "answersDir": ".cache/memory-bench/223/a-dev/locomo/smoke/P/answers",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 21552
+    },
+    {
+      "id": "223-adevs.ama-bench.P",
+      "attemptId": "223-adevs.ama-bench.P@1",
+      "status": "failed",
+      "cause": "1 episodes failed",
+      "usageComplete": false,
+      "charged": 40500000
+    },
+    {
+      "id": "223-adevs.work-outcome.P",
+      "attemptId": "223-adevs.work-outcome.P@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 431841
+    },
+    {
+      "id": "223-adevs.ama-bench.agent",
+      "attemptId": "223-adevs.ama-bench.agent@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 740952
+    },
+    {
+      "id": "223-adevs.work-outcome.agent",
+      "attemptId": "223-adevs.work-outcome.agent@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 901357
+    },
+    {
+      "id": "223-adevs.long.sbl-sc-05.memory-off-llm",
+      "attemptId": "223-adevs.long.sbl-sc-05.memory-off-llm@1",
+      "status": "failed",
+      "cause": "1 tasks failed outside the arm's outcomes",
+      "usageComplete": true,
+      "charged": 900129
+    },
+    {
+      "id": "223-adevs.work-outcome.agent-sleep",
+      "attemptId": "223-adevs.work-outcome.agent-sleep@1",
+      "status": "failed",
+      "cause": "judge bedrock/global.amazon.ergo-1.0 failed 6 calls in a row; the job stops before the other judges are paid for nothing",
+      "usageComplete": true,
+      "charged": 1081629
+    },
+    {
+      "id": "223-adevs.long.sbl-sc-05.STM-only",
+      "attemptId": "223-adevs.long.sbl-sc-05.STM-only@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 1268831
+    },
+    {
+      "id": "223-adevs.probe-memoryagentbench-cr.full-r",
+      "attemptId": "223-adevs.probe-memoryagentbench-cr.full-r@1",
+      "answersDir": ".cache/memory-bench/223/a-dev/probe-memoryagentbench-cr/smoke/full-r/answers",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 179950
+    },
+    {
+      "id": "223-adevs.locomo.full-r",
+      "attemptId": "223-adevs.locomo.full-r@1",
+      "answersDir": ".cache/memory-bench/223/a-dev/locomo/smoke/full-r/answers",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 967275
+    },
+    {
+      "id": "223-adevs.probe-beam-100k.full-r",
+      "attemptId": "223-adevs.probe-beam-100k.full-r@1",
+      "answersDir": ".cache/memory-bench/223/a-dev/probe-beam-100k/smoke/full-r/answers",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 969426
+    },
+    {
+      "id": "223-adevs.lifecycle.full-r",
+      "attemptId": "223-adevs.lifecycle.full-r@1",
+      "status": "completed",
+      "cause": null,
+      "usageComplete": true,
+      "charged": 1630053
+    }
+  ]
+}

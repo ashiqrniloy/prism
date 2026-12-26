@@ -3577,9 +3577,40 @@ timeout 300 bun scripts/memory-bench/dev-check.mjs --report               # 223/
   need and its own expected price fit together. **Keep the ledger:** it is the cap's memory over restarts, and it also covers a bisection.
 - **Why not Task 0.5's guard.** It estimated $38 and spent $54.41 at these prices. It counted finished reports only, left out
   cache writes and the over-100K price, and paid one judge three times over while the other was down.
-- **Judges** read claims on `agent-sleep` only. Six failures in a row of one judge stop the job (`JudgeRouteDown`); finished personas are kept.
-- **Resume.** Run the same command again. Work-outcome, AMA-Bench, LoCoMo and the lifecycle resume from their checkpoints; a
-  session-bench-long session starts over. A new commit starts a new journal.
+- **Judges** read claims on `agent-sleep` only. The report's `judgeFailures` counts every failure per judge and code
+  (`judgeFailureCode`). Three things stop the audit, each under its own name; finished personas and verdicts are kept:
+  - six route failures in a row of one judge (`JudgeRouteDown`, which lists the codes);
+  - 24 replies in a row without a readable verdict (the same error). One such reply is a hard claim, not a dead route;
+  - the audit's own judge budget (`JudgeBudgetSpent`). `ADEV_JUDGE_CALLS` covers every claim both audits can sample, once per
+    judge, with three wire attempts each. The first smoke booked 30 attempts for 56 judgements and blamed Ergo for the refusals.
+- **Transient faults** (an overload, a 5xx, a dropped stream). Every agent keeps the product's own retry, the same in both arms
+  of a pair. On top of it:
+
+  | Block | What is tried again | What a lasting fault costs |
+  |---|---|---|
+  | Work-outcome | a session, from the store as it was before it; the simulator's call; a claim's judges (8 tries) | the persona |
+  | LoCoMo, probes | an answer (3 tries) and a judge (8 tries) | that answer or verdict |
+  | AMA-Bench | a question's answer run and a judge (3 tries each) | the episode |
+  | Lifecycle | nothing more | the seed |
+  | session-bench-long | the request, for up to four minutes | the session |
+
+  A usage limit or a cash-guard refusal is never tried again.
+- **Refused calls.** The job's journal (`a-dev/jobs/<job>.jsonl`) keeps an `error` row for every HTTP status of 400 or more: the
+  provider's error type and message, at most 300 characters, with keys and anything quoted from the request removed. `--health` prints them.
+- **Resume.** Run the same command again. Work-outcome, AMA-Bench, LoCoMo and the lifecycle resume from their checkpoints, and a claim
+  audit from its saved verdicts; a session-bench-long session starts over.
+- **After a harness-only commit** (commit, `--bind`, run again): the new manifest starts a new journal, and the jobs an earlier one
+  completed are not run again while `productHash`, `dependencyHash` and the job stand (`finished` in the execution manifest). A job's
+  limits and prices are not part of it.
+- **`dependencyHash`** covers the sources of `packages/providers` and `packages/extensions/compaction` (tests left out).
+  `productHash` covers `packages/memory` and `src` only, and `memory-off-llm` runs on that compactor. A change there runs every job
+  again, the smoke first, and starts new LoCoMo and probe answers. Saved personas, episodes and seeds are keyed by `productHash`
+  alone: move their checkpoint folders away when the change can alter an answer.
+- **A harness change that alters what a block measures** is something the check cannot see. Raise the number of each block it touches
+  in `BLOCK_REVISION` (`dev-check.mjs`), so both arms of a pair run on one build, and move the checkpoint folders away as above.
+- **One tool call per turn** (both long arms). `deferredCallsPackage` answers a turn's later calls without running them. It marks them
+  by the kernel's call ids: the provider's ids stop matching after a session's first compaction, which is how the first smoke ran
+  parallel reads.
 - **Leave the checkout alone while it runs.** Children load `packages/`, `src/` and `scripts/` from it when they start. The next job
   does not start once one of these differs from the pinned commit (`tree-changed`); plans and evidence may change.
 - **Children** (`dev-check-jobs.mjs`). AMA-Bench's own command has a fixed arm table, and session-bench-long's is bound to its approved

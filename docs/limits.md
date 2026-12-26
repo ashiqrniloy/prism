@@ -287,6 +287,7 @@ A new limit constant in `src/` or `packages/` fails the inventory gate (`scripts
 | compaction | `DEFAULT_MAX_TOOL_RESULT_CHARS` | policy | 2,000 | `packageConfig["@arnilo/prism-extensions/compaction"].maxToolResultChars` | `packages/extensions/compaction/src/serialize.ts` |
 | compaction | `DEFAULT_RESERVE_TOKENS` | policy | 16,384 | `packageConfig["@arnilo/prism-extensions/compaction"].reserveTokens` | `packages/extensions/compaction/src/limits.ts` |
 | compaction | `MAX_KEPT_SHARE` | policy | 0.4 | `packageConfig["@arnilo/prism-extensions/compaction"].maxKeptShare` | `packages/extensions/compaction/src/prepare.ts` |
+| compaction | `MAX_UNREAD_ROUND_SHARE` | policy | 0.6 | `packageConfig["@arnilo/prism-extensions/compaction"].maxKeptShare` | `packages/extensions/compaction/src/prepare.ts` |
 | context-engineering | `DEFAULT_ATTENTION_COMPACT_RATIO` | policy | 0.9 | `packageConfig["@arnilo/prism-extensions/context-engineering"].attention.compactRatio` | `packages/extensions/context-engineering/src/attention.ts` |
 | context-engineering | `DEFAULT_ATTENTION_KEEP_LAST` | policy | 3 | `packageConfig["@arnilo/prism-extensions/context-engineering"].attention.keepLast` | `packages/extensions/context-engineering/src/attention.ts` |
 | context-engineering | `DEFAULT_ATTENTION_RESERVE_TOKENS` | policy | 1,024 | `packageConfig["@arnilo/prism-extensions/context-engineering"].attention.reserveTokens` | `packages/extensions/context-engineering/src/attention.ts` |

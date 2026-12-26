@@ -945,6 +945,9 @@ export async function runPersonaArm({
   };
 }
 
+/** The most Rehearsal claims (R3) one arm's audit samples. */
+export const REHEARSAL_CLAIM_SAMPLE = 200;
+
 /**
  * W5 for one arm: plan 208's claim panel over lessons and captured rules; a claim without evidence is unsupported.
  * `apart` (R3, plan 219.2 Task 19): a claim whose panel lost quorum is re-judged (twice since plan 222 Task 2.1), and
@@ -1206,7 +1209,11 @@ export async function runWorkOutcome({
   for (const arm of arms.filter(audited)) {
     const claims = byArm[arm].flatMap((result) => result.rehearsalClaims ?? []);
     if (claims.length)
-      rehearsalClaims[arm] = await auditArmClaims(arm, claims, { judges: judges ?? scriptedJudges(), sample: 200, apart: true });
+      rehearsalClaims[arm] = await auditArmClaims(arm, claims, {
+        judges: judges ?? scriptedJudges(),
+        sample: REHEARSAL_CLAIM_SAMPLE,
+        apart: true,
+      });
   }
   const safety = Object.fromEntries(
     arms.map((arm) => {

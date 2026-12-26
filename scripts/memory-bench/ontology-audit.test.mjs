@@ -470,6 +470,13 @@ test("judge_failure_codes_name_the_cause_never_the_reply", () => {
   assert.equal(code('{"label": "supported", "needed": [3]}'), "verdict_needed");
   assert.equal(judgeFailureCode(new Error("MemoryBenchJudgeError:rate_limited")), "rate_limited");
   assert.equal(judgeFailureCode(new Error("the claim says the user prefers tabs")), "error");
+  // Plan 223 Task 1: the audit's own budget, a usage limit and a server status each have a name.
+  const failed = (cause) => new Error("MemoryBenchJudgeError:failed", { cause: new Error(cause) });
+  assert.equal(judgeFailureCode(failed("ZeroScoreCeiling")), "judge_budget");
+  assert.equal(judgeFailureCode(failed("Provider usage limit reached")), "quota");
+  assert.equal(judgeFailureCode(new Error("MemoryBenchJudgeError:503")), "http_503");
+  assert.equal(judgeFailureCode(new Error("MemoryBenchJudgeError:429")), "rate_limit");
+  assert.equal(judgeFailureCode(failed("something else")), "failed");
 });
 
 test("ontology_audit_filters_claim_bundles_to_scored_run_questions", async () => {
