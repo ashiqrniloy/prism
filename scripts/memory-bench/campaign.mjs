@@ -1964,7 +1964,7 @@ export const adevStoreDir = (job, manifest) =>
  * manifest is read or job reserved (`campaign_refuses_unknown_flag`): a misspelt flag never silently runs the default.
  */
 export const CAMPAIGN_FLAGS = Object.freeze({
-  valued: Object.freeze(["--plan", "--gate", "--partition", "--parallel-arms"]),
+  valued: Object.freeze(["--plan", "--gate", "--partition", "--parallel-arms", "--leg"]),
   switches: Object.freeze([
     "--manifest",
     "--pilot",
@@ -1996,6 +1996,8 @@ export function assertCampaignArgv(argv) {
   }
   if (argv.includes("--pilot") && !(argv.includes("--gate") && argv[argv.indexOf("--gate") + 1] === "M-4.1"))
     throw new Error("MemoryBenchArguments: --pilot belongs to --gate M-4.1");
+  if (argv.includes("--leg") && !(argv.includes("--gate") && argv[argv.indexOf("--gate") + 1] === "A-dev"))
+    throw new Error("MemoryBenchArguments: --leg belongs to --gate A-dev");
   if (argv.includes("--deferred") && !(argv.includes("--gate") && argv[argv.indexOf("--gate") + 1] === "M-T"))
     throw new Error("MemoryBenchArguments: --deferred belongs to --gate M-T");
   if (argv.includes("--long") && !(argv.includes("--gate") && argv[argv.indexOf("--gate") + 1] === "M-5"))
@@ -2219,10 +2221,11 @@ if (import.meta.main) {
     // Plan 223 Task 1: gate A-dev reads the development partition only; at most five jobs side by side.
     const { assertAdevArgv, writeAdevManifest } = await import("./dev-check.mjs");
     try {
-      const phase = assertAdevArgv(process.argv.slice(2));
+      const { phase, leg } = assertAdevArgv(process.argv.slice(2));
       process.env.PRISM_MEMORY_BENCH_223_PHASE = phase;
+      process.env.PRISM_MEMORY_BENCH_223_LEG = leg;
       if (process.argv.includes("--manifest")) {
-        const { manifest, path } = await writeAdevManifest({ phase });
+        const { manifest, path } = await writeAdevManifest({ phase, leg });
         console.log(`manifest ${manifest.manifestHash}; ${manifest.jobs.length} jobs; expected $${manifest.expectedUsd}; ${path}`);
         process.exit(0);
       }

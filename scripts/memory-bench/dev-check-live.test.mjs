@@ -6,36 +6,49 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { ADEV_JUDGE_CALLS, ADEV_MODELS } from "./dev-check.mjs";
+import { dirname, join, resolve } from "node:path";
+import { ADEV_JUDGE_CALLS, ADEV_RUNS, adevGo, adevJobs } from "./dev-check.mjs";
 import { openCashLedger } from "./dev-check-cash.mjs";
+import { ADEV_LEGS, legModels } from "./dev-check-legs.mjs";
 
 const REPO = resolve(import.meta.dir, "../..");
 const MOCK = join(import.meta.dir, "fixtures-dev-check-upstream.mjs");
 const TIMEOUT = 240_000;
+/** Downloaded data, not in the repository: LoCoMo with its scorer's Python, and AMA-Bench. */
+const CACHE = ".cache/memory-bench";
+const DATA = [
+  `${CACHE}/locomo.json`,
+  `${CACHE}/locomo.json.license.json`,
+  `${CACHE}/python`,
+  `${CACHE}/219/ama-bench/open_end_qa_set.jsonl`,
+];
 let dir;
 /** One campaign over the named smoke jobs, from a script of its own, as the coordinator would start it. */
 const RUNNER = `
 import { runCampaign } from ${JSON.stringify(join(import.meta.dir, "campaign.mjs"))};
 import { writeFileSync } from "node:fs";
-import { adevSpec, buildAdevManifest, finishedJob, finishedJobs } from ${JSON.stringify(join(import.meta.dir, "dev-check.mjs"))};
+import { adevSpec, buildAdevManifest, finishedJob, finishedJobs, preflightAdev } from ${JSON.stringify(join(import.meta.dir, "dev-check.mjs"))};
 const [out, names, edit] = process.argv.slice(2);
-const { journal = "journal", ...change } = JSON.parse(edit ?? "{}");
+const { journal = "journal", leg = "glm-flash", skipOrder = false, keepIds = false, ...change } = JSON.parse(edit ?? "{}");
 let built;
 let finished = [];
-const spec = adevSpec({ phase: "smoke", ledgerPath: out + "/cash.sqlite" });
+const spec = adevSpec({ phase: "smoke", leg, waitMs: 200, ledgerPath: out + "/cash.sqlite" });
 await runCampaign("gateADev", { parallelArms: 3, spec: {
   ...spec,
   evidence: out + "/runs",
   logs: out + "/logs",
   assertPin: async () => {},
+  // Its own folder holds no smoke of another leg, whatever this checkout has run since.
+  preflight: async (manifest) => {
+    if (!skipOrder) await preflightAdev(manifest, { root: out, ledgerPath: out + "/cash.sqlite" });
+  },
   build: async () => {
-    const manifest = await buildAdevManifest({ phase: "smoke", tree: { commit: "1".repeat(40) } });
+    const manifest = await buildAdevManifest({ phase: "smoke", leg, tree: { commit: "1".repeat(40) } });
     const wanted = names.split(",");
     const jobs = manifest.jobs
       .filter((job) => wanted.includes(job.block + "/" + job.arm))
-      .map((job) => ({ ...job, concurrency: job.concurrency && 1, ...change[job.arm], id: out.split("/").at(-1) + "." + job.id }));
-    built = { ...manifest, jobs, results: [], journalPath: out + "/" + journal + ".json", summaryPath: out + "/summary.json" };
+      .map((job) => ({ ...job, concurrency: job.concurrency && 1, ...change[job.arm], id: keepIds ? job.id : out.split("/").at(-1) + "." + job.id }));
+    built = { ...manifest, jobs, productRevision: Object.fromEntries(jobs.map((job) => [job.role, "a".repeat(64)])), results: [], journalPath: out + "/" + journal + ".json", summaryPath: out + "/summary.json" };
     return built;
   },
   childEnv: (job) => {
@@ -55,7 +68,7 @@ import { createClaimPanel, judgeClaims, openClaimJudges } from ${JSON.stringify(
 import { judgeBreaker } from ${JSON.stringify(join(import.meta.dir, "work-outcome/live.mjs"))};
 const [out, budget] = process.argv.slice(2);
 const calls = Number(budget);
-const panel = await openClaimJudges({ refs: ${JSON.stringify(ADEV_MODELS.judges)}, calls, root: out + "/wire", quota: {}, limits: { inputTokens: calls * 900_000 } });
+const panel = await openClaimJudges({ refs: ${JSON.stringify(legModels("glm-flash").judges)}, calls, root: out + "/wire", quota: {}, limits: { inputTokens: calls * 900_000 } });
 const breaker = judgeBreaker(panel.judges);
 const claims = Array.from({ length: 28 }, (_, i) => ({ id: "c" + i, text: "claim " + i, notes: ["note"], cites: ["n"] }));
 const rows = await judgeClaims(claims, { panel: createClaimPanel({ judges: breaker.judges }), retries: 2 });
@@ -66,7 +79,7 @@ console.log(JSON.stringify({ judged: rows.filter((row) => row.judged).length, at
 await panel.close();
 process.exit(0);
 `;
-async function campaign(name, jobs, { edit = {}, limit } = {}) {
+async function campaign(name, jobs, { edit = {}, limit, wire } = {}) {
   const out = join(dir, "out", name);
   mkdirSync(out, { recursive: true });
   const child = Bun.spawn(["timeout", "200s", "bun", join(dir, "runner.mjs"), out, jobs.join(","), JSON.stringify(edit)], {
@@ -75,6 +88,7 @@ async function campaign(name, jobs, { edit = {}, limit } = {}) {
       ...process.env,
       PRISM_LIVE_ENV_FILE: join(dir, "live.env"),
       PRISM_MEMORY_BENCH_SOURCE: "",
+      ...(wire ? { DEV_CHECK_MOCK_WIRE: wire } : {}),
       ...(limit ? { DEV_CHECK_MOCK_LIMIT: String(limit) } : {}),
     },
     stdout: "pipe",
@@ -82,6 +96,7 @@ async function campaign(name, jobs, { edit = {}, limit } = {}) {
   });
   const text = (await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()])).join("\n");
   await child.exited;
+  if (!existsSync(join(out, `${edit.journal ?? "journal"}.json`))) return { text, calls: [], reports: [] };
   const ledger = openCashLedger(join(out, "cash.sqlite"));
   const calls = ledger.summary();
   const state = Object.fromEntries(ledger.jobs().map((row) => [row.job, row]));
@@ -111,12 +126,16 @@ async function campaign(name, jobs, { edit = {}, limit } = {}) {
   };
 }
 const total = (calls, key, pick = () => true) => calls.filter(pick).reduce((sum, row) => sum + row[key], 0);
-const id = (name, block, arm) => `${name}.223-adevs.${block}.${arm}`;
+const id = (name, block, arm, leg = "glm-flash") => `${name}.223-adev-${leg}-smoke.${block}.${arm}`;
 
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "adev-live-"));
   for (const name of ["scripts", "packages", "src", "docs", "node_modules", "package.json", "tsconfig.json"])
     symlinkSync(join(REPO, name), join(dir, name));
+  for (const name of DATA.filter((path) => existsSync(join(REPO, path)))) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
+    symlinkSync(join(REPO, name), join(dir, name));
+  }
   writeFileSync(join(dir, "runner.mjs"), RUNNER);
   writeFileSync(join(dir, "audit.mjs"), AUDIT);
   writeFileSync(join(dir, "live.env"), "ANTHROPIC_API_KEY=mock-value-0a1b2c3d4e\nBEDROCK_API_KEY=mock-value-5f6a7b8c9d\n");
@@ -146,11 +165,58 @@ describe("a campaign in front of mock model hosts", () => {
       expect(new Set(stores).size).toBe(stores.length);
       expect(byArm["agent-sleep"].report.personas.every((row) => row.sleep.passes > 0)).toBe(true);
       expect(byArm.agent.report.personas.some((row) => row.sleep)).toBe(false);
-      expect(byArm.P.report.claimsNotAudited).toEqual(["P"]);
-      expect(Object.keys(byArm["agent-sleep"].report.w5)).toEqual(["agent-sleep"]);
+      // A leg's smoke judges no claim; the gate does.
+      expect(byArm["agent-sleep"].report.claimsNotAudited).toEqual(["agent-sleep"]);
+      expect(run.calls.every((row) => row.ref === "bedrock/zai.glm-4.7-flash")).toBe(true);
     },
     TIMEOUT,
   );
+  for (const leg of ["glm-flash", "nemotron"])
+    test.skipIf(DATA.some((path) => !existsSync(join(REPO, path))))(
+      `every_smoke_job_of_leg_${leg}_ends_on_its_own_route_and_settings`,
+      async () => {
+        const jobs = adevJobs({ phase: "smoke", leg });
+        const names = jobs.map((job) => `${job.block}/${job.arm}`);
+        const [first] = names;
+        if (leg !== "glm-flash") {
+          const early = await campaign(`early-${leg}`, [first], { edit: { leg } });
+          expect([early.text, early.calls]).toEqual([
+            expect.stringContaining("leg glm-flash comes first and its go rule reads pending"),
+            [],
+          ]);
+        }
+        const wire = join(dir, `wire-${leg}.jsonl`);
+        const run = await campaign(`leg-${leg}`, names, { edit: { leg, skipOrder: true, keepIds: true }, wire });
+        expect(run.results.map((row) => [row.id, row.status]).sort()).toEqual(jobs.map((job) => [job.id, "completed"]).sort());
+        const { ref, settings } = ADEV_LEGS[leg];
+        const { judges } = legModels(leg);
+        expect(new Set(run.calls.map((row) => row.ref))).toEqual(new Set([ref, ...judges]));
+        const sent = readFileSync(wire, "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line))
+          .filter((row) => `bedrock/${row.model}` === ref);
+        expect(sent.length).toBeGreaterThan(50);
+        for (const { model: _, max_tokens, reasoning, reasoning_effort, ...rest } of sent) {
+          expect(max_tokens).toBeGreaterThan(0);
+          expect(max_tokens).toBeLessThanOrEqual(settings.wireMaxOutput);
+          expect(rest).toEqual({ temperature: 0 });
+          if (leg === "glm-flash") expect([reasoning, reasoning_effort]).toEqual([undefined, undefined]);
+        }
+        // The go rule reads these reports and journals as it will read the paid ones. A model that says "Done." is no model.
+        const root = join(dir, "out", `go-${leg}`);
+        mkdirSync(join(root, dirname(ADEV_RUNS)), { recursive: true });
+        symlinkSync(join(dir, "out", `leg-${leg}`, "runs"), join(root, ADEV_RUNS));
+        const { verdicts } = await adevGo({ root, ledgerPath: join(dir, "out", `leg-${leg}`, "cash.sqlite") });
+        const { verdict, lines } = verdicts.find((row) => row.leg === leg);
+        const failed = lines.filter((line) => !line.ok).map((line) => line.name);
+        expect(verdict).toBe("no-go");
+        expect(failed).toEqual(expect.arrayContaining(["valid tool calls", "Rehearsal: accepted writes"]));
+        for (const name of ["smoke jobs completed", "empty or cut replies", "provider errors but 429", "prompts fit"])
+          expect(failed).not.toContain(name);
+      },
+      TIMEOUT,
+    );
   test(
     "a_stopped_job_resumes_and_pays_only_for_what_it_had_not_saved",
     async () => {
@@ -163,7 +229,7 @@ describe("a campaign in front of mock model hosts", () => {
       // The first persona was saved. Counting it again would make this 1.7 times a whole run.
       expect(paid).toBeGreaterThanOrEqual(whole);
       expect(paid).toBeLessThan(whole * 1.35);
-      expect(total(again.calls, "usd")).toBeCloseTo((total(again.calls, "input") * 0.1 + total(again.calls, "output") * 0.5) / 1e6, 9);
+      expect(total(again.calls, "usd")).toBeCloseTo((total(again.calls, "input") * 0.07 + total(again.calls, "output") * 0.4) / 1e6, 9);
       const third = await campaign("resume", ["work-outcome/P"]);
       expect([third.results.at(-1).reused, total(third.calls, "calls")]).toEqual([true, total(again.calls, "calls")]);
     },
@@ -237,7 +303,7 @@ describe("a campaign in front of mock model hosts", () => {
       const out = join(dir, "out", "full");
       mkdirSync(join(out, "jobs"), { recursive: true });
       const ledger = openCashLedger(join(out, "cash.sqlite"));
-      ledger.reserve({ phase: "smoke", job: "earlier", ref: ADEV_MODELS.answer, usd: 44.95 });
+      ledger.reserve({ phase: "smoke", job: "earlier", ref: legModels("glm-flash").answer, usd: 44.95 });
       ledger.close();
       const run = await campaign("full", ["work-outcome/P"]);
       expect(run.journal.status).toBe("budget-exhausted");

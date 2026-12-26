@@ -6,15 +6,6 @@
   "task": "1",
   "memoryModelCriteriaHash": "1ef0d9a7063343f740b64be0c43f1c3b48a309966515afe3e172d58ea4fe76b5",
   "designSha256": "0325f21153d4391adcd456854193bf95875cace7635ead790714306177566a0a",
-  "models": {
-    "answer": "anthropic/claude-haiku-5-5",
-    "worker": "anthropic/claude-haiku-5-5",
-    "simulator": "anthropic/claude-haiku-5-5",
-    "judges": [
-      "openai-codex/gpt-6.1-terra",
-      "bedrock/global.amazon.ergo-1.0"
-    ]
-  },
   "budget": {
     "cashCapUsd": 45,
     "covers": "every process of gate A-dev: smoke, probes, judges, retries and a later bisection"
@@ -31,58 +22,166 @@
       "6. The wiki stays out of the paid arm; it is opt-in, in the offline suites and in the frozen hash",
       "7. wip/0.17.0 is frozen after merging release/0.17.0",
       "8. The first paid check of plan 210's removals is dropped, and start reminders stay off"
+    ],
+    "2026-12-26, model change": [
+      "Use nemotron 3 super and gpt-oss-120b whichever works",
+      "glm 4.7 flash if it is cheaper that the ones mentioned"
     ]
   },
   "assistantChoices": [
     "The owner approved the design, the models and the cap, not a hash. dev-check.mjs --bind fills manifestHash below from the committed tree",
     "The smoke runs first, inside the same cap; each smoke job and probe also has a cap of its own",
     "The probes: BEAM-100K conversation 9 (5 questions) and MemoryAgentBench-CR history 5 (4 questions), full-r only",
-    "The judges' one-call check is read from the smoke: each judge must have given a non-empty reply before the gate phase starts"
+    "The judges' one-call check is read from the smoke: each judge must have given a non-empty reply before the gate phase starts",
+    "Model change, 2026-12-26: the owner's two messages are quoted as sent. GLM 4.7 Flash is cheaper on both prices, so it is the first leg; Nemotron, then gpt-oss, run only if the leg before fails the go rule (amendment-1.md section 2)",
+    "A leg's smoke runs on that choice alone. No gate phase starts until the owner approves amendment 1: set amendment.status to approved, with approvedBy owner and approvedAt. --bind approves nothing"
   ],
-  "live": {
-    "smoke": {
-      "approved": true,
-      "approvedBy": "owner",
-      "approvedAt": "2026-12-26",
-      "basis": "the owner's approval of design.md, 2026-12-26",
-      "manifestHash": "e6595745897098e5d613de100b200de0e620add5329ed44ed275dad56effbef6",
-      "commit": "9d7d58f0150777764524f6bb82eeadc3f328860a",
-      "jobs": 12,
-      "boundAt": "2026-12-26T17:03:59.145Z",
-      "superseded": [
-        {
-          "manifestHash": "e1fd595309945cee90d00709d95aa41de00858a4a13af80eca78ed82d64995c0",
-          "commit": "b43d78f5787942e3e94d85836458bef1bd32fbdd",
-          "replacedAt": "2026-12-26T16:39:52.626Z"
+  "amendment": {
+    "path": "docs/_evidence/memory-bench/223/final/amendment-1.md",
+    "status": "proposed",
+    "proposedAt": "2026-12-26",
+    "sha256": "58dc526f6ce666077eb2848347b1a58e768d494643945aa4b0945d465b7d4a3d"
+  },
+  "legs": {
+    "haiku": {
+      "status": "stopped",
+      "stoppedAt": "2026-12-26",
+      "reason": "Anthropic credit ran out and could not be renewed; $7.31 of the $45 cap spent. Its records stay and enter no other leg's report",
+      "models": {
+        "answer": "anthropic/claude-haiku-5-5",
+        "worker": "anthropic/claude-haiku-5-5",
+        "simulator": "anthropic/claude-haiku-5-5",
+        "judges": [
+          "openai-codex/gpt-6.1-terra",
+          "bedrock/global.amazon.ergo-1.0"
+        ]
+      },
+      "live": {
+        "smoke": {
+          "approved": true,
+          "approvedBy": "owner",
+          "approvedAt": "2026-12-26",
+          "basis": "the owner's approval of design.md, 2026-12-26",
+          "manifestHash": "e6595745897098e5d613de100b200de0e620add5329ed44ed275dad56effbef6",
+          "commit": "9d7d58f0150777764524f6bb82eeadc3f328860a",
+          "jobs": 12,
+          "boundAt": "2026-12-26T17:03:59.145Z",
+          "superseded": [
+            {
+              "manifestHash": "e1fd595309945cee90d00709d95aa41de00858a4a13af80eca78ed82d64995c0",
+              "commit": "b43d78f5787942e3e94d85836458bef1bd32fbdd",
+              "replacedAt": "2026-12-26T16:39:52.626Z"
+            },
+            {
+              "manifestHash": "cf9bd2bfa11bad188fe4d8e14b1844d5b0ab81627c38bc56919a25f94365475c",
+              "commit": "4a1d2d92be06babdb82838c16f75440e41302f9d",
+              "replacedAt": "2026-12-26T17:03:59.145Z"
+            }
+          ]
         },
-        {
-          "manifestHash": "cf9bd2bfa11bad188fe4d8e14b1844d5b0ab81627c38bc56919a25f94365475c",
-          "commit": "4a1d2d92be06babdb82838c16f75440e41302f9d",
-          "replacedAt": "2026-12-26T17:03:59.145Z"
+        "gate": {
+          "approved": true,
+          "approvedBy": "owner",
+          "approvedAt": "2026-12-26",
+          "basis": "the owner's approval of design.md, 2026-12-26",
+          "manifestHash": "0ada2c0c4c7c70e7d7375cbb9ae9af34df40465f5a7b5e9678b9ce9178a661b9",
+          "commit": "9d7d58f0150777764524f6bb82eeadc3f328860a",
+          "jobs": 14,
+          "boundAt": "2026-12-26T17:03:59.145Z",
+          "superseded": [
+            {
+              "manifestHash": "be8f84188776e42fb4285b17cb1456329b838f1ad98137da6803bbd077af1a48",
+              "commit": "b43d78f5787942e3e94d85836458bef1bd32fbdd",
+              "replacedAt": "2026-12-26T16:39:52.626Z"
+            },
+            {
+              "manifestHash": "a7ab19c0392e8c7ff1e0fcc631738e7c55c4d87cb5a2747b18d995f32a521d56",
+              "commit": "4a1d2d92be06babdb82838c16f75440e41302f9d",
+              "replacedAt": "2026-12-26T17:03:59.145Z"
+            }
+          ]
         }
-      ]
+      }
     },
-    "gate": {
-      "approved": true,
-      "approvedBy": "owner",
-      "approvedAt": "2026-12-26",
-      "basis": "the owner's approval of design.md, 2026-12-26",
-      "manifestHash": "0ada2c0c4c7c70e7d7375cbb9ae9af34df40465f5a7b5e9678b9ce9178a661b9",
-      "commit": "9d7d58f0150777764524f6bb82eeadc3f328860a",
-      "jobs": 14,
-      "boundAt": "2026-12-26T17:03:59.145Z",
-      "superseded": [
-        {
-          "manifestHash": "be8f84188776e42fb4285b17cb1456329b838f1ad98137da6803bbd077af1a48",
-          "commit": "b43d78f5787942e3e94d85836458bef1bd32fbdd",
-          "replacedAt": "2026-12-26T16:39:52.626Z"
+    "glm-flash": {
+      "status": "open",
+      "models": {
+        "answer": "bedrock/zai.glm-4.7-flash",
+        "worker": "bedrock/zai.glm-4.7-flash",
+        "simulator": "bedrock/zai.glm-4.7-flash",
+        "judges": [
+          "openai-codex/gpt-6.1-terra",
+          "bedrock/global.amazon.ergo-1.0"
+        ]
+      },
+      "live": {
+        "smoke": {
+          "approved": true,
+          "approvedBy": "owner",
+          "approvedAt": "2026-12-26",
+          "basis": "the owner's choice of models, 2026-12-26 (ownerDecisions, \"model change\")",
+          "manifestHash": null
         },
-        {
-          "manifestHash": "a7ab19c0392e8c7ff1e0fcc631738e7c55c4d87cb5a2747b18d995f32a521d56",
-          "commit": "4a1d2d92be06babdb82838c16f75440e41302f9d",
-          "replacedAt": "2026-12-26T17:03:59.145Z"
+        "gate": {
+          "approval": "amendment.status, which is the owner's to give",
+          "manifestHash": null
         }
-      ]
+      }
+    },
+    "nemotron": {
+      "status": "open",
+      "models": {
+        "answer": "bedrock/nvidia.nemotron-super-3-120b",
+        "worker": "bedrock/nvidia.nemotron-super-3-120b",
+        "simulator": "bedrock/nvidia.nemotron-super-3-120b",
+        "judges": [
+          "openai-codex/gpt-6.1-terra",
+          "bedrock/global.amazon.ergo-1.0"
+        ]
+      },
+      "live": {
+        "smoke": {
+          "approved": true,
+          "approvedBy": "owner",
+          "approvedAt": "2026-12-26",
+          "basis": "the owner's choice of models, 2026-12-26 (ownerDecisions, \"model change\")",
+          "manifestHash": null
+        },
+        "gate": {
+          "approval": "amendment.status, which is the owner's to give",
+          "manifestHash": null
+        }
+      }
+    },
+    "gpt-oss": {
+      "status": "open",
+      "models": {
+        "answer": "bedrock/openai.gpt-oss-120b-1:0",
+        "worker": "bedrock/openai.gpt-oss-120b-1:0",
+        "simulator": "bedrock/openai.gpt-oss-120b-1:0",
+        "judges": [
+          "openai-codex/gpt-6.1-terra",
+          "bedrock/global.amazon.ergo-1.0"
+        ]
+      },
+      "live": {
+        "smoke": {
+          "approved": true,
+          "approvedBy": "owner",
+          "approvedAt": "2026-12-26",
+          "basis": "the owner's choice of models, 2026-12-26 (ownerDecisions, \"model change\")",
+          "manifestHash": null
+        },
+        "gate": {
+          "approval": "amendment.status, which is the owner's to give",
+          "manifestHash": null
+        }
+      }
     }
-  }
+  },
+  "legOrder": [
+    "glm-flash",
+    "nemotron",
+    "gpt-oss"
+  ]
 }

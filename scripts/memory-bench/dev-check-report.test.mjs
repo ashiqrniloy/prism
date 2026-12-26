@@ -3,7 +3,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadAmaDraw, partitionEpisodeIds } from "./ama-bench/run.mjs";
 import { freezeBlockers } from "./audit/readiness.mjs";
-import { ADEV_LONG_SESSIONS, ADEV_MODELS, adevJobId, adevJobs } from "./dev-check.mjs";
+import { ADEV_LONG_SESSIONS, adevJobId, adevJobs } from "./dev-check.mjs";
+import { ADEV_FIRST_LEG, isCoreJob, legModels } from "./dev-check-legs.mjs";
 import { applyQaFloor, buildAdevReport } from "./dev-check-report.mjs";
 
 /** Task 0.5's recorded full-r personas stand in for every work-outcome arm: a known, complete 70-persona run. */
@@ -12,7 +13,9 @@ const recorded = (() => {
   const files = readdirSync(RUNS).filter((name) => /^run-.*work-outcome\.full-r-\d+\.json$/.test(name));
   return files.map((name) => JSON.parse(readFileSync(join(RUNS, name), "utf8"))).find((report) => report.status === "completed");
 })();
+const ADEV_MODELS = legModels(ADEV_FIRST_LEG);
 const manifest = {
+  leg: ADEV_FIRST_LEG,
   productHash: "p".repeat(64),
   frozenProductHash: "f".repeat(64),
   manifestHash: "m".repeat(64),
@@ -135,18 +138,40 @@ describe("the three-way verdict", () => {
     expect(report.sleepAlone.rows).toHaveLength(5);
     expect(report.decision.marginPoints).toBe(2);
     expect(report.decision.rows.filter((row) => row.row !== "W4").every((row) => row.nonInferiorRegistered === true)).toBe(true);
-  });
+  }, 60_000);
   test("partial_data_never_passes", async () => {
     for (const job of adevJobs()) {
       const gone = await build({ [job.id]: null });
       expect([job.id, gone.verdict, gone.missing]).toEqual([job.id, "incomplete", [{ job: job.id, block: job.block, why: "not-run" }]]);
       const whole = reports().get(job.id);
+      const failed = await build({ [job.id]: { ...whole, status: "failed" } });
+      expect([job.id, failed.verdict, failed.missing[0].why]).toEqual([job.id, "incomplete", "failed"]);
+      // Amendment 1: the cash may leave a job unread that the verdict does not need, and no other.
       const cut = await build({ [job.id]: { ...whole, status: "failed" } }, { stopped: { [job.id]: "cap" } });
-      expect([job.id, cut.verdict, cut.missing[0].why]).toEqual([job.id, "incomplete", "stopped-by-cash-cap"]);
+      const { why } = [...cut.missing, ...cut.notRead][0];
+      expect([job.id, cut.verdict, why]).toEqual([
+        job.id,
+        ...(isCoreJob(job) ? ["incomplete", "stopped-by-cash-cap"] : ["pass", "cash-ceiling"]),
+      ]);
     }
     const old = await build({ [adevJobId("lifecycle", "full-r")]: { ...lifecycle, productHash: "x" } });
     expect([old.verdict, old.missing[0].why]).toEqual(["incomplete", "another-product"]);
   }, 200_000);
+  test("a_gate_whose_cash_ends_after_the_decision_jobs_still_decides", async () => {
+    const extra = adevJobs().filter((job) => !isCoreJob(job));
+    const none = Object.fromEntries(extra.map((job) => [job.id, null]));
+    const stopped = Object.fromEntries(extra.map((job) => [job.id, "ceiling"]));
+    const report = await build(none, { stopped });
+    expect([report.verdict, report.status, report.missing, report.notRead.length]).toEqual(["pass", "complete", [], 8]);
+    expect([report.sleepAlone, report.sessionBenchLong, report.leg]).toEqual([null, null, ADEV_FIRST_LEG]);
+    expect(report.limitations.join()).toContain("8 job(s) outside the verdict unread");
+    // One arm of a session missing: that session is not read, the others are.
+    const [one] = ADEV_LONG_SESSIONS;
+    const id = adevJobId(`long.${one}`, "STM-only");
+    expect((await build({ [id]: null }, { stopped: { [id]: "ceiling" } })).sessionBenchLong.sessions).toBe(2);
+    // Not run for another reason than cash is still a gap.
+    expect((await build(none)).verdict).toBe("incomplete");
+  });
   test("a_lost_question_persona_or_foreign_route_is_no_pass", async () => {
     const short = locomo(() => true);
     short.results.pop();
@@ -170,7 +195,9 @@ describe("the three-way verdict", () => {
     expect([wrong.verdict, wrong.missing]).toEqual(["incomplete", []]);
     const quiet = `${adevJobId("work-outcome", "agent-sleep")}: zero memory activity: Sleep never ran`;
     expect((await build({}, { warnings: [quiet] })).verdict).toBe("incomplete");
-    expect((await build({}, { warnings: ["223-adev.locomo.P: cost $0.26 is over 1.5 times the expected $0.15"] })).verdict).toBe("pass");
+    expect((await build({}, { warnings: [`${adevJobId("locomo", "P")}: cost $0.26 is over 1.5 times the expected $0.15`] })).verdict).toBe(
+      "pass",
+    );
   });
   test("swapped_arms_are_no_report_and_no_verdict", async () => {
     // A clear loss, filed under the other arm's name, would read as a gain; a gain as harm.

@@ -47,7 +47,7 @@ const isM41Job = (options) => (options.gate === "M-4.1" || options.gate === "M-5
 const isM5Job = (options) => options.gate === "M-5";
 /** Plan 223 Task 1: gate A-dev (`../dev-check.mjs`); only its full arm's claims go to the judges (W5, design section 3). */
 const isADev = (options) => options.gate === ADEV_GATE;
-export const auditsClaims = (options) => !isADev(options) || options.arm === ADEV_AUDIT_ARM;
+export const auditsClaims = (options) => !isADev(options) || (options.arm === ADEV_AUDIT_ARM && options.claimAudit !== false);
 
 const tally = (codes) =>
   Object.entries(codes)
@@ -222,6 +222,8 @@ export function parseLiveArgs(argv) {
     else if (arg === "--judge-calls") options.judgeCalls = Number(next());
     else if (arg === "--output") options.output = next();
     else if (arg === "--free-only") options.answerFreeOnly = true;
+    // Plan 223 Task 1, amendment 1: gate A-dev only (`auditsClaims`).
+    else if (arg === "--no-claim-audit") options.claimAudit = false;
     else if (arg === "--personas") options.personaLimit = Number(next());
     // Plan 222 Task 2.1: the personas by id (gate M-3's seven for the R3 re-read).
     else if (arg === "--persona-ids") options.personaIds = next().split(",").filter(Boolean);

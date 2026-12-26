@@ -3,6 +3,7 @@
  * process, so a live child runs end to end with no network, no key and no spend. It is loaded before the cash guard, which
  * therefore wraps it as it wraps the real `fetch`. A host it does not know is refused, so no test can leave the machine.
  */
+import { appendFileSync } from "node:fs";
 import { createEmptyVault, serializeVault, upsertCredentialEntry } from "../../packages/extensions/keyring/src/vault.ts";
 
 Bun.plugin({
@@ -46,6 +47,12 @@ const OUTPUT = 20;
 /** After this many model calls the account's window is spent: how a test stops a job halfway. */
 const LIMIT = Number(process.env.DEV_CHECK_MOCK_LIMIT ?? Number.POSITIVE_INFINITY);
 let calls = 0;
+/** Where to write the fields a model call carried beside its text, as they would have left the machine. */
+const WIRE = process.env.DEV_CHECK_MOCK_WIRE;
+const FIELDS = ["model", "max_tokens", "temperature", "reasoning", "reasoning_effort", "thinking", "parallel_tool_calls", "service_tier"];
+const record = (body) =>
+  WIRE &&
+  appendFileSync(WIRE, `${JSON.stringify(Object.fromEntries(FIELDS.filter((key) => key in body).map((key) => [key, body[key]])))}\n`);
 
 const sse = (events) =>
   new Response(events.map(([name, data]) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`).join(""), {
@@ -121,6 +128,10 @@ globalThis.fetch = async (input, init) => {
     });
   const body = JSON.parse(init?.body ?? (await input.text()));
   if (url.hostname === "api.openai.com" && url.pathname === "/v1/responses") return responses(body, verdict(body));
-  if (/^bedrock-runtime\..*\.amazonaws\.com$/.test(url.hostname)) return chat(body, verdict(body));
+  // Ergo judges; every other Bedrock model is a leg's: it answers, works for the memory and plays the user.
+  if (/^bedrock-runtime\..*\.amazonaws\.com$/.test(url.hostname)) {
+    record(body);
+    return chat(body, body.model.includes("ergo") ? verdict(body) : "Noted. Done.");
+  }
   throw new Error(`dev-check mock upstream: ${url.hostname} is not mocked`);
 };

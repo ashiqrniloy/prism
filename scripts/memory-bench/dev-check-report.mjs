@@ -6,9 +6,11 @@
  * 2. pass: the pooled lower bound is at least -2, no row is worse, and neither QA estimate is under -10.
  * 3. not-decided: the rest.
  *
- * A block that is missing, stopped by the cash cap, or incomplete makes the verdict `incomplete`: partial data never
- * passes. So does an arm that never succeeded once, or whose memory never fired: that is a harness fault, and two dead
- * arms are equal. What could be computed is still shown beside it. `readiness.mjs --freeze` reads `verdict`,
+ * A report covers one leg: one model in every arm (amendment 1). A decision job that is missing, stopped by the cash cap,
+ * or incomplete makes the verdict `incomplete`: partial data never passes. So does an arm that never succeeded once, or
+ * whose memory never fired: that is a harness fault, and two dead arms are equal. A job outside the decision (`agent`, the
+ * lifecycle, session-bench-long) that the cash ceiling cut is listed in `notRead` and leaves the verdict alone. What could
+ * be computed is still shown beside it. `readiness.mjs --freeze` reads `verdict`,
  * `frozenProductHash` and `arms`.
  */
 import { createHash } from "node:crypto";
@@ -19,8 +21,6 @@ import { amaAccuracyRows, loadAmaDraw, partitionEpisodeIds } from "./ama-bench/r
 import {
   ADEV_LEDGER,
   ADEV_LONG_SESSIONS,
-  ADEV_MODELS,
-  ADEV_OUTPUT_PREFIX,
   ADEV_REPORT,
   ADEV_RUNS,
   adevHealth,
@@ -28,7 +28,8 @@ import {
   adevJobs,
   adevManifestPath,
 } from "./dev-check.mjs";
-import { openCashLedger } from "./dev-check-cash.mjs";
+import { ADEV_GATE_CEILING_USD, openCashLedger } from "./dev-check-cash.mjs";
+import { ADEV_FIRST_LEG, isCoreJob, legJobPrefix, legOutputPrefix } from "./dev-check-legs.mjs";
 import { fullProductReport, pairedWorkRows } from "./pooled-work.mjs";
 import { loadM3Reports, locomoItems, workRows } from "./rehearsal-gate.mjs";
 import { compareLong, pressureTasksFrom } from "./session-bench-long/score.mjs";
@@ -79,13 +80,13 @@ export const isReportOf = (report, job) =>
     : report.jobId === job.id && report.arm === job.arm && (!job.block.startsWith("long.") || report.session === job.block.slice(5));
 
 /** Reports of one pair must come from one product and one route, on the dev partition. */
-function assertOneProduct(name, reports, { productHash }) {
+function assertOneProduct(name, reports, { productHash, models }) {
   for (const report of reports) {
     if (report?.status !== "completed") throw new Error(`${name}: ${report ? `a run is ${report.status}` : "a run is missing"}`);
     if (report.productHash !== productHash) throw new Error(`${name}: a run is of another product`);
     if ((report.partition ?? report.subset) !== "dev") throw new Error(`${name}: a run is not on the dev partition`);
     const answer = report.models?.answer ?? `${report.provider}/${report.model}`;
-    if (answer !== ADEV_MODELS.answer) throw new Error(`${name}: a run was answered by ${answer}`);
+    if (answer !== models.answer) throw new Error(`${name}: a run was answered by ${answer}`);
   }
 }
 
@@ -137,13 +138,13 @@ function evidenceCoverage(get) {
 }
 
 /** Tokens and dollars per successful session, from the ledger: every attempt counts, and a resumed job counts once. */
-function costPerSuccess(get, summary) {
+function costPerSuccess(get, summary, { leg, models }) {
   const row = (arm) => {
     const report = get("work-outcome", arm);
     const rows = report?.status === "completed" ? workRows(report, arm) : null;
-    const calls = summary.filter((entry) => entry.job === adevJobId("work-outcome", arm));
+    const calls = summary.filter((entry) => entry.job === adevJobId("work-outcome", arm, "gate", leg));
     if (!rows || !calls.length) return null;
-    const own = calls.filter((entry) => !ADEV_MODELS.judges.includes(entry.ref));
+    const own = calls.filter((entry) => !models.judges.includes(entry.ref));
     const sum = (list, key) => list.reduce((total, entry) => total + entry[key], 0);
     const successes = rows.filter((session) => session.W6 === 1).length;
     const tokens = sum(own, "input") + sum(own, "output");
@@ -185,8 +186,9 @@ function claimSupport(get) {
   };
 }
 
-function longBlock(get, manifest) {
-  const rows = ADEV_LONG_SESSIONS.flatMap((session) => ["memory-off-llm", "STM-only"].map((arm) => get(`long.${session}`, arm)));
+function longBlock(get, manifest, sessions) {
+  if (!sessions.length) return null;
+  const rows = sessions.flatMap((session) => ["memory-off-llm", "STM-only"].map((arm) => get(`long.${session}`, arm)));
   assertOneProduct("session-bench-long", rows, manifest);
   return import("./session-bench-long/live.mjs").then(({ unitsFromLongRows }) => {
     const pressureTasks = pressureTasksFrom(
@@ -205,7 +207,7 @@ function longBlock(get, manifest) {
       after: points("after"),
       control: points("C-stable"),
       task: points("task"),
-      caveat: "three sessions: the interval has three clusters and shows a direction only",
+      caveat: `${sessions.length} session(s), as many clusters: the interval shows a direction only`,
     };
   });
 }
@@ -274,11 +276,12 @@ export async function buildAdevReport({
   warnings = [],
   locomoIds,
 } = {}) {
-  const jobs = adevJobs();
+  const { leg } = manifest;
+  const jobs = adevJobs({ leg });
   // A report filed under another job's name would turn a gain into harm, or harm into a pass: it is no report of the job.
   const swapped = new Set(jobs.filter((job) => reports.has(job.id) && !isReportOf(reports.get(job.id), job)).map((job) => job.id));
   const get = (block, arm) => {
-    const id = adevJobId(block, arm);
+    const id = adevJobId(block, arm, "gate", leg);
     return swapped.has(id) ? undefined : reports.get(id);
   };
   const ids =
@@ -286,11 +289,14 @@ export async function buildAdevReport({
     Object.values(JSON.parse(await readFile(join(root, "scripts/memory-bench/robustness-locomo.json"), "utf8")).abilities.dev)
       .flat()
       .map((id) => `locomo:${id}`);
-  const missing = jobs
-    .filter(
-      (job) =>
-        swapped.has(job.id) || reports.get(job.id)?.status !== "completed" || reports.get(job.id).productHash !== manifest.productHash,
-    )
+  const unread = jobs.filter(
+    (job) => swapped.has(job.id) || reports.get(job.id)?.status !== "completed" || reports.get(job.id).productHash !== manifest.productHash,
+  );
+  // Amendment 1: only the cash may leave a job unread, and only one the verdict does not need.
+  const cut = new Set(unread.filter((job) => stopped[job.id] && !swapped.has(job.id) && !isCoreJob(job)).map((job) => job.id));
+  const notRead = jobs.filter((job) => cut.has(job.id)).map((job) => ({ job: job.id, block: job.block, why: "cash-ceiling" }));
+  const missing = unread
+    .filter((job) => !cut.has(job.id))
     .map((job) => {
       const report = reports.get(job.id);
       const why = stopped[job.id]
@@ -319,11 +325,14 @@ export async function buildAdevReport({
     assertOneProduct("work-outcome", runs, manifest);
     return fullProductReport({ ...pairedWorkRows(...runs), expectedPersonas, marginPoints: ADEV_MARGIN_POINTS, ...rest });
   };
-  const sleepAlone = await attempt(() => pair("agent", "agent-sleep", { namedRows: ["W1", "W2", "W3", "W4", "W6"] }));
+  const agentCut = cut.has(adevJobId("work-outcome", "agent", "gate", leg));
+  const sleepAlone = agentCut ? null : await attempt(() => pair("agent", "agent-sleep", { namedRows: ["W1", "W2", "W3", "W4", "W6"] }));
   const combined = await attempt(async () =>
     applyQaFloor(await pair("P", "agent-sleep", { suites: await qaSuites(get, manifest, ids), namedRows: [...ADEV_NAMED_ROWS] })),
   );
-  const long = await attempt(() => longBlock(get, manifest));
+  // Whole sessions only: a session with one arm compares nothing.
+  const sessions = ADEV_LONG_SESSIONS.filter((session) => !notRead.some((row) => row.block === `long.${session}`));
+  const long = await attempt(() => longBlock(get, manifest, sessions));
   // Two arms that both do nothing are equal, and equal passes. Such a run measured the harness, not the product.
   for (const arm of ["P", "agent", "agent-sleep"]) {
     const report = get("work-outcome", arm);
@@ -339,7 +348,7 @@ export async function buildAdevReport({
       if (report?.status === "completed" && !items(report).some((row) => row.value > 0))
         problems.push(`${name} ${arm}: no answer was right`);
     }
-  problems.push(...warnings.filter((text) => text.startsWith("223-adev.") && text.includes("zero memory activity")));
+  problems.push(...warnings.filter((text) => text.startsWith(legJobPrefix(leg, "gate")) && text.includes("zero memory activity")));
   const read = async (path) => (existsSync(join(root, path)) ? readFile(join(root, path), "utf8") : null);
   const quoted = {};
   for (const [gate, path] of Object.entries(QUOTED)) {
@@ -359,7 +368,8 @@ export async function buildAdevReport({
     ? { path: DEFERRED, sha256: sha256(deferredText), verifiedShare: deferred.verifiedShare, semanticWrites: deferred.semanticWrites }
     : null;
 
-  const complete = !missing.length && !problems.length && combined !== null && sleepAlone !== null && long !== null;
+  const complete =
+    !missing.length && !problems.length && combined !== null && (agentCut || sleepAlone !== null) && (!sessions.length || long !== null);
   // Harm in complete decision rows is news even when another block is missing; a pass is not.
   const outcome = combined?.outcome === "harm" ? "harm" : complete ? combined.outcome : "incomplete";
   const reasons = [
@@ -372,12 +382,14 @@ export async function buildAdevReport({
     plan: "223",
     task: "1",
     gate: "A-dev",
+    leg,
     partition: "dev",
     status: complete ? "complete" : "incomplete",
     outcome,
     verdict: outcome,
     reasons,
     missing,
+    notRead,
     next: {
       pass: "freeze on this commit",
       harm: "bisect on the suite that showed harm (design section 5)",
@@ -389,7 +401,9 @@ export async function buildAdevReport({
     commit: manifest.tree.commit,
     manifestHash: manifest.manifestHash,
     design: manifest.design,
+    amendment: manifest.amendment,
     models: manifest.models,
+    routeSettings: manifest.routeSettings,
     arms: {
       candidate: "agent-sleep",
       base: "P",
@@ -401,7 +415,7 @@ export async function buildAdevReport({
     sleepAlone,
     W5: claimSupport(get),
     evidenceCoverage: evidenceCoverage(get),
-    costPerSuccess: costPerSuccess(get, summary),
+    costPerSuccess: costPerSuccess(get, summary, manifest),
     sessionBenchLong: long,
     gateDirections: gateDirections({ get, combined: combined && { ...combined, sleepAlone }, long, quoted, deferredR1 }),
     spend: { usd: spentUsd, capUsd: manifest.cashCapUsd },
@@ -409,16 +423,28 @@ export async function buildAdevReport({
     limitations: [
       "The QA rows cover STM, Rehearsal and LTM. No QA row runs Sleep; only work-outcome does.",
       "LoCoMo's full-r arm is plan 219's measured arm, with scope priming on; the agent arms have it off.",
-      "One answer model (Claude Haiku 5.5). LoCoMo has nine conversations; its row can miss a large loss, hence the 10-point floor.",
-      "BEAM-100K and MemoryAgentBench-CR ran as one-history probes for price and runner faults; they decide nothing.",
+      `One answer model (${manifest.models.answer}). LoCoMo has nine conversations; its row can miss a large loss, hence the 10-point floor.`,
+      "BEAM-100K and MemoryAgentBench-CR ran as one-history probes on Claude Haiku 5.5, for price and runner faults; they decide nothing.",
+      ...(notRead.length ? [`The cash ceiling left ${notRead.length} job(s) outside the verdict unread (notRead).`] : []),
       "Rows quoted from earlier gates were not run on this product.",
     ],
   };
 }
 
-export async function writeAdevReport({ root = "." } = {}) {
-  const manifest = JSON.parse(await readFile(join(root, adevManifestPath("gate")), "utf8"));
-  const reports = await loadM3Reports(join(root, ADEV_RUNS), `${ADEV_OUTPUT_PREFIX.gate}-`);
+/** Why a gate job of a leg cannot be run any more: the guard stopped it, or it no longer fits under the ceiling. */
+const cashStops = (health, leg) =>
+  Object.fromEntries(
+    adevJobs({ leg }).flatMap((job) => {
+      const row = health.jobs.find((entry) => entry.job === job.id);
+      const need = Math.max(job.expectedUsd - (row?.usd ?? 0), job.expectedUsd / 10);
+      if (row?.status === "completed" || row?.status === "running") return [];
+      return row?.stoppedBy || health.spentUsd + need > ADEV_GATE_CEILING_USD ? [[job.id, row?.stoppedBy ?? "ceiling"]] : [];
+    }),
+  );
+
+export async function writeAdevReport({ root = ".", leg = ADEV_FIRST_LEG } = {}) {
+  const manifest = JSON.parse(await readFile(join(root, adevManifestPath("gate", leg)), "utf8"));
+  const reports = await loadM3Reports(join(root, ADEV_RUNS), `${legOutputPrefix(leg, "gate")}-`);
   const health = await adevHealth({ root });
   let summary = [];
   if (existsSync(resolve(root, ADEV_LEDGER))) {
@@ -428,13 +454,16 @@ export async function writeAdevReport({ root = "." } = {}) {
   }
   const path = join(root, ADEV_REPORT);
   const earlier = existsSync(path) ? JSON.parse(await readFile(path, "utf8")) : null;
+  // One leg decides. Another leg's finished report is never replaced by a second opinion.
+  if (earlier?.status === "complete" && earlier.leg !== leg)
+    throw new Error(`AdevReport: ${ADEV_REPORT} holds leg ${earlier.leg}'s finished report; leg ${leg} may not replace it`);
   const report = await buildAdevReport({
     root,
     manifest,
     reports,
     summary,
     spentUsd: health.spentUsd,
-    stopped: Object.fromEntries(health.jobs.filter((job) => job.stoppedBy).map((job) => [job.job, job.stoppedBy])),
+    stopped: cashStops(health, leg),
     warnings: health.jobs.flatMap((job) => job.warnings.map((text) => `${job.job}: ${text}`)),
   });
   // The owner's word on a not-decided read is written by hand; a rebuild of the same read keeps it.

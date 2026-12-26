@@ -29,6 +29,8 @@ export function screen209WorkArgv(job, { output, maxInput }) {
     ...(job.personaLimit ? ["--personas", String(job.personaLimit)] : []),
     ...(job.personaIds ? ["--persona-ids", job.personaIds.join(",")] : []),
     ...(job.freeOnly ? ["--free-only"] : []),
+    // Plan 223 Task 1, amendment 1: a leg's smoke leaves the claim audit to the gate.
+    ...(job.auditClaims === false ? ["--no-claim-audit"] : []),
     ...(job.fabricOverlay ? ["--fabric-overlay", JSON.stringify(job.fabricOverlay)] : []),
     ...(job.worker ? ["--worker", job.worker] : []),
     ...(job.rehearsalModel ? ["--rehearsal-model", job.rehearsalModel] : []),

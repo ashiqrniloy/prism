@@ -21,12 +21,23 @@ import { isLoopbackHost, normalizeUsageMetrics, parseRawUpstreamUsage } from "..
 
 /** The owner's cap (2026-12-26): every process of gate A-dev, its smoke, probes, judges and a later bisection. */
 export const ADEV_CASH_CAP_USD = 45;
+/** The gate phases stop here, so a bisection still has $3 (design section 5). */
+export const ADEV_GATE_CEILING_USD = 42;
+/** Everything one leg's smoke may cost. */
+export const ADEV_LEG_SMOKE_CAP_USD = 2.5;
 /**
  * Registered prices, USD per million tokens. Claude Haiku 5.5: `packages/providers/anthropic/src/models.ts`, with the 5-minute
  * cache write at 1.25x input (every write in Task 0.5's logs) and five times every price once a prompt passes 100,000
  * tokens. The judges are Task 0.5's (`deferred-mt.mjs` `DMT_JUDGE_PRICE`): gpt-6.1-terra runs on a subscription and is counted
  * at Ergo 1.0's list price as an upper bound.
  */
+/**
+ * GLM 4.7 Flash, Nemotron 3 Super, gpt-oss-120b (amendment 1): the AWS price list for us-west-2, on demand, Standard tier,
+ * published 2026-12-23, read 2026-12-26 (https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrock/current/us-west-2/index.json).
+ * It lists no cache price and the routes report no cached tokens, so a cached or written token is priced as a fresh one.
+ * The Flex tier costs half, but AWS documents it for work that can wait longer. No request asks for it.
+ */
+const noCache = (input, output, maxOutput) => Object.freeze({ input, cacheRead: input, cacheWrite: input, output, maxOutput });
 const JUDGE = Object.freeze({ input: 1, cacheRead: 0.03, cacheWrite: 1.25, output: 3, maxOutput: 131_072 });
 export const ADEV_PRICES = Object.freeze({
   "anthropic/claude-haiku-5-5": Object.freeze({
@@ -37,6 +48,9 @@ export const ADEV_PRICES = Object.freeze({
     maxOutput: 131_072,
     longPrompt: Object.freeze({ over: 100_000, times: 5 }),
   }),
+  "bedrock/zai.glm-4.7-flash": noCache(0.07, 0.4, 131_072),
+  "bedrock/nvidia.nemotron-super-3-120b": noCache(0.15, 0.65, 32_768),
+  "bedrock/openai.gpt-oss-120b-1:0": noCache(0.15, 0.6, 16_384),
   "bedrock/global.amazon.ergo-1.0": JUDGE,
   // Its requests name no output limit. No cash is at stake, so its reservation is a large reply, not the longest one.
   "openai-codex/gpt-6.1-terra": Object.freeze({ ...JUDGE, maxOutput: 32_768 }),
@@ -99,6 +113,66 @@ export function replyFlags(text) {
   return { empty: !content, refused: /"stop_reason":\s*"refusal"|"type":\s*"refusal"|"finish_reason":\s*"content_filter"/.test(text) };
 }
 
+const LEAKED = /<\/?think>|<\/?reasoning>|<\/?tool_call>|<\/?arg_(?:key|value)>|<\|[a-z_]+\|>/i;
+/** Bedrock's Chat stream puts each piece of reasoning in an element of its own; the provider reads those as thinking. */
+const INLINE_REASONING = /^<reasoning>[\s\S]*<\/reasoning>$/;
+/**
+ * Counts for the go rule, from one Chat Completions reply (streamed or not), read as the provider's codec reads it: empty
+ * (reasoning or blanks only), cut by the output limit, tool calls, those no tool could run (a name that was not offered,
+ * arguments that are no JSON object, a required field missing), and reasoning or tool markup left in the text. Null for
+ * another wire.
+ */
+export function replyHealth(text, body) {
+  const events = text.trimStart().startsWith("{")
+    ? [text]
+    : text.split("\n").flatMap((line) => (line.startsWith("data:") ? [line.slice(5).trim()] : []));
+  const calls = [];
+  /** The open call at each wire index. A new id at a held index is a new call: some gateways send every call at 0. */
+  const open = new Map();
+  let content = "";
+  let cut = false;
+  let chat = false;
+  for (const event of events) {
+    let choices;
+    try {
+      choices = JSON.parse(event).choices;
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(choices)) continue;
+    chat = true;
+    for (const choice of choices) {
+      const part = choice.delta ?? choice.message ?? {};
+      if (typeof part.content === "string" && !INLINE_REASONING.test(part.content)) content += part.content;
+      if (choice.finish_reason === "length") cut = true;
+      for (const [at, call] of (part.tool_calls ?? []).entries()) {
+        const key = call.index ?? at;
+        let kept = open.get(key);
+        if (!kept || (call.id && kept.id && call.id !== kept.id)) {
+          kept = { id: "", name: "", args: "" };
+          open.set(key, kept);
+          calls.push(kept);
+        }
+        kept.id ||= call.id ?? "";
+        kept.name ||= call.function?.name ?? "";
+        kept.args += call.function?.arguments ?? "";
+      }
+    }
+  }
+  if (!chat) return null;
+  const offered = new Map((body?.tools ?? []).map((tool) => [tool.function?.name, tool.function?.parameters?.required ?? []]));
+  const runs = ({ name, args }) => {
+    try {
+      const value = JSON.parse(args.trim() || "{}");
+      return value !== null && typeof value === "object" && !Array.isArray(value) && offered.get(name).every((key) => key in value);
+    } catch {
+      return false;
+    }
+  };
+  const badToolCalls = calls.filter((call) => !offered.has(call.name) || !runs(call)).length;
+  return { empty: !content.trim() && !calls.length, cut, toolCalls: calls.length, badToolCalls, leaked: LEAKED.test(content) };
+}
+
 /**
  * False for an Anthropic stream that ended before `message_stop`: its first event names the input and a token or two of
  * output, so its usage would price a long reply at almost nothing. Other routes report usage only at the end.
@@ -116,7 +190,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   job TEXT PRIMARY KEY, phase TEXT NOT NULL, expected REAL NOT NULL, cap REAL, pid INTEGER, running INTEGER NOT NULL, stoppedBy TEXT);
 `;
 const COMMITTED = "COALESCE(SUM(COALESCE(charged, reserved)), 0)";
-const alive = (pid) => {
+export const alive = (pid) => {
   try {
     process.kill(pid, 0);
     return true;
@@ -142,18 +216,22 @@ export function openCashLedger(path, { cap = ADEV_CASH_CAP_USD } = {}) {
   }
   const total = () => db.query(`SELECT ${COMMITTED} AS usd FROM calls`).get().usd;
   const ofJob = (job) => db.query(`SELECT ${COMMITTED} AS usd FROM calls WHERE job = ?`).get(job).usd;
+  /** What every job whose id starts with `prefix` has committed; an empty prefix is all of them. */
+  const ofGroup = (prefix) => db.query(`SELECT ${COMMITTED} AS usd FROM calls WHERE substr(job, 1, ?) = ?`).get(prefix.length, prefix).usd;
   const immediate = (work) => db.transaction(work).immediate();
   return {
     path,
     cap,
     total,
     ofJob,
+    ofGroup,
     /**
-     * Reserve one call, or say why not: `cap` (the owner's cap), `job-cap` (the job's own) or `superseded`: `campaign` is
+     * Reserve one call, or say why not: `cap` (the owner's cap), `group-cap` (`group`: `{ prefix, cap }`, one leg's smoke or
+     * all gate jobs), `job-cap` (the job's own) or `superseded`: `campaign` is
      * the process that started the caller, and another campaign has since taken the job. A child that outlived a killed
      * campaign stops there, so the restart does not pay for the same work beside it.
      */
-    reserve: ({ phase, job, attempt = null, ref, role = null, usd, campaign = null }) =>
+    reserve: ({ phase, job, attempt = null, ref, role = null, usd, campaign = null, group = null }) =>
       immediate(() => {
         if (campaign !== null) {
           const owner = db.query("SELECT pid FROM jobs WHERE job = ?").get(job)?.pid ?? campaign;
@@ -162,6 +240,10 @@ export function openCashLedger(path, { cap = ADEV_CASH_CAP_USD } = {}) {
         if (total() + usd > cap) {
           db.query("UPDATE jobs SET stoppedBy = 'cap' WHERE job = ?").run(job);
           return { refused: "cap" };
+        }
+        if (group && ofGroup(group.prefix) + usd > group.cap) {
+          db.query("UPDATE jobs SET stoppedBy = 'group-cap' WHERE job = ?").run(job);
+          return { refused: "group-cap" };
         }
         const limit = db.query("SELECT cap FROM jobs WHERE job = ?").get(job)?.cap;
         if (typeof limit === "number" && ofJob(job) + usd > limit) {
@@ -193,18 +275,21 @@ export function openCashLedger(path, { cap = ADEV_CASH_CAP_USD } = {}) {
         ),
     /**
      * May this job start? Yes when what is committed, what the running jobs are still expected to need and what this one
-     * is expected to need fit under the cap together. A yes books the job; a job whose campaign died frees its booking.
+     * is expected to need fit under the cap together, and under `group`'s. `margin` widens what the running jobs may still
+     * need: a job outside the verdict must not take their cash. A yes books the job; a job whose campaign died frees its booking.
      */
-    admit: ({ phase, job, expected, cap: jobCap = null, pid = process.pid }) =>
+    admit: ({ phase, job, expected, cap: jobCap = null, pid = process.pid, group = null, margin = 1 }) =>
       immediate(() => {
         for (const row of db.query("SELECT job, pid FROM jobs WHERE running = 1").all())
           if (row.job === job || !alive(row.pid)) db.query("UPDATE jobs SET running = 0 WHERE job = ?").run(row.job);
         const running = db.query("SELECT job, expected FROM jobs WHERE running = 1").all();
-        const open = running.reduce((sum, row) => sum + Math.max(0, row.expected - ofJob(row.job)), 0);
+        const open = running.reduce((sum, row) => sum + Math.max(0, margin * row.expected - ofJob(row.job)), 0);
         const committed = total();
         // A resumed job repeats at most what it had not saved: never less than a tenth of its price.
         const need = Math.max(expected - ofJob(job), expected / 10);
-        if (committed + open + need > cap) return { admitted: false, committed, open, need };
+        const over = (spent, limit) => spent + open + need > limit;
+        const refused = over(committed, cap) || (group && over(ofGroup(group.prefix), group.cap));
+        if (refused) return { admitted: false, committed, open, need, running: running.length };
         db.query(
           "INSERT INTO jobs VALUES (?, ?, ?, ?, ?, 1, NULL) ON CONFLICT (job) DO UPDATE SET phase = excluded.phase, expected = excluded.expected, cap = excluded.cap, pid = excluded.pid, running = 1, stoppedBy = NULL",
         ).run(job, phase, expected, jobCap, pid);
@@ -267,7 +352,7 @@ export function providerErrorNote(status, replyText, requestText = "") {
 }
 
 /** `fetch` behind the ledger. `note(row)` receives one counts-only row per call, for the job's own journal. */
-export function guardedFetch(inner, { ledger, phase, job, attempt, campaign = null, note = () => {} }) {
+export function guardedFetch(inner, { ledger, phase, job, attempt, campaign = null, group = null, note = () => {} }) {
   return async (input, init) => {
     const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
@@ -289,15 +374,30 @@ export function guardedFetch(inner, { ledger, phase, job, attempt, campaign = nu
       return refusal(`no registered price for ${ref}`);
     }
     const role = callRole(bodyText);
-    const booked = ledger.reserve({ phase, job, attempt, ref, role, campaign, usd: reserveUsd(ref, bodyText, body) });
+    const reserved = reserveUsd(ref, bodyText, body);
+    const booked = ledger.reserve({ phase, job, attempt, ref, role, campaign, group, usd: reserved });
     if (booked.refused) {
       note({ type: "guard", at, ref, reason: booked.refused });
       return refusal(booked.refused);
     }
     const settle = (result) => {
-      ledger.settle(booked.id, result);
-      const { usage = {}, usd = null, http = null, empty = false, refused = false } = result;
-      note({ type: "call", at, ref, role, http, usd, input: usage.inputTokens, output: usage.outputTokens, empty, refused });
+      const { health, ...settled } = result;
+      ledger.settle(booked.id, settled);
+      const { usage = {}, usd = null, http = null, empty = false, refused = false } = settled;
+      // A reply without usage keeps its reservation in the ledger, so the journal prices it the same: never as free.
+      note({
+        type: "call",
+        at,
+        ref,
+        role,
+        http,
+        usd: usd ?? reserved,
+        input: usage.inputTokens,
+        output: usage.outputTokens,
+        empty,
+        refused,
+        ...health,
+      });
     };
     let response;
     try {
@@ -324,11 +424,15 @@ export function guardedFetch(inner, { ledger, phase, job, attempt, campaign = nu
       .text()
       .then((text) => {
         const usage = normalizeUsageMetrics(parseRawUpstreamUsage(text));
+        const flags = replyFlags(text);
+        const health = replyHealth(text, body);
         settle({
           usd: usage?.inputTokens && wholeReply(text) ? callUsd(ref, usage) : null,
           http: response.status,
           usage: usage ?? {},
-          ...replyFlags(text),
+          ...flags,
+          empty: health?.empty ?? flags.empty,
+          health,
         });
       })
       .catch(() => settle({ http: response.status }));
@@ -360,13 +464,15 @@ export function installCashGuard(env = process.env) {
   const { PRISM_ADEV_JOB: job, PRISM_ADEV_PHASE: phase } = env;
   const campaign = Number(env.PRISM_ADEV_CAMPAIGN) || null;
   if (!job || !phase) throw new Error("AdevCash: PRISM_ADEV_JOB and PRISM_ADEV_PHASE are required beside PRISM_ADEV_CASH");
+  const groupCap = Number(env.PRISM_ADEV_GROUP_CAP);
+  const group = groupCap > 0 ? { prefix: env.PRISM_ADEV_GROUP ?? "", cap: groupCap } : null;
   const ledger = openCashLedger(path);
   const journal = jobJournalPath(dirname(path), job);
   mkdirSync(dirname(journal), { recursive: true, mode: 0o700 });
   const note = (row) => appendFileSync(journal, `${JSON.stringify({ attempt: env.PRISM_MEMORY_BENCH_ATTEMPT ?? null, ...row })}\n`);
   watchStores(note, path);
   globalThis.fetch = Object.assign(
-    guardedFetch(globalThis.fetch, { ledger, phase, job, attempt: env.PRISM_MEMORY_BENCH_ATTEMPT ?? null, campaign, note }),
+    guardedFetch(globalThis.fetch, { ledger, phase, job, attempt: env.PRISM_MEMORY_BENCH_ATTEMPT ?? null, campaign, group, note }),
     { cashGuard: true },
   );
   return ledger;

@@ -3541,8 +3541,8 @@ library with no command; gate A-dev (below) supplies the registered values. **No
 
 ## Gate A-dev: the combined development check, live (plan 223 Task 1)
 
-`dev-check.mjs` runs the registered design (`docs/_evidence/memory-bench/223/final/design.md`, approved 2026-12-26) on Claude
-Haiku 5.5, development data only, under one $45 cap. `P` and every memory arm are configurations of the same commit.
+`dev-check.mjs` runs the registered design (`docs/_evidence/memory-bench/223/final/design.md`, approved 2026-12-26), development
+data only, under one $45 cap. `P` and every memory arm are configurations of the same commit.
 
 | Block | Arms | Size | Pair that decides |
 |---|---|---|---|
@@ -3552,18 +3552,38 @@ Haiku 5.5, development data only, under one $45 cap. `P` and every memory arm ar
 | Lifecycle | `full-r` | 7 seeds | none: R1 beside Task 0.5's |
 | session-bench-long | `memory-off-llm`, `STM-only` | 3 development sessions | none: a direction |
 
-The smoke runs one or two items of every block, plus one history each of BEAM-100K and MemoryAgentBench-CR (`full-r`).
+**Legs** (`dev-check-legs.mjs`, `223/final/amendment-1.md`). A leg is one model that answers, works for the memory and plays the user
+in every arm. Claude Haiku 5.5 was the first; it stopped at $7.31 when the Anthropic credit ran out, and its records stay. The order
+now, all on Bedrock: `glm-flash`, `nemotron`, `gpt-oss`. Each leg has its own job ids, stores, answers, checkpoints, wire logs,
+journals and manifests; all share the ledger and the cap. A report pairs arms inside one leg.
+
+- **Go rule** (`GO_RULE`, `goVerdict`). GLM runs its smoke. If it passes every line, it runs the gate and no other leg is tried. If it
+  fails one, the next leg runs its smoke. The rule reads tool calls, replies, errors, worker writes, prompt sizes, `P`'s levels and
+  the projected price. It never reads a memory arm's score. A reply is judged as the provider reads it: reasoning alone is an empty
+  reply. A leg with a running smoke job reads `pending`.
+- **Temporary files.** Set `TMPDIR` to a folder on disk for a paid run: jobs work in the system's temporary folder, and a full `/tmp`
+  stops them.
+- **What the cash may leave unread.** `P`, `agent-sleep`, LoCoMo and AMA-Bench run first, and the verdict needs all of them. `agent`,
+  the lifecycle and session-bench-long follow. They wait while running jobs may still need the cash. What the $42 ceiling cuts there
+  goes into the report's `notRead`. This holds only once the owner has approved amendment 1, and so does the gate phase.
+- **A leg's smoke** may cost $2.50: two personas of each family for the three work-outcome arms, one LoCoMo conversation, one AMA-Bench
+  episode with 136K-token prompts (on Haiku), one lifecycle seed, five tasks of one long session. No claim audit and no probes.
+- **Settings** are applied in `legBody`, in front of the transport, in A-dev jobs only (`PRISM_ADEV_LEG`). Change one after a leg has spent
+  money, and its saved items belong to other settings: move them away, or add a leg under a new name.
 
 ```sh
-# On the committed tree. Commit the owner gate record after --bind, which fills in both manifest hashes.
-timeout 120 bun scripts/memory-bench/dev-check.mjs --bind
-timeout 120 bun scripts/memory-bench/dev-check.mjs --preflight [--smoke]  # free: tree, gate, freeze pin, cash guard, smoke
-timeout 172800 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate A-dev --partition dev --parallel-arms 5 [--smoke]
-timeout 60 bun scripts/memory-bench/dev-check.mjs --health [--json]       # while it runs; also --spend, --estimate
-timeout 300 bun scripts/memory-bench/dev-check.mjs --report               # 223/final/report.json
+# On the committed tree. Commit the owner gate record after --bind, which fills in the manifest hashes of every open leg.
+timeout 300 bun scripts/memory-bench/dev-check.mjs --bind
+timeout 120 bun scripts/memory-bench/dev-check.mjs --leg glm-flash --preflight --smoke   # free: tree, gate, freeze pin, cash guard, order
+timeout 172800 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate A-dev --partition dev --leg glm-flash --smoke --parallel-arms 5
+timeout 60 bun scripts/memory-bench/dev-check.mjs --health [--json]                      # while it runs; also --spend, --estimate
+timeout 60 bun scripts/memory-bench/dev-check.mjs --go                                   # every leg's lines, and which leg is next
+# The owner approves amendment 1 (owner-gate.json: amendment.status "approved", approvedBy "owner", approvedAt). Then, on the leg --go names:
+timeout 172800 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate A-dev --partition dev --leg glm-flash --parallel-arms 5
+timeout 300 bun scripts/memory-bench/dev-check.mjs --leg glm-flash --report              # 223/final/report.json
 ```
 
-`campaign.mjs … --manifest [--smoke]` writes a manifest without binding it.
+`--leg` has no default. `campaign.mjs … --manifest --leg <leg> [--smoke]` writes a manifest without binding it.
 
 - **Before a paid call.** The tree must be clean apart from this gate's own outputs in `223/final/`. The manifest pins the last
   commit that changed anything else (plan text excepted), `frozenProductHash`, the four criteria hashes, `design.md`'s sha256 and
@@ -3571,7 +3591,8 @@ timeout 300 bun scripts/memory-bench/dev-check.mjs --report               # 223/
   current cache-stability record. The gate phase also needs a completed smoke on the same product and one usable reply per judge.
 - **Cash guard** (`dev-check-cash.mjs`), a preload in every child. Each model request reserves its largest possible price in one
   SQLite ledger (`.cache/memory-bench/223/a-dev/cash.sqlite`) before it leaves, and settles at the usage in the reply. Prices
-  include the cache write (1.25 times input) and Haiku's five-fold price over 100,000 prompt tokens. A call that never came back
+  include the cache write (1.25 times input) and Haiku's five-fold price over 100,000 prompt tokens. The Bedrock legs report no cached
+  tokens and have no cache price, so each of their tokens is priced as a fresh one. A leg's smoke stops at $2.50 and the gate at $42. A call that never came back
   keeps its reservation, and so does a stream cut before its end; a route without a price is refused. A child that outlived a
   killed campaign is refused once the restart takes its job, so no work is paid twice side by side. A job starts only if the money spent, what running jobs still
   need and its own expected price fit together. **Keep the ledger:** it is the cap's memory over restarts, and it also covers a bisection.
@@ -3614,10 +3635,10 @@ timeout 300 bun scripts/memory-bench/dev-check.mjs --report               # 223/
 - **Leave the checkout alone while it runs.** Children load `packages/`, `src/` and `scripts/` from it when they start. The next job
   does not start once one of these differs from the pinned commit (`tree-changed`); plans and evidence may change.
 - **Children** (`dev-check-jobs.mjs`). AMA-Bench's own command has a fixed arm table, and session-bench-long's is bound to its approved
-  models. This entry runs their exported jobs with this gate's arms. On Haiku it leaves out `parallel_tool_calls` and `reasoning_effort`,
-  which Anthropic refuses; the runner itself keeps one tool call per turn.
+  models. This entry runs their exported jobs with this gate's arms. It leaves out `parallel_tool_calls` and the workers' `reasoning_effort`,
+  which Anthropic refused; the runner itself keeps one tool call per turn.
 - **Report** (`dev-check-report.mjs`). Harm first, then pass, else `not-decided`; a LoCoMo or AMA-Bench estimate under -10 blocks a pass.
-  A missing, failed or capped job, or a report filed under another arm's name, makes the verdict `incomplete`, never a pass. On `not-decided`, the owner's word goes into
+  A missing or failed job, a capped decision job, or a report filed under another arm's name, makes the verdict `incomplete`, never a pass. On `not-decided`, the owner's word goes into
   `ownerAcceptance: { by, at, text }`, which a rebuild of the same read keeps.
 - **Health warnings.** A memory arm with no STM call after 40 agent calls, no store, no note, no Rehearsal or no Sleep pass, and in
   the gate no Rehearsal write or no Sleep model call over all personas, is a fault of the harness: stop and look.

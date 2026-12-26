@@ -6,7 +6,7 @@
  *   this entry gives its exported job (`runAmaJob`) gate A-dev's arm, and changes nothing else it does.
  * - `--block long`: one session-bench-long session, `STM-only` or `memory-off-llm`. That suite's `live.mjs` is bound to one
  *   approved rule (Hy4 Flash, Muse Spark, OpenCode Go's request fields); this entry runs its exported session runner on
- *   Claude Haiku 5.5. Development sessions only. It never writes to that suite's own run roots or evidence.
+ *   the leg's model. Development sessions only. It never writes to that suite's own run roots or evidence.
  *
  *   bun scripts/memory-bench/dev-check-jobs.mjs --block ama|long --offline --job <id> --arm <arm> --output <path>
  *
@@ -68,6 +68,8 @@ export function parseAdevJobArgs(argv) {
     else if (arg === "--episodes") options.episodes = next().split(",").filter(Boolean);
     else if (arg === "--max-input-tokens") options.maxInputTokens = Number(next());
     else if (arg === "--concurrency") options.concurrency = Number(next());
+    // The leg's output limit (amendment 1); without it each block keeps its suite's own.
+    else if (arg === "--max-output-tokens") options.maxOutputTokens = Number(next());
     else if (arg === "--max-tasks") options.maxTasks = Number(next());
     // The campaign names its previous attempt; these jobs resume from their own checkpoints.
     else if (arg === "--resume") next();
@@ -84,7 +86,7 @@ export function parseAdevJobArgs(argv) {
   for (const key of [
     "concurrency",
     ...(options.offline ? [] : ["maxInputTokens"]),
-    ...(options.maxTasks === undefined ? [] : ["maxTasks"]),
+    ...["maxTasks", "maxOutputTokens"].filter((key) => options[key] !== undefined),
   ])
     if (!Number.isSafeInteger(options[key]) || options[key] < 1) throw new Error(`AdevJobArguments: ${key} must be a positive integer`);
   return options;
@@ -136,6 +138,7 @@ async function liveShell(options, base, run) {
     attemptId: reserved.attempt.attemptId,
     arm: options.arm,
     models: { answer: options.model, worker: options.worker },
+    ...(options.maxOutputTokens ? { maxOutputTokens: options.maxOutputTokens } : {}),
     partition: options.partition,
     maxInputTokens: options.maxInputTokens,
     usageSource: "wire-proxy",
@@ -207,7 +210,9 @@ async function runAma(options) {
     }).hash;
   return liveShell(options, { kind: AMA_BENCH_REPORT_KIND }, async ({ open, quota, account, productHash }) => {
     const protocol = protocolOf(productHash);
-    const answer = await open("answer", [...new Set([options.model, options.worker])], { maxOutputTokens: AMA_SAMPLING.mainOutputTokens });
+    const answer = await open("answer", [...new Set([options.model, options.worker])], {
+      maxOutputTokens: options.maxOutputTokens ?? AMA_SAMPLING.mainOutputTokens,
+    });
     const judges = await open("judges", options.judges, { maxOutputTokens: AMA_SAMPLING.judgeOutputTokens });
     const { thinkingLevel } = AMA_SAMPLING;
     const result = await runAmaJob({
@@ -243,9 +248,10 @@ export async function runAmaDevOffline(options, { data, root = join(ADEV_JOBS_CA
 // --- session-bench-long ---------------------------------------------------------------------------------------------
 
 /**
- * One session on Claude Haiku 5.5. Kept from the suite's approved rule: the 32,000-token window, the 16,384-token output
- * reserve of the main agent, 60 tool calls and turns a task, one tool call per turn, temperature as the route allows.
- * Changed, because Anthropic's API refuses the fields: no `parallel_tool_calls` and no `reasoning_effort` on worker calls.
+ * One session on the leg's model. Kept from the suite's approved rule: the 32,000-token window, the 16,384-token output
+ * reserve of the main agent (or the leg's smaller limit), 60 tool calls and turns a task, one tool call per turn,
+ * temperature as the route allows. Changed: no `parallel_tool_calls` and no `reasoning_effort` on worker calls. Anthropic
+ * refuses the fields, and the Bedrock legs do not send them; the runner itself keeps one call per turn.
  */
 async function longSession(options, { providers, models, onTask }) {
   const { runLongArmSession } = await import("./session-bench-long/run.mjs");
@@ -261,7 +267,9 @@ async function longSession(options, { providers, models, onTask }) {
     providers,
     model: live ? models.get(options.model) : { provider: "mock", model: "main" },
     workerModel: live ? options.worker : "worker/session-bench",
-    ...(live ? { workerSpec: models.get(options.worker), mainOutputTokens: MAIN_OUTPUT_TOKENS, thinkingLevel: "low" } : {}),
+    ...(live
+      ? { workerSpec: models.get(options.worker), mainOutputTokens: options.maxOutputTokens ?? MAIN_OUTPUT_TOKENS, thinkingLevel: "low" }
+      : {}),
     window: WINDOW_TOKENS,
     limits: SESSION_BENCH_LONG_RULE.limits,
     toolCallsPerTurn: 1,
