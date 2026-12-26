@@ -861,10 +861,9 @@ export function createRunController(internals: RunControllerInternals): RunContr
   const denied = (reason: string): ExternalToolDecision => ({ allow: false, reason });
 
   const ask = async (request: ExternalToolRequest, support: ExternalAskSupport = {}): Promise<ExternalToolDecision> => {
-    const args =
-      request.args !== null && typeof request.args === "object" && !Array.isArray(request.args)
-        ? (request.args as ToolCallContent["arguments"])
-        : ({} as ToolCallContent["arguments"]);
+    const raw: unknown = request.args;
+    if (raw !== null && raw !== undefined && (typeof raw !== "object" || Array.isArray(raw))) return denied("invalid_arguments");
+    const args = (raw === null || raw === undefined ? {} : raw) as ToolCallContent["arguments"];
     const call = withExternalId(
       { type: "tool_call", id: request.toolCallId, name: request.name, arguments: args },
       assignExternal(request.toolCallId),

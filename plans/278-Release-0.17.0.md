@@ -518,6 +518,47 @@ Measured on a frozen copy of the uncommitted tree (`14343125`, an unreferenced c
     - **Checks:** build and typecheck exit 0 everywhere. In the full package and root suites, 8 failures were not in the previous run: 7 pass alone (load), and one was the stale host-builder index, now regenerated.
     - **Confirmed findings outside this task are in `plans/backlog.md`** (search "plan 278 Task 9.1"). Two need the owner's decision before the release: the A2UI prototype write and vendor calls with non-object input.
 
+- [x] Task 9.2: Fix the A2UI prototype write and deny non-object external-agent input
+  - Added 2026-12-27 with the owner's approval. Source: `plans/backlog.md` (two P1 findings from plan 278 Task 9.1).
+  - Acceptance Criteria:
+    - Functional: A2UI refuses any `updateDataModel` path with a `__proto__` token (after `~1`/`~0` decoding) in the structural pre-pass with `ERR_PRISM_A2UI_OP`, dropping the whole batch; `setAtPointer` descends only through own properties. Component lookup uses `Object.hasOwn`, and a component property named `__proto__` stays an own data key. `RunController.ask` denies a string, array, number or boolean `args` with `{ allow: false, reason: "invalid_arguments" }` before any hook or prompt, even when a hook allows; `null`/omitted stay `{}` and object arguments are unchanged.
+    - Performance: n/a — the added work is one token decode/check per `updateDataModel` path and one primitive check per `ask`.
+    - Code Quality: `constructor` and `prototype` path tokens stay ordinary data keys; no new wrapping option or public API; free-text adapters wrap their own input.
+    - Security: no path can read or change an inherited object; the raw non-object input never appears in the deny reason, events or logs.
+  - Approach:
+    - Documentation Reviewed: `packages/hosts/ag-ui/src/renderer/core.ts`, `renderer/bind.ts`, `a2ui.ts`; `src/loop/run-controller.ts`, `src/loop/types.ts`, `src/driver-kit/broker.ts`; `packages/hosts/mcp-server/src/serve-tools.ts`; `examples/external-agent.ts`; `docs/loop.md`, `docs/drivers.md`, `docs/agent-adapters.md`.
+    - Options Considered:
+      - Refuse `constructor` and `prototype` path tokens too — rejected: with own-property descent they are ordinary data keys, and only `__proto__` reaches an inherited prototype.
+      - Wrap a non-object vendor input as `{ input }` inside `ask` — rejected: an allow would then approve different arguments than the vendor sends. Deny `invalid_arguments`; an adapter for a free-text tool wraps it itself.
+    - Chosen Approach: check decoded pointer tokens and descend own properties in the renderer; guard component lookup and build props with `Object.fromEntries`; deny non-object `ask` input before external-id mapping or the gate; add a clear broker deny message and document adapter wrapping.
+  - API Notes and Examples:
+    ```ts
+    // A free-text adapter wraps its own input; ask never wraps it.
+    const decision = await run.ask({ toolCallId: "v1", name: "echo", args: { input: "rm -rf /" }, effects: ["read"] });
+    ```
+  - Files to Create/Edit:
+    - `packages/hosts/ag-ui/src/renderer/core.ts`, `renderer/bind.ts`, `a2ui.ts`, `json-bounds.ts`
+    - `packages/hosts/ag-ui/src/__tests__/renderer-core.test.ts`, `renderer-bind.test.ts`
+    - `src/loop/run-controller.ts`, `src/loop/types.ts`, `src/driver-kit/broker.ts`, `src/__tests__/driver-primitives.test.ts`
+    - `packages/hosts/mcp-server/src/__tests__/serve-tools.test.ts`, `packages/hosts/mcp-server/README.md`
+    - `docs/loop.md`, `docs/drivers.md`, `docs/agent-adapters.md`, `CHANGELOG.md`, `packages/hosts/CHANGELOG.md`
+    - `plans/backlog.md`
+  - Test Cases to Write:
+    - A2UI `__proto__` paths (`/__proto__/x`, `/a/__proto__/x`, `/list/__proto__/x`, and as the last token): refused, whole batch dropped, prototypes unchanged and cleaned in `finally`; one good plus one bad op changes nothing.
+    - A2UI `constructor` ordinary data key, nested paths/arrays/deletes still work; component types `constructor`, `toString`, `__proto__` show the placeholder; own `__proto__` component prop stays own.
+    - `ask` rejects string/array/number/boolean with `invalid_arguments`, no hook or prompt even with an allowing hook; `null`/`undefined`/`{}`/object unchanged; broker and MCP custom-codec tests see the deny.
+  - Documentation/Wiki Assessment:
+    - Public API or behavior impacted: yes — non-object vendor input is denied; A2UI paths with `__proto__` are refused.
+    - Docs pages to create/edit: `docs/loop.md` (`ask` entry), `docs/drivers.md` (broker/hook input), `docs/agent-adapters.md` (hook codec and approvals), `packages/hosts/mcp-server/README.md` (permission tool); changelogs.
+    - `docs/index.md` update: no
+    - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-27):
+    - **A2UI cause and fix.** `setAtPointer` walked model paths with plain property access, so `/__proto__/x`, `/a/__proto__/x` and `/list/__proto__/x` wrote onto `Object.prototype` or `Array.prototype`. Decoded tokens are now checked in the structural pre-pass and a `__proto__` token returns the existing `Invalid A2UI operation` (`ERR_PRISM_A2UI_OP`), dropping the batch whole; `setAtPointer` descends only through `Object.hasOwn` properties. `constructor` and `prototype` stay ordinary data keys (backlog text corrected). `bind.ts` looks up component renderers with `Object.hasOwn`, and `applyComponents` builds props with `Object.fromEntries`, so a `__proto__` key stays an own data key. The renderer core's validator permits forbidden keys as data (component props/data-model values) while the server-side A2UI projection still rejects them as defense in depth.
+    - **Vendor input cause and fix.** `ask` replaced string/array/number/boolean `args` with `{}` before the gate and prompt. It now returns `{ allow: false, reason: "invalid_arguments" }` first, before id mapping, hooks or `host.ui`; `null`/omitted still become `{}`; object arguments are unchanged; the raw input is never in the deny, response, events or logs. Added `invalid_arguments` to the `ExternalToolDecision` reasons and a broker deny message. All callers were traced: `broker.ts`, `driver-process/src/driver.ts`, `transports/json-rpc.ts`, `serve-tools.ts` (including a custom permission codec returning non-object input) and `examples/external-agent.ts` pass the input through and keep the deny.
+    - **Tests red before / green after.** On `ad8fdcd3`: renderer-core 3 new tests failed (paths succeeded and polluted prototypes; component `__proto__` prop rejected), renderer-bind placeholder test threw `TypeError: renderer is not a function`; `driver-primitives` non-object ask returned `{ allow: true }` and broker answered `{ allow: true }`; MCP custom codec returned `allow:` instead of a deny. All pass now.
+    - **Checks.** `bun run typecheck` exit 0; `biome lint` on 11 changed TS files exit 0; full `ag-ui` 142 pass, `driver-process` 154 pass, `mcp-server` 104 pass; kernel loop/hooks/driver-kit/approvals 358 pass; tool argument validation + agents 102 pass. No known failure-ledger failures appeared.
+    - **Finding (not changed):** `observe({ kind: "tool.started" })` still replaces non-object `call.args` with `{}`. That record is misleading — the `tool.started` event says the vendor called the tool with `{}` even if it sent a string or array. It is a report, not an approval, so it does not allow anything; recording the real input would need an event/type change, so left alone as instructed. No other same prototype-write/lookup bug was found in `packages/hosts/ag-ui/src`; other dynamic-key reads there use fixed key sets or own-property checks.
+
 - [ ] Task 10: Land the memory results and re-pin the goldens
   - Acceptance Criteria:
     - Functional:

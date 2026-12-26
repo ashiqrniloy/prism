@@ -282,6 +282,7 @@ export async function createCallbackBroker(run: RunController, options: Callback
 }
 
 const DENY_MESSAGES: Readonly<Record<string, string>> = {
+  invalid_arguments: "the tool arguments must be a JSON object; the call was denied",
   approval_pending: "approval is pending; the run is suspended until a decision is recorded, so do not retry this call",
   non_interactive: "no interactive approver is available; the call was denied",
 };

@@ -78,7 +78,12 @@ export type ExternalActivity =
   | { readonly kind: "usage"; readonly usage: Usage }
   | { readonly kind: "raw"; readonly vendor: string; readonly type: string; readonly data: JsonValue };
 
-/** A tool call an external agent wants to make, put to the `tool.call` gate by {@link RunController.ask}. */
+/**
+ * A tool call an external agent wants to make, put to the `tool.call` gate by {@link RunController.ask}.
+ * `args` must be a JSON object when the vendor sends input; `null` or `undefined` means no arguments (`{}`).
+ * A string, array, number or boolean is denied with `invalid_arguments` before any hook or prompt runs.
+ * Prism does not wrap non-object input; an adapter for a free-text tool wraps it itself (for example `{ input }`).
+ */
 export interface ExternalToolRequest {
   readonly toolCallId: string;
   readonly name: string;
@@ -87,8 +92,8 @@ export interface ExternalToolRequest {
 }
 
 /**
- * The gate's answer. A deny carries a `reason`; the kernel's own reasons are `non_interactive`,
- * `approval_pending`, `rewrite_unsupported`, and `respond_unsupported`.
+ * The gate's answer. A deny carries a `reason`; the kernel's own reasons are `invalid_arguments`,
+ * `non_interactive`, `approval_pending`, `rewrite_unsupported`, and `respond_unsupported`.
  */
 export type ExternalToolDecision =
   | { readonly allow: true; readonly args?: JsonValue }

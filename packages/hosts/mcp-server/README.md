@@ -202,6 +202,8 @@ open object input schema, so any vendor shape reaches `decode`.
 
 **It fails closed.** A throwing `decode` or gate, an `encode` that throws, and a decision that cannot
 be recorded each answer `deny` in the neutral shape (`isError` only when even that cannot be built).
+A custom codec that returns a non-object `input` (string, array, number or boolean) is denied as
+`invalid_arguments` before any hook or prompt; wrap free text in an object such as `{ input: "..." }`.
 A `deny` is a normal result, not `isError`: the vendor reads the JSON as a decision. The tool cannot
 bypass `tool.call` — it only asks, so nothing runs without the gate's own answer.
 

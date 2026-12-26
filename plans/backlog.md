@@ -4070,10 +4070,11 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: Confirmed with a probe: tool-call text from the model set a property on every object in the host page.
 
 ## Driver: a vendor call whose input is not an object is approved as `{}`
+- Status: done — plan 278 Task 9.2 (2026-12-27).
 - Section: Further Actions
 - Priority: P1
 - Source: plans/278-Release-0.17.0.md (plan 278 Task 9.1)
-- What: `RunController.ask` (`src/loop/run-controller.ts:864`) replaces string, array and number input with `{}` for the hooks and the confirm, then answers a plain allow. Deny it with `invalid_arguments`, or show the raw input; adapters for free-text tools can wrap it.
+- What: `RunController.ask` (`src/loop/run-controller.ts`) replaced string, array, number and boolean input with `{}` for hooks and the confirm, then answered a plain allow. It now denies them with `invalid_arguments` before any hook or prompt (even a hook that answers `allow` cannot release it); `null` or omitted input stays `{}` and object arguments are unchanged. The raw input is never echoed. Prism does not wrap non-object input; an adapter for a free-text tool wraps it itself, for example `{ input: "..." }`.
 - Why: Confirmed with a probe: the person saw `{}` and the vendor was allowed to run `rm -rf /`.
 
 ## ACP and MCP hosts: say that a pending approval does not show its arguments

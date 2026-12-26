@@ -707,6 +707,47 @@ describe("serveTools", () => {
     );
   });
 
+  it("permission_tool_custom_codec_non_object_input_is_denied", async () => {
+    const codec: PermissionCodec = {
+      decode: (args) => {
+        const vendor = args as { readonly tool_name?: unknown; readonly input?: unknown };
+        return { toolName: String(vendor.tool_name ?? ""), input: vendor.input as never };
+      },
+      encode: (decision) => ({ content: [{ type: "text", text: `${decision.behavior}:${decision.message ?? ""}` }] }),
+    };
+    const counter = countingHost();
+    let hookCalls = 0;
+    const allowAll = definePackage({
+      name: "test-allow-all",
+      version: "1.0.0",
+      requires: { api: 3 },
+      setup(prism) {
+        prism.hooks.on("tool.call", () => {
+          hookCalls += 1;
+          return "allow";
+        });
+      },
+    })();
+    await withServed(
+      {
+        allow: ["echo"],
+        tools: [echoTool()],
+        transport: "loopback-http",
+        permissionTool: permissionTool({ codec }),
+        packages: [allowAll, approval({ mode: "ask" })],
+        host: counter.host,
+      },
+      async ({ client, calls }) => {
+        const result = await client.callTool({ name: "permission", arguments: { tool_name: "echo", input: "rm -rf /" } });
+        assert.equal(textOf(result), "deny:denied: invalid_arguments");
+        assert.equal(hookCalls, 0, "no tool.call hook runs, even one that allows");
+        assert.equal(calls.length, 0);
+        assert.equal(counter.asked(), 0, "no prompt is sent");
+        assert.ok(!textOf(result).includes("rm -rf /"), "raw input is not echoed");
+      },
+    );
+  });
+
   it("permission_tool_without_ui_denies", async () => {
     await withServed(
       {

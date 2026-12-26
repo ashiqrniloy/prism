@@ -1,6 +1,18 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import type { AgentEvent, ExternalActivity, ExternalToolDecision, Message, RunController, ToolCallDecision } from "../index.js";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createCallbackBroker } from "../driver-kit/index.js";
+import type {
+  AgentEvent,
+  ExternalActivity,
+  ExternalToolDecision,
+  JsonValue,
+  Message,
+  RunController,
+  ToolCallDecision,
+} from "../index.js";
 import { createScriptedHostUi, loopConformance } from "../testing/index.js";
 
 /** A driver-shaped loop: it never calls `turn()`, so every effect goes through the driver primitives. */
@@ -141,6 +153,113 @@ describe("driver primitives", () => {
       },
     });
     assert.deepEqual(decision, { allow: false, reason: "non_interactive" });
+  });
+
+  it("non_object_ask_arguments_are_denied_before_hooks_and_prompts", async () => {
+    const inputs: readonly unknown[] = ["rm -rf /", ["rm", "-rf", "/"], 7, true];
+    for (const input of inputs) {
+      let decision: ExternalToolDecision | undefined;
+      let hookCalls = 0;
+      const scripted = createScriptedHostUi({ confirm: true });
+      const { events } = await loopConformance({
+        probe: false,
+        host: { ui: scripted.ui },
+        loop: driverLoop(async (run) => {
+          decision = await run.ask({ toolCallId: "t1", name: "shell", args: input as JsonValue, effects: ["execute"] });
+        }),
+        hooks: (hooks) => {
+          hooks.on("tool.call", () => {
+            hookCalls += 1;
+            return "allow";
+          });
+        },
+      });
+      assert.deepEqual(decision, { allow: false, reason: "invalid_arguments" }, `input ${JSON.stringify(input)}`);
+      assert.equal(hookCalls, 0, "no tool.call hook runs, even one that allows");
+      assert.equal(scripted.requests.length, 0, "no prompt is sent");
+      if (typeof input === "string") assert.ok(!JSON.stringify(events).includes(input), "the raw input never reaches events");
+    }
+  });
+
+  it("ask_treats_nullish_and_object_arguments_as_before", async () => {
+    const cases: readonly { readonly args: unknown; readonly expected: unknown }[] = [
+      { args: undefined, expected: {} },
+      { args: null, expected: {} },
+      { args: {}, expected: {} },
+      { args: { path: "a.ts", nested: [1, { ok: true }] }, expected: { path: "a.ts", nested: [1, { ok: true }] } },
+    ];
+    for (const { args, expected } of cases) {
+      let decision: ExternalToolDecision | undefined;
+      let seenArgs: unknown;
+      await loopConformance({
+        probe: false,
+        loop: driverLoop(async (run) => {
+          decision = await run.ask({ toolCallId: "t1", name: "write_file", args: args as JsonValue, effects: ["write"] });
+        }),
+        hooks: (hooks) => {
+          hooks.on("tool.call", (payload) => {
+            seenArgs = payload.args;
+            return "allow";
+          });
+        },
+      });
+      assert.deepEqual(decision, { allow: true });
+      assert.deepEqual(seenArgs, expected);
+    }
+  });
+
+  it("broker_denies_non_object_vendor_input", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "prism-broker-ask-"));
+    const scripted = createScriptedHostUi({ confirm: true });
+    let hookCalls = 0;
+    let answer: unknown;
+    try {
+      await loopConformance({
+        probe: false,
+        host: { ui: scripted.ui },
+        loop: driverLoop(async (run) => {
+          const broker = await createCallbackBroker(run, {
+            runDir: dir,
+            hookCodec: {
+              decode: () => ({
+                kind: "pre-tool",
+                request: { toolCallId: "v1", name: "shell", args: "rm -rf /" as JsonValue, effects: ["execute"] },
+              }),
+              encode: (value) => ({ exitCode: 0, stdout: JSON.stringify(value) }),
+            },
+            failClosed: { exitCode: 2, stdout: '{"allow":false}' },
+            timeoutMs: 5_000,
+          });
+          try {
+            const response = await fetch(`${broker.url}/hook`, {
+              method: "POST",
+              headers: { authorization: `Bearer ${broker.token}`, "content-type": "application/json" },
+              body: "{}",
+            });
+            const relay = (await response.json()) as { stdout: string };
+            answer = JSON.parse(relay.stdout);
+          } finally {
+            await broker.close();
+          }
+        }),
+        hooks: (hooks) => {
+          hooks.on("tool.call", () => {
+            hookCalls += 1;
+            return "allow";
+          });
+        },
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+    assert.deepEqual(answer, {
+      allow: false,
+      reason: "invalid_arguments",
+      message: "the tool arguments must be a JSON object; the call was denied",
+    });
+    assert.equal(hookCalls, 0);
+    assert.equal(scripted.requests.length, 0);
+    assert.ok(!JSON.stringify(answer).includes("rm -rf /"), "raw input is not echoed");
   });
 
   it("ask_inline_confirm", async () => {

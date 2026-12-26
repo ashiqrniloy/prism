@@ -235,7 +235,7 @@ export function decodeWorkspaceFrame(frame: JsonValue): Decoded {
 A vendor hook calls out when it wants to run a tool. Prism gates it through the relay: the driver's broker runs the
 gate and answers the hook. `hooks.codec.decode(stdin)` turns the vendor's payload into a `HookEvent`:
 
-- `{ kind: "pre-tool", request }` goes to `run.ask`, which fires the `tool.call` hook and can allow, deny, or suspend.
+- `{ kind: "pre-tool", request }` goes to `run.ask`, which fires the `tool.call` hook and can allow, deny, or suspend. `request.args` must be a JSON object: a string, array, number or boolean is denied with `invalid_arguments` before any hook or prompt runs (`null` or omitted means `{}`). An adapter for a free-text tool wraps the text itself, for example `{ input: "..." }`; Prism does not wrap it.
 - `{ kind: "stop" }` goes to `run.end`, so a stop hook can continue the agent when `continueOnStop` is set.
 - `{ kind: "observe", activity }` records activity without granting permission.
 
@@ -272,8 +272,9 @@ there is no catch-all. Each handler receives `{ params, run, host, bridge, ask, 
 never the peer or the broker token. An unknown method is answered `-32601` and then fails the run with
 `vendor_request_unhandled`; a throwing handler is answered `-32603` and fails with `vendor_request_failed`.
 
-- Approvals: call `ask(request)`, which preserves `tool.call` hooks and external origin. Without a UI the kernel
-  denies or suspends according to whether the loop is resumable.
+- Approvals: call `ask(request)`, which preserves `tool.call` hooks and external origin. A non-object `request.args`
+  (string, array, number or boolean) is denied as `invalid_arguments` before any hook or prompt; wrap free text in an
+  object such as `{ input: "..." }` yourself. Without a UI the kernel denies or suspends according to whether the loop is resumable.
 - Questions and elicitation: call `host.ui.request(...)`.
 - Client tools: call `bridge.invoke(call)`. Only `spec.prismTools` are bridged, and execution goes through
   `run.executeTools`, so `tool.call` and `tool.execute` fire as for any Prism tool.
