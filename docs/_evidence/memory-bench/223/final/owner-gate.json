@@ -45,14 +45,20 @@
       "approvedBy": "owner",
       "approvedAt": "2026-12-26",
       "basis": "the owner's approval of design.md, 2026-12-26",
-      "manifestHash": null
+      "manifestHash": "e1fd595309945cee90d00709d95aa41de00858a4a13af80eca78ed82d64995c0",
+      "commit": "b43d78f5787942e3e94d85836458bef1bd32fbdd",
+      "jobs": 12,
+      "boundAt": "2026-12-26T14:54:41.190Z"
     },
     "gate": {
       "approved": true,
       "approvedBy": "owner",
       "approvedAt": "2026-12-26",
       "basis": "the owner's approval of design.md, 2026-12-26",
-      "manifestHash": null
+      "manifestHash": "be8f84188776e42fb4285b17cb1456329b838f1ad98137da6803bbd077af1a48",
+      "commit": "b43d78f5787942e3e94d85836458bef1bd32fbdd",
+      "jobs": 14,
+      "boundAt": "2026-12-26T14:54:41.190Z"
     }
   }
 }
