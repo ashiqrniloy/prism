@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-26T14:54:41.476Z",
+  "generatedAt": "2026-12-26T16:39:52.919Z",
   "kind": "223-adev-manifest",
   "schemaVersion": 1,
   "plan": "223",
@@ -22,10 +22,11 @@
     "sha256": "0325f21153d4391adcd456854193bf95875cace7635ead790714306177566a0a"
   },
   "tree": {
-    "commit": "b43d78f5787942e3e94d85836458bef1bd32fbdd"
+    "commit": "4a1d2d92be06babdb82838c16f75440e41302f9d"
   },
-  "productHash": "57069ba8895b4cfefacc35c0274c5ea203f293fe83f582c763043dd8445a3157",
-  "frozenProductHash": "a40631e8b617d7ba813ad6f6075be01ceedf0c6d0d831f2bf10ce67aa0ed173d",
+  "productHash": "e86dd669bf3d03d43469de70b602156db1348e4219e7009f47869251ac7306a0",
+  "frozenProductHash": "b14442f9cf13b5af1b94172ccea91aaf7ba3bbb1a40108722f003ff3d238aa7d",
+  "dependencyHash": "be69bc260aa2d4ea803d30e0896bd610f1723d7e03a88e320eadfdafb0bfeb80",
   "provider": "223-adev-leg",
   "model": "223-adev-panel",
   "models": {
@@ -92,7 +93,7 @@
       "simulator": "anthropic/claude-haiku-5-5",
       "judges": "openai-codex/gpt-6.1-terra,bedrock/global.amazon.ergo-1.0",
       "concurrency": 4,
-      "judgeCalls": 200
+      "judgeCalls": 800
     },
     {
       "id": "223-adev.work-outcome.agent-sleep",
@@ -116,7 +117,7 @@
       "simulator": "anthropic/claude-haiku-5-5",
       "judges": "openai-codex/gpt-6.1-terra,bedrock/global.amazon.ergo-1.0",
       "concurrency": 4,
-      "judgeCalls": 200
+      "judgeCalls": 800
     },
     {
       "id": "223-adev.work-outcome.agent",
@@ -140,7 +141,7 @@
       "simulator": "anthropic/claude-haiku-5-5",
       "judges": "openai-codex/gpt-6.1-terra,bedrock/global.amazon.ergo-1.0",
       "concurrency": 4,
-      "judgeCalls": 200
+      "judgeCalls": 800
     },
     {
       "id": "223-adev.locomo.P",
@@ -509,5 +510,5 @@
       ]
     }
   ],
-  "manifestHash": "be8f84188776e42fb4285b17cb1456329b838f1ad98137da6803bbd077af1a48"
+  "manifestHash": "a7ab19c0392e8c7ff1e0fcc631738e7c55c4d87cb5a2747b18d995f32a521d56"
 }
