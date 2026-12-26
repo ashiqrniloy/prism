@@ -381,6 +381,33 @@ describe("triggers, rule capture and sensitization end to end (plan 220.1 Task 4
     }
   });
 
+  it("proven_reminder_reaches_the_first_request_before_the_call", async () => {
+    const w = await world({ triggers: { startPairings: 2 } });
+    await runSession(w, "s1", [{ user: "Whenever you run `bun test`, use `make check` instead.", steps: ["Noted."] }], { ui: ui().host });
+    const [trigger] = await notes(w, "trigger");
+    expect(trigger).toMatchObject({ metadata: { trigger: { response: "remind" } } });
+    const id = trigger!.id;
+    const fail = (command: string) => (command === "bun test" ? "E_RUNNER_CONFIG" : undefined);
+    const work = { user: "Add the field", steps: [bash("bun test", "t1"), "Failed."] };
+    // Two sessions in which the call was made and failed: the line comes only after the call.
+    for (const sid of ["s2", "s3"]) {
+      const session = await runSession(w, sid, [work], { fail });
+      expect(JSON.stringify(session.requests[0]!.messages)).not.toContain(`[${id}]`);
+      expect(lastText(session.requests[1]!)).toContain(`[${id}] reminder (`);
+    }
+    // The third has it in its first request, before any call, counted apart from fires.
+    const s4 = await runSession(w, "s4", [{ user: "Add another", steps: ["Done."] }], { fail });
+    expect(lastText(s4.requests[0]!)).toContain(`[${id}] reminder (`);
+    expect(triggerBlocks(s4.requests)[0]).toMatchObject({ fired: 0, atStart: 1, itemIds: [id] });
+    expect(s4.ran).toEqual([]);
+    expect((await notes(w, "trigger"))[0]!.metadata.trigger).toMatchObject({ pairings: 2 });
+    // With the default the same proven trigger adds nothing before the call.
+    const byDefault = { ...w, ltm: { ...w.ltm, triggers: true } };
+    const plain = await runSession(byDefault, "s5", [{ user: "Add one more", steps: ["Done."] }], { fail });
+    expect(JSON.stringify(plain.requests[0]!.messages)).not.toContain(`[${id}]`);
+    expect(triggerBlocks(plain.requests)).toEqual([]);
+  });
+
   it("sensitization_inert_with_triggers_off", async () => {
     // Sensitization is on by default; with triggers off nothing is watched, so a severe failure and a negative
     // correction add nothing to any request.

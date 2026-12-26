@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { HookRegistrar, JsonObject } from "@arnilo/prism";
-import type { Memory, MemoryConsentInput, MemoryContextProviderOptions, RecallScoringOptions } from "@arnilo/prism-memory-system/core";
+import type {
+  Memory,
+  MemoryConsentInput,
+  MemoryContextProviderOptions,
+  RecallScoringOptions,
+  VectorWriteOptions,
+} from "@arnilo/prism-memory-system/core";
 import {
   analyzeLexical,
   lexicalDice,
@@ -15,6 +21,7 @@ import { createMemoryId } from "../session/ids.js";
 import { isMemoryId } from "../session/types.js";
 import { createConflictsJob } from "../sleep/conflicts.js";
 import { createForgetJob } from "../sleep/forget.js";
+import { createPackJob } from "../sleep/pack.js";
 import { createProceduresJob } from "../sleep/procedures.js";
 import { createSleepRunner, type SleepRunner } from "../sleep/runner.js";
 import { createSemanticizeJob } from "../sleep/semanticize.js";
@@ -105,6 +112,7 @@ import {
   validateEpisodeInput,
   validateNoteKey,
 } from "./types.js";
+import { isUnreadableNote, readableRecords } from "./unreadable.js";
 import { resolveMemoryFabricSettings } from "./workers.js";
 
 const isIso = (value: unknown): value is string => typeof value === "string" && value.length > 0 && Number.isFinite(Date.parse(value));
@@ -376,8 +384,19 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
 
   /** The first active scope holding `id`, narrowest first; at most one `getEntry` per scope. */
   async function memoryWithNote(id: string, signal?: AbortSignal): Promise<Memory | undefined> {
+    return (await noteWithMemory(id, signal))?.memory;
+  }
+
+  /** The same with the note's text, absent when it is damaged: the scope that cannot read the note is the one holding it. */
+  async function noteWithMemory(id: string, signal?: AbortSignal): Promise<{ memory: Memory; text?: string } | undefined> {
     for (const candidate of orderedMemories) {
-      if ((await candidate.getEntry(id, signal === undefined ? {} : { signal })) !== undefined) return candidate;
+      try {
+        const entry = await candidate.getEntry(id, signal === undefined ? {} : { signal });
+        if (entry !== undefined) return { memory: candidate, text: entry.text };
+      } catch (error) {
+        if (isUnreadableNote(error)) return { memory: candidate };
+        throw error;
+      }
     }
     return undefined;
   }
@@ -845,13 +864,12 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
     const signal = forgetOptions.signal === undefined ? {} : { signal: forgetOptions.signal };
     if (!isMemoryId(input.id)) throw new MemoryValidationError("note id must be 12 lowercase hex characters");
     const held = input.hold === true;
-    const target = await memoryWithNote(input.id, forgetOptions.signal);
-    if (target === undefined) return { id: input.id, deleted: 0, held };
+    const found = await noteWithMemory(input.id, forgetOptions.signal);
+    if (found === undefined) return { id: input.id, deleted: 0, held };
     // The quotes go first, then the note: a store that keeps a file map (markdown) rewrites it on the removal, which then
     // also drops the corrected rows' old text. A legal hold deletes and redacts nothing.
-    const text = held ? undefined : (await target.getEntry(input.id, signal))?.text;
-    if (text !== undefined) await forgetQuotes(text, forgetOptions.signal);
-    const deleted = await target.forget({ ids: [input.id], hold: held }, signal);
+    if (!held && found.text !== undefined) await forgetQuotes(found.text, forgetOptions.signal);
+    const deleted = await found.memory.forget({ ids: [input.id], hold: held }, signal);
     return { id: input.id, deleted, held };
   }
 
@@ -863,28 +881,28 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
     const fingerprint = quoteFingerprint(text);
     if (fingerprint === undefined) return;
     forgottenQuotes.add(text);
-    const readOptions = signal === undefined ? {} : { signal };
     for (const scopeMemory of orderedMemories) {
+      // The store erases the old texts from its files once, with the scope's last rewrite.
+      const rewrites: ((options: VectorWriteOptions) => Promise<unknown>)[] = [];
       for (const record of await verbatimHistory(scopeMemory, text, signal)) {
         const metadata = parseMemoryNoteMetadata(record.metadata);
         const nextText = redactQuotes(record.text, [fingerprint]);
-        if (nextText !== record.text) await scopeMemory.correct(record.id, nextText, readOptions);
+        if (nextText !== record.text) rewrites.push((options) => scopeMemory.correct(record.id, nextText, options));
         const excerpts = metadata?.episode?.excerpts;
         if (excerpts === undefined || !excerpts.some((excerpt) => redactQuotes(excerpt.text, [fingerprint]) !== excerpt.text)) continue;
-        await scopeMemory.patchMetadata(
-          record.id,
-          (current) => {
-            const fabric = current[MEMORY_NOTE_METADATA_KEY] as JsonObject | undefined;
-            const episode = fabric?.episode as JsonObject | undefined;
-            if (fabric === undefined || episode === undefined || !Array.isArray(episode.excerpts)) return current;
-            const redacted = (episode.excerpts as JsonObject[]).map((excerpt) =>
-              typeof excerpt.text === "string" ? { ...excerpt, text: redactQuotes(excerpt.text, [fingerprint]) } : excerpt,
-            );
-            return { ...current, [MEMORY_NOTE_METADATA_KEY]: { ...fabric, episode: { ...episode, excerpts: redacted } } };
-          },
-          readOptions,
-        );
+        const redactExcerpts = (current: JsonObject): JsonObject => {
+          const fabric = current[MEMORY_NOTE_METADATA_KEY] as JsonObject | undefined;
+          const episode = fabric?.episode as JsonObject | undefined;
+          if (fabric === undefined || episode === undefined || !Array.isArray(episode.excerpts)) return current;
+          const redacted = (episode.excerpts as JsonObject[]).map((excerpt) =>
+            typeof excerpt.text === "string" ? { ...excerpt, text: redactQuotes(excerpt.text, [fingerprint]) } : excerpt,
+          );
+          return { ...current, [MEMORY_NOTE_METADATA_KEY]: { ...fabric, episode: { ...episode, excerpts: redacted } } };
+        };
+        rewrites.push((options) => scopeMemory.patchMetadata(record.id, redactExcerpts, options));
       }
+      for (const [index, rewrite] of rewrites.entries())
+        await rewrite({ ...(signal === undefined ? {} : { signal }), erase: index === rewrites.length - 1 ? "now" : "later" });
     }
   }
 
@@ -914,7 +932,7 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
     } while (cursor !== undefined);
     const records = [];
     for (let offset = 0; offset < ids.length; offset += ARCHIVE_WINDOW_PAGE)
-      records.push(...(await source.get(ids.slice(offset, offset + ARCHIVE_WINDOW_PAGE), readOptions)));
+      records.push(...(await readableRecords(ids.slice(offset, offset + ARCHIVE_WINDOW_PAGE), (some) => source.get(some, readOptions))));
     return records;
   }
 
@@ -989,7 +1007,8 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
    * episodes into candidate notes through Rehearsal's write gate. Task 5: `procedures` extracts a procedure from
    * repeated successful episodes through the same gate; `triggers` acquires candidate `remind` triggers from failures
    * that recur after the same call, and extinguishes spent ones, with no model call; `skills` proposes mature
-   * procedures through plan 220 Task 3's graduation, or lists them when nobody can be asked.
+   * procedures through plan 220 Task 3's graduation, or lists them when nobody can be asked. Last, `pack` (plan 223.1
+   * Task 5) stores the scope's notes in fewer bytes, with nothing lost and no model call.
    */
   const store = options.vectorStore;
   // Rehearsal's write gate, with no session: Sleep's notes pass every check Rehearsal's do (plan 221 Tasks 4-5).
@@ -1065,6 +1084,10 @@ export function createLongTermMemory(options: CreateMemoryFabricOptions): Memory
             createSkillsJob({
               store,
               graduation: options.sleep?.skills?.graduation ?? (() => undefined),
+            }) as import("../sleep/jobs.js").SleepJob<unknown>,
+            createPackJob({
+              store,
+              ...(options.sleep?.now === undefined ? {} : { now: options.sleep.now }),
             }) as import("../sleep/jobs.js").SleepJob<unknown>,
           ],
           ...(options.sleep?.jobs === undefined ? {} : { enabled: options.sleep.jobs }),

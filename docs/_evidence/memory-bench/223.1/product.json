@@ -1,0 +1,4554 @@
+{
+  "plan": "223.1",
+  "task": 8,
+  "design": "fac408f0ef931bde5f8ceb35cd0087999d04fafdafe16f9b9e59db70ce183b47",
+  "checker": "78638d8b9ca09e312c5e5abeb541a06cb8ddb562d698cf94d13c0a7691025076",
+  "stores": "d57a35b0c5bdfbb5fb8572274aeca1f451fb42125af38f63a4c18c81abed7804",
+  "storesUnchanged": true,
+  "clock": "2026-12-26T12:00:00.000Z",
+  "personas": 50,
+  "leftPlain": 0,
+  "load": [
+    48.9,
+    39,
+    36.9
+  ],
+  "cores": 16,
+  "summary": {
+    "result": "pass",
+    "rules": {
+      "size": {
+        "recurring": {
+          "floor": 10,
+          "worseHalf": 32.66,
+          "pass": true
+        },
+        "w": {
+          "floor": 10,
+          "worseHalf": 13.78,
+          "pass": true
+        },
+        "scale": {
+          "floor": 0,
+          "worseHalf": 16.06,
+          "pass": true
+        }
+      },
+      "answers": {
+        "compared": 49482,
+        "differing": 0,
+        "pass": true
+      },
+      "records": {
+        "compared": 12244,
+        "differing": 0,
+        "pass": true
+      },
+      "speed": {
+        "n": 1800,
+        "packedMs": 6.366,
+        "plainMs": 5.117,
+        "changePercent": 24.4,
+        "changeMs": 1.249,
+        "allowedMs": 7.117,
+        "within": true,
+        "pass": true
+      }
+    },
+    "sizes": {
+      "recurring": {
+        "dev": {
+          "pairs": 6,
+          "notes": 286,
+          "used": {
+            "noSleepKept": 1859584,
+            "noSleep": 1421312,
+            "sleepKept": 1941504,
+            "sleepPlain": 1449984,
+            "sleepPacked": 917504
+          },
+          "file": {
+            "noSleepKept": 2076672,
+            "noSleep": 1421312,
+            "sleepKept": 2195456,
+            "sleepPlain": 1449984,
+            "sleepPacked": 917504
+          },
+          "savedVsNoSleep": 35.45,
+          "savedVsUnpacked": 36.72,
+          "layoutSavedNoSleep": 23.57,
+          "layoutSavedSleep": 25.32,
+          "fileSavedVsNoSleep": 35.45,
+          "fileSavedVsKept": 58.21,
+          "storesLargerThanNoSleep": 0
+        },
+        "confirm": {
+          "pairs": 6,
+          "notes": 288,
+          "used": {
+            "noSleepKept": 1859584,
+            "noSleep": 1417216,
+            "sleepKept": 2101248,
+            "sleepPlain": 1531904,
+            "sleepPacked": 954368
+          },
+          "file": {
+            "noSleepKept": 2129920,
+            "noSleep": 1417216,
+            "sleepKept": 2400256,
+            "sleepPlain": 1531904,
+            "sleepPacked": 954368
+          },
+          "savedVsNoSleep": 32.66,
+          "savedVsUnpacked": 37.7,
+          "layoutSavedNoSleep": 23.79,
+          "layoutSavedSleep": 27.1,
+          "fileSavedVsNoSleep": 32.66,
+          "fileSavedVsKept": 60.24,
+          "storesLargerThanNoSleep": 0
+        },
+        "both": {
+          "pairs": 12,
+          "notes": 574,
+          "used": {
+            "noSleepKept": 3719168,
+            "noSleep": 2838528,
+            "sleepKept": 4042752,
+            "sleepPlain": 2981888,
+            "sleepPacked": 1871872
+          },
+          "file": {
+            "noSleepKept": 4206592,
+            "noSleep": 2838528,
+            "sleepKept": 4595712,
+            "sleepPlain": 2981888,
+            "sleepPacked": 1871872
+          },
+          "savedVsNoSleep": 34.05,
+          "savedVsUnpacked": 37.23,
+          "layoutSavedNoSleep": 23.68,
+          "layoutSavedSleep": 26.24,
+          "fileSavedVsNoSleep": 34.05,
+          "fileSavedVsKept": 59.27,
+          "storesLargerThanNoSleep": 0
+        }
+      },
+      "w": {
+        "dev": {
+          "pairs": 7,
+          "notes": 178,
+          "used": {
+            "noSleepKept": 1122304,
+            "noSleep": 802816,
+            "sleepKept": 1220608,
+            "sleepPlain": 839680,
+            "sleepPacked": 692224
+          },
+          "file": {
+            "noSleepKept": 1146880,
+            "noSleep": 802816,
+            "sleepKept": 1261568,
+            "sleepPlain": 839680,
+            "sleepPacked": 692224
+          },
+          "savedVsNoSleep": 13.78,
+          "savedVsUnpacked": 17.56,
+          "layoutSavedNoSleep": 28.47,
+          "layoutSavedSleep": 31.21,
+          "fileSavedVsNoSleep": 13.78,
+          "fileSavedVsKept": 45.13,
+          "storesLargerThanNoSleep": 1
+        },
+        "confirm": {
+          "pairs": 7,
+          "notes": 162,
+          "used": {
+            "noSleepKept": 1122304,
+            "noSleep": 831488,
+            "sleepKept": 1216512,
+            "sleepPlain": 868352,
+            "sleepPacked": 696320
+          },
+          "file": {
+            "noSleepKept": 1179648,
+            "noSleep": 831488,
+            "sleepKept": 1249280,
+            "sleepPlain": 868352,
+            "sleepPacked": 696320
+          },
+          "savedVsNoSleep": 16.26,
+          "savedVsUnpacked": 19.81,
+          "layoutSavedNoSleep": 25.91,
+          "layoutSavedSleep": 28.62,
+          "fileSavedVsNoSleep": 16.26,
+          "fileSavedVsKept": 44.26,
+          "storesLargerThanNoSleep": 0
+        },
+        "both": {
+          "pairs": 14,
+          "notes": 340,
+          "used": {
+            "noSleepKept": 2244608,
+            "noSleep": 1634304,
+            "sleepKept": 2437120,
+            "sleepPlain": 1708032,
+            "sleepPacked": 1388544
+          },
+          "file": {
+            "noSleepKept": 2326528,
+            "noSleep": 1634304,
+            "sleepKept": 2510848,
+            "sleepPlain": 1708032,
+            "sleepPacked": 1388544
+          },
+          "savedVsNoSleep": 15.04,
+          "savedVsUnpacked": 18.71,
+          "layoutSavedNoSleep": 27.19,
+          "layoutSavedSleep": 29.92,
+          "fileSavedVsNoSleep": 15.04,
+          "fileSavedVsKept": 44.7,
+          "storesLargerThanNoSleep": 1
+        }
+      },
+      "scale": {
+        "dev": {
+          "pairs": 12,
+          "notes": 5663,
+          "used": {
+            "noSleepKept": 8060928,
+            "noSleep": 5611520,
+            "sleepKept": 8335360,
+            "sleepPlain": 5767168,
+            "sleepPacked": 4710400
+          },
+          "file": {
+            "noSleepKept": 8589312,
+            "noSleep": 5611520,
+            "sleepKept": 8867840,
+            "sleepPlain": 5767168,
+            "sleepPacked": 4816896
+          },
+          "savedVsNoSleep": 16.06,
+          "savedVsUnpacked": 18.32,
+          "layoutSavedNoSleep": 30.39,
+          "layoutSavedSleep": 30.81,
+          "fileSavedVsNoSleep": 14.16,
+          "fileSavedVsKept": 45.68,
+          "storesLargerThanNoSleep": 0
+        },
+        "confirm": {
+          "pairs": 12,
+          "notes": 5667,
+          "used": {
+            "noSleepKept": 8032256,
+            "noSleep": 5636096,
+            "sleepKept": 8396800,
+            "sleepPlain": 5742592,
+            "sleepPacked": 4689920
+          },
+          "file": {
+            "noSleepKept": 8577024,
+            "noSleep": 5636096,
+            "sleepKept": 8851456,
+            "sleepPlain": 5742592,
+            "sleepPacked": 4886528
+          },
+          "savedVsNoSleep": 16.79,
+          "savedVsUnpacked": 18.33,
+          "layoutSavedNoSleep": 29.83,
+          "layoutSavedSleep": 31.61,
+          "fileSavedVsNoSleep": 13.3,
+          "fileSavedVsKept": 44.79,
+          "storesLargerThanNoSleep": 0
+        },
+        "both": {
+          "pairs": 24,
+          "notes": 11330,
+          "used": {
+            "noSleepKept": 16093184,
+            "noSleep": 11247616,
+            "sleepKept": 16732160,
+            "sleepPlain": 11509760,
+            "sleepPacked": 9400320
+          },
+          "file": {
+            "noSleepKept": 17166336,
+            "noSleep": 11247616,
+            "sleepKept": 17719296,
+            "sleepPlain": 11509760,
+            "sleepPacked": 9703424
+          },
+          "savedVsNoSleep": 16.42,
+          "savedVsUnpacked": 18.33,
+          "layoutSavedNoSleep": 30.11,
+          "layoutSavedSleep": 31.21,
+          "fileSavedVsNoSleep": 13.73,
+          "fileSavedVsKept": 45.24,
+          "storesLargerThanNoSleep": 0
+        }
+      }
+    },
+    "answers": {
+      "P2": {
+        "compared": 706,
+        "found": 706,
+        "failed": 0,
+        "differing": 0,
+        "valuesDiffering": 0,
+        "examples": []
+      },
+      "P3": {
+        "compared": 12044,
+        "found": 12044,
+        "failed": 0,
+        "differing": 0,
+        "valuesDiffering": 0,
+        "examples": []
+      },
+      "note": {
+        "compared": 12244,
+        "found": 12244,
+        "failed": 0,
+        "differing": 0,
+        "valuesDiffering": 0,
+        "examples": []
+      },
+      "archived": {
+        "compared": 12244,
+        "found": 12244,
+        "failed": 0,
+        "differing": 0,
+        "valuesDiffering": 0,
+        "examples": []
+      },
+      "read": {
+        "compared": 12244,
+        "found": 12242,
+        "failed": 0,
+        "differing": 0,
+        "valuesDiffering": 0,
+        "examples": []
+      }
+    },
+    "records": {
+      "compared": 12244,
+      "differing": 0,
+      "storesWithOtherState": []
+    },
+    "criteria": {
+      "Z3": {
+        "row": "Z3",
+        "gate": "M-5",
+        "status": "pass",
+        "tests": [
+          {
+            "id": "retrieval",
+            "pass": true
+          },
+          {
+            "id": "store-bytes.recurring",
+            "pass": true
+          },
+          {
+            "id": "store-bytes.w1-w4",
+            "pass": true
+          },
+          {
+            "id": "store-bytes.scale",
+            "pass": true
+          }
+        ]
+      },
+      "Z5": {
+        "row": "Z5",
+        "gate": "M-5",
+        "status": "pass",
+        "tests": [
+          {
+            "id": "answers",
+            "pass": true
+          },
+          {
+            "id": "records",
+            "pass": true
+          }
+        ]
+      }
+    }
+  },
+  "speed": {
+    "rounds": 5,
+    "stores": {
+      "ns34": {
+        "queries": 60,
+        "notes": 477,
+        "packed": 11.213,
+        "plain": 7.405
+      },
+      "ns24": {
+        "queries": 60,
+        "notes": 476,
+        "packed": 5.347,
+        "plain": 4.824
+      },
+      "ns26": {
+        "queries": 60,
+        "notes": 476,
+        "packed": 7.027,
+        "plain": 4.964
+      },
+      "ns4": {
+        "queries": 60,
+        "notes": 476,
+        "packed": 5.519,
+        "plain": 4.741
+      },
+      "ns15": {
+        "queries": 60,
+        "notes": 475,
+        "packed": 5.558,
+        "plain": 4.627
+      },
+      "ns25": {
+        "queries": 60,
+        "notes": 474,
+        "packed": 6.15,
+        "plain": 4.814
+      }
+    },
+    "recall": {
+      "fresh": {
+        "n": 1800,
+        "packedMs": 6.366,
+        "plainMs": 5.117,
+        "changePercent": 24.4,
+        "changeMs": 1.249,
+        "allowedMs": 7.117,
+        "within": true
+      },
+      "again": {
+        "n": 1800,
+        "packedMs": 5.273,
+        "plainMs": 4.34,
+        "changePercent": 21.5,
+        "changeMs": 0.933,
+        "allowedMs": 6.34,
+        "within": true
+      },
+      "first": {
+        "n": 30,
+        "packedMs": 9.919,
+        "plainMs": 7.391,
+        "changePercent": 34.2,
+        "changeMs": 2.528,
+        "allowedMs": 9.391,
+        "within": false
+      }
+    },
+    "open": {
+      "n": 30,
+      "packedMs": 2.558,
+      "plainMs": 2.657,
+      "changePercent": -3.7,
+      "changeMs": -0.099
+    },
+    "packRun": {
+      "n": 30,
+      "medianMs": 297.1,
+      "maxMs": 869.5
+    }
+  },
+  "growth": {
+    "arms": {
+      "base": {
+        "forms": {
+          "notes": 1427,
+          "packed": 0
+        },
+        "fileBytes": 6107136,
+        "usedBytes": 5894144,
+        "months": {
+          "1": {
+            "accuracy": 0.9375,
+            "archivedInclusiveAccuracy": 1,
+            "candidateRecall32": 0.9375,
+            "allRequired": 0.4375,
+            "hit5": 0.3125
+          },
+          "6": {
+            "accuracy": 0.9375,
+            "archivedInclusiveAccuracy": 1,
+            "candidateRecall32": 0.9375,
+            "allRequired": 0.9375,
+            "hit5": 0.75
+          },
+          "12": {
+            "accuracy": 0.9375,
+            "archivedInclusiveAccuracy": 1,
+            "candidateRecall32": 0.9375,
+            "allRequired": 0.9375,
+            "hit5": 0.75
+          }
+        }
+      },
+      "plain": {
+        "forms": {
+          "notes": 1427,
+          "packed": 0
+        },
+        "fileBytes": 6004736,
+        "usedBytes": 5894144,
+        "months": {
+          "1": {
+            "accuracy": 0.9375,
+            "archivedInclusiveAccuracy": 1,
+            "candidateRecall32": 0.9375,
+            "allRequired": 0.4375,
+            "hit5": 0.3125
+          },
+          "6": {
+            "accuracy": 0.9375,
+            "archivedInclusiveAccuracy": 1,
+            "candidateRecall32": 0.9375,
+            "allRequired": 0.9375,
+            "hit5": 0.75
+          },
+          "12": {
+            "accuracy": 0.9375,
+            "archivedInclusiveAccuracy": 1,
+            "candidateRecall32": 0.9375,
+            "allRequired": 0.9375,
+            "hit5": 0.75
+          }
+        },
+        "sleeps": 355,
+        "sleepMs": 125014,
+        "packed": 0
+      },
+      "nightly": {
+        "forms": {
+          "notes": 1427,
+          "packed": 1427
+        },
+        "fileBytes": 2170880,
+        "usedBytes": 2093056,
+        "months": {
+          "1": {
+            "accuracy": 0.9375,
+            "archivedInclusiveAccuracy": 1,
+            "candidateRecall32": 0.9375,
+            "allRequired": 0.4375,
+            "hit5": 0.3125
+          },
+          "6": {
+            "accuracy": 0.9375,
+            "archivedInclusiveAccuracy": 1,
+            "candidateRecall32": 0.9375,
+            "allRequired": 0.9375,
+            "hit5": 0.75
+          },
+          "12": {
+            "accuracy": 0.9375,
+            "archivedInclusiveAccuracy": 1,
+            "candidateRecall32": 0.9375,
+            "allRequired": 0.9375,
+            "hit5": 0.75
+          }
+        },
+        "sleeps": 355,
+        "sleepMs": 93912,
+        "packed": 2801
+      }
+    },
+    "exchanges": 1427,
+    "retrieval": {
+      "metric": "allRequired",
+      "models": [
+        {
+          "model": "offline",
+          "n": 16,
+          "estimate": 0,
+          "ciLow": 0,
+          "ciHigh": 0
+        }
+      ]
+    },
+    "sameWithAndWithoutPack": true,
+    "once": {
+      "fileBytes": 2093056,
+      "usedBytes": 2093056,
+      "records": {
+        "compared": 1427,
+        "stateEqual": true,
+        "differing": 0
+      },
+      "answers": {
+        "P2": {
+          "compared": 0,
+          "found": 0,
+          "failed": 0,
+          "valuesDiffering": 0,
+          "differing": 0
+        },
+        "P3": {
+          "compared": 4,
+          "found": 4,
+          "failed": 0,
+          "valuesDiffering": 0,
+          "differing": 0
+        },
+        "note": {
+          "compared": 200,
+          "found": 200,
+          "failed": 0,
+          "valuesDiffering": 0,
+          "differing": 0
+        },
+        "archived": {
+          "compared": 200,
+          "found": 200,
+          "failed": 0,
+          "valuesDiffering": 0,
+          "differing": 0
+        },
+        "read": {
+          "compared": 1427,
+          "found": 1427,
+          "failed": 0,
+          "valuesDiffering": 0,
+          "differing": 0
+        }
+      }
+    },
+    "speed": {
+      "rounds": 3,
+      "stores": {
+        "growth": {
+          "queries": 60,
+          "notes": 1427,
+          "packed": 28.933,
+          "plain": 45.045
+        }
+      },
+      "recall": {
+        "fresh": {
+          "n": 180,
+          "packedMs": 28.933,
+          "plainMs": 45.045,
+          "changePercent": -35.8,
+          "changeMs": -16.111,
+          "allowedMs": 54.053,
+          "within": true
+        },
+        "again": {
+          "n": 180,
+          "packedMs": 26.113,
+          "plainMs": 38.894,
+          "changePercent": -32.9,
+          "changeMs": -12.78,
+          "allowedMs": 46.672,
+          "within": true
+        },
+        "first": {
+          "n": 3,
+          "packedMs": 42.011,
+          "plainMs": 52.357,
+          "changePercent": -19.8,
+          "changeMs": -10.346,
+          "allowedMs": 62.828,
+          "within": true
+        }
+      },
+      "open": {
+        "n": 3,
+        "packedMs": 11.778,
+        "plainMs": 23.966,
+        "changePercent": -50.9,
+        "changeMs": -12.188
+      },
+      "packRun": {
+        "n": 3,
+        "medianMs": 546.3,
+        "maxMs": 837.6
+      }
+    }
+  },
+  "perPersona": [
+    {
+      "id": "rf15",
+      "family": "recurring",
+      "half": "dev",
+      "notes": 43,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 33,
+          "freedBytes": 73728
+        },
+        {
+          "packed": 10,
+          "freedBytes": 16384
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 278528,
+          "layout": 229376
+        },
+        "full": {
+          "kept": 311296,
+          "plain": 229376,
+          "layout": 147456
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 319488,
+          "layout": 229376
+        },
+        "full": {
+          "kept": 352256,
+          "layout": 229376,
+          "packed": 147456
+        }
+      },
+      "records": {
+        "compared": 43,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          17,
+          0
+        ],
+        "P3": [
+          42,
+          0
+        ],
+        "note": [
+          43,
+          0
+        ],
+        "archived": [
+          43,
+          0
+        ],
+        "read": [
+          43,
+          0
+        ]
+      }
+    },
+    {
+      "id": "rf3",
+      "family": "recurring",
+      "half": "dev",
+      "notes": 42,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 31,
+          "freedBytes": 77824
+        },
+        {
+          "packed": 11,
+          "freedBytes": 16384
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 303104,
+          "layout": 241664
+        },
+        "full": {
+          "kept": 307200,
+          "plain": 241664,
+          "layout": 155648
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 339968,
+          "layout": 241664
+        },
+        "full": {
+          "kept": 372736,
+          "layout": 241664,
+          "packed": 155648
+        }
+      },
+      "records": {
+        "compared": 42,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          17,
+          0
+        ],
+        "P3": [
+          41,
+          0
+        ],
+        "note": [
+          42,
+          0
+        ],
+        "archived": [
+          42,
+          0
+        ],
+        "read": [
+          42,
+          0
+        ]
+      }
+    },
+    {
+      "id": "rf13",
+      "family": "recurring",
+      "half": "dev",
+      "notes": 44,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 34,
+          "freedBytes": 65536
+        },
+        {
+          "packed": 10,
+          "freedBytes": 16384
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 315392,
+          "layout": 245760
+        },
+        "full": {
+          "kept": 282624,
+          "plain": 208896,
+          "layout": 126976
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 344064,
+          "layout": 245760
+        },
+        "full": {
+          "kept": 315392,
+          "layout": 208896,
+          "packed": 126976
+        }
+      },
+      "records": {
+        "compared": 44,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          17,
+          0
+        ],
+        "P3": [
+          42,
+          0
+        ],
+        "note": [
+          44,
+          0
+        ],
+        "archived": [
+          44,
+          0
+        ],
+        "read": [
+          44,
+          0
+        ]
+      }
+    },
+    {
+      "id": "rf7",
+      "family": "recurring",
+      "half": "dev",
+      "notes": 51,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 35,
+          "freedBytes": 81920
+        },
+        {
+          "packed": 16,
+          "freedBytes": 16384
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 303104,
+          "layout": 221184
+        },
+        "full": {
+          "kept": 348160,
+          "plain": 253952,
+          "layout": 163840
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 335872,
+          "layout": 221184
+        },
+        "full": {
+          "kept": 380928,
+          "layout": 253952,
+          "packed": 163840
+        }
+      },
+      "records": {
+        "compared": 51,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          17,
+          0
+        ],
+        "P3": [
+          49,
+          0
+        ],
+        "note": [
+          51,
+          0
+        ],
+        "archived": [
+          51,
+          0
+        ],
+        "read": [
+          51,
+          0
+        ]
+      }
+    },
+    {
+      "id": "rf19",
+      "family": "recurring",
+      "half": "dev",
+      "notes": 62,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 50,
+          "freedBytes": 86016
+        },
+        {
+          "packed": 12,
+          "freedBytes": 16384
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 286720,
+          "layout": 229376
+        },
+        "full": {
+          "kept": 376832,
+          "plain": 262144,
+          "layout": 167936
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 319488,
+          "layout": 229376
+        },
+        "full": {
+          "kept": 430080,
+          "layout": 262144,
+          "packed": 167936
+        }
+      },
+      "records": {
+        "compared": 62,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          17,
+          0
+        ],
+        "P3": [
+          59,
+          0
+        ],
+        "note": [
+          62,
+          0
+        ],
+        "archived": [
+          62,
+          0
+        ],
+        "read": [
+          62,
+          0
+        ]
+      }
+    },
+    {
+      "id": "rf12",
+      "family": "recurring",
+      "half": "dev",
+      "notes": 44,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 32,
+          "freedBytes": 86016
+        },
+        {
+          "packed": 12,
+          "freedBytes": 20480
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 372736,
+          "layout": 253952
+        },
+        "full": {
+          "kept": 315392,
+          "plain": 253952,
+          "layout": 155648
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 417792,
+          "layout": 253952
+        },
+        "full": {
+          "kept": 344064,
+          "layout": 253952,
+          "packed": 155648
+        }
+      },
+      "records": {
+        "compared": 44,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          17,
+          0
+        ],
+        "P3": [
+          42,
+          0
+        ],
+        "note": [
+          44,
+          0
+        ],
+        "archived": [
+          44,
+          0
+        ],
+        "read": [
+          44,
+          0
+        ]
+      }
+    },
+    {
+      "id": "rf17",
+      "family": "recurring",
+      "half": "confirm",
+      "notes": 54,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 37,
+          "freedBytes": 86016
+        },
+        {
+          "packed": 17,
+          "freedBytes": 32768
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 262144,
+          "layout": 217088
+        },
+        "full": {
+          "kept": 348160,
+          "plain": 270336,
+          "layout": 163840
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 303104,
+          "layout": 217088
+        },
+        "full": {
+          "kept": 413696,
+          "layout": 270336,
+          "packed": 163840
+        }
+      },
+      "records": {
+        "compared": 54,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          17,
+          0
+        ],
+        "P3": [
+          50,
+          0
+        ],
+        "note": [
+          54,
+          0
+        ],
+        "archived": [
+          54,
+          0
+        ],
+        "read": [
+          54,
+          0
+        ]
+      }
+    },
+    {
+      "id": "rf11",
+      "family": "recurring",
+      "half": "confirm",
+      "notes": 46,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 33,
+          "freedBytes": 86016
+        },
+        {
+          "packed": 13,
+          "freedBytes": 20480
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 290816,
+          "layout": 241664
+        },
+        "full": {
+          "kept": 356352,
+          "plain": 253952,
+          "layout": 155648
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 331776,
+          "layout": 241664
+        },
+        "full": {
+          "kept": 393216,
+          "layout": 253952,
+          "packed": 155648
+        }
+      },
+      "records": {
+        "compared": 46,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          17,
+          0
+        ],
+        "P3": [
+          43,
+          0
+        ],
+        "note": [
+          46,
+          0
+        ],
+        "archived": [
+          46,
+          0
+        ],
+        "read": [
+          46,
+          0
+        ]
+      }
+    },
+    {
+      "id": "rf16",
+      "family": "recurring",
+      "half": "confirm",
+      "notes": 44,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 33,
+          "freedBytes": 81920
+        },
+        {
+          "packed": 11,
+          "freedBytes": 16384
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 331776,
+          "layout": 253952
+        },
+        "full": {
+          "kept": 348160,
+          "plain": 241664,
+          "layout": 155648
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 389120,
+          "layout": 253952
+        },
+        "full": {
+          "kept": 397312,
+          "layout": 241664,
+          "packed": 155648
+        }
+      },
+      "records": {
+        "compared": 44,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          17,
+          0
+        ],
+        "P3": [
+          43,
+          0
+        ],
+        "note": [
+          44,
+          0
+        ],
+        "archived": [
+          44,
+          0
+        ],
+        "read": [
+          44,
+          0
+        ]
+      }
+    },
+    {
+      "id": "rf14",
+      "family": "recurring",
+      "half": "confirm",
+      "notes": 58,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 44,
+          "freedBytes": 94208
+        },
+        {
+          "packed": 14,
+          "freedBytes": 12288
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 344064,
+          "layout": 233472
+        },
+        "full": {
+          "kept": 376832,
+          "plain": 262144,
+          "layout": 167936
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 389120,
+          "layout": 233472
+        },
+        "full": {
+          "kept": 421888,
+          "layout": 262144,
+          "packed": 167936
+        }
+      },
+      "records": {
+        "compared": 58,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          17,
+          0
+        ],
+        "P3": [
+          56,
+          0
+        ],
+        "note": [
+          58,
+          0
+        ],
+        "archived": [
+          58,
+          0
+        ],
+        "read": [
+          58,
+          0
+        ]
+      }
+    },
+    {
+      "id": "rf18",
+      "family": "recurring",
+      "half": "confirm",
+      "notes": 42,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 31,
+          "freedBytes": 81920
+        },
+        {
+          "packed": 11,
+          "freedBytes": 20480
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 339968,
+          "layout": 241664
+        },
+        "full": {
+          "kept": 348160,
+          "plain": 245760,
+          "layout": 155648
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 385024,
+          "layout": 241664
+        },
+        "full": {
+          "kept": 385024,
+          "layout": 245760,
+          "packed": 155648
+        }
+      },
+      "records": {
+        "compared": 42,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          17,
+          0
+        ],
+        "P3": [
+          40,
+          0
+        ],
+        "note": [
+          42,
+          0
+        ],
+        "archived": [
+          42,
+          0
+        ],
+        "read": [
+          42,
+          0
+        ]
+      }
+    },
+    {
+      "id": "rf4",
+      "family": "recurring",
+      "half": "confirm",
+      "notes": 44,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 33,
+          "freedBytes": 94208
+        },
+        {
+          "packed": 11,
+          "freedBytes": 16384
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 290816,
+          "layout": 229376
+        },
+        "full": {
+          "kept": 323584,
+          "plain": 258048,
+          "layout": 155648
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 331776,
+          "layout": 229376
+        },
+        "full": {
+          "kept": 389120,
+          "layout": 258048,
+          "packed": 155648
+        }
+      },
+      "records": {
+        "compared": 44,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          17,
+          0
+        ],
+        "P3": [
+          42,
+          0
+        ],
+        "note": [
+          44,
+          0
+        ],
+        "archived": [
+          44,
+          0
+        ],
+        "read": [
+          44,
+          0
+        ]
+      }
+    },
+    {
+      "id": "wa5",
+      "family": "w",
+      "half": "dev",
+      "notes": 22,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 11,
+          "freedBytes": 8192
+        },
+        {
+          "packed": 11,
+          "freedBytes": 12288
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 167936,
+          "layout": 118784
+        },
+        "full": {
+          "kept": 167936,
+          "plain": 110592,
+          "layout": 98304
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 163840,
+          "layout": 118784
+        },
+        "full": {
+          "kept": 163840,
+          "layout": 110592,
+          "packed": 98304
+        }
+      },
+      "records": {
+        "compared": 22,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          5,
+          0
+        ],
+        "P3": [
+          22,
+          0
+        ],
+        "note": [
+          22,
+          0
+        ],
+        "archived": [
+          22,
+          0
+        ],
+        "read": [
+          22,
+          0
+        ]
+      }
+    },
+    {
+      "id": "wa33",
+      "family": "w",
+      "half": "dev",
+      "notes": 22,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 10,
+          "freedBytes": 8192
+        },
+        {
+          "packed": 12,
+          "freedBytes": 16384
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 139264,
+          "layout": 106496
+        },
+        "full": {
+          "kept": 151552,
+          "plain": 114688,
+          "layout": 90112
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 147456,
+          "layout": 106496
+        },
+        "full": {
+          "kept": 163840,
+          "layout": 114688,
+          "packed": 90112
+        }
+      },
+      "records": {
+        "compared": 22,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          5,
+          0
+        ],
+        "P3": [
+          22,
+          0
+        ],
+        "note": [
+          22,
+          0
+        ],
+        "archived": [
+          22,
+          0
+        ],
+        "read": [
+          22,
+          0
+        ]
+      }
+    },
+    {
+      "id": "wa9",
+      "family": "w",
+      "half": "dev",
+      "notes": 21,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 11,
+          "freedBytes": 8192
+        },
+        {
+          "packed": 10,
+          "freedBytes": 8192
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 192512,
+          "layout": 131072
+        },
+        "full": {
+          "kept": 163840,
+          "plain": 106496,
+          "layout": 90112
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 196608,
+          "layout": 131072
+        },
+        "full": {
+          "kept": 172032,
+          "layout": 106496,
+          "packed": 90112
+        }
+      },
+      "records": {
+        "compared": 21,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          5,
+          0
+        ],
+        "P3": [
+          21,
+          0
+        ],
+        "note": [
+          21,
+          0
+        ],
+        "archived": [
+          21,
+          0
+        ],
+        "read": [
+          21,
+          0
+        ]
+      }
+    },
+    {
+      "id": "wc6",
+      "family": "w",
+      "half": "dev",
+      "notes": 24,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 13,
+          "freedBytes": 28672
+        },
+        {
+          "packed": 11,
+          "freedBytes": 8192
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 155648,
+          "layout": 110592
+        },
+        "full": {
+          "kept": 159744,
+          "plain": 122880,
+          "layout": 98304
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 155648,
+          "layout": 110592
+        },
+        "full": {
+          "kept": 159744,
+          "layout": 122880,
+          "packed": 98304
+        }
+      },
+      "records": {
+        "compared": 24,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          5,
+          0
+        ],
+        "P3": [
+          24,
+          0
+        ],
+        "note": [
+          24,
+          0
+        ],
+        "archived": [
+          24,
+          0
+        ],
+        "read": [
+          24,
+          0
+        ]
+      }
+    },
+    {
+      "id": "wa7",
+      "family": "w",
+      "half": "dev",
+      "notes": 40,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 16,
+          "freedBytes": 8192
+        },
+        {
+          "packed": 24,
+          "freedBytes": 24576
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 159744,
+          "layout": 110592
+        },
+        "full": {
+          "kept": 212992,
+          "plain": 139264,
+          "layout": 114688
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 159744,
+          "layout": 110592
+        },
+        "full": {
+          "kept": 221184,
+          "layout": 139264,
+          "packed": 114688
+        }
+      },
+      "records": {
+        "compared": 40,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          5,
+          0
+        ],
+        "P3": [
+          40,
+          0
+        ],
+        "note": [
+          40,
+          0
+        ],
+        "archived": [
+          40,
+          0
+        ],
+        "read": [
+          40,
+          0
+        ]
+      }
+    },
+    {
+      "id": "wc1",
+      "family": "w",
+      "half": "dev",
+      "notes": 23,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 15,
+          "freedBytes": 24576
+        },
+        {
+          "packed": 8,
+          "freedBytes": 12288
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 163840,
+          "layout": 118784
+        },
+        "full": {
+          "kept": 176128,
+          "plain": 122880,
+          "layout": 98304
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 172032,
+          "layout": 118784
+        },
+        "full": {
+          "kept": 188416,
+          "layout": 122880,
+          "packed": 98304
+        }
+      },
+      "records": {
+        "compared": 23,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          5,
+          0
+        ],
+        "P3": [
+          23,
+          0
+        ],
+        "note": [
+          23,
+          0
+        ],
+        "archived": [
+          23,
+          0
+        ],
+        "read": [
+          23,
+          0
+        ]
+      }
+    },
+    {
+      "id": "wa3",
+      "family": "w",
+      "half": "dev",
+      "notes": 26,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 18,
+          "freedBytes": 20480
+        },
+        {
+          "packed": 8,
+          "freedBytes": 8192
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 143360,
+          "layout": 106496
+        },
+        "full": {
+          "kept": 188416,
+          "plain": 122880,
+          "layout": 102400
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 151552,
+          "layout": 106496
+        },
+        "full": {
+          "kept": 192512,
+          "layout": 122880,
+          "packed": 102400
+        }
+      },
+      "records": {
+        "compared": 26,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          5,
+          0
+        ],
+        "P3": [
+          26,
+          0
+        ],
+        "note": [
+          26,
+          0
+        ],
+        "archived": [
+          26,
+          0
+        ],
+        "read": [
+          26,
+          0
+        ]
+      }
+    },
+    {
+      "id": "wc27",
+      "family": "w",
+      "half": "confirm",
+      "notes": 29,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 21,
+          "freedBytes": 24576
+        },
+        {
+          "packed": 8,
+          "freedBytes": 8192
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 172032,
+          "layout": 114688
+        },
+        "full": {
+          "kept": 180224,
+          "plain": 131072,
+          "layout": 106496
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 188416,
+          "layout": 114688
+        },
+        "full": {
+          "kept": 184320,
+          "layout": 131072,
+          "packed": 106496
+        }
+      },
+      "records": {
+        "compared": 29,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          5,
+          0
+        ],
+        "P3": [
+          29,
+          0
+        ],
+        "note": [
+          29,
+          0
+        ],
+        "archived": [
+          29,
+          0
+        ],
+        "read": [
+          29,
+          0
+        ]
+      }
+    },
+    {
+      "id": "wa18",
+      "family": "w",
+      "half": "confirm",
+      "notes": 23,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 11,
+          "freedBytes": 8192
+        },
+        {
+          "packed": 12,
+          "freedBytes": 16384
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 163840,
+          "layout": 114688
+        },
+        "full": {
+          "kept": 167936,
+          "plain": 118784,
+          "layout": 94208
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 167936,
+          "layout": 114688
+        },
+        "full": {
+          "kept": 167936,
+          "layout": 118784,
+          "packed": 94208
+        }
+      },
+      "records": {
+        "compared": 23,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          5,
+          0
+        ],
+        "P3": [
+          23,
+          0
+        ],
+        "note": [
+          23,
+          0
+        ],
+        "archived": [
+          23,
+          0
+        ],
+        "read": [
+          23,
+          0
+        ]
+      }
+    },
+    {
+      "id": "wc36",
+      "family": "w",
+      "half": "confirm",
+      "notes": 21,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 16,
+          "freedBytes": 32768
+        },
+        {
+          "packed": 5,
+          "freedBytes": 8192
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 151552,
+          "layout": 118784
+        },
+        "full": {
+          "kept": 176128,
+          "plain": 126976,
+          "layout": 98304
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 151552,
+          "layout": 118784
+        },
+        "full": {
+          "kept": 192512,
+          "layout": 126976,
+          "packed": 98304
+        }
+      },
+      "records": {
+        "compared": 21,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          5,
+          0
+        ],
+        "P3": [
+          21,
+          0
+        ],
+        "note": [
+          21,
+          0
+        ],
+        "archived": [
+          21,
+          0
+        ],
+        "read": [
+          21,
+          0
+        ]
+      }
+    },
+    {
+      "id": "wa19",
+      "family": "w",
+      "half": "confirm",
+      "notes": 28,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 8,
+          "freedBytes": 12288
+        },
+        {
+          "packed": 20,
+          "freedBytes": 12288
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 147456,
+          "layout": 110592
+        },
+        "full": {
+          "kept": 172032,
+          "plain": 118784,
+          "layout": 102400
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 159744,
+          "layout": 110592
+        },
+        "full": {
+          "kept": 172032,
+          "layout": 118784,
+          "packed": 102400
+        }
+      },
+      "records": {
+        "compared": 28,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          5,
+          0
+        ],
+        "P3": [
+          28,
+          0
+        ],
+        "note": [
+          28,
+          0
+        ],
+        "archived": [
+          28,
+          0
+        ],
+        "read": [
+          28,
+          0
+        ]
+      }
+    },
+    {
+      "id": "wc10",
+      "family": "w",
+      "half": "confirm",
+      "notes": 24,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 13,
+          "freedBytes": 20480
+        },
+        {
+          "packed": 11,
+          "freedBytes": 20480
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 151552,
+          "layout": 114688
+        },
+        "full": {
+          "kept": 188416,
+          "plain": 131072,
+          "layout": 102400
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 155648,
+          "layout": 114688
+        },
+        "full": {
+          "kept": 192512,
+          "layout": 131072,
+          "packed": 102400
+        }
+      },
+      "records": {
+        "compared": 24,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          5,
+          0
+        ],
+        "P3": [
+          24,
+          0
+        ],
+        "note": [
+          24,
+          0
+        ],
+        "archived": [
+          24,
+          0
+        ],
+        "read": [
+          24,
+          0
+        ]
+      }
+    },
+    {
+      "id": "wc4",
+      "family": "w",
+      "half": "confirm",
+      "notes": 17,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 9,
+          "freedBytes": 24576
+        },
+        {
+          "packed": 8,
+          "freedBytes": 8192
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 163840,
+          "layout": 139264
+        },
+        "full": {
+          "kept": 155648,
+          "plain": 114688,
+          "layout": 94208
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 180224,
+          "layout": 139264
+        },
+        "full": {
+          "kept": 155648,
+          "layout": 114688,
+          "packed": 94208
+        }
+      },
+      "records": {
+        "compared": 17,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          5,
+          0
+        ],
+        "P3": [
+          17,
+          0
+        ],
+        "note": [
+          17,
+          0
+        ],
+        "archived": [
+          17,
+          0
+        ],
+        "read": [
+          17,
+          0
+        ]
+      }
+    },
+    {
+      "id": "wc37",
+      "family": "w",
+      "half": "confirm",
+      "notes": 20,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 9,
+          "freedBytes": 20480
+        },
+        {
+          "packed": 11,
+          "freedBytes": 20480
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 172032,
+          "layout": 118784
+        },
+        "full": {
+          "kept": 176128,
+          "plain": 126976,
+          "layout": 98304
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 176128,
+          "layout": 118784
+        },
+        "full": {
+          "kept": 184320,
+          "layout": 126976,
+          "packed": 98304
+        }
+      },
+      "records": {
+        "compared": 20,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          5,
+          0
+        ],
+        "P3": [
+          20,
+          0
+        ],
+        "note": [
+          20,
+          0
+        ],
+        "archived": [
+          20,
+          0
+        ],
+        "read": [
+          20,
+          0
+        ]
+      }
+    },
+    {
+      "id": "ns21",
+      "family": "scale",
+      "half": "dev",
+      "notes": 472,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 101,
+          "freedBytes": 73728
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 32768
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 675840,
+          "layout": 483328
+        },
+        "full": {
+          "kept": 684032,
+          "plain": 475136,
+          "layout": 385024
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 712704,
+          "layout": 483328
+        },
+        "full": {
+          "kept": 737280,
+          "layout": 475136,
+          "packed": 385024
+        }
+      },
+      "records": {
+        "compared": 472,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          18,
+          0
+        ],
+        "P3": [
+          465,
+          0
+        ],
+        "note": [
+          472,
+          0
+        ],
+        "archived": [
+          472,
+          0
+        ],
+        "read": [
+          472,
+          0
+        ]
+      }
+    },
+    {
+      "id": "ns17",
+      "family": "scale",
+      "half": "dev",
+      "notes": 468,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 32768
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 97,
+          "freedBytes": 69632
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 679936,
+          "layout": 462848
+        },
+        "full": {
+          "kept": 696320,
+          "plain": 471040,
+          "layout": 385024
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 708608,
+          "layout": 462848
+        },
+        "full": {
+          "kept": 737280,
+          "layout": 471040,
+          "packed": 385024
+        }
+      },
+      "records": {
+        "compared": 468,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          18,
+          0
+        ],
+        "P3": [
+          463,
+          0
+        ],
+        "note": [
+          468,
+          0
+        ],
+        "archived": [
+          468,
+          0
+        ],
+        "read": [
+          468,
+          0
+        ]
+      }
+    },
+    {
+      "id": "ns5",
+      "family": "scale",
+      "half": "dev",
+      "notes": 470,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 32768
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 99,
+          "freedBytes": 57344
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 671744,
+          "layout": 475136
+        },
+        "full": {
+          "kept": 684032,
+          "plain": 471040,
+          "layout": 393216
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 712704,
+          "layout": 475136
+        },
+        "full": {
+          "kept": 712704,
+          "layout": 471040,
+          "packed": 397312
+        }
+      },
+      "records": {
+        "compared": 470,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          18,
+          0
+        ],
+        "P3": [
+          463,
+          0
+        ],
+        "note": [
+          470,
+          0
+        ],
+        "archived": [
+          470,
+          0
+        ],
+        "read": [
+          470,
+          0
+        ]
+      }
+    },
+    {
+      "id": "ns27",
+      "family": "scale",
+      "half": "dev",
+      "notes": 473,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 28672
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 102,
+          "freedBytes": 57344
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 671744,
+          "layout": 462848
+        },
+        "full": {
+          "kept": 696320,
+          "plain": 479232,
+          "layout": 397312
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 712704,
+          "layout": 462848
+        },
+        "full": {
+          "kept": 724992,
+          "layout": 479232,
+          "packed": 413696
+        }
+      },
+      "records": {
+        "compared": 473,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          18,
+          0
+        ],
+        "P3": [
+          466,
+          0
+        ],
+        "note": [
+          473,
+          0
+        ],
+        "archived": [
+          473,
+          0
+        ],
+        "read": [
+          473,
+          0
+        ]
+      }
+    },
+    {
+      "id": "ns28",
+      "family": "scale",
+      "half": "dev",
+      "notes": 469,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 98,
+          "freedBytes": 61440
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 32768
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 659456,
+          "layout": 454656
+        },
+        "full": {
+          "kept": 679936,
+          "plain": 466944,
+          "layout": 385024
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 704512,
+          "layout": 454656
+        },
+        "full": {
+          "kept": 733184,
+          "layout": 466944,
+          "packed": 393216
+        }
+      },
+      "records": {
+        "compared": 469,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          18,
+          0
+        ],
+        "P3": [
+          464,
+          0
+        ],
+        "note": [
+          469,
+          0
+        ],
+        "archived": [
+          469,
+          0
+        ],
+        "read": [
+          469,
+          0
+        ]
+      }
+    },
+    {
+      "id": "ns32",
+      "family": "scale",
+      "half": "dev",
+      "notes": 471,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 32768
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 100,
+          "freedBytes": 69632
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 696320,
+          "layout": 491520
+        },
+        "full": {
+          "kept": 696320,
+          "plain": 499712,
+          "layout": 405504
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 761856,
+          "layout": 491520
+        },
+        "full": {
+          "kept": 761856,
+          "layout": 499712,
+          "packed": 417792
+        }
+      },
+      "records": {
+        "compared": 471,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          18,
+          0
+        ],
+        "P3": [
+          463,
+          0
+        ],
+        "note": [
+          471,
+          0
+        ],
+        "archived": [
+          471,
+          0
+        ],
+        "read": [
+          471,
+          0
+        ]
+      }
+    },
+    {
+      "id": "ns26",
+      "family": "scale",
+      "half": "dev",
+      "notes": 476,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 32768
+        },
+        {
+          "packed": 105,
+          "freedBytes": 53248
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 655360,
+          "layout": 458752
+        },
+        "full": {
+          "kept": 716800,
+          "plain": 491520,
+          "layout": 401408
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 684032,
+          "layout": 458752
+        },
+        "full": {
+          "kept": 753664,
+          "layout": 491520,
+          "packed": 421888
+        }
+      },
+      "records": {
+        "compared": 476,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          18,
+          0
+        ],
+        "P3": [
+          466,
+          0
+        ],
+        "note": [
+          476,
+          0
+        ],
+        "archived": [
+          476,
+          0
+        ],
+        "read": [
+          476,
+          0
+        ]
+      }
+    },
+    {
+      "id": "ns16",
+      "family": "scale",
+      "half": "dev",
+      "notes": 473,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 32768
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 102,
+          "freedBytes": 65536
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 671744,
+          "layout": 471040
+        },
+        "full": {
+          "kept": 684032,
+          "plain": 475136,
+          "layout": 385024
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 729088,
+          "layout": 471040
+        },
+        "full": {
+          "kept": 753664,
+          "layout": 475136,
+          "packed": 393216
+        }
+      },
+      "records": {
+        "compared": 473,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          18,
+          0
+        ],
+        "P3": [
+          465,
+          0
+        ],
+        "note": [
+          473,
+          0
+        ],
+        "archived": [
+          473,
+          0
+        ],
+        "read": [
+          473,
+          0
+        ]
+      }
+    },
+    {
+      "id": "ns30",
+      "family": "scale",
+      "half": "dev",
+      "notes": 471,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 28672
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 100,
+          "freedBytes": 65536
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 671744,
+          "layout": 458752
+        },
+        "full": {
+          "kept": 696320,
+          "plain": 479232,
+          "layout": 397312
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 716800,
+          "layout": 458752
+        },
+        "full": {
+          "kept": 716800,
+          "layout": 479232,
+          "packed": 401408
+        }
+      },
+      "records": {
+        "compared": 471,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          18,
+          0
+        ],
+        "P3": [
+          465,
+          0
+        ],
+        "note": [
+          471,
+          0
+        ],
+        "archived": [
+          471,
+          0
+        ],
+        "read": [
+          471,
+          0
+        ]
+      }
+    },
+    {
+      "id": "ns3",
+      "family": "scale",
+      "half": "dev",
+      "notes": 474,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 28672
+        },
+        {
+          "packed": 103,
+          "freedBytes": 49152
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 663552,
+          "layout": 458752
+        },
+        "full": {
+          "kept": 700416,
+          "plain": 475136,
+          "layout": 389120
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 704512,
+          "layout": 458752
+        },
+        "full": {
+          "kept": 761856,
+          "layout": 475136,
+          "packed": 413696
+        }
+      },
+      "records": {
+        "compared": 474,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          18,
+          0
+        ],
+        "P3": [
+          467,
+          0
+        ],
+        "note": [
+          474,
+          0
+        ],
+        "archived": [
+          474,
+          0
+        ],
+        "read": [
+          474,
+          0
+        ]
+      }
+    },
+    {
+      "id": "ns15",
+      "family": "scale",
+      "half": "dev",
+      "notes": 475,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 28672
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 104,
+          "freedBytes": 69632
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 659456,
+          "layout": 462848
+        },
+        "full": {
+          "kept": 700416,
+          "plain": 475136,
+          "layout": 385024
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 704512,
+          "layout": 462848
+        },
+        "full": {
+          "kept": 724992,
+          "layout": 475136,
+          "packed": 393216
+        }
+      },
+      "records": {
+        "compared": 475,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          18,
+          0
+        ],
+        "P3": [
+          465,
+          0
+        ],
+        "note": [
+          475,
+          0
+        ],
+        "archived": [
+          475,
+          0
+        ],
+        "read": [
+          475,
+          0
+        ]
+      }
+    },
+    {
+      "id": "ns20",
+      "family": "scale",
+      "half": "dev",
+      "notes": 471,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 100,
+          "freedBytes": 94208
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 28672
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 684032,
+          "layout": 471040
+        },
+        "full": {
+          "kept": 700416,
+          "plain": 507904,
+          "layout": 401408
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 737280,
+          "layout": 471040
+        },
+        "full": {
+          "kept": 749568,
+          "layout": 507904,
+          "packed": 401408
+        }
+      },
+      "records": {
+        "compared": 471,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          18,
+          0
+        ],
+        "P3": [
+          466,
+          0
+        ],
+        "note": [
+          471,
+          0
+        ],
+        "archived": [
+          471,
+          0
+        ],
+        "read": [
+          471,
+          0
+        ]
+      }
+    },
+    {
+      "id": "ns35",
+      "family": "scale",
+      "half": "confirm",
+      "notes": 470,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 32768
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 99,
+          "freedBytes": 57344
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 692224,
+          "layout": 491520
+        },
+        "full": {
+          "kept": 704512,
+          "plain": 491520,
+          "layout": 401408
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 729088,
+          "layout": 491520
+        },
+        "full": {
+          "kept": 757760,
+          "layout": 491520,
+          "packed": 421888
+        }
+      },
+      "records": {
+        "compared": 470,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          18,
+          0
+        ],
+        "P3": [
+          464,
+          0
+        ],
+        "note": [
+          470,
+          0
+        ],
+        "archived": [
+          470,
+          0
+        ],
+        "read": [
+          470,
+          0
+        ]
+      }
+    },
+    {
+      "id": "ns0",
+      "family": "scale",
+      "half": "confirm",
+      "notes": 468,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 28672
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 97,
+          "freedBytes": 65536
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 671744,
+          "layout": 462848
+        },
+        "full": {
+          "kept": 675840,
+          "plain": 466944,
+          "layout": 380928
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 700416,
+          "layout": 462848
+        },
+        "full": {
+          "kept": 704512,
+          "layout": 466944,
+          "packed": 389120
+        }
+      },
+      "records": {
+        "compared": 468,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          18,
+          0
+        ],
+        "P3": [
+          460,
+          0
+        ],
+        "note": [
+          468,
+          0
+        ],
+        "archived": [
+          468,
+          0
+        ],
+        "read": [
+          468,
+          0
+        ]
+      }
+    },
+    {
+      "id": "ns25",
+      "family": "scale",
+      "half": "confirm",
+      "notes": 474,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 103,
+          "freedBytes": 53248
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 32768
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 667648,
+          "layout": 454656
+        },
+        "full": {
+          "kept": 712704,
+          "plain": 475136,
+          "layout": 389120
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 696320,
+          "layout": 454656
+        },
+        "full": {
+          "kept": 737280,
+          "layout": 475136,
+          "packed": 405504
+        }
+      },
+      "records": {
+        "compared": 474,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          18,
+          0
+        ],
+        "P3": [
+          463,
+          0
+        ],
+        "note": [
+          474,
+          0
+        ],
+        "archived": [
+          474,
+          0
+        ],
+        "read": [
+          474,
+          0
+        ]
+      }
+    },
+    {
+      "id": "ns1",
+      "family": "scale",
+      "half": "confirm",
+      "notes": 472,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 32768
+        },
+        {
+          "packed": 101,
+          "freedBytes": 49152
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 655360,
+          "layout": 462848
+        },
+        "full": {
+          "kept": 696320,
+          "plain": 479232,
+          "layout": 389120
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 712704,
+          "layout": 462848
+        },
+        "full": {
+          "kept": 724992,
+          "layout": 479232,
+          "packed": 413696
+        }
+      },
+      "records": {
+        "compared": 472,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          18,
+          0
+        ],
+        "P3": [
+          465,
+          0
+        ],
+        "note": [
+          472,
+          0
+        ],
+        "archived": [
+          472,
+          0
+        ],
+        "read": [
+          472,
+          0
+        ]
+      }
+    },
+    {
+      "id": "ns24",
+      "family": "scale",
+      "half": "confirm",
+      "notes": 476,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 105,
+          "freedBytes": 53248
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 28672
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 684032,
+          "layout": 466944
+        },
+        "full": {
+          "kept": 704512,
+          "plain": 483328,
+          "layout": 393216
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 737280,
+          "layout": 466944
+        },
+        "full": {
+          "kept": 745472,
+          "layout": 483328,
+          "packed": 417792
+        }
+      },
+      "records": {
+        "compared": 476,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          18,
+          0
+        ],
+        "P3": [
+          466,
+          0
+        ],
+        "note": [
+          476,
+          0
+        ],
+        "archived": [
+          476,
+          0
+        ],
+        "read": [
+          476,
+          0
+        ]
+      }
+    },
+    {
+      "id": "ns7",
+      "family": "scale",
+      "half": "confirm",
+      "notes": 470,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 99,
+          "freedBytes": 65536
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 28672
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 667648,
+          "layout": 479232
+        },
+        "full": {
+          "kept": 696320,
+          "plain": 479232,
+          "layout": 397312
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 704512,
+          "layout": 479232
+        },
+        "full": {
+          "kept": 737280,
+          "layout": 479232,
+          "packed": 405504
+        }
+      },
+      "records": {
+        "compared": 470,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          18,
+          0
+        ],
+        "P3": [
+          464,
+          0
+        ],
+        "note": [
+          470,
+          0
+        ],
+        "archived": [
+          470,
+          0
+        ],
+        "read": [
+          470,
+          0
+        ]
+      }
+    },
+    {
+      "id": "ns34",
+      "family": "scale",
+      "half": "confirm",
+      "notes": 477,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 28672
+        },
+        {
+          "packed": 106,
+          "freedBytes": 36864
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 651264,
+          "layout": 466944
+        },
+        "full": {
+          "kept": 700416,
+          "plain": 466944,
+          "layout": 393216
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 700416,
+          "layout": 466944
+        },
+        "full": {
+          "kept": 733184,
+          "layout": 466944,
+          "packed": 417792
+        }
+      },
+      "records": {
+        "compared": 477,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          18,
+          0
+        ],
+        "P3": [
+          466,
+          0
+        ],
+        "note": [
+          477,
+          0
+        ],
+        "archived": [
+          477,
+          0
+        ],
+        "read": [
+          477,
+          0
+        ]
+      }
+    },
+    {
+      "id": "ns8",
+      "family": "scale",
+      "half": "confirm",
+      "notes": 472,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 28672
+        },
+        {
+          "packed": 101,
+          "freedBytes": 53248
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 659456,
+          "layout": 466944
+        },
+        "full": {
+          "kept": 692224,
+          "plain": 475136,
+          "layout": 385024
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 712704,
+          "layout": 466944
+        },
+        "full": {
+          "kept": 741376,
+          "layout": 475136,
+          "packed": 409600
+        }
+      },
+      "records": {
+        "compared": 472,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          18,
+          0
+        ],
+        "P3": [
+          466,
+          0
+        ],
+        "note": [
+          472,
+          0
+        ],
+        "archived": [
+          472,
+          0
+        ],
+        "read": [
+          472,
+          0
+        ]
+      }
+    },
+    {
+      "id": "ns23",
+      "family": "scale",
+      "half": "confirm",
+      "notes": 472,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 28672
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 101,
+          "freedBytes": 69632
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 663552,
+          "layout": 458752
+        },
+        "full": {
+          "kept": 704512,
+          "plain": 491520,
+          "layout": 401408
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 720896,
+          "layout": 458752
+        },
+        "full": {
+          "kept": 749568,
+          "layout": 491520,
+          "packed": 409600
+        }
+      },
+      "records": {
+        "compared": 472,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          18,
+          0
+        ],
+        "P3": [
+          466,
+          0
+        ],
+        "note": [
+          472,
+          0
+        ],
+        "archived": [
+          472,
+          0
+        ],
+        "read": [
+          472,
+          0
+        ]
+      }
+    },
+    {
+      "id": "ns4",
+      "family": "scale",
+      "half": "confirm",
+      "notes": 476,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 105,
+          "freedBytes": 49152
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 28672
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 667648,
+          "layout": 466944
+        },
+        "full": {
+          "kept": 700416,
+          "plain": 471040,
+          "layout": 385024
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 720896,
+          "layout": 466944
+        },
+        "full": {
+          "kept": 729088,
+          "layout": 471040,
+          "packed": 409600
+        }
+      },
+      "records": {
+        "compared": 476,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          18,
+          0
+        ],
+        "P3": [
+          466,
+          0
+        ],
+        "note": [
+          476,
+          0
+        ],
+        "archived": [
+          476,
+          0
+        ],
+        "read": [
+          476,
+          0
+        ]
+      }
+    },
+    {
+      "id": "ns19",
+      "family": "scale",
+      "half": "confirm",
+      "notes": 467,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 96,
+          "freedBytes": 77824
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 32768
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 679936,
+          "layout": 471040
+        },
+        "full": {
+          "kept": 696320,
+          "plain": 475136,
+          "layout": 380928
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 716800,
+          "layout": 471040
+        },
+        "full": {
+          "kept": 729088,
+          "layout": 475136,
+          "packed": 380928
+        }
+      },
+      "records": {
+        "compared": 467,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          18,
+          0
+        ],
+        "P3": [
+          463,
+          0
+        ],
+        "note": [
+          467,
+          0
+        ],
+        "archived": [
+          467,
+          0
+        ],
+        "read": [
+          467,
+          0
+        ]
+      }
+    },
+    {
+      "id": "ns11",
+      "family": "scale",
+      "half": "confirm",
+      "notes": 473,
+      "leftPlain": 0,
+      "jobs": [
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 102,
+          "freedBytes": 65536
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 32768
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        },
+        {
+          "packed": 53,
+          "freedBytes": 0
+        }
+      ],
+      "size": {
+        "noSleep": {
+          "kept": 671744,
+          "layout": 487424
+        },
+        "full": {
+          "kept": 712704,
+          "plain": 487424,
+          "layout": 393216
+        }
+      },
+      "file": {
+        "noSleep": {
+          "kept": 724992,
+          "layout": 487424
+        },
+        "full": {
+          "kept": 761856,
+          "layout": 487424,
+          "packed": 405504
+        }
+      },
+      "records": {
+        "compared": 473,
+        "differing": 0,
+        "stateEqual": true
+      },
+      "answers": {
+        "P2": [
+          18,
+          0
+        ],
+        "P3": [
+          468,
+          0
+        ],
+        "note": [
+          473,
+          0
+        ],
+        "archived": [
+          473,
+          0
+        ],
+        "read": [
+          473,
+          0
+        ]
+      }
+    }
+  ]
+}

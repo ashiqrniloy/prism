@@ -27,10 +27,10 @@ export interface MemorySleepConfig {
   /** Wall time one run may take, in milliseconds. Default 600,000 (10 minutes). A run's `maxMillis` only narrows it. */
   readonly maxMillis?: number;
   /**
-   * The enabled jobs, from `["forget", "conflicts", "semanticize", "procedures", "triggers", "skills"]`. Default every
-   * job.
+   * The enabled jobs, from `["forget", "conflicts", "semanticize", "procedures", "triggers", "skills", "pack"]`. Default
+   * every job.
    */
-  readonly jobs?: readonly ("forget" | "conflicts" | "semanticize" | "procedures" | "triggers" | "skills")[];
+  readonly jobs?: readonly ("forget" | "conflicts" | "semanticize" | "procedures" | "triggers" | "skills" | "pack")[];
   /** The `semanticize` job (plan 221 Task 4): claims that recur across episodes become candidate notes. */
   readonly semanticize?: MemorySleepSemanticizeConfig;
   /** The `procedures` job (plan 221 Task 5): a way of doing a task that repeats across successful episodes. */
@@ -140,9 +140,9 @@ export const memorySystemConfigSchema: JsonSchema = {
           },
           jobs: {
             type: "array",
-            items: { type: "string", enum: ["forget", "conflicts", "semanticize", "procedures", "triggers", "skills"] },
+            items: { type: "string", enum: ["forget", "conflicts", "semanticize", "procedures", "triggers", "skills", "pack"] },
             description:
-              'The enabled Sleep jobs. Default every job: ["forget", "conflicts", "semanticize", "procedures", "triggers", "skills"].',
+              'The enabled Sleep jobs. Default every job: ["forget", "conflicts", "semanticize", "procedures", "triggers", "skills", "pack"].',
             "x-prism-stability": "contract",
           },
           semanticize: {

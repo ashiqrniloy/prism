@@ -23,7 +23,7 @@ work alone, and the [example](../../../examples/memory-and-wiki.ts) runs all thr
 | `stm` | the observer: records source-backed observations and the current task | plan 217 |
 | `rehearsal` | judges STM records into long-term memory and releases what is done ([Rehearsal](#rehearsal)) | plan 219 |
 | `ltm` | the former fabric: typed notes, scopes, recall, consolidation, lifecycle ([Long-term memory](#long-term-memory)) | plans 219–220 Host or user scope only. |
-| `sleep` | offline consolidation over long-term memory: the `forget`, `conflicts`, `semanticize`, `procedures`, `triggers` and `skills` jobs ([Sleep](#sleep)) | plan 221 |
+| `sleep` | offline consolidation over long-term memory: the `forget`, `conflicts`, `semanticize`, `procedures`, `triggers`, `skills` and `pack` jobs ([Sleep](#sleep)) | plan 221 |
 
 Installing the package is the opt-in; the `memory:session` command turns the session tiers on per
 session. Long-term memory is set up only when `ltm` is configured, and is then on for every session
@@ -582,8 +582,9 @@ at most one record per failed call, no model call. A batch recorded without the 
 | `change`, `decision`, `error` | files, symbols, config keys or ids changed; a choice and its reason; a failure and its message |
 | `outcome` | a task or subtask completed or abandoned: what was asked, what changed, what was achieved or left open, and how it was verified |
 
-A pass ends after a clean turn (every event recorded; no rejection, warning, refused call or output-limit stop):
-the worker is not asked for a closing reply. A flush requested while a pass runs is folded into it as a follow-up
+A pass ends after a clean turn of several calls (every event recorded; no rejection, warning, refused call or
+output-limit stop): the worker is not asked for a closing reply. After a single call it is asked again, because some
+models send one call per reply; the pass then ends on a reply with no call or at `worker.maxTurns`. A flush requested while a pass runs is folded into it as a follow-up
 pass (at most four) over what arrived meanwhile, so a slow STM model does not fall behind the session by whole turns.
 
 A pass may record more events than one model turn allows (`worker.maxToolCallsPerTurn`, default 32). STM does
@@ -1125,6 +1126,12 @@ For the package, a host package may provide the optional `memory-fabric.diagnost
   Cost: one metadata scan per writable scope per forget; a store with no metadata scan
   rewrites the 200 best lexical matches per scope instead. Other kinds that repeat the value (a fact
   the agent wrote itself) are separate notes and stay until forgotten.
+  **What is gone from disk.** Forget erases the note from the live database file; it does not reach backups, snapshots,
+  exports, the session transcript or old disk blocks. That covers the SQLite store and the markdown store's files and
+  index, the redacted quotes included. Postgres is not covered: a deleted row stays in the database's files until
+  `VACUUM`, and in its write-ahead log, replicas and backups. A legal hold erases nothing, and withdrawing consent only
+  hides a note. A reader in another process can delay the erasing, or in the default journal mode make the forget fail as
+  busy after 5 seconds, with nothing deleted. In a file over 64 MiB a stray copy may wait for Sleep's `pack` job. Costs and details: [Forgotten text](../core/README.md#forgotten-text).
 
 ### Write-time consolidation
 
@@ -1378,7 +1385,7 @@ always-present tier stays small:
 | Scope pre-activation | `memory-priming` | prompt prefix | a scope change, compaction, retraction, refresh | one recall query per epoch; at most `scope.maxTokens` (400) prefix tokens |
 | Probation | `fabric-probation` | tail | the session's first turn only | up to 3 recall queries per session (one per cue group); at most `delivery.probation.budgetTokens` (200) tail tokens |
 | Procedures | `fabric-procedures` | tail | a turn whose task, touched paths, tools or scope match a procedure's `when` (off by default) | one metadata scan per write version, none on a turn with nothing new; at most `delivery.procedures.budgetTokens` (300) tail tokens |
-| Conditioned responses | `fabric-triggers` | tail (and the kernel's confirm for an ask) | a trigger fires: a matching tool call, a failed result's error signature, a user-turn phrase, a newly touched path (off by default) | one metadata scan and one text read per write version; about 0.1 ms per tool call; one tail line per fire, at most `triggers.maxPerTurn` (2) per turn |
+| Conditioned responses | `fabric-triggers` | tail (and the kernel's confirm for an ask) | a trigger fires: a matching tool call, a failed result's error signature, a user-turn phrase, a newly touched path; and, with `triggers.startPairings` set to a number, a proven reminder from the session's first turn (off by default) | one metadata scan and one text read per write version; about 0.1 ms per tool call; one tail line per fire, at most `triggers.maxPerTurn` (2) per turn, plus at most as many proven reminders when they are on (about 100 tokens for one) |
 | On demand | — | `memory.recall` | — | normal recall plus one local lexical discovery query per active scope only when default kinds return zero hits |
 
 The standing rules, path cues, directory, passive tail and scope pre-activation are the priming mechanisms, configured
@@ -1661,7 +1668,10 @@ assistant: Noted; I will treat Monday as the launch date.
   conversational preset stays opt-in until the full default-promotion gate in Task 18.
 
 `memory:archive` back-fills the session: it archives every completed exchange not yet archived
-(idempotent by the session entry ids), and reports `archived`, `skipped`, and `parts`. It is the
+(idempotent by the session entry ids), and reports `archived`, `skipped`, and `parts`. An exchange that was
+forgotten, is held, was corrected, or had its consent withdrawn is skipped, not written again from the transcript; for a
+split exchange one such part is enough. Retention (`applyRetention`) keeps no record of what it deleted, so a back-fill
+that starts over (a session branch without the archive's cursor) can write those exchanges again. It is the
 import path for a session recorded before the archive was on, and for the benchmark harness:
 
 ```ts
@@ -2480,7 +2490,7 @@ Long-term recall is lexical, through one analyzer and one scorer across every st
   IDF is taken, so project, agent and user notes rank on one scale. The delivery floors (`minSimilarity`,
   `inject.minScore`) and `memory.recall`'s metamemory outcome read confidence. A very small store (a handful of notes)
   gives low confidence when a query word is absent from it, because that word's IDF is the largest.
-- **Stores.** SQLite and the markdown index (schema v6, migrated on open), Postgres (`lex_terms`, backfilled on
+- **Stores.** SQLite and the markdown index (schema v8, migrated on open), Postgres (`lex_terms`, backfilled on
   open; until then `memory.recall` fails with `lexical_index_rebuilding`) and the in-memory store return the
   same ordered top 32 for the same notes and query.
 
@@ -2550,7 +2560,7 @@ store keeps it beside the lexical index, writes a note's edges in the same trans
   `episode=<id> "<title>"`; an episode hit lists `episodeMembers` (at most 16; `members=…`). `memory.read around`
   stays the contiguity tool.
 - **Rebuild.** The index is rebuilt automatically when a store opens with an index built by another version or
-  with the setting flipped (SQLite and the markdown index: schema v6; Postgres: the `<table>_assoc_state` row), and
+  with the setting flipped (SQLite and the markdown index: schema v8; Postgres: the `<table>_assoc_state` row), and
   on demand by `memory:reindex` on any store that keeps one.
 - **Cost.** One row per edge: measured on SQLite with 10,000 notes of about six edges each (three entities, a
   participant, two cited ids, a link on one note in five), the index adds about 4.6 MB (8.3 → 12.9 MB) and a 64-node
@@ -2735,9 +2745,10 @@ const report = await agent.commands.run("memory:sleep", { jobs: ["forget"] });
 | `procedures` | A way of doing a task that repeats across successful episodes from more than one session becomes a candidate procedure (below) | 1 per cluster, at most `sleep.procedures.maxClustersPerRun` (8) per scope |
 | `triggers` | A failure that follows the same call in at least 2 sessions becomes a candidate `remind` trigger; spent triggers are extinguished (below). Needs `ltm.triggers` | none |
 | `skills` | Mature procedures are proposed as skills to the person running the sleep, or listed when nobody can be asked (below) | none |
+| `pack` | Stores the scope's notes in fewer bytes and makes the file smaller, losing nothing (below) | none |
 
-Jobs run in that order, so `conflicts` spends no call on a note `forget` is about to archive, and `skills` reads the
-procedures as this run left them.
+Jobs run in that order, so `conflicts` spends no call on a note `forget` is about to archive, `skills` reads the
+procedures as this run left them, and `pack` comes after every job that writes.
 
 **Measured role (plan 221 gate M-5, 2026-12-19).** Sleep after every third session (`full`) was compared with the same
 setup without it (`+all-41`) on Claude Haiku 5.5. The comparison ran on 24 acquisition, 24 scale, 14 work-outcome and
@@ -2871,10 +2882,40 @@ It makes no model call and never writes a skill: a person always confirms.
 - A procedure a person turned down (`denied` or `dismissed`) is not asked about again by Sleep;
   `memory:skills:propose` still can. The detail counts `eligible`, `graduated` and `proposed`.
 
+**Packing.** The `pack` job (plan 223.1) makes the store smaller. It calls the store's `compact` for the scope and then
+`reclaimSpace` ([core: how packing works and what it costs](../core/README.md)). No note is merged, shortened, archived or
+deleted: every recall, read and export answers the same after it, and no note's status or counters change.
+
+- **What is packed.** Every note of the scope that is still plain, archived ones included. A note that is written again,
+  even only to count a use, is plain until the next sleep.
+- **What it saves.** On copies of 50 test stores (plan 223.1 Task 8), a store with Sleep took 34% (recurring failures), 15%
+  (small coding and assistant stores) and 16% (scale) fewer used bytes than the same project without Sleep, both in schema
+  v8. All 49,482 `memory.recall` and `memory.read` answers and 12,244 exported records were the same packed and unpacked.
+  One year of 1,427 long exchanges took 64% less. Short notes and small stores gain least, and the file can stay a few
+  percent above its smallest size until the next rewrite. One model wrote the 50 stores; yours can differ.
+- **What it costs.** No model call. In stores of about 475 notes a `memory.recall` took about 1 ms longer (24%), and the
+  first one after opening the store about 2 ms longer (34%); in one scope of 1,427 long notes it was 10 to 16 ms faster
+  (about a third). These were measured on a busy machine. Packing works
+  in batches and lets other work of the process run between them; rewriting the file (`reclaimSpace`) blocks the process
+  while it runs, and happens only when packing or deleting freed enough to be worth it.
+- **What it reports.** `jobs.pack.detail { packed, bytesBefore, bytesAfter, freedBytes }`: the notes packed, what the
+  scope's notes took before and after, and what the file lost. `read` and `written` are the notes packed. `memory:status`
+  gives the last pack of each scope, summed, as `packed { notes, bytesBefore, bytesAfter, at }`.
+- **Stops and resumes.** At `maxMillis`, or when aborted, it stops after the batch at hand and does not rewrite the file.
+  What it packed stays packed, and the next sleep does the rest. It runs last, so a sleep whose time the model jobs used
+  up leaves it for the next one, or for `memory:sleep { jobs: ["pack"] }`.
+- **Which stores.** The SQLite store, and the markdown store's index (the markdown files stay as they are). On a store
+  without `compact` (in-memory, Postgres) the job does nothing and says so: `detail.skipped: "store_without_compact"`.
+- **When it cannot write.** A file another process holds for more than 5 s, or a full disk, does not fail the sleep: the
+  job reports `detail.skipped: "store_busy"` or `"disk_full"`, keeps what it packed, and the next sleep does the rest.
+- **Turning it off.** It is on whenever the `sleep` component is. Leave it out of `sleep.jobs` to keep notes plain; notes
+  already packed stay packed and stay readable.
+
 **Incremental, per scope.** Every memory-core store keeps a per-resource change sequence (the `changes` counter, one
 tick per write call) and per-resource marks. Sleep keeps each job's cursor in a mark (`memory.sleep`): the change
 sequence and the scope clock when the job last completed. A job whose scope has not changed since its cursor reads
-nothing and makes no call, so a no-op run reads one cursor and one position per scope. A job's own writes move the
+nothing and makes no call, so a no-op run reads one cursor and one position per scope. (`pack` keeps no position: it asks
+the store which notes are plain, which reads the sizes of the scope's notes.) A job's own writes move the
 sequence, so the next sleep reads that scope once more, writes nothing, and goes quiet. `conflicts` and `semanticize`
 also keep the time their last read started and take as changed only the notes written or rewritten after it. When
 `semanticize` stops early (budget, time, a provider failure, or more clusters than `maxClustersPerRun`), its cursor
@@ -2899,10 +2940,10 @@ none; `conflicts` makes one per batch of up to 8 conflicting pairs among the cha
 when nothing changed; `semanticize` makes one per qualifying cluster of new episodes, at most
 `sleep.semanticize.maxClustersPerRun` (8) per scope, and none when no new episode completes a cluster; `procedures`
 makes one per qualifying cluster of new successful episodes, at most `sleep.procedures.maxClustersPerRun` (8) per
-scope; `triggers` and `skills` make none (`triggers` reads the tagged exchanges' texts; `skills` scans the procedures).
+scope; `triggers`, `skills` and `pack` make none (`triggers` reads the tagged exchanges' texts; `skills` scans the procedures).
 `sleep.jobs` excludes any of them: `sleep: { jobs: ["forget"] }` leaves every model job out, and
-`sleep: { jobs: ["forget", "conflicts", "semanticize", "triggers"] }` leaves out `procedures` and `skills`. A no-op run is
-one cursor read and one position read per scope.
+`sleep: { jobs: ["forget", "conflicts", "semanticize", "triggers"] }` leaves out `procedures`, `skills` and `pack`. A no-op run is
+one cursor read and one position read per scope, and `pack`'s look at the notes' sizes.
 
 **Model.** `sleep.model` (`"provider/model"` or a model object; default the agent's model) is its own setting, apart
 from the session workers'. Sleep writes what persists, so size it as you would Rehearsal's model ([Rehearsal](#rehearsal)).
@@ -3044,7 +3085,7 @@ A trigger note (`kind: "trigger"`) is a learned cue → response that fires with
 
 - **On** (`ltm.triggers: true`, default **off**; nothing is registered when off). `maxPerTurn` (2) triggers fire per
   turn, strongest first; `allow` (all three responses) caps what they may do; `extinctAfter` (5) and `window` (3) set
-  extinction below.
+  extinction below; `startPairings` (`false`) can show a proven reminder before its call.
 - **Cues.** Every match is literal, so a person can predict and audit it; nothing matches by similarity or meaning:
   - `tool.call`: a tool name and/or a glob over the call's top-level string arguments. A glob knows only `*` and `?`,
     is at most 200 characters with at most 8 `*`, and needs 3 literal characters; it is never a regular expression;
@@ -3061,6 +3102,20 @@ A trigger note (`kind: "trigger"`) is a learned cue → response that fires with
   - `remind` and `suggest` add one line to the next request's tail (`fabric-triggers`, inside the untrusted envelope,
     never the prefix). Every fire adds its line, an ask included, so its text survives when another package's ask is
     the one the kernel shows.
+- **Proven reminders before the call** (plan 223), **off by default**. A `remind` on a `tool.call` adds its line to the
+  request *after* the call, too late to prevent that one. Set `startPairings` to a number, such as 2, to show it earlier:
+  once the failure has followed the call that many times, more often than it did not, and the last time too, the line is
+  also in the tail from the session's first turn, with its record: `- [id] reminder (before bash matching bun test; the failure followed 2 of 2 times): …`.
+  - At most `maxPerTurn` (2) lines, strongest first, chosen once per session; a note retired meanwhile drops out on the
+    next turn. On a turn the trigger fires, the fired line replaces it.
+  - A candidate's reminder qualifies, still as advice in the untrusted envelope. A trigger that asks does not: its ask
+    already comes before the call.
+  - It is no fire: it counts no pairing or miss. A session that takes the advice therefore teaches the trigger nothing,
+    and a cause fixed since is noticed only when the call is made again; one miss then takes the line out of new sessions.
+  - The block's metadata counts these lines as `atStart`, apart from `fired`.
+  - Why it is off: in a live check on one model (Nemotron 3 Super) the failing command ran in 36 of 40 repeats with the
+    line and in 36 of 40 without it ([report](../../../docs/_evidence/memory-bench/223/sleep-long/start-check/README.md)).
+    Other models were not tested.
 - **What a trigger can never do.** The hook returns `{ ask }` or nothing: never `allow`, `deny`, `rewrite` or `respond`,
   and a fault inside it abstains (a throwing `tool.call` handler would be a deny). A host or approval deny always wins
   in the kernel, and `"allow"` overrides nothing there. When `@arnilo/prism-extensions/approval` also gates the call,
@@ -3582,6 +3637,7 @@ table against `memorySystemConfigSchema`; a field without a tier, or a tier that
 | `ltm.triggers.allow` | experimental |
 | `ltm.triggers.extinctAfter` | experimental |
 | `ltm.triggers.window` | experimental |
+| `ltm.triggers.startPairings` | experimental |
 | `ltm.sensitization` | experimental |
 | `ltm.sensitization.turns` | experimental |
 | `ltm.sensitization.operations` | experimental |

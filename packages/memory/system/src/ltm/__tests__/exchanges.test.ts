@@ -157,6 +157,37 @@ describe("exchange archive module", () => {
     }
   });
 
+  it("a_split_exchange_is_completed_and_never_brought_back_by_part", async () => {
+    const h = fabricHarness(300);
+    const words = Array.from({ length: 120 }, (_, i) => `word${i}`).join(" ");
+    const pair = { user: entry("u1", "user", "tell me all"), assistant: entry("a1", "assistant", words) };
+    const written: string[] = [];
+    const stored = new Set<string>();
+    const withheld = new Set<string>();
+    const archive = createExchangeArchive({
+      remember: async (input, options) => {
+        written.push(input.id!);
+        return h.fabric.remember(input, options);
+      },
+      exists: async (id) => stored.has(id),
+      withheld: async (ids) => ids.some((id) => withheld.has(id)),
+      maxTextChars: 300,
+      scope: "project",
+    });
+    const { parts } = await archive.pair(pair, { sessionId: "s" });
+    assert.ok(parts > 2);
+    const all = written.splice(0);
+    // A run that stopped after the first part: the rest is written, and the part that is there is not touched.
+    stored.add(all[0]!);
+    assert.deepEqual(await archive.pair(pair, { sessionId: "s" }).then((r) => [r.archived, r.parts]), [1, parts - 1]);
+    assert.deepEqual(written.splice(0), all.slice(1));
+    // One part forgotten, the others gone since: nothing comes back.
+    stored.clear();
+    withheld.add(all[0]!);
+    assert.deepEqual(await archive.pair(pair, { sessionId: "s" }).then((r) => [r.archived, r.skipped]), [0, 1]);
+    assert.deepEqual(written, []);
+  });
+
   it("oversized_exchange_is_split_into_linked_parts_not_rejected", async () => {
     const h = fabricHarness(300);
     const archive = createExchangeArchive({ remember: h.fabric.remember, maxTextChars: 300, scope: "project" });
@@ -420,6 +451,60 @@ describe("exchange archive through the package", () => {
     assert.equal(hits.hits[0].id, exchangeNoteId(session.id, user.id, lastEntry.id, 0));
     await stores.close();
     await agent.dispose();
+  });
+
+  it("forgotten_exchange_is_not_archived_again", async () => {
+    const root = await tempRoot();
+    const store = createMemorySessionStore();
+    const agentWith = (exchanges: boolean) =>
+      createAgent({
+        model: { provider: "mock", model: "main" },
+        packages: [
+          mockProvider([
+            [providerTextDelta("The code is zanzibar."), providerDone()],
+            [providerTextDelta("Withdrawn, quux."), providerDone()],
+            [providerTextDelta("Reworded, corge."), providerDone()],
+            [providerTextDelta("Gone since, grault."), providerDone()],
+            [providerTextDelta("Noted, tabs."), providerDone()],
+          ]),
+          memorySystem({ ltm: { tools: { root }, ...(exchanges ? { exchanges: {} } : {}) } }),
+        ],
+        slots: { store },
+      });
+    // Five turns the archive never saw, so its back-fill has no cursor and reads all of them.
+    const first = await agentWith(false);
+    const session = await first.session({ id: "forget-one", create: true });
+    for (const text of ["What is the door code?", "Say something I will withdraw.", "Word this.", "Fix this.", "I like tabs."])
+      await session.run(text);
+    const pairs = exchangePairs(await session.entries());
+    assert.equal(pairs.length, 5);
+    await session.close();
+    await first.dispose();
+    // The user forgot, withdrew or corrected four of them before.
+    const ids = pairs.map((pair) => exchangeNoteId("forget-one", pair.user.id, pair.assistant.id, 0));
+    const stores = await createMarkdownMemoryStores({ root: join(root, "notes") });
+    const scope = { tenantId: "prism", resourceId: PROJECT_RESOURCE, threadId: "default" };
+    const memory = createMemory({ ...scope, vectorStore: stores.vectorStore });
+    await memory.remember({ entries: ids.slice(0, 4).map((id) => ({ id, text: "The archived turn." })) }, { wait: true });
+    await memory.forget({ ids: [ids[0]!] });
+    await memory.setConsent(ids[1]!, { visible: false });
+    // Withdrawn, then reworded: the correction replaces the record of the withdrawal.
+    await memory.setConsent(ids[2]!, { visible: false });
+    await memory.correct(ids[2]!, "My own words.");
+    // Corrected, then deleted for its age: only the record of the correction is left.
+    await memory.correct(ids[3]!, "Corrected.");
+    await stores.vectorStore.delete({ ...scope, ids: [ids[3]!] });
+    await stores.close();
+
+    const second = await agentWith(true);
+    const again = await second.session({ id: "forget-one" });
+    const report = (await second.commands.run("memory:archive", {}, { session: again })) as { archived?: number; skipped?: number };
+    assert.deepEqual([report.archived, report.skipped], [1, 4]);
+    const written = (await exchangeFiles(root)).filter((file) => /user: /.test(file.body));
+    assert.equal(written.length, 1);
+    assert.match(written[0]!.body, /I like tabs\./);
+    await again.close();
+    await second.dispose();
   });
 
   it("cross_session_recall_finds_archived_exchange", async () => {

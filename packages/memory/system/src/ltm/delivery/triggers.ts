@@ -7,6 +7,10 @@
  *   fire also adds a tail line to the next request, so the text survives when another package's ask wins the confirm.
  *   A failed tool result fires the `tool.result` triggers with its signature; a user turn fires `user-turn` phrases;
  *   a newly touched path fires `path` globs. At most `maxPerTurn` per turn, strongest first. A candidate only reminds.
+ * - **Proven reminders** (off by default). With `startPairings` set to a number, a `tool.call` reminder whose failure
+ *   followed that many times is also shown from the session's first turn, before the call is made: at most `maxPerTurn`,
+ *   strongest first, chosen once per session and dropped on a later turn when the note is gone. Showing one is no
+ *   fire: it opens no watch and uses no fire.
  * - **Pairing and misses.** Each fire opens a watch over the next `window` completed tool calls (for a `tool.call`
  *   fire, the fired call is the first). A failed call (with the guarded signature, when the trigger names one) is a
  *   pairing; a window that closes without it is a miss. A blocked fired call (the person said no) is neither. At the
@@ -38,6 +42,7 @@ import {
 } from "../sensitization.js";
 import {
   effectiveResponse,
+  isProvenReminder,
   type MemoryTrigger,
   type MemoryTriggerResponse,
   type ResolvedFabricTriggersOptions,
@@ -53,6 +58,7 @@ export const MAX_INDEXED_TRIGGERS = 256;
 const TEXT_CHARS = 240;
 const ASK_PREFIX = "memory trigger";
 const HEADER = "Conditioned reminders (learned from past outcomes; cite [id] if one changes what you do):";
+const START_HEADER = "Known failures (each followed its call before; read these before you act, and cite [id] if one helps):";
 const CAUTION_HEADER = "Caution after a recent failure in this session (it fades over the next turns):";
 /** Calls whose arguments one session keeps for a later `tool.completed`, oldest dropped first. */
 const RECENT_CALLS = 64;
@@ -80,6 +86,8 @@ interface TriggerIndex {
   readonly results: ReadonlyMap<string, readonly TriggerEntry[]>;
   readonly phrases: readonly TriggerEntry[];
   readonly paths: readonly TriggerEntry[];
+  /** `tool.call` reminders that proved right often enough to come before the call, strongest first. */
+  readonly proven: readonly TriggerEntry[];
   readonly size: number;
 }
 
@@ -100,6 +108,10 @@ interface SessionTriggers {
   fires: number;
   /** Fires a sensitization window raised this turn. */
   raised: number;
+  /** The proven reminders chosen on the session's first turn; `undefined` until then. */
+  startIds: readonly string[] | undefined;
+  /** Those still proven this turn. */
+  start: readonly TriggerEntry[];
   readonly asked: Map<string, { readonly ask: string | undefined }>;
   watches: Watch[];
   readonly paths: Set<string>;
@@ -140,6 +152,8 @@ export interface FabricTriggerBlock {
   readonly raised: number;
   /** Caution lines (open sensitization windows); a block with fires 0 and caution > 0 raised no trigger. */
   readonly caution: number;
+  /** Proven reminders shown before their call; they are no fires. */
+  readonly atStart: number;
 }
 
 export interface FabricTriggers {
@@ -232,13 +246,19 @@ const RESPONSE_LABEL: Readonly<Record<MemoryTriggerResponse, string>> = {
   "require-approval": "approval asked",
 };
 
+/** What a proven reminder adds to its cue: how often the failure followed, so the model can weigh it. */
+function record(trigger: MemoryTrigger): string {
+  const pairings = trigger.pairings ?? 0;
+  return `the failure followed ${pairings} of ${pairings + (trigger.misses ?? 0)} times`;
+}
+
 export function createFabricTriggers(input: CreateFabricTriggersOptions): FabricTriggers {
   const redactor = resolveRedactor(input.redactor, input.secrets);
   const clean = (text: string): string => {
     const line = redactJson(text, redactor).replace(/\s+/g, " ").trim();
     return line.length > TEXT_CHARS ? `${line.slice(0, TEXT_CHARS - 1)}…` : line;
   };
-  const { maxPerTurn, allow, window } = input.options;
+  const { maxPerTurn, allow, window, startPairings } = input.options;
   const sensitization = input.sensitization === undefined ? false : input.sensitization;
   const root = input.root ?? process.cwd();
   const isEditTool = input.isEditTool ?? editByName;
@@ -295,6 +315,7 @@ export function createFabricTriggers(input: CreateFabricTriggersOptions): Fabric
     const results = new Map<string, TriggerEntry[]>();
     const phrases: TriggerEntry[] = [];
     const paths: TriggerEntry[] = [];
+    const proven: TriggerEntry[] = [];
     let size = 0;
     for (const partial of kept) {
       const body = text.get(partial.id);
@@ -306,11 +327,15 @@ export function createFabricTriggers(input: CreateFabricTriggersOptions): Fabric
       if (cue.on === "tool.call") {
         const key = cue.match.tool ?? "*";
         calls.set(key, [...(calls.get(key) ?? []), entry]);
+        const response = effectiveResponse(entry.trigger.response, entry.verified, allow);
+        // An ask already comes before its call; an extinct trigger never speaks.
+        if (!entry.extinct && response !== undefined && response !== "require-approval" && isProvenReminder(entry.trigger, startPairings))
+          proven.push(entry);
       } else if (cue.on === "tool.result") results.set(cue.match.signature, [...(results.get(cue.match.signature) ?? []), entry]);
       else if (cue.on === "user-turn") phrases.push(entry);
       else paths.push(entry);
     }
-    return { calls, results, phrases, paths, size };
+    return { calls, results, phrases, paths, proven, size };
   }
 
   async function indexFor(signal: AbortSignal | undefined): Promise<TriggerIndex> {
@@ -330,6 +355,8 @@ export function createFabricTriggers(input: CreateFabricTriggersOptions): Fabric
         ids: [],
         fires: 0,
         raised: 0,
+        startIds: undefined,
+        start: [],
         asked: new Map(),
         watches: [],
         paths: new Set(),
@@ -522,6 +549,8 @@ export function createFabricTriggers(input: CreateFabricTriggersOptions): Fabric
         state.fires = 0;
         state.raised = 0;
         const index = await indexFor(signal);
+        state.startIds ??= index.proven.slice(0, maxPerTurn).map((entry) => entry.id);
+        state.start = index.proven.filter((entry) => state.startIds!.includes(entry.id));
         if (turn.text !== undefined && index.phrases.length > 0) {
           const text = turn.text;
           const matched = index.phrases.filter((entry) => triggerCueMatches(entry.trigger.cue, { on: "user-turn", text }));
@@ -529,18 +558,30 @@ export function createFabricTriggers(input: CreateFabricTriggersOptions): Fabric
         }
       }
       const caution = cautionLines(state);
-      if (state.lines.length === 0 && caution.length === 0) return undefined;
+      // A reminder that fired this turn is already in the fired lines.
+      const start = state.start.filter((entry) => !state.ids.includes(entry.id));
+      if (state.lines.length === 0 && caution.length === 0 && start.length === 0) return undefined;
       const lines = [
         ...(state.lines.length === 0 ? [] : [HEADER, ...state.lines]),
+        ...(start.length === 0
+          ? []
+          : [
+              START_HEADER,
+              ...start.map((entry) => {
+                const response = effectiveResponse(entry.trigger.response, entry.verified, allow)!;
+                return `- [${entry.id}] ${RESPONSE_LABEL[response]} (${cueLabel(entry.trigger)}; ${record(entry.trigger)}): ${entry.text}`;
+              }),
+            ]),
         ...(caution.length === 0 ? [] : [CAUTION_HEADER, ...caution]),
       ];
       return {
         lines,
-        itemIds: [...state.ids],
+        itemIds: [...state.ids, ...start.map((entry) => entry.id)],
         tokens: Math.ceil(lines.join("\n").length / 4),
         fired: state.lines.length,
         raised: state.raised,
         caution: caution.length,
+        atStart: start.length,
       };
     },
     runStarted(sessionId) {

@@ -312,7 +312,8 @@ export const MEMORY_MODEL_ROW_IDS = Object.freeze(
     ["R", 6],
     ["T", 9],
     ["L", 4],
-    ["Z", 4],
+    // Plan 223.1 Task 7 (amendment 37, owner decision sleepShrinksStore): Z5.
+    ["Z", 5],
     // Plan 219.3 Task 2 (owner decision denseLegExplored): the dense leg's rows.
     ["D", 10],
     // Plan 220.1 Task 7 (owner decision m41Harness): gate M-4.1's rows.
@@ -330,6 +331,9 @@ const MEMORY_MODEL_ACCEPTANCE_FILES = [
   "work-outcome-criteria.json",
   "memory-model-criteria.json",
 ];
+
+/** A row as a gate with its own reading of it (`gates.<gate>.readings`, an owner decision) reads it: its tests, and it decides. */
+const readAtGate = ({ required: _required, requiredDecision: _decision, ...row }, { tests }) => ({ ...row, tests });
 
 /** Plan 216 Task 2: the same canonical hash, over the pre-registered memory-model criteria. */
 export function memoryModelCriteriaHash(value = MEMORY_MODEL_CRITERIA) {
@@ -376,7 +380,15 @@ export function verifyMemoryModelCriteria(value = MEMORY_MODEL_CRITERIA, files =
   const rows = value.rows ?? {};
   if (JSON.stringify(Object.keys(rows).sort()) !== JSON.stringify([...MEMORY_MODEL_ROW_IDS].sort()))
     fail(`rows must be exactly ${MEMORY_MODEL_ROW_IDS.join(", ")}`);
-  for (const [id, row] of Object.entries(rows)) {
+  // Plan 223.1 Task 7 (amendment 38): a gate may read a row by its own tests, by an owner decision; they are checked as a row's.
+  const readings = Object.entries(gates).flatMap(([gate, entry]) =>
+    Object.entries(entry.readings ?? {}).map(([id, reading]) => {
+      if (!entry.rows.includes(id) || !rows[id]) fail(`gate ${gate} reads ${id} its own way, which it does not list`);
+      if (!value.ownerDecisions?.[reading.decision]?.decision) fail(`gate ${gate} reads ${id} its own way without an owner decision`);
+      return [id, readAtGate(rows[id], reading)];
+    }),
+  );
+  for (const [id, row] of [...Object.entries(rows), ...readings]) {
     for (const field of ["gate", "component", "metric", "unit", "direction"])
       if (typeof row[field] !== "string" || !row[field].trim()) fail(`row ${id} has no ${field}`);
     if (!gates[row.gate]?.rows?.includes(id)) fail(`row ${id} names gate ${row.gate}, which does not list it`);
@@ -389,7 +401,10 @@ export function verifyMemoryModelCriteria(value = MEMORY_MODEL_CRITERIA, files =
         fail(`row ${id} compares with ${test.vs}, which is not one of its arms`);
       if (["exact", "atMost", "atLeast", "atMostOrJustified"].includes(test.kind) && test.value === undefined)
         fail(`row ${id} test ${test.id} has no value`);
-      if (test.kind === "anyGainNoneRegress" && !test.metrics?.length) fail(`row ${id} test ${test.id} names no metrics`);
+      if (test.minCompared !== undefined && !(Number.isSafeInteger(test.minCompared) && test.minCompared > 0))
+        fail(`row ${id} test ${test.id} needs a positive minCompared`);
+      if (["anyGainNoneRegress", "noneRegress"].includes(test.kind) && !test.metrics?.length)
+        fail(`row ${id} test ${test.id} names no metrics`);
     }
     for (const suite of row.scope.suites ?? [])
       if (MEMORY_MODEL_REMOVED_SUITES.includes(suite)) fail(`row ${id} reads removed suite ${suite} (owner decision qaSuitesRemoved)`);
@@ -399,6 +414,9 @@ export function verifyMemoryModelCriteria(value = MEMORY_MODEL_CRITERIA, files =
       (typeof row.disposition !== "string" || !value.ownerDecisions?.[row.dispositionDecision]?.decision)
     )
       fail(`row ${id} carries a disposition without an owner decision`);
+    // Plan 223.1 Task 7: a row that is reported and does not decide its gate names the owner decision.
+    if (row.required !== undefined && (row.required !== false || !value.ownerDecisions?.[row.requiredDecision]?.decision))
+      fail(`row ${id} is not required without an owner decision`);
     // Plan 220 Task 8: a row that reads its action another way than work-outcome-criteria.json names the owner decision.
     if (
       row.actionReading !== undefined &&
@@ -502,6 +520,15 @@ export function verifyMemoryModelCriteria(value = MEMORY_MODEL_CRITERIA, files =
     fail("P must be plan 210's recorded slimmed product");
   if (baselines.omBefore?.config !== "om" || !baselines.omBefore.revisionRule?.includes("plan 216 Task 4"))
     fail("OM-before must be the om config pinned at plan 216 Task 4");
+  // Plan 223.1 Task 7: the rows a closed gate ran on, kept when a later amendment rewrites them.
+  for (const [gate, { asRun }] of Object.entries(gates)) {
+    if (asRun === undefined) continue;
+    if (!(value.amendments ?? []).some((amendment) => amendment.previousHash === asRun.criteriaHash))
+      fail(`gate ${gate} keeps rows of a criteria hash no amendment replaced`);
+    if (!Array.isArray(asRun.gateRows) || asRun.gateRows.some((id) => !rows[id])) fail(`gate ${gate} keeps an unknown row`);
+    if (Object.entries(asRun.rows ?? {}).some(([id, row]) => !asRun.gateRows.includes(id) || row.gate !== gate))
+      fail(`gate ${gate} keeps a row it did not list`);
+  }
   return memoryModelCriteriaHash(value);
 }
 
@@ -660,6 +687,9 @@ function memoryModelTest(test, entry, stats) {
   if (entry === undefined || entry === null) return null;
   if (entry.crossRoute === true || entry.decisive === false) return null;
   if (test.requiresPanelCalibrated && entry.panelCalibrated !== true) return null;
+  // Plan 223.1 Task 7: a size counts only when it was measured the registered way, a comparison only when it compared something.
+  if (test.measure !== undefined && entry.measure !== test.measure) return null;
+  if (test.minCompared !== undefined && !(entry.compared >= test.minCompared)) return null;
   switch (test.kind) {
     case "gain":
       return gainOf(entry, stats);
@@ -679,6 +709,16 @@ function memoryModelTest(test, entry, stats) {
       const gains = test.metrics.map((name) => gainOf(metrics[name], stats));
       if (all.includes(null) || gains.includes(null)) return null;
       return all.every(Boolean) && gains.some(Boolean);
+    }
+    case "noneRegress": {
+      const metrics = entry.metrics ?? {};
+      const names = new Set([...test.metrics, ...Object.keys(metrics)]);
+      const all = [...names].map((name) => nonInferiorOf(metrics[name], stats));
+      if (all.includes(false)) return false;
+      // An answer model read on one metric and not on another was not measured there: missing, never a pass.
+      const modelsOf = (name) => new Set((ciModels(metrics[name]) ?? []).map((model, i) => model.model ?? model.leg ?? `#${i}`));
+      const models = new Set([...names].flatMap((name) => [...modelsOf(name)]));
+      return all.includes(null) || test.metrics.some((name) => modelsOf(name).size < models.size) ? null : true;
     }
     case "exact":
       return measured(entry) === null ? null : measured(entry) === test.value;
@@ -705,7 +745,8 @@ function memoryModelTest(test, entry, stats) {
 /**
  * Applies one pre-registered row to its evidence. `evidence.tests[<test id>]` holds each test's measurement;
  * a QA row also needs `evidence.coverage` (all-required evidence coverage per ability, beside accuracy).
- * Status is `pass`, `miss` (some test failed) or `missing` (a measurement is absent; never a pass).
+ * Status is `pass`, `miss` (some test failed) or `missing` (a measurement is absent; never a pass). `required: false`
+ * marks a row the owner wants reported only: it keeps its status and leaves the gate's decision to the other rows.
  */
 export function memoryModelVerdict(rowId, evidence, value = MEMORY_MODEL_CRITERIA) {
   const row = value.rows[rowId];
@@ -726,7 +767,7 @@ export function memoryModelVerdict(rowId, evidence, value = MEMORY_MODEL_CRITERI
   // Plan 218.1 Task 1: a row waiting for a suite the owner has not adopted is `missing`, whatever its evidence says.
   if (row.scope.awaitingSuite) tests.push({ id: "suite-adopted", pass: null });
   const status = tests.some((test) => test.pass === false) ? "miss" : tests.some((test) => test.pass === null) ? "missing" : "pass";
-  return { row: rowId, gate: row.gate, status, tests };
+  return { row: rowId, gate: row.gate, status, ...(row.required === false ? { required: false } : {}), tests };
 }
 
 /**
@@ -751,13 +792,18 @@ export function memoryModelGateVerdict(gate, evidence, { value = MEMORY_MODEL_CR
   // A deferred row (an owner decision) is reported `deferred` with the gate that reads it, and the gate is decided
   // by its other rows; the later gate still holds the row.
   const deferred = entry.deferred ?? {};
-  const rows = entry.rows.map((id) =>
+  // Plan 223.1 Task 7: evidence of a closed gate is read by the rows it ran on, never by rows amended after it.
+  const asRun = entry.asRun?.criteriaHash === expected ? entry.asRun : undefined;
+  const readings = Object.entries(entry.readings ?? {}).map(([id, reading]) => [id, readAtGate(value.rows[id], reading)]);
+  const criteria = { ...value, rows: { ...value.rows, ...Object.fromEntries(readings), ...asRun?.rows } };
+  const rows = (asRun?.gateRows ?? entry.rows).map((id) =>
     deferred[id]
       ? { row: id, gate, status: "deferred", to: deferred[id].to, decision: deferred[id].decision, tests: [] }
-      : memoryModelVerdict(id, evidence?.rows?.[id], value),
+      : memoryModelVerdict(id, evidence?.rows?.[id], criteria),
   );
-  // A dropped row (an owner decision) leaves the gate's decision to its other rows; a dropped gate reads `dropped`.
-  const decided = rows.filter((row) => row.status !== "deferred" && row.status !== "dropped");
+  // A dropped or reported-only row (an owner decision) leaves the gate's decision to its other rows; a dropped gate reads
+  // `dropped`.
+  const decided = rows.filter((row) => row.status !== "deferred" && row.status !== "dropped" && row.required !== false);
   const status = entry.disposition
     ? "dropped"
     : !evidence

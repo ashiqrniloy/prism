@@ -112,8 +112,11 @@ export async function runGrowth(options = {}) {
   const arm = options.arm ?? "base";
   if (!GROWTH_ARMS.includes(arm)) throw new Error(`GrowthArmUnknown: ${arm}`);
   const selected = rows.slice(0, maxQuestions);
-  const vectorStore = createMemoryVectorStore();
-  const memory = createMemory({ tenantId: "growth", resourceId: "archive", threadId: "monthly", vectorStore });
+  // Plan 223.1 Task 8 streams into SQLite (`vectorStore`, `scope`), with and without the `pack` job (`sleepJobs`), and pairs
+  // the questions (`detail`); the store and its closing are the caller's.
+  const vectorStore = options.vectorStore ?? createMemoryVectorStore();
+  const scope = options.scope ?? { tenantId: "growth", resourceId: "archive", threadId: "monthly" };
+  const memory = createMemory({ ...scope, vectorStore });
   let clock = 0;
   const lifecycle = resolveLifecycleConfig({
     exchangeCapacity: { hotTokens: options.hotTokens ?? DEFAULT_HOT_TOKENS },
@@ -127,7 +130,11 @@ export async function runGrowth(options = {}) {
     consolidate: false,
     lifecycle,
     clock: () => clock,
-    ...(sleepModel === undefined ? {} : { sleep: { client: () => sleepModel } }),
+    ...(sleepModel === undefined
+      ? {}
+      : {
+          sleep: { client: () => sleepModel, ...(options.sleepJobs === undefined ? {} : { jobs: options.sleepJobs }) },
+        }),
   });
   const recallTool = fabric.tools().find((tool) => tool.name === "memory.recall");
   const sleepTotals = { sleeps: 0, calls: 0, written: {}, stopped: 0, millis: 0, forget: { archived: 0, merged: 0, evicted: 0 } };
@@ -165,7 +172,7 @@ export async function runGrowth(options = {}) {
           tRef: session.tRef,
         });
         clock += 1;
-        await vectorStore.scopeCounter?.increment({ tenantId: "growth", resourceId: "archive", name: "sessions" });
+        await vectorStore.scopeCounter?.increment({ tenantId: scope.tenantId, resourceId: scope.resourceId, name: "sessions" });
         written += 1;
         if (arm === "sleep" && written % perNight === 0) await night();
       }
@@ -195,6 +202,16 @@ export async function runGrowth(options = {}) {
       correct,
       inclusive,
       retrieval: { candidateRecall32: bench.candidateRecall32, allRequired: bench.allRequired, hit5: bench.hit5 },
+      ...(options.detail === true
+        ? {
+            questions: questions.map(({ id }, at) => ({
+              id,
+              candidateHit: benchRows[at].candidateHit,
+              allRequired: benchRows[at].allRequired,
+              hit5: benchRows[at].hit5,
+            })),
+          }
+        : {}),
     };
   };
 
@@ -226,6 +243,7 @@ export async function runGrowth(options = {}) {
       snapshots[month] = {
         ...(await footprint()),
         retrieval: measured.retrieval,
+        ...(measured.questions === undefined ? {} : { questions: measured.questions }),
         archivedTotal: report.archived + report.evicted,
         archived: report.archived,
         demoted: report.evicted,

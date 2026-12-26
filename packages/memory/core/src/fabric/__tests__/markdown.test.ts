@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -835,4 +836,50 @@ test("episode_files_under_start_month_and_other_kinds_unchanged", async () => {
   expect(isNoteRelPath("t/u/archive/episodes/2026/11/x--abcdef01.md")).toBe(true);
   expect(isNoteRelPath("t/u/facts/2026/11/x--abcdef01.md")).toBe(false);
   expect(isNoteRelPath("t/u/episodes/26/11/x--abcdef01.md")).toBe(false);
+});
+
+test("a_busy_index_is_not_taken_for_a_corrupt_one", async () => {
+  const root = tempRoot();
+  const first = await open(root);
+  await first.vectorStore.upsert([record("kept")]);
+  const index = join(root, ".index.sqlite");
+  const { ino } = statSync(index);
+  const holder = new Database(index);
+  holder.exec("BEGIN EXCLUSIVE");
+  await expect(open(root)).rejects.toThrow(/another connection holds it/);
+  holder.exec("ROLLBACK");
+  holder.close();
+  // Removed and rebuilt, the first store would go on writing to a file no other process can see.
+  expect(statSync(index).ino).toBe(ino);
+}, 20_000);
+
+test("a_copy_a_crash_left_goes_on_the_next_open", async () => {
+  const root = tempRoot();
+  const store = await open(root);
+  await store.vectorStore.upsert([record("aaaa0001", "the deploy runs on fridays")]);
+  const file = findNoteFile(root, "aaaa0001");
+  await store.close();
+  stores.length = 0;
+  const copy = join(root, `${file}.tmp-0b0f6a52-7f0c-4c51-9f38-0c5a7f0f7b11`);
+  const mine = join(root, `${file}.tmp-mine`);
+  for (const path of [copy, mine]) writeFileSync(path, "the deploy runs on fridays");
+  await open(root);
+  expect(existsSync(copy)).toBe(false);
+  // Only a name this store gives is taken for one of its own.
+  expect(existsSync(mine)).toBe(true);
+  expect(existsSync(join(root, file))).toBe(true);
+});
+
+test("a_corrupt_index_takes_its_journal_and_log_with_it", async () => {
+  const root = tempRoot();
+  const store = await open(root);
+  await store.vectorStore.upsert([record("aaaa0001", "the deploy runs on fridays")]);
+  await store.close();
+  stores.length = 0;
+  const index = join(root, ".index.sqlite");
+  writeFileSync(index, "not a database, and long enough to be read as a damaged one".repeat(20));
+  writeFileSync(`${index}-wal`, "an old forgotten text");
+  const again = await open(root);
+  expect(await again.vectorStore.countByThread(scope)).toBe(1);
+  expect(existsSync(`${index}-wal`)).toBe(false);
 });

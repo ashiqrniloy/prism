@@ -445,12 +445,22 @@ export function assertReplayGate(gate, { fixture, rules = REPLAY_RULES, criteria
  * Plan 218.2 Task 8: the gate keeps the criteria hash it was approved under when every later amendment changes no row
  * (amendment 9 only adds the long-horizon fixture's hash). An owner decision since refuses, unless it declares
  * `changesThresholds: false` (plan 218.3 Task 12's amendment 11 adds rows M6 and M7 and changes no existing row's
- * thresholds, test kinds or comparators: memory-model-criteria.test.mjs criteria_amendment_adds_session_bench_rows_only).
+ * thresholds, test kinds or comparators: memory-model-criteria.test.mjs criteria_amendment_adds_session_bench_rows_only)
+ * or its `changedRows` are all outside the replay's components, STM and WM (plan 223.1 Task 7's amendments 37 and 38
+ * rewrite Sleep's rows only).
  */
 export function onlyFixtureAmendmentsSince(pinned, amendments = MEMORY_MODEL_CRITERIA.amendments ?? []) {
   const from = amendments.findIndex((amendment) => amendment.previousHash === pinned);
   return (
-    from >= 0 && amendments.slice(from).every((amendment) => amendment.kind !== "owner-decision" || amendment.changesThresholds === false)
+    from >= 0 &&
+    amendments
+      .slice(from)
+      .every(
+        (amendment) =>
+          amendment.kind !== "owner-decision" ||
+          amendment.changesThresholds === false ||
+          (amendment.changedRows?.length > 0 && amendment.changedRows.every((id) => !/^[SM]\d/.test(id))),
+      )
   );
 }
 

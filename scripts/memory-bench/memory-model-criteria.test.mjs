@@ -71,8 +71,26 @@ const M41_FAMILIES_BEFORE_28 = "4786ef0b2898ee20ed88e56987b1ce3baaa7d4a52f0fd583
 const L4_AWAITING_BEFORE_29 = { for: "MemoryArena or STATE-Bench, when adopted", decision: "qaSuitesRemoved" };
 /** Amendment 31 (plan 220.1 Task 12, owner decision m41GateModels) undone: the decision out; no row or fixture moved. */
 /** Amendment 32 (plan 220.1 Task 12) undone: the second-leg decision out. */
+/** Amendment 38 (plan 223.1 Task 7, owner decision sleepNoDropAtGateA) undone: Z1 is reported only at gate A too. */
+const beforeThirtyEighth = (c) => {
+  c.amendments = c.amendments.slice(0, 37);
+  delete c.ownerDecisions.sleepNoDropAtGateA;
+  delete c.testKinds.noneRegress;
+  delete c.gates.A.readings;
+};
+/** Amendment 37 (plan 223.1 Task 7, owner decision sleepShrinksStore) undone: gate M-5's rows as it ran on them. */
+const beforeThirtySeventh = (c) => {
+  beforeThirtyEighth(c);
+  c.amendments = c.amendments.slice(0, 36);
+  delete c.ownerDecisions.sleepShrinksStore;
+  Object.assign(c.rows, structuredClone(c.gates["M-5"].asRun.rows));
+  delete c.rows.Z5;
+  c.gates["M-5"].rows = c.gates["M-5"].rows.filter((id) => id !== "Z5");
+  delete c.gates["M-5"].asRun;
+};
 /** Amendment 36 (plan 220.1 Task 12, owner decision m41PersonaPairedSensitization) undone: N2 pairs sessions again. */
 const beforeThirtySixth = (c) => {
+  beforeThirtySeventh(c);
   c.amendments = c.amendments.slice(0, 35);
   delete c.ownerDecisions.m41PersonaPairedSensitization;
   delete c.rows.N2.tests[0].pairBy;
@@ -425,8 +443,8 @@ test("memory_model_criteria_hash_pinned_and_frozen", () => {
 test("every_row_names_metric_direction_arms_threshold_and_gate", () => {
   assert.deepEqual(Object.keys(MEMORY_MODEL_CRITERIA.rows).sort(), [...MEMORY_MODEL_ROW_IDS].sort());
   // 34 rows through plan 219.1, plus D1-D10 (plan 219.3 Task 2, amendment 22), N1-N10 (plan 220.1 Task 7, amendment 26)
-  // and N11-N12 (plan 220.1 Task 12, amendment 35).
-  assert.equal(MEMORY_MODEL_ROW_IDS.length, 56);
+  // N11-N12 (plan 220.1 Task 12, amendment 35) and Z5 (plan 223.1 Task 7, amendment 37).
+  assert.equal(MEMORY_MODEL_ROW_IDS.length, 57);
   for (const [id, row] of Object.entries(MEMORY_MODEL_CRITERIA.rows)) {
     for (const field of ["gate", "metric", "unit", "direction"]) assert.ok(row[field], `${id} ${field}`);
     assert.ok(row.arms.candidate, `${id} candidate`);
@@ -1518,7 +1536,9 @@ test("criteria_amendment_adds_gate_m4_1_rows_by_owner_decision", () => {
   // Rows read at the file amendment 29 started from (it restates only why L4 waits).
   const atTwentyEighth = edited(beforeTwentyNinth);
   for (const [id, row] of Object.entries(atTwentyFifth.rows)) assert.deepEqual(atTwentyEighth.rows[id], row, id);
-  for (const [gate, entry] of Object.entries(atTwentyFifth.gates)) assert.deepEqual(MEMORY_MODEL_CRITERIA.gates[gate], entry, gate);
+  // Gate M-5 is read at the file amendment 37 started from.
+  const { gates } = edited(beforeThirtySeventh);
+  for (const [gate, entry] of Object.entries(atTwentyFifth.gates)) assert.deepEqual(gates[gate], entry, gate);
   for (const [arm, text] of Object.entries(atTwentyFifth.arms)) assert.equal(MEMORY_MODEL_CRITERIA.arms[arm], text, arm);
   for (const [name, decision] of Object.entries(atTwentyFifth.ownerDecisions))
     assert.deepEqual(MEMORY_MODEL_CRITERIA.ownerDecisions[name], decision, name);
@@ -1815,12 +1835,12 @@ test("criteria_amendment_records_m41_persona_paired_sensitization", () => {
   assert.equal(MEMORY_MODEL_CRITERIA.rows.N2.tests[0].pairBy, "persona");
   const { pairBy, ...rest } = MEMORY_MODEL_CRITERIA.rows.N2.tests[0];
   assert.deepEqual(rest, atThirtyFifth.rows.N2.tests[0]);
-  for (const id of Object.keys(MEMORY_MODEL_CRITERIA.rows))
-    if (id !== "N2") assert.deepEqual(MEMORY_MODEL_CRITERIA.rows[id], atThirtyFifth.rows[id], id);
+  const atThirtySixth = edited(beforeThirtySeventh);
+  for (const id of Object.keys(atThirtySixth.rows)) if (id !== "N2") assert.deepEqual(atThirtySixth.rows[id], atThirtyFifth.rows[id], id);
   const record = repoJson(RECORD);
   assert.deepEqual(
     [record.amendments[35].previousHash, record.amendments[35].hash, record.amendments[35].decision],
-    [amendment.previousHash, memoryModelCriteriaHash(), "m41PersonaPairedSensitization"],
+    [amendment.previousHash, memoryModelCriteriaHash(atThirtySixth), "m41PersonaPairedSensitization"],
   );
 });
 
@@ -1872,5 +1892,170 @@ test("criteria_amendment_records_m41_gate_models", () => {
   );
   assert.equal(record.amendments.length, MEMORY_MODEL_CRITERIA.amendments.length);
   assert.equal(record.memoryModelCriteriaHash, memoryModelCriteriaHash());
-  assert.equal(repoJson("docs/_evidence/memory-bench/220.1/gates/owner-gate-m41.json").memoryModelCriteriaHash, memoryModelCriteriaHash());
+  // Gate M-4.1 ran on amendment 36's file; amendment 37 changes none of its rows.
+  assert.equal(
+    repoJson("docs/_evidence/memory-bench/220.1/gates/owner-gate-m41.json").memoryModelCriteriaHash,
+    memoryModelCriteriaHash(edited(beforeThirtySeventh)),
+  );
+});
+
+test("criteria_amendment_37_asks_sleep_to_shrink_the_store", async () => {
+  // Plan 223.1 Task 7 (owner, 2026-12-26): Z3 asks for saved bytes, Z5 for identical answers; Z1 and Z2 are reported only.
+  const amendment = MEMORY_MODEL_CRITERIA.amendments[36];
+  assert.deepEqual(
+    [amendment.plan, amendment.task, amendment.kind, amendment.decision, amendment.changesThresholds],
+    ["223.1", 7, "owner-decision", "sleepShrinksStore", true],
+  );
+  const before = edited(beforeThirtySeventh);
+  assert.equal(memoryModelCriteriaHash(before), amendment.previousHash);
+  const after = edited(beforeThirtyEighth);
+  const { rows, gates } = after;
+  // Exactly the rows the amendment names changed, and nothing outside rows, gate M-5 and the decision.
+  const changed = Object.keys(rows).filter((id) => JSON.stringify(rows[id]) !== JSON.stringify(before.rows[id]));
+  assert.deepEqual(changed, amendment.changedRows);
+  for (const key of Object.keys(before).filter((key) => !["amendments", "ownerDecisions", "rows", "gates"].includes(key)))
+    assert.deepEqual(after[key], before[key], key);
+  for (const gate of Object.keys(before.gates).filter((gate) => gate !== "M-5")) assert.deepEqual(gates[gate], before.gates[gate], gate);
+  assert.deepEqual(rows.Z3.tests[0], before.rows.Z3.tests[0]);
+  assert.deepEqual(
+    rows.Z3.tests.slice(1).map(({ family, kind, value }) => [family, kind, value]),
+    [
+      ["recurring", "atLeast", 10],
+      ["w", "atLeast", 10],
+      ["scale", "atLeast", 0],
+    ],
+  );
+  // A size measured another way (file bytes, or stores in different layouts) is no reading.
+  const sizes = (measure) =>
+    Object.fromEntries(
+      rows.Z3.tests.map((test) => [test.id, test.measure ? { value: 30, measure } : { models: [{ ciLow: 0, ciHigh: 0 }] }]),
+    );
+  assert.equal(memoryModelVerdict("Z3", { tests: sizes("used-bytes-same-layout") }).status, "pass");
+  assert.equal(memoryModelVerdict("Z3", { tests: sizes(undefined) }).status, "missing");
+
+  // Z1 and Z2 keep their readings and do not decide the gate; Z3 and Z5 do.
+  const z = (differing) => ({
+    Z3: { tests: sizes("used-bytes-same-layout") },
+    Z4: { tests: { calls: { value: 1, budget: 2 }, tokens: { value: 1, budget: 2 } } },
+    Z5: { tests: { answers: { value: differing, compared: 9 }, records: { value: 0, compared: 9 } } },
+  });
+  const pin = { ...memoryModelManifestPin(), gate: "M-5", partition: "dev" };
+  const verdict = memoryModelGateVerdict("M-5", { ...pin, rows: z(0) });
+  assert.equal(verdict.status, "pass");
+  for (const id of ["Z1", "Z2"]) {
+    const row = verdict.rows.find((row) => row.row === id);
+    assert.deepEqual([row.status, row.required], ["missing", false], id);
+  }
+  assert.equal(memoryModelGateVerdict("M-5", { ...pin, rows: z(1) }).status, "miss");
+  assert.throws(
+    () => verifyMemoryModelCriteria(edited((c) => delete c.rows.Z1.requiredDecision)),
+    /not required without an owner decision/,
+  );
+
+  // The closed gate is still read by the rows it ran on: its verdict is the recorded one, Z3's miss included.
+  const closed = await memoryModelReport({ gate: "M-5" });
+  assert.deepEqual(closed, repoJson("docs/_evidence/memory-bench/memory-model/M-5/verdicts.json"));
+  assert.equal(closed.rows.find((row) => row.row === "Z3").status, "miss");
+  assert.throws(
+    () => verifyMemoryModelCriteria(edited((c) => (c.gates["M-5"].asRun.criteriaHash = "0".repeat(64)))),
+    /criteria hash no amendment replaced/,
+  );
+
+  const record = repoJson(RECORD);
+  assert.deepEqual(
+    [record.amendments[36].previousHash, record.amendments[36].hash, record.amendments[36].decision],
+    [amendment.previousHash, memoryModelCriteriaHash(after), "sleepShrinksStore"],
+  );
+});
+
+test("criteria_amendment_38_blocks_gate_a_on_a_z1_drop", async () => {
+  // Plan 223.1 Task 7 (owner, 2026-12-26): at gate A a drop in Z1 blocks again; a gain is not required.
+  const amendment = MEMORY_MODEL_CRITERIA.amendments[37];
+  assert.deepEqual(
+    [amendment.plan, amendment.task, amendment.kind, amendment.decision, amendment.changesThresholds, amendment.changedRows],
+    ["223.1", 7, "owner-decision", "sleepNoDropAtGateA", true, ["Z1"]],
+  );
+  const before = edited(beforeThirtyEighth);
+  assert.equal(memoryModelCriteriaHash(before), amendment.previousHash);
+  // Only gate A's reading of Z1, the test kind and the decision are new: every row, gate M-5 included, is byte-equal.
+  for (const key of Object.keys(before).filter((key) => !["amendments", "ownerDecisions", "testKinds", "gates"].includes(key)))
+    assert.deepEqual(MEMORY_MODEL_CRITERIA[key], before[key], key);
+  const { readings, ...gateA } = MEMORY_MODEL_CRITERIA.gates.A;
+  assert.deepEqual({ ...MEMORY_MODEL_CRITERIA.gates, A: gateA }, before.gates);
+  // The same comparator and metrics as the row; only the need for a gain is gone.
+  assert.deepEqual(Object.keys(readings), ["Z1"]);
+  assert.deepEqual(readings.Z1.tests, [{ ...MEMORY_MODEL_CRITERIA.rows.Z1.tests[0], kind: "noneRegress" }]);
+
+  // Gate A with every other row passing, so Z1 decides. `adopted`: multi-session QA's suite exists.
+  const metrics = (over = {}) => {
+    const flat = { models: [{ ciLow: -2, ciHigh: 1 }] };
+    const all = { W1: flat, W2: flat, W3: flat, W4: flat, "multi-session-qa": flat, ...over };
+    return Object.fromEntries(Object.entries(all).filter(([, metric]) => metric));
+  };
+  const onlyZ1 = (c) => {
+    c.gates.A.rows = ["Z1"];
+  };
+  const adopted = edited((c) => {
+    onlyZ1(c);
+    delete c.rows.Z1.scope.awaitingSuite;
+  });
+  const gateAStatus = (evidence, value = adopted) => {
+    const expected = memoryModelCriteriaHash(value);
+    const pin = memoryModelManifestPin({ gate: "A" });
+    pin.memoryModelCriteriaHash = expected;
+    pin.criteriaPins["memory-model-criteria.json"] = expected;
+    const verdict = memoryModelGateVerdict("A", { ...pin, gate: "A", partition: "heldout-a", rows: { Z1: evidence } }, { value, expected });
+    assert.equal(verdict.rows[0].required, undefined);
+    assert.equal(verdict.rows[0].status, verdict.status);
+    return verdict.status;
+  };
+  const z1 = (over) => ({ tests: { "cross-session": { metrics: metrics(over) } }, coverage: { "multi-session-qa": 0.9 } });
+  const drop = { models: [{ ciLow: -9, ciHigh: -3 }] };
+  // No difference, measured closely enough, passes without a gain; the row's own test would not.
+  assert.equal(gateAStatus(z1()), "pass");
+  assert.equal(memoryModelVerdict("Z1", z1(), adopted).status, "miss");
+  // A drop on any metric or answer model blocks, a gain elsewhere or a missing metric notwithstanding.
+  assert.equal(gateAStatus(z1({ W2: drop })), "miss");
+  assert.equal(gateAStatus(z1({ W2: { models: [{ ciLow: 0, ciHigh: 1 }, drop.models[0]] } })), "miss");
+  assert.equal(gateAStatus(z1({ W1: { models: [{ ciLow: 5, ciHigh: 9 }] }, RF: drop })), "miss");
+  assert.equal(gateAStatus(z1({ W2: drop, W3: null })), "miss");
+  // An interval too wide to exclude a loss beyond the margin is a miss, as in every non-inferiority row.
+  assert.equal(gateAStatus(z1({ W4: { models: [{ ciLow: -40, ciHigh: 40 }] } })), "miss");
+  // Missing evidence never passes: no evidence, one metric, a cross-route pair, no coverage, or a suite not adopted.
+  assert.equal(gateAStatus(undefined), "missing");
+  assert.equal(gateAStatus(z1({ W3: null })), "missing");
+  assert.equal(gateAStatus(z1({ W3: { crossRoute: true, models: [{ ciLow: 1, ciHigh: 2 }] } })), "missing");
+  assert.equal(gateAStatus({ tests: z1().tests }), "missing");
+  assert.equal(gateAStatus({ tests: { "cross-session": { metrics: {} } }, coverage: { "multi-session-qa": 0.9 } }), "missing");
+  assert.equal(gateAStatus(z1({ W3: { models: [] } })), "missing");
+  // An answer model measured on the other metrics and not on one leaves the row missing.
+  const on = (...models) => ({ models: models.map((model) => ({ model, ciLow: -1, ciHigh: 1 })) });
+  const both = Object.fromEntries(["W1", "W2", "W3", "W4", "multi-session-qa"].map((name) => [name, on("a", "b")]));
+  assert.equal(gateAStatus(z1(both)), "pass");
+  assert.equal(gateAStatus(z1({ ...both, W4: on("a") })), "missing");
+  assert.equal(gateAStatus(z1({ ...both, W4: on("a"), W2: drop })), "miss");
+  assert.equal(gateAStatus(z1(), edited(onlyZ1)), "missing");
+  assert.equal(gateAStatus(z1({ W2: drop }), edited(onlyZ1)), "miss");
+
+  // A gate's own reading needs an owner decision, a row the gate lists and a well-formed test.
+  assert.throws(
+    () => verifyMemoryModelCriteria(edited((c) => delete c.gates.A.readings.Z1.decision)),
+    /its own way without an owner decision/,
+  );
+  assert.throws(() => verifyMemoryModelCriteria(edited((c) => (c.gates.A.readings.Z2 = c.gates.A.readings.Z1))), /does not list/);
+  assert.throws(() => verifyMemoryModelCriteria(edited((c) => delete c.gates.A.readings.Z1.tests[0].metrics)), /names no metrics/);
+
+  // Gate M-5 does not move: reported only on the current rows, and the closed run reads its recorded verdict.
+  const pin = { ...memoryModelManifestPin(), gate: "M-5", partition: "dev" };
+  const m5 = memoryModelGateVerdict("M-5", { ...pin, rows: { Z1: z1({ W2: drop }) } });
+  assert.deepEqual([m5.rows[0].row, m5.rows[0].required, m5.rows[1].row, m5.rows[1].required], ["Z1", false, "Z2", false]);
+  assert.equal(m5.status, "missing");
+  assert.deepEqual(await memoryModelReport({ gate: "M-5" }), repoJson("docs/_evidence/memory-bench/memory-model/M-5/verdicts.json"));
+
+  const record = repoJson(RECORD);
+  assert.deepEqual(
+    [record.amendments[37].previousHash, record.amendments[37].hash, record.amendments[37].decision],
+    [amendment.previousHash, memoryModelCriteriaHash(), "sleepNoDropAtGateA"],
+  );
+  assert.equal(repoJson("docs/_evidence/memory-bench/memory-model/baselines.json").memoryModelCriteriaHash, memoryModelCriteriaHash());
 });

@@ -9,6 +9,7 @@
  * - Z2: the development claim panel's supported share over the semantic notes Sleep wrote (`m5-claims.mjs`); the panel
  *   is uncalibrated, so the test reads `missing` by rule (`requiresPanelCalibrated`);
  * - Z3: on each arm's grown stores, the scale family's needed-note delivery (retrieval) and the persona store's bytes;
+ *   the rows as amended by plan 223.1 Task 7 read used bytes instead, with Z5 ({@link m5PackEvidence}, offline);
  * - Z4: the largest sleep pass's model calls and tokens against the gate record's per-run budget.
  *
  *   bun scripts/memory-bench/acceptance-report.mjs --plan memory-model --gate M-5 --partition dev --build --write
@@ -18,7 +19,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { loadM41Reports } from "./m41-evidence.mjs";
 import { m3WorkPair, reportRoutes, workRows } from "./rehearsal-gate.mjs";
-import { memoryModelGateVerdict, memoryModelManifestPin } from "./robustness.mjs";
+import { memoryModelGateVerdict, memoryModelManifestPin, memoryModelVerdict } from "./robustness.mjs";
 import {
   isLongPhase,
   M5_EVIDENCE,
@@ -36,6 +37,8 @@ import { comparePaired } from "./work-outcome/metrics.mjs";
 
 export const M5_EVIDENCE_FILE = "docs/_evidence/memory-bench/memory-model/M-5/evidence.json";
 export const M5_CLAIMS_FILE = `${M5_EVIDENCE}/z2-claims.json`;
+/** The long phase's jobs the cap stopped: the personas finished in both arms, from their checkpoints. */
+export const M5_LONG_STOPPED_FILE = `${M5_LONG_EVIDENCE}/runs/stopped-acquisition-nem3d.json`;
 export const M5_RUN_PREFIX = "run-221-m5";
 const BASE = "no-sleep";
 const ARM = "full";
@@ -112,7 +115,7 @@ const personasOf = (reports, suite, arm, smoke) => {
 };
 
 /**
- * Z3 store bytes: per persona, the share of `no-sleep`'s final store bytes that `full` does not hold (positive = smaller
+ * Store bytes, as the closed gate's Z3 read them (file sizes; {@link m5UsedBytes} is the amended row's): per persona, the share of `no-sleep`'s final store bytes that `full` does not hold (positive = smaller
  * with Sleep), in points, paired over every suite's personas and clustered by persona.
  */
 export function m5StoreBytes(reports, suites, { smoke = false, read = (persona) => persona.storeBytes } = {}) {
@@ -135,6 +138,67 @@ export function m5StoreBytes(reports, suites, { smoke = false, read = (persona) 
   const { diff, ci95, p } = pairedClusterPermutation(base, arm, { iterations: 10_000, seed: 7 });
   const entry = modelEntry({ n: base.length, clusters: base.length, baseMean: 0, candidateMean: diff, improvement: diff, ci95, p }, smoke);
   return entry ? { metric: "storeBytes", unit: "points of no-sleep's bytes saved", models: [entry], readings } : null;
+}
+
+const HALVES = ["dev", "confirm"];
+const percentSaved = (before, after) => (100 * (before - after)) / before;
+
+/**
+ * Used bytes per store family from {@link m5StoreSizes}' readings (amended Z3, plan 223.1 Task 7). `value` is what Sleep saves
+ * against no-Sleep with both stores in the current layout, on the worse registered half; a family without both halves has no
+ * value. `layoutSaved` is what the layout alone saves on the no-Sleep stores: beside the row, never part of it.
+ */
+export function m5UsedBytes(readings) {
+  const out = {};
+  for (const family of new Set(readings.map((reading) => reading.family))) {
+    const halves = {};
+    for (const half of HALVES) {
+      const pairs = readings.filter((reading) => reading.family === family && reading.half === half);
+      if (!pairs.length) continue;
+      const sum = (arm, layout) => pairs.reduce((total, pair) => total + pair[arm][layout], 0);
+      const noSleep = sum("noSleep", "layout");
+      const full = sum("full", "layout");
+      halves[half] = {
+        pairs: pairs.length,
+        noSleep,
+        full,
+        saved: percentSaved(noSleep, full),
+        layoutSaved: round(percentSaved(sum("noSleep", "kept"), noSleep), 2),
+      };
+    }
+    const read = HALVES.every((half) => halves[half]);
+    out[family] = {
+      measure: "used-bytes-same-layout",
+      ...(read ? { value: Math.min(...HALVES.map((half) => halves[half].saved)) } : {}),
+      halves,
+    };
+  }
+  return out;
+}
+
+/**
+ * Z3 and Z5 as amended (plan 223.1 Task 7), for the offline read of the built product (Task 8). `sizes` are
+ * {@link m5StoreSizes}' readings; `retrieval` is the paired month-12 reading (`{ models: [{ ciLow, … }] }`); `answers` and
+ * `records` are `{ compared, differing }` over every store, packed against unpacked. What is absent reads `missing`.
+ */
+export function m5PackEvidence({ sizes = [], retrieval, answers, records } = {}) {
+  const used = m5UsedBytes(sizes);
+  const same = (counts) => counts && { value: counts.differing, compared: counts.compared };
+  const evidence = {
+    Z3: {
+      tests: {
+        retrieval,
+        "store-bytes.recurring": used.recurring,
+        "store-bytes.w1-w4": used.w,
+        "store-bytes.scale": used.scale,
+      },
+    },
+    Z5: { tests: { answers: same(answers), records: same(records) } },
+  };
+  return {
+    rows: evidence,
+    verdicts: Object.fromEntries(Object.entries(evidence).map(([row, value]) => [row, memoryModelVerdict(row, value)])),
+  };
 }
 
 /** Z3 retrieval: whether the scale session's needed note reached the model (procedure lane, rules block or priming). */
@@ -238,6 +302,7 @@ const usd = (body) => {
 export async function buildM5Evidence({ root = ".", reports, smoke = false } = {}) {
   const all = reports ?? (await loadM41Reports({ root, dir: m5Paths(phaseOf(smoke)).runs, prefix: prefixOf(smoke) }));
   const long = isLongPhase(smoke);
+  const stopped = smoke === "long" && !reports ? await readJson(root, M5_LONG_STOPPED_FILE) : null;
   const { gate: gatePath, plan, task } = m5Paths(phaseOf(smoke));
   const gate = await readJson(root, gatePath);
   const budget = gate?.budget?.perSleepRun ?? null;
@@ -332,6 +397,7 @@ export async function buildM5Evidence({ root = ".", reports, smoke = false } = {
             recurringFailure: Object.fromEntries(
               ["W2", "W3", "W4", "W6"].map((metric) => [metric, m5WorkPair(all, "recurring-failure", metric, { smoke })]),
             ),
+            stoppedAcquisition: m5StoppedAcquisition(stopped),
           }
         : {}),
       performance: Object.fromEntries(
@@ -355,6 +421,47 @@ export async function buildM5Evidence({ root = ".", reports, smoke = false } = {
       ),
     },
     jobs: Object.fromEntries([...all].map(([id, body]) => [id, { status: body.status ?? "unknown", file: body.file }])),
+  };
+}
+
+/**
+ * Acquisition's finished pairs, when the cap stopped its jobs (plan 223 Task 0.6). A stopped job has no report, so the
+ * rows never read it: this reading stands beside them, with how many of the planned personas it covers.
+ */
+export function m5StoppedAcquisition(stopped) {
+  if (!stopped) return null;
+  const suite = "acquisition";
+  const smoke = "long";
+  const jobs = [BASE, ARM].map((arm) => stopped.jobs[jobIdOf(suite, arm, smoke)]);
+  const bodies = new Map(
+    [BASE, ARM].map((arm, i) => [
+      jobIdOf(suite, arm, smoke),
+      { status: "completed", report: { rows: { [suite]: { [arm]: jobs[i].rows } }, personas: jobs[i].personas } },
+    ]),
+  );
+  return {
+    status: "stopped-at-cap",
+    personas: jobs[0].personas.length,
+    planned: jobs[0].planned,
+    usd: Object.fromEntries([BASE, ARM].map((arm, i) => [arm, jobs[i].usd])),
+    reached: Object.fromEntries(
+      [BASE, ARM].map((arm, i) => {
+        const tests = jobs[i].rows.filter((row) => row.role === "test");
+        return [
+          arm,
+          {
+            sessions: tests.length,
+            reached: tests.filter((row) => row.reached).length,
+            succeeded: tests.filter((row) => row.success === 1).length,
+          },
+        ];
+      }),
+    ),
+    success: m5FamilyPair(bodies, suite, "success", { smoke }),
+    RF: m5FamilyPair(bodies, suite, "RF", { smoke }),
+    storeBytes: m5StoreBytes(bodies, [suite], { smoke }),
+    cutOff: m5CutOff(bodies, [suite], { smoke }),
+    sleep: m5SleepTotals(bodies, [suite], { smoke })[suite],
   };
 }
 
@@ -399,7 +506,14 @@ export function m5FinishedRf(reports, { smoke = false } = {}) {
   };
 }
 
+/** Plan 223.1 Task 7: a phase the owner approved on earlier criteria is never written again under the current ones. */
+export function assertM5NotRescored(gate, current = memoryModelManifestPin().memoryModelCriteriaHash) {
+  if (gate && gate.memoryModelCriteriaHash !== current)
+    throw new Error("M5Evidence: this phase ran on earlier criteria; its recorded evidence and verdicts are not scored again");
+}
+
 export async function writeM5Evidence({ root = ".", smoke = false } = {}) {
+  assertM5NotRescored(await readJson(root, m5Paths(phaseOf(smoke)).gate));
   const evidence = await buildM5Evidence({ root, smoke });
   const path = join(root, evidenceFileOf(smoke));
   await mkdir(join(path, ".."), { recursive: true });

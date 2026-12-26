@@ -738,7 +738,9 @@ function createVectorMethods(q: Queryable, deps: VectorTableDeps): PostgresVecto
         params.push(scope.threadId);
         sql += ` AND thread_id = $${params.length}`;
       }
-      if (filter.ids && filter.ids.length > 0) {
+      if (filter.ids !== undefined) {
+        // An empty list names no record; leaving the condition out would delete the whole scope.
+        if (filter.ids.length === 0) return 0;
         params.push(filter.ids);
         sql += ` AND id = ANY($${params.length})`;
       }

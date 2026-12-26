@@ -5317,6 +5317,41 @@
       "reason": "scoring weight, not a limit"
     },
     {
+      "name": "ERASE_WAIT_MS",
+      "file": "packages/memory/core/src/sqlite/erase.ts",
+      "class": "format",
+      "default": 50,
+      "reason": "algorithm parameter, not a limit: how long a step that erases forgotten text waits for another connection; what it gives up is done by a later write, open or reclaimSpace"
+    },
+    {
+      "name": "PROMPT_REWRITE_BYTES",
+      "file": "packages/memory/core/src/sqlite/erase.ts",
+      "class": "format",
+      "default": 67108864,
+      "reason": "algorithm parameter, not a limit: a larger file is checked for stray copies of forgotten text and rewritten by reclaimSpace, not in the forget itself"
+    },
+    {
+      "name": "DICTIONARY_CHARS",
+      "file": "packages/memory/core/src/sqlite/pack.ts",
+      "class": "format",
+      "default": 12000,
+      "reason": "storage format: the size of the compression dictionary a packed scope shares; no note is refused or cut by it"
+    },
+    {
+      "name": "FIELDS_CACHE_CHARS",
+      "file": "packages/memory/core/src/sqlite/pack.ts",
+      "class": "format",
+      "default": 16000000,
+      "reason": "memory bound of a derived cache: search terms worked out again for packed notes; past it they are worked out once more"
+    },
+    {
+      "name": "MAX_SQLITE_NOTE_TEXT_CHARS",
+      "file": "packages/memory/core/src/sqlite/pack.ts",
+      "class": "format",
+      "default": 64384,
+      "reason": "store record shape bound: the longest text of one note, above the entry limit the memory enforces"
+    },
+    {
       "name": "HARD_SCOPE_MARK_BYTES",
       "file": "packages/memory/core/src/util.ts",
       "class": "format",
@@ -6310,8 +6345,8 @@
       "name": "DEFAULT_TRIGGERS_OPTIONS",
       "file": "packages/memory/system/src/ltm/triggers.ts",
       "class": "policy",
-      "default": "Object.freeze({ maxPerTurn: 2, allow: Object.freeze([...MEMORY_TRIGGER_RESPONSES]) as readonly MemoryTriggerResponse[], extinctAfter: 5, window: 3, })",
-      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.triggers.maxPerTurn / .allow / .extinctAfter / .window"
+      "default": "Object.freeze({ maxPerTurn: 2, allow: Object.freeze([...MEMORY_TRIGGER_RESPONSES]) as readonly MemoryTriggerResponse[], extinctAfter: 5, window: 3, startPair...",
+      "config": "packageConfig[\"@arnilo/prism-memory-system\"].ltm.triggers.maxPerTurn / .allow / .extinctAfter / .window / .startPairings"
     },
     {
       "name": "CUE_MAX_ITEM_CHARS",
@@ -6648,6 +6683,13 @@
       "class": "format",
       "default": 120,
       "reason": "STM request shape: one record description in the recent-record index"
+    },
+    {
+      "name": "STOP_CHECK_MS",
+      "file": "packages/memory/system/src/sleep/pack.ts",
+      "class": "format",
+      "default": 5,
+      "reason": "algorithm parameter, not a limit: how often a running pack looks at the time left (sleep.maxMillis) and the caller's signal"
     },
     {
       "name": "DEFAULT_EXPIRES_IN_SECONDS",

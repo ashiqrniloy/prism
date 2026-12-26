@@ -19,6 +19,11 @@
  * `(1 + pairings) / (2 + pairings + misses)`, so it falls with misses and rises with pairings. After `extinctAfter` (5)
  * misses with no pairing between them the trigger is extinguished: archived, not deleted. An extinguished trigger no
  * longer fires but is still watched, and a later pairing revives it. Spontaneous recovery is not modelled.
+ *
+ * **Proven reminders before the call** (plan 223), off by default. A `tool.call` reminder is added to the request after
+ * the call, too late for that call. With `startPairings` set to a number, once it has paired that many times
+ * ({@link isProvenReminder}) its line is also shown from the start of each session, a candidate's included: still
+ * advice, never an ask. Off (owner, 2026-12-26): a live check on one model showed no effect.
  */
 import { MemoryValidationError } from "@arnilo/prism-memory-system/core";
 import { PROCEDURE_POLICY_FLAG, readsAsPolicyBypass } from "./procedures.js";
@@ -229,6 +234,12 @@ export interface MemoryFabricTriggersConfig {
   readonly extinctAfter?: number;
   /** Tool calls after a fire within which the guarded outcome counts as a pairing. Default 3. */
   readonly window?: number;
+  /**
+   * Pairings after which a `tool.call` reminder is also shown from the start of each session, before the call is made:
+   * at most `maxPerTurn` lines, strongest first, and only while it has paired more often than it missed and its last
+   * outcome was a pairing. Default `false`: reminders are shown only after their call.
+   */
+  readonly startPairings?: number | false;
 }
 
 export interface ResolvedFabricTriggersOptions {
@@ -236,6 +247,7 @@ export interface ResolvedFabricTriggersOptions {
   readonly allow: readonly MemoryTriggerResponse[];
   readonly extinctAfter: number;
   readonly window: number;
+  readonly startPairings: number | false;
 }
 
 export const DEFAULT_TRIGGERS_OPTIONS: ResolvedFabricTriggersOptions = Object.freeze({
@@ -243,6 +255,7 @@ export const DEFAULT_TRIGGERS_OPTIONS: ResolvedFabricTriggersOptions = Object.fr
   allow: Object.freeze([...MEMORY_TRIGGER_RESPONSES]) as readonly MemoryTriggerResponse[],
   extinctAfter: 5,
   window: 3,
+  startPairings: false,
 });
 
 /** Off by default: `true` or an object turns triggers on. */
@@ -257,6 +270,7 @@ export function resolveFabricTriggersOptions(
     return resolved;
   };
   const allow = config.allow ?? DEFAULT_TRIGGERS_OPTIONS.allow;
+  const startPairings = config.startPairings ?? DEFAULT_TRIGGERS_OPTIONS.startPairings;
   if (
     !Array.isArray(allow) ||
     allow.length === 0 ||
@@ -269,7 +283,23 @@ export function resolveFabricTriggersOptions(
     allow: MEMORY_TRIGGER_RESPONSES.filter((response) => allow.includes(response)),
     extinctAfter: positive(config.extinctAfter, DEFAULT_TRIGGERS_OPTIONS.extinctAfter, "extinctAfter"),
     window: positive(config.window, DEFAULT_TRIGGERS_OPTIONS.window, "window"),
+    startPairings: startPairings === false ? false : positive(startPairings, startPairings, "startPairings"),
   };
+}
+
+/**
+ * Whether a trigger's line may be shown before its call: a `tool.call` cue whose guarded failure followed at least
+ * `startPairings` times, more often than not, and the last time too (a miss since then says the cause may be fixed).
+ */
+export function isProvenReminder(trigger: MemoryTrigger, startPairings: number | false): boolean {
+  const pairings = trigger.pairings ?? 0;
+  return (
+    startPairings !== false &&
+    trigger.cue.on === "tool.call" &&
+    pairings >= startPairings &&
+    pairings > (trigger.misses ?? 0) &&
+    (trigger.streak ?? 0) === 0
+  );
 }
 
 /**

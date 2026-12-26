@@ -234,6 +234,10 @@ export const M3_WORK_ARMS = Object.freeze(
     ...M41_WORK_ARMS,
     // Plan 221 Task 7: gate M-5's arms (above).
     ...M5_WORK_ARMS,
+    // Plan 223 Task 0.6 follow-up (`start-check.mjs`): `full` with proven reminders shown from the session's start, and
+    // only after their call. Both set it, so neither follows the product's default; `full` does.
+    "full-start": { ...M5_WORK_ARMS.full, ltm: { ...M5_WORK_ARMS.full.ltm, triggers: { startPairings: 2 } } },
+    "full-nostart": { ...M5_WORK_ARMS.full, ltm: { ...M5_WORK_ARMS.full.ltm, triggers: { startPairings: false } } },
   }),
 );
 export const M3_WORK_ARM_IDS = Object.freeze(Object.keys(M3_WORK_ARMS));

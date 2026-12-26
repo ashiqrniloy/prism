@@ -25,7 +25,8 @@ import memorySystem from "@arnilo/prism-memory-system";
  * fires once per simulated night.
  *
  * - A sleep after new writes reads the scope (the `forget` job: archive and capacity, no model call).
- * - A second sleep with nothing new reads nothing: each job's cursor matches the store's change sequence.
+ * - Its last job, `pack`, stores the night's new notes in fewer bytes; recall answers the same.
+ * - A second sleep with nothing new reads and packs nothing: each job's cursor matches the store's change sequence.
  * - Every run emits `memory.sleep.completed`.
  *
  * The provider is an inline script and the clock is fake, so the demo is deterministic and network-free.
@@ -60,8 +61,9 @@ function fakeClock(start: string): SchedulerClock & { advance(ms: number): void 
 }
 
 export interface SleepDemoReport {
-  readonly nights: readonly { readonly read: number; readonly written: number; readonly calls: number }[];
+  readonly nights: readonly { readonly read: number; readonly written: number; readonly calls: number; readonly packed: number }[];
   readonly quietRead: number;
+  readonly quietPacked: number;
   readonly events: number;
 }
 
@@ -105,7 +107,9 @@ export async function runSleepDemo(): Promise<SleepDemoReport> {
     targets: { sleep: { kind: "command", agent, command: "memory:sleep", input: {} } },
   });
   await scheduler.schedule({ id: "memory-sleep", target: "sleep", cron: "0 3 * * *", tz: "UTC" });
-  const nights: { read: number; written: number; calls: number }[] = [];
+  /** One job's part of the last sleep's report. */
+  const job = (name: string) => (events.at(-1)?.jobs as JsonObject | undefined)?.[name] as JsonObject | undefined;
+  const nights: { read: number; written: number; calls: number; packed: number }[] = [];
   try {
     for (const [index, next] of FACTS.entries()) {
       fact = next;
@@ -116,13 +120,22 @@ export async function runSleepDemo(): Promise<SleepDemoReport> {
       clock.advance(24 * 60 * 60 * 1000);
       const firing = await scheduler.trigger("sleep");
       assert.equal(firing.status, "completed");
-      const forget = (events.at(-1)?.jobs as JsonObject | undefined)?.forget as JsonObject | undefined;
-      nights.push({ read: Number(forget?.read ?? 0), written: Number(forget?.written ?? 0), calls: Number(events.at(-1)?.calls ?? 0) });
+      const forget = job("forget");
+      nights.push({
+        read: Number(forget?.read ?? 0),
+        written: Number(forget?.written ?? 0),
+        calls: Number(events.at(-1)?.calls ?? 0),
+        packed: Number(job("pack")?.written ?? 0),
+      });
     }
-    // A second sleep the same night: nothing changed since the cursor, so the job reads nothing.
+    // A second sleep the same night: nothing changed since the cursor, so the jobs read and pack nothing.
     await scheduler.trigger("sleep");
-    const quiet = (events.at(-1)?.jobs as JsonObject | undefined)?.forget as JsonObject | undefined;
-    return { nights, quietRead: Number(quiet?.read ?? 0), events: events.length };
+    return {
+      nights,
+      quietRead: Number(job("forget")?.read ?? 0),
+      quietPacked: Number(job("pack")?.written ?? 0),
+      events: events.length,
+    };
   } finally {
     await scheduler.stop();
     await agent.dispose();
@@ -139,6 +152,9 @@ if (import.meta.main) {
   );
   assert.ok(report.nights.every((night) => night.calls === 0));
   assert.equal(report.quietRead, 0);
+  // Each night's new note is packed that night, and a quiet sleep has none to pack.
+  assert.ok(report.nights.every((night) => night.packed >= 1));
+  assert.equal(report.quietPacked, 0);
   assert.equal(report.events, 4);
   if (process.argv.includes("--json")) console.log(JSON.stringify(report));
   else

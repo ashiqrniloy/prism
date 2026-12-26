@@ -69,10 +69,11 @@ test("coalesced_index_is_byte_equal_to_each_batch_after_flush", async () => {
   await writeAll(each);
   const coalescedRoot = tempRoot();
   const coalesced = await open(coalescedRoot, { indexWrite: { coalesceMs: 10_000 } });
-  const before = read(coalescedRoot, INDEX_FILE);
   await writeAll(coalesced);
-  // Deferred: the index is the open's, the marker is on disk, notes and log are already written.
-  expect(read(coalescedRoot, INDEX_FILE)).toBe(before);
+  // The delete wrote the index at once, because it quotes the note's first lines; the write after it is deferred. The
+  // marker is on disk, notes and log are already written.
+  expect(read(coalescedRoot, INDEX_FILE)).not.toContain("flat white");
+  expect(read(coalescedRoot, INDEX_FILE)).not.toBe(read(eachRoot, INDEX_FILE));
   expect(existsSync(join(coalescedRoot, INDEX_PENDING_FILE))).toBe(true);
   expect(read(coalescedRoot, LOG_FILE).split("\n").length).toBe(read(eachRoot, LOG_FILE).split("\n").length);
   await coalesced.flush();

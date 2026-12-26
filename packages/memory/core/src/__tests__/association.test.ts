@@ -11,6 +11,7 @@ import { associationNeighbours, associationNodes } from "../association.js";
 import { analyzeLexical, createMemoryVectorStore } from "../index.js";
 import { createSqliteMemoryStores } from "../sqlite/index.js";
 import type { MemoryVectorRecord, VectorStore } from "../types.js";
+import { downgradeToV7 } from "./sqlite-v7.js";
 
 const dirs: string[] = [];
 const opened: { close(): void }[] = [];
@@ -28,6 +29,10 @@ async function sqlite(path = file(), associations?: boolean) {
   opened.push(stores);
   return stores;
 }
+
+/** The edges as names: the store keeps them as number pairs (plan 223.1 Task 4). */
+const EDGES = `SELECT m.tenant_id, m.resource_id, m.thread_id, m.id, d.name AS node FROM semantic_memory_assoc a
+  JOIN semantic_memory m ON m.row_key=a.k JOIN semantic_memory_node d ON d.n=a.n`;
 
 const scope = { tenantId: "t", resourceId: "r", threadId: "a" };
 function note(id: string, fabric: Record<string, unknown>, text = `secret body text of ${id}`): MemoryVectorRecord {
@@ -73,7 +78,7 @@ describe("association index in the stores (plan 219.1 Task 6)", () => {
     const path = file();
     const stores = await sqlite(path);
     await stores.vectorStore.upsert(NOTES);
-    const rows = new Database(path).query("SELECT * FROM semantic_memory_assoc").all() as Record<string, string>[];
+    const rows = new Database(path).query(EDGES).all() as Record<string, string>[];
     expect(rows.length).toBe(7);
     const ids = new Set(NOTES.map((n) => n.id));
     for (const row of rows) {
@@ -117,12 +122,14 @@ describe("association index in the stores (plan 219.1 Task 6)", () => {
     const stores = await sqlite(path);
     await stores.vectorStore.upsert(NOTES);
     const named = (id: string) =>
-      (new Database(path).query("SELECT COUNT(*) AS n FROM semantic_memory_assoc WHERE id=? OR node=?").get(id, `n:${id}`) as { n: number })
-        .n;
+      (new Database(path).query(`SELECT COUNT(*) AS n FROM (${EDGES}) WHERE id=? OR node=?`).get(id, `n:${id}`) as { n: number }).n;
     expect(named("cccccccccccc")).toBe(1);
     expect(await stores.vectorStore.delete({ ...scope, ids: ["cccccccccccc", "aaaaaaaaaaaa"] })).toBe(2);
     expect(named("cccccccccccc")).toBe(0);
     expect(named("aaaaaaaaaaaa")).toBe(0);
+    // Names nothing uses go too: only the deleted note was about the billing service.
+    const names = new Database(path).query<{ name: string }, []>("SELECT name FROM semantic_memory_node ORDER BY name").all();
+    expect(names.map(({ name }) => name)).toEqual(["e:alic smith", "n:stm-1", "n:stm-2"]);
     expect(await neighbourhood(stores.vectorStore, ["e:alic smith"])).toEqual([
       { node: "e:alic smith", fan: 1, neighbours: ["n:bbbbbbbbbbbb"] },
     ]);
@@ -167,10 +174,11 @@ describe("association index in the stores (plan 219.1 Task 6)", () => {
     first.close();
     opened.splice(opened.indexOf(first), 1);
     const old = new Database(path);
+    downgradeToV7(old);
     old.exec(`DROP TABLE semantic_memory_assoc; ALTER TABLE memory_config DROP COLUMN association_version; PRAGMA user_version = 5;`);
     old.close();
     const upgraded = await sqlite(path);
-    expect((new Database(path).query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(7);
+    expect((new Database(path).query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(8);
     expect(await neighbourhood(upgraded.vectorStore, ["n:stm-1"])).toEqual([
       { node: "n:stm-1", fan: 2, neighbours: ["n:dddddddddddd", "n:eeeeeeeeeeee"] },
     ]);

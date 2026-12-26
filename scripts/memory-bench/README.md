@@ -109,7 +109,7 @@ refuses drift.
 
 Plan 216 Task 2's memory-model criteria are in `memory-model-criteria.json`, frozen before any plan 217–222 code
 (219.1 included). They judge every gate of the memory-model track: M-1 (STM, S1–S4), M-2 (WM, M1–M7; dropped with working memory, see below), M-3
-(Rehearsal, R1–R6), M-T (retrieval, T1–T8), M-4 (non-declarative, L1–L4), M-4.1 (non-declarative, measurable harness, N1–N10), M-5 (Sleep, Z1–Z4), K-1 (the wiki: plan
+(Rehearsal, R1–R6), M-T (retrieval, T1–T8), M-4 (non-declarative, L1–L4), M-4.1 (non-declarative, measurable harness, N1–N10), M-5 (Sleep, Z1–Z5), K-1 (the wiki: plan
 208's `three-tier-criteria.json`, referenced by hash with `P+O` mapped to `ltm+wiki`, never copied) and A (plan 223's
 held-out acceptance, which pins the robustness, three-tier, work-outcome and memory-model hashes). Each row is typed
 tests (`gain`, `nonInferior`, `exact`, `atMost`, …) so `memoryModelVerdict()` computes it with no hand-set value.
@@ -3420,6 +3420,40 @@ timeout 600 bun scripts/memory-bench/acceptance-report.mjs --plan memory-model -
 - **Reports carry counts only.** A sleep pass reports scopes, per-job read/written/rejected/calls, usage, millis and a
   stop code; `m5-claims.mjs` writes ids, counts and labels, never note text.
 
+**Long-lived personas (plan 223 Task 0.6).** `--long` runs the same two arms on harness `m41.1`: 18 sessions per persona, six
+sleeps, and a scale fixture that holds the `Makefile` and `ship.sh` its procedures name. It is a development reading beside gate
+M-5's closed verdict, never in place of it. Harness `m41` keeps its hashes. The jobs run from the pinned worktree
+`.cache/memory-bench/223/sleep-long/tree`; `m5BudgetGate` halts before a job once finished reports reach the owner's cap.
+
+```sh
+timeout 300 bun scripts/memory-bench/sleep-gate.mjs --manifest --long [--smoke]
+timeout 172800 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate M-5 --partition dev --long --parallel-arms 3
+timeout 600 bun scripts/memory-bench/m5-evidence.mjs --long   # 223/sleep-long/{evidence,verdicts}.json
+```
+
+A job the cap stops has no report. Its personas finished in both arms go to `runs/stopped-acquisition-nem3d.json` and are read in
+`beside.stoppedAcquisition`, never in a row. Result (2026-12-26): no Z1 metric gains or regresses, Z3 misses, Sleep stays
+off by default. See `docs/_evidence/memory-bench/223/sleep-long/README.md`.
+
+**Sleep's rows since plan 223.1 Task 7** (amendment 37, owner decision `sleepShrinksStore`). Z3 asks Sleep to save at least 10% of the
+used bytes on recurring and W1–W4 stores and to add none on scale, on each registered half, with both stores in the current layout.
+Z5 asks for zero differing `memory.recall` answers and records, packed against unpacked. Z1 and Z2 are reported and no longer decide
+(`required: false`). Gate M-5 stays closed on the rows it ran on (`gates.M-5.asRun`), and `writeM5Evidence` refuses to score its
+phases again.
+
+**Z1 at gate A** (amendment 38, owner decision `sleepNoDropAtGateA`, `gates.A.readings.Z1`). A drop blocks gate A; a gain is not
+needed. Every Z1 metric must be non-inferior to `no-sleep` (CI low at or above −2 points on every answer model; test kind
+`noneRegress`). An interval too wide to exclude a loss of more than 2 points is a miss, and a metric that was not measured, or was
+measured on fewer answer models than another, leaves the row `missing`; neither passes. The test sees only the models in the
+evidence, so whoever builds it must check that every acceptance model is there. So gate A must run `no-sleep` paired with a `full`
+arm that sleeps, on W1–W4 and the multi-session lifecycle, on every acceptance model. Multi-session QA still waits for a suite
+(`scope.awaitingSuite`), so until one is adopted, or the owner takes that metric out, Z1 cannot read `pass`. At gate M-5 Z1 stays
+reported only.
+
+```sh
+timeout 600 bun scripts/memory-bench/sleep-gate.mjs --sizes <stores>   # used bytes per family and half; layoutSaved apart
+```
+
 ## Gate M-T's deferred rows (plan 223 Task 0.5)
 
 Gate M-T's owner cut (2026-12-04) deferred 19 live jobs: the seven retrieval leave-one-outs, `full-r-noprobation` and
@@ -3539,3 +3573,47 @@ timeout 3000 bun scripts/memory-bench/lexical-leg-speed.mjs --notes 10000,100000
 timeout 2400 bun scripts/memory-bench/index-write-speed.mjs --notes 5000,20000,50000 --writes 200 --coalesce-ms 1000 \
   --output docs/_evidence/memory-bench/219.3/index-write-speed.json
 ```
+
+## Can Sleep replace its sources? (plan 223.1 Task 2)
+
+`store-notes.mjs` reads every note of a SQLite store through the product, on a temporary copy: a packed note's text cannot be read
+by SQL (plan 223.1 Task 4).
+
+`consolidate-sim.mjs` applies the fold and purge rules of `consolidate-rules.mjs` to copies of the persona stores kept from
+plan 223 Task 0.6 (they exist on one machine only) and measures used bytes and recall against the untouched copy and the paired
+no-Sleep store. The rules, probes and go/no-go are registered in `docs/_evidence/memory-bench/223.1/design.md`; its hash is checked
+on every run. No model call; evidence holds ids, counts and hashes.
+
+```sh
+timeout 600 bun scripts/memory-bench/consolidate-sim.mjs --half dev --grid                        # grid-dev.json
+timeout 120 bun scripts/memory-bench/consolidate-sim.mjs --half dev --variant base --control      # control.json
+timeout 120 bun scripts/memory-bench/consolidate-sim.mjs --half dev --pick '{"exchange":0.7}'     # pick.json: the grid's best only
+timeout 120 bun scripts/memory-bench/consolidate-sim.mjs --half confirm                           # confirm.json, the picked variant once
+timeout 120 bun scripts/memory-bench/consolidate-sim.mjs --half all                               # all.json, after the confirmation
+```
+
+- `--variant` takes `base` or JSON with the knobs that differ from the base.
+- `--personas rf3,wa5` reads a few development personas and writes no evidence.
+- The confirmation half stays closed without a recorded pick, for any other variant, and after the rules file changed.
+- Copies stay in `.cache/memory-bench/223.1/work-<pid>/`.
+- `recall` in a summary is `held`, `lost`, or `unread` when a probe set has under 30 queries: an empty set loses nothing, but it
+  shows nothing either. `best` follows the registered rule, which lets an unread set pass; `bestRead` is the best variant with
+  every set read, or `null`.
+- P1 and P4 follow the design's words (any removed record). P1a and P4a ask only about records that were active before. Both
+  must hold. `extra.stillHeld` (values a kept record also holds) and `corner` (settings outside the registered search) never decide.
+
+## Does the built pack job lose anything? (plan 223.1 Task 8)
+
+`pack-check.mjs` runs Sleep's real `pack` job on copies of the same 50 store pairs and applies the rules of
+`docs/_evidence/memory-bench/223.1/design-2.md`: used bytes against the paired no-Sleep store in the same layout, per half; every
+P2 and P3 query and one query per note through the real tool, packed against unpacked, character for character; every exported
+record; and the median time of `memory.recall`. It ends with `growth.mjs`'s stream on SQLite, with and without `pack`. No model call.
+
+```sh
+timeout 1800 bun scripts/memory-bench/pack-check.mjs --write             # 223.1/product.{json,md}; exit 1 on a miss
+timeout 120 bun scripts/memory-bench/pack-check.mjs --personas rf3,ns1   # a look, writes nothing
+```
+
+- `Date` stands still for both copies while they answer; nothing in a returned text is normalised.
+- The growth stream loads LongMemEval-M from the cache and needs about 12 GB of memory.
+- Copies stay in `.cache/memory-bench/223.1/pack-check-<pid>/`.

@@ -16,6 +16,8 @@
 
 > **Amended 2026-12-21 (owner, gate M-5 closed; [plan 221](221-Phase-11-Part-O22-Memory-System-Sleep-Offline-Consolidation-Semanticization-Procedure-Extraction-And-Forgetting.md) plan end):** gate M-5 closed on six-session personas with Z4 pass, Z3 miss and Z1/Z2 missing by rule. Its two open questions move here as Task 0.6, before the freeze: Sleep on long-lived stores, and a scale fixture that holds the tools its procedures name. Task 1 reproduces M-5's closed direction and reads Task 0.6 beside it.
 
+> **Amended 2026-12-26 (owner, Sleep's goal; [plan 223.1](223.1-Phase-11-Part-O24.1-Memory-System-Sleep-Consolidates-Fold-Sources-Merge-Repeats-And-Purge-So-The-Store-Shrinks.md)):** Sleep is to consolidate and shrink the store with recall held, not to raise accuracy. Plan 223.1 runs after Task 0.6 and **before Task 1's freeze**. Task 1 then reads the amended Z3 row (and Z5) from it. If its offline gate says no-go, Task 1 proceeds on today's Sleep. **Result (2026-12-26): done.** Sleep now ends with `pack`, which stores notes in fewer bytes and deletes nothing. Z3 is amended and Z5 added (criteria amendment 37). Task 1's freeze is no longer blocked by 223.1.
+
 ## Objectives
 
 - Accept the rebuilt memory system and the wiki **once**, on held-out partitions, and set what ships from the verdicts. This is the work plan 210 Tasks 8 (the freeze), 9, 10 and 11 carried until 2026-11-08, re-pointed at the final product.
@@ -83,7 +85,7 @@ This implements the acceptance and graduation step of roadmap Phase 11 "Memory m
     - **Tiered (for Task 3):** DeepSeek's Rehearsal writes more notes (208 vs 112) and a smaller share verify, -12.9 [-21.8, -4.3]; W1-W3 show no detectable difference. Both arms' store snapshots are kept outside git in `.cache/memory-bench/219/full-r/223-dmt.h55.multi-session-lifecycle.<arm>/`.
     - **Not read:** R3 for `full-r` and `RT-assoc`, because every gpt-6.1-terra call failed in those two jobs (cause unconfirmed). No task row uses it.
 
-- [ ] Task 0.6: Sleep on long-lived stores, with a fixed scale fixture (added 2026-12-21, owner, from plan 221 gate M-5)
+- [x] Task 0.6: Sleep on long-lived stores, with a fixed scale fixture (added 2026-12-21, owner, from plan 221 gate M-5)
   - Context: gate M-5 ran three times on gate M-4.1's six-session personas: the gate on `56d4961d`, then re-runs on `e19834f3` and `e2ff3a54` (plan 221 Task 7, follow-ups 4 and 5). At that horizon Sleep barely deduplicates: after the different-subject merges were removed, `conflicts` merged 4 notes, so Sleep's stores grew 2.3% [0.2, 4.6] (Z3 miss). Separately, the scale family's fixture holds no `Makefile` or `ship.sh`. Sessions learn that true-in-fixture fact, Sleep consolidates it ("the repo has no ship.sh or Makefile"), and the agent stops following the seeded recipe (`full` 4/47 first-attempt in the second re-run). So the scale family measures its fixture.
   - Acceptance Criteria:
     - Functional: **The scale fixture holds its tools.** Each scale persona's fixture contains the `Makefile` targets and `ship.sh` its seeded procedures name, so a file listing agrees with the simulated commands. A new harness version (`m41` → `m41.1`, new persona content hashes) is recorded; gate M-4.1's frozen records keep their own hash.
@@ -114,10 +116,24 @@ This implements the acceptance and graduation step of roadmap Phase 11 "Memory m
     - Docs pages to create/edit: the evidence README; the "Gate M-5" section of `scripts/memory-bench/README.md`.
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-26): harness `m41.1` (18 sessions, six sleeps, the scale fixture holds its tools), run `nem3d`. Numbers, tables and limits: `docs/_evidence/memory-bench/223/sleep-long/README.md`.
+    - **Owner (2026-12-24/25):** Task 0.5's snapshot `34dcdf68` plus product fixes as the pin; Nemotron 3 Super on Bedrock for every role; DeepSeek v4.1 Flash and Ergo 1.0 as judges; acquisition cut from 24 to 12 personas; cap raised from $50 to $70. Counted spend $69.18, about half on runs stopped for defects.
+    - **Z1:** no gain and no regression. W2 0.0 [-11.4, 12.9]; RF +1.9 [-14.7, 18.6]; scale success +2.5 [-0.3, 6.4]. **Z3 misses:** retrieval -0.5 [-2.6, 1.9] (width), store bytes -6.5 [-9.8, -3.6] (stores grow). **Z4's budget holds:** at most 6 calls and 9,624 tokens a pass, against 40 and 400,000. By the registered rule Sleep stays off by default.
+    - **Not complete:** the cap guard stopped acquisition at 9 of 12 pairs. It stands beside the rows (3 of 47 in both arms, a floor), so it says nothing about Sleep.
+    - **RF cannot move as built:** Sleep's reminder on the failing command reaches the model after the command has run. Showing proven reminders at session start is an open owner decision (backlog).
+    - **Product fixes made on the way:** the recalled block's place in a request, Rehearsal's closing rule, short-term memory going on after a single call, Sleep's empty lists in `procedures`, Sleep's session id and `model_failed`, the Bedrock codec. Tasks 1 and 3 are amended for them.
+    - **Checks:** the three tests above pass, as do the memory suites (1,044 pass; `calendar_archive_after_days_is_gone` and `no_workspace_imports_prism_memory_family` fail, as before this task). `packages/memory` and the Bedrock provider typecheck. The full `bun run typecheck` stops in uncommitted `store-sqlite` changes that are not this task's. The compat baseline's three changed lines were edited by hand for that reason.
+  - Follow-up (2026-12-26, owner "yes go ahead"): **proven reminders come before the call.** A `remind` on a `tool.call` used to reach only the request after the call. Now, once the failure has followed the call `ltm.triggers.startPairings` (new, default 2, `false` off) times, more often than not and the last time too, its line is in the tail from the session's first turn, candidates included, at most `maxPerTurn` lines. It is no fire and counts no pairing or miss; block metadata counts it as `atStart`. An ask is unchanged.
+    - Offline only, no model call. Replayed over the 118 kept `nem3d` stores: the `bun test` reminder shows for 10 of 12 recurring-failure personas with Sleep and for none without; 86 of the 130 repeats came after the point where it would have shown (whether the model heeds it is unread). It adds 12 lines in all: those 10, one `read_file` reminder in the same family, and one user-stated reminder elsewhere.
+    - Tests: `proven_reminder_shows_from_session_start`, `start_reminders_respect_config_and_never_replace_an_ask`, `proven_reminder_reaches_the_first_request_before_the_call`.
+    - Limit: a session that takes the advice teaches the trigger nothing, so a cause fixed since is noticed only when the call is made again.
+    - **Live check (2026-12-26, owner's yes, separate $2 cap, about $1.81 spent): the model does not heed it.** 96 sessions from paired store copies, Nemotron 3 Super: the failing command ran in 36 of 40 sessions with the line and 36 of 40 without; the right command never ran first. About 10 independent cases on one model. `docs/_evidence/memory-bench/223/sleep-long/start-check/`. Whether the default stays on is the owner's call.
+    - Not read live. A paid run needs the owner's approval and a new cap; the harness (`m41-run.mjs`) must count `atStart` first.
 
 - [ ] Task 1: Combined development check and product freeze (from plan 210 Task 8, dropped there 2026-11-08)
   - Amended 2026-11-13 (owner, memory evaluation; design §14); this criterion adds to the ones below:
     - The bisection also covers plan 218.2's product changes (the STM fields, automatic chunks, the session query; its content protections and the WM verdict format left with WM, plan 218.4) and plan 219 Task 5's probation channel, each as one step.
+  - Amended 2026-12-26 (Task 0.6): the product to freeze holds memory fixes newer than Task 0.5's pin (listed in Task 0.6's Notes). They change what short-term memory and Rehearsal write and where recall sits in a request, so Task 0.5's readings are of the older behaviour, and the freeze record names both. The fixes were replayed on Nemotron 3 Super only; the paired check here is their first read on another model. The direction to reproduce for M-5 is: no Z1 change, stores larger with Sleep.
   - Amended 2026-12-04 (plan 219.3; only if gate M-D kept the dense leg); these criteria add to the ones below:
     - The offline suites also read rows D1–D7 (`retrieval-bench.mjs --arm RT,RT+dense`, both pinned embedders) on the full product, with D5 exact.
     - The paired check adds one pair on the same route: `full+dense` (every dense switch that passed its gate on: D8 for priming and probation, D9 for Sleep, and recall) against `full`. It must be non-inferior (2 points) on every robustness suite and on W1–W6, and it reports the gain per ability and the embedding inputs and cost per successful task.
@@ -207,6 +223,10 @@ This implements the acceptance and graduation step of roadmap Phase 11 "Memory m
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
 - [ ] Task 2: The one held-out acceptance (gate A, paid; from plan 210 Task 9, re-pointed)
+  - Amended 2026-12-26 (owner, criteria amendment 38): Z1 passes at gate A when nothing regresses; no gain is needed. This needs three things here:
+    - A paired `no-sleep` arm beside `full` on W1-W4 and the multi-session lifecycle, for every answer model, with Sleep actually running in `full` (it is off by default).
+    - Enough paired sessions: Task 0.6's development data would read as a miss on width alone.
+    - A multi-session QA suite adopted, or the owner's word to drop that metric; until then Z1 reads `missing`.
   - Amended 2026-11-13 (owner, memory evaluation; design §14); these criteria add to the ones below:
     - **Baseline arms in the one read.** The held-out families are also run on `memory-off`, `fold` and `llm-summary` for the session-tier rows, and on `session` (LTM written only by the agent) for the Rehearsal rows. They are part of the single read of `heldout-a`; no partition is read twice for them.
     - **The shipped triggers.** The held-out session-tier outcome runs at the package defaults. A row measured only at lowered triggers is reported as such and backs no default. (Amended 2026-11-17: the `long-horizon` family is deleted by plan 218.1 Task 5; the held-out session-tier outcome is LOCA-Bench's `heldout-a`, below.)
@@ -289,6 +309,7 @@ This implements the acceptance and graduation step of roadmap Phase 11 "Memory m
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
 
 - [ ] Task 3: Preset revision, defaults and claims (from plan 210 Task 10, re-pointed)
+  - Amended 2026-12-26 (Task 0.6): on development data Sleep earns no default and no schedule in the reference host: no Z1 metric gained and Z3 missed. It stays a documented opt-in, with Z3 named as the failing row, unless gate A's held-out read says otherwise. The README makes no claim that Sleep improves outcomes or shrinks stores.
   - Amended 2026-11-13 (owner, memory evaluation; design §14); these criteria add to the ones below:
     - **Session-tier default** (re-cut 2026-11-29; was "WM default", which followed gate M-2): STM-only, as shipped since 0.14.0 and supported by plan 218.5's held-out rule `1651acc7`. Gate A's held-out read confirms it or sends it to the owner; WM is removed (plan 218.4), so no WM policy is decided.
     - **No claim against a cheaper baseline without the interval.** The README says the session tiers beat `fold` or `llm-summary` only where the held-out interval supports it. Where it does not, the README states the measured parity and the whole-run cost of each, and the profile that avoids the cost.

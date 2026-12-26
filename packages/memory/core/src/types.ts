@@ -207,6 +207,8 @@ export interface MemoryVectorListQuery extends Required<MemoryScope> {
   readonly limit: number;
   readonly cursor?: string;
   readonly order?: MemoryVectorOrder;
+  /** `false` when no text is read: a store may then answer `""` for it, and one damaged text cannot fail the page. */
+  readonly text?: false;
   readonly signal?: AbortSignal;
 }
 
@@ -350,16 +352,34 @@ export interface ScopeMarkStore {
   set(key: ScopeMarkKey, value: JsonValue, options?: { readonly signal?: AbortSignal }): Promise<void>;
 }
 
+/** Options of the two writes that can take a record's text away. */
+export interface VectorWriteOptions {
+  readonly signal?: AbortSignal;
+  /**
+   * What the store does with the text the write removes or replaces, beyond no longer answering it. `"now"`: it is
+   * erased from the live store's own files before the call returns, or, when another reader or a full disk is in the
+   * way, as soon as a later write, open or `reclaimSpace` can. `"later"`: more parts of the same deletion follow and the
+   * last one, without it, does this work once for all. Left out, `delete` is `"now"`; `upsert` erases the replaced text
+   * itself and leaves its words in the search index until `reclaimSpace`. The SQLite and markdown stores follow it; the
+   * in-memory store holds nothing on disk, and Postgres ignores it.
+   */
+  readonly erase?: "now" | "later";
+}
+
 export interface VectorStore {
-  upsert(records: readonly MemoryVectorRecord[], options?: { readonly signal?: AbortSignal }): Promise<void>;
+  upsert(records: readonly MemoryVectorRecord[], options?: VectorWriteOptions): Promise<void>;
   query(query: VectorQuery): Promise<readonly MemoryVectorHit[]>;
-  delete(filter: VectorDeleteFilter, options?: { readonly signal?: AbortSignal }): Promise<number>;
+  delete(filter: VectorDeleteFilter, options?: VectorWriteOptions): Promise<number>;
   getByIds?(
     scope: Required<MemoryScope>,
     ids: readonly string[],
     options?: { readonly signal?: AbortSignal },
   ): Promise<readonly MemoryVectorRecord[]>;
-  getByThread?(scope: Required<MemoryScope>): Promise<readonly MemoryVectorRecord[]>;
+  /** With `text: false` a store may answer `""` for every text; a caller that needs none cannot fail on a damaged one. */
+  getByThread?(
+    scope: Required<MemoryScope>,
+    options?: { readonly text?: false; readonly signal?: AbortSignal },
+  ): Promise<readonly MemoryVectorRecord[]>;
   listByThread?(query: MemoryVectorListQuery): Promise<MemoryVectorPage>;
   countByThread?(scope: Required<MemoryScope>, options?: { readonly signal?: AbortSignal }): Promise<number>;
   /** Active fabric notes in one exact thread by `metadata.fabric.kind` (valid at `asOf`, visible, not invalidated, not a candidate). */
@@ -399,6 +419,25 @@ export interface VectorStore {
   associations?(query: AssociationQuery): Promise<readonly AssociationNeighbours[]>;
   /** Drop and re-derive the whole association index from the stored notes; returns the edges written. */
   rebuildAssociations?(options?: { readonly signal?: AbortSignal }): Promise<number>;
+  /**
+   * Gives the space deleted and packed records held back to the disk and answers how many bytes the file lost. 0 when too little is
+   * free to be worth it, or when the store is busy: it never fails for that and never waits. It also finishes any erasing
+   * a write left ({@link VectorWriteOptions.erase}), whatever is free. Absent = the store's
+   * database does this itself (Postgres autovacuum) or holds nothing on disk.
+   */
+  reclaimSpace?(options?: { readonly signal?: AbortSignal }): Promise<{ readonly freedBytes: number }>;
+  /**
+   * Stores each note of the scope (every thread of the resource without a `threadId`) in fewer bytes, losing nothing:
+   * every read answers the same after it, no record's content or sequence changes, and the `changes` counter does not
+   * advance. A note written again is stored plain until the next call, which packs only the plain ones. Aborted while it
+   * runs, it stops at the next batch and answers what it did; that part stays. `bytesBefore` and `bytesAfter` are what the
+   * scope's notes take, not the file: call `reclaimSpace` for that. Absent = the store compresses by itself or keeps
+   * nothing on disk.
+   */
+  compact?(
+    scope: MemoryScope,
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<{ readonly packed: number; readonly bytesBefore: number; readonly bytesAfter: number }>;
   /** Current generation for an exact scope; undefined = no generated records yet (or never swapped). */
   getCurrentGeneration?(scope: MemoryScope): Promise<bigint | number | undefined>;
   setCurrentGeneration?(scope: MemoryScope, generation: bigint | number): Promise<void>;
@@ -601,17 +640,16 @@ export interface Memory {
   /** Mark used entries in this thread with one batched upsert; recall never touches. */
   touch(ids: readonly string[], options?: { readonly signal?: AbortSignal }): Promise<void>;
   /** Rewrite one visible entry's metadata in place (no re-embed); returns false when the entry is missing or blocked. */
-  patchMetadata(
-    entryId: string,
-    mutate: (metadata: JsonObject) => JsonObject,
-    options?: { readonly signal?: AbortSignal },
-  ): Promise<boolean>;
+  patchMetadata(entryId: string, mutate: (metadata: JsonObject) => JsonObject, options?: VectorWriteOptions): Promise<boolean>;
   /** Grant/update consent on an existing entry (no re-embed). */
   setConsent(entryId: string, consent: MemoryConsentInput, options?: { readonly signal?: AbortSignal }): Promise<MemoryVectorRecord>;
   /** Read one entry in this thread; held, forgotten, and revoked entries are excluded. */
   getEntry(entryId: string, options?: { readonly signal?: AbortSignal }): Promise<MemoryVectorRecord | undefined>;
-  /** Correct an entry's text (re-embeds, preserves id/sequence/metadata/consent). */
-  correct(entryId: string, text: string, options?: { readonly signal?: AbortSignal }): Promise<MemoryVectorRecord>;
+  /**
+   * Correct an entry's text (re-embeds, preserves id/sequence/metadata/consent). The old text is erased from the store's
+   * live files like a forgotten one; `erase: "later"` leaves that to the next correction or forget without it.
+   */
+  correct(entryId: string, text: string, options?: VectorWriteOptions): Promise<MemoryVectorRecord>;
   /** Real delete of entries (all in thread when no ids given). `hold: true` marks legal_hold and skips body delete. */
   forget(
     filter?: { readonly ids?: readonly string[]; readonly hold?: boolean },

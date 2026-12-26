@@ -7,7 +7,7 @@ import { MemorySystemError } from "../components.js";
 import type { MemorySleepConfig } from "../config.js";
 import { SLEEP_JOBS } from "./jobs.js";
 import type { SleepLeaseStore } from "./lease.js";
-import type { SleepOptions, SleepReport } from "./runner.js";
+import type { SleepJobReport, SleepOptions, SleepReport } from "./runner.js";
 
 export type { SleepJobName } from "./jobs.js";
 export type { SleepJobReport, SleepOptions, SleepReport, SleepStop } from "./runner.js";
@@ -51,6 +51,13 @@ export function sleepReportJson(report: SleepReport): JsonObject {
   };
 }
 
+/** `pack` changes no note, so its line says what it saved instead of what it wrote. */
+function packText(job: SleepJobReport | undefined): string {
+  const { skipped, packed, bytesBefore, bytesAfter } = job?.detail ?? {};
+  if (skipped !== undefined) return `pack: skipped (${skipped})`;
+  return packed === undefined ? "pack: not run" : `pack: packed ${packed} note(s), ${bytesBefore} to ${bytesAfter} bytes`;
+}
+
 /** A run that emits `memory.sleep.completed` once it returns. */
 export function createSleepEntry(
   prism: PackageAPI<unknown>,
@@ -77,7 +84,7 @@ export function createMemorySleepCommand(run: (options?: SleepOptions) => Promis
   return {
     name: "memory:sleep",
     description:
-      "Run one offline Sleep pass over long-term memory (default jobs: forget, conflicts, semanticize, procedures, triggers, then skills). Incremental per scope, leased, and bounded by maxModelCalls and maxMillis. Reports counts per job.",
+      "Run one offline Sleep pass over long-term memory (default jobs: forget, conflicts, semanticize, procedures, triggers, skills, then pack). Incremental per scope, leased, and bounded by maxModelCalls and maxMillis. Reports counts per job.",
     args,
     async run(rawArgs: JsonObject, context?: PackageCommandContext): Promise<JsonObject> {
       const ui = context?.session === undefined ? undefined : context.host.ui;
@@ -92,7 +99,7 @@ export function createMemorySleepCommand(run: (options?: SleepOptions) => Promis
       try {
         const report = await run(options);
         const jobs = Object.entries(report.jobs)
-          .map(([name, job]) => `${name}: read ${job?.read ?? 0}, wrote ${job?.written ?? 0}`)
+          .map(([name, job]) => (name === "pack" ? packText(job) : `${name}: read ${job?.read ?? 0}, wrote ${job?.written ?? 0}`))
           .join("; ");
         return {
           ok: true,

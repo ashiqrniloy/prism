@@ -3997,3 +3997,94 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Source: plans/277-Phase-22-Part-J-Web-And-Browser-Keyboard-And-History-Actions-A-Remote-CDP-Browser-PDF-And-Text-Fetch-Batch-Fetch-Revalidation-And-A-Polite-Crawl.md
 - What: An image over `maxScreenshotMegapixels` is refused at once.
 - Why: The retry at half the width would often pass.
+
+## Find why a proven reminder is ignored
+- Section: Further Actions
+- Priority: P3
+- Source: plans/223-Phase-11-Part-O24-Memory-System-Combined-Check-Held-Out-Acceptance-Defaults-Claims-Graduation-And-Skills.md
+- What: read live 2026-12-26 on Nemotron 3 Super, the session-start reminder changed nothing (36 of 40 repeats in both arms). Test wording, position and any competing hint that names the failing command on another model before relying on it. A paid run needs the owner's yes and a cap.
+- Why: it is off by default since 2026-12-26 (owner) and has shown no benefit; it should not be turned back on without this.
+
+## Let Sleep retry a proposal the grounding gate refused
+- Section: Further Actions
+- Priority: P2
+- Source: plans/223-Phase-11-Part-O24-Memory-System-Combined-Check-Held-Out-Acceptance-Defaults-Claims-Graduation-And-Skills.md
+- What: send one retry that names the ungrounded words, as Rehearsal now does.
+- Why: on scale the gate refused 200 `semanticize` and 191 `procedures` proposals; Nemotron paraphrases.
+
+## Report an empty or cut-off Sleep reply as a failure
+- Section: Further Actions
+- Priority: P2
+- Source: plans/223-Phase-11-Part-O24-Memory-System-Combined-Check-Held-Out-Acceptance-Defaults-Claims-Graduation-And-Skills.md
+- What: a truncated or empty reply reads as "nothing to learn". Count it as `model_failed`.
+- Why: Hy4 Flash returned no text in 3 of 50 smoke calls and Sleep reported a clean pass.
+
+## Replace or re-scale the acquisition family for small models
+- Section: Further Actions
+- Priority: P2
+- Source: plans/223-Phase-11-Part-O24-Memory-System-Combined-Check-Held-Out-Acceptance-Defaults-Claims-Graduation-And-Skills.md
+- What: its test sessions rarely reach the graded step on a small model, and its tasks share nothing Sleep could learn from.
+- Why: 110 of 288 sessions reached the step and 6 succeeded, so the family could not show a difference.
+
+## Do not score a cut-off session as no repeat in RF
+- Section: Further Actions
+- Priority: P3
+- Source: plans/223-Phase-11-Part-O24-Memory-System-Combined-Check-Held-Out-Acceptance-Defaults-Claims-Graduation-And-Skills.md
+- What: a session the kernel stops before the command counts as a pass; exclude it, as `beside.finishedRF` does.
+- Why: in the stopped `nem3` run this made the arm with more cut-offs look better.
+
+## Packing instead of consolidating content
+- Section: Compromises Made
+- Priority: P2
+- Source: plans/223.1-Phase-11-Part-O24.1-Memory-System-Sleep-Consolidates-Fold-Sources-Merge-Repeats-And-Purge-So-The-Store-Shrinks.md
+- Compromise: Sleep shrinks how notes are stored; it does not merge repeated knowledge.
+- Implications: Saves 14 to 35% against no-Sleep, but a store still grows with every note.
+
+## Recall is about a quarter slower on a packed store
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/223.1-Phase-11-Part-O24.1-Memory-System-Sleep-Consolidates-Fold-Sources-Merge-Repeats-And-Purge-So-The-Store-Shrinks.md
+- Compromise: Median recall 3.7 to 4.6 ms on stores of about 475 notes.
+- Implications: Under a millisecond here. A first broad search over 10,000 notes takes about 1.3 s.
+
+## Test packed stores on macOS
+- Section: Further Actions
+- Priority: P2
+- Source: plans/223.1-Phase-11-Part-O24.1-Memory-System-Sleep-Consolidates-Fold-Sources-Merge-Repeats-And-Purge-So-The-Store-Shrinks.md
+- What: run `core/src` on macOS.
+- Why: the layout needs SQLite 3.43 or later and Bun may load the system library there.
+
+## Fix two Postgres memory tests that fail on a real server
+- Section: Further Actions
+- Priority: P2
+- Source: plans/223.1-Phase-11-Part-O24.1-Memory-System-Sleep-Consolidates-Fold-Sources-Merge-Repeats-And-Purge-So-The-Store-Shrinks.md
+- What: `postgres_lexical_recall_and_unmatched_terms` (stemmer expectation) and the 1k-tombstone statement count.
+- Why: both fail at HEAD and hide new Postgres defects.
+
+## Re-pin the memory gate records to the current criteria hash
+- Section: Further Actions
+- Priority: P3
+- Source: plans/223.1-Phase-11-Part-O24.1-Memory-System-Sleep-Consolidates-Fold-Sources-Merge-Repeats-And-Purge-So-The-Store-Shrinks.md
+- What: M-4.1, K-1, deferred M-T and long-Sleep records, and `activation.json`.
+- Why: they refuse new runs since amendment 37.
+
+## Stop stale processes rewriting the markdown store's session counters and grants
+- Section: Further Actions
+- Priority: P3
+- Source: plans/223.1-Phase-11-Part-O24.1-Memory-System-Sleep-Consolidates-Fold-Sources-Merge-Repeats-And-Purge-So-The-Store-Shrinks.md
+- What: apply the marks fix in `persistState` to `sessions`, access and share grants.
+- Why: found by reading only; an old value could come back.
+
+## Large files may keep a stray copy of forgotten text until Sleep
+- Section: Compromises Made
+- Priority: P3
+- Source: plans/223.1-Phase-11-Part-O24.1-Memory-System-Sleep-Consolidates-Fold-Sources-Merge-Repeats-And-Purge-So-The-Store-Shrinks.md
+- Compromise: files over 64 MiB are not checked after each forget.
+- Implications: a host without Sleep must call `reclaimSpace()` itself. Postgres, backups, snapshots and old disk blocks are not covered.
+
+## Make the first recall after opening a packed store faster
+- Section: Further Actions
+- Priority: P3
+- Source: plans/223.1-Phase-11-Part-O24.1-Memory-System-Sleep-Consolidates-Fold-Sources-Merge-Repeats-And-Purge-So-The-Store-Shrinks.md
+- What: it is about 2 ms (34%) slower than unpacked and sits at the 2 ms limit.
+- Why: short sessions feel the first recall most.

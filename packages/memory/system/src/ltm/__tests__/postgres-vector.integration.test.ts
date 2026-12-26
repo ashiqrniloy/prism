@@ -130,6 +130,26 @@ describeIntegration("createPostgresVectorStore integration", () => {
     }
   }
 
+  // Plan 223.1 Task 4: an empty id list used to delete the whole scope.
+  it("empty_delete_deletes_nothing", async () => {
+    const created = await createStore(2);
+    if (!created) return;
+    const { store, schema, pool } = created;
+    const scope = { tenantId: "t1", resourceId: "r1", threadId: "th1" };
+    try {
+      await store.upsert([baseRecord({ id: "a", embedding: [1, 0] }), baseRecord({ id: "b", embedding: [0, 1] })]);
+      await store.delete({ ...scope, ids: [] });
+      assert.equal((await store.getByThread(scope)).length, 2);
+      await store.delete({ ...scope, ids: ["a"] });
+      assert.deepEqual(
+        (await store.getByThread(scope)).map((row) => row.id),
+        ["b"],
+      );
+    } finally {
+      await pool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+    }
+  });
+
   it("generation visibility: pointer filters query and lexical legs, rollback via setCurrentGeneration, legacy rows always visible", async () => {
     const created = await createStore(2);
     if (!created) return;

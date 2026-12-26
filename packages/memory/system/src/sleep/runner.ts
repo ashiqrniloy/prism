@@ -170,8 +170,12 @@ export function createSleepRunner(runner: SleepRunnerOptions): SleepRunner {
               }
               continue;
             }
-            cursor = { ...cursor, [job.name]: selected.position };
-            await writeSleepCursor(runner.store, scope, cursor, options.signal);
+            // `pack` asks the store on every run and has no position: a quiet sleep then writes no mark.
+            const kept = cursor[job.name];
+            if (!samePosition(kept, selected.position) || kept?.at !== selected.position.at) {
+              cursor = { ...cursor, [job.name]: selected.position };
+              await writeSleepCursor(runner.store, scope, cursor, options.signal);
+            }
           }
         }
       } finally {
@@ -221,8 +225,9 @@ function narrow(cap: number, value: number | undefined, name: string): number {
   return Math.min(cap, value);
 }
 
+/** No position kept and an empty one say the same, so `pack` never writes the cursor: not a file it just found busy either. */
 function samePosition(a: { changes?: number; sessions?: number } | undefined, b: { changes?: number; sessions?: number }): boolean {
-  return a !== undefined && a.changes === b.changes && a.sessions === b.sessions;
+  return a?.changes === b.changes && a?.sessions === b.sessions;
 }
 
 /** Sums numeric fields and concatenates arrays, so a job's detail reads as one total across scopes. */

@@ -26,6 +26,15 @@ with no embeddings; I18 is withdrawn (§5.11, §12).
 - **The episode scope** (§5.3) keeps its text, set paths and `scope.set` history, read by Rehearsal (and by the plan 219.1 and 220 priming work) only. Step progress and "a scope change triggers WM re-judgment" go with WM.
 - **Reading the earlier text:** the diagram's WM box, §5.2's "WM renders it" (the memory block renders the task state), §5.4 and the budget arithmetic under §5.5 are the record of the removed design. §5.5's "WM shrinks" outputs belong to the plan 219 re-cut.
 
+**Amended 2026-12-26** (owner; plan 223.1): Sleep's goal is to consolidate long-term memory and shrink the store without losing what it can
+answer. It need not raise accuracy. Floor: 10% smaller with at most 2 points of recall lost; the target is the largest saving that
+holds recall. A last job, `pack`, stores every note of a scope in fewer bytes: the text is compressed and its search terms are
+worked out again when needed. It merges, shortens, archives and deletes nothing, and makes no model call. It is on whenever
+Sleep is configured; Sleep stays opt-in.
+The first design was a job `consolidate` that folds covered records into the record that covers them and deletes them after a
+grace period. The owner had allowed that change to I8, but it missed its offline gate and was dropped, so I8 stands unchanged
+(`docs/_evidence/memory-bench/223.1/offline.md`, `design-2.md`).
+
 **Supersedes:**
 
 - the "episodic memory" redesign of plan 210 Tasks 7.1–7.6 (2026-11-08). The name *episodic* now belongs to a
@@ -371,6 +380,7 @@ passive concept pointer and subject binding.
 | Procedures | Extract procedures from repeated successful episodes (Memp / Agent Workflow Memory style) |
 | Triggers | Acquire them from repeated cue→outcome pairs; extinguish them |
 | Skill proposals | Propose skills for mature procedures |
+| Packing (2026-12-26) | Store the scope's notes in fewer bytes and give the space back; no note is merged, shortened or deleted, and no model call is made |
 
 ### 5.8 One recall surface
 

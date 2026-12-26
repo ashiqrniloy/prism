@@ -53,6 +53,11 @@ export async function atomicWriteFile(path: string, content: string): Promise<vo
   }
 }
 
+/** A file {@link atomicWriteFile} had not renamed yet. */
+export function isTemporaryFile(path: string): boolean {
+  return /\.tmp-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(path);
+}
+
 async function readJson<T>(path: string): Promise<T | undefined> {
   try {
     return JSON.parse(await readFile(path, "utf8")) as T;

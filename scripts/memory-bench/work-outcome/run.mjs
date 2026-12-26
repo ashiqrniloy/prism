@@ -931,7 +931,7 @@ export async function runPersonaArm({
       ...(sleep ? { sleep } : {}),
       // Gate M-5 (Z3): the persona's long-term store size at the end, in bytes.
       ...(Object.hasOwn(M5_WORK_ARMS, arm) && config.fabric
-        ? { storeBytes: await fileBytes(join(memoryRoot, "notes.sqlite")), tiers: storeTiers(join(memoryRoot, "notes.sqlite")) }
+        ? { storeBytes: await fileBytes(join(memoryRoot, "notes.sqlite")), tiers: await storeTiers(join(memoryRoot, "notes.sqlite")) }
         : {}),
       lessons: store?.lessons ?? 0,
       rules: store?.rules ?? 0,

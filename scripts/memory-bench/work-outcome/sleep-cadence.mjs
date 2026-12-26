@@ -7,10 +7,10 @@
  * Reports carry counts only: per pass the scopes slept, per job read/written/rejected/calls, total calls, usage,
  * millis and any stop. No note text.
  */
-import { Database } from "bun:sqlite";
 import { stat } from "node:fs/promises";
 import { createAgent, createMemorySessionStore } from "@arnilo/prism";
 import memorySystem from "@arnilo/prism-memory-system";
+import { readStoreNotes } from "../store-notes.mjs";
 
 /** A SQLite store's size on disk: the file plus its WAL, if any (gate M-5's Z3 reads it). */
 export async function fileBytes(path) {
@@ -22,25 +22,19 @@ export async function fileBytes(path) {
  * What a store holds by lifecycle tier (plan 223 Task 0.6): records and text bytes, active against archived or retired.
  * Sleep archives and never deletes, so file bytes cannot show what `forget` took out of recall. Counts only.
  */
-export function storeTiers(path) {
+export async function storeTiers(path) {
   const out = {
     active: { notes: 0, textBytes: 0 },
     archived: { notes: 0, textBytes: 0 },
     retired: { notes: 0, textBytes: 0 },
     archivedByKind: {},
   };
-  const db = new Database(path, { readonly: true });
-  try {
-    for (const { text, record } of db.query("select text, record from semantic_memory").iterate()) {
-      const metadata = JSON.parse(record).metadata ?? {};
-      const tier = metadata.status === "archived" || metadata.status === "retired" ? metadata.status : "active";
-      out[tier].notes += 1;
-      out[tier].textBytes += Buffer.byteLength(text ?? "");
-      const kind = metadata.fabric?.kind ?? "unknown";
-      if (tier === "archived") out.archivedByKind[kind] = (out.archivedByKind[kind] ?? 0) + 1;
-    }
-  } finally {
-    db.close();
+  for (const { text, metadata = {} } of await readStoreNotes(path)) {
+    const tier = metadata.status === "archived" || metadata.status === "retired" ? metadata.status : "active";
+    out[tier].notes += 1;
+    out[tier].textBytes += Buffer.byteLength(text);
+    const kind = metadata.fabric?.kind ?? "unknown";
+    if (tier === "archived") out.archivedByKind[kind] = (out.archivedByKind[kind] ?? 0) + 1;
   }
   return out;
 }

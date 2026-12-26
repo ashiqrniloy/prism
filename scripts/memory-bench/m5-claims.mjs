@@ -6,7 +6,6 @@
  *
  *   bun scripts/memory-bench/m5-claims.mjs --stores <keep dir> [--offline] [--sample 60]
  */
-import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { mkdir, rename, writeFile } from "node:fs/promises";
@@ -15,6 +14,7 @@ import { parseArgs } from "node:util";
 import { M5_CLAIMS_FILE } from "./m5-evidence.mjs";
 import { CLAIM_JUDGE_INPUT_BOUND, createClaimPanel, judgeClaims, openClaimJudges, summarizeGroup } from "./ontology-audit.mjs";
 import { M5_PANEL } from "./sleep-gate.mjs";
+import { readStoreNotes } from "./store-notes.mjs";
 
 const SEMANTIC = new Set(["fact", "decision", "preference"]);
 const hex = (text) => createHash("sha256").update(text).digest("hex");
@@ -33,32 +33,23 @@ function storesUnder(dir) {
 }
 
 /** Every Sleep-written note of the stores whose path names the `full` arm, with the texts of the notes it cites. */
-export function readSleepNotes(dir, { arm = "full" } = {}) {
+export async function readSleepNotes(dir, { arm = "full" } = {}) {
   const notes = [];
   for (const path of storesUnder(dir).filter((path) => relative(dir, path).split("/").includes(arm))) {
-    const db = new Database(path, { readonly: true });
-    try {
-      const rows = db.query("select tenant_id, resource_id, id, text, record from semantic_memory").all();
-      const texts = new Map(rows.map((row) => [`${row.tenant_id}|${row.resource_id}|${row.id}`, row.text]));
-      for (const row of rows) {
-        const record = JSON.parse(row.record);
-        const metadata = record.metadata ?? {};
-        if (metadata.generated?.by !== "sleep") continue;
-        const cites = (metadata.fabric?.links ?? metadata.links ?? [])
-          .filter((link) => link.relation === "evidence")
-          .map((link) => link.id);
-        notes.push({
-          id: `${relative(dir, path)}|${row.resource_id}|${row.id}`,
-          store: relative(dir, path),
-          kind: metadata.fabric?.kind ?? "unknown",
-          status: metadata.status ?? "unknown",
-          text: row.text,
-          cites,
-          notes: cites.map((id) => texts.get(`${row.tenant_id}|${row.resource_id}|${id}`) ?? null),
-        });
-      }
-    } finally {
-      db.close();
+    const records = await readStoreNotes(path);
+    const texts = new Map(records.map((record) => [`${record.tenantId}|${record.resourceId}|${record.id}`, record.text]));
+    for (const { metadata = {}, ...record } of records) {
+      if (metadata.generated?.by !== "sleep") continue;
+      const cites = (metadata.fabric?.links ?? metadata.links ?? []).filter((link) => link.relation === "evidence").map((link) => link.id);
+      notes.push({
+        id: `${relative(dir, path)}|${record.resourceId}|${record.id}`,
+        store: relative(dir, path),
+        kind: metadata.fabric?.kind ?? "unknown",
+        status: metadata.status ?? "unknown",
+        text: record.text,
+        cites,
+        notes: cites.map((id) => texts.get(`${record.tenantId}|${record.resourceId}|${id}`) ?? null),
+      });
     }
   }
   return notes;
@@ -97,7 +88,7 @@ async function main() {
   if (values.judges && !values.calibration)
     throw new Error("MemoryBenchArguments: --judges re-scores on a calibrated panel and needs --calibration <claim-calibration.json>");
   if (!values.stores) throw new Error("MemoryBenchArguments: --stores <keep dir> is required");
-  const notes = readSleepNotes(values.stores);
+  const notes = await readSleepNotes(values.stores);
   const status = sleepWriteStatus(notes);
   const semantic = notes
     .filter((note) => SEMANTIC.has(note.kind))

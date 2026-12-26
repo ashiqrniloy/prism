@@ -161,6 +161,7 @@ export type {
   VectorQuery,
   VectorScanMetadataQuery,
   VectorStore,
+  VectorWriteOptions,
 } from "./types.js";
 export {
   assertByteLimit,
