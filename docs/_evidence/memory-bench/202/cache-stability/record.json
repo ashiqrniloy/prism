@@ -2,7 +2,7 @@
   "kind": "202-cache-stability-record",
   "version": 1,
   "status": "passed",
-  "productHash": "c505719c38e1405e2ddf2c4becfe8d9313db57f250e8a1b8f56b5df09d6c0278",
+  "productHash": "38bb6007e4cc027458cf226e8a59238db5d0132921d88e0a7fb56270bf902e9a",
   "suite": {
     "files": [
       "packages/memory/system/src/ltm/__tests__/prefix-stability.test.ts",
@@ -18,6 +18,7 @@
       "equivalence_mismatch_lists_arms_to_rerun_and_never_merges_cells",
       "answer_path_capture_is_deterministic_and_holds_hashes_only",
       "fabric_prefix_is_identical_across_ten_turns_without_writes",
+      "scope_preactivation_prefix_is_identical_within_an_epoch",
       "fabric_prefix_survives_insert_and_lifecycle_writes",
       "forget_breaks_the_epoch_on_the_next_request",
       "revoke_breaks_the_epoch_on_the_next_request",
@@ -38,13 +39,12 @@
       "another_instances_forget_leaves_the_prefix_on_the_next_request",
       "another_instances_additive_write_keeps_the_prefix_pinned",
       "revalidation_failure_drops_the_core_block_instead_of_resending_it",
-      "revalidation_abort_propagates",
-      "prefix_identical_between_compactions_across_wm_passes"
+      "revalidation_abort_propagates"
     ]
   },
   "equivalence": {
     "file": "equivalence.json",
-    "sha256": "0dfd91d5abaf805b6459d3da203e89a230417bfef6050901668c16936f71e5a5",
-    "status": "identical"
+    "sha256": "c0f5a0856ba465124e280d788d07defce561fa93fa5c0de5910b40fda82519c5",
+    "status": "different"
   }
 }
