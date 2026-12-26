@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "kind": "memory-model-owner-gate",
+  "gate": "A-dev",
+  "plan": "223",
+  "task": "1",
+  "memoryModelCriteriaHash": "1ef0d9a7063343f740b64be0c43f1c3b48a309966515afe3e172d58ea4fe76b5",
+  "designSha256": "0325f21153d4391adcd456854193bf95875cace7635ead790714306177566a0a",
+  "models": {
+    "answer": "anthropic/claude-haiku-5-5",
+    "worker": "anthropic/claude-haiku-5-5",
+    "simulator": "anthropic/claude-haiku-5-5",
+    "judges": [
+      "openai-codex/gpt-6.1-terra",
+      "bedrock/global.amazon.ergo-1.0"
+    ]
+  },
+  "budget": {
+    "cashCapUsd": 45,
+    "covers": "every process of gate A-dev: smoke, probes, judges, retries and a later bisection"
+  },
+  "ownerDecisions": {
+    "2026-12-26": [
+      "The design (design.md) is approved with all eight recommendations of its section 7, and one added rule",
+      "Added rule: a LoCoMo or AMA-Bench estimate more than 10 points worse blocks a pass and reads \"not decided\"; harm is read before pass",
+      "1. The pooled score at 2 points plus \"no row worse\" decides; per-row verdicts are published only; recorded in the plan and here, not in the criteria file",
+      "2. \"Full\" is preset agent + STM + Rehearsal + Sleep, not gate M-5's +all",
+      "3. Haiku 5.5 for answer, worker and simulator; Task 0.5's judges after a one-call check; cap $45, including the bisection ladder; one model is enough here",
+      "4. BEAM-100K and MemoryAgentBench-CR are one-history probes; M-1, M-4, M-4.1 and K-1 are quoted, not re-run",
+      "5. RT-assoc: association in retrieval stays on",
+      "6. The wiki stays out of the paid arm; it is opt-in, in the offline suites and in the frozen hash",
+      "7. wip/0.17.0 is frozen after merging release/0.17.0",
+      "8. The first paid check of plan 210's removals is dropped, and start reminders stay off"
+    ]
+  },
+  "assistantChoices": [
+    "The owner approved the design, the models and the cap, not a hash. dev-check.mjs --bind fills manifestHash below from the committed tree",
+    "The smoke runs first, inside the same cap; each smoke job and probe also has a cap of its own",
+    "The probes: BEAM-100K conversation 9 (5 questions) and MemoryAgentBench-CR history 5 (4 questions), full-r only",
+    "The judges' one-call check is read from the smoke: each judge must have given a non-empty reply before the gate phase starts"
+  ],
+  "live": {
+    "smoke": {
+      "approved": true,
+      "approvedBy": "owner",
+      "approvedAt": "2026-12-26",
+      "basis": "the owner's approval of design.md, 2026-12-26",
+      "manifestHash": null
+    },
+    "gate": {
+      "approved": true,
+      "approvedBy": "owner",
+      "approvedAt": "2026-12-26",
+      "basis": "the owner's approval of design.md, 2026-12-26",
+      "manifestHash": null
+    }
+  }
+}

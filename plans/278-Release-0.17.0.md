@@ -54,7 +54,7 @@ Measured on a frozen copy of the uncommitted tree (`14343125`, an unreferenced c
 
 ## Tasks
 
-- [ ] Task 1: Release review, failure ledger and owner decisions (read-only)
+- [x] Task 1: Release review, failure ledger and owner decisions (read-only)
   - Acceptance Criteria:
     - Functional:
       - The evidence table is refreshed against the current tree. Memory files were still changing on 2026-12-25.
@@ -102,8 +102,30 @@ Measured on a frozen copy of the uncommitted tree (`14343125`, an unreferenced c
       - none
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-26):
+    - **Owner decisions (2026-12-26).** D1 full scope. D2 everything 0.17.0 and API level 3 → 4 (both in Task 11), knowledge experimental unless plan 223 graduates it. D3 computer use and `prism` startup block the release. D4 the shipped defaults stay. D5 dated ignore with proof. D7 raw evidence is committed; the Sleep output, two `.sqlite` caches and live memory edits are not. D9 recall keeps reading unlinked sessions, as 0.16.1. **Open:** D6 (live providers, budget, accounts) before Task 15, D8 (scheduled CI) before Task 16.
+    - **Refreshed evidence.** 1,728 status entries (2,056 paths) before the commit; `origin/main` `ccf6a644`; 351 conflicts; both Sleep units had already ended (plan 223 Task 0.6 is ticked). New evidence is 29 MB raw, about 1.9 MB compressed.
+    - **Finding that changed Task 4.** 0.16.0 (`fb6b74cf`) was cut from an earlier snapshot of this branch, so most conflicts are "ours is the later version of theirs", not two designs.
+    - **Failure ledger.** Baseline: every suite on `809e2010` (before the merge). Rows that also fail on `release/0.17.0` after Task 9:
 
-- [ ] Task 2: Commit the tree and open the release worktree
+      | Check | Cause | Owner |
+      | --- | --- | --- |
+      | wiki `retired_wiki_names_absent_repo_wide` | `scripts/memory-bench/work-outcome/run.mjs` has a local variable `wikiRoot` | Task 12 |
+      | `host_libraries_import_only_allowlisted_kernel_names` | allow-list not updated for Phase 22 | Task 11 |
+      | `codemod_preserved_model_and_packages_keys` | `agent-config-validation.test.ts` uses the removed `provider` field | Task 12 |
+      | network-free guard | `globalThis.fetch` in ag-ui `widget.test.ts`, rag `connector-{recovery,safety}.test.ts`, openapi `security-schemes.test.ts`; it stops at the first, so fix all | Task 12 |
+      | `reference_host_imports_only_public_surface`, `templates_load` | reference host and templates | Task 12 |
+      | `no_workspace_imports_prism_providers`, `fabric_names_absent_repo_wide`, `retired_names_absent`, `all_first_party_secret_fields_are_refs`, `scripts/retired-names.test.mjs` | sweeps hit shipped inventories and stale baselines | Task 11 |
+      | `compat_coding_surface_has_no_plan189_removals`, budgets, dead exports, limits inventory, coverage summary, lint (43 errors), host-builder tarball budget and eval criteria, skip manifest, util copies, `Bun.hash` ledger, `node:test` import in a fixture string | stale baselines and pins | Task 12 |
+      | version-literal gate | `apps/prism-agent/src/scenarios/enterprise-profile.ts` hardcodes `0.0.0` | Task 11 |
+      | `hard_deny_decision_budget`, enrichment 2 ms, trigger 1 ms, `prism_api` 50 ms, max-page document, remote conformance 10 s, detectors linear time, `abandoned_mcp_sessions_expire` (50 ms idle timer), multi-agent, tool-search | wall-clock bounds; each passes alone on a quiet host, except that `hard_deny` still fails sometimes at load 20 or more | Task 14 |
+      | memory goldens | plan 223 output | Task 10 |
+
+      `examples_demos_run_to_completion…` passes without a 60 s cap (45 s alone). The scripts stage was cut at 25 minutes by five crashed or hung workers (`coding-journey`, `e2e-cli-live`, `process-recovery`, `pty-protected`, `security-build-coverage-integrity`); **run these one at a time in Task 14.**
+    - **P0/P1 backlog (68 entries).** Covered here: Bun type drift and `build:core` (Task 3), the merge (Task 4), computer-use `device` (Task 5), `prism` startup and the managed scanner (Task 6). Later tasks: budgets, packaging and gate drift (Task 12), native counts and connector live checks (Task 15), the Postgres principal-isolation leg (Task 14; it passed in the evaluation), channels and evals handles (done by plan 263 and Task 8). The P0 is a 0.13.0 decision and is closed. Memory-track entries (plans 188–223) are plan 223's. Entries from plans 147–197 were reviewed on 2026-10-14 as stale or post-0.13 and do not block. Stable versions on the experimental names stay with D2.
+    - **Finding without an owning task:** the lost `__proto__` argument (P1, plan 270). It became Task 9.1.
+
+- [x] Task 2: Commit the tree and open the release worktree
   - Acceptance Criteria:
     - Functional:
       - Every tracked change and every untracked, non-ignored path that D1 and D7 put in the release is committed on `wip/0.17.0`, in commits grouped by track with their plan numbers. The primary checkout stays on `wip/0.17.0` and its files do not change.
@@ -139,8 +161,13 @@ Measured on a frozen copy of the uncommitted tree (`14343125`, an unreferenced c
       - none
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-26):
+    - 13 commits `527bb8f9`…`8699263d` on `wip/0.17.0`, grouped by area with plan numbers. Built through a private index, so no file in the primary checkout was rewritten: the SHA-1 of every working file was the same before and after. Nothing was pushed.
+    - Left out: 28 modified files of the live memory work, `docs/_evidence/memory-bench/223/sleep-long/`, and two `.sqlite` caches. Plan 223 commits them.
+    - The secret scan of the committed files found nothing. `benchmark_undisturbed` is moot: both Sleep units had ended.
+    - `release/0.17.0` is at `/home/arn/Projects/prism-0.17.0`; the frozen install passed.
 
-- [ ] Task 3: Fix the type errors so the tree builds
+- [x] Task 3: Fix the type errors so the tree builds
   - Acceptance Criteria:
     - Functional:
       - `bun run build` and `bun run typecheck` exit 0 in every workspace, `examples` included.
@@ -179,8 +206,12 @@ Measured on a frozen copy of the uncommitted tree (`14343125`, an unreferenced c
       - none
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-26, `809e2010`):
+    - `sqliteBinds` in `packages/extensions/store-sqlite/src/binds.ts` checks every value and throws before SQL runs. It has its own `SqliteBind` type, because the package's ambient `bun-sqlite.d.ts` does not export `SQLQueryBindings`.
+    - Changed from the approach: the fetch stubs use the repository's existing `as typeof fetch` casts, not a new shared helper.
+    - Build and typecheck exit 0 in every workspace and `examples`. Examples gate 3 pass, build race 12 pass, `manifest/schema.json` exists.
 
-- [ ] Task 4: Merge `main` (0.16.1) into the release branch
+- [x] Task 4: Merge `main` (0.16.1) into the release branch
   - Acceptance Criteria:
     - Functional:
       - `git merge-base --is-ancestor origin/main release/0.17.0` holds, so `main` can later fast-forward.
@@ -223,8 +254,18 @@ Measured on a frozen copy of the uncommitted tree (`14343125`, an unreferenced c
       - The conflicted `docs/*.md` and package READMEs: the merged contract
     - `docs/index.md` update: yes, conflict resolution only
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-26, merge `74fa6136`, parents `809e2010` and `ccf6a644`):
+    - **Method, changed from the approach.** Files that do not conflict took git's merge. Conflicted files were settled against `fb6b74cf`, the snapshot 0.16.0 was cut from, and compared with `-X ours`. Then every line that `main` added and the result lacked (180 files, about 940 lines) was read by area, by seven reviewers, and an eighth checked the security fixes.
+    - **Restored by that audit:** the published 0.15.x → 0.16.0 migration section, 14 release-gate cases (13 from `phase30-release.test.mjs`, `budget_overrun_rejected`), the isolated descriptor test, main's pinned-fetch test seams, two `docs/manifest.md` statements, the coverage exclusion of `run-cost-growth`.
+    - **Process-driver line limits:** both sides had a design. `main`'s won, because it is published (an oversized line fails the run with `jsonl_line_too_long`; 8 MiB for `json-rpc`, 1 MiB for `jsonl-stream`). Ours skipped the line; its four tests went with it.
+    - **Security:** 36 fix groups of 0.16.0 and 0.16.1 checked one by one, all present. Two lines have no test that fails without them: `packages/hosts/mcp-server/src/serve.ts:308` (a second check follows) and the first `assertContentHash` in `work/src/connectors/file-bytes.ts` (only the CLI path catches it).
+    - **Side kept, product files with more than 5 hunks.** Combined: `governance/src/index.ts`, `rag/src/index.ts`, `coding/src/index.ts`, `mcp-server/…/ownership.test.ts`. Main: `rag/…/session-scope.test.ts`. Ours, a later version of the same code: `workflows/src/run/{node-execution,main,checkpoint,shell}.ts`, `workflows/src/checkpoint-core.ts`, `observability/src/instrumentation.ts`, `model-router/src/around.ts`, `governance/src/{config,hooks}.ts`, `governance/src/policy/{ledger-index,store}.ts`, `mcp/src/connect.ts`, `delegate/src/runtime.ts`, `mcp-server/src/serve.ts`, `remote/src/serve.ts`, `coding/README.md`, `coding/src/agent/{shell-spill,output-accumulator}.ts`, `work/src/connectors/{microsoft365,google-workspace,file-bytes}.ts`, `work/…/upload-source.test.ts`, `src/{tools,cli-manifest,agent-session/session}.ts`, `src/agent-session/session/{assemble,append,compaction-runner,lifecycle,provider-round,resume,run-scope,turn-request}.ts`, `src/packages/package-call.ts`, `src/manifest/install.ts`, `src/driver-kit/materialize.ts`, `src/provider-kit/codecs/openai-chat.ts`.
+    - **`no_test_lost_in_merge`.** Gone on purpose: `phase30-release` (plan 267, cases kept as "release machinery"; the "publishes v0.3.0 once" case is covered by `workflow-liveness`), web `domains.test.ts` and two `domain_policy_*` titles (plan 274, now `egress`), `sleep_not_yet_available…` (plan 221), the schema-3 checkpoint title (now 4, plan 276), two `aggregators` titles (plan 275), the OpenAPI cycle title (plan 274), one host-config title (plan 274), the phase-gate title in `run-all-tests` (plan 267).
+    - **0.16.1 tests changed, not unchanged as the criterion says:** `no_sources_worker_requests_identical_to_016` maps one sentence that plan 222 Task 2.1 changed on purpose (Task 10 re-pins it), and the stub in `upgrade_from_015` gained the `identity` its type already required.
+    - **Suites:** no failure outside the ledger. Host-builder data and package truth regenerated.
+    - **Performance:** the merge costs nothing (the pre-merge commit and the release tree measure the same). Against 0.16.1, `session-turn-overhead` is slower, from this branch's own features: memory store p50 about 1.2 → 1.6 ms per run, SQLite about 2.3 → 2.8 ms (4 interleaved rounds). It is inside the frozen ceilings. **Task 14: decide whether to profile it.** Redaction and workflow loop are level within noise.
 
-- [ ] Task 5: Only the host or user can configure the desktop device
+- [x] Task 5: Only the host or user can configure the desktop device
   - Acceptance Criteria:
     - Functional:
       - `device` in `packages/tools/computer-use/src/config.ts` is marked `"x-prism-authority": true`. A project manifest that sets any part of it fails to load with `config_scope_denied`, and no desktop tool is registered.
@@ -266,8 +307,12 @@ Measured on a frozen copy of the uncommitted tree (`14343125`, an unreferenced c
       - `packages/tools/computer-use/README.md`, `docs/migration.md`, `CHANGELOG.md`
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-26, `9c821597`):
+    - Red first: a project manifest got as far as opening the desktop connection. Now it fails with `config_scope_denied` before setup.
+    - Marked under D3: `device`, `runLimits` (it raises the call caps), `includeSetupTools` (it exposes host-only tools) and `display` (it can point the tools at another, even remote, display). Every key of the package is now authority-only.
+    - Tests: `authority.test.ts` (3), package conformance. No template, example or host set `device` in project scope.
 
-- [ ] Task 6: A repository cannot act before `prism` reads its policy
+- [x] Task 6: A repository cannot act before `prism` reads its policy
   - Acceptance Criteria:
     - Functional:
       - `prism`, `prism-devtools` and `prism-host-builder` start without reading the current directory's `bunfig.toml` or `.env`. With a hostile preload and a `PRISM_HOME` in `.env`, neither has any effect.
@@ -310,8 +355,14 @@ Measured on a frozen copy of the uncommitted tree (`14343125`, an unreferenced c
       - `docs/host-security.md`, `docs/manifest.md`, `docs/migration.md`, `CHANGELOG.md`
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-26, `6a505360`):
+    - The shebang, the scanner refusal in `bunStep` and the four named tests are in `src/__tests__/untrusted-directory.test.ts`; five of its seven tests fail on the old code. The packed commands are checked in `scripts/post-publish-smoke.mjs`; `--local` passes.
+    - **Added:** the driver's `relayCommand()` had the same hole, because a vendor starts it inside the repository. It now passes the same two flags, so its return value is longer.
+    - **Platform finding:** BusyBox `env` has no `-S`, so on Alpine the commands stop with a usage error until `coreutils-env` is installed (checked in `oven/bun:alpine`). No single shebang covers Alpine, Windows and the flags. Documented in `docs/host-security.md` and the migration guide.
+    - **Not checked:** macOS and Windows. The docs say so; Task 16's CI should run the smoke there.
+    - Out of reach: `bunx prism` reads both files before the shebang applies. Documented.
 
-- [ ] Task 7: Clear the `domutils` advisories
+- [x] Task 7: Clear the `domutils` advisories
   - Acceptance Criteria:
     - Functional:
       - Every `domutils` 4.x in `bun.lock` is at 4.1.0 or newer. All six advisories cover versions up to 4.0.2.
@@ -352,8 +403,13 @@ Measured on a frozen copy of the uncommitted tree (`14343125`, an unreferenced c
       - `CHANGELOG.md`: the dependency change and any accepted advisory
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-26, `fd9f1f1b`):
+    - `domutils` 4.0.2 → 4.1.0 in `bun.lock` (`bun audit fix`). The exact command in `security.yml` exits 0 with six ignores.
+    - The ignores, reasons and revisit date (2027-03-31) are in `security/audit-ignores.json`. `domutils-reach.test.ts` checks that the list matches the workflow, that every other locked copy is patched, and **fails after the revisit date**.
+    - `conversion_never_reaches_domutils_3` counts calls in every function of the 3.x copy inside a real worker that runs the shipped entry: 0 calls over nine pages (articles, 300 levels deep, wide tables, RSS, Atom), and a control proves the counter works.
+    - **Fresh consumer:** gets `linkedom` 0.18.15, `domutils` 4.1.2 and the unreachable 3.2.2. `bun audit` in their project still lists 3.2.2; the changelog says so.
 
-- [ ] Task 8: Evals accept a session without `close()` again
+- [x] Task 8: Evals accept a session without `close()` again
   - Acceptance Criteria:
     - Functional:
       - `runExperiment`, `runScenario` and the tool-less judge session work with a custom `Agent` whose sessions have no `close` method, as 0.16.1 did. Today every such trial fails.
@@ -392,8 +448,11 @@ Measured on a frozen copy of the uncommitted tree (`14343125`, an unreferenced c
       - `packages/hosts/evals/README.md`: one line on session lifetime, if it describes closing
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-26, `09f91f54`):
+    - `closeSession` in `toolless-session.ts` serves both places. New tests: `experiment_accepts_session_without_close`, `toolless_session_without_close_is_accepted` (both red before), `session_with_close_is_closed_once`.
+    - `scripts/e2e-full-surface.test.mjs`: 5 pass, including the packed journey that failed.
 
-- [ ] Task 9: Find and fix the sandbox search that silently returns nothing
+- [x] Task 9: Find and fix the sandbox search that silently returns nothing
   - Acceptance Criteria:
     - Functional:
       - The root cause is reproduced and written down before any fix. In the failing run, two tests in one file ("search stops at the scan budget like the host walk" and `oversize_files_are_counted_not_read`) got zero files and no error.
@@ -430,6 +489,34 @@ Measured on a frozen copy of the uncommitted tree (`14343125`, an unreferenced c
       - The coding package `README.md`, only if a new fallback or error is visible
     - `docs/index.md` update: no
     - Documentation structure reference: `.agents/skills/create-plan/references/prism-wiki.md`
+  - Notes (executed 2026-12-26, `c4382960`):
+    - **There were two causes, and neither was lost output.**
+      1. *Sandbox `grep`, a product defect, not flaky.* GNU grep tries `--exclude-dir=.*` on every path suffix of the start directory, and `*` matches a slash. In a workspace below any dot directory it skips the whole tree and exits 1, and the agent was told "no matches". The evaluation ran with `TMPDIR` under `~/.cache`, so all six grep tests failed there. The flag is now left out in that case; the JS filter still decides what is visible.
+      2. *Host search, a race.* Concurrent reads shared the scan budget, so once a later file exhausted it, an earlier file that was already paid for was dropped. Files are now charged in walk order. This failed 8 of 12 runs under load.
+    - A `grep` that exits 0 with no output now falls back to reading the files (`fallback: "no-grep"`), as the plan asked.
+    - 55 runs in a row passed at load 38 on 16 cores, 5 of them below a dot directory. Exec count is still at most 11.
+    - Cause 1 is in published 0.16.1 too: with `TMPDIR` below `~/.cache`, the same six tests fail on `ccf6a644`.
+
+- [x] Task 9.1: Show every argument to the approver, also one named `__proto__`
+  - Added 2026-12-26 with the owner's approval ("yes fix the bug"). Source: `plans/backlog.md` (plan 270, P1).
+  - Acceptance Criteria:
+    - Functional: an own `__proto__` key, at any depth, is shown in the `host.ui` confirm and the approval package's prompt, with and without a redactor, and is redacted like any other key. A digest, cache key or merge over arguments covers it.
+    - Performance: output, key order and digests of ordinary values do not change; the redactor's hot path keeps plain assignment.
+    - Code Quality: fixed in each existing copy function, with `Object.fromEntries` (as the channel and AG-UI cards already do) or one `defineProperty` branch.
+    - Security: the key is data; it never sets a prototype.
+  - Approach:
+    - Rejected: refuse such calls in the gate. Native tools already refuse them; for a vendor's call, a deny is a new policy, and showing the argument is enough.
+  - Test Cases to Write (each failed on the old code):
+    - `confirm_shows_an_argument_named_proto`, `vendor_call_is_allowed_only_after_every_argument_was_shown`, `redaction_keeps_and_redacts_an_own_proto_key`, `redaction_keeps_a_map_key_named_proto`, `prompt_shows_an_argument_named_proto`, `hooks_json_cache_sees_an_argument_named_proto`, `tool_result_redact_keeps_a_field_named_proto`, `stable_stringify_keeps_a_key_named_proto`, and cases in the hook-bus, draft digest, field policy and `fingerprintJson` tests
+  - Documentation/Wiki Assessment:
+    - Public behavior: changelogs only. No API or config change.
+  - Notes (executed 2026-12-26):
+    - **What was at risk.** A Prism tool never runs with such a key (`src/tools.ts:869`, `invalid_arguments`, after the gate), so there the prompt was only incomplete. An external agent runs its own copy of the call: it got a plain `allow` for an argument the person was not shown. The code is the same in published 0.16.1.
+    - **Copies fixed:** `src/redaction.ts`, `assemble.ts` (`sortedKeysReplacer`), `src/hooks/bus.ts` (which also reported a false `rewrite_conflict` for `constructor` or `toString`), and in packages: approval, hooks-json, guardrail-packs, governance field policy, workflows `stableStringify`, coding `fingerprintJson`, work draft digest.
+    - **Review:** five reviewers and five verifiers. No approval path still loses the key. One consequence: a web search provider whose JSON holds `__proto__` is now refused also when a credential is set, as the existing check intends.
+    - **Not touched:** `forge/github.ts` `canonical()` has the same copy; its arguments have fixed names.
+    - **Checks:** build and typecheck exit 0 everywhere. In the full package and root suites, 8 failures were not in the previous run: 7 pass alone (load), and one was the stale host-builder index, now regenerated.
+    - **Confirmed findings outside this task are in `plans/backlog.md`** (search "plan 278 Task 9.1"). Two need the owner's decision before the release: the A2UI prototype write and vendor calls with non-object input.
 
 - [ ] Task 10: Land the memory results and re-pin the goldens
   - Acceptance Criteria:

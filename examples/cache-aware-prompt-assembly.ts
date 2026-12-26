@@ -90,7 +90,7 @@ function ok(body: ReadableStream<Uint8Array>) {
 export async function demo() {
   const hyperProvider = createHyperProvider({
     apiKey: async () => "fake-hyper-key",
-    fetch: () =>
+    fetch: (() =>
       ok(
         sse([
           { choices: [{ delta: { content: "Hyper" } }] },
@@ -104,18 +104,18 @@ export async function demo() {
             },
           },
         ]),
-      ),
+      )) as unknown as typeof fetch,
   });
   const opencodeGoProvider = createOpenCodeGoProvider({
     apiKey: async () => "fake-opencode-go-key",
-    fetch: () =>
+    fetch: (() =>
       ok(
         sse([
           { choices: [{ delta: { content: "OpenCodeGo" } }] },
           { choices: [{ delta: {}, finish_reason: "stop" }] },
           { usage: { prompt_tokens: 2000, completion_tokens: 20, total_tokens: 2020, prompt_tokens_details: { cached_tokens: 1600 } } },
         ]),
-      ),
+      )) as unknown as typeof fetch,
   });
 
   const hyper = await assemble(explicitCacheModel);

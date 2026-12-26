@@ -123,6 +123,35 @@ test("session_memory_compaction_replaces_llm_compaction_and_fold", async () => {
   }
 });
 
+test("default_workers_compact_with_session_memory_without_ltm", async () => {
+  const root = mkdtempSync(join(tmpdir(), "prism-agent-default-session-compaction-"));
+  mkdirSync(join(root, "workspace"));
+  try {
+    for (const create of [createCodingWorker, createResearchWorker]) {
+      const agent = await create(config(root, BUDGET_MODEL, BUDGET_MODEL), { packages: packages("opencode-go") });
+      try {
+        const observational = packageConfig(agent, "@arnilo/prism-memory-system");
+        assert.equal(observational.enabled, true, "session memory is on by default");
+        assert.equal(observational.ltm ?? null, null, "LTM stays off by default");
+        assert.equal(observational.rehearsal ?? null, null, "rehearsal stays off by default");
+        assert.equal((observational.context as { compaction?: boolean }).compaction, true);
+        assert.deepEqual((observational.context as { compactAfterRun?: unknown }).compactAfterRun, { maxTokens: 96_000 });
+        assert.equal(agent.inspect().slots.compaction, "@arnilo/prism-memory-system");
+        assert.equal(
+          agent.inspect().packages.some((entry) => entry.name === "@arnilo/prism-extensions/compaction"),
+          false,
+          "LLM compaction is not listed by default",
+        );
+        assert.equal(packageConfig(agent, "@arnilo/prism-extensions/context-engineering").fold, undefined, "no folding by default");
+      } finally {
+        await agent.dispose();
+      }
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("research_worker_caps_block_share", async () => {
   const root = mkdtempSync(join(tmpdir(), "prism-agent-research-context-"));
   mkdirSync(join(root, "workspace"));

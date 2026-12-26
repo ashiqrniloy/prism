@@ -32,6 +32,7 @@ import {
   sqliteDialect,
   sqlParams,
 } from "@arnilo/prism-extensions/store-codecs";
+import { sqliteBinds } from "./binds.js";
 import type { SqlitePersistence } from "./persistence.js";
 import { deleteSqliteSession } from "./session-delete.js";
 import { findLatestLeafId, listSqliteSessions, searchSqliteSessions } from "./session-search.js";
@@ -199,7 +200,7 @@ export function createSqliteSessionStore(ctx: SqliteStoreContext): SqliteSession
          ORDER BY bp.depth DESC, e.timestamp ASC, e.id ASC
          ${sqliteDialect.limitOffset(page, query.limit === undefined ? undefined : query.limit + 1, start)}`,
       )
-      .all(...page.values) as SessionEntryRow[];
+      .all(...sqliteBinds(page.values)) as SessionEntryRow[];
 
     const pageRows = query.limit === undefined ? rows : rows.slice(0, query.limit);
     return {
@@ -401,7 +402,7 @@ export function createSqliteSessionStore(ctx: SqliteStoreContext): SqliteSession
       const keys = Object.keys(patch);
       if (keys.length === 0) throw new TypeError("mergeSessionMetadata requires at least one metadata key");
       const assignments: string[] = [];
-      const params: unknown[] = [];
+      const params: string[] = [];
       for (const key of keys) {
         const safeKey = assertSessionMetadataKey(key);
         const value = JSON.stringify(patch[key]);

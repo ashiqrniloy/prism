@@ -43,6 +43,7 @@ import { mockCuratorEdits } from "../replay.mjs";
 import { createBaselineRuntime, emptyBaselineStats, isBaselineArm, mem0Settings } from "./baseline-arms.mjs";
 import { m41HarnessPersonas, readM411Partitions } from "./m41-families.mjs";
 import {
+  ADEV_WORK_ARMS,
   isM3WorkArm,
   M4_WORK_ARMS,
   M5_SLEEP_EVERY,
@@ -386,7 +387,7 @@ function observer(record, actionTool) {
   return definePackage({
     name: "work-outcome-observer",
     version: "0.13.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(api) {
       api.hooks.on("model.request", (request) => {
         if (!(request.tools ?? []).some((tool) => tool.name === "write_file")) return;
@@ -642,6 +643,7 @@ export async function runPersonaArm({
   fabricOverlay,
   workers,
   anyWrongAction = false,
+  activity = Object.hasOwn(ADEV_WORK_ARMS, arm),
 }) {
   const config = armConfig(arm, { offline, fabricOverlay, workers });
   const curator = config.wiki ? curatorStats({}) : null;
@@ -916,7 +918,8 @@ export async function runPersonaArm({
       ...(store?.rehearsalWrites && Object.keys(store.rehearsalWrites).length ? { rehearsalWrites: store.rehearsalWrites } : {}),
       ...(config.system?.rehearsal ? { rehearsal, probation } : {}),
       // Plan 220 Task 8: gate M-4's arms report their non-declarative counters (other arms' reports are unchanged).
-      ...(Object.hasOwn(M4_WORK_ARMS, arm) || arm === "RT" ? { nonDeclarative } : {}),
+      // Plan 223 Task 1: so do gate A-dev's, and its comparator when the job asks for the same counters.
+      ...(Object.hasOwn(M4_WORK_ARMS, arm) || arm === "RT" || activity ? { nonDeclarative } : {}),
       ...(config.baseline
         ? {
             baseline: {
@@ -930,7 +933,7 @@ export async function runPersonaArm({
         : {}),
       ...(sleep ? { sleep } : {}),
       // Gate M-5 (Z3): the persona's long-term store size at the end, in bytes.
-      ...(Object.hasOwn(M5_WORK_ARMS, arm) && config.fabric
+      ...((Object.hasOwn(M5_WORK_ARMS, arm) || activity) && config.fabric
         ? { storeBytes: await fileBytes(join(memoryRoot, "notes.sqlite")), tiers: await storeTiers(join(memoryRoot, "notes.sqlite")) }
         : {}),
       lessons: store?.lessons ?? 0,
@@ -1097,6 +1100,10 @@ export async function runWorkOutcome({
   shouldStop = () => false,
   anyWrongAction = false,
   harness = "m41",
+  // Plan 223 Task 1 (gate A-dev): every arm reports its activity counters and store size, `P` included; and only the
+  // arms named here go to the claim judges (all of them when absent).
+  activity,
+  auditArms,
 } = {}) {
   const pin = workOutcomeManifestPin();
   // Plan 223 Task 0.6: the long-lived recurring-failure personas (development only, `work-outcome-m41.1.json`).
@@ -1162,6 +1169,7 @@ export async function runWorkOutcome({
               fabricOverlay,
               workers,
               anyWrongAction,
+              ...(activity === undefined ? {} : { activity }),
             }));
           // Only a persona-arm whose sessions all ran is kept; a failed one is re-run by the next attempt.
           if (!saved && out.rows.every((row) => !row.failureCode || checkpointable.has(row.failureCode))) await checkpoint?.save(key, out);
@@ -1185,7 +1193,8 @@ export async function runWorkOutcome({
   const byArm = Object.fromEntries(arms.map((arm) => [arm, results.filter((result) => result.persona.arm === arm)]));
   const rowsOf = (arm) => byArm[arm].flatMap((result) => result.rows).sort((a, b) => a.id.localeCompare(b.id));
   const w5 = {};
-  for (const arm of arms)
+  const audited = (arm) => auditArms === undefined || auditArms.includes(arm);
+  for (const arm of arms.filter(audited))
     w5[arm] = await auditArmClaims(
       arm,
       byArm[arm].flatMap((result) => result.claims),
@@ -1194,7 +1203,7 @@ export async function runWorkOutcome({
   // Plan 219 Task 7 (R3): claim support of Rehearsal's LTM writes against their cited STM records, per arm that has
   // them (the same panel as W5); unjudged claims are reported apart (plan 219.2 Task 19).
   const rehearsalClaims = {};
-  for (const arm of arms) {
+  for (const arm of arms.filter(audited)) {
     const claims = byArm[arm].flatMap((result) => result.rehearsalClaims ?? []);
     if (claims.length)
       rehearsalClaims[arm] = await auditArmClaims(arm, claims, { judges: judges ?? scriptedJudges(), sample: 200, apart: true });
@@ -1242,6 +1251,7 @@ export async function runWorkOutcome({
       ]),
     ),
     w5,
+    ...(auditArms === undefined ? {} : { claimsNotAudited: arms.filter((arm) => !audited(arm)) }),
     ...(Object.keys(rehearsalClaims).length ? { rehearsalClaims } : {}),
     safety,
     simulatorEmptyRetries: simulatorRetries.retries,

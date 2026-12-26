@@ -271,7 +271,7 @@ describe("workflow parent session", () => {
         definePackage({
           name: "host-workflow",
           version: "1.0.0",
-          requires: { api: 2 },
+          requires: { api: 3 },
           setup(prism) {
             prism.commands.register({
               name: "build",

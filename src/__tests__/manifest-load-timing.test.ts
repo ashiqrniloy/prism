@@ -32,7 +32,7 @@ describe("manifest load timing", () => {
       );
       await writeFile(
         join(dir, "index.js"),
-        `export default { name: ${JSON.stringify(name)}, version: "1.0.0", requires: { api: 2 }, setup() {} };\n`,
+        `export default { name: ${JSON.stringify(name)}, version: "1.0.0", requires: { api: 3 }, setup() {} };\n`,
       );
     }
     const packages = [];

@@ -52,7 +52,7 @@ async function run(config: ObservabilityConfig, options: Options = {}) {
       definePackage<any>({
         name: "@test/telemetry-host",
         version: "0.0.0",
-        requires: { api: 2 },
+        requires: { api: 3 },
         capabilities: ["models", "sessions"],
         setup(prism) {
           prism.providers.register({

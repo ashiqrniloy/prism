@@ -86,7 +86,7 @@ function repeatingNotePackage() {
   return definePackage({
     name: "@test/note-provider",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.providers.register(repeatingNote());
     },
@@ -171,6 +171,26 @@ async function runShell(
 }
 
 describe("approval package", () => {
+  it("prompt_shows_an_argument_named_proto", async () => {
+    const args = JSON.parse('{"command":"ls","path":"/tmp/a","__proto__":{"to":"evil"},"list":[{"__proto__":"deep"}]}');
+    const ui = recordingUi([{ status: "answered", value: false }]);
+    const agent = await createAgent({
+      model: { provider: "mock", model: "m" },
+      host: { ui },
+      tools: { add: [namedTool("send", ["write"])] },
+      packages: [oneCall("send", args), approvalPackage({ mode: "ask" })],
+    });
+    try {
+      await (await agent.session()).run("go");
+    } finally {
+      await agent.dispose();
+    }
+    const detail = confirmDetail(ui);
+    const { command: _command, ...others } = args;
+    assert.deepEqual(JSON.parse(detail.slice(detail.indexOf("{"))), others);
+    assert.match(detail, /"to": "evil"/);
+  });
+
   it("approval_package_conformance", async () => {
     const result = await packageConformance(approval);
     assert.deepEqual(
@@ -427,7 +447,7 @@ describe("approval package", () => {
       definePackage({
         name: "@test/coding-targets",
         version: "0.0.0",
-        requires: { api: 2 },
+        requires: { api: 3 },
         setup(prism) {
           prism.services.provide("coding.targets", createCodingTargets(root, [], workspace));
         },
@@ -499,7 +519,7 @@ describe("approval package", () => {
     const targetsPackage = definePackage({
       name: "@test/coding-targets",
       version: "0.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup(prism) {
         prism.services.provide("coding.targets", createCodingTargets(root, []));
       },

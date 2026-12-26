@@ -80,7 +80,7 @@ describe("serveMcp ownership and metadata", () => {
     const observer = definePackage({
       name: "ownership-observer",
       version: "1.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup(prism) {
         prism.hooks.on("turn.before", (_input, ctx) => {
           observedOwnership.push(ctx.session?.ownership);
@@ -147,7 +147,7 @@ describe("serveMcp ownership and metadata", () => {
     const inspector = definePackage({
       name: "stateless-inspector",
       version: "1.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup(prism) {
         prism.hooks.on("turn.before", (_input, ctx) => {
           if (!seenSessionIds.includes(ctx.sessionId)) seenSessionIds.push(ctx.sessionId);
@@ -413,7 +413,7 @@ describe("serveMcp ownership and metadata", () => {
     const commands = definePackage({
       name: "scope-commands",
       version: "1.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup(prism) {
         prism.commands.register({
           name: "status",
@@ -585,7 +585,7 @@ describe("serveMcp ownership and metadata", () => {
     const commands = definePackage({
       name: "persisted-commands",
       version: "1.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup(prism) {
         prism.commands.register({
           name: "ping",

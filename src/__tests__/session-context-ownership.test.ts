@@ -36,7 +36,7 @@ async function harness(ownership?: OwnershipScope, spawnChild = false) {
       definePackage({
         name: "scope-probe",
         version: "1.0.0",
-        requires: { api: 2 },
+        requires: { api: 3 },
         capabilities: ["sessions"],
         setup(prism) {
           prism.hooks.on("session.opened", (event, context) => {

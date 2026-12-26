@@ -38,7 +38,7 @@ import { WORKFLOW_TARGETS_SERVICE, type WorkflowTargets } from "@arnilo/prism-ex
 const targets = definePackage({
   name: "my-targets",
   version: "1.0.0",
-  requires: { api: 2, packages: { "@arnilo/prism-extensions/workflows": "*" } },
+  requires: { api: 3, packages: { "@arnilo/prism-extensions/workflows": "*" } },
   setup(prism) {
     const registry = prism.services.require<WorkflowTargets>(WORKFLOW_TARGETS_SERVICE);
     registry.registerWorkflow("triage", triage, { ownership: { tenantId: "ops" } });

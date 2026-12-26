@@ -153,7 +153,7 @@ describe("the PDF document reader", () => {
       const probe = definePackage({
         name: "pdf-probe",
         version: "1.0.0",
-        requires: { api: 2 },
+        requires: { api: 3 },
         setup: (prism) => void prism.hooks.on("tool.completed", (event) => void results.push(event.result as ToolResult)),
       });
       const provider = mockProvider(

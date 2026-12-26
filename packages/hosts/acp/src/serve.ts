@@ -372,7 +372,7 @@ export function serveAcp(prism: Agent, options: ServeAcpOptions): ServeAcpHandle
 function stdioStream(): Stream {
   return ndJsonStream(
     Writable.toWeb(process.stdout) as WritableStream<Uint8Array>,
-    Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>,
+    Readable.toWeb(process.stdin) as unknown as ReadableStream<Uint8Array>,
   );
 }
 

@@ -376,7 +376,7 @@ function relayUntilEnd(
       else signal.addEventListener("abort", stop, { once: true });
     },
     async pull(controller) {
-      let next: ReadableStreamReadResult<Uint8Array>;
+      let next: Awaited<ReturnType<typeof reader.read>>;
       try {
         next = await reader.read();
       } catch (error) {

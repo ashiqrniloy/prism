@@ -25,6 +25,7 @@ import {
   sqliteDialect,
   sqlParams,
 } from "@arnilo/prism-extensions/store-codecs";
+import { sqliteBinds } from "./binds.js";
 import { SQLITE_TABLES, sqliteRows } from "./store-context.js";
 
 const { encodeEntryCursor } = sqliteRows;
@@ -87,7 +88,7 @@ export function listSqliteSessions(
   query.signal?.throwIfAborted();
   const page = sessionListQuery(sqliteDialect, SQLITE_TABLES, query, limits);
   const limit = page.limit;
-  const rows = db.prepare(page.sql).all(...page.params) as {
+  const rows = db.prepare(page.sql).all(...sqliteBinds(page.params)) as {
     session_id: string;
     created_at: string;
     updated_at: string;
@@ -165,7 +166,7 @@ export function searchSqliteSessions(
      FROM prism_sessions s${q.query ? "\n     JOIN best m ON m.session_id = s.id\n     JOIN prism_session_entries me ON me.id = m.entry_id" : ""}
      ${sessionSearchTail(params, SQLITE_TABLES, q)}`,
     )
-    .all(...params.values) as Array<{
+    .all(...sqliteBinds(params.values)) as Array<{
     session_id: string;
     updated_at: string;
     metadata: string | null;

@@ -68,10 +68,10 @@ export async function demo() {
               grantRevision: "demo-1",
             }
           : false,
-      fetch: async (_url, init) => {
+      fetch: (async (_url, init) => {
         sent.push(JSON.parse(String(init?.body)));
         return Response.json({ ok: true, result: { message_id: sent.length } });
-      },
+      }) as typeof fetch,
     });
     const routes = [
       { name: "client", ui: remoteHostUi() },
@@ -186,7 +186,7 @@ export async function demo() {
         definePackage({
           name: "@example/headless",
           version: "1.0.0",
-          requires: { api: 2 },
+          requires: { api: 3 },
           capabilities: ["session-state"],
           setup(prism) {
             prism.commands.register(workflowCommand(prism, "report", flow, { args: { type: "object", properties: {} } }));

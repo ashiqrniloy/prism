@@ -42,7 +42,7 @@ export async function demo(): Promise<Record<string, unknown>> {
 
   const acmeProvider = createAcmeProvider({
     apiKey: async () => "acme-test-key-demo",
-    fetch: replayFetch(recording),
+    fetch: replayFetch(recording) as typeof fetch,
   });
 
   const agent = await createAgent({

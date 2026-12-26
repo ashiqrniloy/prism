@@ -442,7 +442,7 @@ describe("procedural memory (plan 220 Task 2)", () => {
     const shell = definePackage({
       name: "@acme/shell",
       version: "1.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup(prism) {
         prism.tools.register({
           name: "bash",

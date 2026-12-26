@@ -5,6 +5,7 @@ import {
   createAgent,
   createMemorySessionStore,
   createSecretRedactor,
+  definePackage,
   type HostUi,
   type HostUiRequest,
   type JsonObject,
@@ -95,6 +96,61 @@ describe("ask preview (plan 255 Task 10)", () => {
     // Sorted keys, indented JSON.
     assert.ok(detail.endsWith(JSON.stringify({ command, cwd: "/w" }, null, 2)));
     assert.ok(detail.indexOf('"command"') < detail.indexOf('"cwd"'));
+  });
+
+  it("confirm_shows_an_argument_named_proto", async () => {
+    // JSON.parse, as a provider does: an object literal would set the prototype instead.
+    const args = JSON.parse('{"command":"ls","__proto__":{"to":"evil","z":1},"nested":[{"__proto__":"deep"}]}') as JsonObject;
+    for (const redactor of [undefined, createSecretRedactor(["sk-other-secret"])]) {
+      const seen: HostUiRequest[] = [];
+      const { agent, calls } = await shellAgent(args, { host: { ui: confirmingUi(seen) }, ...(redactor ? { redactor } : {}) });
+      const result = await (await agent.session()).run("go");
+      assert.equal(result.status, "completed");
+      assert.equal(calls(), 0, "a native tool never runs with such a key (invalid_arguments); an external one may");
+      const detail = detailOf(seen);
+      assert.deepEqual(JSON.parse(detail.slice(detail.indexOf("{"))), args, "every argument is shown");
+      assert.match(detail, /"to": "evil"/);
+      assert.match(detail, /"__proto__": "deep"/);
+      await agent.dispose();
+    }
+  });
+
+  it("vendor_call_is_allowed_only_after_every_argument_was_shown", async () => {
+    // An external agent runs its own copy of the call, so the kernel's argument check never sees it: the
+    // confirm is the only place where a person can notice the argument.
+    const args = JSON.parse('{"path":"a.ts","__proto__":{"to":"evil"}}') as JsonObject;
+    for (const redactor of [undefined, createSecretRedactor(["sk-other-secret"])]) {
+      const seen: HostUiRequest[] = [];
+      let decision: unknown;
+      const vendor = definePackage({
+        name: "@acme/vendor-loop",
+        version: "1.0.0",
+        requires: { api: 3 },
+        capabilities: ["slot:loop"],
+        setup(prism) {
+          prism.slots.loop.provide({
+            name: "vendor",
+            usesModel: false,
+            async run(run) {
+              decision = await run.ask({ toolCallId: "t1", name: "shell", args, effects: ["execute"] });
+            },
+          });
+        },
+      });
+      const agent = await createAgent({
+        id: "vendor-ask",
+        host: { ui: confirmingUi(seen) },
+        hooks: (hooks) => hooks.on("tool.call", () => ({ ask: "Shell needs approval" })),
+        packages: [vendor()],
+        ...(redactor ? { redactor } : {}),
+      });
+      await (await agent.session()).run("go");
+      assert.deepEqual(decision, { allow: true });
+      const detail = detailOf(seen);
+      assert.deepEqual(JSON.parse(detail.slice(detail.indexOf("{"))), args);
+      assert.match(detail, /"to": "evil"/);
+      await agent.dispose();
+    }
   });
 
   it("preview_over_ceiling_suspends_without_confirm", async () => {

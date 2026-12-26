@@ -57,7 +57,7 @@ async function runWithTool(packs: Parameters<typeof guardrailPacks>[0], tool: To
   const providerPkg = definePackage({
     name: "@test/bounds-provider",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.providers.register(provider);
     },
@@ -186,6 +186,16 @@ describe("guardrail scan bounds (plan 244 Task 5)", () => {
     );
     assert.equal(stored.includes(EMAIL), false, "a subtree past the walk depth is withheld");
     assert.ok(stored.includes("[redacted:email-tool_result:unscanned"));
+  });
+
+  it("tool_result_redact_keeps_a_field_named_proto", async () => {
+    const value = JSON.parse(`{"note":"${EMAIL}","__proto__":{"owner":"${EMAIL}","kept":"yes"}}`);
+    const { stored } = await runWithTool(
+      { packs: [{ id: "pii", options: { detectors: ["email"], stages: ["tool_result"] } }] },
+      { name: "odd", parameters: { type: "object" }, execute: (_args, ctx) => ({ toolCallId: ctx.toolCallId, name: "odd", value }) },
+    );
+    assert.equal(stored.includes(EMAIL), false);
+    assert.ok(stored.includes('"__proto__":{"owner":"[redacted:email-tool_result]","kept":"yes"}'), "the field stays, redacted");
   });
 
   it("tool_call_rules_scan_keys_and_all_strings", () => {

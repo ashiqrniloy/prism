@@ -117,7 +117,7 @@ describe("background indexing", () => {
     const lateWeb = definePackage({
       name: "@acme/late-web",
       version: "0.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       async setup(prism) {
         await new Promise((resolve) => setTimeout(resolve, 60));
         prism.services.provide("web.fetch", {
@@ -232,7 +232,7 @@ describe("background indexing", () => {
     const slowHost = definePackage({
       name: "@acme/rag-status",
       version: "0.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       async setup(prism) {
         prism.services.provide("rag.status", {
           ...rows,
@@ -377,7 +377,7 @@ describe("background indexing", () => {
     const statusHost = definePackage({
       name: "@acme/rag-status",
       version: "0.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup: (prism) => prism.services.provide("rag.status", rows),
     })();
     const { agent, status, transcript } = await setup({
@@ -411,7 +411,7 @@ describe("background indexing", () => {
     const statusHost = definePackage({
       name: "@acme/rag-status",
       version: "0.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup: (prism) => prism.services.provide("rag.status", rows),
     })();
     const { agent } = await setup({

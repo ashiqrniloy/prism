@@ -10,14 +10,14 @@ const jsonSchemaValidator = {
 import { createBraveSearch, createFirecrawlExtractor, createFirecrawlFetch, createWebTools } from "@arnilo/prism-tools/web";
 
 const reply = (value: unknown) => new Response(JSON.stringify(value), { headers: { "content-type": "application/json" } });
-const fakeFetch: typeof fetch = async (input) => {
+const fakeFetch = (async (input) => {
   const path = new URL(String(input)).pathname;
   if (path.includes("web/search"))
     return reply({ web: { results: [{ title: "Prism", url: "https://example.com/prism", description: "SDK overview" }] } });
   if (path.endsWith("/scrape"))
     return reply({ success: true, data: { markdown: "# Prism", metadata: { sourceURL: "https://example.com/prism" } } });
   return reply({ success: true, data: { title: "Prism" } });
-};
+}) as typeof fetch;
 const common = { credentials: async () => "fake-example-key", fetch: fakeFetch };
 const search = createBraveSearch(common);
 const fetchDocument = createFirecrawlFetch(common);

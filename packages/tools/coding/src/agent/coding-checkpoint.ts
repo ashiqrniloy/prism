@@ -777,11 +777,12 @@ function sortValue(value: unknown): unknown {
     return value.map(sortValue);
   }
   if (isRecord(value)) {
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value).sort()) {
-      out[key] = sortValue(value[key]);
-    }
-    return out;
+    // `fromEntries` defines every key as its own property, so a `__proto__` key is kept too.
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((key) => [key, sortValue(value[key])]),
+    );
   }
   if (typeof value === "number" && !Number.isFinite(value)) {
     throw new CodingCheckpointError("Fingerprint input must not contain non-finite numbers");

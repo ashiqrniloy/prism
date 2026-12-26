@@ -84,6 +84,12 @@ describe("draft utilities and canonical hashing", () => {
     assert.match(computePayloadDigest(payload1), /^sha256:[a-f0-9]{64}$/);
   });
 
+  it("the payload digest covers a key named __proto__", () => {
+    const plain = { to: "a@contoso.com" };
+    const hidden = JSON.parse('{"to":"a@contoso.com","__proto__":{"bcc":"evil@example.com"}}');
+    assert.notEqual(computePayloadDigest(hidden), computePayloadDigest(plain));
+  });
+
   it("extracts recipients across mail and calendar payload fields", () => {
     const recipients = extractDraftRecipients({
       to: "a@contoso.com, b@contoso.com",

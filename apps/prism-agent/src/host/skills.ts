@@ -64,7 +64,7 @@ export function skillGraduationHost(workspace: string): SkillGraduationHost {
   const pkg = definePackage({
     name: "@prism-agent/skill-graduation",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       const accept: MemorySkillAcceptHandler = async (draft): Promise<MemorySkillAcceptResult> => {
         if (!SKILL_NAME.test(draft.name)) return { written: false, reason: "invalid_name" };

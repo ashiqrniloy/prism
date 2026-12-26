@@ -301,5 +301,6 @@ describe("fingerprintJson", () => {
   it("is order-independent for object keys", () => {
     assert.equal(fingerprintJson({ a: 1, b: 2 }), fingerprintJson({ b: 2, a: 1 }));
     assert.notEqual(fingerprintJson({ a: 1 }), fingerprintJson({ a: 2 }));
+    assert.notEqual(fingerprintJson(JSON.parse('{"a":1,"__proto__":{"b":2}}')), fingerprintJson({ a: 1 }));
   });
 });

@@ -17,7 +17,7 @@ import { providerPackage } from "../provider-kit/index.js";
 const MODEL = { provider: "mock", model: "demo" } as const;
 type Loose = PackageDefinitionInput<any>;
 const pkg = (name: string, setup: Loose["setup"] = () => {}, extra: Partial<Loose> = {}) =>
-  definePackage<any>({ name, version: "1.0.0", requires: { api: 2 }, setup, ...extra });
+  definePackage<any>({ name, version: "1.0.0", requires: { api: 3 }, setup, ...extra });
 
 const provider: ModelProvider = {
   id: "mock",
@@ -74,7 +74,7 @@ describe("disable.packages", () => {
 
   it("service_from_disabled_package_is_missing", async () => {
     const { definition } = victim();
-    const consumer = pkg("consumer-pkg", () => {}, { requires: { api: 2, services: ["victim-service"] } });
+    const consumer = pkg("consumer-pkg", () => {}, { requires: { api: 3, services: ["victim-service"] } });
     await loadError(
       createAgent({ model: MODEL, packages: [mock, definition, consumer], disable: { packages: ["victim-pkg"] } }),
       "missing_service",
@@ -102,7 +102,7 @@ describe("disable.packages", () => {
 
   it("requiring_a_disabled_package_fails_closed", async () => {
     const { definition } = victim();
-    const dependent = pkg("dependent-pkg", () => {}, { requires: { api: 2, packages: { "victim-pkg": "^1.0.0" } } });
+    const dependent = pkg("dependent-pkg", () => {}, { requires: { api: 3, packages: { "victim-pkg": "^1.0.0" } } });
     await loadError(
       createAgent({ model: MODEL, packages: [mock, definition, dependent], disable: { packages: ["victim-pkg"] } }),
       "missing_package",

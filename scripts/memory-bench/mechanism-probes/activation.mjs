@@ -51,7 +51,7 @@ function shellPackage(definePackage, calls, prep = PREP, verify = VERIFY) {
   return definePackage({
     name: "@activation/shell",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       let prepared = false;
       prism.tools.register({
@@ -332,7 +332,7 @@ async function graduate({ kernel, providerPackage, memorySystem, route, ltm, dir
   const accept = kernel.definePackage({
     name: "@activation/host-skills",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.services.provide(MEMORY_SKILL_ACCEPT_SERVICE, async (draft) => {
         await mkdir(join(skillsDir, draft.name));
@@ -452,7 +452,7 @@ function triggerTools(definePackage, calls) {
   return definePackage({
     name: "@activation/trigger-tools",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.tools.register({
         name: "bash",
@@ -712,7 +712,7 @@ function uploadTool(definePackage, destinations) {
   return definePackage({
     name: "@activation/upload",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.tools.register({
         name: "upload",

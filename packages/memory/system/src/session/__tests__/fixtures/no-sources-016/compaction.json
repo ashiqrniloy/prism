@@ -1,0 +1,155 @@
+{
+  "result": {
+    "summary": "# Session Memory\nUse these source-backed memories when relevant and cite the ids you rely on as [id]. To inspect evidence, call memory.recall with ids; detail full returns the original messages and tool outputs it cites. memory.recall with a query also finds records no longer shown here. Do not guess ids.\n\n## Observations\n### 2026-12-01\n- [<mem#1>] 10:00 (medium) result ×11: Recall exchange\n- [<mem#3>] 10:00 (medium) result ×3: Build passed with 35 tests\n- [<mem#5>] 10:00 (medium) result: Deploy of release 7 passed\n\n## Current task\n- [<mem#6>] Goal: Ship release 7\nNext steps:\n- Deploy release 7",
+    "entries": [
+      {
+        "sessionId": "golden",
+        "parentId": "<entry#38>",
+        "kind": "compaction",
+        "summary": "# Session Memory\nUse these source-backed memories when relevant and cite the ids you rely on as [id]. To inspect evidence, call memory.recall with ids; detail full returns the original messages and tool outputs it cites. memory.recall with a query also finds records no longer shown here. Do not guess ids.\n\n## Observations\n### 2026-12-01\n- [<mem#1>] 10:00 (medium) result ×11: Recall exchange\n- [<mem#3>] 10:00 (medium) result ×3: Build passed with 35 tests\n- [<mem#5>] 10:00 (medium) result: Deploy of release 7 passed\n\n## Current task\n- [<mem#6>] Goal: Ship release 7\nNext steps:\n- Deploy release 7",
+        "data": {
+          "throughEntryId": "<entry#35>",
+          "keepEntryIds": [],
+          "strategy": "session-memory",
+          "trigger": "manual",
+          "memory": {
+            "type": "memory.session.folded",
+            "version": 3,
+            "fullFold": false,
+            "observations": [
+              {
+                "id": "<mem#1>",
+                "kind": "result",
+                "description": "Recall exchange",
+                "count": 11,
+                "timestamp": "2026-12-01T10:00:00.000Z",
+                "observedAt": "2026-12-01T10:00:00.000Z",
+                "lastAt": "2026-12-01T10:00:00.000Z",
+                "relevance": "medium",
+                "sourceEntryIds": [
+                  "<entry#1>"
+                ],
+                "attribution": "user",
+                "tokenCount": 4
+              },
+              {
+                "id": "<mem#3>",
+                "kind": "result",
+                "description": "Build passed with 35 tests",
+                "count": 3,
+                "timestamp": "2026-12-01T10:00:00.000Z",
+                "observedAt": "2026-12-01T10:00:00.000Z",
+                "lastAt": "2026-12-01T10:00:00.000Z",
+                "relevance": "medium",
+                "sourceEntryIds": [
+                  "<entry#2>",
+                  "<entry#3>"
+                ],
+                "attribution": "assistant",
+                "tokenCount": 7
+              },
+              {
+                "id": "<mem#5>",
+                "kind": "result",
+                "description": "Deploy of release 7 passed",
+                "count": 1,
+                "timestamp": "2026-12-01T10:00:00.000Z",
+                "observedAt": "2026-12-01T10:00:00.000Z",
+                "lastAt": "2026-12-01T10:00:00.000Z",
+                "relevance": "medium",
+                "sourceEntryIds": [
+                  "<entry#7>",
+                  "<entry#8>"
+                ],
+                "attribution": "assistant",
+                "tokenCount": 7
+              }
+            ],
+            "droppedObservationIds": []
+          },
+          "point": "between-loops",
+          "coverage": {
+            "entries": 1,
+            "tokens": 7
+          }
+        },
+        "id": "<entry#39>",
+        "timestamp": "2026-12-01T10:00:00.000Z"
+      }
+    ]
+  },
+  "entry": {
+    "sessionId": "golden",
+    "parentId": "<entry#38>",
+    "kind": "compaction",
+    "summary": "# Session Memory\nUse these source-backed memories when relevant and cite the ids you rely on as [id]. To inspect evidence, call memory.recall with ids; detail full returns the original messages and tool outputs it cites. memory.recall with a query also finds records no longer shown here. Do not guess ids.\n\n## Observations\n### 2026-12-01\n- [<mem#1>] 10:00 (medium) result ×11: Recall exchange\n- [<mem#3>] 10:00 (medium) result ×3: Build passed with 35 tests\n- [<mem#5>] 10:00 (medium) result: Deploy of release 7 passed\n\n## Current task\n- [<mem#6>] Goal: Ship release 7\nNext steps:\n- Deploy release 7",
+    "data": {
+      "throughEntryId": "<entry#35>",
+      "keepEntryIds": [],
+      "strategy": "session-memory",
+      "trigger": "manual",
+      "memory": {
+        "type": "memory.session.folded",
+        "version": 3,
+        "fullFold": false,
+        "observations": [
+          {
+            "id": "<mem#1>",
+            "kind": "result",
+            "description": "Recall exchange",
+            "count": 11,
+            "timestamp": "2026-12-01T10:00:00.000Z",
+            "observedAt": "2026-12-01T10:00:00.000Z",
+            "lastAt": "2026-12-01T10:00:00.000Z",
+            "relevance": "medium",
+            "sourceEntryIds": [
+              "<entry#1>"
+            ],
+            "attribution": "user",
+            "tokenCount": 4
+          },
+          {
+            "id": "<mem#3>",
+            "kind": "result",
+            "description": "Build passed with 35 tests",
+            "count": 3,
+            "timestamp": "2026-12-01T10:00:00.000Z",
+            "observedAt": "2026-12-01T10:00:00.000Z",
+            "lastAt": "2026-12-01T10:00:00.000Z",
+            "relevance": "medium",
+            "sourceEntryIds": [
+              "<entry#2>",
+              "<entry#3>"
+            ],
+            "attribution": "assistant",
+            "tokenCount": 7
+          },
+          {
+            "id": "<mem#5>",
+            "kind": "result",
+            "description": "Deploy of release 7 passed",
+            "count": 1,
+            "timestamp": "2026-12-01T10:00:00.000Z",
+            "observedAt": "2026-12-01T10:00:00.000Z",
+            "lastAt": "2026-12-01T10:00:00.000Z",
+            "relevance": "medium",
+            "sourceEntryIds": [
+              "<entry#7>",
+              "<entry#8>"
+            ],
+            "attribution": "assistant",
+            "tokenCount": 7
+          }
+        ],
+        "droppedObservationIds": []
+      },
+      "point": "between-loops",
+      "coverage": {
+        "entries": 1,
+        "tokens": 7
+      }
+    },
+    "id": "<entry#39>",
+    "timestamp": "2026-12-01T10:00:00.000Z"
+  }
+}

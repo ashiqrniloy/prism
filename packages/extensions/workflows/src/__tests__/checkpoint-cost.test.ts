@@ -128,6 +128,10 @@ function normalizeTimestamps(value: WorkflowCheckpointValue): WorkflowCheckpoint
   };
 }
 
+it("stable_stringify_keeps_a_key_named_proto", () => {
+  assert.equal(stableStringify(JSON.parse('{"b":1,"__proto__":{"z":1,"a":2}}')), '{"__proto__":{"a":2,"z":1},"b":1}');
+});
+
 describe("workflow checkpoint cost (plan 260 Task 6)", () => {
   it("checkpoint_bytes_serialized_grow_linearly", async () => {
     const payloadBytes = 16 * 1024;

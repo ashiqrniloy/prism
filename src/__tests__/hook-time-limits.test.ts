@@ -71,7 +71,7 @@ async function open(
     model: { provider: "mock", model: "demo" },
     packages: [
       providerPackage("test-provider", [twoTurnProvider({ id: "call-1", name: "echo" })]),
-      definePackage<any>({ name: "@acme/policy", version: "1.0.0", requires: { api: 2 }, setup }),
+      definePackage<any>({ name: "@acme/policy", version: "1.0.0", requires: { api: 3 }, setup }),
     ],
     tools: { add: [options.tool ?? echo] },
     ...(options.loop ? { slots: { loop: options.loop } } : {}),
@@ -597,7 +597,7 @@ describe("the hooks of a package's own model call", () => {
       model: { provider: "mock", model: "demo" },
       packages: [
         providerPackage("test-provider", [provider]),
-        definePackage<any>({ name: "@acme/judge", version: "1.0.0", requires: { api: 2 }, capabilities: ["models"], setup }),
+        definePackage<any>({ name: "@acme/judge", version: "1.0.0", requires: { api: 3 }, capabilities: ["models"], setup }),
       ],
       tools: {
         add: [

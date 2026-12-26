@@ -122,7 +122,7 @@ describe.skipIf(!postgresUrl)("postgres policy ledger (plan 272 Task 4)", () => 
         definePackage({
           name: "@prism-test/ledger-spy",
           version: "0.0.0",
-          requires: { api: 2 },
+          requires: { api: 3 },
           setup(prism) {
             seen = prism.services.consume("governance.ledger");
           },

@@ -34,7 +34,7 @@
     },
     "packages/extensions": {
       "name": "@arnilo/prism-extensions",
-      "version": "0.15.0",
+      "version": "0.16.0",
       "devDependencies": {
         "@arnilo/prism-ai": "workspace:*",
         "@arnilo/prism-hosts": "workspace:*",
@@ -57,7 +57,7 @@
         "typescript": "^7.0.2",
       },
       "peerDependencies": {
-        "@arnilo/prism": "^0.15.0",
+        "@arnilo/prism": "^0.16.0",
         "@aws-sdk/client-secrets-manager": "^3.714.0",
         "@cedar-policy/cedar-wasm": "^4.16.0",
         "@modelcontextprotocol/client": "^2.3.0",
@@ -90,13 +90,13 @@
     },
     "packages/hosts": {
       "name": "@arnilo/prism-hosts",
-      "version": "0.15.0",
+      "version": "0.16.1",
       "bin": {
         "prism-devtools": "./devtools/bin/prism-devtools.ts",
         "prism-host-builder": "./host-builder/bin/prism-host-builder.ts",
       },
       "dependencies": {
-        "@arnilo/prism-extensions": "^0.15.0",
+        "@arnilo/prism-extensions": "^0.16.0",
         "postal-mime": "4.3.0",
       },
       "devDependencies": {
@@ -116,7 +116,7 @@
       "peerDependencies": {
         "@ag-ui/core": "1.0.4",
         "@agentclientprotocol/sdk": "1.4.0",
-        "@arnilo/prism": "^0.15.0",
+        "@arnilo/prism": "^0.16.0",
         "@modelcontextprotocol/server": "^2.3.0",
         "zod": "^4.6.6",
       },
@@ -129,9 +129,9 @@
     },
     "packages/knowledge": {
       "name": "@arnilo/prism-knowledge",
-      "version": "0.15.0-experimental.0",
+      "version": "0.16.0-experimental.0",
       "dependencies": {
-        "@arnilo/prism-memory-system": "^0.15.0",
+        "@arnilo/prism-memory-system": "^0.16.0",
       },
       "devDependencies": {
         "@arnilo/prism-extensions": "workspace:*",
@@ -142,8 +142,8 @@
         "typescript": "^7.0.2",
       },
       "peerDependencies": {
-        "@arnilo/prism": "^0.15.0",
-        "@arnilo/prism-tools": "^0.15.0",
+        "@arnilo/prism": "^0.16.0",
+        "@arnilo/prism-tools": "^0.16.0",
         "pg": "^8.23.0",
       },
       "optionalPeers": [
@@ -153,7 +153,7 @@
     },
     "packages/memory": {
       "name": "@arnilo/prism-memory-system",
-      "version": "0.15.0",
+      "version": "0.16.1",
       "devDependencies": {
         "@arnilo/prism-extensions": "workspace:*",
         "@arnilo/prism-knowledge": "workspace:*",
@@ -163,7 +163,7 @@
         "typescript": "^7.0.2",
       },
       "peerDependencies": {
-        "@arnilo/prism": "^0.15.0",
+        "@arnilo/prism": "^0.16.0",
         "pg": "^8.23.0",
       },
       "optionalPeers": [
@@ -172,18 +172,18 @@
     },
     "packages/providers": {
       "name": "@arnilo/prism-ai",
-      "version": "0.15.0",
+      "version": "0.16.0",
       "devDependencies": {
         "@types/node": "^22.20.0",
         "typescript": "^7.0.2",
       },
       "peerDependencies": {
-        "@arnilo/prism": "^0.15.0",
+        "@arnilo/prism": "^0.16.0",
       },
     },
     "packages/tools": {
       "name": "@arnilo/prism-tools",
-      "version": "0.15.0",
+      "version": "0.16.0",
       "dependencies": {
         "@mozilla/readability": "0.6.0",
         "diff": "^9.0.0",
@@ -209,8 +209,8 @@
         "typescript": "^7.0.2",
       },
       "peerDependencies": {
-        "@arnilo/prism": "^0.15.0",
-        "@arnilo/prism-extensions": "^0.15.0",
+        "@arnilo/prism": "^0.16.0",
+        "@arnilo/prism-extensions": "^0.16.0",
         "@firecrawl/anydoc": "0.2.4",
         "@office-open/docx": "0.14.5",
         "@office-open/pptx": "0.14.5",
@@ -459,7 +459,7 @@
 
     "domhandler": ["domhandler@6.0.1", "", { "dependencies": { "domelementtype": "^3.0.0" } }, "sha512-gYzvtM72ZtxQO0T048kd6HWSbbGCNOUwcnfQ01cqIJ4X2IYKFFHZ5mKvrQETcFXxsRObZulDaKmy//R7TPtsBg=="],
 
-    "domutils": ["domutils@4.0.2", "", { "dependencies": { "dom-serializer": "^3.0.0", "domelementtype": "^3.0.0", "domhandler": "^6.0.0" } }, "sha512-qI4JLRKnSzqFqr7hAlS5xQDusBCjKSEG4t4+7aNrIQMHBcsC2TGEhuyABJdYkgSewL57PNLYEiibY2iPKhKpaA=="],
+    "domutils": ["domutils@4.1.0", "", { "dependencies": { "dom-serializer": "^3.0.0", "domelementtype": "^3.0.0", "domhandler": "^6.0.0" } }, "sha512-2j2Mg7u7z5tx9Ib2er82239ScSssxVTk5xcRpjXUoohgWuroi7azJ7w7DmBaFlEUmKRX1OGHFei2aym+EO5l6g=="],
 
     "duck": ["duck@0.1.12", "", { "dependencies": { "underscore": "^1.13.1" } }, ""],
 

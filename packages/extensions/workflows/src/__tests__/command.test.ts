@@ -31,7 +31,7 @@ function build(register: (prism: PackageAPI) => void) {
     name: "test-host-workflows",
     version: "1.0.0",
     capabilities: ["session-state"],
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup: register,
   });
   return createAgent({
@@ -190,7 +190,7 @@ function storeAgent(path: string, register: (prism: PackageAPI) => void): Promis
       mockProvider([[providerTextDelta("ok"), providerDone()]]),
       sqliteStore({ path }),
       workflows,
-      definePackage({ name: "test-host-durable", version: "1.0.0", requires: { api: 2 }, setup: register }),
+      definePackage({ name: "test-host-durable", version: "1.0.0", requires: { api: 3 }, setup: register }),
     ],
   });
 }

@@ -241,7 +241,7 @@ describe("System One retry ownership (plan 257 Task 3)", () => {
     const caller = definePackage<any>({
       name: "@acme/caller",
       version: "1.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       capabilities: ["models"],
       setup: ({ models }: any) => {
         client = models.client();

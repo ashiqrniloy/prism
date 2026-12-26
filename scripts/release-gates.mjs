@@ -478,6 +478,7 @@ export function runGates({
   skipTarball = false,
   packageName,
   kernelBudget,
+  bundleBudgets,
 }) {
   // 1. Version-range drift (lockstep exact-graph, or independent range satisfaction).
   const errors = [];
@@ -564,7 +565,7 @@ export function runGates({
         assertTarballAllowDeny(pkg.manifest.name, packed.files);
         const bundle = activeBundles(release.root).find((bundle) => bundle.name === pkg.manifest.name);
         if (bundle) {
-          const budget = loadBudgets()[bundle.name.replace("@arnilo/prism-", "")];
+          const budget = (bundleBudgets ?? loadBudgets())[bundle.name.replace("@arnilo/prism-", "")];
           if (!budget) throw new Error(`${bundle.name}: missing packed/unpacked budget`);
           for (const field of ["packedBytes", "unpackedBytes"]) {
             if (packed[field] > budget[field].baseline * (1 + budget[field].tolerance)) {

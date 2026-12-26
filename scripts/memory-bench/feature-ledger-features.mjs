@@ -1762,6 +1762,40 @@ export const FEATURES = [
       "Plan 218 Task 1 landed the mechanism; gate M-2, which was to measure WM with the scope, was dropped with working memory (plan 218.4).",
   },
   {
+    id: "om.linked-sources",
+    group: "om",
+    name: "Linked sessions, recorded host events and host-run recall (plan 260.2): `memory:session:link|observe|record|recall`",
+    owner: OM,
+    config: [
+      "om:sources",
+      "om:sources.maxLinks",
+      "om:sources.maxEntriesPerPass",
+      "om:sources.maxBytesPerPass",
+      "om:sources.labelBytes",
+      "om:sources.eventTextBytes",
+      "om:sources.maxPendingEvents",
+    ],
+    commands: ["memory:session:link", "memory:session:observe", "memory:session:record", "memory:session:recall"],
+    defaultText: "nothing linked, nothing recorded: no model call and no write; the bounds apply once a host links or records",
+    cost: {
+      modelCalls: "one STM pass per batch of linked entries or events",
+      writes: "1 ledger record per batch",
+      tokens: "at most sources.maxBytesPerPass of linked text per pass",
+    },
+    roles: ["accuracy", "safety"],
+    evidence: [],
+    tests: [
+      t("packages/memory/system/src/session/__tests__/linked-sessions.test.ts", "unlinked_session_never_read"),
+      t(
+        "packages/memory/system/src/session/__tests__/linked-sessions.test.ts",
+        "a_note_resting_on_a_refused_linked_entry_or_event_is_flagged",
+      ),
+      t("packages/memory/system/src/session/__tests__/recorded-events.test.ts", "record_text_redacted"),
+    ],
+    status: "unmeasured",
+    statusBasis: "Host-driven and unit-tested; no benchmark links a session or records an event.",
+  },
+  {
     id: "om.pinned-context",
     group: "om",
     name: "OM pinned context mode (context.build renders only the pinned ledger)",
@@ -2324,6 +2358,8 @@ export const POST_210_CANDIDATES = Object.freeze({
   "om.episode-scope": "stm.scope-blind",
   // Plan 221 Task 2: unit-tested in `sleep/__tests__/sleep.test.ts`; plan 221 Task 6 adds the `sleep` probe group.
   "om.sleep": null,
+  // Plan 260.2: unit-tested in `session/__tests__/{linked-sessions,recorded-events,host-recall}.test.ts`; no bench arm links a session.
+  "om.linked-sources": null,
   // Plan 219.1 Task 5: unit-tested in `ltm/retrieval/__tests__/cues.test.ts`; gate M-T's RT-time and RT-context arms measure it.
   "retrieval.query-cues": null,
   // Plan 219.1 Task 6: unit-tested in `ltm/retrieval/__tests__/association.test.ts`; gate M-T's RT-association arm measures it.

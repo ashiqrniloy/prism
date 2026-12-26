@@ -305,6 +305,8 @@ export interface RunRehearsalOptions extends MemoryWorkerLimitOptions {
    * earlier session's note with its signature toward {@link REHEARSAL_TRIGGER_MIN_FAILURES}, and the write cites them.
    */
   readonly failures?: ReadonlyMap<string, RehearsalFailureEvidence>;
+  /** Entries off this branch (linked sessions, recorded events) the trust scan refused when they were read: id to class. */
+  readonly refusedSources?: Readonly<Record<string, string>>;
   /** The session the writes are stamped with. */
   readonly session: string;
   readonly client?: ModelClient;
@@ -452,6 +454,11 @@ export async function runRehearsal(options: RunRehearsalOptions): Promise<Rehear
         const taint = untrustedClass(source);
         if (taint !== undefined) return { taintedSource: taint };
       }
+      for (const record of cited)
+        for (const id of record.sourceEntryIds) {
+          const taint = options.refusedSources?.[id];
+          if (taint !== undefined) return { taintedSource: taint };
+        }
       return {};
     };
     const write = async (

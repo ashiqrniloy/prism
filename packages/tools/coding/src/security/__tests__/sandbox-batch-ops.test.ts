@@ -185,12 +185,34 @@ test("search stops at the scan budget like the host walk", async () => {
   const root = await tempRoot();
   for (let i = 0; i < 5; i++) await put(root, `f${i}.txt`, `needle ${"y".repeat(40)}\n`);
   const sandbox = createSandboxRepositoryOperations(createLocalSandbox(), { workspaceRoot: root, limits: { maxScanBytes: 120 } });
-  const host = createLocalRepositoryOperations({ maxScanBytes: 120 });
+  const host = createLocalRepositoryOperations({ maxScanBytes: 120, maxConcurrency: 1 });
   const expected = await host.search({ root, query: "needle" });
   const actual = await sandbox.search({ root, query: "needle" });
   assert.equal(actual.truncatedBy, "scan");
   assert.deepEqual(actual.matches, expected.matches);
   assert.equal(actual.scannedBytes, expected.scannedBytes);
+});
+
+test("search_finds_files_in_a_workspace_below_a_dot_directory", async () => {
+  // GNU grep matches `--exclude-dir=.*` against every path suffix of the start, so it skipped the whole tree.
+  const root = join(await tempRoot(), ".work", "ws");
+  await put(root, "src/a.ts", "needle\n");
+  await put(root, ".hidden/b.ts", "needle\n");
+  const repo = createSandboxRepositoryOperations(createLocalSandbox(), { workspaceRoot: root });
+  const paths = async (request: Omit<RepositorySearchRequest, "root" | "query">) =>
+    (await repo.search({ root, query: "needle", ...request })).matches.map((match) => match.path);
+  assert.deepEqual(await paths({}), ["src/a.ts"]);
+  assert.deepEqual(await paths({ path: "src" }), ["src/a.ts"]);
+  assert.deepEqual(await paths({ includeHidden: true }), [".hidden/b.ts", "src/a.ts"]);
+});
+
+test("empty_grep_output_with_exit_0_is_not_no_matches", async () => {
+  // Exit 0 says grep printed a file; no output then means the output was lost.
+  const root = await mixedTree();
+  const lost = createLocalSandbox((request) => (request.args[1] === SANDBOX_FS_SCRIPTS.grepList ? { exitCode: 0 } : undefined));
+  const result = await createSandboxRepositoryOperations(lost, { workspaceRoot: root }).search({ root, query: "needle" });
+  assert.ok(result.matches.length > 0);
+  assert.equal(result.fallback, "no-grep");
 });
 
 test("list reads kinds and sizes in one batch exec", async () => {

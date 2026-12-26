@@ -215,6 +215,36 @@ export const M41_PILOT_ARMS = Object.freeze({
   graduation: Object.freeze(["+graduate"]),
 });
 
+/**
+ * Plan 223 Task 1 (gate A-dev, `223/final/design.md` section 3): the setup the owner chose, run by no arm before.
+ * - `agent`: STM, Rehearsal with episodes, `ltm.preset: "agent"` (step traces, triggers, cue-delivered procedures);
+ * - `agent-sleep`: `agent` with Sleep after every {@link M5_SLEEP_EVERY}rd session. This is the design's "full".
+ * What the preset leaves off is off here by name, so no later default can move the arm: scope priming (which
+ * {@link withMeasuredScopePriming} forces on for an arm that is silent), exemplars, rule capture, the lesson nudge,
+ * start reminders, recall expansion, decisions and the team store. The comparator `P` is work-outcome-criteria.json's.
+ */
+const agentArm = Object.freeze({
+  enabled: true,
+  stm: { model: "$worker" },
+  rehearsal: { model: "$worker", episodes: true, disposeTimeoutMs: M3_DISPOSE_TIMEOUT_MS },
+  ltm: Object.freeze({
+    preset: "agent",
+    triggers: { startPairings: false },
+    lessons: { nudge: false },
+    recall: { expansion: false },
+    decisions: false,
+    team: false,
+    delivery: { priming: { scope: false, exemplar: false, rules: { capture: "off" } } },
+  }),
+});
+export const ADEV_WORK_ARMS = Object.freeze({
+  agent: agentArm,
+  "agent-sleep": Object.freeze({ ...agentArm, sleep: { model: "$worker" } }),
+});
+/** The gate a job names, and the one arm whose claims the judges read. */
+export const ADEV_GATE = "A-dev";
+export const ADEV_AUDIT_ARM = "agent-sleep";
+
 export const M3_WORK_ARMS = Object.freeze(
   measured({
     "full-r": fullR,
@@ -238,6 +268,8 @@ export const M3_WORK_ARMS = Object.freeze(
     // only after their call. Both set it, so neither follows the product's default; `full` does.
     "full-start": { ...M5_WORK_ARMS.full, ltm: { ...M5_WORK_ARMS.full.ltm, triggers: { startPairings: 2 } } },
     "full-nostart": { ...M5_WORK_ARMS.full, ltm: { ...M5_WORK_ARMS.full.ltm, triggers: { startPairings: false } } },
+    // Plan 223 Task 1: gate A-dev's arms (above).
+    ...ADEV_WORK_ARMS,
   }),
 );
 export const M3_WORK_ARM_IDS = Object.freeze(Object.keys(M3_WORK_ARMS));

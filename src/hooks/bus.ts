@@ -210,10 +210,11 @@ function combine(name: DecideHookName, values: readonly unknown[], owners: reado
           rewrite ??= {};
           for (const [key, next] of Object.entries(value.rewrite)) {
             // Two rewrites that set one key to different values are unauditable by load order: fail closed.
-            if (key in rewrite && !jsonEqual(rewrite[key] as JsonValue, next as JsonValue)) {
+            if (Object.hasOwn(rewrite, key) && !jsonEqual(rewrite[key] as JsonValue, next as JsonValue)) {
               return { deny: `rewrite_conflict: ${key}` };
             }
-            rewrite[key] = next as JsonValue;
+            // Defined, not assigned: assigning `__proto__` would set the prototype and lose the argument.
+            Object.defineProperty(rewrite, key, { value: next, enumerable: true, configurable: true, writable: true });
           }
         }
         if (isRecord(value.respond) && respond === undefined) respond = value.respond;

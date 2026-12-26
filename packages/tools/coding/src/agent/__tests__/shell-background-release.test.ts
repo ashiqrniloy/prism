@@ -5,7 +5,7 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync } from "node:fs";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readlink, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OutputAccumulator } from "../output-accumulator.js";
@@ -94,17 +94,21 @@ test("finish_closes_the_descriptor", async () => {
   if (!existsSync(fdDir)) return; // Linux only: counts open descriptors.
   const parent = await mkdtemp(join(tmpdir(), "acc-fd-"));
   try {
-    const before = (await readdir(fdDir)).length;
+    const spillRoot = await realpath(parent);
+    const countSpillDescriptors = async () => {
+      const targets = await Promise.allSettled((await readdir(fdDir)).map((fd) => readlink(join(fdDir, fd))));
+      return targets.filter((target) => target.status === "fulfilled" && target.value.startsWith(`${spillRoot}/`)).length;
+    };
     const accumulators = Array.from({ length: 8 }, (_, i) => {
       const acc = new OutputAccumulator({ maxBytes: 1024, maxTotalOutputBytes: 1 << 20, tempFilePath: () => join(parent, `f${i}.log`) });
       acc.append(Buffer.alloc(4096, 0x61));
       return acc;
     });
     for (const acc of accumulators) await acc.flush();
-    assert.ok((await readdir(fdDir)).length >= before + 8, "each spilled accumulator holds a descriptor while open");
+    assert.equal(await countSpillDescriptors(), 8, "each spilled accumulator holds a descriptor while open");
     for (const acc of accumulators) acc.finish();
     for (const acc of accumulators) await acc.flush();
-    assert.equal((await readdir(fdDir)).length, before, "finish closes every spill descriptor");
+    assert.equal(await countSpillDescriptors(), 0, "finish closes every spill descriptor");
     // The file still reads by path after the descriptor is closed.
     assert.equal((await accumulators[0]?.readRaw(0, 10))?.data.toString(), "aaaaaaaaaa");
     for (const acc of accumulators) await acc.cleanupTempFile();

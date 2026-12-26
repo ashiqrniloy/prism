@@ -35,7 +35,7 @@ async function askingAgent(
   const asker = definePackage({
     name: "asker",
     version: "1.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     capabilities: ["host-ui"],
     setup(prism) {
       prism.hooks.on("run.failed", (event) => void options.events?.push(`failed:${event.error.code}`));

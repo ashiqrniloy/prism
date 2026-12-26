@@ -733,7 +733,8 @@ export function createSandboxRepositoryOperations(
 
   /**
    * Files under `start` that contain the literal, from one `grep -rlF` exec: a superset of the files
-   * the JS matcher matches. `undefined` when the image's `grep` exits with an error (status 2).
+   * the JS matcher matches. `undefined` when the image's `grep` exits with an error (status 2), or says it
+   * found something (status 0) and printed nothing: that output was lost, which is not "no matches".
    */
   async function grepCandidates(
     start: string,
@@ -746,7 +747,9 @@ export function createSandboxRepositoryOperations(
     const args = ["-rlsF"];
     if (!spec.caseSensitive) args.push("-i");
     // Optimisation only: the JS filter below decides. Names with glob characters are not passed.
-    if (!filter.includeHidden && !startName.startsWith(".")) args.push("--exclude-dir=.*");
+    // GNU grep tries the glob on every path suffix of `start`, and `*` matches a slash: below a dot directory
+    // (`/home/u/.work/ws`) it would skip the whole tree and exit 1, as if nothing matched.
+    if (!filter.includeHidden && !start.includes("/.")) args.push("--exclude-dir=.*");
     for (const name of filter.exclude) {
       if (name !== startName && !/[*?[\\]/.test(name)) args.push(`--exclude-dir=${name}`);
     }
@@ -765,6 +768,7 @@ export function createSandboxRepositoryOperations(
       maxBytes: maxOutputBytes,
     });
     if (exitCode !== 0 && exitCode !== 1) return undefined;
+    if (exitCode === 0 && stdout.byteLength === 0) return undefined;
     return splitPaths(stdout);
   }
 

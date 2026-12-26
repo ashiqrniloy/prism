@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type ContextBlock, createAgent, definePackage, type PackageInstance } from "@arnilo/prism";
+import { type ContextBlock, createAgent, definePackage, type PackageInstance, version } from "@arnilo/prism";
 import {
   mockProvider,
   packageConformance,
@@ -43,7 +43,7 @@ function webFetchPackage(fetch: (url: string) => Promise<unknown>): PackageInsta
   return definePackage({
     name: "@test/wiki-web-fetch",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.services.provide("web.fetch", { fetch });
     },
@@ -70,12 +70,17 @@ describe("wiki package: knowledge outside memory", () => {
     assert.deepEqual(Object.keys(pkg.exports).sort(), ["./rag", "./wiki"]);
     assert.equal(pkg.bin, undefined, "the prism-wiki bin is retired");
     assert.equal(pkg.files.includes("skills"), false, "the bundled skills are retired");
-    assert.equal(pkg.peerDependencies["@arnilo/prism"], "^0.15.0");
+    const [major, minor] = version.split(".");
+    assert.equal(pkg.peerDependencies["@arnilo/prism"], `^${major}.${minor}.0`);
     // Installing the bundle does not activate the memory package; core is its shared library.
     assert.equal(pkg.peerDependencies["@arnilo/prism-memory-system"], undefined);
-    // Plan 240 Task 7: the memory bundle is stable, so knowledge depends on its range.
+    // Plan 240 Task 7: the memory bundle is stable, so knowledge depends on its minor line. A
+    // memory-system patch does not republish knowledge (plan 260.2 Task 10).
+    const [memoryMajor, memoryMinor] = JSON.parse(
+      readFileSync(join(import.meta.dirname, "../../../../memory/package.json"), "utf8"),
+    ).version.split(".");
     assert.deepEqual(pkg.dependencies, {
-      "@arnilo/prism-memory-system": `^${JSON.parse(readFileSync(join(import.meta.dirname, "../../../../memory/package.json"), "utf8")).version}`,
+      "@arnilo/prism-memory-system": `^${memoryMajor}.${memoryMinor}.0`,
     });
     assert.equal(pkg.publishConfig?.access, "public");
     assert.equal(wikiDefault.name, "@arnilo/prism-knowledge/wiki");
@@ -328,7 +333,7 @@ describe("wiki package: knowledge outside memory", () => {
     const hostTools = definePackage({
       name: "@test/host-file-tools",
       version: "0.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup(prism) {
         prism.tools.register({
           name: "write_file",

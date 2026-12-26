@@ -78,7 +78,7 @@ export default {
   name: ${JSON.stringify(name)},
   version: ${JSON.stringify(spec.version)},
   description: "Registry test package.",
-  requires: { api: 2 },
+  requires: { api: 3 },
   capabilities: ${JSON.stringify(spec.capabilities)},
   setup() {},
 };
@@ -91,7 +91,7 @@ export default {
   name: ${JSON.stringify(`${name}/${sub}`)},
   version: ${JSON.stringify(spec.version)},
   description: "Registry subpath test package.",
-  requires: { api: 2 },
+  requires: { api: 3 },
   capabilities: ${JSON.stringify(subSpec.capabilities)},
   setup() {},
 };

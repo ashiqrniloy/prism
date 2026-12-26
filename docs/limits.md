@@ -1501,6 +1501,7 @@ A new limit constant in `src/` or `packages/` fails the inventory gate (`scripts
 | system | `DEFAULT_SENSITIZATION_OPERATIONS` | policy | `Object.freeze([ "*git*reset*--hard*", "*git*push*--force*", "*git*clean*-*f*", "*git*checkout*--*", "*git*branch*-D*", "*git*stash*drop*", "*rm*-rf*", "*rm*-...` | `packageConfig["@arnilo/prism-memory-system"].ltm.sensitization.operations` | `packages/memory/system/src/ltm/sensitization.ts` |
 | system | `DEFAULT_SENSITIZATION_TESTS` | policy | `Object.freeze([ "*bun*test*", "*npm*test*", "*pnpm*test*", "*yarn*test*", "*pytest*", "*cargo*test*", "*go*test*", ])` | `packageConfig["@arnilo/prism-memory-system"].ltm.sensitization.tests` | `packages/memory/system/src/ltm/sensitization.ts` |
 | system | `DEFAULT_SENSITIZATION_TURNS` | policy | 10 | `packageConfig["@arnilo/prism-memory-system"].ltm.sensitization.turns` | `packages/memory/system/src/ltm/sensitization.ts` |
+| system | `DEFAULT_SOURCE_SETTINGS` | policy | `Object.freeze({ maxLinks: 64, maxEntriesPerPass: 200, maxBytesPerPass: 262_144, labelBytes: 64, eventTextBytes: 2_048, maxPendingEvents: 256, })` | `packageConfig["@arnilo/prism-memory-system"].sources (maxLinks, maxEntriesPerPass, maxBytesPerPass, labelBytes, eventTextBytes, maxPendingEvents)` | `packages/memory/system/src/session/sources.ts` |
 | system | `DEFAULT_STM_CONTEXT_TOKENS` | policy | 4,000 | `packageConfig["@arnilo/prism-memory-system"].stm.contextTokens` | `packages/memory/system/src/session/config.ts` |
 | system | `DEFAULT_STM_HABITUATION_WINDOW` | policy | 50 | `packageConfig["@arnilo/prism-memory-system"].stm.habituation.windowEvents` | `packages/memory/system/src/session/config.ts` |
 | system | `DEFAULT_STM_TRIGGER_TOKENS` | policy | 10,000 | `packageConfig["@arnilo/prism-memory-system"].stm.triggerTokens` | `packages/memory/system/src/session/config.ts` |
@@ -1591,6 +1592,8 @@ A new limit constant in `src/` or `packages/` fails the inventory gate (`scripts
 | system | `MAX_DUPLICATE_DICE` | 1 | scoring range, not a bound on work | `packages/memory/system/src/ltm/lifecycle/merge.ts` |
 | system | `MAX_EPISODE_MEMBERS` | 16 | rendering bound: member ids one episode hit lists, not a bound on work | `packages/memory/system/src/ltm/retrieval/association.ts` |
 | system | `MAX_ERROR_CHARS` | 200 | diagnostic message bound | `packages/memory/system/src/ltm/exchanges.ts` |
+| system | `MAX_EVENT_KEY_BYTES` | 256 | ledger record bound: a recorded event's idempotency key | `packages/memory/system/src/session/types.ts` |
+| system | `MAX_EVENT_RUNTIME_SESSIONS` | 256 | in-memory bookkeeping: sessions the per-process recorded-event map keeps | `packages/memory/system/src/session/events.ts` |
 | system | `MAX_EVIDENCE_IDS` | 8 | lesson record field bound | `packages/memory/system/src/ltm/lessons.ts` |
 | system | `MAX_EXPORT_PAGES` | 10,000 | export loop guard: a store that never ends its pages fails instead of looping | `packages/memory/system/src/ltm/lifecycle/index.ts` |
 | system | `MAX_FILE_PATH_RULES` | 50 | rules block shape: path rules one block lists; rules.maxTokens bounds the block | `packages/memory/system/src/ltm/delivery/rules.ts` |
@@ -1618,6 +1621,9 @@ A new limit constant in `src/` or `packages/` fails the inventory gate (`scripts
 | system | `MAX_SECRET_SESSIONS` | 256 | in-memory bookkeeping: sessions the per-process secret map keeps | `packages/memory/system/src/session/setup.ts` |
 | system | `MAX_SENSITIZATION_WINDOWS` | 4 | tail shape: caution windows one session keeps and shows | `packages/memory/system/src/ltm/sensitization.ts` |
 | system | `MAX_SESSION_NOTES` | 16 | prompt bound: this session's agent notes one Rehearsal pass is shown | `packages/memory/system/src/ltm/rehearsal-write.ts` |
+| system | `MAX_SOURCE_LABEL_BYTES` | 64 | ledger record bound: a source label; sources.labelBytes may lower it, never raise it | `packages/memory/system/src/session/types.ts` |
+| system | `MAX_SOURCE_RUNTIME_SESSIONS` | 256 | in-memory bookkeeping: owner sessions the per-process linked-source map keeps | `packages/memory/system/src/session/links.ts` |
+| system | `MAX_SOURCE_SESSION_ID_BYTES` | 256 | ledger record bound: a linked session id stored in link and source records | `packages/memory/system/src/session/types.ts` |
 | system | `MAX_STORAGE_WEIGHT` | 10 | scoring range, not a bound on work | `packages/memory/system/src/ltm/lifecycle/strength.ts` |
 | system | `MAX_SUGGESTED_TERMS` | 3 | render shape: the cue terms one partial result names; drawn from hits the recall already returned | `packages/memory/system/src/ltm/retrieval/confidence.ts` |
 | system | `MAX_TEXT` | 2,000 | decision request shape: the text one decision call carries | `packages/memory/system/src/ltm/decisions.ts` |
@@ -1660,6 +1666,8 @@ A new limit constant in `src/` or `packages/` fails the inventory gate (`scripts
 | system | `TRIGGER_GLOB_CHARS` | 200 | note schema: characters of a trigger's argument glob | `packages/memory/system/src/ltm/triggers-match.ts` |
 | system | `TRIGGER_PHRASE_CHARS` | 120 | note schema: longest trigger phrase | `packages/memory/system/src/ltm/triggers-match.ts` |
 | system | `TRIGGER_PHRASE_MIN_CHARS` | 3 | note schema: shortest trigger phrase | `packages/memory/system/src/ltm/triggers-match.ts` |
+| system | `VIEW_MAX_QUERY_BYTES` | 4,096 (4 KiB) | schema bound: the memory:session:view query argument; a longer query is refused, not truncated | `packages/memory/system/src/session/commands.ts` |
+| system | `VIEW_MIN_BYTES` | 256 | floor: a memory:session:view maxBytes smaller than this cannot hold its header | `packages/memory/system/src/session/commands.ts` |
 
 </details>
 

@@ -20,6 +20,7 @@ declare module "bun:sqlite" {
       iterate(...params: Params): IterableIterator<T>;
     };
     transaction<F extends (...args: any[]) => any>(fn: F): F & { immediate: F };
+    serialize(name?: string): Buffer;
     close(): void;
   }
   export { Database, Statement };

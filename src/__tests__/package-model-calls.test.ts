@@ -80,7 +80,7 @@ async function harness(options: HarnessOptions = {}): Promise<Harness & { readon
   const side = definePackage<any>({
     name: "@acme/side",
     version: "1.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     capabilities: ["models"],
     setup: ({ models, tools }: any) => {
       client = models.client(options.sideModel);
@@ -405,7 +405,7 @@ describe("package model call first-event errors (plan 256 Task 15)", () => {
     const caller = definePackage<any>({
       name: "@acme/caller",
       version: "1.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       capabilities: ["models"],
       setup: ({ models }: any) => {
         client = models.client();
@@ -473,7 +473,7 @@ describe("package decision calls (plan 237 Task 3)", () => {
     const judge = definePackage<any>({
       name: "@acme/judge",
       version: "1.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       capabilities: ["models"],
       setup: ({ models, tools }: any) => {
         tools.register({

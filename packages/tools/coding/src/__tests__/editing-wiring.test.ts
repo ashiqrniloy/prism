@@ -36,7 +36,7 @@ async function run(calls: [string, JsonObject][], config: Partial<ToolsCodingCon
   const probe = definePackage({
     name: "wiring-probe",
     version: "1.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       workspace = prism.services.consume<WorkspaceService>("workspace");
       prism.hooks.on("tool.completed", (event) => void results.push(event.result as ToolResult));

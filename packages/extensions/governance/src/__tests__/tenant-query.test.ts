@@ -92,7 +92,7 @@ function providerPackageFor(provider: ModelProvider) {
   return definePackage({
     name: "@test/governance-tenant-provider",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.providers.register(provider);
     },
@@ -105,7 +105,7 @@ function captureAuditPackage() {
   return definePackage({
     name: "@test/governance-tenant-capture",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       capturedAudit = prism.services.consume<{ store: PolicyDecisionStore }>("governance.audit");
     },
@@ -116,7 +116,7 @@ function identityVerifierPackage(verifier: IdentityVerifier) {
   return definePackage({
     name: "@test/governance-tenant-verifier",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.services.provide("identity.verifier", verifier);
     },

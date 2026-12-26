@@ -14,10 +14,10 @@ bun add -g @agent-sh/computer-use-linux   # the host-owned binary; Prism never d
 ```
 
 ```jsonc
-// manifest entry
+// entry in the user manifest, ~/.prism/packages.json
 {
   "name": "@arnilo/prism-tools/computer-use",
-  "version": "^0.13.0",
+  "version": "^0.16.0",
   "integrity": "sha512-…",
   "config": {
     "display": ":0",
@@ -29,13 +29,16 @@ bun add -g @agent-sh/computer-use-linux   # the host-owned binary; Prism never d
 
 ## Configuration
 
+This package controls your own desktop, so **every key comes only from host code or the user manifest**. A
+project's `.prism/packages.json` that sets any of them does not load: `config_scope_denied`, naming the key.
+
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `command` | `string` | `"computer-use-linux"` | Absolute path or a bare name resolved against absolute `PATH` entries. A missing command writes a `warn` note and registers nothing. Host or user scope only. |
-| `args` | `string[]` | `["mcp"]` | MCP server arguments. Host or user scope only. |
+| `command` | `string` | `"computer-use-linux"` | Absolute path or a bare name resolved against absolute `PATH` entries. A missing command writes a `warn` note and registers nothing. |
+| `args` | `string[]` | `["mcp"]` | MCP server arguments. |
 | `display` | `string` | none | Sets `DISPLAY` in the child environment. |
 | `includeSetupTools` | `boolean` | `false` | Exposes the host-only `setup_accessibility` / `setup_window_targeting` tools. |
-| `approved` | `boolean` | `false` | Host approval for mutating calls. A static flag: mutating calls are denied in-tool until this is `true`. Per-call approval comes from the approval package, which asks for every call because these tools declare `effects: ["external"]`; with it installed, set `approved: true`. Host or user scope only. |
+| `approved` | `boolean` | `false` | Host approval for mutating calls. A static flag: mutating calls are denied in-tool until this is `true`. Per-call approval comes from the approval package, which asks for every call because these tools declare `effects: ["external"]`; with it installed, set `approved: true`. |
 | `device.enabled` | `boolean` | `false` | Deny-by-default: device admission fails unless this is explicitly `true`. |
 | `device.requireApproval` | `boolean` | `true` | Admission requires `approved` when set. |
 | `device.sandbox` | `string` | none (required) | Host-owned sandbox identifier; admission fails closed without it. |
@@ -112,7 +115,7 @@ Config cannot hold a function, so with the package form a host package provides 
 const imageCodec = definePackage({
   name: "host-image-codec",
   version: "1.0.0",
-  requires: { api: 2 },
+  requires: { api: 3 },
   setup: (prism) => prism.services.provide("computer-use.downscale", downscale),
 });
 ```

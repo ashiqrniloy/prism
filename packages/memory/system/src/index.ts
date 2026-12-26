@@ -79,7 +79,7 @@ const definition = definePackage<MemorySystemConfig>({
   version: manifest.version,
   description:
     "The memory system: session tiers (STM, rehearsal) with a source-backed ledger, recall, and ledger-driven compaction, plus long-term memory (ltm).",
-  requires: { api: 2 },
+  requires: { api: 3 },
   // The union every component may use; `capabilitiesFor` narrows it to the enabled components'.
   capabilities: ["models", "session-state", "background", "slot:compaction", "credentials", "host-ui"],
   capabilitiesFor(config) {
@@ -150,6 +150,7 @@ function lateSessionRecall(get: () => SessionRecall | undefined): SessionRecall 
     recordNotes: async (session, via, noteIds) => get()?.recordNotes?.(session, via, noteIds),
     defersCandidateUse: (session) => get()?.defersCandidateUse?.(session) ?? false,
     scope: (session) => get()?.scope?.(session),
+    refusedSource: async (session) => get()?.refusedSource?.(session),
   };
 }
 

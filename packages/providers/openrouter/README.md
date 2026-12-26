@@ -74,7 +74,7 @@ use a pinned model for repeatable tests and production requirements.
 ## Capabilities
 
 Declares only provider registration and credential resolution capabilities through
-`defineProviderPackage`; requires kernel API level 1. No runtime dependency or sibling provider
+`defineProviderPackage`; requires kernel API level 3. No runtime dependency or sibling provider
 is imported. Import/setup performs no network calls.
 
 ## Cost, security, and failure behavior

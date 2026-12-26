@@ -82,7 +82,7 @@ async function session(w: Awaited<ReturnType<typeof world>>, id: string, steps: 
   const host = definePackage({
     name: "@test/priming-host",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.providers.register(provider);
       prism.tools.register({

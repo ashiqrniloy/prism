@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --no-env-file --config=/dev/null
 /**
  * `prism-devtools`: serves the developer inspector over a manifest-built agent, on loopback.
  *

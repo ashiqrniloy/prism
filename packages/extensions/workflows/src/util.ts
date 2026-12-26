@@ -17,11 +17,12 @@ function sortValue(value: unknown): unknown {
   if (value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) return value.map(sortValue);
   const record = value as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
-  for (const key of Object.keys(record).sort()) {
-    out[key] = sortValue(record[key]);
-  }
-  return out;
+  // `fromEntries` defines every key as its own property, so a `__proto__` key is kept too.
+  return Object.fromEntries(
+    Object.keys(record)
+      .sort()
+      .map((key) => [key, sortValue(record[key])]),
+  );
 }
 
 export function hashWorkflowDefinition(workflow: WorkflowDefinition): string {

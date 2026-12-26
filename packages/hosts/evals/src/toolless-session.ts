@@ -1,6 +1,14 @@
 import type { Agent, RunResult, StructuredOutputOptions } from "@arnilo/prism";
 import { EvalError } from "./errors.js";
 
+/**
+ * @internal Closes a session an eval opened. A hand-written `Agent` may return one without `close`
+ * (accepted since 0.13); the kernel's sessions always have it.
+ */
+export async function closeSession(session: { readonly close?: () => unknown }): Promise<void> {
+  await session.close?.();
+}
+
 /** Input tokens allowed beyond the prompt itself, for the agent's system prompt. */
 const SYSTEM_PROMPT_TOKEN_ALLOWANCE = 4096;
 
@@ -42,6 +50,6 @@ export async function runToollessSession(
     }
     return result;
   } finally {
-    await session.close();
+    await closeSession(session);
   }
 }

@@ -37,6 +37,11 @@ export interface SessionRecall {
    * cue (plan 219.1 Task 5); it never becomes an instruction.
    */
   scope?(session: SessionContext): string | undefined;
+  /**
+   * The trust scan's class of a linked entry or recorded event of this session that it refused, or none. Their text is
+   * not on this branch, so `memory.insert`'s own scan cannot see it.
+   */
+  refusedSource?(session: SessionContext): Promise<string | undefined>;
   /** True when Rehearsal judges this session's cited candidates, so their use waits for its pass (plan 219 Task 5). */
   defersCandidateUse?(session: SessionContext): boolean;
 }

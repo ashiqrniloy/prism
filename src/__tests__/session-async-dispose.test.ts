@@ -16,7 +16,7 @@ async function agentWithCloseLog() {
   const watcher = definePackage<any>({
     name: "@test/watch",
     version: "1.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup: ({ hooks }) => hooks.on("session.closed", (event) => void closed.push(event.sessionId)),
   });
   const agent = await createAgent({

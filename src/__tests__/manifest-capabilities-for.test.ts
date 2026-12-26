@@ -22,7 +22,7 @@ const provider: ModelProvider = {
 const NAME = "@acme/narrowed";
 const SHAPE = {
   version: "1.0.0",
-  requires: { api: 2 },
+  requires: { api: 3 },
   capabilities: ["credentials", "host-ui"],
   config: { type: "object", properties: { ui: { type: "boolean", default: false } } },
 } as const;

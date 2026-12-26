@@ -1024,7 +1024,7 @@ models and arms are the owner's decisions and live in that report, not in this c
 
 **Gates A-dev and A.** `assertFreezePin(manifest, { gate })` replaces `assertCacheStabilityPin` for these two, which
 refuses any manifest that names the whole product. The manifest carries `frozenProductHash`. Gate A's also carries
-`freezeRecordSha256`. No gate calls it yet.
+`freezeRecordSha256`. Gate A-dev calls it before any paid job; gate A does not exist yet.
 
 ## Cache-stability pin, equivalence and cache probe (plan 202 Task 4.15)
 
@@ -3525,7 +3525,7 @@ timeout 300 bun scripts/memory-bench/deferred-mt.mjs --evidence [--smoke]   # 22
 ## Combined development check: pooled score and three-way report (plan 223 Task 1)
 
 `pooled-work.mjs` holds the statistic of the approved design in `docs/_evidence/memory-bench/223/final/design.md`. It is a
-library with no command. **Nothing in it is registered:** the margin, the named rows and the expected personas are required inputs.
+library with no command; gate A-dev (below) supplies the registered values. **Nothing in it is registered:** the margin, the named rows and the expected personas are required inputs.
 
 - **Pooled score** (`pooledAgentWork`). The equal-weight mean of the paired W1, W2, W3 and W6 differences in points, positive when
   the candidate is better, with a 95% interval over personas (seed 7, 10,000 draws).
@@ -3538,6 +3538,58 @@ library with no command. **Nothing in it is registered:** the margin, the named 
 - **Limit.** A suite with few conversations rarely reads worse: LoCoMo has 9, so all 9 must move the same way. Read its interval.
   `canReadWorse: false` marks a row whose clusters are too few for the guard to fire on it alone. `unguardedPooledRows` lists pooled
   rows that `namedRows` leaves out: a loss there can hide behind another row's gain.
+
+## Gate A-dev: the combined development check, live (plan 223 Task 1)
+
+`dev-check.mjs` runs the registered design (`docs/_evidence/memory-bench/223/final/design.md`, approved 2026-12-26) on Claude
+Haiku 5.5, development data only, under one $45 cap. `P` and every memory arm are configurations of the same commit.
+
+| Block | Arms | Size | Pair that decides |
+|---|---|---|---|
+| Work-outcome | `P`, `agent`, `agent-sleep` | 70 personas | `agent-sleep` vs `P`; Sleep alone vs `agent` |
+| LoCoMo | `P`, `full-r` | 60 questions | `full-r` vs `P` |
+| AMA-Bench | `P`, `agent` | 144 questions | `agent` vs `P` |
+| Lifecycle | `full-r` | 7 seeds | none: R1 beside Task 0.5's |
+| session-bench-long | `memory-off-llm`, `STM-only` | 3 development sessions | none: a direction |
+
+The smoke runs one or two items of every block, plus one history each of BEAM-100K and MemoryAgentBench-CR (`full-r`).
+
+```sh
+# On the committed tree. Commit the owner gate record after --bind, which fills in both manifest hashes.
+timeout 120 bun scripts/memory-bench/dev-check.mjs --bind
+timeout 120 bun scripts/memory-bench/dev-check.mjs --preflight [--smoke]  # free: tree, gate, freeze pin, cash guard, smoke
+timeout 172800 bun scripts/memory-bench/campaign.mjs --plan memory-model --gate A-dev --partition dev --parallel-arms 5 [--smoke]
+timeout 60 bun scripts/memory-bench/dev-check.mjs --health [--json]       # while it runs; also --spend, --estimate
+timeout 300 bun scripts/memory-bench/dev-check.mjs --report               # 223/final/report.json
+```
+
+`campaign.mjs … --manifest [--smoke]` writes a manifest without binding it.
+
+- **Before a paid call.** The tree must be clean apart from this gate's own outputs in `223/final/`. The manifest pins the last
+  commit that changed anything else (plan text excepted), `frozenProductHash`, the four criteria hashes, `design.md`'s sha256 and
+  the partition. `PRISM_MEMORY_BENCH_SOURCE` is set to that commit, and refused if it names another. `assertFreezePin` needs a
+  current cache-stability record. The gate phase also needs a completed smoke on the same product and one usable reply per judge.
+- **Cash guard** (`dev-check-cash.mjs`), a preload in every child. Each model request reserves its largest possible price in one
+  SQLite ledger (`.cache/memory-bench/223/a-dev/cash.sqlite`) before it leaves, and settles at the usage in the reply. Prices
+  include the cache write (1.25 times input) and Haiku's five-fold price over 100,000 prompt tokens. A call that never came back
+  keeps its reservation, and so does a stream cut before its end; a route without a price is refused. A child that outlived a
+  killed campaign is refused once the restart takes its job, so no work is paid twice side by side. A job starts only if the money spent, what running jobs still
+  need and its own expected price fit together. **Keep the ledger:** it is the cap's memory over restarts, and it also covers a bisection.
+- **Why not Task 0.5's guard.** It estimated $38 and spent $54.41 at these prices. It counted finished reports only, left out
+  cache writes and the over-100K price, and paid one judge three times over while the other was down.
+- **Judges** read claims on `agent-sleep` only. Six failures in a row of one judge stop the job (`JudgeRouteDown`); finished personas are kept.
+- **Resume.** Run the same command again. Work-outcome, AMA-Bench, LoCoMo and the lifecycle resume from their checkpoints; a
+  session-bench-long session starts over. A new commit starts a new journal.
+- **Leave the checkout alone while it runs.** Children load `packages/`, `src/` and `scripts/` from it when they start. The next job
+  does not start once one of these differs from the pinned commit (`tree-changed`); plans and evidence may change.
+- **Children** (`dev-check-jobs.mjs`). AMA-Bench's own command has a fixed arm table, and session-bench-long's is bound to its approved
+  models. This entry runs their exported jobs with this gate's arms. On Haiku it leaves out `parallel_tool_calls` and `reasoning_effort`,
+  which Anthropic refuses; the runner itself keeps one tool call per turn.
+- **Report** (`dev-check-report.mjs`). Harm first, then pass, else `not-decided`; a LoCoMo or AMA-Bench estimate under -10 blocks a pass.
+  A missing, failed or capped job, or a report filed under another arm's name, makes the verdict `incomplete`, never a pass. On `not-decided`, the owner's word goes into
+  `ownerAcceptance: { by, at, text }`, which a rebuild of the same read keeps.
+- **Health warnings.** A memory arm with no STM call after 40 agent calls, no store, no note, no Rehearsal or no Sleep pass, and in
+  the gate no Rehearsal write or no Sleep model call over all personas, is a fault of the harness: stop and look.
 
 ## Offline retrieval bench (plan 219.1 Task 2)
 

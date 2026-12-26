@@ -73,7 +73,7 @@ export function resolveRerankFetch(options: RerankHttpOptions, label: string): t
       allowLoopback: options.allowLoopback,
       maxResponseBytes: limits.maxResponseBytes,
     });
-  return options.fetch ?? pinnedRerankFetch;
+  return options.fetch ?? (pinnedRerankFetch as typeof globalThis.fetch);
 }
 
 /** POST JSON, check status, bound the body, parse — every failure fails closed. */

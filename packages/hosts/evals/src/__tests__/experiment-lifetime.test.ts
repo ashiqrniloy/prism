@@ -6,6 +6,7 @@ import { defineDataset } from "../dataset.js";
 import { runExperiment } from "../experiment.js";
 import { runScenario } from "../scenario-runner.js";
 import { defineScorer } from "../scorer.js";
+import { runToollessSession } from "../toolless-session.js";
 
 const scorer = defineScorer({ id: "ok", score: () => ({ score: 1 }) });
 
@@ -200,4 +201,66 @@ test("hung_item_fails_at_item_timeout", async () => {
     runExperiment({ agent, itemTimeoutMs: 0, dataset: defineDataset({ id: "bad", items: [] }), scorers: [scorer] }),
     /itemTimeoutMs/,
   );
+});
+
+/** A hand-written agent as hosts wrote them before sessions had `close` (accepted since 0.13). */
+function agentWithoutClose(inner: Agent, onClose?: () => void): Agent {
+  return {
+    session: async () => {
+      const session = await inner.session();
+      return {
+        id: session.id,
+        run: session.run.bind(session),
+        subscribe: session.subscribe.bind(session),
+        entries: session.entries.bind(session),
+        ...(onClose ? { close: async () => onClose() } : {}),
+      };
+    },
+  } as unknown as Agent;
+}
+
+test("experiment_accepts_session_without_close", async () => {
+  const inner = await replyingAgent(3);
+  try {
+    const report = await runExperiment({
+      agent: agentWithoutClose(inner),
+      dataset: defineDataset({
+        id: "no-close",
+        items: [
+          { id: "a", input: "hi" },
+          { id: "b", input: "hi" },
+        ],
+      }),
+      scorers: [scorer],
+    });
+    assert.equal(report.status, "succeeded");
+    assert.equal((await runScenario({ agent: agentWithoutClose(inner), turns: ["one"], scorers: [scorer] })).status, "succeeded");
+  } finally {
+    await inner.dispose();
+  }
+});
+
+test("toolless_session_without_close_is_accepted", async () => {
+  const inner = await replyingAgent(1);
+  try {
+    assert.equal((await runToollessSession(agentWithoutClose(inner), "hi", new AbortController().signal, 10_000)).status, "completed");
+  } finally {
+    await inner.dispose();
+  }
+});
+
+test("session_with_close_is_closed_once", async () => {
+  const inner = await replyingAgent(2);
+  let closed = 0;
+  const agent = agentWithoutClose(inner, () => {
+    closed++;
+  });
+  try {
+    assert.equal((await runScenario({ agent, turns: ["one"], scorers: [scorer] })).status, "succeeded");
+    assert.equal(closed, 1);
+    await runToollessSession(agent, "hi", new AbortController().signal, 10_000);
+    assert.equal(closed, 2);
+  } finally {
+    await inner.dispose();
+  }
 });

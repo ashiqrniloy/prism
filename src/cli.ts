@@ -1,4 +1,5 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --no-env-file --config=/dev/null
+// Bun reads the current directory's bunfig.toml (a preload runs code) and .env before this file; the flags above stop it.
 import process from "node:process";
 
 const argv = process.argv.slice(2);

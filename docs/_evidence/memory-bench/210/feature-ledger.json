@@ -30,20 +30,20 @@
     "safety-proven"
   ],
   "summary": {
-    "features": 121,
-    "candidates": 100,
+    "features": 122,
+    "candidates": 101,
     "byStatus": {
       "benefit": 4,
       "neutral": 3,
       "negative": 0,
-      "unmeasured": 97,
+      "unmeasured": 98,
       "safety-proven": 17
     },
     "surface": {
-      "config": 275,
+      "config": 282,
       "kinds": 8,
       "tools": 7,
-      "commands": 19
+      "commands": 23
     }
   },
   "candidates": {
@@ -143,6 +143,7 @@
       "om.compaction",
       "om.recall-tool",
       "om.episode-scope",
+      "om.linked-sources",
       "om.pinned-context",
       "preset.coding",
       "stores.durable",
@@ -5219,6 +5220,65 @@
       "candidate": true
     },
     {
+      "id": "om.linked-sources",
+      "group": "om",
+      "name": "Linked sessions, recorded host events and host-run recall (plan 260.2): `memory:session:link|observe|record|recall`",
+      "owner": "@arnilo/prism-memory-system",
+      "surface": {
+        "config": [
+          "om:sources",
+          "om:sources.maxLinks",
+          "om:sources.maxEntriesPerPass",
+          "om:sources.maxBytesPerPass",
+          "om:sources.labelBytes",
+          "om:sources.eventTextBytes",
+          "om:sources.maxPendingEvents"
+        ],
+        "kinds": [],
+        "tools": [],
+        "commands": [
+          "memory:session:link",
+          "memory:session:observe",
+          "memory:session:record",
+          "memory:session:recall"
+        ]
+      },
+      "default": {
+        "text": "nothing linked, nothing recorded: no model call and no write; the bounds apply once a host links or records"
+      },
+      "presets": {
+        "conversational": "not-set-by-preset",
+        "coding": "not-set-by-preset"
+      },
+      "cost": {
+        "modelCalls": "one STM pass per batch of linked entries or events",
+        "writes": "1 ledger record per batch",
+        "tokens": "at most sources.maxBytesPerPass of linked text per pass"
+      },
+      "roles": [
+        "accuracy",
+        "safety"
+      ],
+      "evidence": [],
+      "tests": [
+        {
+          "file": "packages/memory/system/src/session/__tests__/linked-sessions.test.ts",
+          "name": "unlinked_session_never_read"
+        },
+        {
+          "file": "packages/memory/system/src/session/__tests__/linked-sessions.test.ts",
+          "name": "a_note_resting_on_a_refused_linked_entry_or_event_is_flagged"
+        },
+        {
+          "file": "packages/memory/system/src/session/__tests__/recorded-events.test.ts",
+          "name": "record_text_redacted"
+        }
+      ],
+      "status": "unmeasured",
+      "statusBasis": "Host-driven and unit-tested; no benchmark links a session or records an event.",
+      "candidate": true
+    },
+    {
       "id": "om.pinned-context",
       "group": "om",
       "name": "OM pinned context mode (context.build renders only the pinned ledger)",
@@ -7884,6 +7944,27 @@
       "om:scope.maxBytes": [
         "om.episode-scope"
       ],
+      "om:sources": [
+        "om.linked-sources"
+      ],
+      "om:sources.maxLinks": [
+        "om.linked-sources"
+      ],
+      "om:sources.maxEntriesPerPass": [
+        "om.linked-sources"
+      ],
+      "om:sources.maxBytesPerPass": [
+        "om.linked-sources"
+      ],
+      "om:sources.labelBytes": [
+        "om.linked-sources"
+      ],
+      "om:sources.eventTextBytes": [
+        "om.linked-sources"
+      ],
+      "om:sources.maxPendingEvents": [
+        "om.linked-sources"
+      ],
       "om:sleep": [
         "om.sleep"
       ],
@@ -8102,6 +8183,18 @@
       ],
       "memory:maintain": [
         "lifecycle.maintain"
+      ],
+      "memory:session:link": [
+        "om.linked-sources"
+      ],
+      "memory:session:record": [
+        "om.linked-sources"
+      ],
+      "memory:session:recall": [
+        "om.linked-sources"
+      ],
+      "memory:session:observe": [
+        "om.linked-sources"
       ],
       "memory:session": [
         "om.commands"

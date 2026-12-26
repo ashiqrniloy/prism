@@ -46,9 +46,7 @@ function recordingLedger() {
 }
 
 function textOfRequest(request: Parameters<ModelProvider["generate"]>[0]): string {
-  return request.messages
-    .flatMap((message) => message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])))
-    .join("\n");
+  return request.messages.flatMap((message) => message.content.flatMap((block) => (block.type === "text" ? [block.text] : []))).join("\n");
 }
 
 async function collect(stream: AsyncIterable<AgentEvent>): Promise<AgentEvent[]> {
@@ -114,7 +112,16 @@ describe("run trace id end to end (plan 269 Task 2)", () => {
     const config: AgentConfig = {
       id: "invalid-trace-agent",
       model: MODEL,
-      packages: [providerPackage("invalid-trace-provider", [{ id: "mock", async *generate() { yield providerDone(); } }])],
+      packages: [
+        providerPackage("invalid-trace-provider", [
+          {
+            id: "mock",
+            async *generate() {
+              yield providerDone();
+            },
+          },
+        ]),
+      ],
       hooks: (hooks) => hooks.on("run.started", (event) => void seen.push(event)),
       runLedger: recorded.ledger,
     };
@@ -156,7 +163,7 @@ describe("run trace id end to end (plan 269 Task 2)", () => {
     const spawner = definePackage({
       name: "@test/trace-spawner",
       version: "1.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       capabilities: ["sessions"],
       setup(prism) {
         prism.tools.register({

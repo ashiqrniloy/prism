@@ -97,13 +97,11 @@ test("post_publish_smoke_specs_follow_bundle_map and registry_consumer_runs_pack
     const memoryVersion = release.byName.get("@arnilo/prism-memory-system").manifest.version.replaceAll(".", "\\.");
     assert.match(stdout, new RegExp(`@arnilo/prism-memory-system@${memoryVersion}`));
     assert.match(stdout, /@arnilo\/prism-knowledge@experimental/);
-    for (const name of [
-      "@arnilo/prism",
-      "@arnilo/prism-extensions",
-      "@arnilo/prism-tools",
-      "@arnilo/prism-memory-system",
-      "@arnilo/prism-knowledge",
-    ]) {
+    assert.match(stdout, /^PASS packed_host_large_rpc$/m);
+    assert.match(stdout, /^PASS packed_default_memory$/m);
+    for (const {
+      manifest: { name },
+    } of release.packages) {
       assert.ok(requests.has(name), `must download ${name} from the fixture registry`);
     }
   } finally {

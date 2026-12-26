@@ -54,7 +54,7 @@ async function audited(audit: GovernanceAuditConfig, before: readonly PackageIns
       definePackage({
         name: "@test/audit-service",
         version: "0.0.0",
-        requires: { api: 2 },
+        requires: { api: 3 },
         setup(prism) {
           prism.providers.register(provider);
           service = prism.services.require<GovernanceAuditService>("governance.audit");
@@ -152,7 +152,7 @@ describe("governance.audit service", () => {
     const provider = definePackage({
       name: "@test/own-ledger",
       version: "0.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup: (prism) => prism.services.provide("acme.ledger", store),
     })({});
     const { agent, service } = await audited({ store: "service", service: "acme.ledger" }, [provider]);

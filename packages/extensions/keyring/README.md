@@ -64,7 +64,7 @@ declare const myKms: HostKms; // wrapKey and unwrapKey call your KMS
 const kms = definePackage({
   name: "@acme/kms",
   version: "1.0.0",
-  requires: { api: 2 },
+  requires: { api: 3 },
   setup: (prism) => prism.services.provide("keyring.kms", myKms),
 });
 

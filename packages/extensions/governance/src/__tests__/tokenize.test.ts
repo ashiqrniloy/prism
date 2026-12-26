@@ -1,13 +1,7 @@
 import { afterEach, describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import {
-  createAgent,
-  createMemorySessionStore,
-  definePackage,
-  type ModelProvider,
-  PackageLoadError,
-} from "@arnilo/prism";
+import { createAgent, createMemorySessionStore, definePackage, type ModelProvider, PackageLoadError } from "@arnilo/prism";
 import { bindManifestInstance, providerDone, providerTextDelta } from "@arnilo/prism/testing";
 import governance, {
   applyFieldPolicy,
@@ -51,7 +45,7 @@ function mockProviderPackage() {
   return definePackage({
     name: "@test/governance-tokenize-provider",
     version: "0.0.0",
-    requires: { api: 2 },
+    requires: { api: 3 },
     setup(prism) {
       prism.providers.register(provider);
     },
@@ -202,7 +196,7 @@ describe("governance field-policy HMAC-SHA256 tokenization (plan 254 Task 11)", 
     const captureService = definePackage({
       name: "@test/capture-field-policy",
       version: "0.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup(prism) {
         service = prism.services.consume<GovernanceFieldPolicyService>("governance.fieldPolicy");
       },
@@ -237,7 +231,10 @@ describe("governance field-policy HMAC-SHA256 tokenization (plan 254 Task 11)", 
     assert.equal((redacted.record as { phone: string }).phone, out.phone);
 
     // Explicitly passing an empty tokenKey still fails closed rather than silently falling back.
-    assert.throws(() => service?.apply({ phone: "+15551234567" }, policy, { destination: "audit", labelFor, tokenKey: "" }), FieldPolicyError);
+    assert.throws(
+      () => service?.apply({ phone: "+15551234567" }, policy, { destination: "audit", labelFor, tokenKey: "" }),
+      FieldPolicyError,
+    );
 
     assert.ok(!JSON.stringify(agent.inspect()).includes(secretValue), "resolved tokenKey never appears in inspect()");
     assert.equal(resolveCalls, 1, "tokenizing does not re-resolve tokenKey per call");
@@ -248,7 +245,7 @@ describe("governance field-policy HMAC-SHA256 tokenization (plan 254 Task 11)", 
     const captureUnkeyed = definePackage({
       name: "@test/capture-field-policy-unkeyed",
       version: "0.0.0",
-      requires: { api: 2 },
+      requires: { api: 3 },
       setup(prism) {
         unkeyedService = prism.services.consume<GovernanceFieldPolicyService>("governance.fieldPolicy");
       },

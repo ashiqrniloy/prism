@@ -108,9 +108,16 @@ interface ScanBudget {
   reserve(bytes: number): boolean;
 }
 
+/** A file's place in walk order. Files are read concurrently but charged in this order, so a search is repeatable. */
+interface ScanTurn {
+  readonly before: Promise<void>;
+  done(): void;
+}
+
 /**
  * Read one bounded file and return its matches. Sniff first (plan 258 Task 9): the first
  * `binarySniffBytes` are read and checked before the rest, so a binary file charges only the sniff.
+ * The charge waits for every earlier file's, so a file is never refused for bytes a later one took.
  */
 async function searchFile(
   absolutePath: string,
@@ -118,6 +125,7 @@ async function searchFile(
   options: {
     maxFileBytes: number;
     budget: ScanBudget;
+    turn: ScanTurn;
     context: number;
     signal?: AbortSignal;
     deadlineAt?: number;
@@ -132,11 +140,14 @@ async function searchFile(
     const st = await handle.stat();
     if (st.size > options.maxFileBytes) return { outcome: "oversize" };
     const sniffLength = Math.min(st.size, options.binarySniffBytes);
-    if (!options.budget.reserve(sniffLength)) return { outcome: "scan" };
     const buf = Buffer.alloc(st.size);
     const { bytesRead: sniffRead } = await handle.read(buf, 0, sniffLength, 0);
-    if (isBinaryBuffer(buf.subarray(0, sniffRead))) return { outcome: "binary" };
-    if (!options.budget.reserve(st.size - sniffLength)) return { outcome: "scan" };
+    const binary = isBinaryBuffer(buf.subarray(0, sniffRead));
+    await options.turn.before;
+    const fits = options.budget.reserve(binary ? sniffLength : st.size);
+    options.turn.done();
+    if (!fits) return { outcome: "scan" };
+    if (binary) return { outcome: "binary" };
     let offset = sniffRead;
     while (offset < st.size) {
       const { bytesRead } = await handle.read(buf, offset, st.size - offset, offset);
@@ -229,15 +240,25 @@ export async function searchLocal(
     }
   };
 
+  let lastTurn = Promise.resolve();
   const launch = (absolutePath: string, relativePath: string): void => {
+    const before = lastTurn;
+    let done = (): void => {};
+    lastTurn = new Promise((resolve) => {
+      done = resolve;
+    });
     const settled: Promise<Settled> = searchFile(absolutePath, matcher, {
       maxFileBytes: defaults.maxFileBytes,
       budget,
+      turn: { before, done },
       context,
       signal: request.signal,
       deadlineAt,
       binarySniffBytes: defaults.binarySniffBytes,
-    }).catch((error: unknown) => ({ error }));
+    })
+      .catch((error: unknown) => ({ error }))
+      // An oversize or unreadable file takes no turn; the next file must not wait for it.
+      .finally(done);
     pending.push({ relativePath, settled });
   };
 

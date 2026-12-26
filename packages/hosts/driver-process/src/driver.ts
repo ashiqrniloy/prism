@@ -30,7 +30,13 @@ import { inspectDriver } from "./inspect.js";
 import { processSession } from "./session.js";
 import { jsonRpc } from "./transports/json-rpc.js";
 import { jsonlStream } from "./transports/jsonl-stream.js";
-import { DEFAULT_MAX_LINE_BYTES, MAX_LINE_BYTES_CEILING } from "./transports/types.js";
+import {
+  assertLineLimits,
+  DEFAULT_MAX_BUFFERED_FRAME_BYTES,
+  defaultMaxLineBytes,
+  MAX_LINE_BYTES_CEILING,
+  resolveLineLimits,
+} from "./transports/types.js";
 import { createTurn } from "./turn.js";
 
 const DEFAULT_HOOK_TIMEOUT_MS = 5000;
@@ -85,8 +91,14 @@ export function adapterDriver(adapter: AgentAdapter): DriverDefinition<ProcessDr
         cwd: { "x-prism-authority": true, examples: ["/srv/repo"], type: "string", minLength: 1 },
         capture: { type: "string", enum: ["mapped", "all"], default: "mapped" },
         graceMs: { type: "integer", minimum: 1, default: 5000 },
-        maxBufferedFrameBytes: { type: "integer", minimum: 1024, default: 8_388_608 },
-        maxLineBytes: { type: "integer", minimum: 1024, maximum: MAX_LINE_BYTES_CEILING, default: DEFAULT_MAX_LINE_BYTES },
+        maxBufferedFrameBytes: { "x-prism-authority": true, type: "integer", minimum: 1024, default: DEFAULT_MAX_BUFFERED_FRAME_BYTES },
+        maxLineBytes: {
+          "x-prism-authority": true,
+          type: "integer",
+          minimum: 1024,
+          maximum: MAX_LINE_BYTES_CEILING,
+          default: defaultMaxLineBytes(adapter.transport),
+        },
       },
     },
     start: {
@@ -111,6 +123,7 @@ export function processDriver(adapter: AgentAdapter): PackageDefinition<DriverCo
     ...pkg,
     capabilities: [...(pkg.capabilities ?? []), ...(adapter.requests ? ["host-ui" as const] : [])],
     async setup(prism) {
+      assertLineLimits(adapter.transport, prism.config);
       let binary: DriverBinary | undefined;
       await driverPackage({
         ...definition,
@@ -170,6 +183,7 @@ async function sweepOnce(profileHome: string, run: RunController): Promise<void>
 }
 
 async function runAdapter(adapter: AgentAdapter, outer: DriverRunContext<ProcessDriverConfig>): Promise<void> {
+  assertLineLimits(adapter.transport, outer.config);
   const ending = endRunSignal();
   const ctx: DriverRunContext<ProcessDriverConfig> = { ...outer, run: watchEndRun(outer.run, ending) };
   const { run, spec, config, lease } = ctx;
@@ -329,7 +343,7 @@ async function converse(
   const transport =
     adapter.transport === "json-rpc"
       ? jsonRpc(child, adapter, ctx, encoding, (value) => redactor.redact(value))
-      : jsonlStream(child, (text) => redactor.redact(text), config.maxLineBytes ?? DEFAULT_MAX_LINE_BYTES);
+      : jsonlStream(child, (text) => redactor.redact(text), resolveLineLimits("jsonl-stream", config).maxLineBytes);
   const steers = run.steers()[Symbol.asyncIterator]();
   let steeringError: unknown;
   let finished = false;
@@ -394,6 +408,7 @@ async function converse(
   } catch (error) {
     if (run.signal.aborted) return false;
     if (error instanceof ProcessDriverError && error.code === "vendor_limit") await shutdown.abort();
+    else if (error instanceof DriverError && error.code === "jsonl_line_too_long") await shutdown.failure();
     throw error;
   } finally {
     finished = true;

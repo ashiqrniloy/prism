@@ -1,4 +1,4 @@
-import { describe, it } from "bun:test";
+import { describe, it, spyOn } from "bun:test";
 import assert from "node:assert/strict";
 import { createSecretRedactor, MediaContentError } from "@arnilo/prism";
 import { pinnedFetch } from "@arnilo/prism/net";
@@ -376,12 +376,11 @@ describe("@arnilo/prism-extensions/governance OPA adapter", () => {
 
   it("opa_headers_use_pinned_fetch", async () => {
     // Before plan 259 Task 2 the package sent headers through the global fetch, skipping DNS pinning.
-    const original = globalThis.fetch;
     let globalCalls = 0;
-    globalThis.fetch = (async () => {
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async () => {
       globalCalls += 1;
       throw new Error("global fetch must not be used");
-    }) as unknown as typeof fetch;
+    }) as unknown as typeof fetch);
     try {
       await withOpaStub(async (stub) => {
         const evaluator = createOpaPolicyEvaluator({
@@ -395,7 +394,7 @@ describe("@arnilo/prism-extensions/governance OPA adapter", () => {
         assert.deepEqual(stub.requests, ["Bearer pinned"]);
       });
     } finally {
-      globalThis.fetch = original;
+      fetchSpy.mockRestore();
     }
     assert.equal(globalCalls, 0);
   });

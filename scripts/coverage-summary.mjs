@@ -96,6 +96,15 @@ function runCoverage(fileArgs, cwd = root) {
 function parseRun(output, exitCode) {
   const match = output.match(ALL_FILES);
   const ok = exitCode === 0;
+  const failureLines = ok
+    ? ""
+    : redactTail(
+        output
+          .split(/\r?\n/)
+          .filter((line) => /\(fail\)|AssertionError|^error:/i.test(line))
+          .slice(0, 20)
+          .join("\n"),
+      );
   return {
     ok,
     exitCode,
@@ -103,6 +112,7 @@ function parseRun(output, exitCode) {
     lines: ok && match ? Number(match[2]) : undefined,
     // Only a failing run keeps a tail: a green row must stay byte-identical.
     tail: ok && match ? "" : redactTail(tailOf(output)),
+    failureLines,
   };
 }
 
@@ -125,6 +135,10 @@ function capturedCoreRun() {
 
 function printTail(run) {
   if ((run.ok && run.lines !== undefined) || !run.tail) return;
+  if (run.failureLines) {
+    console.log("    ── failing tests (redacted) ──");
+    for (const line of run.failureLines.split("\n")) console.log(`    ${line}`);
+  }
   console.log(`    ── child output (last ${TAIL_LINES} lines of stdout+stderr, redacted) ──`);
   for (const line of run.tail.split("\n")) console.log(`    ${line}`);
 }
@@ -146,6 +160,14 @@ function sourcePackage(packageDir) {
   }
 }
 
+// Pure wall-clock timing benchmarks (run uninstrumented in the serial timing stage of
+// `bun run test`, zero unique coverage lines): Bun `--coverage` instrumentation inflates
+// their tight loops 3-4x and trips their uninstrumented millisecond/ratio bounds.
+const COVERAGE_TIMING_EXCLUDES = new Set([
+  "src/__tests__/run-cost-growth.test.ts",
+  "packages/extensions/guardrail-packs/src/__tests__/linear-time.test.ts",
+]);
+
 function findTestFiles(packageDir) {
   const source = sourcePackage(packageDir);
   const base = join(packageDir, source ? "src" : "dist");
@@ -156,7 +178,9 @@ function findTestFiles(packageDir) {
     for (const e of readdirSync(d, { withFileTypes: true })) {
       const p = join(d, e.name);
       if (e.isDirectory()) walk(p);
-      else if (e.isFile() && e.name.endsWith(suffix)) tests.push(relative(packageDir, p));
+      else if (e.isFile() && e.name.endsWith(suffix) && !COVERAGE_TIMING_EXCLUDES.has(relative(root, p))) {
+        tests.push(relative(packageDir, p));
+      }
     }
   };
   walk(base);

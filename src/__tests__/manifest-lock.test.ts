@@ -46,7 +46,7 @@ async function writeFixturePackage(dir: string, version: string, capabilities: r
   name: "@acme/hello",
   version: ${JSON.stringify(version)},
   description: "Manifest fixture package.",
-  requires: { api: 2 },
+  requires: { api: 3 },
   capabilities: ${JSON.stringify(capabilities)},
   config: {
     type: "object",

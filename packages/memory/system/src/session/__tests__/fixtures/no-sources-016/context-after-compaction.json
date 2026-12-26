@@ -1,0 +1,29 @@
+[
+  {
+    "role": "system",
+    "content": [
+      {
+        "type": "text",
+        "text": "Summary:\n# Session Memory\nUse these source-backed memories when relevant and cite the ids you rely on as [id]. To inspect evidence, call memory.recall with ids; detail full returns the original messages and tool outputs it cites. memory.recall with a query also finds records no longer shown here. Do not guess ids.\n\n## Observations\n### 2026-12-01\n- [<mem#1>] 10:00 (medium) result ×11: Recall exchange\n- [<mem#3>] 10:00 (medium) result ×3: Build passed with 35 tests\n- [<mem#5>] 10:00 (medium) result: Deploy of release 7 passed\n\n## Current task\n- [<mem#6>] Goal: Ship release 7\nNext steps:\n- Deploy release 7"
+      }
+    ]
+  },
+  {
+    "role": "system",
+    "content": [
+      {
+        "type": "text",
+        "text": "Available tools:\n- run_build: Runs run_build.\n- run_deploy: Runs run_deploy.\n- memory.recall: Recall this session's memory. Give exactly one of: ids (record ids from the memory block or a citation: each record's description, kind, time, state and source entry ids; detail full adds the original source entries); query (search terms over this session's record descriptions, records no longer shown included; returns ids, kinds, times, states and descriptions); cursor (a current-branch message entry id: page user/assistant/tool messages around it); or entry (a message entry id: its original content, verbatim, one page at a time from offset)."
+      }
+    ]
+  },
+  {
+    "role": "user",
+    "content": [
+      {
+        "type": "text",
+        "text": "hello"
+      }
+    ]
+  }
+]

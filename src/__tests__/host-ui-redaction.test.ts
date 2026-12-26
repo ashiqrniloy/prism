@@ -25,7 +25,7 @@ const RUN_KEY = "rk-run-resolved-0987654321";
 
 type Setup = (api: any) => void | Promise<void>;
 const pkg = (name: string, setup: Setup, capabilities: string[] = ["host-ui"]): PackageInput =>
-  definePackage<any>({ name, version: "1.0.0", requires: { api: 2 }, capabilities, setup } as never) as PackageInput;
+  definePackage<any>({ name, version: "1.0.0", requires: { api: 3 }, capabilities, setup } as never) as PackageInput;
 
 function recordingUi(seen: HostUiRequest[]): HostUi {
   return {

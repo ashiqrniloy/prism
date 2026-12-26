@@ -175,7 +175,7 @@ const definition = definePackage<ToolsBrowserConfig>({
   name: "@arnilo/prism-tools/browser",
   version: manifest.version,
   description: "Six exclusive browser tools over Playwright with declared effects, fail-closed egress policy, and artifact quarantine.",
-  requires: { api: 2 },
+  requires: { api: 3 },
   // Used only to resolve the refs of `vault`, `egress.proxies.*.auth` and `remote`, so a config without one asks for nothing.
   capabilities: ["credentials"],
   capabilitiesFor: (config) => (needsCredentials(config) ? ["credentials"] : []),
