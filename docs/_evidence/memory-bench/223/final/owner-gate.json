@@ -45,15 +45,20 @@
       "approvedBy": "owner",
       "approvedAt": "2026-12-26",
       "basis": "the owner's approval of design.md, 2026-12-26",
-      "manifestHash": "cf9bd2bfa11bad188fe4d8e14b1844d5b0ab81627c38bc56919a25f94365475c",
-      "commit": "4a1d2d92be06babdb82838c16f75440e41302f9d",
+      "manifestHash": "e6595745897098e5d613de100b200de0e620add5329ed44ed275dad56effbef6",
+      "commit": "9d7d58f0150777764524f6bb82eeadc3f328860a",
       "jobs": 12,
-      "boundAt": "2026-12-26T16:39:52.626Z",
+      "boundAt": "2026-12-26T17:03:59.145Z",
       "superseded": [
         {
           "manifestHash": "e1fd595309945cee90d00709d95aa41de00858a4a13af80eca78ed82d64995c0",
           "commit": "b43d78f5787942e3e94d85836458bef1bd32fbdd",
           "replacedAt": "2026-12-26T16:39:52.626Z"
+        },
+        {
+          "manifestHash": "cf9bd2bfa11bad188fe4d8e14b1844d5b0ab81627c38bc56919a25f94365475c",
+          "commit": "4a1d2d92be06babdb82838c16f75440e41302f9d",
+          "replacedAt": "2026-12-26T17:03:59.145Z"
         }
       ]
     },
@@ -62,15 +67,20 @@
       "approvedBy": "owner",
       "approvedAt": "2026-12-26",
       "basis": "the owner's approval of design.md, 2026-12-26",
-      "manifestHash": "a7ab19c0392e8c7ff1e0fcc631738e7c55c4d87cb5a2747b18d995f32a521d56",
-      "commit": "4a1d2d92be06babdb82838c16f75440e41302f9d",
+      "manifestHash": "0ada2c0c4c7c70e7d7375cbb9ae9af34df40465f5a7b5e9678b9ce9178a661b9",
+      "commit": "9d7d58f0150777764524f6bb82eeadc3f328860a",
       "jobs": 14,
-      "boundAt": "2026-12-26T16:39:52.626Z",
+      "boundAt": "2026-12-26T17:03:59.145Z",
       "superseded": [
         {
           "manifestHash": "be8f84188776e42fb4285b17cb1456329b838f1ad98137da6803bbd077af1a48",
           "commit": "b43d78f5787942e3e94d85836458bef1bd32fbdd",
           "replacedAt": "2026-12-26T16:39:52.626Z"
+        },
+        {
+          "manifestHash": "a7ab19c0392e8c7ff1e0fcc631738e7c55c4d87cb5a2747b18d995f32a521d56",
+          "commit": "4a1d2d92be06babdb82838c16f75440e41302f9d",
+          "replacedAt": "2026-12-26T17:03:59.145Z"
         }
       ]
     }

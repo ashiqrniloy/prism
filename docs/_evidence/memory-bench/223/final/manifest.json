@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-26T16:39:52.919Z",
+  "generatedAt": "2026-12-26T17:03:59.729Z",
   "kind": "223-adev-manifest",
   "schemaVersion": 1,
   "plan": "223",
@@ -22,7 +22,7 @@
     "sha256": "0325f21153d4391adcd456854193bf95875cace7635ead790714306177566a0a"
   },
   "tree": {
-    "commit": "4a1d2d92be06babdb82838c16f75440e41302f9d"
+    "commit": "9d7d58f0150777764524f6bb82eeadc3f328860a"
   },
   "productHash": "e86dd669bf3d03d43469de70b602156db1348e4219e7009f47869251ac7306a0",
   "frozenProductHash": "b14442f9cf13b5af1b94172ccea91aaf7ba3bbb1a40108722f003ff3d238aa7d",
@@ -510,5 +510,5 @@
       ]
     }
   ],
-  "manifestHash": "a7ab19c0392e8c7ff1e0fcc631738e7c55c4d87cb5a2747b18d995f32a521d56"
+  "manifestHash": "0ada2c0c4c7c70e7d7375cbb9ae9af34df40465f5a7b5e9678b9ce9178a661b9"
 }
