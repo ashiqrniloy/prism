@@ -157,17 +157,31 @@
           "approvedBy": "owner",
           "approvedAt": "2026-12-26",
           "basis": "the owner's choice of models, 2026-12-26 (ownerDecisions, \"model change\")",
-          "manifestHash": "c7f7e49a34c0e9744acf23c9e1d3ea695f496986b9ef4896f40549686b797b6f",
-          "commit": "2a98812269ae5a8fd6154295389e0041ab0e02b9",
+          "manifestHash": "31ebd033380cc3c211981a363d15e92bf2fc7e2a88f6d5f7d3f3b7c92c4ba978",
+          "commit": "c33c6cc25a7ede2f12633742f0bd5bb1fe242d47",
           "jobs": 10,
-          "boundAt": "2026-12-26T19:28:50.130Z"
+          "boundAt": "2026-12-26T20:20:08.902Z",
+          "superseded": [
+            {
+              "manifestHash": "c7f7e49a34c0e9744acf23c9e1d3ea695f496986b9ef4896f40549686b797b6f",
+              "commit": "2a98812269ae5a8fd6154295389e0041ab0e02b9",
+              "replacedAt": "2026-12-26T20:20:08.902Z"
+            }
+          ]
         },
         "gate": {
           "approval": "amendment.status, which is the owner's to give",
-          "manifestHash": "4b07c76c0dcff227c585ac5a9433d54649d9f08e27bcdcf7c3f5d4583add8180",
-          "commit": "2a98812269ae5a8fd6154295389e0041ab0e02b9",
+          "manifestHash": "836da3a2503b64cbb7f9edc768800756b00f970ecbfb541948de0966d14f2acc",
+          "commit": "c33c6cc25a7ede2f12633742f0bd5bb1fe242d47",
           "jobs": 14,
-          "boundAt": "2026-12-26T19:28:50.130Z"
+          "boundAt": "2026-12-26T20:20:08.902Z",
+          "superseded": [
+            {
+              "manifestHash": "4b07c76c0dcff227c585ac5a9433d54649d9f08e27bcdcf7c3f5d4583add8180",
+              "commit": "2a98812269ae5a8fd6154295389e0041ab0e02b9",
+              "replacedAt": "2026-12-26T20:20:08.902Z"
+            }
+          ]
         }
       }
     },
@@ -188,17 +202,31 @@
           "approvedBy": "owner",
           "approvedAt": "2026-12-26",
           "basis": "the owner's choice of models, 2026-12-26 (ownerDecisions, \"model change\")",
-          "manifestHash": "190a8bf3d375bc657fa4661fbb4b28b02d21864a105f821b28829e5c0dbb39e1",
-          "commit": "2a98812269ae5a8fd6154295389e0041ab0e02b9",
+          "manifestHash": "f02a0ea894d6d261e7b1e19d8dbc7e0fa9986101dacac1b0b63c90d463fd5375",
+          "commit": "c33c6cc25a7ede2f12633742f0bd5bb1fe242d47",
           "jobs": 10,
-          "boundAt": "2026-12-26T19:28:50.130Z"
+          "boundAt": "2026-12-26T20:20:08.902Z",
+          "superseded": [
+            {
+              "manifestHash": "190a8bf3d375bc657fa4661fbb4b28b02d21864a105f821b28829e5c0dbb39e1",
+              "commit": "2a98812269ae5a8fd6154295389e0041ab0e02b9",
+              "replacedAt": "2026-12-26T20:20:08.902Z"
+            }
+          ]
         },
         "gate": {
           "approval": "amendment.status, which is the owner's to give",
-          "manifestHash": "c97cc831c587d8286094c943aa43fa2446f6fe0328bfed26a7dab63a6d9b20d9",
-          "commit": "2a98812269ae5a8fd6154295389e0041ab0e02b9",
+          "manifestHash": "964154a7899a4b20f126bb84abfbb4a63587b2d80796d0e0b6b7093b0f79fdec",
+          "commit": "c33c6cc25a7ede2f12633742f0bd5bb1fe242d47",
           "jobs": 14,
-          "boundAt": "2026-12-26T19:28:50.130Z"
+          "boundAt": "2026-12-26T20:20:08.902Z",
+          "superseded": [
+            {
+              "manifestHash": "c97cc831c587d8286094c943aa43fa2446f6fe0328bfed26a7dab63a6d9b20d9",
+              "commit": "2a98812269ae5a8fd6154295389e0041ab0e02b9",
+              "replacedAt": "2026-12-26T20:20:08.902Z"
+            }
+          ]
         }
       }
     }
