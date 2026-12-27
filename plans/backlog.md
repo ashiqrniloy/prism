@@ -2836,6 +2836,7 @@ Tracking compromises, deferred work, and follow-up actions recorded from complet
 - Why: avoids confusion for users inspecting npm dist-tags after graduation (Tasks 3 and 9).
 
 ## Run live PostgreSQL principal-isolation conformance leg (plan 254 Task 12)
+- Status: done — plan 278 Task 14 (2026-12-28).
 - Section: Further Actions
 - Priority: P1
 - Source: plans/254-Phase-21-Part-B-Ownership-End-To-End-Principal-Aware-Credentials-Namespaced-Keyring-Refs-Scoped-Hosts-RAG-And-Ledger-And-A-Two-Principal-Conformance-Leg.md
